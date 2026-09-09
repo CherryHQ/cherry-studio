@@ -111,6 +111,8 @@ export interface BuildAgentParamsInput {
     messages?: UIMessage[]
     /** Raw-path surviving context from the chat provider (see AiStreamRequest.retainedContext). */
     retainedContext?: RetainedContext
+    /** Skills attached to the user turn (see AiStreamRequest.skillFolderNames). */
+    skillFolderNames?: string[]
   }
   signal: AbortSignal | undefined
   provider: Provider
@@ -379,6 +381,20 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   const features = extraFeatures?.length ? [...INTERNAL_FEATURES, ...extraFeatures] : INTERNAL_FEATURES
   const contributions = collectFromFeatures(scope, features)
 
+  const mcpInstructions = buildMcpInstructionsContext(mcpServerIds)
+  const system =
+    request.system !== undefined
+      ? [request.system, mcpInstructions].filter(Boolean).join('\n\n')
+      : await assembleSystemPrompt({
+          assistant,
+          model,
+          tools,
+          deferredEntries,
+          hasCitableTools,
+          webSearchEnabled: finalWebToolRoutes.webSearch !== 'none',
+          mcpInstructions,
+          skillFolderNames: request.skillFolderNames
+        })
   const options = buildAgentOptions(
     scope,
     contributions,

@@ -210,6 +210,30 @@ describe('TemporaryChatContextProvider', () => {
 
     expect(prepared.models[0].request.knowledgeBaseIds).toEqual(['kb-1', 'kb-2'])
   })
+  it('carries composer-attached skills from the submitted user-message parts', async () => {
+    const prepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      openReq({
+        userMessageParts: [
+          { type: 'text', text: 'use my skills' },
+          { type: 'data-skill-scope', data: { skills: ['pdf-tools', 'pdf-tools', 'mermaid-style'] } }
+        ]
+      }),
+      { hasLiveStream: false }
+    )
+
+    expect(prepared.models[0].request.skillFolderNames).toEqual(['pdf-tools', 'mermaid-style'])
+  })
+
+  it('omits skillFolderNames when no skill scope part is submitted', async () => {
+    const prepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      openReq({ userMessageParts: [{ type: 'text', text: 'plain turn' }] }),
+      { hasLiveStream: false }
+    )
+
+    expect(prepared.models[0].request.skillFolderNames).toBeUndefined()
+  })
 
   it('retains a captured avatar before prepareDispatch first yields', async () => {
     const fileId = '019606a0-0000-7000-8000-00000000aa05'
@@ -224,6 +248,7 @@ describe('TemporaryChatContextProvider', () => {
     expect(retainAvatarMock).toHaveBeenCalledWith('1', fileId)
     await preparing
   })
+
   it('does not retain an avatar if preparation fails before dispatch', async () => {
     getAssistantByIdMock.mockReturnValue({
       id: 'asst_1',
