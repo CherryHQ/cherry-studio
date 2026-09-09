@@ -42,6 +42,16 @@ interface MessagePartLayoutOptions {
   keepIntermediateAssistantText?: boolean
 }
 
+const HIDDEN_PART_TYPES = new Set([
+  'step-start',
+  'source-url',
+  'source-document',
+  'data-citation',
+  'data-agent-task-event',
+  'data-knowledge-scope',
+  'data-skill-scope',
+  'data-clear'
+])
 const ASSOCIATED_RESULT_PART_TYPES = new Set(['data-error', 'data-imported-status', 'file', 'data-video'])
 
 function isIgnorableEmptyContentPart(part: CherryMessagePart): boolean {
