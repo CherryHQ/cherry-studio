@@ -720,7 +720,10 @@ const ChatComposerInner = ({
     scopeKey: selectedKnowledgeBasesScopeKey,
     selectedKnowledgeBases,
     setSelectedKnowledgeBases,
-    initialKnowledgeBaseIds: initialDraft.knowledgeBaseIds
+    initialKnowledgeBaseIds: initialDraft.knowledgeBaseIds,
+    // Chat scope shows every base and auto-links unconfigured ones on select (#20238);
+    // the Agent composer keeps the configured intersection.
+    allowUnconfigured: true
   })
 
   const exitInputHistoryPreview = useCallback(() => {

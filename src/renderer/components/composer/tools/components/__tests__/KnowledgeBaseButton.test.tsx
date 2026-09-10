@@ -11,9 +11,9 @@ import { KnowledgeBaseToolRuntime } from '../KnowledgeBaseButton'
 const mocks = vi.hoisted(() => ({
   knowledgeBases: [] as KnowledgeBase[],
   language: 'en',
-  knowledgeQueryOptions: vi.fn(),
   translationSuffix: '',
   openRoute: vi.fn(),
+  toastError: vi.fn(),
   quickPanel: {
     isVisible: false,
     symbol: '',
@@ -25,15 +25,12 @@ vi.mock('@renderer/components/QuickPanel', () => ({
   useQuickPanel: () => mocks.quickPanel
 }))
 
-vi.mock('@renderer/hooks/useKnowledgeBase', () => ({
-  useKnowledgeBases: (options?: { enabled?: boolean }) => {
-    mocks.knowledgeQueryOptions(options)
-    return { bases: mocks.knowledgeBases, isLoading: false }
-  }
-}))
-
 vi.mock('@renderer/services/mainWindowNavigation', () => ({
   openRoute: mocks.openRoute
+}))
+
+vi.mock('@renderer/services/toast', () => ({
+  toast: { error: mocks.toastError }
 }))
 
 vi.mock('lucide-react', async (importOriginal) => ({
@@ -54,6 +51,8 @@ vi.mock('react-i18next', () => ({
     t: (key: string, options?: Record<string, unknown>) => {
       const translations: Record<string, string> = {
         'chat.input.knowledge_base': 'Knowledge Base',
+        'chat.input.knowledge_base_link_failed': 'Failed to link',
+        'chat.input.knowledge_base_not_linked': 'not linked',
         'chat.save.knowledge.empty.no_knowledge_base': 'No knowledge base',
         'common.selectedItems': `${options?.count ?? 0} selected`,
         'library.config.knowledge.doc_count': `${options?.count ?? 0} docs${mocks.translationSuffix}`
@@ -82,7 +81,6 @@ describe('KnowledgeBaseToolRuntime', () => {
     mocks.quickPanel.isVisible = false
     mocks.quickPanel.symbol = ''
     mocks.quickPanel.updateList.mockReset()
-    mocks.knowledgeQueryOptions.mockReset()
     mocks.language = 'en'
     mocks.translationSuffix = ''
     mocks.knowledgeBases = [
@@ -90,6 +88,13 @@ describe('KnowledgeBaseToolRuntime', () => {
       createKnowledgeBase({ id: 'kb-2', name: 'Knowledge Two', itemCount: 5 })
     ]
   })
+
+  const openPanel = async (launcher: ToolLauncherApi, quickPanel: { open: ReturnType<typeof vi.fn> }) => {
+    const [knowledgeLauncher] = vi.mocked(launcher.registerLaunchers).mock.calls[0][0]
+    knowledgeLauncher.action?.({ quickPanel, source: 'root-panel', triggerInfo: { type: 'button' } } as never)
+    await waitFor(() => expect(quickPanel.open).toHaveBeenCalled())
+    return vi.mocked(quickPanel.open).mock.calls[0][0]
+  }
 
   it('opens a multi-select knowledge panel instead of toggling all configured bases', async () => {
     const launcher = createLauncherApi()
@@ -106,7 +111,8 @@ describe('KnowledgeBaseToolRuntime', () => {
     render(
       <KnowledgeBaseToolRuntime
         launcher={launcher}
-        configuredKnowledgeBaseIds={['kb-1', 'kb-2']}
+        bases={mocks.knowledgeBases}
+        unconfiguredBaseIds={new Set()}
         selectedBases={[mocks.knowledgeBases[1]]}
         onSelect={onSelect}
       />
@@ -141,14 +147,14 @@ describe('KnowledgeBaseToolRuntime', () => {
 
     const panelList = openedOptions.list
 
-    panelList[0].action?.({
+    await panelList[0].action?.({
       context: { symbol: ComposerPanelSymbol.KnowledgeBase },
       item: { ...panelList[0], isSelected: true }
     })
 
     expect(onSelect).toHaveBeenLastCalledWith([mocks.knowledgeBases[0], mocks.knowledgeBases[1]])
 
-    panelList[1].action?.({
+    await panelList[1].action?.({
       context: { symbol: ComposerPanelSymbol.KnowledgeBase },
       item: { ...panelList[1], isSelected: false }
     })
@@ -164,7 +170,8 @@ describe('KnowledgeBaseToolRuntime', () => {
     render(
       <KnowledgeBaseToolRuntime
         launcher={launcher}
-        configuredKnowledgeBaseIds={['kb-1', 'kb-2']}
+        bases={mocks.knowledgeBases}
+        unconfiguredBaseIds={new Set()}
         selectedBases={[]}
         onSelect={onSelect}
       />
@@ -183,5 +190,202 @@ describe('KnowledgeBaseToolRuntime', () => {
 
     expect(onSelect).toHaveBeenCalledWith([mocks.knowledgeBases[0]])
     expect(subscribeInput).not.toHaveBeenCalled()
+  })
+  it('shows an unconfigured base with a not-linked note in the chat panel', async () => {
+    const launcher = createLauncherApi()
+    const quickPanel = { open: vi.fn() }
+
+    render(
+      <KnowledgeBaseToolRuntime
+        launcher={launcher}
+        bases={mocks.knowledgeBases}
+        unconfiguredBaseIds={new Set(['kb-2'])}
+        onSelect={vi.fn()}
+      />
+    )
+
+    await waitFor(() => expect(launcher.registerLaunchers).toHaveBeenCalled())
+    const openedOptions = await openPanel(launcher, quickPanel)
+
+    expect(openedOptions.list).toEqual([
+      expect.objectContaining({ id: 'knowledge-base:kb-1', description: '2 docs' }),
+      expect.objectContaining({ id: 'knowledge-base:kb-2', description: '5 docs · not linked' })
+    ])
+  })
+
+  it('auto-links an unconfigured base before the pick settles (#20238)', async () => {
+    const launcher = createLauncherApi()
+    const onSelect = vi.fn()
+    const onLinkBase = vi.fn().mockResolvedValue(true)
+    const quickPanel = { open: vi.fn() }
+
+    render(
+      <KnowledgeBaseToolRuntime
+        launcher={launcher}
+        bases={mocks.knowledgeBases}
+        unconfiguredBaseIds={new Set(['kb-1'])}
+        onLinkBase={onLinkBase}
+        selectedBases={[]}
+        onSelect={onSelect}
+      />
+    )
+
+    await waitFor(() => expect(launcher.registerLaunchers).toHaveBeenCalled())
+    const openedOptions = await openPanel(launcher, quickPanel)
+
+    await openedOptions.list[0].action?.({
+      item: { ...openedOptions.list[0], isSelected: true }
+    } as never)
+
+    expect(onLinkBase).toHaveBeenCalledWith(mocks.knowledgeBases[0])
+    expect(onSelect).toHaveBeenLastCalledWith([mocks.knowledgeBases[0]])
+    expect(mocks.toastError).not.toHaveBeenCalled()
+  })
+
+  it('rolls the pick back when auto-linking fails', async () => {
+    const launcher = createLauncherApi()
+    const onSelect = vi.fn()
+    const onLinkBase = vi.fn().mockResolvedValue(false)
+    const quickPanel = { open: vi.fn() }
+
+    render(
+      <KnowledgeBaseToolRuntime
+        launcher={launcher}
+        bases={mocks.knowledgeBases}
+        unconfiguredBaseIds={new Set(['kb-1'])}
+        onLinkBase={onLinkBase}
+        selectedBases={[]}
+        onSelect={onSelect}
+      />
+    )
+    await waitFor(() => expect(launcher.registerLaunchers).toHaveBeenCalled())
+    const openedOptions = await openPanel(launcher, quickPanel)
+
+    // The panel flips its selection through the provider, and the action receives a
+    // copy — the rollback must go back through the provider, not mutate the copy.
+    const updateItemSelection = vi.fn()
+    const item = { ...openedOptions.list[0], isSelected: true }
+    await openedOptions.list[0].action?.({ context: { updateItemSelection }, item } as never)
+
+    expect(onLinkBase).toHaveBeenCalledWith(mocks.knowledgeBases[0])
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(mocks.toastError).toHaveBeenCalledWith('Failed to link')
+    expect(updateItemSelection).toHaveBeenCalledWith(item, false)
+  })
+
+  it('does not auto-link when un-selecting a base', async () => {
+    const launcher = createLauncherApi()
+    const onSelect = vi.fn()
+    const onLinkBase = vi.fn().mockResolvedValue(true)
+    const quickPanel = { open: vi.fn() }
+
+    render(
+      <KnowledgeBaseToolRuntime
+        launcher={launcher}
+        bases={mocks.knowledgeBases}
+        unconfiguredBaseIds={new Set(['kb-1'])}
+        onLinkBase={onLinkBase}
+        selectedBases={[mocks.knowledgeBases[0]]}
+        onSelect={onSelect}
+      />
+    )
+
+    await waitFor(() => expect(launcher.registerLaunchers).toHaveBeenCalled())
+    const openedOptions = await openPanel(launcher, quickPanel)
+
+    await openedOptions.list[0].action?.({
+      item: { ...openedOptions.list[0], isSelected: false }
+    } as never)
+
+    expect(onLinkBase).not.toHaveBeenCalled()
+    expect(onSelect).toHaveBeenLastCalledWith([])
+  })
+
+  it('refreshes the open knowledge panel when selected bases change', async () => {
+    mocks.quickPanel.isVisible = true
+    mocks.quickPanel.symbol = ComposerPanelSymbol.KnowledgeBase
+    const launcher = createLauncherApi()
+    const onSelect = vi.fn()
+
+    const view = render(
+      <KnowledgeBaseToolRuntime
+        launcher={launcher}
+        bases={mocks.knowledgeBases}
+        unconfiguredBaseIds={new Set()}
+        selectedBases={[]}
+        onSelect={onSelect}
+      />
+    )
+
+    await waitFor(() =>
+      expect(mocks.quickPanel.updateList).toHaveBeenCalledWith([
+        expect.objectContaining({ id: 'knowledge-base:kb-1', isSelected: false }),
+        expect.objectContaining({ id: 'knowledge-base:kb-2', isSelected: false })
+      ])
+    )
+
+    mocks.quickPanel.updateList.mockClear()
+
+    view.rerender(
+      <KnowledgeBaseToolRuntime
+        launcher={launcher}
+        bases={mocks.knowledgeBases}
+        unconfiguredBaseIds={new Set()}
+        selectedBases={[mocks.knowledgeBases[0]]}
+        onSelect={onSelect}
+      />
+    )
+
+    await waitFor(() =>
+      expect(mocks.quickPanel.updateList).toHaveBeenCalledWith([
+        expect.objectContaining({ id: 'knowledge-base:kb-1', isSelected: true }),
+        expect.objectContaining({ id: 'knowledge-base:kb-2', isSelected: false })
+      ])
+    )
+  })
+
+  it('refreshes the open knowledge panel when translations change', async () => {
+    mocks.quickPanel.isVisible = true
+    mocks.quickPanel.symbol = ComposerPanelSymbol.KnowledgeBase
+    const launcher = createLauncherApi()
+    const selectedBases: KnowledgeBase[] = []
+
+    const view = render(
+      <KnowledgeBaseToolRuntime
+        launcher={launcher}
+        bases={mocks.knowledgeBases}
+        unconfiguredBaseIds={new Set()}
+        selectedBases={selectedBases}
+        onSelect={vi.fn()}
+      />
+    )
+
+    await waitFor(() =>
+      expect(mocks.quickPanel.updateList).toHaveBeenCalledWith([
+        expect.objectContaining({ id: 'knowledge-base:kb-1', description: '2 docs' }),
+        expect.objectContaining({ id: 'knowledge-base:kb-2', description: '5 docs' })
+      ])
+    )
+
+    mocks.quickPanel.updateList.mockClear()
+    mocks.language = 'zh'
+    mocks.translationSuffix = ' translated'
+
+    view.rerender(
+      <KnowledgeBaseToolRuntime
+        launcher={launcher}
+        bases={mocks.knowledgeBases}
+        unconfiguredBaseIds={new Set()}
+        selectedBases={selectedBases}
+        onSelect={vi.fn()}
+      />
+    )
+
+    await waitFor(() =>
+      expect(mocks.quickPanel.updateList).toHaveBeenCalledWith([
+        expect.objectContaining({ id: 'knowledge-base:kb-1', description: '2 docs translated' }),
+        expect.objectContaining({ id: 'knowledge-base:kb-2', description: '5 docs translated' })
+      ])
+    )
   })
 })
