@@ -7,6 +7,7 @@ import {
   agentComposerTokenId,
   agentFileToComposerToken,
   agentSkillToComposerToken,
+  findSkillByTokenId,
   getAgentComposerTokenIds
 } from '../agentComposerTokens'
 
@@ -39,6 +40,15 @@ describe('agent composer token mapping', () => {
     expect(() => agentComposerTokenId.file(file)).toThrow('fileTokenSourceId')
   })
 
+  it('resolves a token to the skill with the exact id, never a same-name twin', () => {
+    const twinA = { name: 'PDF', filename: 'a-pdf' } satisfies LocalSkill
+    const twinB = { name: 'PDF', filename: 'b-pdf' } satisfies LocalSkill
+
+    // The editor chip carries B's id but A's display name also matches the label —
+    // only the exact id may resolve.
+    expect(findSkillByTokenId({ id: 'skill:b-pdf' }, [twinA, twinB])).toBe(twinB)
+    expect(findSkillByTokenId({ id: 'skill:unknown' }, [twinA, twinB])).toBeUndefined()
+  })
   it('prompts with the skill directory name when the display name differs', () => {
     const skill = {
       name: 'Magic Word',
