@@ -80,7 +80,8 @@ export const DefaultModelSelector: FC<DefaultModelSelectorProps> = ({
   noneOptionLabel,
   showSubscriptionOffers,
   forUtilityTask,
-  onSelect
+  onSelect,
+  'aria-label': ariaLabel
 }) => (
   <ModelSelector
     multiple={false}
@@ -94,6 +95,7 @@ export const DefaultModelSelector: FC<DefaultModelSelectorProps> = ({
     forUtilityTask={forUtilityTask}
     trigger={
       <ModelSelectorTriggerButton
+        aria-label={ariaLabel}
         model={model}
         providers={providers}
         placeholder={placeholder}
