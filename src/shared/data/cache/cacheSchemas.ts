@@ -484,6 +484,9 @@ export type RendererPersistCacheSchema = {
   // Right-pane width for the topic/session list tab. Separate from the artifact pane's key so a
   // width dragged for an artifact never widens the list (and vice versa).
   'ui.chat.resource_pane.width': number
+  'ui.chat.profile_pane.width': number
+  'ui.chat.profile_pane.starters': CacheValueTypes.ProfileStartersCache
+  'ui.chat.profile_pane.hidden_starters': string[]
   // Recent composer inputs shared by chat and agent surfaces (MRU order, capped by the consumer).
   // Entries with skill chips carry their tokens so recall restores the attachment.
   'ui.composer.input_history': CacheValueTypes.CacheInputHistoryEntry[]

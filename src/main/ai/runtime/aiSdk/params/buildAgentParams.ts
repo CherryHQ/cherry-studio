@@ -343,7 +343,8 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
             deferredEntries,
             hasCitableTools,
             webSearchEnabled: finalWebToolRoutes.webSearch !== 'none',
-            mcpInstructions
+            mcpInstructions,
+            skillFolderNames: request.skillFolderNames
           })
 
   const scope: RequestScope = {
@@ -381,20 +382,6 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   const features = extraFeatures?.length ? [...INTERNAL_FEATURES, ...extraFeatures] : INTERNAL_FEATURES
   const contributions = collectFromFeatures(scope, features)
 
-  const mcpInstructions = buildMcpInstructionsContext(mcpServerIds)
-  const system =
-    request.system !== undefined
-      ? [request.system, mcpInstructions].filter(Boolean).join('\n\n')
-      : await assembleSystemPrompt({
-          assistant,
-          model,
-          tools,
-          deferredEntries,
-          hasCitableTools,
-          webSearchEnabled: finalWebToolRoutes.webSearch !== 'none',
-          mcpInstructions,
-          skillFolderNames: request.skillFolderNames
-        })
   const options = buildAgentOptions(
     scope,
     contributions,

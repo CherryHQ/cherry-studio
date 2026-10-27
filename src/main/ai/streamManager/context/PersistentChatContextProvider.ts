@@ -48,6 +48,8 @@ import {
   getSkillFolderNamesFromParts,
   hasClearContextPart
 } from '@shared/data/types/uiParts'
+import { applyMaxMessagesWindow, resolveMaxMessages } from '@shared/utils/contextSettings'
+import { isFunctionCallingModel } from '@shared/utils/model'
 
 import { resolveMinContextWindow } from '../../contextBuild/resolveContextWindow'
 import { resolveInputRoom } from '../../contextBuild/resolveInputRoom'

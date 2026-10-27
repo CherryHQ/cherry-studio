@@ -1,4 +1,5 @@
 import { Eraser, ScanLine, ToolCase } from 'lucide-react'
+import mime from 'mime'
 import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -38,7 +39,6 @@ import {
   type QuickPanelListItem,
   useOptionalQuickPanel
 } from '@renderer/components/QuickPanel'
-import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useCache } from '@renderer/data/hooks/useCache'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useChatWrite } from '@renderer/hooks/chat/ChatWriteContext'
@@ -80,10 +80,8 @@ import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import type { LocalSkill } from '@shared/types/skill'
 import { imageExts } from '@shared/utils/file'
 import { isGPT5SeriesReasoningModel, isVisionModel } from '@shared/utils/model'
-import type { ReasoningEffortOption } from '@shared/types/aiSdk'
-import type { Provider } from '@shared/data/types/provider'
-import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart, withSkillScopePart } from '@shared/data/types/uiParts'
 
+import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
 import {
   createComposerUserMessageParts,
   excludeComposerDraftTokens,
@@ -98,7 +96,6 @@ import { type FollowupQueueItem, useFollowupQueue } from '../useFollowupQueue'
 import { useInputHistory } from '../useInputHistory'
 import { getCachedSkillTokens, getSkillFromCachedToken } from './agent/agentDraftCache'
 import { agentComposerTokenId, agentSkillToComposerToken, findSkillByTokenId } from './agentComposerTokens'
-import { ChatConversationControls, type ChatConversationControlsProps } from './chat/ChatConversationControls'
 import {
   type ChatComposerControlsRenderer,
   type ComposerInputAdapter,
@@ -269,17 +266,6 @@ function deriveAttachedSkillFolderNames(
     .map((skill) => skill.filename)
 }
 
-type ChatComposerControlProps = Omit<ChatConversationControlsProps, 'side'> & {
-  topBarPortalAvailable: boolean
-  topBarPortalIconOnly: boolean
-  leadingControl?: React.ReactNode
-  renderPersistentToolShortcuts?: (args: {
-    inputAdapter?: ComposerInputAdapter
-    unifiedPanelControl?: ComposerUnifiedPanelControl
-  }) => React.ReactNode
-}
-
-type ComposerSurfaceProps = React.ComponentProps<typeof ComposerSurface>
 type ComposerSurfaceProps = React.ComponentProps<typeof ComposerSurface>
 
 function ChatComposerContextUsage({ usage }: { usage?: ChatContextUsageSource | null }) {
@@ -1530,9 +1516,10 @@ const ChatComposerInner = ({
 
   // A skill that becomes unavailable (uninstalled or globally disabled) while its chip sits in
   // the composer must not survive into a later send: prune chips on every refresh of the
-  // installed-skills data, not only after a draft restore.
+  // installed-skills data, not only after a draft restore. Pruning waits out a revalidation —
+  // its cached rows can transiently lack an enabled row, and removal is unrecoverable.
   useEffect(() => {
-    if (isAvailableSkillsLoading || availableSkillsError) return
+    if (isAvailableSkillsLoading || isAvailableSkillsRefreshing || availableSkillsError) return
 
     const stale = selectedSkills.filter((skill) => !skillByFilename.has(skill.filename))
     if (stale.length === 0) return
@@ -1550,6 +1537,7 @@ const ChatComposerInner = ({
     actionsRef,
     availableSkillsError,
     isAvailableSkillsLoading,
+    isAvailableSkillsRefreshing,
     selectedSkills,
     setSelectedSkills,
     setText,
