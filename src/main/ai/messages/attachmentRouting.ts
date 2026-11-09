@@ -10,16 +10,18 @@
  *     inlined and capped. Over the cap, the head is inlined + a `read_file`
  *     pointer. A non-vision image with no readable text degrades to an omission
  *     note; an unconfigured/failing OCR path stops before the provider call
- *     with a user-facing error.
+ *     with a user-facing error. Unusable or failed audio/video analysis stops the
+ *     same way and points at Voice and Model settings. A completed analysis that
+ *     only found silence stays an inline note.
  *
  * Content is always inlined, so visibility never depends on the model choosing
  * to call `read_file` — weak and non-tool models see it too. Other failures
  * (missing entry, parse error, native materialization) degrade to a model-visible
  * note rather than silently dropping the file or failing the request. A no-text
  * non-vision image becomes a note so a historical picture cannot block a later
- * turn; a failing OCR path stops the request. Legacy / gateway parts (no
- * `fileEntryId`) keep the eager materialization path, but their image/audio/video
- * parts remain capability-gated.
+ * turn; a failing OCR path and unusable audio/video stop the request. Legacy /
+ * gateway parts (no `fileEntryId`) keep the eager materialization path, but their
+ * image/audio/video parts remain capability-gated.
  *
  * `collectFileAttachments` builds the per-request allow-list `read_file` resolves
  * handles against (unique handles; the internal `fileEntryId` never reaches the
@@ -47,6 +49,7 @@ import { extractDocumentText, noExtractableTextNote } from './attachmentTextExtr
 import { runAttachmentWorker } from './attachmentWorkerClient'
 import { collectComposerFileTokenIds, isActiveManagedFilePart } from './composerFileParts'
 import { materializeNativeFilePart } from './fileProcessor'
+import { NonNativeMediaAnalysisError } from './mediaAnalysisRequestError'
 
 const logger = loggerService.withContext('ai:attachmentRouting')
 
@@ -231,7 +234,7 @@ async function extractNonNativeText(
     } catch (error) {
       if (signal?.aborted || isAbortError(error)) throw error
       logger.warn('Media analysis unavailable for a non-native attachment', { error, entryId, handle, fileType })
-      return { text: `Could not analyze the attached ${fileType} file "${handle}".`, continuation: 'prefix' }
+      throw new NonNativeMediaAnalysisError()
     }
   }
   if (fileType === FILE_TYPE.DOCUMENT || fileType === FILE_TYPE.TEXT || fileType === FILE_TYPE.OTHER) {
@@ -416,7 +419,7 @@ async function prepareChatMessage<T extends UIMessage>(
       defer(kept, pending, handle, extracted.text, extracted.continuation)
     } catch (error) {
       if (ctx.signal?.aborted || isAbortError(error)) throw error
-      if (error instanceof NonVisionImageOcrError) throw error
+      if (error instanceof NonVisionImageOcrError || error instanceof NonNativeMediaAnalysisError) throw error
       logger.error('Failed to prepare attached file', error as Error, { messageId: message.id, displayName })
       kept.push(noteOf(handle))
     }
