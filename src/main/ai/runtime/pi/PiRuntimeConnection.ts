@@ -640,7 +640,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
         }
       }
       for (const input of batch.outcomes) {
-        if (input.outcome !== 'completed' && !this.failure) {
+        if (input.outcome && input.outcome !== 'completed' && !this.failure) {
           const failure = this.observationFailure('outcome', input.outcome, input.error?.message ?? input.outcome)
           logAiFailure(
             logger,
