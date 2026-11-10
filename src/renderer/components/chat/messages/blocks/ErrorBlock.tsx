@@ -61,7 +61,22 @@ const ErrorMessage: React.FC<{
 
   if (getProviderAuthenticationFailure(error) || isUnattributedClaudeCodeExit(error)) return null
   const claudeCodeExitMessage = getClaudeCodeExitMessage(error, t)
-  if (claudeCodeExitMessage !== undefined) return claudeCodeExitMessage
+  if (claudeCodeExitMessage !== undefined) {
+    // A spawn failure carries its own recovery copy (see processExitDiagnostics): the exit status
+    // above keeps the diagnostic reference while the detail tells the user how to re-provision.
+    const detailKey = (error as Record<string, unknown> | undefined)?.detailI18nKey
+    if (typeof detailKey === 'string' && detailKey === 'claude_code_spawn_failed_detail') {
+      const detailFullKey = `error.${detailKey}`
+      if (i18n.exists(detailFullKey)) {
+        return (
+          <span>
+            {claudeCodeExitMessage} {t(detailFullKey)}
+          </span>
+        )
+      }
+    }
+    return claudeCodeExitMessage
+  }
 
   const i18nKey = error && 'i18nKey' in error ? `error.${(error as Record<string, unknown>).i18nKey}` : ''
   const errorKey = `error.${error?.message}`
@@ -219,6 +234,8 @@ const MessageErrorInfo: React.FC<{
   // (e.g. local durable storage failures during a Work turn). Keys that carry an explicit
   // error.providerId or interpolate <provider> still go through the classification / <Trans>
   // branch so plain `t()` never renders raw tags and the provider link remains available.
+  // (Claude runtime keys carry no providerId and never interpolate a provider, so they stay
+  // preferred here even when the failed message carries a model provider — see #21898.)
   const localizedErrorMessage = useMemo(() => {
     if (cherryCloudQuotaRejection) return t('models.detail.quota_insufficient_for_request')
     if (useAppOwnedHeading) return t(appOwnedErrorKey)
