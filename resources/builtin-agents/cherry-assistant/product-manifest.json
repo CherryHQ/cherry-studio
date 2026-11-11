@@ -914,8 +914,8 @@
     }
   ],
   "providers": {
-    "version": "62fc3b9b203e6d18",
-    "count": 69,
+    "version": "0d406e183f39e813",
+    "count": 70,
     "entries": [
       {
         "id": "cherryin",
@@ -996,6 +996,10 @@
       {
         "id": "radeon-cloud",
         "name": "AMD GPU Cloud"
+      },
+      {
+        "id": "acctoken",
+        "name": "ACCTOKEN"
       },
       {
         "id": "tokendance",
