@@ -11,6 +11,8 @@ import {
   useState
 } from 'react'
 
+import { useQuery } from '@data/hooks/useDataApi'
+import { useDataChange } from '@data/hooks/useDataChange'
 import { HtmlArtifactPopupHost } from '@renderer/components/chat/HtmlArtifactPopupHost'
 import { useChatLayoutMode } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import { useChatBottomOverlayInset } from '@renderer/components/chat/layout/ChatViewportInsetContext'
@@ -50,6 +52,7 @@ import {
   useMessageListUi,
   useMessageRenderConfig
 } from './MessageListProvider'
+import { MessageProvidersContext } from './messageProvidersContext'
 import { CHAT_CAPTURE_BACKDROP_VARIABLE, defaultMessageRenderConfig, type MessageListItem } from './types'
 import { dispatchLocateMessage } from './utils/dispatchLocateMessage'
 import { getLatestAssistantGroupKey, getMessageGroupKey, withHistoricalProcessGroups } from './utils/messageGroupKey'
@@ -206,6 +209,9 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
   const selection = useMessageListSelection()
   const messageUi = useMessageListUi()
   const partsByMessageId = usePartsMap()
+  const { data: providers, isLoading: isLoadingProviders, refetch: refetchProviders } = useQuery('/providers')
+  useDataChange('/providers', () => void refetchProviders())
+  const providersById = useMemo(() => new Map(providers?.map((provider) => [provider.id, provider])), [providers])
   // The rail gutter lives in the chat layout context (single source of truth) so
   // the composer yields the same right-hand space and stays aligned with the
   // message column; this component both writes it (via the resize observer
@@ -641,7 +647,7 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
   }, [topicImageCaptureActions])
 
   useEffect(() => {
-    if (!activeTopicImageCaptureAction || !topicImageCaptureRef.current) return
+    if (!activeTopicImageCaptureAction || isLoadingProviders || !topicImageCaptureRef.current) return
 
     let cancelled = false
     let secondFrame: number | undefined
@@ -673,7 +679,7 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
         cancelAnimationFrame(secondFrame)
       }
     }
-  }, [activeTopicImageCaptureAction, executeTopicImageAction])
+  }, [activeTopicImageCaptureAction, executeTopicImageAction, isLoadingProviders])
 
   useEffect(() => {
     scrollContainerRef.current = (messageListRef.current?.getScrollElement() as HTMLDivElement | null) ?? null
@@ -999,7 +1005,9 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
 
   return (
     <HtmlArtifactPopupHost>
-      <MessageMountLeaseProvider value={messageMountLeaseContextValue}>{messageList}</MessageMountLeaseProvider>
+      <MessageProvidersContext value={providersById}>
+        <MessageMountLeaseProvider value={messageMountLeaseContextValue}>{messageList}</MessageMountLeaseProvider>
+      </MessageProvidersContext>
     </HtmlArtifactPopupHost>
   )
 }

@@ -4,8 +4,9 @@ import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as Ui from '@cherrystudio/ui'
-import type * as Naming from '@renderer/utils/naming'
+import type { Provider } from '@shared/data/types/provider'
 
+import { MessageProvidersContext } from '../../messageProvidersContext'
 import type { MessageListMeta } from '../../types'
 import MessageHeader from '../MessageHeader'
 
@@ -56,12 +57,6 @@ vi.mock('@renderer/utils/model', () => ({
 
 vi.mock('@renderer/hooks/useTheme', () => ({
   useTheme: () => ({ theme: 'light' })
-}))
-
-vi.mock('@renderer/utils/naming', async (original) => ({
-  firstLetter: (value: string) => value.slice(0, 1),
-  isEmoji: (await original<typeof Naming>()).isEmoji,
-  removeLeadingEmoji: (value: string) => value
 }))
 
 vi.mock('../../MessageListProvider', () => ({
@@ -246,6 +241,32 @@ describe('MessageHeader', () => {
     )
     expect(queryByText(/Goal round/)).toBeNull()
     expect(queryByText('agent.session_turn_origin.background_work')).toBeNull()
+  })
+
+  it('attributes the reply to its own provider even when the assistant now uses another provider', () => {
+    const providers = new Map<string, Provider>([
+      ['message-relay', { id: 'message-relay', name: 'Original relay' } as Provider],
+      ['current-relay', { id: 'current-relay', name: 'Current relay' } as Provider]
+    ])
+    const message = createMessage('assistant', { modelId: 'message-relay::glm-5' })
+    const currentModel = { id: 'glm-5', name: 'glm-5', provider: 'current-relay', group: '' }
+    const { rerender } = render(
+      <MessageProvidersContext value={providers}>
+        <MessageHeader showModelIdentity message={message} model={currentModel} />
+      </MessageProvidersContext>
+    )
+
+    expect(screen.getByText('glm-5 | Original relay')).toBeVisible()
+
+    const remainingProviders = new Map(providers)
+    remainingProviders.delete('message-relay')
+    rerender(
+      <MessageProvidersContext value={remainingProviders}>
+        <MessageHeader showModelIdentity message={message} model={currentModel} />
+      </MessageProvidersContext>
+    )
+    expect(screen.getByTitle('glm-5')).toBeVisible()
+    expect(screen.queryByText(/relay/)).not.toBeInTheDocument()
   })
 
   it('shows durable sender attribution without transport status on a received message', () => {

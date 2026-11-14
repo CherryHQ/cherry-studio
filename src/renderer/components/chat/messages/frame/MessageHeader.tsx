@@ -1,7 +1,7 @@
 import dayjs from 'dayjs'
 import { ArrowUpRight, MousePointerClick, Sparkle, Target, Terminal } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
-import { memo, useCallback, useMemo, useState } from 'react'
+import { memo, use, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Checkbox, Tooltip } from '@cherrystudio/ui'
@@ -10,7 +10,7 @@ import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { useTheme } from '@renderer/hooks/useTheme'
 import type { Model } from '@renderer/types/model'
 import { getModelLogoRef } from '@renderer/utils/model'
-import { firstLetter, removeLeadingEmoji } from '@renderer/utils/naming'
+import { firstLetter, getProviderInstanceDisplayName, removeLeadingEmoji } from '@renderer/utils/naming'
 
 import {
   useMessageListActions,
@@ -19,6 +19,7 @@ import {
   useMessageRenderConfig,
   useOptionalMessageListActions
 } from '../MessageListProvider'
+import { MessageProvidersContext } from '../messageProvidersContext'
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
 import MessageAvatar, { MESSAGE_MODEL_AVATAR_ICON_CLASS, MessageAvatarFrame } from './MessageAvatar'
@@ -123,6 +124,9 @@ const MessageHeader: FC<Props> = memo(
     const displayModel = messageModel ?? model
     const displayModelName = displayModel?.name || displayModel?.id
     const ModelIcon = useIcon(useMemo(() => getModelLogoRef(displayModel), [displayModel]))
+    const providers = use(MessageProvidersContext)
+    const providerName = messageModel?.provider && getProviderInstanceDisplayName(providers?.get(messageModel.provider))
+    const identityLabel = providerName ? `${displayModelName} | ${providerName}` : displayModelName
 
     // Names remain historical; adapters may supply current avatars for authors that still exist.
     const authorSnapshot = message.messageSnapshot
@@ -231,7 +235,9 @@ const MessageHeader: FC<Props> = memo(
                   <span aria-hidden="true" className="shrink-0">
                     <ModelAvatar className="rounded-full" model={displayModel} size={16} />
                   </span>
-                  <span className="truncate">{displayModelName}</span>
+                  <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap" title={identityLabel}>
+                    {identityLabel}
+                  </span>
                 </span>
               )}
               {isGroupContextMessage && (

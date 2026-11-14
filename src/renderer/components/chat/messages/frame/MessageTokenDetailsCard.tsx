@@ -1,15 +1,17 @@
 import { ChevronDown } from 'lucide-react'
-import { useId, useLayoutEffect, useMemo, useRef } from 'react'
+import { use, useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { useProviderDisplayName } from '@renderer/hooks/useProvider'
+import { getProviderInstanceDisplayName } from '@renderer/utils/naming'
 import { createDurationFormatter } from '@renderer/utils/time'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import type { AiUsageRecordEntry } from '@shared/data/types/aiUsageRecord'
 
+import { MessageProvidersContext } from '../messageProvidersContext'
 import type { MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
 import {
@@ -217,7 +219,10 @@ const MessageTokenDetailsCard = ({
   const moreDetailsId = useId()
   const stats = message.stats ?? {}
   const model = getMessageListItemModel(message)
-  const providerName = useProviderDisplayName(model?.provider)
+  const providers = use(MessageProvidersContext)
+  const fallbackProviderName = useProviderDisplayName(providers ? undefined : model?.provider)
+  const providerName =
+    providers && model?.provider ? getProviderInstanceDisplayName(providers.get(model.provider)) : fallbackProviderName
   const locale = i18n.resolvedLanguage
   const numberFormatter = useMemo(() => new Intl.NumberFormat(locale), [locale])
   const decimalFormatter = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }), [locale])
