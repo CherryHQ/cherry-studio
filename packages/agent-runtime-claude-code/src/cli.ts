@@ -53,7 +53,7 @@ export const claudeCli = {
         const id = 'orgId' in reply && typeof reply.orgId === 'string' ? reply.orgId : undefined
         const name = 'orgName' in reply && typeof reply.orgName === 'string' ? reply.orgName : undefined
         const workspace = id || name ? { id, name } : undefined
-        return { status: 'signed-in', ...(email || workspace ? { account: { email, workspace } } : {}) }
+        return email || workspace ? { status: 'signed-in', account: { email, workspace } } : { status: 'signed-in' }
       } catch {
         return { status: 'unknown' }
       }
@@ -93,6 +93,7 @@ const CLAUDE_PROVIDER_ENV_KEYS = ['ANTHROPIC_BASE_URL', ...CLAUDE_CREDENTIAL_ENV
 
 export function scheduledClaudeEnvironment(
   base: Record<string, string>,
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Parsed Claude settings JSON retains unvalidated user keys; only known provider env strings are extracted below.
   settings: Record<string, unknown> | undefined,
   overrides: Record<string, string>,
   merge: (...sources: Record<string, string>[]) => Record<string, string>
@@ -112,7 +113,7 @@ export function scheduledClaudeEnvironment(
     saved && typeof saved === 'object'
       ? Object.fromEntries(
           CLAUDE_PROVIDER_ENV_KEYS.flatMap((key) => {
-            const value = Reflect.get(saved, key)
+            const value = Object.getOwnPropertyDescriptor(saved, key)?.value
             return typeof value === 'string' ? [[key, value]] : []
           })
         )
