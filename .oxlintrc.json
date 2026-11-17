@@ -526,6 +526,7 @@
   "rules": {
     "anti-slop/no-reflect-apply": "error",
     "anti-slop/no-reduce-accumulator-copy": "error",
+    "anti-slop/no-unknown-type-aliases": "error",
     "copy/no-json-roundtrip": "error",
     "import/first": "error",
     "import-layout/no-block-comments-between-imports": "error",
