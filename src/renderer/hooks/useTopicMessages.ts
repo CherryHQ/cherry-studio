@@ -57,21 +57,26 @@ interface BranchProjection {
  */
 function bucketAssistantSiblingsByModel(members: SharedMessage[]): Map<string, SharedMessage[]> {
   const buckets = new Map<string, SharedMessage[]>()
+
   for (const m of members) {
     const key = resolveUniqueModelId(m.modelId, m.messageSnapshot?.model) ?? m.id
     const bucket = buckets.get(key)
+
     if (bucket) bucket.push(m)
     else buckets.set(key, [m])
   }
+
   return buckets
 }
 
 /** Pick the display member of an off-path model bucket: most recent sibling. */
 function pickLatest(bucket: SharedMessage[]): SharedMessage {
   let latest = bucket[0]
+
   for (let i = 1; i < bucket.length; i++) {
     if (compareMessageOrder(bucket[i], latest) > 0) latest = bucket[i]
   }
+
   return latest
 }
 
@@ -87,6 +92,7 @@ function pickDisplayMember(bucket: SharedMessage[], activeMessageId: string): Sh
 function projectBranchMessages(items: BranchMessage[]): BranchProjection {
   const displayMessages: DisplayBranchMessage[] = []
   const siblingsMap: Record<string, SharedMessage[]> = {}
+
   for (const item of items) {
     if (!item.siblingsGroup || item.siblingsGroup.length === 0) {
       displayMessages.push({ message: item.message, isActiveBranch: true })
@@ -94,29 +100,36 @@ function projectBranchMessages(items: BranchMessage[]): BranchProjection {
     }
 
     const members = [item.message, ...item.siblingsGroup]
+
     if (item.message.role === 'user') {
       displayMessages.push({ message: item.message, isActiveBranch: true })
       const group = members.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+
       for (const member of group) siblingsMap[member.id] = group
       continue
     }
 
     const buckets = bucketAssistantSiblingsByModel(members)
     const isMultiModelGroup = buckets.size > 1
+
     if (isMultiModelGroup) {
       for (const message of members.sort(compareMessageOrder)) {
         displayMessages.push({ message, isActiveBranch: message.id === item.message.id })
       }
+
       continue
     }
 
     const bucket = buckets.values().next().value!
     const message = pickDisplayMember(bucket, item.message.id)
     displayMessages.push({ message, isActiveBranch: message.id === item.message.id })
+
     if (bucket.length < 2) continue
     bucket.sort(compareMessageOrder)
+
     for (const member of bucket) siblingsMap[member.id] = bucket
   }
+
   return { displayMessages, siblingsMap }
 }
 
@@ -265,7 +278,7 @@ export function useTopicMessages(
     (view: ReturnType<typeof build>, changes: BranchMessage[]) => {
       if (!view.pagesBelongToTopic) return
       const uiMessages = view.uiMessages.slice()
-      let siblingsMap = view.siblingsMap
+      let nextSiblingsMap: typeof view.siblingsMap | undefined
       let pathMessages = view.pathMessages
       for (const entry of changes) {
         if (!branchBelongsToTopic(entry, topicId)) return
@@ -288,12 +301,12 @@ export function useTopicMessages(
           pathMessages[index] = member
         }
         if (entry.siblingsGroup?.length) {
-          if (siblingsMap === view.siblingsMap) siblingsMap = { ...siblingsMap }
-          for (const member of members) delete siblingsMap[member.id]
-          Object.assign(siblingsMap, group.siblingsMap)
+          nextSiblingsMap ??= { ...view.siblingsMap }
+          for (const member of members) delete nextSiblingsMap[member.id]
+          Object.assign(nextSiblingsMap, group.siblingsMap)
         }
       }
-      return { ...view, uiMessages, siblingsMap, pathMessages }
+      return { ...view, uiMessages, siblingsMap: nextSiblingsMap ?? view.siblingsMap, pathMessages }
     },
     [topicId]
   )
@@ -307,11 +320,14 @@ export function useTopicMessages(
   // abandons it. A retained error would otherwise deadlock a retried select-all
   // behind the !error gate, so starting also revalidates it away.
   const loadAllBaselineErrorRef = useRef<Error | undefined>(undefined)
+
   const startLoadAll = useCallback(() => {
     loadAllBaselineErrorRef.current = error
     setLoadAllRequested(true)
+
     if (error) void mutate()
   }, [error, mutate])
+
   useEffect(() => {
     if (enabled && loadAllRequested && hasNext && !isLoading && !isRefreshing && !error) {
       loadNext()
@@ -333,6 +349,7 @@ export function useTopicMessages(
   useEffect(() => {
     if (!enabled || !fetchOnMount) {
       setReadyTopicId(topicId)
+
       return
     }
 
@@ -421,6 +438,7 @@ function projectDisplayMessagesToUI(
 ): CherryUIMessage[] {
   return displayMessages.map(({ message, isActiveBranch }) => {
     const cached = cache.get(message)
+
     if (cached && cached.metadata?.isActiveBranch === isActiveBranch) return cached
     const projected = sharedMessageToUIMessage(message)
     projected.metadata = {
@@ -428,6 +446,7 @@ function projectDisplayMessagesToUI(
       isActiveBranch
     }
     cache.set(message, projected)
+
     return projected
   })
 }
