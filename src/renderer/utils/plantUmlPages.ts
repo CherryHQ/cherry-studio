@@ -43,8 +43,8 @@ export function splitPlantUmlPages(source: string): string[] {
   if (!sawNewpage) return [source]
   pages.push(current.join('\n'))
 
-  return pages
-    .map((page) => page.trim())
-    .filter((page) => page.length > 0)
-    .map((page) => `${open}\n${page}\n${close}`)
+  return pages.flatMap((page) => {
+    const trimmed = page.trim()
+    return trimmed.length > 0 ? [`${open}\n${trimmed}\n${close}`] : []
+  })
 }

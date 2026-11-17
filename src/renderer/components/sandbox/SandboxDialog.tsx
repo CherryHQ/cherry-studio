@@ -273,9 +273,9 @@ export default function SandboxDialog({
                               })
                             : t('settings.about.sandbox.diagnostics.not_run')}
                         {activeGroup !== group &&
-                          [...new Set(results.map((item) => item.status))]
-                            .filter((status) => status !== 'passed')
-                            .map((status) => <span key={status}> · {t(statusLabels[status])}</span>)}
+                          [...new Set(results.map((item) => item.status))].flatMap((status) =>
+                            status !== 'passed' ? [<span key={status}> · {t(statusLabels[status])}</span>] : []
+                          )}
                       </span>
                     </Button>
                   )

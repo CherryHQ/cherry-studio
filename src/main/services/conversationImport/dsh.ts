@@ -59,7 +59,7 @@ export const dshAdapter: HistorySourceAdapter = {
             filteredReason: session.filteredReason
           })
         }
-        const siblingIds = new Set(copies.map((copy) => copy.originalSessionId).filter(Boolean))
+        const siblingIds = new Set(copies.flatMap((copy) => (copy.originalSessionId ? [copy.originalSessionId] : [])))
         for (const copy of copies) {
           // A damaged header beside a known version must participate in validation of that session.
           const id = copy.originalSessionId || (siblingIds.size === 1 ? [...siblingIds][0] : undefined)

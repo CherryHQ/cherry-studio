@@ -282,9 +282,9 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       const children = created?.recovery.roots
       const opened = await connection.start(
         children
-          ? [...children]
-              .filter(([child, parent]) => child !== parent && parent === host.context.nativeThreadId)
-              .map(([child]) => child)
+          ? [...children].flatMap(([child, parent]) =>
+              child !== parent && parent === host.context.nativeThreadId ? [child] : []
+            )
           : []
       )
       if ('status' in opened) await connection.close()

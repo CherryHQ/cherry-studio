@@ -2442,9 +2442,10 @@ export class JobManager extends BaseService {
       logger.error('GC: pruneTerminalOlderThan failed', { err: (err as Error).message })
     }
     try {
-      const retainedTypes = [...this.handlers]
-        .filter(([, handler]) => handler.retainTerminalHistoryForTtl)
-        .map(([type]) => type)
+      const retainedTypes: string[] = []
+      for (const [type, handler] of this.handlers) {
+        if (handler.retainTerminalHistoryForTtl) retainedTypes.push(type)
+      }
       byCount = jobService.pruneTerminalKeepLatestPerSchedule(GC_KEEP_PER_SCHEDULE, retainedTypes)
     } catch (err) {
       logger.error('GC: pruneTerminalKeepLatestPerSchedule failed', { err: (err as Error).message })
