@@ -470,10 +470,10 @@ const CACHE_KEYS_DEP_SEPARATOR = '\u0000'
  * today. If a memory/persist-tier aggregation need appears, add another thin
  * shell here — do not export this core ahead of that consumer.
  */
-function useCacheKeysSelector<Values, Selection>(
-  keys: readonly string[],
-  subscribeKey: (key: string, onStoreChange: () => void) => () => void,
-  readKey: (key: string) => unknown,
+function useCacheKeysSelector<Key extends string, Value, Values, Selection>(
+  keys: readonly Key[],
+  subscribeKey: (key: Key, onStoreChange: () => void) => () => void,
+  readKey: (key: Key) => Value,
   selector: (values: Values) => Selection,
   isEqual: (a: Selection, b: Selection) => boolean
 ): Selection {
@@ -482,7 +482,7 @@ function useCacheKeysSelector<Values, Selection>(
   // rebuilds the subscription set and the snapshot closure together, keeping
   // the subscription set and the snapshot read set the same by construction.
   const keysDep = useMemo(() => keys.join(CACHE_KEYS_DEP_SEPARATOR), [keys])
-  const stableKeys = useMemo<readonly string[]>(
+  const stableKeys = useMemo<readonly Key[]>(
     () => [...keys],
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keysDep is the content identity of `keys`
     [keysDep]
@@ -527,7 +527,8 @@ function useCacheKeysSelector<Values, Selection>(
 const subscribeSharedKey = (key: string, onStoreChange: () => void): (() => void) =>
   cacheService.subscribe(key, onStoreChange)
 
-const readSharedKey = (key: string): unknown => cacheService.getSharedSnapshot(key as SharedCacheKey)
+const readSharedKey = <Key extends SharedCacheKey>(key: Key): InferSharedCacheValue<Key> | undefined =>
+  cacheService.getSharedSnapshot(key)
 
 /**
  * React hook for READ-ONLY aggregate observation of MULTIPLE cross-window
