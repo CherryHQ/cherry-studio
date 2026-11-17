@@ -149,7 +149,7 @@ Main 的 timeline 所有者接纳规范化的来源变化。一次应用直接�
 
 实时接纳入口按单个 part ID 更新。文本和 reasoning 使用 `open`、`append` 和 `finish`。`put` 只接收其他类型的 part。`open` 只创建一次空块，`append` 只添加后缀，`finish` 保留已累计的正文。已有 part 的类型固定。SDK 能指明目标块时，权威修正通过 `correct` 写回原地址。需要重新确定来源或顺序时才进入恢复。
 
-纯文本追加时，原生预览生产者在构建任何累积视图前直接给出变化的来源块身份和后缀。Main 将来源块解析为稳定的 part ID。实时追加处理只接收后缀及对应的 part 或其键。初始化、附着或恢复时构建有作用域的快照。在 `.oxlintrc.json` 中，用 `no-restricted-imports` 的文件级规则约束追加生产和处理模块，禁止导入全量视图类型、快照构建器、历史读取器及整消息 diff，包括其转导出。
+纯文本追加时，原生预览生产者在构建任何累积视图前直接给出变化的来源块身份和后缀。Main 将来源块解析为稳定的 part ID。实时追加处理只接收后缀及对应的 part 或其键。初始化、附着或恢复时构建有作用域的快照。在 `oxlint.config.ts` 中，用 `no-restricted-imports` 的文件级规则约束追加生产和处理模块，禁止导入全量视图类型、快照构建器、历史读取器及整消息 diff，包括其转导出。
 
 下面是 Pi、Main 和 Renderer 各自的调用签名。输入由调度器放置。Timeline 所有者在首次接纳时记录 `runId` 和 `pos`，正文写入沿用已有的 part 操作。通用的 `insert(item: TimelineItem)` 会允许调用方直接塞入整块文字或工具载荷，绕过实时写入约束。
 
@@ -224,7 +224,7 @@ Renderer 按变化的键通知对应的监听器，这些本地订阅共用该�
 
 #### 用 Oxlint 约束实时路径
 
-现有 [Oxlint 配置](../../../../.oxlintrc.json)对部分写入方法和导入路径有检查。把真正执行实时更新的函数及其能调用的 helper 都放进受约束的模块。覆盖三个原生解码入口、feed 发布、Main 的 part 写入、Renderer 更新存储的函数，以及根和子会话的实时 hook。`applyLiveParts()` 接收按键查询 part 和插入位置的两个函数，分别返回本次编辑所需的字段。行内顺序由连接持有，批次被拒绝或 revision 断档时也由连接负责恢复。
+现有 [Oxlint 配置](../../../../oxlint.config.ts)对部分写入方法和导入路径有检查。把真正执行实时更新的函数及其能调用的 helper 都放进受约束的模块。覆盖三个原生解码入口、feed 发布、Main 的 part 写入、Renderer 更新存储的函数，以及根和子会话的实时 hook。`applyLiveParts()` 接收按键查询 part 和插入位置的两个函数，分别返回本次编辑所需的字段。行内顺序由连接持有，批次被拒绝或 revision 断档时也由连接负责恢复。
 
 下面以只依赖本地契约的写入模块为例。每层列出它需要的模块和导出名，hook 可导入 `react` 和按键读取的接口。未列入的 barrel 即使为全量读取函数改名也无法导入。获准使用的混合 barrel 只开放列出的导出名。[Oxlint 导入规则](https://oxc.rs/docs/guide/usage/linter/rules/eslint/no-restricted-imports.html)
 

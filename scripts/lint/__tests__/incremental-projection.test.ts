@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import ts from 'typescript'
 import { expect, it } from 'vitest'
+
+import oxlintConfig from '../../../oxlint.config'
 
 it('restricts the installed live writers and selectors while permitting recovery in its own method', () => {
   const root = fileURLToPath(new URL('../../../', import.meta.url))
@@ -43,7 +44,8 @@ it('restricts the installed live writers and selectors while permitting recovery
   try {
     symlinkSync(join(root, 'node_modules'), join(directory, 'node_modules'))
     symlinkSync(join(root, 'scripts'), join(directory, 'scripts'))
-    writeFileSync(join(directory, '.oxlintrc.json'), readFileSync(join(root, '.oxlintrc.json')))
+    const repoConfigUrl = pathToFileURL(join(root, 'oxlint.config.ts')).href
+    writeFileSync(join(directory, 'oxlint.config.ts'), `export { default } from ${JSON.stringify(repoConfigUrl)}\n`)
     for (const [file, contents] of Object.entries(files)) {
       mkdirSync(dirname(join(directory, file)), { recursive: true })
       writeFileSync(join(directory, file), contents)
@@ -68,9 +70,7 @@ it('restricts the installed live writers and selectors while permitting recovery
 
 it('keeps the production paths covered by the incremental guards', () => {
   const root = fileURLToPath(new URL('../../../', import.meta.url))
-  const { config, error } = ts.readConfigFile(join(root, '.oxlintrc.json'), ts.sys.readFile)
-  expect(error).toBeUndefined()
-  for (const override of config.overrides) {
+  for (const override of oxlintConfig.overrides ?? []) {
     if (!override.rules?.['incremental-projection/addressed-writes']) continue
     for (const file of override.files) expect(existsSync(join(root, file)), file).toBe(true)
   }
