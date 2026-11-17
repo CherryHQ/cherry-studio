@@ -28,13 +28,18 @@ export const providerToolPlugin = (capability: ToolCapability, config: Record<st
       const userConfig = config[providerId] ?? {}
       const patch = resolved.factory(resolved.provider)(userConfig)
 
+      if (!patch.tools && !patch.providerOptions) return params
+
+      const nextParams = { ...params }
+
       if (patch.tools) {
-        params.tools = { ...params.tools, ...patch.tools }
-      }
-      if (patch.providerOptions) {
-        params.providerOptions = mergeProviderOptions(params.providerOptions, patch.providerOptions)
+        nextParams.tools = { ...params.tools, ...patch.tools }
       }
 
-      return params
+      if (patch.providerOptions) {
+        nextParams.providerOptions = mergeProviderOptions(params.providerOptions, patch.providerOptions)
+      }
+
+      return nextParams
     }
   })
