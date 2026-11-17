@@ -105,11 +105,14 @@ function sessionMembership(pages: SessionPage[]) {
 
 export function toAgentSessionUIMessage(row: AgentSessionMessageEntity): CherryUIMessage {
   const metadata: CherryUIMessage['metadata'] = {}
+
   if (row.createdAt) metadata.createdAt = row.createdAt
+
   if (row.updatedAt) metadata.updatedAt = row.updatedAt
   metadata.status = row.status
   if (row.data.importedHistory) metadata.importedHistory = row.data.importedHistory
   if (row.modelId) metadata.modelId = row.modelId
+
   if (row.messageSnapshot) metadata.messageSnapshot = row.messageSnapshot
   if (row.provenance) metadata.provenance = row.provenance
   if (row.stats) metadata.stats = row.stats
@@ -133,12 +136,16 @@ function dropSessionMessageFromPages(
 ): CursorPaginationResponse<AgentSessionMessageEntity>[] | undefined {
   if (!pages) return pages
   let mutated = false
+
   const nextPages = pages.map((page) => {
     const items = page.items.filter((item) => item.id !== messageId)
+
     if (items.length === page.items.length) return page
     mutated = true
+
     return { ...page, items }
   })
+
   return mutated ? nextPages : pages
 }
 
@@ -184,7 +191,9 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
   const { trigger: deleteMessageTrigger } = useMutation('DELETE', '/agent-sessions/:sessionId/messages/:messageId', {
     refresh: ({ args }) => [`/agent-sessions/${args!.params.sessionId}/messages`]
   })
+
   const { trigger: selectBranchTrigger } = useMutation('PUT', '/agent-sessions/:sessionId/branch')
+
   const setActiveBranch = useCallback(
     async (messageId: string) => {
       await selectBranchTrigger({ params: { sessionId }, body: { messageId } })
@@ -192,11 +201,13 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     },
     [mutate, selectBranchTrigger, sessionId]
   )
+
   const writeSessionMessagesCache = useWriteInfiniteCache('/agent-sessions/:sessionId/messages', {
     params: { sessionId },
     query: HISTORY_QUERY,
     limit: PAGE_SIZE
   })
+
   const inFlightDeletePromisesRef = useRef(new Map<string, Promise<void>>())
   const deleteQueuesRef = useRef(new Map<string, Promise<void>>())
   const locallyRemovedIds = useMemo(() => ({ ids: new Set<string>(), sessionId }), [sessionId]).ids
@@ -275,6 +286,7 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     () => (enabled ? membership.ids.map((id) => AGENT_SESSION_TURN_ORIGIN_CACHE_KEY(sessionId, id)) : []),
     [enabled, membership, sessionId]
   )
+
   const selectTurnOrigins = useCallback(
     (values: readonly (AutonomousTurnOrigin | null | undefined)[]) => {
       let origins = noTurnOrigins
@@ -287,6 +299,7 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     },
     [membership]
   )
+
   const turnOrigins = useSharedCacheSelector(turnOriginKeys, selectTurnOrigins)
   const projected = useRef(new WeakMap<AgentSessionMessageEntity, CherryUIMessage>()).current
   const project = useCallback(
@@ -323,19 +336,23 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     (view: ReturnType<typeof build>, changes: AgentSessionMessageEntity[]) => {
       const messages = view.messages.slice()
       const persistedPartsByMessageId = { ...view.persistedPartsByMessageId }
-      let historyActions = view.historyActions
+      let nextHistoryActions: typeof view.historyActions | undefined
       for (const row of changes) {
         const index = membership.byId.get(row.id)?.index
         if (index === undefined) return
         const message = project(row)
         messages[index] = message
         persistedPartsByMessageId[row.id] = message.parts
-        if (historyActions[row.id] !== row.historyActions) {
-          if (historyActions === view.historyActions) historyActions = { ...historyActions }
-          historyActions[row.id] = row.historyActions
+        if ((nextHistoryActions ?? view.historyActions)[row.id] !== row.historyActions) {
+          nextHistoryActions ??= { ...view.historyActions }
+          nextHistoryActions[row.id] = row.historyActions
         }
       }
-      return { messages, persistedPartsByMessageId, historyActions }
+      return {
+        messages,
+        persistedPartsByMessageId,
+        historyActions: nextHistoryActions ?? view.historyActions
+      }
     },
     [membership, project]
   )
@@ -354,11 +371,14 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
   // abandons it. A retained error would otherwise deadlock a retried select-all
   // behind the !error gate, so starting also revalidates it away.
   const loadAllBaselineErrorRef = useRef<Error | undefined>(undefined)
+
   const startLoadAll = useCallback(() => {
     loadAllBaselineErrorRef.current = error
     setLoadAllRequested(true)
+
     if (error) void mutate()
   }, [error, mutate])
+
   useEffect(() => {
     if (enabled && loadAllRequested && hasNext && !isLoading && !isRefreshing && !error) {
       loadNext()
@@ -376,12 +396,17 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
   const deleteMessage = useCallback(
     async (messageId: string): Promise<void> => {
       const deleteKey = `${sessionId}:${messageId}`
+
       if (locallyRemovedIds.has(messageId)) {
         await writeSessionMessagesCache((currentPages) => dropSessionMessageFromPages(currentPages, messageId))
+
         return
       }
+
       const inFlightDelete = inFlightDeletePromisesRef.current.get(deleteKey)
+
       if (inFlightDelete) return inFlightDelete
+
       if (!pages.some((page) => page.items.some((item) => item.id === messageId))) return
 
       const performDelete = async () => {
@@ -389,14 +414,17 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
         locallyRemovedIds.add(messageId)
         await writeSessionMessagesCache((currentPages) => dropSessionMessageFromPages(currentPages, messageId))
       }
+
       const previousDelete = deleteQueuesRef.current.get(sessionId)
       const deletePromise = previousDelete ? previousDelete.catch(() => undefined).then(performDelete) : performDelete()
       deleteQueuesRef.current.set(sessionId, deletePromise)
       inFlightDeletePromisesRef.current.set(deleteKey, deletePromise)
+
       try {
         await deletePromise
       } finally {
         inFlightDeletePromisesRef.current.delete(deleteKey)
+
         if (deleteQueuesRef.current.get(sessionId) === deletePromise) deleteQueuesRef.current.delete(sessionId)
       }
     },
