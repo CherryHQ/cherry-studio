@@ -483,10 +483,48 @@
       "globals": {
         "fetch": "readonly"
       }
+    },
+    {
+      "files": [
+        "**/__tests__/**",
+        "**/__mocks__/**",
+        "**/tests/**",
+        "**/test_utils/**",
+        "**/setupVitest.ts",
+        "packages/agent-behavior/src/contract/**",
+        "packages/agent-behavior/src/fake/**",
+        "scripts/e2e/**",
+        "scripts/test-doc2x-e2e.ts",
+        "scripts/utility-process-smoke/**",
+        "scripts/voice-runtime-smoke/**",
+        "**/*.{test,spec}.{js,jsx,ts,tsx,cjs,mjs,cts,mts}"
+      ],
+      "rules": {
+        "anti-slop/no-array-filter-map": "off",
+        "anti-slop/no-reduce-accumulator-copy": "off",
+        "anti-slop/no-chained-type-assertions": "off",
+        "anti-slop/no-conditional-empty-object-spread": "off",
+        "anti-slop/no-known-value-widening": "off",
+        "anti-slop/no-module-mocking": "off",
+        "anti-slop/no-object-parameters": "off",
+        "anti-slop/no-reflect-apply": "off",
+        "anti-slop/no-reflect-get": "off",
+        "anti-slop/no-runtime-typeof": "off",
+        "anti-slop/no-unsafe-dictionary-type": "off",
+        "anti-slop/no-shape-in-symbol-names": "off",
+        "anti-slop/no-unknown-parameters": "off",
+        "anti-slop/no-unknown-returns": "off",
+        "anti-slop/no-unknown-type-aliases": "off",
+        "anti-slop/no-widen-then-assert": "off",
+        "anti-slop/require-readable-spacing": "off",
+        "anti-slop/require-safety-comment-for-type-assertion": "off",
+        "oxc/no-accumulating-spread": "off"
+      }
     }
   ],
   "plugins": ["unicorn", "typescript", "oxc", "import"],
   "rules": {
+    "anti-slop/no-reflect-apply": "error",
     "copy/no-json-roundtrip": "error",
     "import/first": "error",
     "import-layout/no-block-comments-between-imports": "error",
