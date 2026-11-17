@@ -23,14 +23,15 @@ const id = z.union([z.string(), z.number()])
 const incomingCall = z.object({
   method: z.string(),
   id: id.optional(),
-  params: z.record(z.string(), z.unknown()).optional()
+  params: z.record(z.string(), z.json()).optional()
 })
 const incomingReply = z.union([
   z.object({ id, error: z.object({ code: z.number(), message: z.string(), data: z.unknown().optional() }) }),
   z.object({ id, result: z.unknown().nonoptional() })
 ])
 
-export type CodexServerCall = { method: string; params: Record<string, unknown> }
+export type CodexJsonObject = Record<string, z.output<ReturnType<typeof z.json>>>
+export type CodexServerCall = { method: string; params: CodexJsonObject }
 export type CodexIncomingRequest = CodexServerCall & { id: string | number }
 export type CodexRequestHandlers = {
   [M in keyof CodexServerReplies]?: (call: CodexIncomingRequest) => Promise<CodexServerReplies[M]>
@@ -40,6 +41,11 @@ export interface CodexClientHandlers {
   requests?: CodexRequestHandlers
   onDisconnect?(reason: Error): void
 }
+
+type CodexRpcFrame =
+  | { method: string; id?: JSONRPCRequest['id']; params?: unknown }
+  | { id: string | number; result: unknown }
+  | { id: string | number; error: { code: number; message: string; data?: unknown } }
 
 export function connectCodexAppServer(
   stdin: Writable,
@@ -51,7 +57,7 @@ export function connectCodexAppServer(
   const pendingReplies = new Set<Promise<void>>()
   let closed: Error | undefined
 
-  function write(frame: object): Promise<void> {
+  function write(frame: CodexRpcFrame): Promise<void> {
     if (closed) return Promise.reject(closed)
     return new Promise<void>((resolve, reject) => {
       stdin.write(JSON.stringify(frame) + '\n', (error) => (error ? reject(error) : resolve()))
