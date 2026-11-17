@@ -525,6 +525,7 @@
   "plugins": ["unicorn", "typescript", "oxc", "import"],
   "rules": {
     "anti-slop/no-reflect-apply": "error",
+    "anti-slop/no-reduce-accumulator-copy": "error",
     "copy/no-json-roundtrip": "error",
     "import/first": "error",
     "import-layout/no-block-comments-between-imports": "error",
