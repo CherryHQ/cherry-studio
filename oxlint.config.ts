@@ -542,7 +542,6 @@ export default defineConfig({
     'quality/no-conditional-empty-object-spread': 'off',
     'quality/no-known-value-widening': 'off',
     'quality/no-object-parameters': 'off',
-    'quality/no-reduce-accumulator-copy': 'off',
     'quality/no-reflect-get': 'off',
     'quality/no-unknown-returns': 'off',
     'quality/no-unknown-type-aliases': 'off',
