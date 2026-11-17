@@ -105,7 +105,7 @@ interface ToolCallState {
  * const outputStream = adapter.transform(aiSdkStream)
  * ```
  */
-export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
+export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk, OpenAiCompatibleCompletion> {
   private reasoningDetails?: JSONValue[]
   private encryptedContent?: string
   private createdTimestamp: number
