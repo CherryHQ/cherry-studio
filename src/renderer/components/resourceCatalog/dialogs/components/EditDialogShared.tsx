@@ -1,6 +1,6 @@
 import { Braces, Database, HelpCircle, X } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useCallback, useEffect, useRef } from 'react'
-import { type FieldValues, type UseFormReturn } from 'react-hook-form'
+import { type UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -45,14 +45,19 @@ const logger = loggerService.withContext('EditDialogShared')
 
 export const editDialogFormRowClassName =
   'grid min-w-0 grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-1 py-2.5'
+
 export const editDialogFormRowLabelClassName = 'justify-self-end font-normal text-muted-foreground text-[13px]'
+
 export const resourceDialogCloseButtonClassName =
   '[&_[data-slot=dialog-close]]:top-[9px] [&_[data-slot=dialog-close]]:right-3 [&_[data-slot=dialog-close]]:flex [&_[data-slot=dialog-close]]:size-[30px] [&_[data-slot=dialog-close]]:items-center [&_[data-slot=dialog-close]]:justify-center [&_[data-slot=dialog-close]]:rounded-lg [&_[data-slot=dialog-close]]:hover:bg-foreground/[0.08] [&_[data-slot=dialog-close]]:focus-visible:bg-foreground/[0.08] [&_[data-slot=dialog-close]]:focus-visible:ring-1 [&_[data-slot=dialog-close]]:focus-visible:ring-foreground/20 [&_[data-slot=dialog-close]]:focus-visible:ring-offset-0'
+
 export const resourceDialogHeaderClassName =
   'flex shrink-0 items-center gap-3 border-border-subtle border-b px-6 py-3.5 pr-12'
+
 export const resourceDialogTitleClassName = 'truncate text-sm'
 
 export type ModelLabelKey = 'modelId' | 'planModelId' | 'smallModelId' | 'contextCompressModelId'
+
 export type ModelLabels = Record<ModelLabelKey, string | null>
 
 export type EditDialogBaseProps = {
@@ -80,20 +85,18 @@ export const EDIT_DIALOG_PROMPT_MAX_HEIGHT = '50vh'
 
 export function getSelectedModelId(selection: UniqueModelId | Model | undefined): UniqueModelId | null {
   if (!selection) return null
+
   if (typeof selection === 'string') return selection
+
   return selection.id
 }
 
 export function getSelectedModelLabel(selection: UniqueModelId | Model | undefined): string | null {
   if (!selection) return null
-  if (typeof selection === 'string') return selection
-  return selection.name
-}
 
-export function setFormValues<TValues extends FieldValues>(form: UseFormReturn<TValues>, patch: Partial<TValues>) {
-  Object.entries(patch).forEach(([key, value]) => {
-    form.setValue(key as never, value as never, { shouldDirty: true })
-  })
+  if (typeof selection === 'string') return selection
+
+  return selection.name
 }
 
 /**
@@ -118,7 +121,7 @@ export function useDebouncedAutoSave({
   changeKey: string | null
   onSave: () => void | Promise<void>
   delay?: number
-}): { flush: () => Promise<void>; getPendingSave: () => Promise<void> | undefined } {
+}) {
   const onSaveRef = useRef(onSave)
   const changeKeyRef = useRef(changeKey)
   const saveTaskRef = useRef(new CoalescingTask())
@@ -133,9 +136,12 @@ export function useDebouncedAutoSave({
 
   const flush = useCallback((): Promise<void> => {
     const task = saveTaskRef.current
+
     if (task.promise && changeKeyRef.current === savedKeyRef.current) return task.promise
+
     return task.run(() => {
       savedKeyRef.current = changeKeyRef.current
+
       return onSaveRef.current()
     })
   }, [])
@@ -143,6 +149,7 @@ export function useDebouncedAutoSave({
   useEffect(() => {
     if (!enabled || changeKey === null) return
     const handle = setTimeout(() => void flush(), delay)
+
     return () => clearTimeout(handle)
   }, [enabled, changeKey, delay, flush])
 
@@ -173,6 +180,7 @@ const HelpIconButton = ({
     </Button>
   )
 }
+
 HelpIconButton.displayName = 'HelpIconButton'
 
 export function FieldLabelWithHelp({
@@ -191,6 +199,7 @@ export function FieldLabelWithHelp({
   formLabel?: boolean
 }) {
   const { t } = useTranslation()
+
   const labelContent = formLabel ? (
     <FormLabel className={cn('font-normal', labelClassName)}>{label}</FormLabel>
   ) : (
@@ -336,11 +345,13 @@ export function CompactModelField({
   const { model: resolvedModel } = useModelById(selectorValue)
   const selectedModel = resolvedModel?.id === selectorValue ? resolvedModel : undefined
   const labelFromState = modelLabels[name]
+
   const displayLabel =
     selectedModel?.name ??
     (labelFromState && labelFromState !== selectorValue ? labelFromState : parsedModelId?.modelId) ??
     emptyLabel ??
     t('library.config.basic.model_pick')
+
   const triggerModel =
     selectedModel ??
     (selectorValue && parsedModelId
@@ -388,11 +399,13 @@ export function CompactModelField({
                 onSettingsNavigate={onSettingsNavigate}
                 onSelect={(selection: UniqueModelId | Model | undefined) => {
                   const selectedModelId = getSelectedModelId(selection)
+
                   if (onModelChange) {
                     onModelChange(selectedModelId, typeof selection === 'string' ? undefined : selection)
                   } else {
                     field.onChange(selectedModelId ?? (name === 'modelId' ? null : ''))
                   }
+
                   const selectedLabel = getSelectedModelLabel(selection)
                   setModelLabels({ ...modelLabels, [name]: selectedLabel })
                 }}
@@ -421,11 +434,13 @@ export function CompactModelField({
                   aria-label={`${label} ${t('library.config.basic.model_clear')}`}
                   onClick={(event) => {
                     event.stopPropagation()
+
                     if (onModelChange) {
                       onModelChange(null)
                     } else {
                       field.onChange('')
                     }
+
                     setModelLabels({ ...modelLabels, [name]: null })
                   }}
                   className="-translate-y-1/2 pointer-events-none absolute top-1/2 right-1.5 flex size-5 min-h-0 shrink-0 items-center justify-center rounded-full bg-transparent p-0 text-muted-foreground opacity-0 shadow-none transition-[background-color,color,opacity] hover:bg-muted hover:text-foreground focus-visible:pointer-events-auto focus-visible:bg-muted focus-visible:text-foreground focus-visible:opacity-100 active:bg-muted group-focus-within/model-field:pointer-events-auto group-focus-within/model-field:opacity-100 group-hover/model-field:pointer-events-auto group-hover/model-field:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100">
@@ -453,6 +468,7 @@ export function CompactModelField({
 
 export function PromptVariablesPopover({ portalContainer }: { portalContainer: HTMLElement | null }) {
   const { t } = useTranslation()
+
   const copyVariable = (variable: string) => {
     navigator.clipboard
       .writeText(variable)
@@ -461,6 +477,7 @@ export function PromptVariablesPopover({ portalContainer }: { portalContainer: H
         logger.warn('Failed to copy prompt variable to clipboard', error as Error)
       })
   }
+
   return (
     <Popover>
       <PopoverTrigger asChild>

@@ -152,7 +152,7 @@ describe('DeepSeekHarnessService', () => {
       (
         _file: string,
         _args: string[],
-        _options: object,
+        _options: NodeChildProcess.ExecFileOptions,
         callback: (error: Error | null, stdout: string, stderr: string) => void
       ) => callback(null, '', '')
     )
@@ -762,7 +762,7 @@ describe('DeepSeekHarnessService', () => {
       (
         _file: string,
         _args: string[],
-        _options: object,
+        _options: NodeChildProcess.ExecFileOptions,
         callback: (error: Error | null, stdout: string, stderr: string) => void
       ) => {
         child.close(null, 'SIGTERM')

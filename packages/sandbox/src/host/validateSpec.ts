@@ -104,9 +104,18 @@ export function validateSpec(spec: SandboxSpec): SandboxSpec {
     channel: spec.channel,
     limits: { ...spec.limits }
   }
-  function freeze(value: object) {
+  type Freezable =
+    | SandboxSpec
+    | SandboxSpec['command']
+    | SandboxSpec['filesystem']
+    | SandboxSpec['command']['env']
+    | NonNullable<SandboxSpec['mounts']>[number]
+    | SandboxSpec['network']
+    | SandboxSpec['limits']
+    | readonly unknown[]
+  function freeze(value: Freezable) {
     Object.values(value).forEach((child) => {
-      if (child && typeof child === 'object') freeze(child)
+      if (child && typeof child === 'object') freeze(child as Freezable)
     })
     Object.freeze(value)
   }
