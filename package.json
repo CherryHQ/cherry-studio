@@ -272,6 +272,7 @@
     "@cherrystudio/system-speech": "workspace:*",
     "@cherrystudio/ui": "workspace:*",
     "@cherrystudio/web-search": "workspace:*",
+    "@cloudflare/oxlint-config": "0.2.0",
     "@codemirror/lang-json": "6.0.2",
     "@codemirror/language": "6.12.2",
     "@codemirror/lint": "6.9.5",

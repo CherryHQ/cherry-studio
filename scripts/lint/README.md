@@ -1,5 +1,25 @@
 # Lint rules
 
+## Quality rules (@cloudflare/oxlint-config)
+
+`oxlint.config.ts` extends `@cloudflare/oxlint-config` (built on `@nkzw/oxlint-config`) and runs in the existing Oxlint gate, including CI and `lint:fix`. Its 12 built-in `quality/*` rules and native `oxc/no-accumulating-spread` companion replace the earlier vendored `anti-slop` plugin:
+
+- `quality/no-reflect-apply`, `quality/no-reflect-get`
+- `quality/no-object-parameters`
+- `quality/no-array-filter-map`, `quality/no-reduce-accumulator-copy`, `oxc/no-accumulating-spread`
+- `quality/no-conditional-empty-object-spread`
+- `quality/no-unknown-type-aliases`, `quality/no-unknown-returns`
+- `quality/no-known-value-widening`, `quality/no-widen-then-assert`
+- `quality/no-chained-type-assertions`, `quality/no-unsafe-dictionary-type`
+
+All 12 `quality/*` rules and `oxc/no-accumulating-spread` are active as errors in production source. Newly introduced `@cloudflare/oxlint-config` rules that already pass across the repository stay active as errors; rules with pre-existing violations are temporarily set to `'off'` in `oxlint.config.ts` and enabled rule-by-rule following the preset's migration workflow.
+
+Test files and test-only directories (including `scripts/e2e/`, `scripts/utility-process-smoke/`, and `scripts/voice-runtime-smoke/`) disable `quality/*` rules and `oxc/no-accumulating-spread`. Invalid-input fixtures, partial native mocks, and historical test data have different constraints from production inputs; preserve substantive contract fixes without expanding fixtures solely to satisfy lint.
+
+Run `pnpm test:scripts scripts/lint/__tests__/anti-slop.test.ts` to verify all 12 `quality/*` rules, `oxc/no-accumulating-spread`, and test-file exemptions against `oxlint.config.ts`. Use `pnpm exec oxlint --deny-warnings <changed-files>` for scoped checks and run existing consumer tests for any modified contracts.
+
+These AST and lexical-scope rules do not perform cross-file TypeScript type analysis, establish accumulator ownership, or prove that all quadratic work is absent.
+
 ## Structured cloning
 
 The built-in Oxlint rules `no-restricted-globals` and `no-restricted-properties`
@@ -70,8 +90,7 @@ Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 The shadcn plugin is installed, but `no-raw-colors` and `no-unknown-classes` are
 currently disabled while existing callers are audited incrementally. The ScrollArea
 padding rule remains an error. Re-enabling shadcn warnings will block CI under
-`--deny-warnings`. Exact class exceptions retained in
-`.oxlintrc.json` cover existing global CSS and DOM hooks; they do not allow arbitrary
+`--deny-warnings`. Exact class exceptions retained in `oxlint.config.ts` cover existing global CSS and DOM hooks; they do not allow arbitrary
 Tailwind utilities. `outline-dot` and `outline-text` are descendant selector hooks,
 not raw outline colors. Undefined color utilities must use the semantic tokens in DESIGN.md.
 
