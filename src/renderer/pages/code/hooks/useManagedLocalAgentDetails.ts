@@ -110,23 +110,27 @@ export function useManagedLocalAgentDetails(selectedCliTool: CodeCli.OPENCLAW | 
   const providerById = new Map(providers.map((p) => [p.id, p]))
   const modelOptions = supportedProviders
     .filter((provider) => !isDeepSeekHarnessTool || isApiGatewayProviderId(provider.id))
-    .flatMap((provider) =>
-      [...modelById.values()].filter(makeModelFilter(provider.id)).map((model) => {
+    .flatMap((provider) => {
+      const matchesModel = makeModelFilter(provider.id)
+      return [...modelById.values()].flatMap((model) => {
+        if (!matchesModel(model)) return []
         const sourceProvider = providerById.get(model.providerId)
         const name = model.name || model.id
-        return {
-          id: JSON.stringify([provider.id, model.id]),
-          name: !isDeepSeekHarnessTool && isApiGatewayProviderId(provider.id) ? `${name} · ${provider.name}` : name,
-          providerId: model.providerId,
-          apiModelId: model.apiModelId,
-          group: getProviderDisplayName(sourceProvider) || getProviderDisplayNameById(model.providerId),
-          source: 'gateway' as const,
-          tags: getModelDisplayTags(model, undefined, sourceProvider),
-          provider,
-          model
-        }
+        return [
+          {
+            id: JSON.stringify([provider.id, model.id]),
+            name: !isDeepSeekHarnessTool && isApiGatewayProviderId(provider.id) ? `${name} · ${provider.name}` : name,
+            providerId: model.providerId,
+            apiModelId: model.apiModelId,
+            group: getProviderDisplayName(sourceProvider) || getProviderDisplayNameById(model.providerId),
+            source: 'gateway' as const,
+            tags: getModelDisplayTags(model, undefined, sourceProvider),
+            provider,
+            model
+          }
+        ]
       })
-    )
+    })
 
   return {
     modelList: {

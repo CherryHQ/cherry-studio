@@ -114,9 +114,9 @@ export class FileEditSessionManager {
     this.composing = value
   }
   private publishInventory(): void {
-    this.inventory = [...this.sessions.values()]
-      .filter((session) => !session.attachments.size && (session.snapshot.isDirty || !!session.snapshot.saveError))
-      .map((session) => session.snapshot)
+    this.inventory = [...this.sessions.values()].flatMap((session) =>
+      !session.attachments.size && (session.snapshot.isDirty || !!session.snapshot.saveError) ? [session.snapshot] : []
+    )
     for (const listener of this.inventoryListeners) listener()
   }
   async recover(sessionId: string, action: 'retry' | 'discard'): Promise<void> {
@@ -163,18 +163,17 @@ export class FileEditSessionManager {
         const supersededPaths = options?.supersededPaths ?? []
         finishing ??= (async () => {
           try {
+            const attachedSessions = affected.filter((session) => session.attachments.size)
             await Promise.all(
-              affected
-                .filter((session) => session.attachments.size)
-                .map((session) => {
-                  const locator = session.snapshot.locator
-                  const superseded = supersededPaths.some((path) => locator === path || locator.startsWith(`${path}/`))
-                  if (superseded) {
-                    session.superseded = true
-                    return Promise.resolve()
-                  }
-                  return this.invalidate(session, true)
-                })
+              attachedSessions.map((session) => {
+                const locator = session.snapshot.locator
+                const superseded = supersededPaths.some((path) => locator === path || locator.startsWith(`${path}/`))
+                if (superseded) {
+                  session.superseded = true
+                  return Promise.resolve()
+                }
+                return this.invalidate(session, true)
+              })
             )
           } finally {
             unseal()

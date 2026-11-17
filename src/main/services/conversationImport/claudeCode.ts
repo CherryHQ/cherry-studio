@@ -173,7 +173,7 @@ export const claudeCodeAdapter: HistorySourceAdapter = {
     }
     const messages = records.filter((r) => ['user', 'assistant', 'system'].includes(r.type) && r.message)
     const parentIds = new Set(records.flatMap((r) => (r.parentUuid ? [r.parentUuid] : [])))
-    let branches = messages.filter((r) => r.uuid && !parentIds.has(r.uuid)).map((r) => r.uuid!)
+    let branches = messages.flatMap((r) => (r.uuid && !parentIds.has(r.uuid) ? [r.uuid] : []))
     // A metadata node can be the leaf; resolve it to its nearest message ancestor.
     for (const record of records.filter((r) => r.uuid && !parentIds.has(r.uuid) && !r.message)) {
       let cursor: RecordEntry | undefined = record

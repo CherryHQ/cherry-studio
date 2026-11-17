@@ -54,13 +54,17 @@ export class MxcBackend implements SandboxBackend {
         const assessment = probe(request)
         if (assessment.error || !assessment.tier)
           throw new SandboxError('BACKEND_UNAVAILABLE', assessment.error ?? 'No Windows isolation tier is available')
-        base.requirements = ['prepare-system-drive', 'prepare-null-device']
-          .filter((command) => assessment.warnings.some((warning) => warning.includes(`wxc-host-prep ${command}`)))
-          .map((command) => ({
-            code: command,
-            message: `Run the packaged wxc-host-prep.exe ${command} as administrator`,
-            adminRequired: true
-          }))
+        base.requirements = ['prepare-system-drive', 'prepare-null-device'].flatMap((command) =>
+          assessment.warnings.some((warning) => warning.includes(`wxc-host-prep ${command}`))
+            ? [
+                {
+                  code: command,
+                  message: `Run the packaged wxc-host-prep.exe ${command} as administrator`,
+                  adminRequired: true
+                }
+              ]
+            : []
+        )
         effectivePolicy.limitations = [...(effectivePolicy.limitations ?? []), ...assessment.warnings]
         if (base.requirements.length)
           return {

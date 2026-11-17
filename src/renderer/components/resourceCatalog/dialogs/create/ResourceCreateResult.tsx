@@ -292,7 +292,7 @@ export function ResourceCreateResultView({
 
   const namesOf = (items: readonly { id: string; name: string }[], ids: readonly string[], empty: string) => {
     const selected = new Set(ids)
-    const names = items.filter((item) => selected.has(item.id)).map((item) => item.name)
+    const names = items.flatMap((item) => (selected.has(item.id) ? [item.name] : []))
     // Intl.ListFormat adds "and"/"和" before the last item, which reads wrong for a name list.
     return names.length > 0 ? names.join(t('library.config.dialogs.create.result.list_separator')) : empty
   }

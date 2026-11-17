@@ -329,7 +329,7 @@ const REASONING_LABEL: Record<ReasoningEffortOption, () => string> = {
 }
 
 /** What a field compares by: changing the display text alone (a truncated prompt) must still count. */
-function rawValue(field: SummaryField, form: AgentFormState): unknown {
+function rawValue(field: SummaryField, form: AgentFormState) {
   switch (field) {
     case 'avatar':
       return form.avatar
@@ -451,7 +451,8 @@ function isChanged(field: SummaryField, before: AgentFormState, after: AgentForm
 
 /** Each changed field as `field: current → new`, with both sides distinguishable even when they shorten alike. */
 function describeChanges(before: AgentFormState, after: AgentFormState): string[] {
-  return SUMMARY_FIELDS.filter((field) => isChanged(field, before, after)).map((field) => {
+  return SUMMARY_FIELDS.flatMap((field) => {
+    if (!isChanged(field, before, after)) return []
     let from = displayValue(field, before)
     let to = displayValue(field, after)
     if (from === to && (field === 'name' || field === 'description' || field === 'instructions')) {
@@ -461,19 +462,18 @@ function describeChanges(before: AgentFormState, after: AgentFormState): string[
       from = `${from} (${before[field]})`
       to = `${to} (${after[field]})`
     }
-    return t('agent.config_tool.summary.change', { field: FIELD_LABEL[field](), from, to })
+    return [t('agent.config_tool.summary.change', { field: FIELD_LABEL[field](), from, to })]
   })
 }
 
 /** Texts in full whenever the summary line shortened or reflowed them, so an approval can compare the real values. */
 function fullTextChanges(before: AgentFormState, after: AgentFormState) {
-  return (['name', 'description', 'instructions'] as const)
-    .filter((field) => before[field] !== after[field])
-    .filter((field) => {
-      const shownAsIs = (form: AgentFormState) => !form[field] || displayValue(field, form) === form[field]
-      return !shownAsIs(before) || !shownAsIs(after)
-    })
-    .map((field) => ({ field: FIELD_LABEL[field](), from: before[field], to: after[field] }))
+  return (['name', 'description', 'instructions'] as const).flatMap((field) => {
+    if (before[field] === after[field]) return []
+    const shownAsIs = (form: AgentFormState) => !form[field] || displayValue(field, form) === form[field]
+    if (shownAsIs(before) && shownAsIs(after)) return []
+    return [{ field: FIELD_LABEL[field](), from: before[field], to: after[field] }]
+  })
 }
 
 /** The reasoning effort a model change will make the service store, which no input field shows. */
@@ -505,12 +505,13 @@ function planReasoningEffort(agent: AgentEntity, before: AgentFormState, after: 
 
 /** The card already shows the avatar, name and description; model and permission always matter. */
 function describeCreated(blank: AgentFormState, created: AgentFormState): string[] {
-  return SUMMARY_FIELDS.filter(
-    (field) =>
-      field === 'model' ||
-      field === 'permissionMode' ||
-      (field !== 'avatar' && field !== 'name' && field !== 'description' && isChanged(field, blank, created))
-  ).map((field) => setLine(field, created))
+  return SUMMARY_FIELDS.flatMap((field) =>
+    field === 'model' ||
+    field === 'permissionMode' ||
+    (field !== 'avatar' && field !== 'name' && field !== 'description' && isChanged(field, blank, created))
+      ? [setLine(field, created)]
+      : []
+  )
 }
 
 function agentHighlights(form: AgentFormState): string[] {
@@ -751,7 +752,14 @@ type ConfigPlan = {
   [K in AgentConfigToolKind]: { kind: K; data: ConfigPlanData[K]; preview: AgentConfigChangePreview }
 }[AgentConfigToolKind]
 
-const shownPlans = new Map<string, { originalInput: Record<string, unknown>; plan: ConfigPlan }>()
+type ToolCallInput = NonNullable<ReturnType<typeof toolApprovalRegistry.peekCall>>['originalInput']
+type ToolUpdatedInput = NonNullable<DispatchDecision['updatedInput']>
+type PreparedAgentConfigApproval = {
+  decision: DispatchDecision
+  executionInput?: () => ToolUpdatedInput
+}
+
+const shownPlans = new Map<string, { originalInput: ToolCallInput; plan: ConfigPlan }>()
 const approvedPlans = new Map<string, { plan: ConfigPlan; expiresAt: number }>()
 const EXECUTION_TTL_MS = 5 * 60_000
 const STALE_APPROVAL_REASON =
@@ -816,7 +824,9 @@ export function previewAgentConfigChange(approvalId: string): AgentConfigChangeP
       if (!agentId) throw new Error(`Session has no Agent: ${call.sessionId}`)
       const data = planAgentUpdate(agentId, settings, { self })
       const { summary, details } = data
-      prepared = { kind, data, preview: { ok: true, summary, ...(details.length ? { details } : {}) } }
+      const preview: Extract<AgentConfigChangePreview, { ok: true }> = { ok: true, summary }
+      if (details.length) preview.details = details
+      prepared = { kind, data, preview }
     }
     shownPlans.set(approvalId, { originalInput: call.originalInput, plan: prepared })
     return prepared.preview
@@ -830,10 +840,7 @@ export function previewAgentConfigChange(approvalId: string): AgentConfigChangeP
 export function prepareAgentConfigApproval(
   approvalId: string,
   decision: DispatchDecision
-): {
-  decision: DispatchDecision
-  executionInput?: () => Record<string, unknown>
-} {
+): PreparedAgentConfigApproval {
   const call = toolApprovalRegistry.peekCall(approvalId)
   const name = call && parseFunctionCallToolName(call.toolName)
   const kind = name && getAgentConfigToolKind(name.serverPart, name.toolPart)
