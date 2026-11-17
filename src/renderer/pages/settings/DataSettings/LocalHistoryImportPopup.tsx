@@ -260,17 +260,17 @@ export function LocalHistoryImportDialog({ source, open, resolve }: Props) {
         ...(current ?? []).filter((result) => !outcomes.some((outcome) => outcome.ref === result.ref)),
         ...nextResults
       ])
-      const completed = new Set(
-        nextResults
-          .filter(
-            (outcome) =>
-              outcome.status === 'imported' ||
-              outcome.status === 'existing' ||
-              outcome.status === 'filtered' ||
-              outcome.terminal
-          )
-          .map((outcome) => outcome.ref)
-      )
+      const completed = new Set<string>()
+      for (const outcome of nextResults) {
+        if (
+          outcome.status === 'imported' ||
+          outcome.status === 'existing' ||
+          outcome.status === 'filtered' ||
+          outcome.terminal
+        ) {
+          completed.add(outcome.ref)
+        }
+      }
       setSelections((current) => current.filter((selection) => !completed.has(selection.ref)))
       hasIssues ||= outcomes.some(
         (result) => result.status === 'failed' || result.status === 'unprocessed' || result.initialization === 'failed'
@@ -390,10 +390,10 @@ export function LocalHistoryImportDialog({ source, open, resolve }: Props) {
                             setReviewItems([])
                             setSelections([])
                             setScan(undefined)
-                            const found = await ipcApi.request('conversation_import.discover', {
-                              source,
-                              ...(root ? { root } : {})
-                            })
+                            const found = await ipcApi.request(
+                              'conversation_import.discover',
+                              root ? { source, root } : { source }
+                            )
                             setDisplayLimit(100)
                             setScan(found)
                             setResults((current) => current?.filter((result) => result.status !== 'filtered'))

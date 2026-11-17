@@ -232,7 +232,13 @@ export const ComposerToolbarShortcuts = ({
       if (!candidateById.has(candidate.id)) candidateOrder.push(candidate.id)
       candidateById.set(candidate.id, candidate)
     }
-    return candidateOrder.filter((id) => !hiddenIds?.includes(id)).map((id) => candidateById.get(id)!)
+    const resolved: ShortcutCandidate[] = []
+    for (const id of candidateOrder) {
+      if (hiddenIds?.includes(id)) continue
+      const candidate = candidateById.get(id)
+      if (candidate) resolved.push(candidate)
+    }
+    return resolved
   }, [
     customTools,
     hiddenIds,

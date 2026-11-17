@@ -560,7 +560,7 @@ export class ChildThreadProjection {
       }
     }
     const mappings = new Map([...Object.entries(this.nativeIds), ...this.productIds])
-    const retained = new Set([...mappings].filter(([source]) => !this.removed.has(source)).map(([, id]) => id))
+    const retained = new Set([...mappings].flatMap(([source, id]) => (!this.removed.has(source) ? [id] : [])))
     for (const source of this.removed) {
       const id = mappings.get(source)
       if (id && !retained.has(id)) next.delete(id)
@@ -577,9 +577,9 @@ export class ChildThreadProjection {
     next = new Map(order.map((id) => [id, next.get(id)!]))
     this.composeSources(current.messages)
     const retainedSources = new Set(
-      [...(this.history?.messages ?? []), ...current.messages]
-        .filter((message) => !this.removed.has(message.id))
-        .map((message) => mappings.get(message.id))
+      [...(this.history?.messages ?? []), ...current.messages].flatMap((message) =>
+        this.removed.has(message.id) ? [] : [mappings.get(message.id)]
+      )
     )
     for (const id of this.materialized.keys()) if (!retainedSources.has(id)) this.materialized.delete(id)
     const changed = [...next.values()].filter((message) => !storedEqual(message, this.saved.get(message.id)))

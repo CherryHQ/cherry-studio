@@ -144,22 +144,19 @@ function getSlashCompletion(commands: readonly SlashCompletionCommand[], query: 
       offset: query.length + 1 - partial.length,
       items:
         exact && subcommands && !subcommands.includes(partial)
-          ? subcommands
-              .filter((value) => value.startsWith(partial))
-              .map((label) => {
-                const key = exact.builtin === true && SLASH_SUBCOMMAND_DESCRIPTION_KEYS[`${exact.command} ${label}`]
-                return { label, description: key ? t(key) : undefined }
-              })
+          ? subcommands.flatMap((label) => {
+              if (!label.startsWith(partial)) return []
+              const key = exact.builtin === true && SLASH_SUBCOMMAND_DESCRIPTION_KEYS[`${exact.command} ${label}`]
+              return [{ label, description: key ? t(key) : undefined }]
+            })
           : []
     }
   }
 
   if (exact) return { offset: 0, items: [] }
-  const items = commands
-    .filter(
-      ({ command, aliases }) => command.startsWith(commandName) || aliases?.some((alias) => alias.startsWith(name))
-    )
-    .map(({ command: label, description }) => ({ label, description }))
+  const items = commands.flatMap(({ command: label, description, aliases }) =>
+    label.startsWith(commandName) || aliases?.some((alias) => alias.startsWith(name)) ? [{ label, description }] : []
+  )
   return items.length ? { offset: 0, items } : undefined
 }
 
@@ -467,19 +464,22 @@ function getComposerUnifiedPanelSearchText(
 const getTokenIds = (tokens: readonly ComposerDraftToken[]) => new Set(tokens.map((token) => token.id))
 const getTrackedTokenSignature = (tokens: readonly ComposerSerializedToken[]) =>
   tokens
-    .filter((token) => isComposerInputTokenKind(token.kind))
-    .map((token) =>
-      JSON.stringify([
-        token.kind,
-        token.id,
-        token.label,
-        token.icon,
-        token.description,
-        token.index,
-        token.textOffset,
-        token.promptText,
-        token.payload
-      ])
+    .flatMap((token) =>
+      isComposerInputTokenKind(token.kind)
+        ? [
+            JSON.stringify([
+              token.kind,
+              token.id,
+              token.label,
+              token.icon,
+              token.description,
+              token.index,
+              token.textOffset,
+              token.promptText,
+              token.payload
+            ])
+          ]
+        : []
     )
     .join('\n')
 

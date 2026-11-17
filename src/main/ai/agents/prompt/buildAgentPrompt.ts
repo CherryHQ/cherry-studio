@@ -139,8 +139,10 @@ export async function buildAgentPrompt({
     ] satisfies [string, AgentPromptBlockKind, string | undefined][]
   ).flatMap(([key, kind, text]) => (text ? [{ key, kind, text }] : []))
   const append = blocks
-    .map(({ key, text }) => (isEditablePromptSection(key) ? (overrides?.[key] ?? text) : text))
-    .filter(Boolean)
+    .flatMap(({ key, text }) => {
+      const value = isEditablePromptSection(key) ? (overrides?.[key] ?? text) : text
+      return value ? [value] : []
+    })
     .join('\n\n')
 
   if (parts.base.kind === 'custom' && parts.base.content) {

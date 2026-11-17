@@ -9,21 +9,20 @@ function unplacedAgentRunInputs(rows: readonly HistoryRow[]): Set<string> {
   const claimed = new Set(rows.flatMap((row) => (row.role === 'user' && row.replyId ? [row.replyId] : [])))
   const completed = rows.filter((row) => row.role === 'assistant' && row.status === 'success' && row.data.runtimeAnchor)
   const completedRuns = new Set(completed.map((row) => row.id))
-  const legacyInputs = new Set(completed.filter((row) => !claimed.has(row.id)).map((row) => row.parentId))
+  const legacyInputs = new Set(completed.flatMap((row) => (claimed.has(row.id) ? [] : [row.parentId])))
   return new Set(
-    rows
-      .filter(
-        (row) =>
-          row.role === 'user' &&
-          row.pos === null &&
-          !row.data.nativePlaced &&
-          !row.data.locallyHandled &&
-          !row.data.importedHistory &&
-          (row.inputContextId !== null || row.nativeInputId !== null) &&
-          !legacyInputs.has(row.id) &&
-          !(row.replyId && completedRuns.has(row.replyId))
-      )
-      .map((row) => row.id)
+    rows.flatMap((row) =>
+      row.role === 'user' &&
+      row.pos === null &&
+      !row.data.nativePlaced &&
+      !row.data.locallyHandled &&
+      !row.data.importedHistory &&
+      (row.inputContextId !== null || row.nativeInputId !== null) &&
+      !legacyInputs.has(row.id) &&
+      !(row.replyId && completedRuns.has(row.replyId))
+        ? [row.id]
+        : []
+    )
   )
 }
 

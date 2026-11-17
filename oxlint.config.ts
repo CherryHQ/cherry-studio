@@ -536,7 +536,6 @@ export default defineConfig({
     }
   ],
   rules: {
-    'quality/no-array-filter-map': 'off',
     'quality/no-chained-type-assertions': 'off',
     'quality/no-conditional-empty-object-spread': 'off',
     'quality/no-known-value-widening': 'off',
