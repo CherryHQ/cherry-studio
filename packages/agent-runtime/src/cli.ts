@@ -114,7 +114,7 @@ export function parseBooleanLoginStatus(output: string, field: string): RuntimeA
   try {
     const result: unknown = JSON.parse(output)
     if (result && typeof result === 'object') {
-      const value: unknown = Reflect.get(result, field)
+      const value = Object.getOwnPropertyDescriptor(result, field)?.value
       if (typeof value === 'boolean') return { status: value ? 'signed-in' : 'signed-out' }
     }
   } catch {
@@ -163,8 +163,10 @@ export {
 export interface JsonModelProfile<Target extends string = string> {
   format: 'json'
   target: Target
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Parsed JSONC config documents preserve unvalidated user/foreign keys; each adapter validates only fields it reads.
   readModel(document: Record<string, unknown>): string | undefined
   writeModel(
+    // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Parsed JSONC config documents preserve unvalidated user/foreign keys; each adapter validates only fields it reads.
     document: Record<string, unknown>,
     model: string | undefined,
     invalidModel: () => never
@@ -174,7 +176,9 @@ export interface JsonModelProfile<Target extends string = string> {
 export interface TomlModelProfile<Target extends string = string> {
   format: 'toml'
   target: Target
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Parsed TOML documents contain unvalidated native/TomlTable fields; each adapter validates only fields it reads.
   readModel(document: Record<string, unknown>): string | undefined
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Parsed TOML documents contain unvalidated native/TomlTable fields; each adapter validates only fields it reads.
   writeModel(document: Record<string, unknown>, model: string | undefined): void
 }
 
@@ -190,6 +194,8 @@ export function tomlModelField<Target extends string>(target: Target, key: strin
   }
 }
 
+// oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Helper narrows unknown JSON/YAML/TOML objects into a dictionary so adapters can inspect named fields safely.
 export function cliConfigRecord(value: unknown): Record<string, unknown> | undefined {
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Non-array object check at the external config boundary; adapters validate individual keys on read.
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
 }
