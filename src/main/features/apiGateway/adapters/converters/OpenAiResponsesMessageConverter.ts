@@ -22,7 +22,7 @@ import type { IMessageConverter, StreamTextOptions } from '../interfaces'
 import { openAiOutput } from './openAiOutput'
 import type { ReasoningEffort } from './providerOptionsMapper'
 import { mapReasoningEffortToProviderOptions } from './providerOptionsMapper'
-import { isBlankToolName } from './toolName'
+import { nonBlankToolNameSchema } from './toolName'
 
 const logger = loggerService.withContext('OpenAiResponsesMessageConverter')
 
@@ -168,17 +168,24 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
 
     const reserved = new Set<string>()
     for (const toolDef of tools) {
-      if (toolDef.type === 'function' && !isBlankToolName(toolDef.name)) reserved.add(toolDef.name)
+      if (toolDef.type === 'function') {
+        const name = nonBlankToolNameSchema.safeParse(toolDef.name)
+        if (name.success) reserved.add(name.data)
+      }
     }
 
     for (const toolDef of tools as readonly unknown[]) {
-      if (!isNamespaceToolDefinition(toolDef) || isBlankToolName(toolDef.name)) continue
+      if (!isNamespaceToolDefinition(toolDef)) continue
+      const namespace = nonBlankToolNameSchema.safeParse(toolDef.name)
+      if (!namespace.success) continue
       for (const sub of toolDef.tools) {
-        if (!isNamespaceSubtool(sub) || isBlankToolName(sub.name)) continue
-        const flatName = nextAvailableToolName(`${toolDef.name}__${sub.name}`, reserved)
+        if (!isNamespaceSubtool(sub)) continue
+        const subName = nonBlankToolNameSchema.safeParse(sub.name)
+        if (!subName.success) continue
+        const flatName = nextAvailableToolName(`${namespace.data}__${subName.data}`, reserved)
         reserved.add(flatName)
-        this.namespacedTools.set(flatName, { name: sub.name, namespace: toolDef.name })
-        this.scopedToolNames.set(`${toolDef.name}\0${sub.name}`, flatName)
+        this.namespacedTools.set(flatName, { name: subName.data, namespace: namespace.data })
+        this.scopedToolNames.set(`${namespace.data}\0${subName.data}`, flatName)
       }
     }
   }
@@ -219,10 +226,8 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
     for (const item of inputArray) {
       if ('type' in item && item.type === 'function_call' && 'call_id' in item && 'name' in item) {
         const funcCall = item as OpenAI.Responses.ResponseFunctionToolCall & { namespace?: unknown }
-        const ns =
-          typeof funcCall.namespace === 'string' && !isBlankToolName(funcCall.namespace)
-            ? funcCall.namespace
-            : undefined
+        const nsParsed = nonBlankToolNameSchema.safeParse(funcCall.namespace)
+        const ns = nsParsed.success ? nsParsed.data : undefined
         const resolvedName = ns
           ? (this.scopedToolNames.get(`${ns}\0${funcCall.name}`) ?? `${ns}__${funcCall.name}`)
           : funcCall.name
@@ -412,7 +417,8 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
 
     for (const [index, toolDef] of tools.entries()) {
       if (toolDef.type === 'function') {
-        if (isBlankToolName(toolDef.name)) {
+        const name = nonBlankToolNameSchema.safeParse(toolDef.name)
+        if (!name.success) {
           droppedTools.push({
             index,
             path: `tools[${index}].name`,
@@ -431,13 +437,14 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
         })
         if (typeof funcTool.strict === 'boolean') aiTool.strict = funcTool.strict
 
-        aiSdkTools[funcTool.name] = aiTool
+        aiSdkTools[name.data] = aiTool
         continue
       }
 
       const rawToolDef: unknown = toolDef
       if (isNamespaceToolDefinition(rawToolDef)) {
-        if (isBlankToolName(rawToolDef.name)) {
+        const namespace = nonBlankToolNameSchema.safeParse(rawToolDef.name)
+        if (!namespace.success) {
           droppedTools.push({
             index,
             path: `tools[${index}].name`,
@@ -448,7 +455,8 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
         }
         for (const [subIndex, sub] of rawToolDef.tools.entries()) {
           if (!isNamespaceSubtool(sub)) continue
-          if (isBlankToolName(sub.name)) {
+          const subName = nonBlankToolNameSchema.safeParse(sub.name)
+          if (!subName.success) {
             droppedTools.push({
               index,
               path: `tools[${index}].tools[${subIndex}].name`,
@@ -458,10 +466,11 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
             continue
           }
           const flatName =
-            this.scopedToolNames.get(`${rawToolDef.name}\0${sub.name}`) ?? `${rawToolDef.name}__${sub.name}`
+            this.scopedToolNames.get(`${namespace.data}\0${subName.data}`) ?? `${namespace.data}__${subName.data}`
           const schema = sub.parameters ?? { type: 'object' as const }
           const aiTool = tool({
-            description: sub.description || (rawToolDef.description ? `${rawToolDef.description}: ${sub.name}` : ''),
+            description:
+              sub.description || (rawToolDef.description ? `${rawToolDef.description}: ${subName.data}` : ''),
             inputSchema: jsonSchema(schema)
           })
           if (typeof sub.strict === 'boolean') aiTool.strict = sub.strict
