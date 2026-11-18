@@ -5,7 +5,7 @@
  * Uses generics for type-safe converter creation.
  */
 
-import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
+import type { MessageCountTokensParams, MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 
 import type { ReasoningCacheReaders } from '../../reasoningCache'
 import { AnthropicMessageConverter } from '../converters/AnthropicMessageConverter'
@@ -26,6 +26,10 @@ export type InputParamsMap = {
   'openai-responses': ResponsesCreateParams
   gemini: GeminiGenerateContentRequest
 }
+
+/** Count requests share prompt conversion, while generation option extraction still needs a generation request. */
+type AnthropicConverter = IMessageConverter<MessageCreateParams> &
+  Pick<IMessageConverter<MessageCountTokensParams>, 'toUIMessages' | 'toAiSdkTools'>
 
 /**
  * Message Converter Factory
@@ -51,20 +55,29 @@ export class MessageConverterFactory {
    * @param options - Optional converter options
    * @returns A typed message converter instance
    */
-  static create<T extends InputFormat>(
-    format: T,
+  static create(format: 'anthropic', options?: ReasoningCacheReaders): AnthropicConverter
+  static create<T extends InputFormat>(format: T, options?: ReasoningCacheReaders): IMessageConverter<InputParamsMap[T]>
+  static create(
+    format: InputFormat,
     options: ReasoningCacheReaders = {}
-  ): IMessageConverter<InputParamsMap[T]> {
+  ):
+    | IMessageConverter<InputParamsMap['openai']>
+    | AnthropicConverter
+    | IMessageConverter<InputParamsMap['openai-responses']>
+    | IMessageConverter<InputParamsMap['gemini']> {
     if (format === 'openai') {
-      return new OpenAiMessageConverter() as IMessageConverter<InputParamsMap[T]>
+      return new OpenAiMessageConverter()
     }
+
     if (format === 'openai-responses') {
-      return new OpenAiResponsesMessageConverter() as IMessageConverter<InputParamsMap[T]>
+      return new OpenAiResponsesMessageConverter()
     }
+
     if (format === 'gemini') {
-      return new GeminiMessageConverter() as IMessageConverter<InputParamsMap[T]>
+      return new GeminiMessageConverter()
     }
-    return new AnthropicMessageConverter(options) as IMessageConverter<InputParamsMap[T]>
+
+    return new AnthropicMessageConverter(options)
   }
 }
 
