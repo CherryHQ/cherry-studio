@@ -56,7 +56,7 @@ import { conversationId, nativeSummaryUsage, pages, readFacts, threadId, type Du
 export interface PiDurableBehaviorOptions {
   /** Shared with the runtime that owns the storage. */
   readonly folds: DurableFolds
-  readonly onError?: (cause: unknown) => void
+  readonly onError?: (error: unknown) => void
   readonly install: (ports: HarnessPorts) => void
   readonly owns?: (thread: ThreadId) => boolean
   readonly configureRoot?: (thread: ThreadId) => AgentChange | Promise<AgentChange>

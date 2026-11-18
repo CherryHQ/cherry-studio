@@ -100,7 +100,7 @@ export interface PiDurableRuntimeOptions {
   readonly onInputPlaced?: (inputId: InputId | undefined, thread: ThreadId, promotion?: { replyId?: string }) => void
   readonly onFollowupsChanged?: (thread: ThreadId, queue: readonly DurableFollowup[], paused: boolean) => void
   readonly onFollowupEdit?: (thread: ThreadId, inputId: InputId, edit: DurableFollowupEdit) => void
-  readonly onError?: (cause: unknown) => void
+  readonly onError?: (error: unknown) => void
 }
 export interface PiDurableRuntimeBehavior {
   readonly recovery?: DurableRecoveryWork
