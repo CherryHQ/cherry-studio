@@ -50,4 +50,11 @@ describe('splitParamValues', () => {
     expect(splitParamValues({ size: 'auto' }).structured.size).toBe('auto')
     expect(splitParamValues({ size: '2K' }).structured.size).toBe('2K')
   })
+
+  it.each([{ aspectRatio: 0 }, { aspectRatio: false }, { aspectRatio: {} }, { aspectRatio: ['1:1'] }])(
+    'drops non-string aspect ratios without coercion: %j',
+    (paramValues) => {
+      expect(splitParamValues(paramValues).structured).toEqual({})
+    }
+  )
 })
