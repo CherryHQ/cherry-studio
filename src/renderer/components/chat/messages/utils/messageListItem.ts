@@ -41,7 +41,7 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     metadata.modelId ??
     (message.role === 'assistant' && model ? createUniqueModelId(model.provider, model.id) : undefined)
 
-  return {
+  const item: MessageListItem = {
     id: message.id,
     role: message.role,
     partIds: message.partIds,
@@ -59,7 +59,6 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     modelId,
     model,
     messageSnapshot,
-    ...(metadata.provenance ? { isImportedHistory: true } : {}),
     siblingsGroupId: metadata.siblingsGroupId,
     isActiveBranch: metadata.isActiveBranch,
     stats: statsFromMetadata(message.metadata),
@@ -67,6 +66,10 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     delivery: metadata.delivery,
     turnOrigin: metadata.turnOrigin
   }
+  if (metadata.provenance) {
+    item.isImportedHistory = true
+  }
+  return item
 }
 
 export function getMessageListPartId(message: Pick<MessageListItem, 'id' | 'partIds'>, index: number): string {
@@ -179,7 +182,7 @@ export function createMessageExportView(
   priorCitationParts?: readonly CherryMessagePart[]
 ): MessageExportView {
   const model = getMessageListItemModel(message)
-  return {
+  const view: MessageExportView = {
     id: message.id,
     role: message.role,
     assistantId: message.assistantId,
@@ -193,7 +196,8 @@ export function createMessageExportView(
     parentId: message.parentId,
     siblingsGroupId: message.siblingsGroupId,
     stats: message.stats,
-    parts,
-    ...(priorCitationParts?.length ? { priorCitationParts } : {})
+    parts
   }
+  if (priorCitationParts?.length) view.priorCitationParts = priorCitationParts
+  return view
 }
