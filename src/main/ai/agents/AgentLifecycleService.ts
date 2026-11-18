@@ -463,11 +463,12 @@ export class AgentLifecycleService extends BaseService {
       const tokensBySession = permanent
         ? agentSessionMessageService.listRuntimeResumeTokensBySession(ids)
         : new Map<string, Set<string>>()
-      const result = agentSessionService.deleteByIdsWithImpact(ids, {
+      const options: NonNullable<Parameters<typeof agentSessionService.deleteByIdsWithImpact>[1]> = {
         permanent,
-        onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx,
-        ...(targetState === 'active' ? { targetState } : {})
-      })
+        onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx
+      }
+      if (targetState === 'active') options.targetState = targetState
+      const result = agentSessionService.deleteByIdsWithImpact(ids, options)
       await this.finishDeletion(result.deletedIds, result.deliveryResults, [], !permanent)
       const deferredWorkspacePaths = await this.removePurgedSystemWorkspaces(
         workspaces.filter(({ path }) => result.purgedSystemWorkspacePaths.includes(path))
@@ -554,11 +555,12 @@ export class AgentLifecycleService extends BaseService {
           resumeTokensForDeletedSessions(result.deletedSessionIds ?? [], tokensBySession)
         )
       }
-      return {
+      const outcome: Awaited<ReturnType<AgentLifecycleService['deleteAgentInternal']>> = {
         deleted: result.deleted,
-        ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {}),
         deferredWorkspacePaths
       }
+      if (result.deletedSessionIds) outcome.deletedSessionIds = result.deletedSessionIds
+      return outcome
     }
 
     return this.withStableSessions(
