@@ -98,18 +98,11 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     const coldProcessDiagnostics = createClaudeCodeProcessDiagnostics()
     const options: Options = {
       ...request.options,
-      ...claudeBranchQueryIdentity(this.context, storedResume ?? undefined),
-      ...(traceEnv
-        ? {
-            env: {
-              ...request.options.env,
-              ...traceEnv
-            }
-          }
-        : {}),
-      abortController: this.abortController,
-      spawnClaudeCodeProcess: createSpawnClaudeCodeProcess(coldProcessDiagnostics)
+      ...claudeBranchQueryIdentity(this.context, storedResume ?? undefined)
     }
+    if (traceEnv) options.env = { ...request.options.env, ...traceEnv }
+    options.abortController = this.abortController
+    options.spawnClaudeCodeProcess = createSpawnClaudeCodeProcess(coldProcessDiagnostics)
     if (!options.resume) this.resumeToken = undefined
     // Env is part of the warm signature, so a traced turn asks with the OTEL vars merged in and can
     // never match a query parked without them: the mismatch cold-starts and disposes the stale park,
