@@ -26,35 +26,6 @@ export interface ResourceIdentityResult {
   self: boolean
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function parseText(value: string): unknown {
-  try {
-    return JSON.parse(value)
-  } catch {
-    return undefined
-  }
-}
-
-function toStructuredOutput(value: unknown): unknown {
-  let candidate: unknown = value
-  if (isRecord(value)) {
-    candidate = value.structuredContent ?? value.data ?? value.details ?? value
-    if (candidate === value && Array.isArray(value.content)) candidate = value.content
-  }
-  if (Array.isArray(candidate)) {
-    return parseText(
-      candidate
-        .map((item) => (isRecord(item) && typeof item.text === 'string' ? item.text : ''))
-        .filter(Boolean)
-        .join('\n')
-    )
-  }
-  return typeof candidate === 'string' ? parseText(candidate) : candidate
-}
-
 // Results saved before the tools reported a kind, avatar or summary: `create_agent` returned only these.
 const LegacyCreateAgentOutputSchema = z.object({ ok: z.literal(true), agentId: z.string(), name: z.string() })
 
@@ -64,15 +35,50 @@ const ToolOutputSchema = z.union([
   LegacyCreateAgentOutputSchema
 ])
 
+type ParsedToolOutput = z.infer<typeof ToolOutputSchema>
+
+function isPlainObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function parseJsonToolOutput(value: string): ParsedToolOutput | undefined {
+  try {
+    const parsed = ToolOutputSchema.safeParse(JSON.parse(value))
+    return parsed.success ? parsed.data : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function parseStructuredToolOutput(value: unknown): ParsedToolOutput | undefined {
+  let candidate: unknown = value
+  if (isPlainObject(value)) {
+    const structuredContent = 'structuredContent' in value ? value.structuredContent : undefined
+    const data = 'data' in value ? value.data : undefined
+    const details = 'details' in value ? value.details : undefined
+    candidate = structuredContent ?? data ?? details ?? value
+    if (candidate === value && 'content' in value && Array.isArray(value.content)) candidate = value.content
+  }
+  if (Array.isArray(candidate)) {
+    return parseJsonToolOutput(
+      candidate
+        .map((item) => (isPlainObject(item) && 'text' in item && typeof item.text === 'string' ? item.text : ''))
+        .filter(Boolean)
+        .join('\n')
+    )
+  }
+  if (typeof candidate === 'string') return parseJsonToolOutput(candidate)
+  const parsed = ToolOutputSchema.safeParse(candidate)
+  return parsed.success ? parsed.data : undefined
+}
+
 export function getResourceIdentityResult(
   toolResponse: McpToolResponse | NormalToolResponse
 ): ResourceIdentityResult | undefined {
   const toolKind = toolResponse.status === 'done' ? getAgentConfigToolKind(toolResponse) : undefined
   if (!toolKind) return undefined
-  const parsed = ToolOutputSchema.safeParse(toStructuredOutput(toolResponse.response))
-  if (!parsed.success) return undefined
-
-  const output = parsed.data
+  const output = parseStructuredToolOutput(toolResponse.response)
+  if (!output) return undefined
   const updated = toolKind === 'update' || toolKind === 'self_update'
   const action = { action: updated ? 'updated' : 'created', self: toolKind === 'self_update' } as const
   if (!('kind' in output)) {

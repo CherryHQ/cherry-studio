@@ -4,18 +4,18 @@ import { APICallError, type LanguageModelMiddleware } from 'ai'
 import { definePlugin, isContextOverflowError } from '@cherrystudio/ai-core'
 import { getSafeProviderErrorMessage, ProviderContextOverflowError } from '@shared/ai/providerError'
 
-export function normalizeProviderError(error: unknown): unknown {
+function readNumericStatus(error: unknown): number | undefined {
+  if (typeof error !== 'object' || error === null) return undefined
+  if ('status' in error && typeof error.status === 'number') return error.status
+  if ('statusCode' in error && typeof error.statusCode === 'number') return error.statusCode
+  return undefined
+}
+
+export function normalizeProviderError<T>(error: T): T | ProviderContextOverflowError {
   if (error instanceof ProviderContextOverflowError || !isContextOverflowError(error)) return error
 
   const apiError = APICallError.isInstance(error) ? error : undefined
-  const payload = typeof error === 'object' && error ? (error as Record<string, unknown>) : undefined
-  const statusCode = apiError
-    ? apiError.statusCode
-    : typeof payload?.status === 'number'
-      ? payload.status
-      : typeof payload?.statusCode === 'number'
-        ? payload.statusCode
-        : undefined
+  const statusCode = apiError ? apiError.statusCode : readNumericStatus(error)
   const message = apiError
     ? apiError.message
     : getSafeProviderErrorMessage({ data: error, message: error }) || 'Context length exceeded'

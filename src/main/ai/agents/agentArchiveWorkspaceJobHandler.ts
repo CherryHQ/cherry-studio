@@ -28,6 +28,8 @@ declare module '@main/core/job/jobRegistry' {
 
 const logger = loggerService.withContext('agentArchiveWorkspaceJobHandler')
 
+type ArchiveWorkspaceOutcome = { skipped: true } | { archived: string }
+
 export const agentArchiveWorkspaceJobHandler: JobHandler<{ sessionId: string }> = {
   /** A crash after commit must not lose the compression: replay non-terminal rows on restart. */
   recovery: 'retry',
@@ -40,7 +42,7 @@ export const agentArchiveWorkspaceJobHandler: JobHandler<{ sessionId: string }> 
   /** Compression failures (e.g. a writer still closing) retry instead of dropping the archive. */
   defaultRetryPolicy: { maxAttempts: 3, backoff: 'exponential', baseDelayMs: 1000, maxDelayMs: 30000 },
 
-  async execute(ctx) {
+  async execute(ctx): Promise<ArchiveWorkspaceOutcome> {
     if (ctx.signal.aborted) throw new Error('Archive cancelled before it started')
     const workspace = agentSessionService.listSystemWorkspaceSessions([ctx.input.sessionId])[0]
     if (!workspace || workspace.deletedAt === null) {

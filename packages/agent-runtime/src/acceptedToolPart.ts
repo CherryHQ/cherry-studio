@@ -35,26 +35,26 @@ function freezeOutput(value: unknown, seen = new WeakSet<object>()): boolean {
 /** Copies delivery containers while sharing only deeply frozen, accepted JSON tool payloads. */
 export function cloneObservationValue<T>(value: T): T {
   const copies = new WeakMap<object, object>()
-  const clone = (item: unknown): unknown => {
+  const clone = <U>(item: U): U => {
     // oxlint-disable-next-line no-restricted-globals -- Preserve native rejection of unsupported values at acceptance.
     if (typeof item === 'function' || typeof item === 'symbol') return structuredClone(item)
     if (typeof item !== 'object' || item === null || immutableOutputs.has(item)) return item
     const known = copies.get(item)
-    if (known) return known
+    if (known) return known as U
     if (Array.isArray(item)) {
       const result: unknown[] = []
       copies.set(item, result)
       for (const child of item) result.push(clone(child))
-      return result
+      return result as U
     }
     if (Object.getPrototypeOf(item) !== Object.prototype && Object.getPrototypeOf(item) !== null)
       // oxlint-disable-next-line no-restricted-globals -- Non-JSON native payloads require the platform clone at acceptance.
       return structuredClone(item)
-    const result: Record<string, unknown> = {}
+    const result = {}
     copies.set(item, result)
     for (const [key, child] of Object.entries(item))
       Object.defineProperty(result, key, { value: clone(child), enumerable: true, writable: true, configurable: true })
-    return result
+    return result as U
   }
-  return clone(value) as T
+  return clone(value)
 }

@@ -13,6 +13,7 @@ import {
   LOCAL_AGENT_MODEL_CONFIG
 } from '@shared/ai/localAgentModel'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import type { Serializable } from '@shared/types/serializable'
 import { formatGatewayModelId, GROK_SESSION_SUMMARY_PATH } from '@shared/utils/apiGateway'
 import {
   CliConfigError,
@@ -26,6 +27,7 @@ import {
 } from '@shared/utils/cliConfig'
 import { isGatewayRoutableModel } from '@shared/utils/model'
 import { isAgentOnlyProvider } from '@shared/utils/provider'
+import { isSerializable } from '@shared/utils/serializable'
 
 const GATEWAY_PATHS = ['/v1/chat/completions', '/v1/responses', '/v1/messages']
 const GROK_SUMMARY_PATH = `/v1${GROK_SESSION_SUMMARY_PATH}/chat/completions`
@@ -74,7 +76,7 @@ export function resolveGatewayModel(sourceModelId: UniqueModelId) {
   return { model, address: formatGatewayModelId(providerId, model.apiModelId ?? modelId) }
 }
 
-function localized(error: unknown): unknown {
+function localized<T>(error: T): T | Error {
   if (!(error instanceof CliConfigError)) return error
   switch (error.key) {
     case 'code.cli_config.invalid_model_list':
@@ -93,16 +95,23 @@ function tomlLiteral(value: string) {
   return `'${value}'`
 }
 
-function deepMerge(base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
-  const merged = { ...base }
+type JsonObject = Record<string, Serializable>
+
+function toJsonObject(value: unknown): JsonObject {
+  return isSerializable(value) && typeof value === 'object' && value !== null && !Array.isArray(value) ? value : {}
+}
+
+function isPlainJsonObject(value: Serializable | undefined): value is JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function deepMerge(base: JsonObject, patch: JsonObject): JsonObject {
+  const merged = new Map<string, Serializable>(Object.entries(base))
   for (const [key, value] of Object.entries(patch)) {
-    const current = merged[key]
-    merged[key] =
-      value && typeof value === 'object' && !Array.isArray(value) && current && typeof current === 'object'
-        ? deepMerge(current as Record<string, unknown>, value as Record<string, unknown>)
-        : value
+    const current = merged.get(key)
+    merged.set(key, isPlainJsonObject(value) && isPlainJsonObject(current) ? deepMerge(current, value) : value)
   }
-  return merged
+  return Object.fromEntries(merged)
 }
 
 async function readFiles(targets: readonly CliConfigTarget[], env: Record<string, string>) {
@@ -130,7 +139,7 @@ async function renderDrafts(
   if (!tool || !adapter) throw new Error(t('code_cli.model.cherry_model_unsupported'))
   const user = await reader(adapter.targets)
   const userDrafts = createCliConfigDraftFiles([...user].map(([target, file]) => ({ target, ...file })))
-  let configBlob: Record<string, unknown> = {}
+  let configBlob: ReturnType<typeof adapter.extractConfig> = {}
   try {
     configBlob = adapter.extractConfig(userDrafts) ?? {}
   } catch {
@@ -206,13 +215,13 @@ async function applyBinding(
   const { config, sourceModelId, credential, address, model, env } = input
   const noop = async () => {}
   if (binding.kind === 'claude-settings') {
-    const settingsEnv: Record<string, string> = {
+    const settingsEnv = {
       ANTHROPIC_BASE_URL: credential.baseUrl,
       ANTHROPIC_AUTH_TOKEN: credential.apiKey,
       ANTHROPIC_API_KEY: '',
       ...Object.fromEntries(CLAUDE_PROVIDER_RESETS.map((key) => [key, ''])),
       ...Object.fromEntries(CLAUDE_MODEL_ROLES.map((key) => [key, address]))
-    }
+    } satisfies Record<string, string>
     if (!input.terminal) return { env: {}, args: [], files: {}, settingsEnv, dispose: noop }
     const settings = await application
       .get('LocalAgentOverlayService')
@@ -244,8 +253,8 @@ async function applyBinding(
   }
   if (binding.kind === 'config-content') {
     const [draft] = await renderDrafts(config, sourceModelId, credential, address, model, emptyReader)
-    const existing = env[binding.variable] ? parseJsonc(env[binding.variable]) : {}
-    const merged = deepMerge(existing && typeof existing === 'object' ? existing : {}, parseJsonc(draft.content))
+    const existing = env[binding.variable] ? toJsonObject(parseJsonc(env[binding.variable])) : {}
+    const merged = deepMerge(existing, toJsonObject(parseJsonc(draft.content)))
     return { env: { [binding.variable]: JSON.stringify(merged) }, args: [], files: {}, dispose: noop }
   }
   const drafts = await renderDrafts(config, sourceModelId, credential, address, model, readerFor(env))

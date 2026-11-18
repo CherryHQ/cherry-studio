@@ -65,7 +65,16 @@ export function elicitationChoices(field: ElicitationField) {
   )
 }
 
-function jsonSchema(value: unknown): unknown {
+type JsonSchemaValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | JsonSchemaValue[]
+  | { [key: string]: JsonSchemaValue }
+
+function jsonSchema(value: JsonSchemaValue): JsonSchemaValue {
   if (Array.isArray(value)) return value.map(jsonSchema)
   if (value && typeof value === 'object')
     return Object.fromEntries(

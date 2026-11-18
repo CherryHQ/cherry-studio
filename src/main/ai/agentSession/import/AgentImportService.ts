@@ -36,9 +36,12 @@ type Operation = z.infer<typeof operationSchema>
 const logger = loggerService.withContext('AgentImportService')
 const namespace = 'd1ba1619-07e0-4f3b-a76a-c26beefeaef0'
 
-function readState(key: string): unknown {
-  return application.get('DbService').getDb().select().from(appStateTable).where(eq(appStateTable.key, key)).get()
-    ?.value
+const latestIdSchema = z.preprocess((value) => (typeof value === 'string' ? value : undefined), z.string().optional())
+
+function readState<T>(key: string, schema: z.ZodType<T>): T {
+  return schema.parse(
+    application.get('DbService').getDb().select().from(appStateTable).where(eq(appStateTable.key, key)).get()?.value
+  )
 }
 function writeState(tx: DbOrTx, key: string, value: unknown) {
   tx.insert(appStateTable)
@@ -72,7 +75,7 @@ export class AgentImportService extends BaseService {
     return agent
   }
   private operation(id: string) {
-    return operationSchema.parse(readState(`agent-import:operation:${id}`))
+    return readState(`agent-import:operation:${id}`, operationSchema)
   }
   private save(operation: Operation) {
     operation.revision++
@@ -87,8 +90,8 @@ export class AgentImportService extends BaseService {
     }
   }
   status(importerId?: string): AgentImportSnapshot | null {
-    const id = readState(`agent-import:latest:${getConversationImporter(importerId).id}`)
-    if (typeof id !== 'string') return null
+    const id = readState(`agent-import:latest:${getConversationImporter(importerId).id}`, latestIdSchema)
+    if (id === undefined) return null
     const operation = this.operation(id)
     if (operation.status === 'running' && !this.runs.has(id)) operation.status = 'interrupted'
     return agentImportSnapshotSchema.parse(operation)
@@ -149,9 +152,9 @@ export class AgentImportService extends BaseService {
       await archive.close()
     }
     const id = uuid(`${importer.id}:${digest}`, namespace)
-    const previous = readState(`agent-import:operation:${id}`)
+    const previous = readState(`agent-import:operation:${id}`, operationSchema.optional())
     const operation: Operation = previous
-      ? { ...operationSchema.parse(previous), importerId: importer.id, sourceFile: file }
+      ? { ...previous, importerId: importer.id, sourceFile: file }
       : {
           id,
           revision: 0,
@@ -201,7 +204,7 @@ export class AgentImportService extends BaseService {
     this.save(operation)
     const done = this.run(operation, controller.signal)
       .catch((error) => {
-        logger.error('Failed to persist import progress', error)
+        logger.error('Failed to persist import progress', error as Error)
       })
       .finally(() => this.runs.delete(id))
     this.runs.set(id, { controller, done })
