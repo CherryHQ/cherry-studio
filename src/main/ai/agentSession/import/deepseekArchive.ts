@@ -71,9 +71,10 @@ export async function openDeepseekArchive(file: string) {
       await assertUnchanged()
       return Buffer.concat(chunks)
     }
-    const json = async (name: string): Promise<unknown> => JSON.parse((await read(name)).toString('utf8'))
-    z.object({ export_format_version: z.literal(3) }).parse(await json('manifest.json'))
-    const index = deepseekIndexSchema.parse(await json('chat_session_index.json'))
+    const readJson = async <T>(name: string, parse: (raw: unknown) => T): Promise<T> =>
+      parse(JSON.parse((await read(name)).toString('utf8')))
+    await readJson('manifest.json', (raw) => z.object({ export_format_version: z.literal(3) }).parse(raw))
+    const index = await readJson('chat_session_index.json', (raw) => deepseekIndexSchema.parse(raw))
     if (new Set(index.map((item) => item.id)).size !== index.length)
       throw new Error('Duplicate DeepSeek conversation ID')
     const sessionNames = new Set(names.filter((name) => /^chat_sessions\/[^/]+\.json$/.test(name)))
@@ -81,37 +82,37 @@ export async function openDeepseekArchive(file: string) {
     const load = async (id: string) => {
       const name = `chat_sessions/${id}.json`
       if (!sessionNames.has(name)) throw new Error('Missing DeepSeek conversation')
-      const raw = await json(name)
-      // Fragments this build doesn't model yet (e.g. agent-run stage records
-      // like PATTERN/RATIO/RESULTS) are dropped before validation, so a single
-      // bad fragment cannot abort the whole import.
-      const KNOWN_FRAGMENT_TYPES = new Set([
-        'REQUEST',
-        'RESPONSE',
-        'TEMPLATE_RESPONSE',
-        'CONTENT_RISK',
-        'THINK',
-        'FILE',
-        'TOOL_OPEN',
-        'TOOL_SEARCH',
-        'TOOL_IMAGE_SEARCH'
-      ])
-      const conversation = raw as { messages?: Array<{ fragments?: unknown[] }> } | null | undefined
-      if (Array.isArray(conversation?.messages)) {
-        for (const message of conversation.messages) {
-          if (!Array.isArray(message.fragments)) continue
-          message.fragments = message.fragments.filter((fragment) => {
-            const f = fragment as { type?: string } | null
-            return f != null && KNOWN_FRAGMENT_TYPES.has(f.type ?? '')
-          })
+      const value = await readJson(name, (raw) => {
+        // Fragments this build doesn't model yet (e.g. agent-run stage records
+        // like PATTERN/RATIO/RESULTS) are dropped before validation, so a single
+        // bad fragment cannot abort the whole import.
+        const KNOWN_FRAGMENT_TYPES = new Set([
+          'REQUEST',
+          'RESPONSE',
+          'TEMPLATE_RESPONSE',
+          'CONTENT_RISK',
+          'THINK',
+          'FILE',
+          'TOOL_OPEN',
+          'TOOL_SEARCH',
+          'TOOL_IMAGE_SEARCH'
+        ])
+        const conversation = raw as { messages?: Array<{ fragments?: unknown[] }> } | null | undefined
+        if (Array.isArray(conversation?.messages)) {
+          for (const message of conversation.messages) {
+            if (!Array.isArray(message.fragments)) continue
+            message.fragments = message.fragments.filter((fragment) => {
+              const f = fragment as { type?: string } | null
+              return f != null && KNOWN_FRAGMENT_TYPES.has(f.type ?? '')
+            })
+          }
         }
-      }
-      let value: ReturnType<typeof parseDeepseekConversation>
-      try {
-        value = parseDeepseekConversation(raw)
-      } catch (error) {
-        throw new Error(`Invalid DeepSeek conversation ${id}`, { cause: error })
-      }
+        try {
+          return parseDeepseekConversation(raw)
+        } catch (error) {
+          throw new Error(`Invalid DeepSeek conversation ${id}`, { cause: error })
+        }
+      })
       if (value.id !== id || value.messages.length !== index.find((item) => item.id === id)?.message_count)
         throw new Error('DeepSeek index does not match conversation')
       const attachments = deepseekFiles(value)

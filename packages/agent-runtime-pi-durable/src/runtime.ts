@@ -1261,7 +1261,7 @@ export async function createPiDurableRuntime(
       closingAccess.abort()
       shutdown ??= (async () => {
         let failed: unknown
-        const runStep = async (step: () => unknown) => {
+        const runStep = async (step: () => Promise<void> | void) => {
           try {
             await step()
           } catch (cause) {

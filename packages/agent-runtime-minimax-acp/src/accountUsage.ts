@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import type { SubscriptionUsageResult, SubscriptionUsageWindow } from '@cherrystudio/agent-runtime'
+import type { JsonValue, SubscriptionUsageResult, SubscriptionUsageWindow } from '@cherrystudio/agent-runtime'
 
 const apiSettings = z.object({ apiKey: z.string().trim().min(1), baseURL: z.string().trim().optional() })
 const configSchema = z.object({
@@ -47,7 +47,7 @@ function identity(config: unknown, provider: string, region?: string) {
 export async function readMiniMaxSubscriptionUsage(
   model: string | undefined,
   region: string | undefined,
-  readConfig: () => Promise<unknown>,
+  readConfig: () => Promise<JsonValue | undefined>,
   signal: AbortSignal
 ): Promise<SubscriptionUsageResult> {
   signal.throwIfAborted()

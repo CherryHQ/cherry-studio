@@ -522,7 +522,11 @@ export function useChatWriteActions(params: Params): Result {
       forkAndResend: handleForkAndResend,
       setActiveNode: handleSetActiveNode,
       setActiveBranch: handleSetActiveBranch,
-      refresh
+      refresh: async () => {
+        await refresh()
+
+        return []
+      }
     }),
     [
       canStartNewContext,
