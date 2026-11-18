@@ -4,6 +4,7 @@ import { CHERRY_FAST_MODE_HEADER, CHERRY_REASONING_EFFORT_HEADER, CHERRY_SERVICE
 import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import type { InProcessUsageContext } from '@main/ai/types'
+import type { AssistantTurnOptions } from '@shared/data/types/message'
 import {
   ENDPOINT_TYPE,
   type EndpointType,
@@ -116,9 +117,11 @@ export function readGatewayRequest(config: MessageConfig) {
   const tier = ServiceTierSelectionSchema.safeParse(tierHeader ?? undefined)
   if ((reasoningHeader && !reasoning.success) || (tierHeader && !tier.success))
     throw asClientError(new Error('Invalid internal Agent request options'))
+  const selections: Omit<AssistantTurnOptions, 'fastMode'> = {}
+  if (reasoning.success) selections.reasoningEffort = reasoning.data
+  if (tier.success) selections.serviceTier = tier.data
   const turnOptions = {
-    ...(reasoning.success ? { reasoningEffort: reasoning.data } : {}),
-    ...(tier.success ? { serviceTier: tier.data } : {}),
+    ...selections,
     fastMode:
       config.agentContext?.fastMode ??
       (config.fastMode === true ||
@@ -154,7 +157,8 @@ export async function resolveGatewayRequest(
   const modelAddress = continuation?.source.modelAddress ?? incoming.modelString
   const resolvedAddress = await resolveGatewayModelAddress(modelAddress, isInternalRequest)
   const { providerId, apiModelId: modelId, uniqueModelId, provider: resolvedProvider } = resolvedAddress
-  const logContext = { providerId, modelId, ...(agentSessionId ? { agentSessionId } : {}) }
+  const logContext: { providerId: string; modelId: string; agentSessionId?: string } = { providerId, modelId }
+  if (agentSessionId) logContext.agentSessionId = agentSessionId
 
   logger.info(`Starting ${isStreaming ? 'streaming' : 'non-streaming'} message`, {
     ...logContext,
