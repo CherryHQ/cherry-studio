@@ -177,10 +177,10 @@ export function getSafeAiSdkErrorDiscriminants(source: Record<string, unknown>):
   return discriminants
 }
 
-function sdkResponseDiagnostic(error: unknown): string | undefined {
-  if (EmptyResponseBodyError.isInstance(error)) return EMPTY_RESPONSE_MESSAGE
-  if (JSONParseError.isInstance(error)) return INVALID_JSON_MESSAGE
-  if (TypeValidationError.isInstance(error)) return INVALID_STRUCTURE_MESSAGE
+function sdkResponseDiagnostic(cause: unknown): string | undefined {
+  if (EmptyResponseBodyError.isInstance(cause)) return EMPTY_RESPONSE_MESSAGE
+  if (JSONParseError.isInstance(cause)) return INVALID_JSON_MESSAGE
+  if (TypeValidationError.isInstance(cause)) return INVALID_STRUCTURE_MESSAGE
   return undefined
 }
 
@@ -261,27 +261,27 @@ function serializeNestedAiSdkError(error: AISDKError, depth: number): Serialized
   return serialized
 }
 
-function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Serializable {
+function serializeNestedProviderErrorAtDepth(cause: unknown, depth: number): Serializable {
   if (depth >= MAX_NESTED_PROVIDER_ERROR_DEPTH) return null
-  if (APICallError.isInstance(value)) {
-    const safeMessage = getSafeProviderErrorMessage(value)
-    const diagnostic = apiResponseDiagnostic(value, depth)
+  if (APICallError.isInstance(cause)) {
+    const safeMessage = getSafeProviderErrorMessage(cause)
+    const diagnostic = apiResponseDiagnostic(cause, depth)
     const message = diagnostic ?? safeMessage
     const category =
-      value instanceof ProviderContextOverflowError
-        ? value.providerErrorCategory
+      cause instanceof ProviderContextOverflowError
+        ? cause.providerErrorCategory
         : classifyErrorCategory({
             text: [
-              payloadText(value.responseBody),
-              payloadText(value.data),
-              providerPayloadText(value.message),
-              providerErrorCodes(value.responseBody),
-              providerErrorCodes(value.data)
+              payloadText(cause.responseBody),
+              payloadText(cause.data),
+              providerPayloadText(cause.message),
+              providerErrorCodes(cause.responseBody),
+              providerErrorCodes(cause.data)
             ].join('\n'),
-            status: value.statusCode
+            status: cause.statusCode
           })
     return {
-      name: value.name,
+      name: cause.name,
       message,
       providerErrorCategory:
         diagnostic === INTERRUPTED_RESPONSE_MESSAGE
@@ -293,18 +293,18 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
       cause: null,
       url: '',
       requestBodyValues: null,
-      statusCode: value.statusCode ?? null,
+      statusCode: cause.statusCode ?? null,
       responseHeaders: null,
       responseBody: null,
-      isRetryable: value.isRetryable,
+      isRetryable: cause.isRetryable,
       data: null
     }
   }
-  if (AISDKError.isInstance(value)) return serializeNestedAiSdkError(value, depth)
-  if (value instanceof Error) {
+  if (AISDKError.isInstance(cause)) return serializeNestedAiSdkError(cause, depth)
+  if (cause instanceof Error) {
     return {
-      name: getSafeProviderErrorMessage({ message: value.name }),
-      message: getSafeProviderErrorMessage({ message: value.message }),
+      name: getSafeProviderErrorMessage({ message: cause.name }),
+      message: getSafeProviderErrorMessage({ message: cause.message }),
       stack: null,
       cause: null
     }
@@ -312,6 +312,6 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
   return null
 }
 
-export function serializeNestedProviderError(value: unknown): Serializable {
-  return serializeNestedProviderErrorAtDepth(value, 0)
+export function serializeNestedProviderError(cause: unknown): Serializable {
+  return serializeNestedProviderErrorAtDepth(cause, 0)
 }
