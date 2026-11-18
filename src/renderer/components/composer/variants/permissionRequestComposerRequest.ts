@@ -146,8 +146,7 @@ export function findNextPendingPermissionRequest(
       if (!toolResponse) continue
 
       const parentToolCallId = getPartParentToolCallId(part)
-      return {
-        ...(parentToolCallId && { source: permissionSource(sourcePartsByMessageId, parentToolCallId) }),
+      const request: PermissionRequestComposerRequest = {
         commandPolicy: getCommandPolicy(toolPart),
         messageId,
         toolCallId: toolPart.toolCallId,
@@ -163,6 +162,8 @@ export function findNextPendingPermissionRequest(
           input: toolPart.input
         }
       }
+      if (parentToolCallId) request.source = permissionSource(sourcePartsByMessageId, parentToolCallId)
+      return request
     }
   }
 
