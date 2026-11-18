@@ -155,17 +155,18 @@ function projectMessage(id: ItemId, message: ContextMessage, thread: ThreadId): 
       const text = textOf(message.content)
       // The extension wrote this prefix when the gate blocked the call; coding-agent keeps no other record of it.
       const blocked = message.isError && text.startsWith(BLOCKED_PREFIX) ? text.slice(BLOCKED_PREFIX.length) : undefined
-      return {
+      const result: Extract<HistoryEntry, { kind: 'tool-result' }> = {
         kind: 'tool-result',
         id,
         callId: message.toolCallId,
         callKey: callKeyFor(thread, message.toolCallId),
         tool: message.toolName,
         isError: message.isError,
-        text,
-        ...(message.details === undefined ? {} : { details: message.details }),
-        ...(blocked === undefined ? {} : { blocked })
+        text
       }
+      if (message.details !== undefined) Object.assign(result, { details: message.details })
+      if (blocked !== undefined) Object.assign(result, { blocked })
+      return result
     }
     default:
       return undefined
