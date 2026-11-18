@@ -35,9 +35,9 @@ export async function readMuseSubscriptionUsage(
 
   const reply = await runUsageCommand({ ...launch, args: ['usage', '--json'] }, spawn, signal)
   if (!reply.ok && /not logged in|please log in/i.test(reply.stderr + reply.stdout)) return { status: 'signed-out' }
-  const parsed = usageSchema.safeParse(parseUsageJson(reply.stdout))
-  if (!parsed.success) return { status: 'unavailable' }
-  const { allowance, reason } = parsed.data
+  const parsed = parseUsage(reply.stdout)
+  if (!parsed) return { status: 'unavailable' }
+  const { allowance, reason } = parsed
   if (reason === 'not-logged-in') return { status: 'signed-out' }
   if (reason === 'no-subscription') return { status: 'unsupported' }
   if (!reply.ok || !allowance) return { status: 'unavailable' }
@@ -63,9 +63,10 @@ export async function readMuseSubscriptionUsage(
     : { status: 'unavailable' }
 }
 
-function parseUsageJson(output: string): unknown {
+function parseUsage(output: string): z.output<typeof usageSchema> | undefined {
   try {
-    return JSON.parse(output)
+    const parsed = usageSchema.safeParse(JSON.parse(output))
+    return parsed.success ? parsed.data : undefined
   } catch {
     return undefined
   }
