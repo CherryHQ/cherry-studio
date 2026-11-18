@@ -306,24 +306,25 @@ export class ClaudeMessageMetadata {
 
   private buildToolProviderMetadata(state: ToolMetadata): Record<string, JSONObject> {
     const claudeCode: JSONObject = {
-      parentToolCallId: state.parentToolCallId ?? null,
-      ...(state.sdkBlockType ? { sdkBlockType: state.sdkBlockType } : {}),
-      ...(state.serverName ? { serverName: state.serverName } : {}),
-      ...(state.serverId ? { serverId: state.serverId } : {})
+      parentToolCallId: state.parentToolCallId ?? null
     }
+    if (state.sdkBlockType) claudeCode.sdkBlockType = state.sdkBlockType
+    if (state.serverName) claudeCode.serverName = state.serverName
+    if (state.serverId) claudeCode.serverId = state.serverId
+
+    const transport = AGENT_RUNTIME_CAPABILITIES['claude-code'].transport
+    const tool: JSONObject = { type: state.toolType ?? 'provider' }
+    if (state.displayName) tool.name = state.displayName
+    if (state.description) tool.description = state.description
+    if (state.serverName) tool.serverName = state.serverName
+    if (state.serverId) tool.serverId = state.serverId
 
     return {
       'claude-code': claudeCode,
       cherry: {
-        transport: AGENT_RUNTIME_CAPABILITIES['claude-code'].transport,
+        transport,
         ...(this.localAgentProtocol && { localAgentProtocol: this.localAgentProtocol }),
-        tool: {
-          type: state.toolType ?? 'provider',
-          ...(state.displayName ? { name: state.displayName } : {}),
-          ...(state.description ? { description: state.description } : {}),
-          ...(state.serverName ? { serverName: state.serverName } : {}),
-          ...(state.serverId ? { serverId: state.serverId } : {})
-        }
+        tool
       }
     }
   }
@@ -331,16 +332,15 @@ export class ClaudeMessageMetadata {
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- Non-MCP tool results are normalized pass-through payloads; MCP outputs wrap content with display metadata.
   private buildToolOutput(output: unknown, state: ToolMetadata) {
     if (state.toolType !== 'mcp') return normalizeClaudeToolResult(output)
-    return {
-      content: hasMcpNonTextContent(output) ? normalizeMcpToolContent(output) : normalizeClaudeToolResult(output),
-      metadata: {
-        type: 'mcp',
-        name: state.displayName ?? state.name,
-        ...(state.description ? { description: state.description } : {}),
-        serverName: state.serverName ?? 'MCP',
-        serverId: state.serverId ?? state.serverName ?? 'unknown'
-      }
+    const content = hasMcpNonTextContent(output) ? normalizeMcpToolContent(output) : normalizeClaudeToolResult(output)
+    const metadata: JSONObject = {
+      type: 'mcp',
+      name: state.displayName ?? state.name
     }
+    if (state.description) metadata.description = state.description
+    metadata.serverName = state.serverName ?? 'MCP'
+    metadata.serverId = state.serverId ?? state.serverName ?? 'unknown'
+    return { content, metadata }
   }
 }
 
