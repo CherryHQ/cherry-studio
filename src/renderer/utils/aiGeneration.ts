@@ -21,6 +21,7 @@ import { normalizeGeneratedNoteName, removeSpecialCharactersForTopicName } from 
 import { replacePromptVariables } from '@renderer/utils/prompt'
 import { containsSupportedVariables } from '@shared/ai/promptVariables'
 import type { Model } from '@shared/data/types/model'
+import type { InputFor } from '@shared/ipc/types'
 
 const logger = loggerService.withContext('aiGeneration')
 
@@ -153,15 +154,15 @@ export async function fetchGenerate({
       stopAbortRelay = () => signal.removeEventListener('abort', relayAbort)
     }
 
-    const { text } = await ipcApi.request('ai.text.generate', {
-      ...(requestId ? { requestId } : {}),
-      ...(onTextDelta ? { streamDeltas: true } : {}),
-      uniqueModelId: resolvedModel.id,
-      ...(utilityTask ? { utilityTask: true } : {}),
-      reasoningEffort: 'none',
-      system: prompt,
-      prompt: content
-    })
+    const input: Pick<InputFor<'ai.text.generate'>, 'requestId' | 'streamDeltas' | 'utilityTask'> = {}
+    if (requestId) input.requestId = requestId
+    if (onTextDelta) input.streamDeltas = true
+    if (utilityTask) input.utilityTask = true
+    const request: InputFor<'ai.text.generate'> = Object.assign(input, { uniqueModelId: resolvedModel.id })
+    request.reasoningEffort = 'none'
+    request.system = prompt
+    request.prompt = content
+    const { text } = await ipcApi.request('ai.text.generate', request)
     return text || ''
   } catch (error: any) {
     if (!signal?.aborted) {
