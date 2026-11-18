@@ -248,17 +248,17 @@ export class HistoryFold {
           if (entry.byTaskId === undefined)
             this.#fallbacks.set(message.toolCallId, [...(this.#fallbacks.get(message.toolCallId) ?? []), at])
           const blocked = blockedReason(entry)
-          this.#push({
-            kind: 'tool-result',
+          const toolResult = {
+            kind: 'tool-result' as const,
             id,
             callId: message.toolCallId,
             callKey: callKeyOf(String(entry.byTaskId ?? this.#resolve(message.toolCallId, at) ?? message.toolCallId)),
             tool: message.toolName,
             text,
             isError: message.isError,
-            details: message.details,
-            ...(blocked === undefined ? {} : { blocked })
-          })
+            details: message.details
+          }
+          this.#push(blocked === undefined ? toolResult : { ...toolResult, blocked })
         }
       }
     this.ends.push({ entry: entry.id, end: this.history.length })
@@ -453,6 +453,19 @@ export async function readFacts(
     if (task.abortReason !== 'restart' && !abandoned.has(task.id) && input.key) keysSeen.add(input.key)
   }
   const outcome = fold.generation?.state.outcome
+  const liveFacts: ConversationFacts['live'] = {
+    idle: !live.run && inbox.items.length === 0,
+    leftoverInputs: live.run ? 0 : inbox.items.filter((item) => item.mode !== 'write').length,
+    queuedUserInput: inbox.items.some((item) => item.mode !== 'write' && !item.entry),
+    hostCallInFlight: false
+  }
+  if (!live.run && outcome) {
+    Object.assign(liveFacts, {
+      runEnd: {
+        outcome: outcome.status === 'aborted' ? 'aborted' : outcome.status === 'completed' ? 'completed' : 'error'
+      }
+    } satisfies Pick<ConversationFacts['live'], 'runEnd'>)
+  }
   return {
     thread: threadId(id),
     lineage:
@@ -462,23 +475,6 @@ export async function readFacts(
     history,
     children,
     keysSeen,
-    live: {
-      idle: !live.run && inbox.items.length === 0,
-      leftoverInputs: live.run ? 0 : inbox.items.filter((item) => item.mode !== 'write').length,
-      queuedUserInput: inbox.items.some((item) => item.mode !== 'write' && !item.entry),
-      hostCallInFlight: false,
-      ...(!live.run && outcome
-        ? {
-            runEnd: {
-              outcome:
-                outcome.status === 'aborted'
-                  ? ('aborted' as const)
-                  : outcome.status === 'completed'
-                    ? ('completed' as const)
-                    : ('error' as const)
-            }
-          }
-        : {})
-    }
+    live: liveFacts
   }
 }
