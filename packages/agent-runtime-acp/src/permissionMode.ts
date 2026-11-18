@@ -85,12 +85,8 @@ export function acpPermissionChoice<T extends { value: string; name: string }>(
   const permissionMode =
     (declared?.values && Object.hasOwn(declared.values, value) ? declared.values[value] : undefined) ??
     (declared?.labels && Object.hasOwn(declared.labels, label) ? declared.labels[label] : undefined)
-  return {
-    ...choice,
-    ...(permissionMode ? { permissionMode } : {}),
-    ...(!permissionMode && (readOnly.has(value) || readOnly.has(label)) ? { restrictHost: true as const } : {}),
-    ...(!permissionMode && (unrestricted.has(value) || unrestricted.has(label))
-      ? { requiresConfirmation: true as const }
-      : {})
-  }
+  if (permissionMode) return { ...choice, permissionMode }
+  if (readOnly.has(value) || readOnly.has(label)) return { ...choice, restrictHost: true }
+  if (unrestricted.has(value) || unrestricted.has(label)) return { ...choice, requiresConfirmation: true }
+  return choice
 }

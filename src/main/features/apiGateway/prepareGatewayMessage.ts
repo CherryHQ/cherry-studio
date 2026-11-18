@@ -169,10 +169,10 @@ export async function prepareGatewayMessage(config: MessageConfig) {
 
   // 3. Assemble first-class per-request overrides (sampling / tools / provider options).
   const callOverrides: CallOverrides = {
-    ...streamOptions,
-    ...(tools ? { tools } : {}),
-    ...(Object.keys(providerOptions).length > 0 ? { providerOptions } : {})
+    ...streamOptions
   }
+  if (tools) callOverrides.tools = tools
+  if (Object.keys(providerOptions).length > 0) callOverrides.providerOptions = providerOptions
 
   const adapterOptions: StreamAdapterOptions = {
     model: `${provider.id}:${modelId}`,
@@ -182,15 +182,15 @@ export async function prepareGatewayMessage(config: MessageConfig) {
       !!params.stream_options &&
       typeof params.stream_options === 'object' &&
       'include_usage' in params.stream_options &&
-      params.stream_options.include_usage === true,
-    ...(claudeCodeSession && {
-      captureReplay: (blocks) => saveClaudeCodeReplay(claudeCodeSession, modelAddress, endpoint.endpointType, blocks)
-    }),
-    ...(converter.toClientToolName ? { toClientToolName: converter.toClientToolName.bind(converter) } : {}),
-    ...(converter.resolveClientToolCall
-      ? { resolveClientToolCall: converter.resolveClientToolCall.bind(converter) }
-      : {})
+      params.stream_options.include_usage === true
   }
+  if (claudeCodeSession) {
+    adapterOptions.captureReplay = (blocks) =>
+      saveClaudeCodeReplay(claudeCodeSession, modelAddress, endpoint.endpointType, blocks)
+  }
+  if (converter.toClientToolName) adapterOptions.toClientToolName = converter.toClientToolName.bind(converter)
+  if (converter.resolveClientToolCall)
+    adapterOptions.resolveClientToolCall = converter.resolveClientToolCall.bind(converter)
   return {
     ...request,
     messages,
@@ -202,23 +202,43 @@ export async function prepareGatewayMessage(config: MessageConfig) {
   }
 }
 
+type PreparedGatewayMessage = Awaited<ReturnType<typeof prepareGatewayMessage>>
+
+interface GatewayPromptOptions {
+  reasoningEffort?: PreparedGatewayMessage['turnOptions']['reasoningEffort']
+  serviceTier?: PreparedGatewayMessage['turnOptions']['serviceTier']
+  fastMode: boolean
+  uniqueModelId: PreparedGatewayMessage['uniqueModelId']
+  resolvedModel: PreparedGatewayMessage['resolvedModel']
+  messages: PreparedGatewayMessage['messages']
+  callOverrides: CallOverrides
+  contextOwner: 'caller'
+  replayProviderState?: true
+  repairRejectedRequest?: true
+  usageContext?: InProcessUsageContext
+  tokenUsageSource?: 'agent'
+  idleTimeoutMs: number
+  maxRetries: 0
+}
+
 export function gatewayPromptOptions(
-  request: Awaited<ReturnType<typeof prepareGatewayMessage>>,
+  request: PreparedGatewayMessage,
   usageContext: InProcessUsageContext | undefined,
   idleTimeoutMs = GATEWAY_STREAM_IDLE_TIMEOUT_MS
-) {
-  return {
+): GatewayPromptOptions {
+  const options: GatewayPromptOptions = {
     ...request.turnOptions,
     uniqueModelId: request.uniqueModelId,
     resolvedModel: request.resolvedModel,
     messages: request.messages,
     callOverrides: request.callOverrides,
-    contextOwner: 'caller' as const,
-    ...(request.adapterOptions.captureReplay && { replayProviderState: true }),
-    ...(request.internal && request.agentSessionId && { repairRejectedRequest: true }),
-    ...(usageContext ? { usageContext } : {}),
-    ...(request.agentSessionId ? { tokenUsageSource: 'agent' as const } : {}),
+    contextOwner: 'caller',
     idleTimeoutMs,
-    maxRetries: 0 as const
+    maxRetries: 0
   }
+  if (request.adapterOptions.captureReplay) options.replayProviderState = true
+  if (request.internal && request.agentSessionId) options.repairRejectedRequest = true
+  if (usageContext) options.usageContext = usageContext
+  if (request.agentSessionId) options.tokenUsageSource = 'agent'
+  return options
 }

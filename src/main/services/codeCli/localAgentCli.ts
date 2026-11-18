@@ -40,12 +40,10 @@ export async function detectLocalAgents(): Promise<LocalAgentDetection[]> {
         commands.some((name) => snapshots[name]?.application?.status === 'unknown') ||
         (installed.source === 'none' && commands.some((name) => !snapshots[name])) ||
         (preset.terminalCli?.requiredForChat && terminal.source === 'none' && unresolved(preset.terminalCli.executable))
-      return {
+      const detection: LocalAgentDetection = {
         presetId: preset.id,
         source: available.source,
-        ...(uncertain && { uncertain: true as const }),
         path: available.source === 'none' ? undefined : available.path,
-        ...(available.source === 'none' && installed.source !== 'none' ? { incompatiblePath: installed.path } : {}),
         missingChatExecutable:
           preset.terminalCli?.requiredForChat && terminal.source === 'none' && available.source !== 'none'
             ? preset.terminalCli.executable
@@ -58,6 +56,9 @@ export async function detectLocalAgents(): Promise<LocalAgentDetection[]> {
               ? installed.version
               : await readInstalledPackageVersion(installed.path)
       }
+      if (uncertain) detection.uncertain = true
+      if (available.source === 'none' && installed.source !== 'none') detection.incompatiblePath = installed.path
+      return detection
     })
   )
 }

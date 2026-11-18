@@ -13,9 +13,14 @@ function stripLeadingBillingHeader(text: string): string {
   return LEADING_BILLING_HEADER_PATTERN.test(text) ? text.replace(LEADING_BILLING_HEADER_PATTERN, '') : text
 }
 
+interface StrippedField<T> {
+  value: T
+  changed: boolean
+}
+
 function stripFromBlocks<T extends SystemBlock | MessageContentBlock>(
   blocks: readonly T[]
-): { value: T[] | undefined; changed: boolean } {
+): StrippedField<T[] | undefined> {
   let changed = false
   const nextBlocks: T[] = []
   for (const block of blocks) {
@@ -34,10 +39,7 @@ function stripFromBlocks<T extends SystemBlock | MessageContentBlock>(
   return { value: nextBlocks.length > 0 ? nextBlocks : undefined, changed: true }
 }
 
-function stripFromSystem(system: MessageCreateParams['system']): {
-  value: MessageCreateParams['system']
-  changed: boolean
-} {
+function stripFromSystem(system: MessageCreateParams['system']): StrippedField<MessageCreateParams['system']> {
   if (typeof system === 'string') {
     const stripped = stripLeadingBillingHeader(system)
     if (stripped === system) return { value: system, changed: false }
@@ -47,10 +49,9 @@ function stripFromSystem(system: MessageCreateParams['system']): {
   return stripFromBlocks(system)
 }
 
-function stripFromInlineSystemContent(content: MessageParam['content']): {
-  value: MessageParam['content'] | undefined
-  changed: boolean
-} {
+function stripFromInlineSystemContent(
+  content: MessageParam['content']
+): StrippedField<MessageParam['content'] | undefined> {
   if (typeof content === 'string') {
     const stripped = stripLeadingBillingHeader(content)
     if (stripped === content) return { value: content, changed: false }
@@ -84,9 +85,10 @@ export function stripAnthropicBillingHeader(params: MessageCreateParams): Messag
 
   if (!systemResult.changed && !messagesChanged) return params
 
-  return {
+  const next: MessageCreateParams = {
     ...params,
-    system: systemResult.value,
-    ...(messagesChanged ? { messages: nextMessages as MessageCreateParams['messages'] } : {})
+    system: systemResult.value
   }
+  if (messagesChanged) next.messages = nextMessages as MessageCreateParams['messages']
+  return next
 }

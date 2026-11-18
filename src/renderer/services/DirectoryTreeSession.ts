@@ -221,11 +221,13 @@ export class DirectoryTreeSession {
     void (async () => {
       try {
         for (let attempt = 1; attempt <= MAX_ACTIVATION_ATTEMPTS; attempt += 1) {
-          const result: CreateTreeIpcResult = await ipcApi.request('file.tree.create', {
-            rootPath: AbsoluteFilePathSchema.parse(rootPath),
-            options: this.options,
-            ...(forceRefresh ? { refresh: true } : {})
-          })
+          const parsedRootPath = AbsoluteFilePathSchema.parse(rootPath)
+          const result: CreateTreeIpcResult = await ipcApi.request(
+            'file.tree.create',
+            forceRefresh
+              ? { rootPath: parsedRootPath, options: this.options, refresh: true }
+              : { rootPath: parsedRootPath, options: this.options }
+          )
           if (cancelled) {
             disposeTree(result.treeId)
             return

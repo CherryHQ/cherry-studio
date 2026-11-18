@@ -295,11 +295,12 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
             ...rule,
             destination: 'session' as const
           }))
-          return {
-            behavior: 'allow' as const,
-            updatedInput: input,
-            ...(updatedPermissions?.length ? { updatedPermissions } : {})
+          const allowResult: Extract<Awaited<ReturnType<NonNullable<Options['canUseTool']>>>, { behavior: 'allow' }> = {
+            behavior: 'allow',
+            updatedInput: input
           }
+          if (updatedPermissions?.length) allowResult.updatedPermissions = updatedPermissions
+          return allowResult
         }
         return { behavior: 'allow' as const, updatedInput: input }
       }
@@ -346,7 +347,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
   private approve(
     toolCallId: string,
     toolName: string,
-    input: Record<string, unknown>,
+    input: Parameters<typeof toolApprovalRegistry.register>[0]['originalInput'],
     signal: AbortSignal
   ): Promise<DispatchDecision> {
     const approvalId = randomUUID()

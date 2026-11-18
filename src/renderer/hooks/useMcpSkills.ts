@@ -29,11 +29,10 @@ export function useMcpSkills(
         try {
           catalog = {
             serverId,
-            skills: await ipcApi.request('mcp.server.list_skills', {
-              serverId,
-              requestId,
-              ...(query.includeDisabled ? { includeDisabled: true } : {})
-            })
+            skills: await ipcApi.request(
+              'mcp.server.list_skills',
+              query.includeDisabled ? { serverId, requestId, includeDisabled: true } : { serverId, requestId }
+            )
           }
         } catch (error) {
           catalog = { serverId, skills: [], error: error instanceof Error ? error.message : String(error) }

@@ -110,19 +110,14 @@ export function LocalAgentAdvancedSettings({
       )
       return
     }
-    if (
-      await onSave(
-        {
-          executableOverride,
-          ...parsed.data,
-          ...(config.browserControl !== undefined || browserControl !== resolveLocalAgentBrowserControl(config)
-            ? { browserControl }
-            : {})
-        },
-        name.trim()
-      )
-    )
-      setOpen(false)
+    const nextConfig: Partial<LocalAgentConfiguration> = {
+      executableOverride,
+      ...parsed.data
+    }
+    if (config.browserControl !== undefined || browserControl !== resolveLocalAgentBrowserControl(config)) {
+      nextConfig.browserControl = browserControl
+    }
+    if (await onSave(nextConfig, name.trim())) setOpen(false)
   }
   return (
     <PageSidePanel

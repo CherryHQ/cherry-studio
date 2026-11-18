@@ -658,20 +658,21 @@ export class ClaudeOwner {
         (this.liveInputUsage.input_tokens ?? 0) +
         (this.liveInputUsage.cache_read_input_tokens ?? 0) +
         (this.liveInputUsage.cache_creation_input_tokens ?? 0)
-      if ((event.type === 'message_start' || event.type === 'message_delta') && model && tokens > 0)
+      if ((event.type === 'message_start' || event.type === 'message_delta') && model && tokens > 0) {
+        const usage = {
+          model,
+          revision: `${this.activeSession}:${this.contextEpoch}:${message.uuid}`,
+          basis: 'last-request' as const,
+          used: { tokens, precision: 'reported' as const }
+        }
         events.push({
           type: 'context.changed',
           result: {
             status: 'confirmed',
-            value: {
-              model,
-              ...(window === undefined ? {} : { contextWindow: window }),
-              revision: `${this.activeSession}:${this.contextEpoch}:${message.uuid}`,
-              basis: 'last-request',
-              used: { tokens, precision: 'reported' }
-            }
+            value: window === undefined ? usage : { ...usage, contextWindow: window }
           }
         })
+      }
     }
     const compactedContext =
       !agentId && message.type === 'system' && message.subtype === 'compact_boundary'

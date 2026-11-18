@@ -117,7 +117,7 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
         if (!/^Logged in\b/im.test(output)) return { status: 'unknown' }
         const email = /^\s*Email:[ \t]*(\S+)/im.exec(output)?.[1]
         const displayName = /^\s*Name:[ \t]*([^\r\n]+)/im.exec(output)?.[1]?.trim()
-        return { status: 'signed-in', ...(email || displayName ? { account: { email, displayName } } : {}) }
+        return email || displayName ? { status: 'signed-in', account: { email, displayName } } : { status: 'signed-in' }
       }
     } satisfies CliAccountProbe,
     name: 'Devin',

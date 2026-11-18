@@ -187,13 +187,9 @@ export function useTopics(opts?: {
 }) {
   useTranslation()
   const sortLocale = getConversationListSortLocale()
-  const query =
-    opts?.sort || opts?.q?.trim()
-      ? {
-          ...(opts?.q?.trim() ? { q: opts.q.trim() } : {}),
-          ...(opts?.sort ? conversationListSortQuery(opts.sort, sortLocale) : {})
-        }
-      : undefined
+  const trimmedQ = opts?.q?.trim()
+  const sortQuery = opts?.sort ? conversationListSortQuery(opts.sort, sortLocale) : undefined
+  const query = trimmedQ ? (sortQuery ? { q: trimmedQ, ...sortQuery } : { q: trimmedQ }) : sortQuery
   const loadAll = opts?.loadAll === true
   const pageSize = opts?.pageSize ?? (loadAll ? LOAD_ALL_TOPIC_PAGE_SIZE : DEFAULT_TOPIC_PAGE_SIZE)
   // A load-all source must refresh every loaded page once the chain is complete,
