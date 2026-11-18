@@ -77,16 +77,22 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
         runtimeResumeToken && runtimeAnchor?.checkpoint.runtime === 'pi'
           ? preparePiBranch(this.opts.sessionId, messageId, runtimeResumeToken)
           : undefined
+      const saveContext: Omit<Parameters<typeof agentSessionMessageService.saveMessage>[0], 'message'> = {
+        sessionId: this.opts.sessionId,
+        runtimeAnchor,
+        localSessionCost: this.opts.localSessionCost?.(),
+        localTurnUsage: this.opts.localTurnUsage?.()
+      }
+      if (runtimeAnchor && nativeContext) saveContext.nativeContextId = nativeContext.id
+      if (runtimeResumeToken) saveContext.runtimeResumeToken = runtimeResumeToken
+      if (runtimeStats) saveContext.runtimeStats = runtimeStats
+      if (placement) {
+        saveContext.partIds = placement.partIds
+        if (placement.positions !== undefined) saveContext.positions = placement.positions
+      }
       return agentSessionMessageService.saveMessage(
         {
-          sessionId: this.opts.sessionId,
-          runtimeAnchor,
-          localSessionCost: this.opts.localSessionCost?.(),
-          localTurnUsage: this.opts.localTurnUsage?.(),
-          ...(runtimeAnchor && nativeContext ? { nativeContextId: nativeContext.id } : {}),
-          ...(runtimeResumeToken ? { runtimeResumeToken } : {}),
-          ...(runtimeStats ? { runtimeStats } : {}),
-          ...placement,
+          ...saveContext,
           message: {
             id: messageId,
             role: 'assistant',
