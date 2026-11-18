@@ -57,32 +57,34 @@ export function useStreamCommands(topicId: string, onError?: (error: Error) => v
         ...(message?.files ?? []),
         ...(message ? [{ type: 'text' as const, text: message.text }] : [])
       ]
-      await dispatch({
+      const request: AiStreamOpenRequest = {
         trigger: 'submit-message',
         topicId,
         userMessageParts: parts,
         parentAnchorId: body.parentAnchorId,
         mentionedModelIds: body.mentionedModels,
         reasoningEffort: body.reasoningEffort,
-        serviceTier: body.serviceTier,
-        ...(body.fastMode ? { fastMode: true } : {}),
-        ...(body.followUp ? { followUp: true } : {})
-      })
+        serviceTier: body.serviceTier
+      }
+      if (body.fastMode) request.fastMode = true
+      if (body.followUp) request.followUp = true
+      await dispatch(request)
     },
     [dispatch, topicId]
   )
   const regenerate = useCallback(
     async (options?: ChatRequestOptions) => {
       const body = (options?.body ?? {}) as Partial<AiChatRequestBody>
-      await dispatch({
+      const request: AiStreamOpenRequest = {
         trigger: 'regenerate-message',
         topicId,
         parentAnchorId: body.parentAnchorId ?? '',
         mentionedModelIds: body.mentionedModels,
         reasoningEffort: body.reasoningEffort,
-        serviceTier: body.serviceTier,
-        ...(body.fastMode ? { fastMode: true } : {})
-      })
+        serviceTier: body.serviceTier
+      }
+      if (body.fastMode) request.fastMode = true
+      await dispatch(request)
     },
     [dispatch, topicId]
   )
