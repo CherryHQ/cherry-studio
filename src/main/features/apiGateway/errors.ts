@@ -7,7 +7,7 @@ import { loggerService } from '@logger'
 import { getTerminalModelError } from '@main/ai/utils/retryError'
 import { isDev } from '@main/core/platform'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
-import { DataApiError } from '@shared/data/api/errors'
+import { DataApiError, type SerializedDataApiError } from '@shared/data/api/errors'
 import type { SerializedError } from '@shared/types/error'
 import { GROK_SESSION_SUMMARY_PATH } from '@shared/utils/apiGateway'
 import { redactSecretTokens } from '@shared/utils/redaction'
@@ -17,14 +17,18 @@ import type { OutputFormat } from './adapters'
 const logger = loggerService.withContext('ApiGatewayErrors')
 
 const providerDetails = Symbol('internal provider details')
+
 type ProviderDetails = {
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- SDK data fallback may contain native values; authenticated dialect serialization owns its final JSON representation.
   body: Record<string, unknown>
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Provider fields and native cause codes are preserved here; presentation readers validate the fields they consume.
   error: Record<string, unknown>
   headers: Record<string, string>
 }
-type InternalError = SerializedError & { [providerDetails]: ProviderDetails }
 
+// oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Native SDK data, causes and decoded bodies share this object-container check; individual fields remain unvalidated.
 function record(value: unknown): Record<string, unknown> | undefined {
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- SAFETY: The non-array object container is checked; this view makes no claim about its native field values.
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
 }
 
@@ -33,19 +37,24 @@ export function internalGatewayError(error: unknown, fallback: SerializedError):
   error = getTerminalModelError(error)
   if (!(error instanceof Error) && !APICallError.isInstance(error)) return fallback
   const api = APICallError.isInstance(error) ? error : undefined
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Parsed JSON and the SDK data fallback merge here; native fallback values must survive until dialect serialization.
   let body: Record<string, unknown> = {}
+
   try {
     body = record(JSON.parse(api?.responseBody ?? '')) ?? {}
   } catch {
     body = record(api?.data) ?? (api?.responseBody ? { message: api.responseBody } : {})
   }
+
   const cause = error.cause instanceof Error ? error.cause : undefined
   const causeCode = record(cause)?.code
+
   const headers = Object.fromEntries(
     Object.entries(api?.responseHeaders ?? {}).filter(([name]) =>
       /^(retry-after|request-id|x-request-id|(?:x-|anthropic-)?ratelimit-[a-z0-9-]+)$/i.test(name)
     )
   )
+
   const detail = {
     ...(causeCode !== undefined && { code: causeCode }),
     ...(record(body.error) ?? body),
@@ -53,6 +62,7 @@ export function internalGatewayError(error: unknown, fallback: SerializedError):
       cause: { name: cause.name, message: cause.message, ...(typeof causeCode === 'string' && { code: causeCode }) }
     })
   }
+
   return {
     ...fallback,
     ...(api?.statusCode !== undefined && { statusCode: api.statusCode }),
@@ -62,7 +72,10 @@ export function internalGatewayError(error: unknown, fallback: SerializedError):
 }
 
 function detailsOf(error: unknown): ProviderDetails | undefined {
-  return error !== null && typeof error === 'object' ? (error as InternalError)[providerDetails] : undefined
+  if (error === null || typeof error !== 'object' || !(providerDetails in error)) return undefined
+
+  // SAFETY: Only internalGatewayError writes this module-private symbol, with a complete ProviderDetails value.
+  return error[providerDetails] as ProviderDetails
 }
 
 /** Preserve the HTTP dialect's error semantics without encoding a response body. */
@@ -71,12 +84,13 @@ export function objectGatewayError(error: unknown, fallback: SerializedError, fo
   if (UnsupportedFunctionalityError.isInstance(error)) return error
   const status = extractError(error).status
   const retained = { ...internalGatewayError(error, fallback), ...(status !== undefined && { statusCode: status }) }
+  const normalized = normalizeProviderError(retained)
   const { statusCode, errorResponse } =
     format === 'anthropic'
-      ? transformAnthropicError(retained)
+      ? transformAnthropicError(normalized)
       : format === 'gemini'
-        ? transformGoogleError(retained)
-        : transformOpenAiError(retained)
+        ? transformGoogleError(normalized)
+        : transformOpenAiError(normalized)
   return Object.assign(new Error(errorResponse.error.message), {
     status: statusCode,
     error: errorResponse,
@@ -92,9 +106,13 @@ const messageOf = (error: unknown, fallback: string): string =>
 /** Map an HTTP status to the provider-dialect error `type`. */
 const typeForStatus = (status: number): string => {
   if (status === 401 || status === 403) return 'authentication_error'
+
   if (status === 404) return 'not_found_error'
+
   if (status === 429) return 'rate_limit_error'
+
   if (status >= 500) return 'server_error'
+
   return 'invalid_request_error'
 }
 
@@ -105,9 +123,13 @@ const anthropicEnvelope = (type: string, message: string) => ({ type: 'error' as
 const openaiEnvelope = (type: string, message: string, code: string) => ({ error: { message, type, code } })
 
 /** Cherry REST envelope — mirrors the v2 `DataApiError` vocabulary. */
-const restEnvelope = (code: string, message: string, details?: Record<string, unknown>) => ({
-  error: { code, message, ...(details ? { details } : {}) }
-})
+const restEnvelope = (code: string, message: string, details?: SerializedDataApiError['details']) => {
+  const error: Pick<SerializedDataApiError, 'code' | 'message' | 'details'> = { code, message }
+
+  if (details) error.details = details
+
+  return { error }
+}
 
 /**
  * JSON-RPC 2.0 error envelope for the MCP proxy. Not typed as the SDK's
@@ -160,16 +182,10 @@ function googleStatusName(status: number): string {
  * extras (`stack`, `url`, `requestBodyValues`, `responseBody`, `responseHeaders`)
  * are intentionally ignored so they never reach the client.
  */
-function extractError(error: unknown): {
-  status?: number
-  message?: string
-  type?: string
-  name?: string
-  code?: string
-  category?: string
-  errorSource?: string
-} {
+function extractError(error: unknown) {
   if (error === null || typeof error !== 'object') return {}
+
+  // SAFETY: The non-null object container is checked; this view only exposes optional opaque fields.
   const e = error as {
     name?: unknown
     code?: unknown
@@ -178,14 +194,23 @@ function extractError(error: unknown): {
     message?: unknown
     providerErrorCategory?: unknown
     errorSource?: unknown
-    error?: { type?: unknown; message?: unknown }
+    error?: unknown
   }
+
+  const providerError = record(e.error)
+
   // Prefer `status` (HTTP libs / OpenAI APIError), then `statusCode` (AI-SDK APICallError / SerializedError).
   const status = typeof e.status === 'number' ? e.status : typeof e.statusCode === 'number' ? e.statusCode : undefined
+
   // Prefer a structured provider message, then the error's own `message`.
   const message =
-    typeof e.error?.message === 'string' ? e.error.message : typeof e.message === 'string' ? e.message : undefined
-  const type = typeof e.error?.type === 'string' ? e.error.type : undefined
+    typeof providerError?.message === 'string'
+      ? providerError.message
+      : typeof e.message === 'string'
+        ? e.message
+        : undefined
+
+  const type = typeof providerError?.type === 'string' ? providerError.type : undefined
   const name = typeof e.name === 'string' ? e.name : undefined
   const code = typeof e.code === 'string' ? e.code : undefined
   const category = typeof e.providerErrorCategory === 'string' ? e.providerErrorCategory : undefined
@@ -202,7 +227,9 @@ function extractError(error: unknown): {
  */
 function safeMessage(status: number | undefined, message: string | undefined): string {
   const fallback = 'Internal server error'
+
   if (status !== undefined) return message && message.length > 0 ? message : fallback
+
   return isDev && message && message.length > 0 ? message : fallback
 }
 
@@ -212,61 +239,79 @@ function publicContextOverflowMessage(message: string | undefined): string {
   return `context_length_exceeded: ${detail}`
 }
 
-function normalizeProviderError(error: unknown): {
-  statusCode: number
-  message: string
-  type?: string
-  category?: string
-} {
+function normalizeProviderError(error: unknown) {
   const extracted = extractError(error)
   const details = detailsOf(error)
   const { status, name, code, category, errorSource } = extracted
   const message = typeof details?.error.message === 'string' ? details.error.message : extracted.message
   const type = typeof details?.error.type === 'string' ? details.error.type : extracted.type
+  let requestId: string | undefined
+
+  try {
+    const candidate = record(error)?.request_id
+
+    if (typeof candidate === 'string') requestId = candidate
+  } catch {
+    requestId = undefined
+  }
+
+  const presentation = { type, details, requestId }
+
   if (status !== undefined)
     return {
+      ...presentation,
       statusCode: status >= 200 && status < 300 ? 502 : status,
       message:
         !details && status === 400 && category === 'context_length'
           ? publicContextOverflowMessage(message)
           : safeMessage(status, message),
-      type,
       category
     }
+
   if (name === 'AI_InvalidArgumentError' || UnsupportedFunctionalityError.isInstance(error)) {
-    return { statusCode: 400, message: getSafeProviderErrorMessage({ message }) || 'Invalid request parameters', type }
+    return {
+      ...presentation,
+      statusCode: 400,
+      message: getSafeProviderErrorMessage({ message }) || 'Invalid request parameters'
+    }
   }
+
   if (
     name === 'TimeoutError' ||
     message === 'Upstream idle timeout exceeded' ||
     message === 'Stream idle timeout exceeded' ||
     message === 'Idle timeout exceeded'
   ) {
-    return { statusCode: 504, message: 'Upstream request timed out', type }
+    return { ...presentation, statusCode: 504, message: 'Upstream request timed out' }
   }
+
   if (name === 'AbortError' || name === 'ResponseAborted' || code === 'ABORT_ERR') {
-    return { statusCode: 504, message: 'Upstream stream aborted', type }
+    return { ...presentation, statusCode: 504, message: 'Upstream stream aborted' }
   }
   if (errorSource !== 'local' && category === 'context_length') {
     return {
+      ...presentation,
       statusCode: 400,
       message: details
         ? getSafeProviderErrorMessage({ message }) || 'Context length exceeded'
         : publicContextOverflowMessage(message),
-      type,
       category
     }
   }
-  return { statusCode: 500, message: details && message ? message : safeMessage(undefined, message), type }
+
+  return { ...presentation, statusCode: 500, message: details && message ? message : safeMessage(undefined, message) }
 }
 
 /** Anthropic error `type` for a status (the Anthropic vocabulary uses `api_error` for 5xx). */
 const anthropicTypeForStatus = (status: number): string => {
   if (status === 401 || status === 403) return 'authentication_error'
+
   if (status === 404) return 'not_found_error'
   if (status === 413) return 'request_too_large'
   if (status === 429) return 'rate_limit_error'
+
   if (status >= 500) return 'api_error'
+
   return 'invalid_request_error'
 }
 
@@ -285,19 +330,11 @@ function anthropicOverflowMessage(message: string): string {
     : `Prompt is too long: ${message}`
 }
 
-/**
- * Shape an unknown provider/runtime error into the Anthropic error envelope.
- * Inlined from the former `MessagesService`. Status-driven so it correctly maps the
- * `SerializedError` plain objects `processMessage` now throws (which carry
- * `statusCode`, not `status`) instead of flattening every provider error to 500.
- */
-function transformAnthropicError(error: unknown): {
-  statusCode: number
-  errorResponse: { type: 'error'; error: { type: string; message: string; requestId?: string } }
-} {
-  const { statusCode, message, type, category } = normalizeProviderError(error)
-  const details = detailsOf(error)
+function transformAnthropicError(error: ReturnType<typeof normalizeProviderError>) {
+  const { statusCode, message, type, details, requestId } = error
+  const category = 'category' in error ? error.category : undefined
   const errorType = type ?? anthropicTypeForStatus(statusCode)
+
   const clientMessage =
     details &&
     statusCode === 400 &&
@@ -305,42 +342,36 @@ function transformAnthropicError(error: unknown): {
     !message.toLowerCase().includes('prompt is too long')
       ? anthropicOverflowMessage(message)
       : message
-  const requestId =
-    error !== null && typeof error === 'object' && typeof (error as { request_id?: unknown }).request_id === 'string'
-      ? (error as { request_id: string }).request_id
-      : undefined
+
   return {
     statusCode,
     errorResponse: {
       ...details?.body,
-      type: 'error',
+      type: 'error' as const,
       error: { ...details?.error, type: errorType, message: clientMessage, ...(requestId && { requestId }) }
     }
   }
 }
 
 /** OpenAI error `{ type, code }` for a status. */
-const openaiTypeAndCodeForStatus = (status: number): { type: string; code: string } => {
+const openaiTypeAndCodeForStatus = (status: number) => {
   if (status === 401) return { type: 'authentication_error', code: 'invalid_api_key' }
+
   if (status === 403) return { type: 'forbidden_error', code: 'forbidden' }
+
   if (status === 404) return { type: 'not_found_error', code: 'not_found' }
+
   if (status === 429) return { type: 'rate_limit_error', code: 'rate_limit_exceeded' }
+
   if (status >= 500) return { type: 'server_error', code: 'internal_error' }
+
   return { type: 'invalid_request_error', code: 'bad_request' }
 }
 
-/**
- * Shape an unknown provider/runtime error into the OpenAI error envelope (used by
- * `/v1/chat` and `/v1/responses`). Replaces the former `ResponsesService.transformError`:
- * status-driven rather than `instanceof OpenAI.APIError` + message regex, so it
- * correctly maps the `SerializedError` plain objects `processMessage` now throws.
- */
-function transformOpenAiError(error: unknown): {
-  statusCode: number
-  errorResponse: { error: { message: string; type: string; code: string | null } }
-} {
-  const { statusCode, message, category } = normalizeProviderError(error)
-  const details = detailsOf(error)
+function transformOpenAiError(error: ReturnType<typeof normalizeProviderError>) {
+  const { statusCode, message, details } = error
+  const category = 'category' in error ? error.category : undefined
+
   // OpenAI's own quota code: clients such as Pi treat it as final instead of retrying a rate limit.
   const { type, code } =
     category === 'quota'
@@ -348,6 +379,7 @@ function transformOpenAiError(error: unknown): {
       : statusCode === 400 && category === 'context_length'
         ? { type: 'invalid_request_error', code: 'context_length_exceeded' }
         : openaiTypeAndCodeForStatus(statusCode)
+
   return {
     statusCode,
     errorResponse: {
@@ -362,18 +394,9 @@ function transformOpenAiError(error: unknown): {
   }
 }
 
-/**
- * Shape an unknown provider/runtime error into the Google (Gemini) error envelope
- * (used by `/v1beta`). Status-driven, mirroring the other transformers, so it maps
- * the `SerializedError` plain objects `processMessage` throws (which carry
- * `statusCode`, not `status`) correctly instead of flattening everything to 500.
- */
-function transformGoogleError(error: unknown): {
-  statusCode: number
-  errorResponse: { error: { code: number; message: string; status: string } }
-} {
-  const { statusCode, message } = normalizeProviderError(error)
-  const details = detailsOf(error)
+function transformGoogleError(error: ReturnType<typeof normalizeProviderError>) {
+  const { statusCode, message, details } = error
+
   return {
     statusCode,
     errorResponse: {
@@ -394,24 +417,33 @@ function transformGoogleError(error: unknown): {
  * neither leaks `stack` / `url` / request/response bodies to the client.
  */
 export function buildStreamErrorFrame(outputFormat: OutputFormat, error: unknown): string {
+  const normalized = normalizeProviderError(error)
+
   if (outputFormat === 'anthropic') {
-    const { errorResponse } = transformAnthropicError(error)
+    const { errorResponse } = transformAnthropicError(normalized)
+
     return `event: error\ndata: ${JSON.stringify(errorResponse)}\n\n`
   }
+
   if (outputFormat === 'gemini') {
     // Gemini SSE delivers a mid-stream error as a plain `data:` frame carrying the
     // standard error envelope (no named event).
-    const { errorResponse } = transformGoogleError(error)
+    const { errorResponse } = transformGoogleError(normalized)
+
     return `data: ${JSON.stringify(errorResponse)}\n\n`
   }
-  const { errorResponse } = transformOpenAiError(error)
+
+  const { errorResponse } = transformOpenAiError(normalized)
+
   if (outputFormat === 'openai-responses') {
     // Responses streams use named events; `type: 'error'` is the event discriminator,
     // distinct from the OpenAI error `type` (carried as part of the message envelope).
     const { message, code } = errorResponse.error
-    const details = detailsOf(error)
+    const details = normalized.details
+
     return `event: error\ndata: ${JSON.stringify({ ...details?.body, type: 'error', code, message, ...(details && { error: errorResponse.error }) })}\n\n`
   }
+
   return `data: ${JSON.stringify(errorResponse)}\n\n`
 }
 
@@ -424,20 +456,25 @@ export function anthropicErrorHandler({ code, error, status }: GatewayErrorConte
   if (code === 'VALIDATION') {
     const issue = error instanceof ValidationError ? error.all[0] : undefined
     const message = issue ? `${issue.path}: ${issue.message}` : 'Invalid request parameters'
+
     return status(400, anthropicEnvelope('invalid_request_error', message))
   }
+
   if (code === 'NOT_FOUND') {
     return status(404, anthropicEnvelope('not_found_error', 'Not found'))
   }
+
   if (code === 'PARSE') {
     return status(400, anthropicEnvelope('invalid_request_error', 'Malformed request body'))
   }
+
   if (error instanceof DataApiError) {
     return status(error.status, anthropicEnvelope(typeForStatus(error.status), error.message))
   }
 
   logger.error('API gateway request error', { code, error })
-  const { statusCode, errorResponse } = transformAnthropicError(error)
+  const { statusCode, errorResponse } = transformAnthropicError(normalizeProviderError(error))
+
   return status(statusCode, errorResponse)
 }
 
@@ -453,18 +490,22 @@ export function openaiErrorHandler({ code, error, status }: GatewayErrorContext)
       openaiEnvelope('invalid_request_error', messageOf(error, 'Invalid request parameters'), 'invalid_parameters')
     )
   }
+
   if (code === 'NOT_FOUND') {
     return status(404, openaiEnvelope('not_found_error', 'Not found', 'not_found'))
   }
+
   if (code === 'PARSE') {
     return status(400, openaiEnvelope('invalid_request_error', 'Malformed request body', 'parse_error'))
   }
+
   if (error instanceof DataApiError) {
     return status(error.status, openaiEnvelope(typeForStatus(error.status), error.message, error.code.toLowerCase()))
   }
 
   logger.error('API gateway request error', { code, error })
-  const { statusCode, errorResponse } = transformOpenAiError(error)
+  const { statusCode, errorResponse } = transformOpenAiError(normalizeProviderError(error))
+
   return status(statusCode, errorResponse)
 }
 
@@ -477,18 +518,22 @@ export function googleErrorHandler({ code, error, status }: GatewayErrorContext)
   if (code === 'VALIDATION') {
     return status(400, googleEnvelope(400, messageOf(error, 'Invalid request parameters')))
   }
+
   if (code === 'NOT_FOUND') {
     return status(404, googleEnvelope(404, 'Not found'))
   }
+
   if (code === 'PARSE') {
     return status(400, googleEnvelope(400, 'Malformed request body'))
   }
+
   if (error instanceof DataApiError) {
     return status(error.status, googleEnvelope(error.status, error.message))
   }
 
   logger.error('API gateway request error', { code, error })
-  const { statusCode, errorResponse } = transformGoogleError(error)
+  const { statusCode, errorResponse } = transformGoogleError(normalizeProviderError(error))
+
   return status(statusCode, errorResponse)
 }
 
@@ -500,22 +545,28 @@ export function googleErrorHandler({ code, error, status }: GatewayErrorContext)
  */
 export function restErrorHandler({ code, error, status }: GatewayErrorContext) {
   if (error instanceof DataApiError) {
-    return status(error.status, restEnvelope(error.code, error.message, error.details as Record<string, unknown>))
+    return status(error.status, restEnvelope(error.code, error.message, error.details))
   }
+
   if (code === 'VALIDATION') {
     return status(422, restEnvelope('VALIDATION_ERROR', messageOf(error, 'Invalid request parameters')))
   }
+
   if (code === 'NOT_FOUND') {
     return status(404, restEnvelope('NOT_FOUND', 'Not found'))
   }
+
   if (code === 'PARSE') {
     return status(400, restEnvelope('BAD_REQUEST', 'Malformed request body'))
   }
 
   // Preserve classified HTTP status from errors that carry it (e.g. idle timeout → 504).
-  const explicitStatus = (error as { status?: number })?.status
-  if (explicitStatus && explicitStatus >= 500 && explicitStatus !== 500) {
+  const statusError: typeof error & { status?: unknown } = error
+  const explicitStatus = statusError.status
+
+  if (typeof explicitStatus === 'number' && explicitStatus >= 500 && explicitStatus !== 500) {
     const statusCode = explicitStatus
+
     return status(
       statusCode,
       restEnvelope(
@@ -530,6 +581,7 @@ export function restErrorHandler({ code, error, status }: GatewayErrorContext) {
   }
 
   logger.error('API gateway request error', { code, error })
+
   // Don't leak raw internal error messages to clients in production.
   return status(
     500,
@@ -550,17 +602,21 @@ function mcpErrorHandler({ code, error, status }: GatewayErrorContext) {
   if (code === 'PARSE') {
     return status(400, jsonRpcEnvelope(ProtocolErrorCode.ParseError, 'Parse error'))
   }
+
   if (code === 'VALIDATION') {
     return status(400, jsonRpcEnvelope(ProtocolErrorCode.InvalidRequest, messageOf(error, 'Invalid Request')))
   }
+
   if (code === 'NOT_FOUND') {
     return status(404, jsonRpcEnvelope(MCP_TRANSPORT_ERROR, 'Not found'))
   }
+
   if (error instanceof DataApiError) {
     return status(error.status, jsonRpcEnvelope(MCP_TRANSPORT_ERROR, error.message))
   }
 
   logger.error('API gateway request error', { code, error })
+
   return status(
     500,
     jsonRpcEnvelope(ProtocolErrorCode.InternalError, isDev ? messageOf(error, 'Internal error') : 'Internal error')
@@ -573,16 +629,21 @@ const MCP_PROXY_PATH = /^\/v1\/mcps\/[^/]+\/mcp$/
 /** Select the response dialect from the request path. */
 function dialectForPath(request: Request): 'anthropic' | 'openai' | 'google' | 'mcp' | 'rest' {
   let pathname = ''
+
   try {
     pathname = new URL(request.url).pathname
   } catch {
     return 'rest'
   }
+
   if (pathname.startsWith('/v1/messages')) return 'anthropic'
   if (pathname === `/v1${GROK_SESSION_SUMMARY_PATH}/chat/completions`) return 'openai'
   if (pathname.startsWith('/v1/chat') || pathname.startsWith('/v1/responses')) return 'openai'
+
   if (pathname.startsWith('/v1beta')) return 'google'
+
   if (MCP_PROXY_PATH.test(pathname)) return 'mcp'
+
   return 'rest'
 }
 
@@ -597,8 +658,11 @@ export function gatewayErrorHandler(ctx: GatewayErrorContext) {
   if (ctx.code === 'PARSE' && ctx.error.cause instanceof ElysiaCustomStatusResponse) {
     return ctx.error.cause
   }
+
   const details = detailsOf(ctx.error)
+
   if (details && ctx.set) Object.assign(ctx.set.headers, details.headers)
+
   switch (dialectForPath(ctx.request)) {
     case 'anthropic':
       return anthropicErrorHandler(ctx)
