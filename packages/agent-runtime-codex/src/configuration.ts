@@ -43,17 +43,17 @@ export const UNATTENDED_TURN_MODE = {
   approvalPolicy: 'never' as const,
   sandboxPolicy: CODEX_TURN_MODE_PARAMS.readOnly.sandboxPolicy
 }
-const CODEX_EFFORT_LABELS: Record<string, string> = {
-  default: 'Default',
-  none: 'None',
-  minimal: 'Minimal',
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'Extra High',
-  max: 'Max',
-  ultra: 'Ultra'
-}
+const CODEX_EFFORT_LABELS = new Map<string, string>([
+  ['default', 'Default'],
+  ['none', 'None'],
+  ['minimal', 'Minimal'],
+  ['low', 'Low'],
+  ['medium', 'Medium'],
+  ['high', 'High'],
+  ['xhigh', 'Extra High'],
+  ['max', 'Max'],
+  ['ultra', 'Ultra']
+])
 
 function codexEffortOptions(efforts: Array<{ reasoningEffort: string; description?: string }> | undefined) {
   const seen = new Set<string>()
@@ -61,11 +61,12 @@ function codexEffortOptions(efforts: Array<{ reasoningEffort: string; descriptio
   for (const entry of efforts ?? []) {
     if (!entry.reasoningEffort || seen.has(entry.reasoningEffort)) continue
     seen.add(entry.reasoningEffort)
-    options.push({
-      value: entry.reasoningEffort,
-      name: CODEX_EFFORT_LABELS[entry.reasoningEffort] ?? entry.reasoningEffort,
-      ...(entry.description ? { description: entry.description } : {})
-    })
+    const name = CODEX_EFFORT_LABELS.get(entry.reasoningEffort) ?? entry.reasoningEffort
+    options.push(
+      entry.description
+        ? { value: entry.reasoningEffort, name, description: entry.description }
+        : { value: entry.reasoningEffort, name }
+    )
   }
   return options
 }

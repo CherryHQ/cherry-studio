@@ -56,8 +56,6 @@ export function compilePolicy(spec: SandboxSpec): { request: ContainerRequest; e
     command: (windows ? '' : 'exec ') + [spec.command.executable, ...spec.command.args].map(quote).join(' '),
     workingDirectory: spec.command.cwd,
     environment,
-    // Node/Python load Win32k-dependent DLLs; other UI restrictions remain requested.
-    ...(windows ? { ui: { disable: false, clipboard: 'none' as const, allowInputInjection: false } } : {}),
     filesystem: {
       readonlyPaths: [
         process.platform === 'linux' ? spec.command.executable : realpathSync(spec.command.executable),
@@ -71,6 +69,8 @@ export function compilePolicy(spec: SandboxSpec): { request: ContainerRequest; e
     },
     network: { egress: { default: 'deny' }, ingress: { default: 'deny' } }
   }
+  // Node/Python load Win32k-dependent DLLs; other UI restrictions remain requested.
+  if (windows) request.ui = { disable: false, clipboard: 'none', allowInputInjection: false }
   // MXC's readonlyPaths also grants reads; avoid expanding a write-only denial.
   if (
     filesystem.denyWrite.some((path) => ![...filesystem.read, ...filesystem.write].some((root) => inside(path, root)))

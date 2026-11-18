@@ -48,29 +48,28 @@ export function isUnifiedLocalPermissionMode(mode?: LocalAgentSelection): boolea
   return hasPermissionModeChoices(mode)
 }
 
+type UnifiedLocalPermissionOption = {
+  canonicalMode: AgentPermissionMode
+  value: string
+  name?: string
+  description?: string
+}
+
 export function resolveUnifiedLocalPermissionModes(mode?: LocalAgentSelection) {
   if (!mode || !isUnifiedLocalPermissionMode(mode)) return undefined
   return {
     id: mode.id,
     currentCanonicalMode: selectedPermissionMode(mode),
-    options: CANONICAL_PERMISSION_MODE_ORDER.flatMap<{
-      canonicalMode: AgentPermissionMode
-      value: string
-      name?: string
-      description?: string
-    }>((canonicalMode) => {
+    options: CANONICAL_PERMISSION_MODE_ORDER.flatMap<UnifiedLocalPermissionOption>((canonicalMode) => {
       const choice = getLocalPermissionChoice(mode, canonicalMode)
       if (!choice) return []
       const { value, name, description } = choice
-      return [
-        {
-          canonicalMode,
-          value,
-          ...(mode.nativePermissionNames && canonicalMode !== 'plan' && value !== ACP_LAUNCH_BYPASS_VALUE
-            ? { name, description }
-            : {})
-        }
-      ]
+      const option: UnifiedLocalPermissionOption = { canonicalMode, value }
+      if (mode.nativePermissionNames && canonicalMode !== 'plan' && value !== ACP_LAUNCH_BYPASS_VALUE) {
+        option.name = name
+        option.description = description
+      }
+      return [option]
     })
   }
 }
@@ -246,7 +245,7 @@ const configLabels = new Map([
   ]
 ])
 
-const configNameKeys: Record<string, string> = {
+const configNameKeys = {
   Model: 'common.model',
   'Select the model for this session': 'local_agents.config.model_description',
   Mode: 'local_agents.mode',
@@ -267,7 +266,7 @@ const configNameKeys: Record<string, string> = {
   'Detail levels': 'local_agents.config.answer_detail',
   'Response length': 'local_agents.config.response_length',
   Notifications: 'settings.notification.title'
-}
+} as const satisfies Record<string, string>
 
 const configChoiceKeys = new Map<string, Record<string, string>>([
   ['Context size', { Small: 'local_agents.config.small', Large: 'local_agents.config.large' }],

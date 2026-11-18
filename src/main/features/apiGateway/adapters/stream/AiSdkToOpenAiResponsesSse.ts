@@ -41,6 +41,7 @@ type ResponseUsage = OpenAI.Responses.ResponseUsage
 type ResponseStatus = OpenAI.Responses.ResponseStatus
 type ResponseOutputText = OpenAI.Responses.ResponseOutputText
 type ResponseOutputMessage = OpenAI.Responses.ResponseOutputMessage
+type PhasedResponseOutputMessage = ResponseOutputMessage & { phase?: 'commentary' | 'final_answer' }
 
 type ResponseFunctionToolCall = OpenAI.Responses.ResponseFunctionToolCall
 
@@ -262,17 +263,18 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
       phase
     }
     this.textItems.set(id, item)
+    const addedMessage: PhasedResponseOutputMessage = {
+      type: 'message',
+      id: item.id,
+      status: 'in_progress',
+      role: 'assistant',
+      content: []
+    }
+    if (phase) addedMessage.phase = phase
     this.emit({
       type: 'response.output_item.added',
       output_index: outputIndex,
-      item: {
-        type: 'message',
-        id: item.id,
-        status: 'in_progress',
-        role: 'assistant',
-        content: [],
-        ...(phase && { phase })
-      },
+      item: addedMessage,
       sequence_number: this.nextSequence()
     })
     this.emit({
@@ -403,7 +405,6 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
     for (const [id, item] of this.textItems) {
       if (item.ended) this.closeTextItem(id, item, 'completed')
     }
-
   }
 
   private closeTextItem(id: string, item: TextItem, status: 'completed' | 'incomplete'): void {
@@ -437,14 +438,14 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
       part,
       sequence_number: this.nextSequence()
     })
-    const message: ResponseOutputMessage = {
+    const message: PhasedResponseOutputMessage = {
       type: 'message',
       id: item.id,
       role: 'assistant',
       status,
-      content: [part],
-      ...(phase && { phase })
+      content: [part]
     }
+    if (phase) message.phase = phase
     this.outputItems.set(item.outputIndex, message)
     this.emit({
       type: 'response.output_item.done',
@@ -602,15 +603,16 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
   }
 
   private toolItem(call: ToolCallState, status: ResponseFunctionToolCall['status']): ResponseFunctionToolCall {
-    return {
+    const item: NamespacedResponseFunctionToolCall = {
       type: 'function_call',
       id: call.itemId,
       call_id: call.callId,
       name: call.name,
-      ...(call.namespace ? { namespace: call.namespace } : {}),
       arguments: call.arguments,
       status
     }
+    if (call.namespace) item.namespace = call.namespace
+    return item
   }
 
   private appendToolArguments(toolCallId: string, delta: string): void {

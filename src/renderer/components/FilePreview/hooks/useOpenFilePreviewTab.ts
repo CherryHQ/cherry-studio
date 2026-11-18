@@ -40,10 +40,9 @@ function useOpenFilePreviewTabFromContext(tabsContext: FilePreviewTabsContext | 
 
       return openTab(target.url, {
         title,
-        metadata: {
-          [FILE_PREVIEW_REFRESH_KEY]: 0,
-          ...(sourceLocation ? { [FILE_PREVIEW_SOURCE_LOCATION]: sourceLocation } : {})
-        }
+        metadata: sourceLocation
+          ? { [FILE_PREVIEW_REFRESH_KEY]: 0, [FILE_PREVIEW_SOURCE_LOCATION]: sourceLocation }
+          : { [FILE_PREVIEW_REFRESH_KEY]: 0 }
       })
     },
     [openTab, tabs, updateTab]

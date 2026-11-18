@@ -80,6 +80,8 @@ function checkImageSearchError(context: ProtocolContext): (payload: unknown) => 
   }
 }
 
+type MutableWebSearchImageResult = { -readonly [K in keyof WebSearchImageResult]: WebSearchImageResult[K] }
+
 async function searchImages(context: ProtocolContext): Promise<readonly WebSearchImageResult[]> {
   const { call } = context
   if (call.capability !== 'searchImages') throw new TypeError('Expected image search')
@@ -98,15 +100,18 @@ async function searchImages(context: ProtocolContext): Promise<readonly WebSearc
   )
   const result = payload.data.result
   if (result.block) return []
-  return (result.search_results ?? []).slice(0, call.config.maxResults).map((item) => ({
-    contentUrl: item.contentUrl,
-    snippet: item.snippet ?? '',
-    ...(item.width === undefined ? {} : { width: item.width }),
-    ...(item.height === undefined ? {} : { height: item.height }),
-    ...(item.hostPageUrl === undefined ? {} : { hostPageUrl: item.hostPageUrl }),
-    ...(item.hostname === undefined ? {} : { hostname: item.hostname }),
-    sourceInput: call.input
-  }))
+  return (result.search_results ?? []).slice(0, call.config.maxResults).map((item) => {
+    const entry: MutableWebSearchImageResult = {
+      contentUrl: item.contentUrl,
+      snippet: item.snippet ?? '',
+      sourceInput: call.input
+    }
+    if (item.width !== undefined) entry.width = item.width
+    if (item.height !== undefined) entry.height = item.height
+    if (item.hostPageUrl !== undefined) entry.hostPageUrl = item.hostPageUrl
+    if (item.hostname !== undefined) entry.hostname = item.hostname
+    return entry
+  })
 }
 
 export const stepfun: WebSearchProviderModule = {

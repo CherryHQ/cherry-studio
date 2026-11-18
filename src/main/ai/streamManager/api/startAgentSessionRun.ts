@@ -81,6 +81,11 @@ export async function startAgentSessionRun(input: {
 
     let prepared
     try {
+      const sessionOptions: Parameters<typeof agentChatContextProvider.prepareAgentSessionDispatch>[2] = {
+        trustedNotifyChannels: input.trustedNotifyChannels
+      }
+      if (input.permissionModeOverride) sessionOptions.permissionModeOverride = input.permissionModeOverride
+
       prepared = await agentChatContextProvider.prepareAgentSessionDispatch(
         primary,
         {
@@ -89,10 +94,7 @@ export async function startAgentSessionRun(input: {
           userMessageParts: input.userParts,
           headless: input.headless === true
         },
-        {
-          trustedNotifyChannels: input.trustedNotifyChannels,
-          ...(input.permissionModeOverride ? { permissionModeOverride: input.permissionModeOverride } : {})
-        },
+        sessionOptions,
         {
           hasLiveStream: false,
           requireIdle: input.requireIdle !== undefined,

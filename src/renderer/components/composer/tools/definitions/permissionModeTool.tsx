@@ -215,10 +215,10 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
           const description = card.nativeName
             ? card.nativeDescription
             : t(card.descriptionKey, card.descriptionFallback)
-          return {
+          const launcherItem: ComposerToolLauncher = {
             id: `permission-mode-${card.nativeName ? card.value : card.mode}`,
-            kind: 'command' as const,
-            sources: ['popover'] as const,
+            kind: 'command',
+            sources: ['popover'],
             order: 80 + index / 100,
             // The quick panel row stays single-line; the full warning remains available on demand.
             label: card.nativeName ?? <PermissionModeOptionLabel card={card} t={t} withDescription={false} />,
@@ -240,9 +240,13 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
               ) : undefined,
             icon: <PermissionModeIcon mode={card.mode} />,
             active: card.value === currentValue,
-            ...(isDisabled ? { disabled: true, disabledReason } : {}),
             action: () => handleSelectMode(card)
           }
+          if (isDisabled) {
+            launcherItem.disabled = true
+            launcherItem.disabledReason = disabledReason
+          }
+          return launcherItem
         }),
     [currentValue, disabledReason, handleSelectMode, isDisabled, permissionModeCards, t]
   )
@@ -256,76 +260,74 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
       !configMenus.session.length
     )
       return
-    return launcher.registerLaunchers([
-      ...(!isLocal || connectionStatus || unifiedLocalMode || configMenus.security.length
-        ? [
-            {
-              ...PERMISSION_MODE_TOOLBAR_MANIFEST.toolbar,
-              sources: ['popover'] as const,
-              label: launcherLabel,
-              description: tooltipTitle,
-              tooltip: launcherTooltip,
-              searchAliases: getQuickPanelSearchAliases(t, 'agent.settings.permissionMode.title'),
-              icon: connectionStatus ? (
-                <Shield size={18} className="text-muted-foreground" />
-              ) : (
-                <PermissionModeIcon mode={currentMode} />
-              ),
-              submenu: connectionStatus
-                ? [
-                    {
-                      id: 'permission-connection-status',
-                      kind: 'command' as const,
-                      label: connectionStatus,
-                      icon: null,
-                      disabled: true
-                    }
-                  ]
-                : [...modeSubmenu, ...configMenus.security]
-            }
-          ]
-        : []),
-      ...(configMenus.session.length
-        ? [
-            {
-              id: 'local-session-options',
-              kind: 'group' as const,
-              sources: ['root-panel'] as const,
-              rootPanelPlacement: 'trailing' as const,
-              label: t('local_agents.configuration'),
-              icon: <Settings2 size={16} />,
-              submenu: configMenus.session
-            }
-          ]
-        : []),
-      ...(planCard
-        ? [
-            {
-              id: 'plan-mode',
-              kind: 'command' as const,
-              sources: ['popover', 'root-panel'] as const,
-              order: 79,
-              label: t(planCard.titleKey, planCard.titleFallback),
-              description: t(planCard.descriptionKey, planCard.descriptionFallback),
-              shortcut: 'Shift+Tab',
-              icon: <PermissionModeIcon mode="plan" />,
-              active: currentMode === 'plan',
-              ...(isLocal ? { showInActiveControls: false } : {}),
-              ...(isDisabled ? { disabled: true, disabledReason } : {}),
-              action: () => {
-                if (currentMode !== 'plan') {
-                  handleSelectMode(planCard)
-                  return
-                }
-                const exitMode = isLocal
-                  ? localExitPlanMode
-                  : permissionModeCards.find(({ mode }) => mode === 'default')
-                if (exitMode) handleSelectMode(exitMode)
+    const launchers: ComposerToolLauncher[] = []
+    if (!isLocal || connectionStatus || unifiedLocalMode || configMenus.security.length) {
+      launchers.push({
+        ...PERMISSION_MODE_TOOLBAR_MANIFEST.toolbar,
+        sources: ['popover'],
+        label: launcherLabel,
+        description: tooltipTitle,
+        tooltip: launcherTooltip,
+        searchAliases: getQuickPanelSearchAliases(t, 'agent.settings.permissionMode.title'),
+        icon: connectionStatus ? (
+          <Shield size={18} className="text-muted-foreground" />
+        ) : (
+          <PermissionModeIcon mode={currentMode} />
+        ),
+        submenu: connectionStatus
+          ? [
+              {
+                id: 'permission-connection-status',
+                kind: 'command',
+                label: connectionStatus,
+                icon: null,
+                disabled: true
               }
-            }
-          ]
-        : [])
-    ])
+            ]
+          : [...modeSubmenu, ...configMenus.security]
+      })
+    }
+    if (configMenus.session.length) {
+      launchers.push({
+        id: 'local-session-options',
+        kind: 'group',
+        sources: ['root-panel'],
+        rootPanelPlacement: 'trailing',
+        label: t('local_agents.configuration'),
+        icon: <Settings2 size={16} />,
+        submenu: configMenus.session
+      })
+    }
+    if (planCard) {
+      const planLauncher: ComposerToolLauncher = {
+        id: 'plan-mode',
+        kind: 'command',
+        sources: ['popover', 'root-panel'],
+        order: 79,
+        label: t(planCard.titleKey, planCard.titleFallback),
+        description: t(planCard.descriptionKey, planCard.descriptionFallback),
+        shortcut: 'Shift+Tab',
+        icon: <PermissionModeIcon mode="plan" />,
+        active: currentMode === 'plan',
+        action: () => {
+          if (currentMode !== 'plan') {
+            handleSelectMode(planCard)
+            return
+          }
+          const exitMode = isLocal ? localExitPlanMode : permissionModeCards.find(({ mode }) => mode === 'default')
+          if (exitMode) handleSelectMode(exitMode)
+        }
+      }
+      if (isLocal) {
+        planLauncher.showInActiveControls = false
+      }
+      if (isDisabled) {
+        planLauncher.disabled = true
+        planLauncher.disabledReason = disabledReason
+      }
+      launchers.push(planLauncher)
+    }
+    return launcher.registerLaunchers(launchers)
   }, [
     configMenus,
     connectionStatus,
