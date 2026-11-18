@@ -194,12 +194,13 @@ export function subagentViews(facts: Facts): SubagentView[] {
     .filter(({ latest }) => latest.background)
     .map(({ child, latest }) => {
       const live = isLive(facts, latest)
-      return {
+      const view: SubagentView = {
         sessionId: child,
         parentToolCallId: latest.parentToolCallId,
         description: latest.description,
-        status: live ? 'running' : 'finished',
-        ...(!live && latest.outcome !== undefined ? { outcome: latest.outcome } : {})
+        status: live ? 'running' : 'finished'
       }
+      if (!live && latest.outcome !== undefined) Object.assign(view, { outcome: latest.outcome })
+      return view
     })
 }
