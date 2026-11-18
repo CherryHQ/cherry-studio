@@ -265,11 +265,9 @@ export class AgentChannelService {
         // Rebinding adopts the new Agent; an override its runtime cannot run falls back to that Agent's own mode.
         fields.permissionMode = null
       }
-      const normalizedUpdates = {
-        ...fields,
-        ...(configPatch !== undefined || updates.config !== undefined || updates.isActive !== undefined
-          ? { config }
-          : {})
+      const normalizedUpdates = { ...fields }
+      if (configPatch !== undefined || updates.config !== undefined || updates.isActive !== undefined) {
+        normalizedUpdates.config = config
       }
       const updated = tx
         .update(channelsTable)
