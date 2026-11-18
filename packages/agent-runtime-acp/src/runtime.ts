@@ -99,17 +99,17 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
   const owners = new Map<string, Owner>()
   const opening = new Map<string, Promise<{ owner: Owner; handle?: AcpThreadHandle<true> }>>()
   const callbacks = options.callbacks ?? {}
-  const report = (error: unknown) => {
+  const report = (cause: unknown) => {
     try {
-      options.report(error)
+      options.report(cause)
     } catch {
       /* Diagnostics cannot change execution. */
     }
   }
 
   function enqueue(owner: Owner, work: () => Promise<void> | void): Promise<void> {
-    owner.work = owner.work.then(work).catch((error: unknown) => {
-      report(error)
+    owner.work = owner.work.then(work).catch((cause: unknown) => {
+      report(cause)
       lose(owner, 'projection-failed')
     })
     return owner.work
@@ -376,7 +376,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
           await projection?.finish('unknown')
           projection?.publish({
             type: 'input.changed',
-            input: { ...prompt.input, outcome: 'failed', error: failure('prompt', 'remote-error', error) }
+            input: { ...prompt.input, outcome: 'failed', error: failure('prompt', 'remote-error', cause) }
           })
           projection?.publish({ type: 'activity.changed', activity: { state: 'unknown' } })
           complete({ status: 'rejected', error: failure('prompt', 'remote-error', error) })
