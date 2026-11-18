@@ -257,11 +257,11 @@ function withCitationSkeleton(deferred: DeferredToolOutput, output: unknown): De
   return best ?? deferred
 }
 
-function projectToolOutputForRenderer(
+function createDeferredToolOutput(
   output: unknown,
   ref: DeferredToolResultRef,
   acceptedSerialized?: string
-): unknown {
+): DeferredToolOutput | undefined {
   if (isDeferredToolOutput(output)) {
     const stored = output.$deferredToolResult
     return ref.partId &&
@@ -270,7 +270,7 @@ function projectToolOutputForRenderer(
         stored.partId !== ref.partId ||
         stored.toolCallId !== ref.toolCallId)
       ? { ...output, $deferredToolResult: ref }
-      : output
+      : undefined
   }
   if (isPersistedToolOutput(output)) {
     const persisted = output.$persistedToolOutput
@@ -286,7 +286,7 @@ function projectToolOutputForRenderer(
     acceptedSerialized === undefined
       ? exceedsToolOutputTransportLimit(output)
       : Buffer.byteLength(acceptedSerialized) > DEFER_TOOL_OUTPUT_BYTES
-  if (!oversized) return output
+  if (!oversized) return undefined
   return withCitationSkeleton({ $deferredToolResult: ref, ...(hasMcpAppResult(output) && { hasMcpApp: true }) }, output)
 }
 
@@ -312,7 +312,8 @@ function projectResult<T extends Extract<CherryMessagePart, { state: 'output-err
   serialized?: string
 ): T {
   if (part.state === 'output-available') {
-    const output = projectToolOutputForRenderer(part.output, ref, serialized)
+    const deferred = createDeferredToolOutput(part.output, ref, serialized)
+    const output = deferred ?? part.output
     if (
       part.resultProviderMetadata &&
       ref.topicId.startsWith('agent-session:') &&
@@ -322,12 +323,13 @@ function projectResult<T extends Extract<CherryMessagePart, { state: 'output-err
         ...part,
         resultProviderMetadata: undefined,
         output: {
-          ...(isDeferredToolOutput(output) ? output : withCitationSkeleton({ $deferredToolResult: ref }, output)),
+          ...(deferred ??
+            (isDeferredToolOutput(output) ? output : withCitationSkeleton({ $deferredToolResult: ref }, output))),
           archivedProviderMetadata: true
         }
       }
     }
-    return output === part.output ? part : { ...part, output }
+    return deferred === undefined ? part : { ...part, output: deferred }
   }
   const body = toolResultValue(part)
   if (
@@ -396,11 +398,11 @@ export function projectStreamChunkForRenderer(
 ): UIMessageChunk {
   if (chunk.type !== 'tool-output-available' || !messageId) return chunk
 
-  const output = projectToolOutputForRenderer(chunk.output, {
+  const output = createDeferredToolOutput(chunk.output, {
     topicId,
     messageId,
     toolCallId: chunk.toolCallId
   })
-  if (output === chunk.output) return chunk
+  if (output === undefined) return chunk
   return { ...chunk, output }
 }
