@@ -71,16 +71,6 @@ export async function createPiGatewayModelBinding(
   }
   const [{ InMemoryCredentialStore, createAssistantMessageEventStream }, { ModelRuntime }, streamSimple] =
     await Promise.all([loadPiAi(), loadPiSdk(), loadPiApiStreamSimple(api)])
-  const compat: Record<string, unknown> = {
-    // CherryIN can omit the signature delta on thinking blocks that must be replayed.
-    ...(provider.id === 'cherryin' && api === 'anthropic-messages' ? { allowEmptySignature: true } : {}),
-    // Cherry's endpoint capability overrides pi's always-true stream usage inference
-    // (pi-ai `supportsUsageInStreaming !== false` sends `stream_options.include_usage`).
-    // `stream_options` is chat-completions-only; Responses never carries it.
-    ...(api === 'openai-completions'
-      ? { supportsUsageInStreaming: resolveEndpointDialect(provider, endpointType).streamOptions }
-      : {})
-  }
   const modelRuntime =
     sharedModels ??
     (await ModelRuntime.create({
@@ -91,24 +81,31 @@ export async function createPiGatewayModelBinding(
   // Native provider re-registration replaces its models and stream handler.
   const providerName =
     nativeProviders?.[0] ?? (sharedModels ? `cherry-gateway/${input.sessionId}/${randomUUID()}` : provider.id)
+  const definition: NonNullable<Parameters<ModelRuntime['registerProvider']>[1]['models']>[number] = {
+    id: modelId,
+    name: model.name,
+    reasoning: model.capabilities.includes(MODEL_CAPABILITY.REASONING) || model.reasoning !== undefined,
+    input: modalities,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: resolveAgentContextWindow(model),
+    maxTokens: model.maxOutputTokens ?? 8_192
+  }
+  // CherryIN can omit the signature delta on thinking blocks that must be replayed.
+  if (provider.id === 'cherryin' && api === 'anthropic-messages') {
+    definition.compat = { allowEmptySignature: true }
+  } else if (api === 'openai-completions') {
+    // Cherry's endpoint capability overrides pi's always-true stream usage inference
+    // (pi-ai `supportsUsageInStreaming !== false` sends `stream_options.include_usage`).
+    // `stream_options` is chat-completions-only; Responses never carries it.
+    definition.compat = { supportsUsageInStreaming: resolveEndpointDialect(provider, endpointType).streamOptions }
+  }
   const registration: Parameters<ModelRuntime['registerProvider']>[1] = {
     name: provider.name,
     api,
     baseUrl: 'http://cherry-runtime.invalid',
     // Native clients require a key even though object calls use Cherry's trusted execution path.
     apiKey: OBJECT_TRANSPORT_API_KEY,
-    models: [
-      {
-        id: modelId,
-        name: model.name,
-        reasoning: model.capabilities.includes(MODEL_CAPABILITY.REASONING) || model.reasoning !== undefined,
-        input: modalities,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: resolveAgentContextWindow(model),
-        maxTokens: model.maxOutputTokens ?? 8_192,
-        ...(Object.keys(compat).length > 0 ? { compat } : {})
-      }
-    ],
+    models: [definition],
     streamSimple: (model, context, options) => {
       const output = createAssistantMessageEventStream()
       void (async () => {
