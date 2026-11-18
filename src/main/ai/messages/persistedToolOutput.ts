@@ -6,7 +6,12 @@ import { fileEntryService } from '@data/services/FileEntryService'
 import { messageService } from '@data/services/MessageService'
 import { loggerService } from '@logger'
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
-import { inflateEntities, isToolOutputBlobEntry, reconstructOutput } from '@main/ai/contextBuild/toolOutputStore'
+import {
+  inflateEntities,
+  isToolOutputBlobEntry,
+  reconstructOutput,
+  type ReconstructedToolOutput
+} from '@main/ai/contextBuild/toolOutputStore'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type { DeferredToolResultRef, PersistedToolOutput, PersistedToolOutputBlobRef } from '@shared/ai/transport'
 import { blobRefsOf, isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
@@ -66,7 +71,7 @@ export async function findPersistedToolOutput(
 export async function resolvePersistedToolOutput(
   output: PersistedToolOutput,
   { allowExcerpt = true }: { allowExcerpt?: boolean } = {}
-): Promise<unknown> {
+): Promise<ReconstructedToolOutput> {
   const ref = output.$persistedToolOutput
   const readBlob = async (blob: PersistedToolOutputBlobRef): Promise<string> => {
     try {
