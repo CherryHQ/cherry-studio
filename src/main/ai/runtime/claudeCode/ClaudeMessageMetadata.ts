@@ -1,8 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 
-import type { JSONObject, JSONValue } from '@ai-sdk/provider'
+import { isJSONObject, type JSONObject, type JSONValue } from '@ai-sdk/provider'
 import type {
-  BetaContentBlockParam,
   BetaToolUseBlock,
   BetaServerToolUseBlock,
   BetaMCPToolUseBlock
@@ -21,6 +20,7 @@ import { isMcpContentBlock } from '@shared/utils/mcp'
 import type { McpToolDisplayMetadata } from './types'
 
 type ClaudeToolUseBlock = BetaToolUseBlock | BetaServerToolUseBlock | BetaMCPToolUseBlock
+
 type ToolMetadata = {
   name: string
   parentToolCallId?: string | null
@@ -34,9 +34,17 @@ type ToolMetadata = {
 
 function* reminderBodies(message: ClaudeObservation['native'][number]['message']): Generator<string> {
   if (message.type !== 'user' || !('isSynthetic' in message) || !message.isSynthetic) return
-  const { content } = message.message as { content?: string | BetaContentBlockParam[] }
-  if (typeof content === 'string') yield* extractSystemReminderBodies(content)
-  else for (const block of content ?? []) if (block.type === 'text') yield* extractSystemReminderBodies(block.text)
+  const body = message.message
+  if (!isRecord(body)) return
+  const content =
+    typeof body.content === 'string'
+      ? [{ type: 'text', text: body.content }]
+      : Array.isArray(body.content)
+        ? body.content
+        : []
+  for (const block of content)
+    if (isRecord(block) && block.type === 'text' && typeof block.text === 'string')
+      yield* extractSystemReminderBodies(block.text)
 }
 
 /** Cherry display policy applied after the adapter has materialized native content. */
@@ -80,10 +88,13 @@ export class ClaudeMessageMetadata {
 
   accept(batch: ClaudeObservation): boolean {
     let refreshAll = this.catalogChanged(batch)
+
     // oxlint-disable-next-line no-restricted-globals -- Refresh the MCP catalog on loadout changes before applying mutable display metadata.
     if (refreshAll) this.catalog = structuredClone(this.mcpToolMetadata)
+
     for (const native of batch.native) {
       const message = native.message
+
       if (message.type === 'assistant' && native.isApiErrorMessage && !this.rejectedMessages.has(message.uuid)) {
         this.rejectedMessages.add(message.uuid)
         refreshAll = true
@@ -241,6 +252,7 @@ export class ClaudeMessageMetadata {
   ): Pick<ToolMetadata, 'sdkBlockType' | 'serverName' | 'serverId' | 'toolType'> {
     if (tool.type === 'mcp_tool_use') {
       const serverName = typeof tool.server_name === 'string' ? tool.server_name : undefined
+
       return {
         sdkBlockType: tool.type,
         serverName,
@@ -248,7 +260,9 @@ export class ClaudeMessageMetadata {
         toolType: 'mcp'
       }
     }
+
     const parsed = parseFunctionCallToolName(tool.name)
+
     if (parsed) {
       return {
         sdkBlockType: tool.type,
@@ -257,6 +271,7 @@ export class ClaudeMessageMetadata {
         toolType: 'mcp'
       }
     }
+
     return {
       sdkBlockType: tool.type,
       toolType: 'provider'
@@ -265,6 +280,7 @@ export class ClaudeMessageMetadata {
 
   private resolveMcpToolDisplayMetadata(state: ToolMetadata): McpToolDisplayMetadata | undefined {
     if (state.toolType !== 'mcp' && !parseFunctionCallToolName(state.name)) return undefined
+
     return (
       this.mcpToolMetadata[state.name] ??
       (state.serverId ? this.mcpToolMetadata[`mcp__${state.serverId}__${state.name}`] : undefined) ??
@@ -274,6 +290,7 @@ export class ClaudeMessageMetadata {
 
   private mergeToolDisplayMetadata(state: ToolMetadata): void {
     const parsed = parseFunctionCallToolName(state.name)
+
     if (parsed) {
       state.toolType = 'mcp'
       state.serverName = state.serverName ?? parsed.serverPart
@@ -282,6 +299,7 @@ export class ClaudeMessageMetadata {
     }
 
     const metadata = this.resolveMcpToolDisplayMetadata(state)
+
     if (!metadata) return
 
     state.toolType = 'mcp'
@@ -293,22 +311,30 @@ export class ClaudeMessageMetadata {
 
   private getToolTitle(state: ToolMetadata): string | undefined {
     const toolName = state.displayName ?? state.name
+
     return state.toolType === 'mcp' && state.serverName ? `${state.serverName}: ${toolName}` : undefined
   }
 
-  private buildToolProviderMetadata(state: ToolMetadata): Record<string, JSONObject> {
+  private buildToolProviderMetadata(state: ToolMetadata) {
     const claudeCode: JSONObject = {
       parentToolCallId: state.parentToolCallId ?? null
     }
+
     if (state.sdkBlockType) claudeCode.sdkBlockType = state.sdkBlockType
+
     if (state.serverName) claudeCode.serverName = state.serverName
+
     if (state.serverId) claudeCode.serverId = state.serverId
 
     const transport = AGENT_RUNTIME_CAPABILITIES['claude-code'].transport
     const tool: JSONObject = { type: state.toolType ?? 'provider' }
+
     if (state.displayName) tool.name = state.displayName
+
     if (state.description) tool.description = state.description
+
     if (state.serverName) tool.serverName = state.serverName
+
     if (state.serverId) tool.serverId = state.serverId
 
     return {
@@ -329,21 +355,25 @@ export class ClaudeMessageMetadata {
       type: 'mcp',
       name: state.displayName ?? state.name
     }
+
     if (state.description) metadata.description = state.description
     metadata.serverName = state.serverName ?? 'MCP'
     metadata.serverId = state.serverId ?? state.serverName ?? 'unknown'
+
     return { content, metadata }
   }
 }
 
+// oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Native and archived tool blocks are opaque until MCP recognition or selected legacy-field checks; this guard verifies only their container.
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function stringifyJsonValue(value: unknown): string {
   if (typeof value === 'string') return value
+
   try {
-    return JSON.stringify(value)
+    return JSON.stringify(value) ?? String(value)
   } catch {
     return String(value)
   }
@@ -351,12 +381,20 @@ function stringifyJsonValue(value: unknown): string {
 
 function getContentArray(value: unknown): unknown[] | undefined {
   if (Array.isArray(value)) return value
+
   if (isRecord(value) && Array.isArray(value.content)) return value.content
+
   return undefined
 }
 
 function normalizeMcpContentBlock(block: unknown): JSONObject {
-  if (isMcpContentBlock(block)) return block as JSONObject
+  if (isMcpContentBlock(block)) {
+    try {
+      if (isJSONObject(block)) return block
+    } catch {
+      // Recursive SDK validation can exceed the stack on deeply nested metadata.
+    }
+  }
 
   if (!isRecord(block)) {
     return { type: 'text', text: stringifyJsonValue(block) }
@@ -364,6 +402,7 @@ function normalizeMcpContentBlock(block: unknown): JSONObject {
 
   if (block.type === 'image') {
     const source = block.source
+
     if (isRecord(source) && source.type === 'base64' && typeof source.data === 'string') {
       return {
         type: 'image',
@@ -378,6 +417,7 @@ function normalizeMcpContentBlock(block: unknown): JSONObject {
 
 function normalizeMcpToolContent(value: unknown): JSONValue[] {
   const content = getContentArray(value)
+
   if (content) return content.map(normalizeMcpContentBlock)
 
   return [{ type: 'text', text: stringifyJsonValue(value) }]
@@ -385,11 +425,14 @@ function normalizeMcpToolContent(value: unknown): JSONValue[] {
 
 function hasMcpNonTextContent(value: unknown): boolean {
   const content = getContentArray(value)
+
   if (!content) return false
 
   return content.some((block) => {
     if (!isRecord(block)) return false
+
     if (block.type === 'image' || block.type === 'audio') return true
+
     return block.type === 'resource' && isRecord(block.resource) && typeof block.resource.blob === 'string'
   })
 }
