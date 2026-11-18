@@ -257,9 +257,9 @@ export class ThreadFeed {
         else barrier.reject(new Error('Observation stopped before delivery drained'))
       }
     }
-    const report = (cause: unknown) => {
+    const report = (error: unknown) => {
       try {
-        this.report(cause)
+        this.report(error)
       } catch {
         /* Reporting cannot affect execution. */
       }
