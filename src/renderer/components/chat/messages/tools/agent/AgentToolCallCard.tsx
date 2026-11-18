@@ -181,7 +181,6 @@ function AgentToolCallCardContent({
 
   const toolContentItem: ToolDisclosureItem = {
     ...renderedItem,
-    ...(deferredOutput ? { children: <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} /> } : {}),
     label: (
       <AgentToolDisclosureLabel
         label={
@@ -203,6 +202,10 @@ function AgentToolCallCardContent({
       header: 'min-h-7 px-0 py-0.5 font-normal text-[13px] leading-5 text-muted-foreground'
     }
   }
+  if (deferredOutput) {
+    toolContentItem.children = <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} />
+  }
+
   const canShowInlineDetails =
     showInlineDetails && toolContentItem.children !== undefined && toolContentItem.children !== null
 

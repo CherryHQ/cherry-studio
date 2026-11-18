@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, type CSSProperties } from 'react'
 
 import type { PptdText } from './pptdFormat'
 import { pptdTextAlignCss, pptdTextStyleCss, renderPptdRichText, resolvePptdTextStyle } from './pptdRichText'
@@ -18,35 +18,28 @@ export function PptdTextElement({ element, context }: PptdTextElementProps) {
   const align = content.align ?? ['left', 'top']
 
   const body = useMemo(() => renderPptdRichText(content.text, { context, align: content.align }), [content, context])
+  const containerStyle: CSSProperties = {
+    width: '100%',
+    height: '100%',
+    display: 'flex',
+    flexDirection: 'column',
+    justifyContent: align[1] === 'middle' ? 'center' : align[1] === 'bottom' ? 'flex-end' : 'flex-start',
+    overflow: content.wrap === false ? 'visible' : 'hidden',
+    ...css,
+    ...pptdTextAlignCss(content.align)
+  }
+  if (content.wrap === false) containerStyle.whiteSpace = 'nowrap'
+  if (vertical) containerStyle.writingMode = 'vertical-rl'
+  if (content.gradient) {
+    Object.assign(containerStyle, pptdFillToCss({ type: 'gradient', ...content.gradient }, context), {
+      WebkitBackgroundClip: 'text',
+      backgroundClip: 'text',
+      color: 'transparent'
+    })
+  }
+  if (content.shadow) {
+    containerStyle.textShadow = `${content.shadow.offset?.[0] ?? 0}px ${content.shadow.offset?.[1] ?? 0}px ${content.shadow.blur}px ${pptdColorToCss(content.shadow.color, context) ?? '#000000'}`
+  }
 
-  return (
-    <div
-      style={{
-        width: '100%',
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: align[1] === 'middle' ? 'center' : align[1] === 'bottom' ? 'flex-end' : 'flex-start',
-        overflow: content.wrap === false ? 'visible' : 'hidden',
-        ...css,
-        ...pptdTextAlignCss(content.align),
-        ...(content.wrap === false ? { whiteSpace: 'nowrap' } : {}),
-        ...(vertical ? { writingMode: 'vertical-rl' } : {}),
-        ...(content.gradient
-          ? {
-              ...pptdFillToCss({ type: 'gradient', ...content.gradient }, context),
-              WebkitBackgroundClip: 'text',
-              backgroundClip: 'text',
-              color: 'transparent'
-            }
-          : {}),
-        ...(content.shadow
-          ? {
-              textShadow: `${content.shadow.offset?.[0] ?? 0}px ${content.shadow.offset?.[1] ?? 0}px ${content.shadow.blur}px ${pptdColorToCss(content.shadow.color, context) ?? '#000000'}`
-            }
-          : {})
-      }}>
-      {body}
-    </div>
-  )
+  return <div style={containerStyle}>{body}</div>
 }

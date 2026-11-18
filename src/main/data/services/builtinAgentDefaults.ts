@@ -27,10 +27,12 @@ export function parseBuiltinAgentDefaults(
     throw new Error(`Builtin Agent package type is invalid for ${role}`)
   }
 
-  return {
+  const defaults: BuiltinAgentDefaults = {
     name: definition.name?.trim() || 'Built-in Agent',
     type: type.data,
-    configuration: { ...configuration, builtin_role: role },
-    ...(definition.disabledTools ? { disabledTools: definition.disabledTools } : {})
+    configuration: { ...configuration, builtin_role: role }
   }
+  if (definition.disabledTools) defaults.disabledTools = definition.disabledTools
+
+  return defaults
 }

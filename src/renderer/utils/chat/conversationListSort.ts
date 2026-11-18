@@ -8,12 +8,24 @@ export function getConversationListSortLocale() {
   return i18n.resolvedLanguage ?? defaultLanguage
 }
 
-export function conversationListSortQuery(sort: ConversationListSort, locale = getConversationListSortLocale()) {
-  return {
+export interface ConversationListSortQuery {
+  sortBy: ConversationListSort['by']
+  sortOrder: 'asc' | 'desc'
+  sortLocale?: string
+}
+
+export function conversationListSortQuery(
+  sort: ConversationListSort,
+  locale = getConversationListSortLocale()
+): ConversationListSortQuery {
+  const query: ConversationListSortQuery = {
     sortBy: sort.by,
-    sortOrder: sort.by === 'orderKey' ? ('asc' as const) : sort.direction,
-    ...(sort.by === 'name' ? { sortLocale: locale } : {})
+    sortOrder: sort.by === 'orderKey' ? 'asc' : sort.direction
   }
+  if (sort.by === 'name') {
+    query.sortLocale = locale
+  }
+  return query
 }
 
 export function compareConversationListItems<

@@ -1078,12 +1078,13 @@ const commandCodeFetcher: ModelFetcher = {
     return listing(
       dedup(response.data, (m) => m.id).map((m) => {
         const { registryOverride } = providerRegistryService.resolveModel(provider, m.id)
-        return toModel(m.id, provider, {
+        const modelOptions: Parameters<typeof toModel>[2] = {
           name: m.name || m.id,
           ownedBy: m.owned_by,
-          ...(m.context_length ? { contextWindow: m.context_length } : {}),
           endpointTypes: resolveCommandCodeChatEndpointTypes(m.supported_endpoints, registryOverride?.endpointTypes)
-        })
+        }
+        if (m.context_length) modelOptions.contextWindow = m.context_length
+        return toModel(m.id, provider, modelOptions)
       })
     )
   }

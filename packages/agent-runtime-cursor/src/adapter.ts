@@ -112,17 +112,17 @@ async function readCursorAccount(apiKey?: string): Promise<RuntimeAccountResult>
     const { userId, userEmail, userFirstName, userLastName } = await Cursor.me({ apiKey })
     const id = userId?.toString()
     const displayName = [userFirstName, userLastName].filter(Boolean).join(' ')
-    return {
-      status: 'signed-in',
-      ...(id || userEmail || displayName
-        ? { account: { id, email: userEmail, displayName: displayName || undefined } }
-        : {})
+    if (id || userEmail || displayName) {
+      return {
+        status: 'signed-in',
+        account: { id, email: userEmail, displayName: displayName || undefined }
+      }
     }
+    return { status: 'signed-in' }
   }
   const result = await Cursor.auth.status()
-  return result.status === 'logged-in'
-    ? { status: 'signed-in', ...(result.email ? { account: { email: result.email } } : {}) }
-    : { status: 'signed-out' }
+  if (result.status !== 'logged-in') return { status: 'signed-out' }
+  return result.email ? { status: 'signed-in', account: { email: result.email } } : { status: 'signed-in' }
 }
 
 export async function openCursorSession(input: {
@@ -164,7 +164,7 @@ export function sendCursorTurn(
   host: {
     modelCallCompleted(modelCallId: string, inputTokens: number): void
     append(kind: 'text' | 'reasoning', text: string): void
-    toolStarted(id: string, name: string, args: Record<string, unknown>): void
+    toolStarted(id: string, name: string, args: unknown): void
     toolCompleted(id: string, output: unknown, failed: boolean): void
   },
   model?: ModelSelection

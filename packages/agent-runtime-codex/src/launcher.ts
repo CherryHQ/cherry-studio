@@ -165,7 +165,9 @@ export function readCodexAccount(
     const email = account.email ?? undefined
     const id = userId ?? undefined
     const workspace = workspaceRouting ? { id: workspaceRouting.chatgptAccountId } : undefined
-    return { status: 'signed-in', ...(email || id || workspace ? { account: { email, id, workspace } } : {}) }
+    return email || id || workspace
+      ? { status: 'signed-in', account: { email, id, workspace } }
+      : { status: 'signed-in' }
   })
 }
 

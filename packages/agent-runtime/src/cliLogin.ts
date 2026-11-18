@@ -23,10 +23,10 @@ export function extractAuthPrompt(rawText: string): CliAuthPrompt {
   const fallbackMatch = labeledMatch ? null : withoutUrls.match(HYPHENATED_DEVICE_CODE_PATTERN)
   const code = (labeledMatch?.[1] ?? fallbackMatch?.[1])?.toUpperCase()
 
-  return {
-    ...(url ? { url } : {}),
-    ...(code ? { code } : {})
-  }
+  const prompt: CliAuthPrompt = {}
+  if (url) prompt.url = url
+  if (code) prompt.code = code
+  return prompt
 }
 
 export async function runCliLogin(
