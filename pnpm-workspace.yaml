@@ -179,6 +179,7 @@ patchedDependencies:
   ai-retry@1.11.1: patches/ai-retry@1.11.1.patch
   # Ignore XML processing instructions when locating EPUB container and package roots.
   epub@2.1.1: patches/epub@2.1.1.patch
+  node-pty@1.1.0: patches/node-pty@1.1.0.patch
 
 allowBuilds:
   "@google/genai": false
