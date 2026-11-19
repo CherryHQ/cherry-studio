@@ -97,6 +97,7 @@ function toCitationGrepMatches(matches: KbGrepMatch[]): KbGrepMatch[] {
 
 /** Keep only the schema-valid fields and bounded snippets needed to render citations. */
 function toCitationPayloadSkeleton(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Live and stored tool outputs have tool-specific shapes; only the matching citation schema may supply a bounded preview.
   output: unknown
 ): WebSearchOutput | KbSearchOutput | KbReadOutput | KbGrepOutput | undefined {
   if (Array.isArray(output)) {
@@ -135,6 +136,7 @@ function toCitationPayloadSkeleton(
  * Extract a citation skeleton from schema-valid builtin output or an MCP envelope
  * attributed to Cherry Tools by its server id or user-visible server name.
  */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Historical MCP envelopes and builtin outputs differ; check attribution fields and validate their payload before retaining citation content.
 function toCitationSkeleton(output: unknown) {
   if (!isRecord(output) || !isRecord(output.metadata)) return toCitationPayloadSkeleton(output)
 
@@ -162,6 +164,7 @@ function toCitationSkeleton(output: unknown) {
  * Whether the strings and kept keys alone exceed `limit` characters; JSON spends at least one UTF-8 byte on each.
  * Undefined when a cycle or `toJSON` leaves the answer to serialization.
  */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Raw tool outputs can be arbitrary objects; inspect string/key size up to the byte limit before serializing.
 function textExceeds(value: unknown, limit: number): boolean | undefined {
   let remaining = limit
   const path = new Set<object>()
@@ -193,6 +196,7 @@ function textExceeds(value: unknown, limit: number): boolean | undefined {
 }
 
 /** Serialize an oversized payload for reuse in transport checks and revision hashing. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- SDK outputs may contain cycles or custom serializers; measure the actual serialized payload and leave nonserializable values inline.
 function serializeOversizedToolOutput(output: unknown): string | undefined {
   if (output === undefined || output === null) return undefined
   try {
@@ -207,6 +211,7 @@ function serializeOversizedToolOutput(output: unknown): string | undefined {
 }
 
 /** Whether a payload exceeds the renderer transport budget. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Raw tool outputs expose opaque payloads; inspect structural size before deciding renderer transport.
 function exceedsToolOutputTransportLimit(output: unknown): boolean {
   try {
     // Decides large payloads without serializing them; only small ones are measured exactly.
@@ -218,6 +223,7 @@ function exceedsToolOutputTransportLimit(output: unknown): boolean {
   return serializeOversizedToolOutput(output) !== undefined
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Raw outputs and persisted skeletons reach this projection; citation schemas and the transport byte budget govern what may be retained.
 function withCitationSkeleton(deferred: DeferredToolOutput, output: unknown): DeferredToolOutput {
   const skeleton = toCitationSkeleton(output)
   if (skeleton === undefined) return deferred
@@ -253,6 +259,7 @@ function withCitationSkeleton(deferred: DeferredToolOutput, output: unknown): De
   return best ?? deferred
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Stored message parts and live SDK chunks expose opaque outputs; recognize persisted/deferred envelopes before serializing and hashing a reference.
 function createDeferredToolOutput(
   output: unknown,
   ref: DeferredToolResultRef,
