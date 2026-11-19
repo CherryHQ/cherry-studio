@@ -533,6 +533,7 @@
     "anti-slop/no-reduce-accumulator-copy": "error",
     "anti-slop/no-unknown-type-aliases": "error",
     "anti-slop/no-unknown-returns": "error",
+    "anti-slop/no-unknown-parameters": "off",
     "anti-slop/no-widen-then-assert": "error",
     "copy/no-json-roundtrip": "error",
     "import/first": "error",
