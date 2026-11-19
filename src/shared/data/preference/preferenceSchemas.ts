@@ -725,7 +725,7 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'ui.sidebar.favorites': PreferenceTypes.SidebarFavoriteItem[]
     // target-key-definitions/complex/complex
-    'ui.sidebar_shortcut': PreferenceTypes.SidebarShortcutItem[]
+    'ui.sidebar_shortcut': PreferenceTypes.SidebarStoredItem[]
     // redux/settings/theme
     'ui.theme_mode': PreferenceTypes.ThemeMode
     // redux/settings/userTheme.userCodeFontFamily
