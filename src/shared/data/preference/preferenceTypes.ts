@@ -375,22 +375,7 @@ export interface WebSearchProvider {
 // ============================================================================
 
 // Retain retired CLI configuration keys when reading and updating stored preferences.
-export const CODE_CLI_IDS = [...Object.values(CodeCli), 'gemini-cli'] as unknown as readonly [
-  'claude-code',
-  'openai-codex',
-  'opencode',
-  'openclaw',
-  'deepseek-harness',
-  'gemini-cli',
-  'antigravity-cli',
-  'qwen-code',
-  'kimi-code',
-  'qoder-cli',
-  'github-copilot-cli',
-  'pi',
-  'hermes',
-  'minimax-code'
-]
+export const CODE_CLI_IDS: readonly (`${CodeCli}` | 'gemini-cli')[] = [...Object.values(CodeCli), 'gemini-cli']
 
 export type CodeCliId = (typeof CODE_CLI_IDS)[number]
 
