@@ -54,6 +54,7 @@ type GroupDragData<TGroup> = DragDataBase<TGroup> & {
 }
 
 type RowDragData<TGroup, TItem> = GroupDragData<TGroup> | ItemDragData<TGroup, TItem>
+const ROW_DRAG_DATA = Symbol('rowDragData')
 
 type ActiveDragState<TGroup, TItem> = {
   active: RowDragData<TGroup, TItem>
@@ -233,10 +234,14 @@ function toGroupFooterDroppableId(id: UniqueIdentifier) {
   return `group-footer:${String(id)}`
 }
 
-function getEventData<TGroup, TItem>(data: unknown): RowDragData<TGroup, TItem> | null {
-  if (!data || typeof data !== 'object') return null
-  const rowData = data as Partial<RowDragData<TGroup, TItem>>
-  return rowData.rowType === 'group' || rowData.rowType === 'item' ? (rowData as RowDragData<TGroup, TItem>) : null
+function getEventData<TGroup, TItem>(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Dnd-kit copies erased metadata; a private marker must resolve to this list's registered generic group/item payload.
+  data: unknown,
+  registry: WeakMap<object, RowDragData<TGroup, TItem>>
+): RowDragData<TGroup, TItem> | null {
+  if (data === null || typeof data !== 'object' || !(ROW_DRAG_DATA in data)) return null
+  const payload = data[ROW_DRAG_DATA]
+  return payload !== null && typeof payload === 'object' ? (registry.get(payload) ?? null) : null
 }
 
 function isItemDragData<TGroup, TItem>(data: RowDragData<TGroup, TItem>): data is ItemDragData<TGroup, TItem> {
@@ -404,10 +409,11 @@ function getDropPosition<TGroup, TItem>(
 function buildDropPayloadFromOperation<TGroup, TItem>(
   operation: DragOperation,
   activeDragData: RowDragData<TGroup, TItem> | null,
-  itemOwnGroupHeaderNoop: boolean
+  itemOwnGroupHeaderNoop: boolean,
+  registry: WeakMap<object, RowDragData<TGroup, TItem>>
 ) {
-  const active = getEventData<TGroup, TItem>(operation.source?.data) ?? activeDragData
-  const over = getEventData<TGroup, TItem>(operation.target?.data)
+  const active = getEventData(operation.source?.data, registry) ?? activeDragData
+  const over = getEventData(operation.target?.data, registry)
   if (!active || !over) return null
   if (itemOwnGroupHeaderNoop && isItemOverOwnGroupHeader(active, over)) return null
 
@@ -434,10 +440,11 @@ function buildDropPayloadFromStateOrOperation<TGroup, TItem>(
   activeDragData: RowDragData<TGroup, TItem> | null,
   dropState: OverDropState | null,
   itemOwnGroupHeaderNoop: boolean,
+  registry: WeakMap<object, RowDragData<TGroup, TItem>>,
   groupAppendDropTargets?: Map<UniqueIdentifier, ItemDragData<TGroup, TItem>>
 ) {
-  const active = getEventData<TGroup, TItem>(operation.source?.data) ?? activeDragData
-  const over = getEventData<TGroup, TItem>(operation.target?.data)
+  const active = getEventData(operation.source?.data, registry) ?? activeDragData
+  const over = getEventData(operation.target?.data, registry)
   if (!active || !over) return null
   if (itemOwnGroupHeaderNoop && isItemOverOwnGroupHeader(active, over)) return null
 
@@ -831,6 +838,14 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
   const [overDropState, setOverDropState] = useState<OverDropState | null>(null)
   const activeDragDataRef = useRef<RowDragData<TGroup, TItem> | null>(null)
   const overDropStateRef = useRef<OverDropState | null>(null)
+  const dragDataRegistry = useMemo(() => new WeakMap<object, RowDragData<TGroup, TItem>>(), [])
+  const registerDragData = useCallback(
+    <TData extends RowDragData<TGroup, TItem>>(data: TData) => {
+      dragDataRegistry.set(data, data)
+      return { ...data, [ROW_DRAG_DATA]: data }
+    },
+    [dragDataRegistry]
+  )
 
   const rows = useMemo(
     () => buildGroupedVirtualRows(groups, Boolean(renderGroupHeader), Boolean(renderGroupFooter)),
@@ -1059,7 +1074,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
   const handleDragStart = useCallback(
     ({ operation }: DragStartEvent) => {
       clearDragState()
-      const active = getEventData<TGroup, TItem>(operation.source?.data)
+      const active = getEventData(operation.source?.data, dragDataRegistry)
       if (active && canDragActive(active)) {
         activeDragDataRef.current = active
         const initialRect = operation.source?.element?.getBoundingClientRect()
@@ -1071,7 +1086,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
       }
       if (active) onDragStart?.(buildDragStartPayload(active))
     },
-    [buildBlockedGroupIds, canDragActive, clearDragState, onDragStart]
+    [buildBlockedGroupIds, canDragActive, clearDragState, dragDataRegistry, onDragStart]
   )
 
   const resolveOverDropState = useCallback(
@@ -1079,7 +1094,8 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
       const result = buildDropPayloadFromOperation<TGroup, TItem>(
         operation,
         activeDragDataRef.current,
-        effectiveDragCapabilities.itemOwnGroupHeaderNoop === true
+        effectiveDragCapabilities.itemOwnGroupHeaderNoop === true,
+        dragDataRegistry
       )
       if (!result || !canDragActive(result.active)) return null
 
@@ -1095,7 +1111,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
 
       return getOverDropState(result.over, result.position)
     },
-    [canDragActive, canDropGroup, canDropItem, effectiveDragCapabilities]
+    [canDragActive, canDropGroup, canDropItem, dragDataRegistry, effectiveDragCapabilities]
   )
 
   const handleOverDropStateChange = useCallback(
@@ -1165,6 +1181,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
             activeDragDataRef.current,
             overDropStateRef.current,
             effectiveDragCapabilities.itemOwnGroupHeaderNoop === true,
+            dragDataRegistry,
             groupAppendDropTargets
           )
       clearDragState()
@@ -1181,6 +1198,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
       canDropGroup,
       canDropItem,
       clearDragState,
+      dragDataRegistry,
       effectiveDragCapabilities,
       groupAppendDropTargets,
       onDragEnd
@@ -1193,7 +1211,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
       const sourcePlaceholder = activeGroupPlaceholderId === groupId
 
       if (row.type === 'group-header') {
-        const data = buildGroupDragData(row.group, groupId, row.groupIndex, 'header')
+        const data = registerDragData(buildGroupDragData(row.group, groupId, row.groupIndex, 'header'))
 
         return (
           <GroupHeaderRow
@@ -1213,7 +1231,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
       }
 
       if (row.type === 'group-footer') {
-        const data = buildGroupDragData(row.group, groupId, row.groupIndex, 'footer')
+        const data = registerDragData(buildGroupDragData(row.group, groupId, row.groupIndex, 'footer'))
 
         return (
           <GroupFooterRow
@@ -1232,15 +1250,17 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
         disabled ||
         !effectiveDragCapabilities.items ||
         !(canDragItem?.(row.item, row.itemIndex, row.group, row.groupIndex, row.itemIndexInGroup) ?? true)
-      const data = buildItemDragData({
-        group: row.group,
-        groupId,
-        groupIndex: row.groupIndex,
-        item: row.item,
-        itemId,
-        itemIndex: row.itemIndex,
-        itemIndexInGroup: row.itemIndexInGroup
-      })
+      const data = registerDragData(
+        buildItemDragData({
+          group: row.group,
+          groupId,
+          groupIndex: row.groupIndex,
+          item: row.item,
+          itemId,
+          itemIndex: row.itemIndex,
+          itemIndexInGroup: row.itemIndexInGroup
+        })
+      )
 
       return (
         <ItemRow
@@ -1268,6 +1288,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
       getGroupId,
       getItemId,
       overDropState,
+      registerDragData,
       renderGroupFooter,
       renderGroupHeader,
       renderItem

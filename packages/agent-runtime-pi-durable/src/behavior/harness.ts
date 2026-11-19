@@ -56,6 +56,7 @@ import { conversationId, nativeSummaryUsage, pages, readFacts, threadId, type Du
 export interface PiDurableBehaviorOptions {
   /** Shared with the runtime that owns the storage. */
   readonly folds: DurableFolds
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Behavior jobs and native callbacks can reject with arbitrary values; the owning host decides how to report them.
   readonly onError?: (error: unknown) => void
   readonly install: (ports: HarnessPorts) => void
   readonly owns?: (thread: ThreadId) => boolean

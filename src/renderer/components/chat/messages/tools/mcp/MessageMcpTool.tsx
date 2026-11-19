@@ -12,6 +12,7 @@ import { useTimer } from '@renderer/hooks/useTimer'
 import { useToolResult } from '@renderer/hooks/useToolResult'
 import { ipcApi } from '@renderer/ipc'
 import type { McpToolResponse } from '@renderer/types/mcpTool'
+import { safeToString } from '@renderer/utils/error'
 import type { DeferredToolOutput, DeferredToolResultRef } from '@shared/ai/transport'
 
 import {
@@ -202,6 +203,7 @@ type ExtractedContent = {
 /**
  * Extract preview content from MCP tool response using SDK schema
  */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Historical tool results may lack an MCP envelope; validate recognized content and safely format opaque fallback data.
 const extractPreviewContent = (response: unknown): ExtractedContent => {
   if (!response) return { text: '', images: [], links: [] }
 
@@ -265,7 +267,7 @@ const extractPreviewContent = (response: unknown): ExtractedContent => {
   }
 
   // Fallback: return JSON string for unknown format
-  const text = JSON.stringify(response, null, 2)
+  const text = typeof response === 'string' ? JSON.stringify(response) : safeToString(response, 2)
   const links = getToolResultLinks({ type: 'text', text: typeof response === 'string' ? response : text })
   return { text: links ? '' : text, images: [], links: links ?? [] }
 }
@@ -275,6 +277,7 @@ const truncateArgText = (text: string): string => {
   return result.isTruncated ? `${result.data}\n... truncated (${result.originalLength} chars)` : result.data
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Tool argument fields are extension-defined; this bounded preview narrows each value before formatting it.
 const formatArgPreviewValue = (value: unknown, depth = 0): string => {
   if (value === null) return 'null'
   if (value === undefined) return ''
@@ -302,7 +305,7 @@ const formatArgPreviewValue = (value: unknown, depth = 0): string => {
     return `{${visibleEntries.join(', ')}${suffix}}`
   }
 
-  return truncateArgText(String(value))
+  return truncateArgText(safeToString(value))
 }
 
 const ToolResponseContent: FC<{
