@@ -428,6 +428,7 @@ export interface AgentSessionRuntimeDriver {
   recoverWork?(blocked: ReadonlySet<string>, canWrite: () => boolean): Promise<void>
   fork?(input: RuntimeForkInput): Promise<RuntimeForkResult>
   /** Validate the opaque checkpoint and its claimed product binding when supplied. */
+  // oxlint-disable-next-line quality/no-unknown-parameters -- Persisted checkpoints remain opaque until the selected driver validates its schema and native binding.
   isForkCheckpoint?(value: unknown, binding?: Pick<AgentSessionContextRow, 'backendId' | 'nativeThreadId'>): boolean
   /**
    * Per-driver session prerequisite check: throws if the session can't be

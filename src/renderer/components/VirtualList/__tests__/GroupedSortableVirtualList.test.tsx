@@ -126,6 +126,85 @@ async function pressAndMove(row: Element, init: PointerEventInit) {
 describe('GroupedSortableVirtualList', () => {
   beforeAll(installDndDomStubs)
 
+  it('rejects another list instance payload even when both lists use the same item IDs', async () => {
+    const firstManager: { current: ReturnType<typeof useDragDropManager> | null } = { current: null }
+    const first = render(
+      <GroupedSortableVirtualList<TestGroup, TestItem, string>
+        groups={groups}
+        getGroupId={(group) => group.id}
+        getItemId={(item) => item.id}
+        estimateGroupHeaderSize={() => 24}
+        estimateItemSize={() => 40}
+        renderGroupHeader={(header) => (
+          <div>
+            Header {header}
+            <CaptureDragManager holder={firstManager} />
+          </div>
+        )}
+        renderItem={(item) => <div>Item {item.label}</div>}
+      />
+    )
+    const foreignData = firstManager.current?.registry.draggables.get('item:a')?.data
+    if (!foreignData) throw new Error('Expected foreign row metadata')
+    first.unmount()
+
+    const secondManager: { current: ReturnType<typeof useDragDropManager> | null } = { current: null }
+    const onDragStart = vi.fn()
+    const onDragEnd = vi.fn()
+    renderList(onDragEnd, {
+      onDragStart,
+      renderGroupHeader: (header: string) => (
+        <div>
+          Header {header}
+          <CaptureDragManager holder={secondManager} />
+        </div>
+      )
+    })
+    const draggable = secondManager.current?.registry.draggables.get('item:a')
+    if (!draggable) throw new Error('Expected local draggable')
+    draggable.data = foreignData
+
+    await dragRow({ source: 'item:a', target: 'item:b', side: 'after' })
+    expect(onDragStart).not.toHaveBeenCalled()
+    expect(onDragEnd).not.toHaveBeenCalled()
+  })
+
+  it('rejects unregistered metadata even when it copies this list row fields', async () => {
+    const managerHolder: { current: ReturnType<typeof useDragDropManager> | null } = { current: null }
+    const onDragStart = vi.fn()
+    const onDragEnd = vi.fn()
+    renderList(onDragEnd, {
+      onDragStart,
+      renderGroupHeader: (header: string) => (
+        <div>
+          Header {header}
+          <CaptureDragManager holder={managerHolder} />
+        </div>
+      )
+    })
+    const draggable = managerHolder.current?.registry.draggables.get('item:a')
+    const droppable = managerHolder.current?.registry.droppables.get('item:b')
+    if (!draggable || !droppable) throw new Error('Expected local row registration')
+
+    const originalData = draggable.data
+    draggable.data = Object.fromEntries(Object.entries(originalData))
+    await startRowDrag('item:a')
+    expect(onDragStart).not.toHaveBeenCalled()
+    await hoverRow('item:b', 'after')
+    await dropRow()
+    expect(onDragEnd).not.toHaveBeenCalled()
+
+    draggable.data = originalData
+    await startRowDrag('item:a')
+    // Active-drag state re-renders the list and re-syncs useSortable data, so overwrite the live target mid-drag.
+    const liveDroppable = managerHolder.current?.registry.droppables.get('item:b')
+    if (!liveDroppable) throw new Error('Expected live droppable registration')
+    liveDroppable.data = Object.fromEntries(Object.entries(liveDroppable.data))
+    await hoverRow('item:b', 'after')
+    await dropRow()
+    expect(onDragEnd).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['a secondary-button press', { button: 2 }],
     ['a macOS Control-click', { button: 0, ctrlKey: true }]
