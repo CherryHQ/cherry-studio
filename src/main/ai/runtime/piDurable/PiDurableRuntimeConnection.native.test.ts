@@ -39,6 +39,7 @@ import {
   tempDir,
   toolCallPart
 } from '@test-helpers/piTestSupport'
+import { createTestTerminalService } from '@test-helpers/terminal'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 // oxlint-disable-next-line no-restricted-imports -- The integration test connects the renderer subscriber over an in-process IPC fixture.
@@ -223,10 +224,12 @@ describe('desktop Pi Durable connection', () => {
   let snapshot: PiConnectionSnapshot
   let script: ReturnType<typeof scriptedModel>
   const connections: PiDurableRuntimeConnection[] = []
+  let terminalService: Awaited<ReturnType<typeof createTestTerminalService>>
   let driver: PiDurableRuntimeDriver
 
   beforeEach(async () => {
     driver = new PiDurableRuntimeDriver()
+    terminalService = await createTestTerminalService()
     vi.mocked(getShellEnv).mockReset()
     mocks.interaction.mockReturnValue({ currentTurn: 'interactive', userResponse: 'stream' })
     mocks.delegated.mockClear()
@@ -297,6 +300,7 @@ describe('desktop Pi Durable connection', () => {
   afterEach(async () => {
     runtimeDriverRegistry.clearForTest()
     for (const connection of connections.splice(0)) await connection.close()
+    await terminalService._doStop()
     vi.restoreAllMocks()
   })
 

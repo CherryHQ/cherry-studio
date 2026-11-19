@@ -15,6 +15,7 @@ import { evaluateToolGuards, runsInSandbox, SANDBOX_ESCAPE_GUARD_RULE } from '@m
 import { evaluateUserDataSqliteGuard, normalizePiNativePathInput } from '@main/ai/toolApproval/userDataSqliteGuard'
 import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
+import { terminalConversationId } from '@main/services/terminal/contracts'
 import { canonicalizePathForContainment } from '@main/utils/file'
 import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
@@ -70,17 +71,34 @@ export async function readPiApprovalFacts(
   const mode = ctx.getPermissionMode() ?? 'default'
   const skillAccess = resolveMcpSkillToolAccess(name, input)
   const mcpApprovalRequired = ctx.isMcpToolApprovalRequired?.(name) === true
-  const disabled = ctx.isDisabled(name) || browser === 'deny' || skillAccess?.enabled === false
+  const terminal =
+    name === 'terminal_send' && typeof input.terminal_id === 'string'
+      ? application
+          .get('TerminalService')
+          .list(terminalConversationId.parse(ctx.sessionId))
+          .find((item) => item.id === input.terminal_id && item.kind === 'pty')
+      : undefined
+  const terminalCommand =
+    name === 'terminal_send' && input.kind === 'command' && typeof input.data === 'string' ? input.data : ''
+  const disabled =
+    ctx.isDisabled(name) ||
+    browser === 'deny' ||
+    skillAccess?.enabled === false ||
+    (name === 'terminal_send' &&
+      (!terminal || terminal.control.kind === 'user' || terminal.controlRevision !== input.control_revision))
+  const cwd = terminal?.shellFacts?.kind === 'prompt' ? terminal.shellFacts.cwd : ctx.workspacePath
   const sqlite = disabled
     ? undefined
     : await evaluateUserDataSqliteGuard({
         runtime: 'pi-durable',
-        toolName: name,
-        args: input,
-        cwd: ctx.workspacePath,
+        toolName: terminalCommand ? 'bash' : name,
+        args: terminalCommand ? { ...input, command: terminalCommand } : input,
+        cwd,
         workspacePath: ctx.workspacePath
       })
-  const command = (name === 'bash' || name === 'powershell') && typeof input.command === 'string' ? input.command : ''
+  const command =
+    terminalCommand ||
+    ((name === 'bash' || name === 'powershell') && typeof input.command === 'string' ? input.command : '')
   const dialect = name === 'powershell' ? 'powershell' : 'bash'
   const globalInstall = command ? ((await detectGlobalInstall(command, dialect)) ?? undefined) : undefined
   const miseMutation = command ? ((await detectMiseMutation(command, dialect)) ?? undefined) : undefined
@@ -88,7 +106,8 @@ export async function readPiApprovalFacts(
     name === 'bash' && !disabled && !sqlite && !globalInstall && !miseMutation && command
       ? await ctx.rewriteBashCommand?.(command)
       : undefined
-  const commandPolicy = command && !disabled ? await checkPiCommand(ctx, name, mode, command, rewritten) : undefined
+  const commandPolicy =
+    command && !disabled ? await checkPiCommand(ctx, name, mode, command, rewritten, cwd) : undefined
   const guard =
     ctx.builtinRole || ctx.sandboxed
       ? await evaluateToolGuards([SANDBOX_ESCAPE_GUARD_RULE, ...BUILTIN_AGENT_TOOL_GUARD_RULES], {
@@ -98,7 +117,7 @@ export async function readPiApprovalFacts(
           builtinRole: ctx.builtinRole,
           mountedServers: new Set(),
           pluginDirectories: new Map(),
-          cwd: ctx.workspacePath,
+          cwd,
           agentDataPath: ctx.agentDataPath,
           interaction,
           isDisabled: ctx.isDisabled,
@@ -178,11 +197,12 @@ async function checkPiCommand(
   name: string,
   permissionMode: AgentPermissionMode,
   command: string,
-  rewritten: string | null | undefined
+  rewritten: string | null | undefined,
+  cwd: string
 ): Promise<CommandCheck> {
   const input = {
     dialect: name === 'powershell' ? ('powershell' as const) : ('bash' as const),
-    cwd: ctx.workspacePath,
+    cwd,
     builtinRole: ctx.builtinRole,
     permissionMode
   }
