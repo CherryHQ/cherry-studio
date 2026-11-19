@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react'
 
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
-import { normalizeKnowledgeError } from '@renderer/utils/knowledgeError'
+import { toError } from '@renderer/utils/errorDetails'
 import { LOCAL_EMBEDDING_DIMENSIONS, LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '@shared/data/presets/localEmbedding'
 import { UniqueModelIdSchema } from '@shared/data/types/model'
 
@@ -38,7 +38,7 @@ const fetchEmbeddingDimensions = async (uniqueModelId: string): Promise<number> 
 
     return getEmbeddingDimensions(embeddings)
   } catch (error) {
-    const normalizedError = normalizeKnowledgeError(error)
+    const normalizedError = toError(error)
     logger.error('Failed to get embedding dimensions', normalizedError, { uniqueModelId })
     throw normalizedError
   }
@@ -53,6 +53,7 @@ export const useEmbeddingDimensions = () => {
     return fetchEmbeddingDimensions(uniqueModelId).then(
       (dimensions) => {
         setIsFetchingDimensions(false)
+
         return dimensions
       },
       (error) => {

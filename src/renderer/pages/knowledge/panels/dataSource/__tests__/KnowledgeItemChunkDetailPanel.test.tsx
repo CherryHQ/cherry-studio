@@ -100,10 +100,6 @@ vi.mock('@renderer/utils/time', () => ({
   formatRelativeTime: () => '刚刚'
 }))
 
-vi.mock('@renderer/utils/knowledgeError', () => ({
-  normalizeKnowledgeError: (error: unknown) => (error instanceof Error ? error : new Error(String(error)))
-}))
-
 vi.mock('react-i18next', () => ({
   initReactI18next: {
     type: '3rdParty',

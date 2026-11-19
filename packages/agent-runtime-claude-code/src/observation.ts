@@ -23,6 +23,7 @@ export class ClaudeFeed {
   private ended = false
   private legacy: NonNullable<ClaudeObservation['legacy']> = {}
 
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Captured-observation delivery forwards arbitrary subscriber failures without inventing an Error instance.
   constructor(
     private readonly report: (error: unknown) => void,
     private readonly control?: Pick<ClaudeControlState, 'snapshot' | 'sawAbortedMessage'>
