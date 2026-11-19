@@ -906,10 +906,10 @@ export function useInfiniteQuery<TPath extends ApiPath>(
     () => createInfiniteQueryKeyGetter(resolvedPath, options?.query, limit, enabled),
     [resolvedPath, options?.query, limit, enabled]
   )
-  const infiniteFetcher = (key: [string, Record<string, unknown>]) => {
-    const page = getFetcher(
-      key as unknown as [ConcreteApiPaths, QueryParamsForPath<ConcreteApiPaths, 'GET'>?]
-    ) as Promise<ResponseForPath<TPath, 'GET'>>
+  const infiniteFetcher = (key: InfiniteQueryKey) => {
+    const page = getFetcher(key as [ConcreteApiPaths, QueryParamsForPath<ConcreteApiPaths, 'GET'>?]) as Promise<
+      ResponseForPath<TPath, 'GET'>
+    >
     const accept = strictPageReads.get(key)
     if (accept) {
       strictPageReads.delete(key)
@@ -1308,7 +1308,7 @@ export function usePaginatedQuery<TPath extends ApiPath>(
     query: queryWithPagination as QueryParamsForPath<TPath, 'GET'>,
     enabled: options?.enabled,
     swrOptions: options?.swrOptions
-  } as unknown as ParamsOption<TPath, 'GET'> & {
+  } as ParamsOption<TPath, 'GET'> & {
     query?: QueryParamsForPath<TPath, 'GET'>
     enabled?: boolean
     swrOptions?: SWRConfiguration
