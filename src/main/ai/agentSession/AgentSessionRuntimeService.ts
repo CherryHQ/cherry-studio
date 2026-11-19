@@ -1723,11 +1723,11 @@ export class AgentSessionRuntimeService extends BaseService {
           pending.delete(inputId)
         }
       }
-      void submit().catch((error: unknown) => {
+      void submit().catch((cause: unknown) => {
         if (pending.has(inputId) && this.isCurrentGeneration(entry, generation))
           this.publishInputDelivery(entry, inputId, 'unknown')
         if (!connection.lookupInput) pending.delete(inputId)
-        logger.warn('Native input delivery unknown', { sessionId, inputId, error })
+        logger.warn('Native input delivery unknown', { sessionId, inputId, error: cause })
       })
       return
     }
@@ -1770,6 +1770,7 @@ export class AgentSessionRuntimeService extends BaseService {
    * Ends a session's work after its stream aborts. User Stop on a `retainOnStop` connection only
    * interrupts and keeps the connection; other aborts close the session as before.
    */
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- AbortSignal and stream teardown pass arbitrary stop reasons; recognize only known stop-reason tokens.
   stopSession(sessionId: string, reason: unknown, contextId?: string): Promise<void> {
     const entry = this.entryForContext(sessionId, contextId)
     if (contextId && entry?.topicId !== buildAgentSessionTopicId(sessionId, contextId)) return Promise.resolve()
@@ -2758,10 +2759,10 @@ export class AgentSessionRuntimeService extends BaseService {
     }
     if (target.localPermissionMode) request.localPermissionMode = target.localPermissionMode
     if (target.permissionModeOverride) request.permissionModeOverride = target.permissionModeOverride
-    const connection = await driver.connect(request).catch((error: unknown) => {
-      if (error instanceof LocalAgentSessionRestoreError)
+    const connection = await driver.connect(request).catch((cause: unknown) => {
+      if (cause instanceof LocalAgentSessionRestoreError)
         this.publishLocalSessionInfo(entry, null, { restoreUnavailable: true })
-      throw error
+      throw cause
     })
     const attempt = this.connectionAttempts.get(entry)
     const interrupt = attempt?.id === attemptId && attempt.interrupt
@@ -3604,9 +3605,9 @@ export class AgentSessionRuntimeService extends BaseService {
       return false
 
     this.handleCompactionStart(entry, 'manual', false)
-    const result = await compact(instructions).catch((error: unknown) => ({
+    const result = await compact(instructions).catch((cause: unknown) => ({
       status: 'unknown' as const,
-      error: { code: 'missing-receipt', message: error instanceof Error ? error.message : String(error) }
+      error: { code: 'missing-receipt', message: cause instanceof Error ? cause.message : String(cause) }
     }))
     if (!this.isCurrentGeneration(entry, expectedConnection) || this.currentConnection(entry) !== connection)
       return false
@@ -4190,6 +4191,7 @@ export class AgentSessionRuntimeService extends BaseService {
     cache.setShared(AGENT_SESSION_TASK_EVENTS_CACHE_KEY(entry.sessionId), {})
   }
 
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Runtime error events and async connection-loop catches share this entry; preserve arbitrary thrown values through terminal settlement or abort classification.
   private handleRuntimeError(entry: AgentSessionRuntimeEntry, error: unknown): void {
     this.clearApiRetry(entry)
     const compaction = application.get('CacheService').getShared(AGENT_SESSION_COMPACTION_CACHE_KEY(entry.sessionId))
@@ -4524,6 +4526,7 @@ export class AgentSessionRuntimeService extends BaseService {
     turn.activeToolIds.clear()
   }
 
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Terminal outcomes retain runtime and delivery failures; pass their original value to the readable controller error channel.
   private errorTurn(turn: AgentSessionRun, error: unknown): void {
     try {
       turn.controller?.error(error)
@@ -5360,6 +5363,7 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- An inactive connection loop may throw any value; recognize only object-shaped AbortError names before deciding whether the failure is expected.
 function isAbortError(error: unknown): boolean {
   return !!error && typeof error === 'object' && 'name' in error && error.name === 'AbortError'
 }
