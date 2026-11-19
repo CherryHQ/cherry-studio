@@ -3210,7 +3210,7 @@ describe('MessagePartsRenderer', () => {
     it('lists every step of a running Agent turn without a click when completed steps stay collapsed', () => {
       activateTurn()
       renderParts(
-        [toolPart('read'), toolPart('edit', 'input-available')] as unknown as CherryMessagePart[],
+        [toolPart('read'), toolPart('edit', 'input-available')],
         msg({ status: 'pending' }),
         {},
         {
@@ -3227,7 +3227,7 @@ describe('MessagePartsRenderer', () => {
     it('keeps regular chat running steps folded when completed steps stay collapsed', () => {
       activateTurn()
       renderParts(
-        [toolPart('read'), toolPart('edit', 'input-available')] as unknown as CherryMessagePart[],
+        [toolPart('read'), toolPart('edit', 'input-available')],
         msg({ status: 'pending' }),
         {},
         { ...defaultMessageRenderConfig, expandToolSteps: false, expandLiveToolSteps: false }
@@ -3324,7 +3324,7 @@ describe('MessagePartsRenderer', () => {
     it('starts a long completed history collapsed even when tool steps expand', () => {
       const parts = Array.from({ length: 81 }, (_, index) => toolPart(`read-${index}`))
       renderParts(
-        parts as unknown as CherryMessagePart[],
+        parts,
         msg(),
         {},
         {
@@ -3344,7 +3344,7 @@ describe('MessagePartsRenderer', () => {
 
     it('starts a text-heavy completed history collapsed even when tool steps expand', () => {
       renderParts(
-        [{ ...toolPart('read'), output: { content: 'x'.repeat(120_000) } }] as unknown as CherryMessagePart[],
+        [{ ...toolPart('read'), output: { content: 'x'.repeat(120_000) } }],
         msg(),
         {},
         { ...defaultMessageRenderConfig, expandToolSteps: true }
@@ -3373,7 +3373,7 @@ describe('MessagePartsRenderer', () => {
       }
 
       renderParts(
-        [{ ...toolPart('read'), output: wide }] as unknown as CherryMessagePart[],
+        [{ ...toolPart('read'), output: wide }],
         msg(),
         {},
         {
@@ -3525,7 +3525,7 @@ describe('MessagePartsRenderer', () => {
         { type: 'data-translation', data: { content: 'translated answer', targetLanguage: 'en' } },
         {
           type: 'data-compaction-anchor',
-          data: { status: 'done', phase: 'in-loop', trigger: 'auto', completedAt: '2026-01-01T00:00:00Z' }
+          data: { status: 'done', phase: 'agent-session', trigger: 'auto', completedAt: '2026-01-01T00:00:00Z' }
         },
         { type: 'data-error', data: { name: 'Err', message: 'visible error' } },
         { type: 'file', url: 'https://img.test/result.png', mediaType: 'image/png' },
