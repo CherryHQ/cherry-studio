@@ -1,6 +1,6 @@
 import { applyEdits, findNodeAtLocation, modify, parse, parseTree, type ParseError } from 'jsonc-parser'
 import * as toml from 'smol-toml'
-import { isCollection, parseDocument } from 'yaml'
+import { isCollection, parseDocument, type Node } from 'yaml'
 
 import type { AcpJsonModelProfile, AcpYamlModelProfile } from '@cherrystudio/agent-runtime-acp/profile'
 import type { TomlModelProfile } from '@cherrystudio/agent-runtime/cli'
@@ -13,6 +13,7 @@ export type CliModelProfile =
   | TomlModelProfile<CliConfigTarget>
 
 export type CliModelBinding = { profile?: CliModelProfile }
+type JsonConfigDocument = Parameters<AcpJsonModelProfile['readModel']>[0]
 
 function parseToml(content: string) {
   try {
@@ -23,23 +24,23 @@ function parseToml(content: string) {
 }
 
 function parseYamlDoc(content: string | null) {
-  const doc = parseDocument(content ?? '{}')
+  const doc = parseDocument<Node>(content ?? '{}')
   if (doc.errors.length) throw new Error(t('code_cli.model.invalid_config', { format: 'YAML' }))
-  if (doc.contents === null) doc.contents = doc.createNode({}) as unknown as typeof doc.contents
+  if (doc.contents === null) doc.contents = doc.createNode({})
   return doc
 }
 
-function deleteYamlPath(doc: ReturnType<typeof parseDocument>, key: readonly string[]) {
+function deleteYamlPath(doc: ReturnType<typeof parseYamlDoc>, key: readonly string[]) {
   const parent = key.length > 1 ? doc.getIn(key.slice(0, -1), true) : doc.contents
   if (isCollection(parent)) doc.deleteIn(key)
 }
 
-function parseJson(content: string) {
+function parseJson(content: string): JsonConfigDocument {
   const errors: ParseError[] = []
   const config = parse(content, errors, { allowTrailingComma: true })
   if (errors.length || !config || typeof config !== 'object' || Array.isArray(config))
     throw new Error(t('code_cli.model.invalid_config', { format: 'JSON' }))
-  return config as Record<string, unknown>
+  return config as JsonConfigDocument
 }
 
 export function updateModelProfile(profile: CliModelProfile, content: string | null, model?: string): string {
