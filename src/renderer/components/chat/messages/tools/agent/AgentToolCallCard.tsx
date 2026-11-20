@@ -1,6 +1,9 @@
 import { useTranslation } from 'react-i18next'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+import { Button, Tooltip } from '@cherrystudio/ui'
+import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
+import { cn } from '@renderer/utils/style'
 import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 
@@ -191,15 +194,18 @@ function AgentToolCallCardContent({
     showInlineDetails && toolContentItem.children !== undefined && toolContentItem.children !== null
 
   return (
-    <AgentToolDisclosure
-      className="w-full max-w-full rounded-none border-0 bg-transparent"
-      defaultActiveKey={isStreaming && toolName === AgentToolsType.Workflow ? [String(renderedItem.key)] : []}
-      isStreaming={isStreaming && !canonicalTool?.turnEnded}
-      item={toolContentItem}
-      onOpenDetails={openToolFlow}
-      stateId={toolCallId}
-      showInlineDetails={canShowInlineDetails}
-      unmountOnClose={!!deferredOutput}
-    />
+    <div className="flex min-w-0 items-start gap-1">
+      <AgentToolDisclosure
+        className="w-full max-w-full rounded-none border-0 bg-transparent"
+        defaultActiveKey={isStreaming && toolName === AgentToolsType.Workflow ? [String(renderedItem.key)] : []}
+        isStreaming={isStreaming && !canonicalTool?.turnEnded}
+        unmountOnClose={!!deferredOutput}
+        item={toolContentItem}
+        onOpenDetails={openToolFlow}
+        stateId={toolCallId}
+        showInlineDetails={canShowInlineDetails}
+      />
+      <ShellExecutionActions toolCallId={toolCallId} />
+    </div>
   )
 }
