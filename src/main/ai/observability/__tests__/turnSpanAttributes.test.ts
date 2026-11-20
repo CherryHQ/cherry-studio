@@ -2,7 +2,7 @@ import { setImmediate } from 'node:timers/promises'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 
-import type { Span } from '@opentelemetry/api'
+import type { Attributes, AttributeValue, Span } from '@opentelemetry/api'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -49,9 +49,9 @@ it.each(['inputs', 'outputs'] as const)('does not retain full turn text behind b
 })
 
 function fakeSpan() {
-  const attributes: Record<string, unknown> = {}
+  const attributes: Attributes = {}
   const span = {
-    setAttribute: (key: string, value: unknown) => {
+    setAttribute: (key: string, value: AttributeValue) => {
       attributes[key] = value
     }
   } as unknown as Span
