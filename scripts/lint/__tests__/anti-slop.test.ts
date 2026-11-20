@@ -62,7 +62,8 @@ describe('available @cloudflare/oxlint-config quality rules', () => {
     ['no-object-parameters', 'export function read(value: object) { return value }'],
     ['no-array-filter-map', 'export const result = [1, 2].filter(value => value > 0).map(value => value * 2)'],
     ['no-unknown-returns', 'export function read(): unknown { return "value" }'],
-    ['no-conditional-empty-object-spread', 'export const result = { ...(Math.random() > 0.5 ? { value: 1 } : {}) }']
+    ['no-conditional-empty-object-spread', 'export const result = { ...(Math.random() > 0.5 ? { value: 1 } : {}) }'],
+    ['no-chained-type-assertions', 'export const result = "value" as unknown as number']
   ])('enforces %s in the repository gate', (rule, source) => {
     const result = lint(source)
     expect(result.status).toBe(1)
