@@ -317,6 +317,10 @@ the current step has tools and supplies no explicit choice. This also applies
 when a retry switches to an Anthropic Messages model. Object values continue
 through request-body passthrough.
 
+The wrapper snapshots custom values through JSON serialization. This boundary
+owns omitted values, `toJSON` conversion and serialization errors; it does not
+require raw custom values to satisfy the SDK's JSON types beforehand.
+
 ## Where to read more
 
 - Code: `src/main/ai/runtime/aiSdk/params/`
