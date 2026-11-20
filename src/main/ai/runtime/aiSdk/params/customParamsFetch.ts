@@ -1,5 +1,6 @@
 import { applyReasoningModelMaxTokensConversion } from '@cherrystudio/ai-sdk-provider'
 
+import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { isCustomProviderNamespace } from '../../../utils/options'
 import { applyChatTokenFieldRetry } from '../retry/chatTokenFieldRetry'
 
@@ -16,7 +17,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export function selectCustomBodyParameters(
   providerParams: Record<string, unknown>,
-  providerOptions: Record<string, Record<string, unknown>>,
+  providerOptions: ProviderOptions,
   rawProviderId: string
 ): Record<string, unknown> {
   return Object.fromEntries(
