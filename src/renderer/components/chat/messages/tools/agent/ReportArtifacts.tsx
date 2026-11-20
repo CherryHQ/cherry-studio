@@ -50,9 +50,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isLocalClaudeToolPart(part: CherryMessagePart): boolean {
-  const record = part as unknown as Record<string, unknown>
-  for (const field of ['callProviderMetadata', 'providerMetadata', 'resultProviderMetadata']) {
-    const metadata = record[field]
+  const candidates: unknown[] = [
+    'callProviderMetadata' in part ? part.callProviderMetadata : undefined,
+    'providerMetadata' in part ? part.providerMetadata : undefined,
+    'resultProviderMetadata' in part ? part.resultProviderMetadata : undefined
+  ]
+  for (const metadata of candidates) {
     if (!isRecord(metadata)) continue
     const cherry = metadata.cherry
     if (isRecord(cherry) && cherry.localAgentProtocol === 'claude') return true

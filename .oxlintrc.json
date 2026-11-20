@@ -535,6 +535,7 @@
     "anti-slop/no-unknown-returns": "error",
     "anti-slop/no-unknown-parameters": "off",
     "anti-slop/no-widen-then-assert": "error",
+    "anti-slop/no-chained-type-assertions": "error",
     "copy/no-json-roundtrip": "error",
     "import/first": "error",
     "import-layout/no-block-comments-between-imports": "error",
