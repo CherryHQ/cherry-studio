@@ -114,6 +114,7 @@ import { extractMessagePreview, SubagentSessionMessage } from './IncomingAgentMe
 import MainTextBlock, { buildUserMessagePreview } from './MainTextBlock'
 import MessageCompactionStatus from './MessageCompactionStatus'
 import MessageImageBlock, { type MessageImageSource } from './MessageImageBlock'
+import MessageMediaAnalysisStatus from './MessageMediaAnalysisStatus'
 import {
   classifyMessagePart,
   findOpenTextTailIndex,
@@ -2192,7 +2193,15 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   )
   const emptyPlaceholder = empty && isActiveTurnProcessing && (
     <AnimatePresence mode="sync">
-      <MessageCompactionStatus messageId={message.id} fallback={<ActiveTurnStatusView fallback={placeholder} />} />
+      <MessageCompactionStatus
+        messageId={message.id}
+        fallback={
+          <MessageMediaAnalysisStatus
+            messageId={message.id}
+            fallback={<ActiveTurnStatusView fallback={placeholder} />}
+          />
+        }
+      />
     </AnimatePresence>
   )
   if (empty && !pendingIds.length) {
