@@ -1171,6 +1171,10 @@
       {
         "id": "minimax-global",
         "name": "minimax-global"
+      },
+      {
+        "id": "morse",
+        "name": "Morse"
       }
     ]
   },
