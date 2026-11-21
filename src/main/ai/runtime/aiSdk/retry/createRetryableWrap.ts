@@ -27,6 +27,7 @@ import {
 import { and, createRetryableModel, error, not } from 'ai-retry/language-model'
 
 import { loggerService } from '@logger'
+import type { AiStreamRequest } from '@main/ai/types'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
 import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../provider/replayRoute'
@@ -76,7 +77,9 @@ export interface CreateRetryableWrapOptions {
   retryPolicy: RetryPolicy
   requestRepairRetries?: number
   /** Stable request identifiers attached to retry diagnostics. */
-  diagnosticContext?: Readonly<Record<string, unknown>>
+  diagnosticContext?: Readonly<
+    Pick<AiStreamRequest, 'messageId' | 'assistantId'> & { chatId?: AiStreamRequest['conversation']['topicId'] }
+  >
   /** Invoked when retry starts or settles (e.g. to reconcile a live UI status part). */
   onRetryEvent?: (event: RetryPartData) => void
   shouldRetryError?: (error: unknown) => boolean

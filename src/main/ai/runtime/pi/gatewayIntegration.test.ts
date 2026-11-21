@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { resolve } from 'node:path'
 
-import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
+import { type JSONObject, UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import { normalizeContext, type AssistantMessage } from '@earendil-works/pi-ai'
 import { defineTool } from '@earendil-works/pi-coding-agent'
@@ -172,9 +172,9 @@ describe('native Pi through the production gateway', () => {
   let protocol: InputFormat = 'openai'
   let plaintextResponse = false
   let geminiEvents: unknown[] | undefined
-  const requests: Array<Record<string, unknown>> = []
+  const requests: JSONObject[] = []
   const dispatchKeys: Array<string | undefined> = []
-  let call: (body: Record<string, unknown>) => { content?: string; tool_calls?: unknown[] }
+  let call: (body: JSONObject) => { content?: string; tool_calls?: unknown[] }
   let rejectUpstream:
     | (() =>
         | {
