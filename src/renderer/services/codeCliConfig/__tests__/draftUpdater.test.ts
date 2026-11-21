@@ -5,7 +5,7 @@ import { dataApiService } from '@data/DataApiService'
 import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
 import { CodeCli } from '@shared/types/codeCli'
 import { CLI_CONFIG_FILE_SPECS } from '@shared/utils/cliConfig'
-import type { CliConfigFileDraft, CliConfigTarget } from '@shared/utils/cliConfig'
+import type { CliConfigFileDraft, CliConfigTarget, CliConfigWriteArgs } from '@shared/utils/cliConfig'
 
 import {
   extractConfigFromCliConfigDraft,
@@ -50,7 +50,7 @@ async function buildDraft(
   cliTool: CodeCli,
   provider: Provider,
   model: string,
-  configBlob: Record<string, unknown> = {}
+  configBlob: NonNullable<CliConfigWriteArgs['configBlob']> = {}
 ): Promise<CliConfigFileDraft[]> {
   mockGet({
     [`/providers/${provider.id}/api-keys`]: () => ({ keys: [enabledKey] }),
@@ -71,7 +71,9 @@ beforeEach(() => {
   }))
 })
 
-async function buildCodexDraft(configBlob: Record<string, unknown> = {}): Promise<CliConfigFileDraft[]> {
+async function buildCodexDraft(
+  configBlob: NonNullable<CliConfigWriteArgs['configBlob']> = {}
+): Promise<CliConfigFileDraft[]> {
   mockGet({
     '/providers/deepseek/api-keys': () => ({ keys: [enabledKey] }),
     '/providers/deepseek': () => responsesProvider,
@@ -148,13 +150,13 @@ describe('updateCliConfigDraftConfig', () => {
     config.model_auto_compact_token_limit = 900000
     configFile.content = stringify(config)
     const updated = updateCliConfigDraftConfig(CodeCli.OPENAI_CODEX, files, { reasoningEffort: 'high' })
-    const result = parse(updated.find((file) => file.target === 'codex-config')!.content) as Record<string, any>
+    const result = parse(updated.find((file) => file.target === 'codex-config')!.content)
     expect(result.model_context_window).toBe(900000)
     expect(result.model_auto_compact_token_limit).toBe(900000)
     expect(result.model_reasoning_effort).toBe('high')
     expect(result.model).toBe('gpt-5')
     expect(result.model_provider).toBe('cherry-DeepSeek')
-    expect(result.model_providers['cherry-DeepSeek'].base_url).toBe('https://api.deepseek.com/v1')
+    expect(result).toHaveProperty('model_providers.cherry-DeepSeek.base_url', 'https://api.deepseek.com/v1')
     expect(JSON.parse(updated.find((file) => file.target === 'codex-auth')!.content).OPENAI_API_KEY).toBe('sk-secret')
   })
 
