@@ -101,6 +101,10 @@ checking for state matched from its Agent session checkpoint. The Gateway select
 a required continuation route before conversion and passes its identity to the
 SDK for validation.
 
+Schema reconstruction preserves literal property names such as `__proto__` and
+uninspected extension fields as own data properties. Removing a keyword must not
+drop a similarly named property or change the source schema's prototype.
+
 ## RequestFeature
 
 The composition unit is `RequestFeature`
