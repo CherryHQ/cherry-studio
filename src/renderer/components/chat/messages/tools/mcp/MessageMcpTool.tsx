@@ -297,7 +297,7 @@ const formatArgPreviewValue = (value: unknown, depth = 0): string => {
   }
 
   if (typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>)
+    const entries = Object.entries(value)
     const visibleEntries = entries.slice(0, MAX_ARG_OBJECT_KEYS).map(([key, item]) => {
       return `${JSON.stringify(key)}: ${formatArgPreviewValue(item, depth + 1)}`
     })
@@ -311,7 +311,7 @@ const formatArgPreviewValue = (value: unknown, depth = 0): string => {
 const ToolResponseContent: FC<{
   isExpanded: boolean
   deferredOutput?: DeferredToolOutput
-  args: string | Record<string, unknown> | Record<string, unknown>[] | undefined
+  args: McpToolResponse['arguments']
   isStreaming: boolean
   response?: unknown
 }> = ({ isExpanded, args, isStreaming, response, deferredOutput }) => {
@@ -367,7 +367,7 @@ function DeferredMcpMedia({ resultRef }: { resultRef: DeferredToolResultRef }) {
 
 // Unified tool response content component
 const ExpandedToolResponseContent: FC<{
-  args: string | Record<string, unknown> | Record<string, unknown>[] | undefined
+  args: McpToolResponse['arguments']
   isStreaming: boolean
   response?: unknown
 }> = ({ args, isStreaming, response }) => {
