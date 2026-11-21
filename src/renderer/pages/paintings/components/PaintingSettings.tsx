@@ -9,12 +9,12 @@ import { type BaseConfigItem, isOptionsConfigItem } from '../form/baseConfigItem
 import { imageGenerationToFields } from '../form/imageGenerationToFields'
 import { PaintingFieldRenderer } from '../form/PaintingFieldRenderer'
 import { useImageGenerationSupport } from '../hooks/useImageGenerationSupport'
-import type { PaintingData } from '../model/types/paintingData'
+import type { PaintingData, PaintingParams } from '../model/types/paintingData'
 import { supportsImageRequestTimeout } from '../utils/imageGenerationTimeout'
 import { tabToImageGenerationMode } from '../utils/paintingProviderMode'
 import PaintingSectionTitle from './PaintingSectionTitle'
 
-function resolveItemOptions(item: BaseConfigItem, painting: Record<string, unknown>) {
+function resolveItemOptions(item: BaseConfigItem, painting: PaintingParams) {
   if (!isOptionsConfigItem(item)) return []
   return typeof item.options === 'function' ? item.options(item, painting) : (item.options ?? [])
 }
@@ -23,7 +23,7 @@ function resolveItemOptions(item: BaseConfigItem, painting: Record<string, unkno
 const REQUEST_TIMEOUT_MIN_SECONDS = 10
 const REQUEST_TIMEOUT_MAX_SECONDS = 30 * 60
 
-function shouldRenderConfigItem(item: BaseConfigItem, painting: Record<string, unknown>) {
+function shouldRenderConfigItem(item: BaseConfigItem, painting: PaintingParams) {
   if (item.condition && !item.condition(painting)) {
     return false
   }
@@ -33,8 +33,8 @@ function shouldRenderConfigItem(item: BaseConfigItem, painting: Record<string, u
   return true
 }
 
-function normalizeSeedreamSize(params: Record<string, unknown>): Record<string, unknown> {
-  const normalized = { ...params }
+function normalizeSeedreamSize(params: PaintingParams): PaintingParams {
+  const normalized: PaintingParams = { ...params }
   if (['1K', '1.5K', '2K'].includes(params.imageResolution as string)) {
     delete normalized.customSize_width
     delete normalized.customSize_height
@@ -71,8 +71,8 @@ const PaintingSettings: FC<PaintingSettingsProps> = ({
     const params = normalizeSeedreamSize(paintingParams)
     if (params !== paintingParams) onConfigChange({ params })
   }, [isTarget, paintingParams, onConfigChange])
-  const updateParams = (updates: Record<string, unknown>) => {
-    const params = {
+  const updateParams = (updates: PaintingParams) => {
+    const params: PaintingParams = {
       ...paintingParams,
       ...updates
     }
