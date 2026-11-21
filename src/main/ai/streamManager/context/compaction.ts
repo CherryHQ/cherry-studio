@@ -8,7 +8,8 @@ import { ContextPrompts } from '@cherrystudio/ai-core'
 export interface CompactionRow {
   id: string
   role: string
-  parts: Array<{ type: string; text?: string; [k: string]: unknown }>
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- Historical and provider-defined parts are token-estimated whole when no text/media estimate applies; their extension values remain unparsed here.
+  parts: Array<{ type: string; text?: string; mediaType?: unknown; [k: string]: unknown }>
   modelId?: string
   /** Durable summary covering the conversation up to AND INCLUDING this row. */
   compactionSummary?: string
