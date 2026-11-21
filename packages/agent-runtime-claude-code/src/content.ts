@@ -21,10 +21,27 @@ export function citationMetadata(citation: Readonly<NativeCitation>): JSONObject
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Archived blocks are raw JSON; this only checks the container, leaving consumed field validation to each decoder.
-function object(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined
+function object(value: unknown):
+  | {
+      type?: unknown
+      id?: unknown
+      content?: unknown
+      text?: unknown
+      citations?: unknown
+      thinking?: unknown
+      signature?: unknown
+      data?: unknown
+      name?: unknown
+      input?: unknown
+      server_name?: unknown
+      tool_use_id?: unknown
+      is_error?: unknown
+      source?: unknown
+      media_type?: unknown
+      url?: unknown
+    }
+  | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined
 }
 
 function textPart(text: string, partial: boolean, citations?: JSONArray): Part {
