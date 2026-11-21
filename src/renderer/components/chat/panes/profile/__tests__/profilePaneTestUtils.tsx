@@ -12,15 +12,20 @@ type QueryOptions = { params?: Record<string, string>; query?: Record<string, un
 
 /** Serves `useQuery` per route from the unified DataApi mock; unknown routes stay empty. */
 export function serveQueries(routes: Record<string, (options: QueryOptions) => unknown>) {
-  mockUseQuery.mockImplementation((path: string, options?: QueryOptions) => {
-    const data = options?.enabled === false ? undefined : routes[path]?.(options ?? {})
+  mockUseQuery.mockImplementation((path, options) => {
+    const queryOptions: QueryOptions = {
+      params: options?.params,
+      query: options?.query as Record<string, unknown> | undefined,
+      enabled: options?.enabled
+    }
+    const data = options?.enabled === false ? undefined : routes[path]?.(queryOptions)
     return {
-      data,
+      data: data as never,
       isLoading: false,
       isRefreshing: false,
       error: undefined,
       refetch: vi.fn().mockResolvedValue(undefined),
-      mutate: vi.fn().mockResolvedValue(data)
+      mutate: vi.fn().mockResolvedValue(data) as never
     }
   })
 }
@@ -29,7 +34,7 @@ export function serveQueries(routes: Record<string, (options: QueryOptions) => u
 export function recordEditDialogRequests() {
   const requests: ResourceEditDialogTarget[] = []
   const stop = EventEmitter.on(EVENT_NAMES.OPEN_RESOURCE_EDIT_DIALOG, (target) => {
-    requests.push(target as ResourceEditDialogTarget)
+    requests.push(target)
   })
   return { requests, stop }
 }

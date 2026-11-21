@@ -9,7 +9,14 @@ function codeBlock(text: string, language = ''): string {
   return fence + language + '\n' + stripVTControlCharacters(text) + '\n' + fence
 }
 
-export function formatClaudeTool(block: Record<string, unknown>, name?: string): string {
+export interface ClaudeToolBlock {
+  type?: unknown
+  name?: unknown
+  input?: unknown
+  content?: unknown
+}
+
+export function formatClaudeTool(block: ClaudeToolBlock, name?: string): string {
   if (block.type === 'tool_use')
     return (
       '[Historical tool call: ' +

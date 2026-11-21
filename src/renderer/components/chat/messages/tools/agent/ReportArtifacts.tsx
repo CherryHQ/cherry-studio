@@ -39,13 +39,14 @@ export function isReportArtifactsToolResponse(toolResponse: ReportArtifactsToolR
   )
     return false
   const toolName = toolResponse.tool.name
+
   return toolName === REPORT_ARTIFACTS_TOOL_NAME || toolName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
 }
 
 const LOCAL_ACP_WRITE_KINDS = new Set(['edit', 'create', 'write'])
 const LOCAL_CLAUDE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isPlainObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
@@ -56,16 +57,18 @@ function isLocalClaudeToolPart(part: CherryMessagePart): boolean {
     'resultProviderMetadata' in part ? part.resultProviderMetadata : undefined
   ]
   for (const metadata of candidates) {
-    if (!isRecord(metadata)) continue
+    if (!isPlainObject(metadata) || !('cherry' in metadata)) continue
     const cherry = metadata.cherry
-    if (isRecord(cherry) && cherry.localAgentProtocol === 'claude') return true
+    if (isPlainObject(cherry) && 'localAgentProtocol' in cherry && cherry.localAgentProtocol === 'claude') {
+      return true
+    }
   }
   return false
 }
 
 function getCodexFileChangeKind(kind: unknown): string | undefined {
   if (typeof kind === 'string') return kind.trim().toLowerCase()
-  if (isRecord(kind) && typeof kind.type === 'string') return kind.type.trim().toLowerCase()
+  if (isPlainObject(kind) && 'type' in kind && typeof kind.type === 'string') return kind.type.trim().toLowerCase()
   return undefined
 }
 
@@ -86,12 +89,12 @@ export function getLocalWrittenFilePaths(parts: readonly CherryMessagePart[]): s
     const input = (part as { input?: unknown }).input
     const output = (part as { output?: unknown }).output
 
-    if (isRecord(input) && 'localAcpTool' in input) {
+    if (isPlainObject(input) && 'localAcpTool' in input) {
       const acp = LocalAcpToolSchema.safeParse(input.localAcpTool)
       if (acp.success && acp.data.status !== 'failed') {
         for (const path of acp.data.diffPaths ?? []) addPath(path)
         for (const item of acp.data.content ?? []) {
-          if (isRecord(item) && item.type === 'diff') addPath(item.path)
+          if (isPlainObject(item) && 'type' in item && item.type === 'diff' && 'path' in item) addPath(item.path)
         }
         const kind = acp.data.kind?.trim().toLowerCase()
         if (kind && LOCAL_ACP_WRITE_KINDS.has(kind)) {
@@ -102,30 +105,40 @@ export function getLocalWrittenFilePaths(parts: readonly CherryMessagePart[]): s
       continue
     }
 
-    if (toolName === 'ACP: Write' && isRecord(input)) {
-      addPath(input.path)
+    if (toolName === 'ACP: Write' && isPlainObject(input)) {
+      if ('path' in input) addPath(input.path)
       continue
     }
 
-    if (LOCAL_CLAUDE_WRITE_TOOLS.has(toolName) && isLocalClaudeToolPart(part) && isRecord(input)) {
-      if (isRecord(output) && output.isError === true) continue
-      addPath(toolName === 'NotebookEdit' ? input.notebook_path : input.file_path)
+    if (LOCAL_CLAUDE_WRITE_TOOLS.has(toolName) && isLocalClaudeToolPart(part) && isPlainObject(input)) {
+      if (isPlainObject(output) && 'isError' in output && output.isError === true) continue
+      const targetPath =
+        toolName === 'NotebookEdit'
+          ? 'notebook_path' in input
+            ? input.notebook_path
+            : undefined
+          : 'file_path' in input
+            ? input.file_path
+            : undefined
+      addPath(targetPath)
       continue
     }
 
     if (toolName === 'fileChange') {
-      if (isRecord(output) && (output.status === 'failed' || output.status === 'declined')) continue
+      if (isPlainObject(output) && 'status' in output && (output.status === 'failed' || output.status === 'declined')) {
+        continue
+      }
       const changes =
-        isRecord(output) && Array.isArray(output.changes)
+        isPlainObject(output) && 'changes' in output && Array.isArray(output.changes)
           ? output.changes
-          : isRecord(input) && Array.isArray(input.changes)
+          : isPlainObject(input) && 'changes' in input && Array.isArray(input.changes)
             ? input.changes
             : undefined
       if (!changes) continue
       for (const change of changes) {
-        if (!isRecord(change)) continue
-        if (getCodexFileChangeKind(change.kind) === 'delete') continue
-        addPath(change.path)
+        if (!isPlainObject(change)) continue
+        if ('kind' in change && getCodexFileChangeKind(change.kind) === 'delete') continue
+        if ('path' in change) addPath(change.path)
       }
     }
   }
@@ -143,11 +156,14 @@ export function getReportArtifactsViewModel(
     if (!isReportArtifactsToolResponse(toolResponse) || toolResponse.status !== 'done') continue
 
     const parsed = reportArtifactsInputSchema.safeParse(toolResponse.arguments)
+
     if (!parsed.success) continue
 
     if (parsed.data.summary) summary = parsed.data.summary
+
     for (const artifact of parsed.data.artifacts) {
       const path = artifact.path.trim()
+
       if (!path) continue
       artifactByPath.set(path, {
         path,
@@ -157,50 +173,59 @@ export function getReportArtifactsViewModel(
   }
 
   const artifacts = Array.from(artifactByPath.values())
+
   return artifacts.length > 0 ? { artifacts, summary } : null
 }
 
 function getArtifactFileName(path: string): string {
   const normalized = path.trim().replace(/[\\/]+$/g, '')
   const segments = normalized.split(/[\\/]+/).filter(Boolean)
+
   return segments.at(-1) ?? path
 }
 
-const artifactDocumentFormats: Record<string, [string, string]> = {
-  doc: ['chat.input.tools.file_type.document', 'Word'],
-  docx: ['chat.input.tools.file_type.document', 'Word'],
-  pdf: ['chat.input.tools.file_type.document', 'PDF'],
-  md: ['chat.input.tools.file_type.document', 'Markdown'],
-  markdown: ['chat.input.tools.file_type.document', 'Markdown'],
-  mdx: ['chat.input.tools.file_type.document', 'Markdown'],
-  rtf: ['chat.input.tools.file_type.document', 'RTF'],
-  odt: ['chat.input.tools.file_type.document', 'OpenDocument'],
-  epub: ['chat.input.tools.file_type.document', 'EPUB'],
-  ppt: ['chat.input.tools.file_type.presentation', 'PowerPoint'],
-  pptx: ['chat.input.tools.file_type.presentation', 'PowerPoint'],
-  odp: ['chat.input.tools.file_type.presentation', 'OpenDocument'],
-  xls: ['chat.input.tools.file_type.spreadsheet', 'Excel'],
-  xlsx: ['chat.input.tools.file_type.spreadsheet', 'Excel'],
-  ods: ['chat.input.tools.file_type.spreadsheet', 'OpenDocument'],
-  csv: ['chat.input.tools.file_type.spreadsheet', 'CSV'],
-  tsv: ['chat.input.tools.file_type.spreadsheet', 'TSV'],
-  html: ['chat.input.tools.file_type.webpage', 'HTML'],
-  htm: ['chat.input.tools.file_type.webpage', 'HTML']
-}
+const artifactDocumentFormats: ReadonlyMap<string, readonly [string, string]> = new Map([
+  ['doc', ['chat.input.tools.file_type.document', 'Word']],
+  ['docx', ['chat.input.tools.file_type.document', 'Word']],
+  ['pdf', ['chat.input.tools.file_type.document', 'PDF']],
+  ['md', ['chat.input.tools.file_type.document', 'Markdown']],
+  ['markdown', ['chat.input.tools.file_type.document', 'Markdown']],
+  ['mdx', ['chat.input.tools.file_type.document', 'Markdown']],
+  ['rtf', ['chat.input.tools.file_type.document', 'RTF']],
+  ['odt', ['chat.input.tools.file_type.document', 'OpenDocument']],
+  ['epub', ['chat.input.tools.file_type.document', 'EPUB']],
+  ['ppt', ['chat.input.tools.file_type.presentation', 'PowerPoint']],
+  ['pptx', ['chat.input.tools.file_type.presentation', 'PowerPoint']],
+  ['odp', ['chat.input.tools.file_type.presentation', 'OpenDocument']],
+  ['xls', ['chat.input.tools.file_type.spreadsheet', 'Excel']],
+  ['xlsx', ['chat.input.tools.file_type.spreadsheet', 'Excel']],
+  ['ods', ['chat.input.tools.file_type.spreadsheet', 'OpenDocument']],
+  ['csv', ['chat.input.tools.file_type.spreadsheet', 'CSV']],
+  ['tsv', ['chat.input.tools.file_type.spreadsheet', 'TSV']],
+  ['html', ['chat.input.tools.file_type.webpage', 'HTML']],
+  ['htm', ['chat.input.tools.file_type.webpage', 'HTML']]
+])
 
 function getArtifactFileTypeLabel(fileName: string, t: TFunction): string {
   const dot = fileName.lastIndexOf('.')
   const extension = dot > 0 ? fileName.slice(dot + 1).toLowerCase() : ''
+
   if (!extension) return t('chat.input.tools.file_type.file')
 
-  const format = Object.hasOwn(artifactDocumentFormats, extension) ? artifactDocumentFormats[extension] : undefined
+  const format = artifactDocumentFormats.get(extension)
+
   if (format) return t(format[0], { format: format[1] })
+
   if (archiveExts.some((ext) => ext === `.${extension}`)) return t('chat.input.tools.file_type.archive')
 
   const type = getFileTypeByExt(extension)
+
   if (type === 'image') return t('files.image')
+
   if (type === 'audio') return t('files.audio')
+
   if (type === 'video') return t('files.video')
+
   return t('chat.input.tools.file_type.extension', { format: extension.toUpperCase() })
 }
 
@@ -213,17 +238,21 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
   const resolvePath = actions?.resolvePath
   const displayPath = useMemo(() => normalizeInlineFilePath(artifact.path), [artifact.path])
   const unresolvedTargetPath = useMemo(() => resolveInlineFilePath(artifact.path), [artifact.path])
+
   const targetPath = useMemo(
     () => resolvePath?.(unresolvedTargetPath) ?? unresolvedTargetPath,
     [resolvePath, unresolvedTargetPath]
   )
+
   const fileName = useMemo(() => getArtifactFileName(displayPath), [displayPath])
   const [popupMenuOpen, setPopupMenuOpen] = useState(false)
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
   const hasAbsoluteTargetPath = AbsoluteFilePathSchema.safeParse(targetPath).success
+
   const { data, error, targets, openTarget } = useExternalOpenTargets(targetPath, 'file', {
     enabled: hasAbsoluteTargetPath && (popupMenuOpen || contextMenuOpen)
   })
+
   const hasOpenActions = Boolean(openArtifactFile || hasAbsoluteTargetPath)
 
   const handlePreview = useCallback(() => {
@@ -251,6 +280,7 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
 
   const contextMenuItems = useMemo<readonly CommandContextMenuExtraItem[]>(() => {
     const items: CommandContextMenuExtraItem[] = []
+
     if (openArtifactFile) {
       items.push({
         type: 'item',
@@ -259,6 +289,7 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
         onSelect: handlePreview
       })
     }
+
     if (hasAbsoluteTargetPath && targets.length === 0 && !data && !error) {
       items.push({
         type: 'item',
@@ -268,6 +299,7 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
         onSelect: () => undefined
       })
     }
+
     for (const target of targets) {
       items.push({
         type: 'item',
@@ -278,6 +310,7 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
         onSelect: () => handleOpenTarget(target)
       })
     }
+
     if (copyText) {
       if (items.length > 0) items.push({ type: 'separator' })
       items.push({
@@ -287,6 +320,7 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
         onSelect: handleCopyPath
       })
     }
+
     return items
   }, [
     copyText,
