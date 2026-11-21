@@ -78,11 +78,10 @@ export function redactUrl(rawUrl: string): string {
 }
 
 export function redactHeaders(
-  headers: Headers | Record<string, unknown> | readonly string[] | undefined
+  headers: Headers | RequestOptions['headers'] | readonly string[]
 ): Record<string, string> | undefined {
   if (!headers) return undefined
 
-  const result: Record<string, string> = {}
   const entries: [string, unknown][] = []
 
   if (Array.isArray(headers)) {
@@ -93,12 +92,13 @@ export function redactHeaders(
     entries.push(...Object.entries(headers))
   }
 
+  const redactedEntries: [string, string][] = []
   for (const [key, value] of entries) {
     if (value === undefined) continue
-    result[key] = isSensitiveHeaderName(key) ? REDACTED : normalizeHeaderValue(value)
+    redactedEntries.push([key, isSensitiveHeaderName(key) ? REDACTED : normalizeHeaderValue(value)])
   }
 
-  return Object.keys(result).length > 0 ? result : undefined
+  return redactedEntries.length > 0 ? Object.fromEntries(redactedEntries) : undefined
 }
 
 export function describeHttpRequest(source: 'http' | 'https', args: unknown[]): RequestDescription {
@@ -554,7 +554,7 @@ export class MainNetworkDevtoolsService extends BaseService {
       return
     }
 
-    if (!isRecord(message) || message.type !== 'clear') return
+    if (message === null || typeof message !== 'object' || !('type' in message) || message.type !== 'clear') return
 
     this.events.splice(0)
     this.broadcast({ type: 'cleared' })
@@ -823,19 +823,20 @@ function redactJsonValue(value: Serializable): Serializable {
   if (Array.isArray(value)) return value.map((item) => redactJsonValue(item))
   if (value === null || typeof value !== 'object') return value
 
-  const result: Record<string, Serializable> = {}
-  for (const [key, item] of Object.entries(value)) {
-    result[key] = isSensitiveName(key, OAUTH_QUERY_EXTRAS) ? REDACTED : redactJsonValue(item)
-  }
-  return result
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]): [string, Serializable] => [
+      key,
+      isSensitiveName(key, OAUTH_QUERY_EXTRAS) ? REDACTED : redactJsonValue(item)
+    ])
+  )
 }
 
-function formDataToRecord(formData: FormData): Record<string, unknown> {
-  const result: Record<string, unknown> = {}
+function formDataToRecord(formData: FormData): Record<string, string> {
+  const entries: [string, string][] = []
   for (const [key, value] of formData.entries()) {
-    result[key] = isSensitiveName(key, OAUTH_QUERY_EXTRAS) ? REDACTED : describeFormDataValue(value)
+    entries.push([key, isSensitiveName(key, OAUTH_QUERY_EXTRAS) ? REDACTED : describeFormDataValue(value)])
   }
-  return result
+  return Object.fromEntries(entries)
 }
 
 function describeFormDataValue(value: FormDataEntryValue): string {
@@ -907,10 +908,6 @@ function getErrorMessage(error: unknown): string {
 
 function normalizeOrigin(origin: string): string {
   return origin.replace(/\/$/, '')
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object'
 }
 
 function waitForServerListening(server: WebSocketServer): Promise<void> {
