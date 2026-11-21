@@ -45,11 +45,17 @@ const BUNDLES: Record<string, () => Record<string, string[]>> = {
   'c4.min.js': () => Object.fromEntries(Object.entries(C4_FILES).map(([file, source]) => [file, toStdlibLines(source)]))
 }
 
+declare global {
+  // The bundled PlantUML engine worker reads `PLANTUML_STDLIB[name][file]` on the worker global object.
+  // eslint-disable-next-line no-var
+  var PLANTUML_STDLIB: Record<string, Record<string, string[]>> | undefined
+}
+
 /** Registers a bundled library when the engine requests it; returns false for libraries that are not bundled. */
 export function loadPlantUmlStdlib(resource: string): boolean {
   const bundle = BUNDLES[resource.toLowerCase()]
   if (!bundle) return false
-  const registry = ((globalThis as Record<string, unknown>).PLANTUML_STDLIB ??= {}) as Record<string, unknown>
+  const registry = (globalThis.PLANTUML_STDLIB ??= {})
   registry[resource.slice(0, -'.min.js'.length).toLowerCase()] = bundle()
   return true
 }
