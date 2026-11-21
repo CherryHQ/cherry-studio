@@ -317,16 +317,29 @@ describe('withCherryMeta', () => {
     expect(next.providerMetadata?.cherry).toEqual({ references: [{ url: 'https://ex.com' }] })
   })
 
-  it('preserves existing cherry fields when merging', () => {
-    const part: TextUIPart = {
-      type: 'text',
-      text: '',
-      providerMetadata: { cherry: { references: [{ a: 1 }], composer: { version: 1, tokens: [] } } }
-    }
+  it('preserves opaque metadata and the source when patching known fields', () => {
+    const part: TextUIPart = { type: 'text', text: '' }
+    const nativeValue = new Date('2026-01-01T00:00:00Z')
+    Object.assign(part, {
+      providerMetadata: {
+        vendor: { trace: nativeValue },
+        cherry: { references: [{ a: 1 }], composer: { version: 1, tokens: [] }, extension: nativeValue }
+      }
+    })
+    const originalMetadata = part.providerMetadata
+
     const next = withCherryMeta(part, { references: [{ b: 2 }] })
-    // shallow merge: the patch overwrites the same key, and a field the patch
-    // does not touch must survive.
-    expect(next.providerMetadata?.cherry).toEqual({ references: [{ b: 2 }], composer: { version: 1, tokens: [] } })
+
+    // shallow merge: the patch overwrites the same key, and untouched fields must survive.
+    expect(next.providerMetadata?.cherry).toEqual({
+      references: [{ b: 2 }],
+      composer: { version: 1, tokens: [] },
+      extension: nativeValue
+    })
+    expect(next.providerMetadata?.cherry?.extension).toBe(nativeValue)
+    expect(next.providerMetadata?.vendor).toBe(originalMetadata?.vendor)
+    expect(part.providerMetadata).toBe(originalMetadata)
+    expect(part.providerMetadata?.cherry?.references).toEqual([{ a: 1 }])
   })
 
   it('writes thinking metadata onto a ReasoningUIPart', () => {
