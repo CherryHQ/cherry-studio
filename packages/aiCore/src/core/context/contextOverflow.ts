@@ -15,11 +15,19 @@ export function isContextOverflowError(error: unknown): boolean {
     }
     text = `${error.message}\n${error.responseBody ?? ''}\n${data}`
   } else if (error && typeof error === 'object' && !(error instanceof Error) && !Array.isArray(error)) {
-    const payload = error as Record<string, unknown>
-    const status = payload.status ?? payload.statusCode
+    const status =
+      ('status' in error ? error.status : undefined) ?? ('statusCode' in error ? error.statusCode : undefined)
     if (status != null && status !== 400) return false
-    const nested = payload.error as Record<string, unknown> | undefined
-    text = [payload.code, nested?.code, payload.message, nested?.message]
+    const nested =
+      'error' in error && error.error && typeof error.error === 'object' && !Array.isArray(error.error)
+        ? error.error
+        : undefined
+    text = [
+      'code' in error ? error.code : undefined,
+      nested && 'code' in nested ? nested.code : undefined,
+      'message' in error ? error.message : undefined,
+      nested && 'message' in nested ? nested.message : undefined
+    ]
       .filter((field): field is string => typeof field === 'string')
       .join('\n')
   }

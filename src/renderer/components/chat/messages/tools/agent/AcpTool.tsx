@@ -45,24 +45,38 @@ type AcpToolProps = {
   output?: unknown
 }
 
+const AcpTerminalInputSchema = z.object({
+  command: z.string(),
+  args: z.unknown().optional(),
+  cwd: z.unknown().optional(),
+  env: z.unknown().optional()
+})
+
 export function readAcpTool(name: string | undefined, input: unknown): LocalAcpTool | undefined {
   if (!input || typeof input !== 'object') return undefined
   if ('localAcpTool' in input) {
     const native = LocalAcpToolSchema.safeParse(input.localAcpTool)
     if (native.success) return native.data
   }
-  if (name === 'ACP: Terminal' && 'command' in input && typeof input.command === 'string') {
-    const { command, args, cwd, env } = input as Record<string, unknown>
-    return {
-      title: name.slice(5),
-      kind: 'execute',
-      rawInput: {
-        command,
-        args,
-        cwd,
-        env: Array.isArray(env)
-          ? env.flatMap((entry) => (typeof entry?.name === 'string' ? [entry.name] : []))
-          : undefined
+  if (name === 'ACP: Terminal') {
+    const terminal = AcpTerminalInputSchema.safeParse(input)
+    if (terminal.success) {
+      const { command, args, cwd, env } = terminal.data
+      return {
+        title: name.slice(5),
+        kind: 'execute',
+        rawInput: {
+          command,
+          args,
+          cwd,
+          env: Array.isArray(env)
+            ? env.flatMap((entry) =>
+                typeof entry === 'object' && entry !== null && 'name' in entry && typeof entry.name === 'string'
+                  ? [entry.name]
+                  : []
+              )
+            : undefined
+        }
       }
     }
   }
@@ -100,18 +114,17 @@ function AcpToolDetails({
   const { t } = useTranslation()
   const content = tool.resultField === 'content' && Array.isArray(output) ? output : tool.content
   const rawInput = tool.rawInput
-  const inputArgs =
-    rawInput == null ? null : typeof rawInput === 'object' ? (rawInput as Record<string, unknown>) : { input: rawInput }
-  const args = inputArgs
-    ? Object.fromEntries(
-        Object.entries(inputArgs).filter(
-          ([key, value]) =>
-            value !== undefined &&
-            key !== command?.key &&
-            (key !== 'cwd' || !tool.locations?.some(({ path, line }) => path === value && line == null))
+  const args =
+    rawInput == null
+      ? null
+      : Object.fromEntries(
+          Object.entries(typeof rawInput === 'object' ? rawInput : { input: rawInput }).filter(
+            ([key, value]) =>
+              value !== undefined &&
+              key !== command?.key &&
+              (key !== 'cwd' || !tool.locations?.some(({ path, line }) => path === value && line == null))
+          )
         )
-      )
-    : null
 
   return (
     <div className="min-w-0 space-y-2 text-xs">

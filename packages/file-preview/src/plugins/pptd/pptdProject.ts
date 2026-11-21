@@ -48,21 +48,27 @@ export function parsePptdElement(raw: unknown, index: number): PptdPageElement {
   if (result.success) {
     return result.data
   }
-  const candidate = (raw ?? {}) as Record<string, unknown>
-  const declaredType = typeof candidate.elementType === 'string' ? candidate.elementType : 'unknown'
+  const candidate = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : undefined
+  const declaredType =
+    candidate && 'elementType' in candidate && typeof candidate.elementType === 'string'
+      ? candidate.elementType
+      : 'unknown'
   const elementId =
-    typeof candidate.elementId === 'string' && candidate.elementId.length > 0
+    candidate && 'elementId' in candidate && typeof candidate.elementId === 'string' && candidate.elementId.length > 0
       ? candidate.elementId
       : `element-${index + 1}`
-  const bounds = Array.isArray(candidate.bounds)
-    ? (candidate.bounds.filter((entry) => typeof entry === 'number') as [number, number, number, number])
-    : null
+  const rawBounds = candidate && 'bounds' in candidate && Array.isArray(candidate.bounds) ? candidate.bounds : undefined
+  const numericBounds = rawBounds?.filter((entry): entry is number => typeof entry === 'number')
+  const bounds: [number, number, number, number] | null =
+    numericBounds && numericBounds.length === 4
+      ? [numericBounds[0], numericBounds[1], numericBounds[2], numericBounds[3]]
+      : null
   return {
     elementType: 'invalid',
     elementId,
     declaredType,
     reason: result.error.issues[0]?.message ?? 'Invalid element',
-    bounds: bounds?.length === 4 ? bounds : null
+    bounds
   }
 }
 

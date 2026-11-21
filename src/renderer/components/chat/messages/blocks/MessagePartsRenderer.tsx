@@ -174,6 +174,7 @@ function estimatePayloadLength(value: unknown, budget: number, depth = 0): numbe
 
   if (typeof value === 'object') {
     let total = 0
+    // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- Tool payloads are arbitrary unvalidated objects; own keys are walked lazily within a byte budget.
     const record = value as Record<string, unknown>
     // Enumerated key by key: `Object.entries` reads every value up front, so a wide
     // payload would be fully traversed before the budget below could stop the walk.

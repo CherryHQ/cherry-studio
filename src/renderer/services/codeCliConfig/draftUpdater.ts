@@ -2,7 +2,7 @@ import { applyEdits, format } from 'jsonc-parser'
 
 import { getAdapter, resolveCliConfigOptionChanges, sanitizeCliConfigBlob } from '@shared/utils/cliConfig'
 import { parseJsonOrThrow } from '@shared/utils/cliConfig'
-import type { CliConfigFileDraft } from '@shared/utils/cliConfig'
+import type { CliConfigFileDraft, CliConfigWriteArgs } from '@shared/utils/cliConfig'
 import { asRecord } from '@shared/utils/cliConfig'
 
 import { extractConnectionFromCliConfigDraft } from './parser'
@@ -18,7 +18,7 @@ export function formatCliConfigDraftFile(file: CliConfigFileDraft): CliConfigFil
 export function updateCliConfigDraftConfig(
   cliTool: string,
   files: CliConfigFileDraft[],
-  configBlob: Record<string, unknown>
+  configBlob: NonNullable<CliConfigWriteArgs['configBlob']>
 ): CliConfigFileDraft[] {
   const connection = extractConnectionFromCliConfigDraft(cliTool, files)
   const blob = sanitizeCliConfigBlob(cliTool, asRecord(configBlob))

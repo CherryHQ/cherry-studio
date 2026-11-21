@@ -258,6 +258,7 @@ export interface RuntimeModelOption {
   id: string
   name: string
   description?: string
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- ACP/native model _meta retains unvalidated protocol extension fields; consumers validate only keys they consume.
   _meta?: Record<string, unknown>
   effort?: {
     options: RuntimeEffortControl['options']

@@ -215,6 +215,7 @@ function readSession(file: string, id: string, signal: AbortSignal) {
         result.skippedRecords++
         continue
       }
+      // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- External OpenCode SQLite part rows have open block schemas; each block type validates the fields it reads.
       const partRows: Record<string, unknown>[] = []
       if (layout.parts) {
         const table = v2 ? 'session_part' : 'part'
@@ -248,6 +249,7 @@ function readSession(file: string, id: string, signal: AbortSignal) {
           }
         }
       }
+      // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- External OpenCode SQLite message rows have open v1/v2 JSON payloads validated per field below.
       let data: Record<string, unknown>
       try {
         data = ObjectData.parse(JSON.parse(row.data))
