@@ -19,6 +19,7 @@ export type ClaudeCodeReplayEntry = ClaudeCodeReplayState | 'ambiguous' | null
 
 export interface AgentSessionCheckpoints {
   referenceHistory?: true
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- Native runtimes and stored revisions own checkpoint values; the persistence layer retains them without imposing the newest runtime's field schema.
   fork?: Record<string, unknown>
   claudeCodeReplay?: Record<string, ClaudeCodeReplayEntry>
   root?: {
