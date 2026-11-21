@@ -24,7 +24,12 @@ function positiveBudget(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 }
 
-export function applyChatTokenFieldRetry(body: Record<string, unknown>): void {
+interface ChatTokenBudgetBody {
+  max_tokens?: unknown
+  max_completion_tokens?: unknown
+}
+
+export function applyChatTokenFieldRetry(body: ChatTokenBudgetBody): void {
   const attempt = chatBudgetAttempt.getStore()
   if (!attempt) return
   if (attempt.useCompletion && positiveBudget(body.max_tokens)) {
