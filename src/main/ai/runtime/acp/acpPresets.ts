@@ -92,10 +92,13 @@ import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
 import { readKiroQuotaIdentity } from './kiroQuotaIdentity'
 
+type GrokHost = Parameters<typeof createGrokAcpAdapter>[0]
+type RequestDecisionInput = Parameters<GrokHost['ask']>[1] | Parameters<GrokHost['reviewPlan']>[1]
+
 type RequestDecision = <T>(
   target: { sessionId: string; toolCallId: string },
   tool: 'AskUserQuestion' | 'ExitPlanMode',
-  input: Record<string, unknown>,
+  input: RequestDecisionInput,
   signal: AbortSignal,
   settle: (decision: DispatchDecision) => { reply: T; output: unknown }
 ) => Promise<T>

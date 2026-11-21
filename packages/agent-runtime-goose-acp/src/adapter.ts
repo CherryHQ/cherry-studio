@@ -42,12 +42,22 @@ export function clearGooseConnection(doc: Document) {
   return true
 }
 
-export function readGooseConnection(doc: Record<string, unknown>) {
+export interface GooseConnectionDoc {
+  CHERRY_MANAGED?: unknown
+  GOOSE_PROVIDER?: unknown
+  GOOSE_MODEL?: unknown
+  ANTHROPIC_HOST?: unknown
+  ANTHROPIC_API_KEY?: unknown
+  OPENAI_HOST?: unknown
+  OPENAI_API_KEY?: unknown
+}
+
+export function readGooseConnection(doc: GooseConnectionDoc) {
   const { host, key, path } = doc.GOOSE_PROVIDER === 'anthropic' ? providers.anthropic : providers.openai
   return { baseUrl: doc[host], apiKey: doc[key], model: doc.GOOSE_MODEL, path }
 }
 
-export function readManagedGooseConnection(doc: Record<string, unknown>) {
+export function readManagedGooseConnection(doc: GooseConnectionDoc) {
   return doc.CHERRY_MANAGED === true ? readGooseConnection(doc) : undefined
 }
 

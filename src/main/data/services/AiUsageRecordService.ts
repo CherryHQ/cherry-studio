@@ -584,12 +584,15 @@ function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageRespon
       const summary = LocalAgentTurnUsageSchema.safeParse(value)
       const cost = AgentSessionCostSnapshotSchema.safeParse(value)
       if (row.scope === 'legacy-turn') {
-        const legacy = value as Record<string, unknown>
+        const legacyTokens =
+          value && typeof value === 'object' && 'totalTokens' in value && typeof value.totalTokens === 'number'
+            ? value.totalTokens
+            : null
         return {
           ...row,
           summary: null,
           cost: null,
-          legacyTokens: typeof legacy.totalTokens === 'number' ? legacy.totalTokens : null
+          legacyTokens
         }
       }
       return { ...row, summary: summary.success ? summary.data : null, cost: cost.success ? cost.data.cost : null }

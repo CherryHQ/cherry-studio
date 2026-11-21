@@ -7,6 +7,7 @@ import {
 
 import { clineCli } from './cli'
 
+// oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Parsed JSONC config from JsonModelProfile retains unvalidated provider fields; readProvider narrows every key it reads.
 function readProvider(config: Record<string, unknown>) {
   const lastUsed = config.lastUsedProvider
   const id = typeof lastUsed === 'string' && lastUsed ? lastUsed : 'openai-compatible'

@@ -1,6 +1,11 @@
 import * as z from 'zod'
 
-import { CodexRequestError, type CodexIncomingRequest, type CodexRequestHandlers } from './appServerClient'
+import {
+  CodexRequestError,
+  type CodexIncomingRequest,
+  type CodexJsonObject,
+  type CodexRequestHandlers
+} from './appServerClient'
 import type { CodexServerReplies } from './protocol'
 
 const decisionSchema = z.union([
@@ -31,7 +36,7 @@ interface ApprovalOption {
 export interface CodexApprovalRequest {
   itemId: string
   title: string
-  input: Record<string, unknown>
+  input: CodexJsonObject
   options: ApprovalOption[]
 }
 export type Approve = (
@@ -96,7 +101,7 @@ export interface RequestScope {
   signal: AbortSignal
   headless: boolean
   fullAccess: boolean
-  knownItems: ReadonlyMap<string, Record<string, unknown>>
+  knownItems: ReadonlyMap<string, CodexJsonObject>
   host: InteractionHost
 }
 

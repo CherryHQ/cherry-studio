@@ -6,8 +6,9 @@ const OPTION_TEXT_LIMIT = 512
 function securityWarning(option: AcpPermissionOption): string | undefined {
   const warning = option._meta?.[SECURITY_WARNING_META_KEY]
   if (!warning || typeof warning !== 'object' || Array.isArray(warning)) return undefined
-  const { message, title } = warning as Record<string, unknown>
-  const text = (typeof message === 'string' && message.trim()) || (typeof title === 'string' && title.trim())
+  const message = 'message' in warning && typeof warning.message === 'string' ? warning.message.trim() : ''
+  const title = 'title' in warning && typeof warning.title === 'string' ? warning.title.trim() : ''
+  const text = message || title
   if (!text) return undefined
   return text.length > OPTION_TEXT_LIMIT ? `${text.slice(0, OPTION_TEXT_LIMIT - 3)}...` : text
 }
@@ -16,10 +17,10 @@ export const antigravityPermissions = {
   permissionQuestion({ toolCall, options }) {
     if (!toolCall.toolCallId.startsWith('interaction_')) return undefined
     const raw = toolCall.rawInput
-    const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : undefined
+    const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : undefined
     const text =
-      (typeof input?.prompt === 'string' && input.prompt.trim()) ||
-      (typeof input?.question === 'string' && input.question.trim()) ||
+      (input && 'prompt' in input && typeof input.prompt === 'string' && input.prompt.trim()) ||
+      (input && 'question' in input && typeof input.question === 'string' && input.question.trim()) ||
       toolCall.title?.trim() ||
       'Question'
     const choices = options.map(({ name, optionId }) => ({

@@ -1,3 +1,5 @@
+import type { ParamValues } from '@cherrystudio/provider-registry'
+
 export const SEEDREAM_5X_TARGET_IDS: ReadonlySet<string> = new Set(['doubao-seedream-5-5'])
 
 export function isSeedream5xTargetModel(modelId: string): boolean {
@@ -5,6 +7,22 @@ export function isSeedream5xTargetModel(modelId: string): boolean {
 }
 
 export type SeedreamParamIssue = 'size' | 'background-format'
+
+export interface SeedreamParamInput {
+  imageResolution?: unknown
+  size?: unknown
+  customSize_width?: unknown
+  customSize_height?: unknown
+  background?: unknown
+  outputFormat?: unknown
+  addWatermark?: unknown
+  numImages?: unknown
+  sequentialImageGeneration?: unknown
+  maxImages?: unknown
+  webSearch?: unknown
+  stream?: unknown
+  tools?: unknown
+}
 
 const present = (value: unknown) => value !== undefined && value !== null && value !== ''
 
@@ -25,7 +43,7 @@ function dimensions(width: unknown, height: unknown): boolean {
   )
 }
 
-export function validateSeedreamImageParams(params: Readonly<Record<string, unknown>>): SeedreamParamIssue | undefined {
+export function validateSeedreamImageParams(params: Readonly<SeedreamParamInput>): SeedreamParamIssue | undefined {
   const { imageResolution, size, customSize_width: width, customSize_height: height } = params
   const hasCompanions = present(width) || present(height)
   const hasSize = present(size) && size !== 'custom'
@@ -44,11 +62,11 @@ export function validateSeedreamImageParams(params: Readonly<Record<string, unkn
   return undefined
 }
 
-export function sanitizeSeedreamImageParams(params: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  const result = { ...params }
-  for (const key of ['numImages', 'sequentialImageGeneration', 'maxImages', 'webSearch', 'stream', 'tools'])
+export function sanitizeSeedreamImageParams(params: Readonly<SeedreamParamInput>): ParamValues {
+  const result: SeedreamParamInput = { ...params }
+  for (const key of ['numImages', 'sequentialImageGeneration', 'maxImages', 'webSearch', 'stream', 'tools'] as const)
     delete result[key]
-  if (validateSeedreamImageParams(result) === 'size') return result
+  if (validateSeedreamImageParams(result) === 'size') return result as ParamValues
   const { customSize_width: width, customSize_height: height } = result
   if (dimensions(width, height)) {
     result.size = `${width}x${height}`
@@ -64,5 +82,5 @@ export function sanitizeSeedreamImageParams(params: Readonly<Record<string, unkn
   if (!present(result.outputFormat)) result.outputFormat = 'jpeg'
   if (!present(result.background)) result.background = 'auto'
   if (!present(result.addWatermark)) result.addWatermark = true
-  return result
+  return result as ParamValues
 }

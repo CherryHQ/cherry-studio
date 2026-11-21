@@ -62,9 +62,11 @@ export interface AcpJsonModelProfile<Target extends string = string> extends Jso
   relatedTarget?: Target
   matchesEnvironment?(get: (key: string) => string | undefined, shell: (key: string) => string | undefined): boolean
   launch?(
+    // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Parsed JSONC config documents preserve unvalidated user/foreign keys; each adapter validates only fields it reads.
     document: Record<string, unknown>,
     env: Record<string, string>,
     get: (key: string) => string | undefined,
+    // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Related JSONC config documents preserve unvalidated keys; adapters validate only fields they read.
     related: Record<string, unknown> | undefined,
     purpose: 'chat' | 'models'
   ): string | undefined

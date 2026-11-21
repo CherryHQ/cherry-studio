@@ -68,13 +68,17 @@ export function storedEqual(left: unknown, right: unknown): boolean {
       left.length === right.length &&
       left.every((item, index) => storedEqual(item, right[index]))
     )
+  const rightEntries = new Map<string, unknown>()
+  for (const [key, item] of Object.entries(right)) {
+    if (item !== undefined) rightEntries.set(key, item)
+  }
   let fields = 0
   for (const [key, item] of Object.entries(left)) {
     if (item === undefined) continue
     fields++
-    if (!storedEqual(item, (right as Record<string, unknown>)[key])) return false
+    if (!rightEntries.has(key) || !storedEqual(item, rightEntries.get(key))) return false
   }
-  return fields === Object.values(right).filter((item) => item !== undefined).length
+  return fields === rightEntries.size
 }
 
 export function projectArchiveRow(
