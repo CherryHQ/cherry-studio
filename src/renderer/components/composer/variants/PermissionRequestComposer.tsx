@@ -196,7 +196,9 @@ function isMcpToolResponse(toolResponse: ToolResponseLike): toolResponse is McpT
   return toolResponse.tool.type === 'mcp'
 }
 
-function normalizeArgs(args: ToolResponseLike['arguments']): Record<string, unknown> | unknown[] | null {
+function normalizeArgs(
+  args: ToolResponseLike['arguments']
+): Exclude<Parameters<typeof ToolArgsTable>[0]['args'], undefined> {
   if (args === undefined || args === null) return null
   if (typeof args === 'object') return args
   return { value: args }
@@ -245,16 +247,23 @@ function stripLocalPermissionEnvelope(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !('localPermissionOptions' in value)) {
     return value
   }
-  const rest = { ...(value as Record<string, unknown>) }
-  delete rest.localPermissionOptions
-  return rest
+  return Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'localPermissionOptions'))
+}
+
+// oxlint-disable-next-line quality/no-unknown-parameters, quality/no-unsafe-dictionary-type -- Permission arguments come from unvalidated tool envelopes; narrow object/string inputs before rendering builtin tools.
+function isBuiltinToolInput(value: unknown): value is Record<string, unknown> | string | undefined {
+  return (
+    value === undefined ||
+    typeof value === 'string' ||
+    (typeof value === 'object' && value !== null && !Array.isArray(value))
+  )
 }
 
 function BuiltinPermissionPreview({ toolResponse }: { toolResponse: NormalToolResponse }) {
   const toolName = toolResponse.tool.name
-  const rawInput = toolResponse.arguments as Record<string, unknown> | string | undefined
+  const rawInput = toolResponse.arguments
   const acp = readAcpTool(toolName, rawInput)
-  const input = stripLocalPermissionEnvelope(rawInput) as Record<string, unknown> | string | undefined
+  const input = stripLocalPermissionEnvelope(rawInput)
   return (
     <BuiltinPermissionToolDisclosure
       key={acp ? 'acp' : `tool:${toolName}`}
@@ -271,12 +280,12 @@ function BuiltinPermissionToolDisclosure({
   acp
 }: {
   toolName: string
-  input: Record<string, unknown> | string | undefined
+  input: unknown
   acp: LocalAcpTool | undefined
 }) {
   const renderedItem = acp
     ? getAcpToolDisclosure({ tool: acp })
-    : isValidAgentToolsType(toolName)
+    : isValidAgentToolsType(toolName) && isBuiltinToolInput(input)
       ? renderTool(toolName, input)
       : UnknownToolRenderer({ toolName, input })
 
