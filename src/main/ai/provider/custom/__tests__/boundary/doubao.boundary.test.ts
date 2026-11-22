@@ -5,6 +5,7 @@ import { generateImage } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
+import type { ParamValues } from '@cherrystudio/provider-registry'
 import { sanitizeSeedreamImageParams } from '@shared/ai/seedreamImageContract'
 
 import { splitParamValues } from '../../../../utils/imageOptions'
@@ -47,14 +48,14 @@ const file = (byte: number): NonNullable<ImageModelV3CallOptions['files']>[numbe
   ({ mediaType: 'image/png', data: new Uint8Array([byte]) }) as NonNullable<ImageModelV3CallOptions['files']>[number]
 
 /** What `AiService.generateImage` delivers for a canonical param bag. */
-const deliver = (paramValues: Record<string, unknown>) =>
-  buildVendorProviderOptions('doubao', paramValues, WIRE_REGISTRY.doubao, paramValues)
+const deliver = <T>(paramValues: Record<string, T>) =>
+  buildVendorProviderOptions('doubao', paramValues, WIRE_REGISTRY.get('doubao')!, paramValues)
 
 describe('Doubao (Ark) image boundary', () => {
   it.each([{ size: '2140x2160', background: 'transparent', outputFormat: 'png', addWatermark: false }, {}])(
     'sends one target request with explicit size, background and format',
     async (values) => {
-      const params = sanitizeSeedreamImageParams({
+      const params: ParamValues = sanitizeSeedreamImageParams({
         ...values,
         numImages: 4,
         sequentialImageGeneration: 'auto',
@@ -77,7 +78,7 @@ describe('Doubao (Ark) image boundary', () => {
         prompt: 'a fox',
         n: structured.n ?? 1,
         size: structured.size as `${number}x${number}` | undefined,
-        providerOptions: buildVendorProviderOptions('doubao', params, WIRE_REGISTRY.doubao, vendorBag)
+        providerOptions: buildVendorProviderOptions('doubao', params, WIRE_REGISTRY.get('doubao')!, vendorBag)
       })
       expect(fetch).toHaveBeenCalledTimes(1)
       expect(String(fetch.mock.calls[0][0])).toBe(url)

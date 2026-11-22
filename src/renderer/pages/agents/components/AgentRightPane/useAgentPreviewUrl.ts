@@ -4,11 +4,7 @@ import { useToolResult } from '@renderer/hooks/useToolResult'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
-import {
-  type AgentPreviewUrlCandidate,
-  findAgentPreviewUrlCandidates,
-  findAgentPreviewUrlInOutput
-} from './agentRightPaneProjection'
+import { findAgentPreviewUrlCandidates, findAgentPreviewUrlInOutput } from './agentRightPaneProjection'
 
 function buildSearchKey(sessionId: string | undefined, candidateKeys: string[]): string {
   return `${sessionId ?? ''}\0${candidateKeys.join('\0')}`
@@ -20,7 +16,7 @@ export function useAgentPreviewUrl(
   sessionId: string | undefined,
   messages: CherryUIMessage[],
   partsByMessageId: MessagePartRows
-): { source: AgentPreviewUrlCandidate | null; url: string | null } {
+) {
   const candidates = useMemo(
     () => (enabled && sessionId ? findAgentPreviewUrlCandidates(messages, partsByMessageId) : []),
     [enabled, messages, partsByMessageId, sessionId]
