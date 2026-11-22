@@ -211,17 +211,17 @@ function paragraphStyleCss(styleAttr: string | null): CSSProperties {
   return css
 }
 
-const INLINE_TAGS: Record<string, string> = {
-  strong: 'strong',
-  b: 'strong',
-  em: 'em',
-  i: 'em',
-  u: 'u',
-  s: 's',
-  sup: 'sup',
-  sub: 'sub',
-  span: 'span'
-}
+const INLINE_TAGS = new Map<string, string>([
+  ['strong', 'strong'],
+  ['b', 'strong'],
+  ['em', 'em'],
+  ['i', 'em'],
+  ['u', 'u'],
+  ['s', 's'],
+  ['sup', 'sup'],
+  ['sub', 'sub'],
+  ['span', 'span']
+])
 
 function renderInlineNode(node: ChildNode, context: PptdStyleContext, key: string): ReactNode {
   if (node.nodeType === Node.TEXT_NODE) {
@@ -250,7 +250,7 @@ function renderInlineNode(node: ChildNode, context: PptdStyleContext, key: strin
     }
     return <Fragment key={key}>{children}</Fragment>
   }
-  const mapped = INLINE_TAGS[tag]
+  const mapped = INLINE_TAGS.get(tag)
   if (mapped) {
     const style = tag === 'span' ? spanStyleCss(element.getAttribute('style'), context) : undefined
     return createElement(mapped, { key, style }, children)

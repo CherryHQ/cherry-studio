@@ -6,7 +6,12 @@ export interface KnowledgeUrlEntry {
   index: number
 }
 
-export function parseKnowledgeUrls(raw: string): { valid: KnowledgeUrlEntry[]; invalid: KnowledgeUrlEntry[] } {
+export interface ParsedKnowledgeUrls {
+  valid: KnowledgeUrlEntry[]
+  invalid: KnowledgeUrlEntry[]
+}
+
+export function parseKnowledgeUrls(raw: string): ParsedKnowledgeUrls {
   const valid: KnowledgeUrlEntry[] = []
   const invalid: KnowledgeUrlEntry[] = []
   let index = 0

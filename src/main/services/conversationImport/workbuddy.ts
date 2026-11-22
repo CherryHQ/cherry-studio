@@ -128,7 +128,12 @@ function sameDirectory(left: string, right: string): boolean {
   return path.posix.normalize(left) === path.posix.normalize(right)
 }
 
-function userEnvelope(text: string, generated: boolean): { text: string; context?: string } {
+interface UserEnvelope {
+  text: string
+  context?: string
+}
+
+function userEnvelope(text: string, generated: boolean): UserEnvelope {
   if (!generated) return { text }
   const wrapped =
     /^(\s*(?:<system-reminder data-role="(?:user-context|additional-data)">[\s\S]*?<\/system-reminder>\s*)*)<user_query>([\s\S]*)<\/user_query>\s*$/.exec(

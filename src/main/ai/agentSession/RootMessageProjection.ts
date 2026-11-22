@@ -36,6 +36,11 @@ type PartFacts = { type: string; toolCallId?: string; dataId?: string }
 type SourcePart = PartIdentity & { value: { kind: 'live'; payload: Part } | { kind: 'stored'; facts: PartFacts } }
 type ActiveSource = { messageId: string; entries: SourcePart[] }
 type Source = ActiveSource | RootProjectionCheckpoint['root']['sources'][string]
+type ReplyCompletions = {
+  order: string[]
+  parts: Map<string, Part>
+  positions?: ReadonlyMap<string, number>
+}
 
 function partFacts(part: Part): PartFacts {
   return {
@@ -406,11 +411,7 @@ export class RootMessageProjection {
   }
 
   /** Completed parts whose content differs from their last save, with the reply's current part order. */
-  completions(entries: readonly ExecutionPart[]): {
-    order: string[]
-    parts: Map<string, Part>
-    positions?: ReadonlyMap<string, number>
-  } {
+  completions(entries: readonly ExecutionPart[]): ReplyCompletions {
     const parts = new Map<string, Part>()
     let positions: Map<string, number> | undefined
     for (const { partId, payload: part, pos } of entries) {
@@ -418,7 +419,9 @@ export class RootMessageProjection {
       parts.set(partId, part)
       if (pos !== null) (positions ??= new Map()).set(partId, pos)
     }
-    return { order: entries.map((entry) => entry.partId), parts, ...(positions && { positions }) }
+    const result: ReplyCompletions = { order: entries.map((entry) => entry.partId), parts }
+    if (positions) result.positions = positions
+    return result
   }
 
   /** Releases a committed source value after SQLite can serve it. */

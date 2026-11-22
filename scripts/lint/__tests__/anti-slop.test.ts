@@ -47,23 +47,24 @@ function lint(source: string, rule?: string, filename = 'probe.ts') {
 describe('available @cloudflare/oxlint-config quality rules', () => {
   it.each([
     ['no-reflect-apply', 'export const result = Reflect.apply(Math.max, undefined, [1, 2])'],
-    [
-      'no-reduce-accumulator-copy',
-      'export const result = [1, 2].reduce((acc, item) => acc.concat([item]), [] as number[])'
-    ],
+    ['no-reflect-get', 'export const result = Reflect.get({ value: 1 }, "value")'],
+    ['no-object-parameters', 'export function read(value: object) { return value }'],
+    ['no-array-filter-map', 'export const result = [1, 2].filter(value => value > 0).map(value => value * 2)'],
+    ['no-conditional-empty-object-spread', 'export const result = { ...(Math.random() > 0.5 ? { value: 1 } : {}) }'],
+    ['no-accumulating-spread', 'export const result = [1, 2].reduce((acc, item) => [...acc, item], [] as number[])'],
     ['no-unknown-type-aliases', 'export type Boundary = unknown'],
+    ['no-unknown-returns', 'export function read(): unknown { return "value" }'],
+    ['no-chained-type-assertions', 'export const result = "value" as unknown as number'],
+    ['no-unsafe-dictionary-type', 'export type Metadata = Record<string, unknown>'],
     [
       'no-widen-then-assert',
       'const known = "value"; const broad: unknown = known; export const result = broad as string'
     ],
-    ['no-reflect-get', 'export const result = Reflect.get({ value: 1 }, "value")'],
-    ['no-accumulating-spread', 'export const result = [1, 2].reduce((acc, item) => [...acc, item], [] as number[])'],
-    ['no-object-parameters', 'export function read(value: object) { return value }'],
-    ['no-array-filter-map', 'export const result = [1, 2].filter(value => value > 0).map(value => value * 2)'],
-    ['no-unknown-returns', 'export function read(): unknown { return "value" }'],
-    ['no-conditional-empty-object-spread', 'export const result = { ...(Math.random() > 0.5 ? { value: 1 } : {}) }'],
-    ['no-chained-type-assertions', 'export const result = "value" as unknown as number'],
-    ['no-unsafe-dictionary-type', 'export type Metadata = Record<string, unknown>']
+    [
+      'no-reduce-accumulator-copy',
+      'export const result = [1, 2].reduce((acc, item) => acc.concat([item]), [] as number[])'
+    ],
+    ['no-known-value-widening', 'export const result: unknown = "value"']
   ])('enforces %s in the repository gate', (rule, source) => {
     const result = lint(source)
     expect(result.status).toBe(1)
@@ -75,40 +76,11 @@ describe('available @cloudflare/oxlint-config quality rules', () => {
         })
       ])
     )
-  })
 
-  it.each([
-    ['no-reflect-apply', 'export const result = Reflect.apply(Math.max, undefined, [1, 2])'],
-    [
-      'no-reduce-accumulator-copy',
-      'export const result = [1, 2].reduce((acc, item) => acc.concat([item]), [] as number[])'
-    ],
-    ['no-unknown-type-aliases', 'export type Boundary = unknown'],
-    [
-      'no-widen-then-assert',
-      'const known = "value"; const broad: unknown = known; export const result = broad as string'
-    ],
-    ['no-reflect-get', 'export const result = Reflect.get({ value: 1 }, "value")'],
-    ['no-accumulating-spread', 'export const result = [1, 2].reduce((acc, item) => [...acc, item], [] as number[])'],
-    ['no-object-parameters', 'export function read(value: object) { return value }'],
-    ['no-array-filter-map', 'export const result = [1, 2].filter(value => value > 0).map(value => value * 2)'],
-    ['no-unknown-returns', 'export function read(): unknown { return "value" }'],
-    ['no-conditional-empty-object-spread', 'export const result = { ...(Math.random() > 0.5 ? { value: 1 } : {}) }'],
-    ['no-chained-type-assertions', 'export const result = "value" as unknown as number'],
-    ['no-unsafe-dictionary-type', 'export type Metadata = Record<string, unknown>'],
-    ['no-known-value-widening', 'export const result: unknown = "value"']
-  ])('rejects %s violations when enabled', (rule, source) => {
     const targeted = lint(source, rule)
     expect(targeted.status).toBe(1)
-    expect(targeted.diagnostics).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          code: `${rule === 'no-accumulating-spread' ? 'oxc' : 'quality'}(${rule})`,
-          severity: 'error'
-        })
-      ])
-    )
   })
+
   it.each([
     ['no-array-filter-map', 'export const result = [1, 2].flatMap(value => value > 0 ? [value * 2] : [])'],
     [

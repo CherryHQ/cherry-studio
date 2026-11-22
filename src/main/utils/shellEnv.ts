@@ -360,7 +360,7 @@ function loadShellEnv(): Promise<Record<string, string>> {
  * a Windows registry PATH (REG_EXPAND_SZ) or a corrupted profile can carry them,
  * which otherwise fails every spawn with `must be a string without null bytes`.
  */
-function stripNullBytes(env: Record<string, string>): Record<string, string> {
+function stripNullBytes(env: Record<string, string>) {
   let stripped = false
   const out: Record<string, string> = {}
   for (const key of Object.keys(env)) {

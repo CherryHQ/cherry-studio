@@ -59,18 +59,18 @@ export function pptdImageRect(
   }
 }
 
-const MIME_BY_EXTENSION: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  svg: 'image/svg+xml',
-  avif: 'image/avif',
-  bmp: 'image/bmp'
-}
+const MIME_BY_EXTENSION = new Map<string, string>([
+  ['png', 'image/png'],
+  ['jpg', 'image/jpeg'],
+  ['jpeg', 'image/jpeg'],
+  ['gif', 'image/gif'],
+  ['webp', 'image/webp'],
+  ['svg', 'image/svg+xml'],
+  ['avif', 'image/avif'],
+  ['bmp', 'image/bmp']
+])
 
 export function pptdMediaMime(path: string): string {
   const extension = path.split('.').pop()?.toLowerCase() ?? ''
-  return MIME_BY_EXTENSION[extension] ?? 'application/octet-stream'
+  return MIME_BY_EXTENSION.get(extension) ?? 'application/octet-stream'
 }

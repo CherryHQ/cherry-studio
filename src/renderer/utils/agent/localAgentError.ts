@@ -1,7 +1,9 @@
-export function classifyLocalAgentError(error: unknown): {
+export interface LocalAgentErrorClassification {
   kind: 'region' | 'authentication' | 'timeout' | 'unknown'
   message: string
-} {
+}
+
+export function classifyLocalAgentError(error: unknown): LocalAgentErrorClassification {
   const message = (error instanceof Error ? error.message : String(error)).replace(/^(?:(?:IpcError|Error):\s*)+/, '')
   if (/not (?:currently )?available in your (?:location|region)|unsupported (?:location|region)/i.test(message)) {
     return { kind: 'region', message }

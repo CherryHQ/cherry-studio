@@ -536,7 +536,6 @@ export default defineConfig({
     }
   ],
   rules: {
-    'quality/no-known-value-widening': 'off',
     'copy/no-json-roundtrip': 'error',
     'import/first': 'error',
     'import-layout/no-block-comments-between-imports': 'error',
