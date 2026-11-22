@@ -7,19 +7,19 @@ import { type QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 
 import { getBuiltinSlashCommands } from './agentSlashCommands'
 
-const SLASH_COMMAND_DESCRIPTION_KEYS: Record<string, string> = {
-  '/clear': 'chat.input.slash_commands.commands.clear',
-  '/compact': 'chat.input.slash_commands.commands.compact',
-  '/context': 'chat.input.slash_commands.commands.context',
-  '/goal': 'chat.input.slash_commands.commands.goal',
-  '/insights': 'chat.input.slash_commands.commands.insights',
-  '/list-agents': 'chat.input.slash_commands.commands.list_agents',
-  '/plan': 'chat.input.slash_commands.commands.plan',
-  '/recap': 'chat.input.slash_commands.commands.recap',
-  '/security-review': 'chat.input.slash_commands.commands.security_review',
-  '/team-onboarding': 'chat.input.slash_commands.commands.team_onboarding',
-  '/usage': 'chat.input.slash_commands.commands.usage'
-}
+const SLASH_COMMAND_DESCRIPTION_KEYS: ReadonlyMap<string, string> = new Map([
+  ['/clear', 'chat.input.slash_commands.commands.clear'],
+  ['/compact', 'chat.input.slash_commands.commands.compact'],
+  ['/context', 'chat.input.slash_commands.commands.context'],
+  ['/goal', 'chat.input.slash_commands.commands.goal'],
+  ['/insights', 'chat.input.slash_commands.commands.insights'],
+  ['/list-agents', 'chat.input.slash_commands.commands.list_agents'],
+  ['/plan', 'chat.input.slash_commands.commands.plan'],
+  ['/recap', 'chat.input.slash_commands.commands.recap'],
+  ['/security-review', 'chat.input.slash_commands.commands.security_review'],
+  ['/team-onboarding', 'chat.input.slash_commands.commands.team_onboarding'],
+  ['/usage', 'chat.input.slash_commands.commands.usage']
+])
 
 /**
  * Helper function to insert slash command through the composer adapter.
@@ -83,7 +83,7 @@ const slashCommandsTool = defineTool({
           const isBuiltin = !liveCommands || cmd.builtin === true
           const isGoal = cmd.command === '/goal' && isBuiltin
           const descriptionKey =
-            isBuiltin && session?.agentType !== 'local' ? SLASH_COMMAND_DESCRIPTION_KEYS[cmd.command] : undefined
+            isBuiltin && session?.agentType !== 'local' ? SLASH_COMMAND_DESCRIPTION_KEYS.get(cmd.command) : undefined
 
           return {
             id: `slash-command:${cmd.command}`,

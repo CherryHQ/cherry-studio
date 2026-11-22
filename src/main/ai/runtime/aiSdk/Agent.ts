@@ -33,16 +33,14 @@ import { composeHooks } from './params/composeHooks'
 
 type AppProviderKey = StringKeys<AppProviderSettingsMap>
 
-function normalizeStreamError<TError>(
-  error: TError,
-  providerId: string,
-  modelId: string
-): TError | MissingFinishReasonError {
+/* oxlint-disable quality/no-unknown-parameters, quality/no-unknown-returns, quality/no-known-value-widening -- Stream promises can reject with any value; wrap only the recognized SDK failure and preserve every other rejection by identity. */
+function normalizeStreamError(error: unknown, providerId: string, modelId: string): unknown {
   if (isMissingFinishReason(error)) {
     return new MissingFinishReasonError(error, providerId, modelId)
   }
   return error
 }
+/* oxlint-enable quality/no-unknown-parameters, quality/no-unknown-returns, quality/no-known-value-widening */
 
 type ObserverMap = {
   [K in keyof AgentLoopHooks]?: Array<NonNullable<AgentLoopHooks[K]>>

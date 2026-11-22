@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { getFileIconName } from '@renderer/utils/fileIconName'
 
-import { getFileIconPath } from '../fileDisplay'
+import { getFileIconPath, getFormatLabel } from '../fileDisplay'
 
 describe('getFileIconPath', () => {
   it('keeps names that already carry their extension', () => {
@@ -36,5 +36,11 @@ describe('Files library shares the composer/message icon mapping', () => {
     expect(iconFor('archive.zip', 'zip')).toBe('zip')
     expect(iconFor('mystery.xyz', 'xyz')).toBe('document')
     expect(iconFor('mystery', '')).toBe('document')
+  })
+})
+
+describe('file format labels', () => {
+  it.each(['constructor', '__proto__', 'toString'])('formats an unrecognized %s extension as text', (format) => {
+    expect(getFormatLabel(format)).toBe(format.toUpperCase())
   })
 })

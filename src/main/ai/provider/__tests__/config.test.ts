@@ -2282,7 +2282,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
           providerOptions: buildVendorProviderOptions(
             config.providerId,
             paramValues,
-            WIRE_REGISTRY[config.providerId],
+            WIRE_REGISTRY.get(config.providerId)!,
             vendorBag
           ),
           headers: undefined,
@@ -2388,7 +2388,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         }
       })
       const { structured, vendorBag } = splitParamValues(params)
-      const options = buildVendorProviderOptions('google', params, WIRE_REGISTRY.google, vendorBag)
+      const options = buildVendorProviderOptions('google', params, WIRE_REGISTRY.get('google')!, vendorBag)
       await api.imageModel('nano-banana-2').doGenerate({
         prompt: 'a banana',
         n: 1,
