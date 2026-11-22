@@ -159,8 +159,7 @@ export async function resolveGatewayRequest(
   const modelAddress = continuation?.source.modelAddress ?? incoming.modelString
   const resolvedAddress = await resolveGatewayModelAddress(modelAddress, isInternalRequest)
   const { providerId, apiModelId: modelId, uniqueModelId, provider: resolvedProvider } = resolvedAddress
-  const logContext: { providerId: string; modelId: string; agentSessionId?: string } = { providerId, modelId }
-  if (agentSessionId) logContext.agentSessionId = agentSessionId
+  const logContext = agentSessionId ? { providerId, modelId, agentSessionId } : { providerId, modelId }
 
   logger.info(`Starting ${isStreaming ? 'streaming' : 'non-streaming'} message`, {
     ...logContext,
