@@ -22,18 +22,20 @@ import { runtimeId, type ThreadId } from '@cherrystudio/agent-runtime'
 
 const ctx = BACKGROUND_CONTEXT
 
+type RecoveryIndexState = {
+  initialized: boolean
+  behavior: Record<string, true>
+  archives: Record<string, true>
+  followupProjections?: Record<string, Record<string, true>>
+}
+
 // A child stays discoverable through native completion until its product archive has drained.
 export const recoveryIndex = defineDoc({
   kind: 'cherry.recovery',
   version: 1,
   scope: 'session',
   checkpointWhen: () => false,
-  initial: (): {
-    initialized: boolean
-    behavior: Record<string, true>
-    archives: Record<string, true>
-    followupProjections?: Record<string, Record<string, true>>
-  } => ({
+  initial: (): RecoveryIndexState => ({
     initialized: false,
     behavior: {},
     archives: {}

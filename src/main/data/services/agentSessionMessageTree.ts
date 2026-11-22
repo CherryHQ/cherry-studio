@@ -72,11 +72,13 @@ export function attachAgentSessionMessagePartsTx<T extends { id: string; data: A
   })
 }
 
-/** Splits assembled data into the container's stored metadata and its ordered body parts. */
-export function splitAgentSessionMessageData(data: AgentSessionMessageData): {
+export interface SplitAgentSessionMessageData {
   data: AgentSessionMessageStoredData
   parts: CherryMessagePart[]
-} {
+}
+
+/** Splits assembled data into the container's stored metadata and its ordered body parts. */
+export function splitAgentSessionMessageData(data: AgentSessionMessageData): SplitAgentSessionMessageData {
   const { parts = [], ...stored } = data
   return { data: stored, parts }
 }

@@ -21,6 +21,12 @@ type PrependPages<Page> = (
 
 type Membership = { kind: 'row'; row: Row } | { kind: 'excluded' | 'unknown' }
 
+interface HistoryRowUpdateRequest {
+  scope: string
+  pending?: { ids: Set<string>; promise: Promise<void>; append: boolean }
+  failed: boolean
+}
+
 export interface ReplyHistory {
   /** Changes on a new branch page, while addressed writes retain their layout. */
   layout?: object
@@ -48,14 +54,7 @@ export function useHistoryRowUpdates<
   excludedSiblings: ReadonlySet<string>,
   prependPages?: PrependPages<Page>
 ) {
-  const request = useMemo(
-    (): {
-      scope: string
-      pending?: { ids: Set<string>; promise: Promise<void>; append: boolean }
-      failed: boolean
-    } => ({ scope, failed: false }),
-    [scope]
-  )
+  const request = useMemo<HistoryRowUpdateRequest>(() => ({ scope, failed: false }), [scope])
   useEffect(
     () => () => {
       request.pending = undefined

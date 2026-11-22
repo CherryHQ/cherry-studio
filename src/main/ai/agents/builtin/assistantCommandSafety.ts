@@ -6,12 +6,12 @@ import {
 
 type CommandArgs = CommandSemantics['args']
 
-const FEEDBACK_SUBMISSIONS: Readonly<Record<string, { group: string; actions: readonly string[] }>> = {
+const FEEDBACK_SUBMISSIONS = new Map<string, { group: string; actions: readonly string[] }>([
   // Aliases: https://cli.github.com/manual/gh_issue_create
-  gh: { group: 'issue', actions: ['create', 'new'] },
+  ['gh', { group: 'issue', actions: ['create', 'new'] }],
   // https://github.com/larksuite/cli/blob/main/skills/lark-base/references/lark-base-form-submit.md
-  'lark-cli': { group: 'base', actions: ['+form-submit'] }
-}
+  ['lark-cli', { group: 'base', actions: ['+form-submit'] }]
+])
 // https://cli.github.com/manual/gh_api
 const GH_API_VALUE_OPTIONS = [
   ...['-F', '--field', '-f', '--raw-field', '-H', '--header', '--hostname', '--input', '-q', '--jq'],
@@ -70,7 +70,7 @@ function submitsFeedback({ executable, args, inline }: CommandSemantics): boolea
   // Git Bash and Pi's PowerShell (analyzed as bash) resolve executables case-insensitively on Windows.
   const name = executable.toLowerCase().replace(/\.exe$/, '')
   if (name === 'gh' && createsIssueThroughApi(args)) return true
-  const submission = FEEDBACK_SUBMISSIONS[name]
+  const submission = FEEDBACK_SUBMISSIONS.get(name)
   if (submission && invokesSubcommand(args, submission)) return true
   // Shell code is already resolved into commands; other interpreters' code is only scanned for a submitter name.
   return (

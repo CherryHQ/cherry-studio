@@ -18,6 +18,11 @@ function extractFirstTitleLine(text?: string): string | undefined {
     .find((line) => line && !MARKDOWN_FENCE_LINE.test(line))
 }
 
+export interface SelectionNotePayload {
+  title: string
+  content: string
+}
+
 /**
  * Build the title and Markdown body for a Selection Assistant note containing
  * both the original selected text (as a blockquote when present) and the result.
@@ -26,7 +31,7 @@ export function buildSelectionNotePayload(
   selectedText: string | undefined,
   resultText: string,
   untitledFallback: string
-): { title: string; content: string } {
+): SelectionNotePayload {
   const trimmedSelected = selectedText?.trim() ?? ''
   const trimmedResult = resultText.trim()
 

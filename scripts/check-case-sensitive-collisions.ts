@@ -20,7 +20,12 @@ const TYPESCRIPT_RESOLVABLE_EXTENSIONS = new Set([
   '.cjs'
 ])
 
-function splitExtension(basename: string): { extension: string; stem: string } {
+interface SplitExtension {
+  extension: string
+  stem: string
+}
+
+function splitExtension(basename: string): SplitExtension {
   const lower = basename.toLowerCase()
   if (lower.endsWith('.d.ts')) return { extension: '.d.ts', stem: basename.slice(0, -5) }
   const dot = basename.lastIndexOf('.')

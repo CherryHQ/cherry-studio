@@ -5,11 +5,11 @@
  * to null so the caller can show its placeholder.
  */
 
-const STYLE_DIRECTORY: Record<string, string> = {
-  fas: 'solid',
-  far: 'regular',
-  fab: 'brands'
-}
+const STYLE_DIRECTORY = new Map<string, string>([
+  ['fas', 'solid'],
+  ['far', 'regular'],
+  ['fab', 'brands']
+])
 
 const FA_VERSION = '7.0.1'
 
@@ -21,13 +21,13 @@ export interface PptdIconData {
 /** Parses "style:name" into a CDN-safe pair, or null for anything exotic. */
 export function parsePptdIconName(iconName: string): { style: string; name: string } | null {
   const [style, name] = iconName.split(':')
-  if (!style || !name || !(style in STYLE_DIRECTORY)) return null
+  if (!style || !name || !STYLE_DIRECTORY.has(style)) return null
   if (!/^[a-z0-9-]+$/.test(name)) return null
   return { style, name }
 }
 
 export function pptdIconUrl(style: string, name: string): string {
-  const directory = STYLE_DIRECTORY[style]
+  const directory = STYLE_DIRECTORY.get(style)
   return `https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@${FA_VERSION}/svgs/${directory}/${name}.svg`
 }
 

@@ -60,44 +60,44 @@ export const CLI_TOOLS = [
   { value: CodeCli.MINIMAX_CODE, label: 'code.cli_tools.minimax_code', icon: Minimax }
 ] as const satisfies ReadonlyArray<{ value: CodeCli; label: string; icon: IconComponent }>
 
-const CLI_ICONS: Record<string, IconComponent | undefined> = {
-  ...Object.fromEntries(CLI_TOOLS.map((tool) => [tool.value, tool.icon])),
-  cline: ClineCli,
-  kilo: KiloCli,
-  goose: GooseCli,
-  'codebuddy-code': CodebuddyCodeCli,
-  'command-code': CommandCodeCli,
-  dimagent: DimcodeCli,
-  'muse-code': MuseCodeCli,
-  auggie: AuggieCli,
-  junie: JunieCli,
-  'factory-droid': FactoryDroidCli,
-  devin: DevinCli,
-  'antigravity-acp': AntigravityCli,
-  'mistral-vibe': MistralVibeCli,
-  'amp-acp': AmpCli,
-  'pi-acp': PiCli,
-  omp: OmpCli,
-  snow: SnowCli,
-  zcode: ZcodeCli,
-  deepagents: DeepagentsCli,
-  'glm-acp-agent': GlmAcpAgentCli,
-  'grok-build': GrokBuildCli,
-  'cortex-code': CortexCodeCli,
-  poolside: PoolsideCli,
-  cursor: CursorCli,
-  'qoder-global': QoderCli,
-  kiro: KiroCli,
-  trae: TraeCli
-}
+const CLI_ICONS = new Map<string, IconComponent>([
+  ...CLI_TOOLS.map((tool): readonly [string, IconComponent] => [tool.value, tool.icon]),
+  ['cline', ClineCli],
+  ['kilo', KiloCli],
+  ['goose', GooseCli],
+  ['codebuddy-code', CodebuddyCodeCli],
+  ['command-code', CommandCodeCli],
+  ['dimagent', DimcodeCli],
+  ['muse-code', MuseCodeCli],
+  ['auggie', AuggieCli],
+  ['junie', JunieCli],
+  ['factory-droid', FactoryDroidCli],
+  ['devin', DevinCli],
+  ['antigravity-acp', AntigravityCli],
+  ['mistral-vibe', MistralVibeCli],
+  ['amp-acp', AmpCli],
+  ['pi-acp', PiCli],
+  ['omp', OmpCli],
+  ['snow', SnowCli],
+  ['zcode', ZcodeCli],
+  ['deepagents', DeepagentsCli],
+  ['glm-acp-agent', GlmAcpAgentCli],
+  ['grok-build', GrokBuildCli],
+  ['cortex-code', CortexCodeCli],
+  ['poolside', PoolsideCli],
+  ['cursor', CursorCli],
+  ['qoder-global', QoderCli],
+  ['kiro', KiroCli],
+  ['trae', TraeCli]
+])
 
 // Crop transparent source-canvas padding so the artwork shares a consistent optical size.
-const OPTICAL_VIEWBOXES: Partial<Record<CodeCli, string>> = {
+const OPTICAL_VIEWBOXES = {
   [CodeCli.OPEN_CODE]: '16 16 88 88',
   [CodeCli.KIMI_CODE]: '20 23 77 77',
   [CodeCli.OPENCLAW]: '12 10 96 96',
   [CodeCli.MINIMAX_CODE]: '24 24 72 72'
-}
+} satisfies Partial<Record<CodeCli, string>>
 
 // Strip baked tile fills from artwork rendered as an inset glyph.
 const INSET_ARTWORK_CLASSES: Partial<Record<CodeCli, string>> = {
@@ -133,9 +133,9 @@ export const CliIcon: FC<CliIconProps> = ({
   variant = 'tile',
   className
 }) => {
-  const Icon = CLI_ICONS[id]
+  const Icon = CLI_ICONS.get(id)
   const hasTileArtwork = Boolean(Icon && TILE_ARTWORK_IDS.has(id))
-  const croppedViewBox = OPTICAL_VIEWBOXES[id as CodeCli]
+  const croppedViewBox = Object.entries(OPTICAL_VIEWBOXES).find(([toolId]) => toolId === id)?.[1]
   const opticalViewBox = croppedViewBox ? { viewBox: croppedViewBox } : {}
 
   if (variant === 'card') {
