@@ -46,6 +46,7 @@ import type {
 import { DEFAULT_PROVIDER_SETTINGS } from '@shared/data/types/provider'
 import { ProviderBillingSchema } from '@shared/data/types/providerBilling'
 import { maskApiKey } from '@shared/utils/api'
+import { findEndpointType } from '@shared/utils/endpoint'
 import { resolveEndpointDialect } from '@shared/utils/provider'
 
 import { isRetiredProvider } from '../retiredProviders'
@@ -125,7 +126,7 @@ function rowToReasoningProviderContext(
     endpointConfigs:
       providerRegistryService.mergeEndpointConfigs(row.endpointConfigs, row.providerId, row.presetProviderId) ??
       undefined,
-    defaultChatEndpoint: row.defaultChatEndpoint ?? metadata.defaultChatEndpoint
+    defaultChatEndpoint: findEndpointType(row.defaultChatEndpoint) ?? metadata.defaultChatEndpoint
   }
 }
 
@@ -284,17 +285,22 @@ function projectEndpointConfigOverrides(
 
   for (const [key, config] of Object.entries(configs)) {
     if (!config) continue
+    // SAFETY: Endpoint writes use the shared endpoint-enum partialRecord schema; entries erases only its key union.
     const ep = key as EndpointType
     const presetConfig = presetConfigs?.[ep]
     const override: StoredEndpointConfigOverride = {}
 
     if (config.baseUrl !== undefined && config.baseUrl !== presetConfig?.baseUrl) override.baseUrl = config.baseUrl
+
     // Same delta rule per dialect key: a value equal to the registry's is not an override.
-    const baselineDialect = resolveEndpointDialect({ endpointConfigs: presetConfigs ?? undefined }, ep)
+    const baselineDialect: Readonly<Record<string, boolean | undefined>> = resolveEndpointDialect(
+      { endpointConfigs: presetConfigs ?? undefined },
+      ep
+    )
 
     const dialect = Object.fromEntries(
       Object.entries(config.dialect ?? {}).filter(
-        ([flag, value]) => value !== undefined && value !== baselineDialect[flag as keyof typeof baselineDialect]
+        ([flag, value]) => value !== undefined && value !== baselineDialect[flag]
       )
     )
 
@@ -368,7 +374,7 @@ function rowToRuntimeProvider(row: UserProviderRow, metadata?: ProviderDisplayMe
     endpointConfigs:
       providerRegistryService.mergeEndpointConfigs(row.endpointConfigs, row.providerId, row.presetProviderId) ??
       undefined,
-    defaultChatEndpoint: row.defaultChatEndpoint ?? presetMetadata.defaultChatEndpoint,
+    defaultChatEndpoint: findEndpointType(row.defaultChatEndpoint) ?? presetMetadata.defaultChatEndpoint,
     modelListSource: presetMetadata.modelListSource,
     supplementModelsFromRegistry: presetMetadata.supplementModelsFromRegistry,
     authMethods: presetMetadata.authMethods,
@@ -395,7 +401,6 @@ function rotationCacheKey(providerId: string): string {
 }
 
 class ProviderService {
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Provider ordering can throw arbitrary values; only the owned missing-provider error is translated before all other failures are rethrown unchanged.
   private rethrowOrderError(error: unknown): never {
     if (
       error instanceof DataApiError &&
