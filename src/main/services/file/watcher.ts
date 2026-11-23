@@ -2,6 +2,7 @@
 
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
+import { getErrorCode, getErrorMessage } from '@main/utils/error'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { danglingCache } from './danglingCache'
