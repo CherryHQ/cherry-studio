@@ -27,6 +27,7 @@ export function projectNestedTool(
       resultOmitted: record.result === undefined
     }
   }
+
   const base = {
     type: 'dynamic-tool' as const,
     toolName: record.name,
@@ -34,6 +35,7 @@ export function projectNestedTool(
     input: record.arguments,
     callProviderMetadata: metadata
   }
+
   return record.status === 'ok'
     ? {
         ...base,

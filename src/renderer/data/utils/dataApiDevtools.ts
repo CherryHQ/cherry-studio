@@ -51,6 +51,7 @@ interface DataApiDevtoolsGlobal {
 }
 
 type DataApiDevtoolsEventIdentity = Pick<DataApiDevtoolsEvent, 'requestId' | 'method' | 'path'>
+
 type DataApiDevtoolsEventPatch = Partial<DataApiDevtoolsEvent> & Pick<DataApiDevtoolsEvent, 'state'>
 
 declare global {
@@ -81,11 +82,13 @@ function isEnabled(): boolean {
 function prepareRecording(): boolean {
   if (!isEnabled()) return false
   installGlobal()
+
   return true
 }
 
 function safeRecord(record: () => void): void {
   if (!prepareRecording()) return
+
   try {
     record()
   } catch {
@@ -129,6 +132,7 @@ function setDevtoolsOptions(nextOptions: Partial<DataApiDevtoolsOptions>): DataA
   options = {
     capturePayloads: nextOptions.capturePayloads ?? options.capturePayloads
   }
+
   return { ...options }
 }
 
@@ -144,6 +148,7 @@ function appendEvent(
 
   events.push(nextEvent)
   eventIndex.set(nextEvent.requestId, nextEvent)
+
   if (pushOptions?.trackStart) {
     startTimes.set(event.requestId, performance.now())
   }
@@ -153,9 +158,11 @@ function appendEvent(
 
 function updateEvent(requestId: string, patch: Partial<DataApiDevtoolsEvent>): boolean {
   const event = eventIndex.get(requestId)
+
   if (!event) return false
 
   Object.assign(event, patch)
+
   return true
 }
 
@@ -166,6 +173,7 @@ function upsertEvent(input: DataApiDevtoolsEventIdentity, patch: DataApiDevtools
 
 function pruneEvents(): void {
   if (events.length <= MAX_ENTRIES) return
+
   for (const removed of events.splice(0, events.length - MAX_ENTRIES)) {
     eventIndex.delete(removed.requestId)
     startTimes.delete(removed.requestId)
@@ -174,36 +182,47 @@ function pruneEvents(): void {
 
 function consumeClientDuration(requestId: string): number | undefined {
   const startTime = startTimes.get(requestId)
+
   if (startTime === undefined) return undefined
   startTimes.delete(requestId)
+
   return performance.now() - startTime
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- DevTools observes arbitrary endpoint query, body and response values; capture policy and depth, size and scalar checks bound the recorded preview.
 function sanitizeValue(value: unknown, depth = 0): CapturedPayload {
   if (!options.capturePayloads) return undefined
+
   if (value === null || value === undefined) return value
 
   if (typeof value === 'string') {
     if (value.length <= MAX_STRING_LENGTH) return value
+
     return `${value.slice(0, MAX_STRING_LENGTH)}...<truncated ${value.length - MAX_STRING_LENGTH} chars>`
   }
 
   if (typeof value === 'number' || typeof value === 'boolean') return value
+
   if (typeof value === 'bigint') return value.toString()
+
   if (typeof value === 'function') return '<function>'
+
   if (typeof value !== 'object') return String(value)
+
   if (depth >= MAX_DEPTH) return '<max-depth>'
 
   if (Array.isArray(value)) {
     const result = value.slice(0, MAX_ARRAY_LENGTH).map((item) => sanitizeValue(item, depth + 1))
+
     if (value.length > MAX_ARRAY_LENGTH) {
       result.push(`<truncated ${value.length - MAX_ARRAY_LENGTH} items>`)
     }
+
     return result
   }
 
   const entries = Object.entries(value)
+
   const result: Record<string, CapturedPayload> = Object.fromEntries(
     entries
       .slice(0, MAX_OBJECT_KEYS)
@@ -212,9 +231,11 @@ function sanitizeValue(value: unknown, depth = 0): CapturedPayload {
         isSensitiveKey(key) ? REDACTED : sanitizeValue(item, depth + 1)
       ])
   )
+
   if (entries.length > MAX_OBJECT_KEYS) {
     result.__truncatedKeys = entries.length - MAX_OBJECT_KEYS
   }
+
   return result
 }
 
@@ -224,6 +245,7 @@ function serializeError(error: unknown): DataApiDevtoolsEvent['error'] {
   const serializeMessage = (message: unknown): string => {
     if (!options.capturePayloads) return '<payload capture disabled>'
     const sanitized = sanitizeValue(typeof message === 'string' ? message : String(message))
+
     return typeof sanitized === 'string' ? sanitized : String(sanitized)
   }
 
@@ -235,6 +257,7 @@ function serializeError(error: unknown): DataApiDevtoolsEvent['error'] {
       status?: unknown
       isRetryable?: unknown
     }
+
     return {
       name: typeof record.name === 'string' ? record.name : undefined,
       code: typeof record.code === 'string' ? record.code : undefined,
@@ -243,6 +266,7 @@ function serializeError(error: unknown): DataApiDevtoolsEvent['error'] {
       isRetryable: typeof record.isRetryable === 'boolean' ? record.isRetryable : undefined
     }
   }
+
   return { message: serializeMessage(error) }
 }
 
@@ -316,6 +340,7 @@ function recordError(input: {
       mainDuration: input.metadata?.duration,
       handlerDuration: input.metadata?.handlerDuration
     }
+
     upsertEvent(input, {
       state: 'error',
       completedAt: Date.now(),
@@ -357,6 +382,7 @@ export const dataApiDevtoolsTesting = {
   reset: () => {
     options = { ...DEFAULT_OPTIONS }
     clearEvents()
+
     if (typeof window !== 'undefined') {
       delete window.__CHERRY_DATA_API_DEVTOOLS__
     }

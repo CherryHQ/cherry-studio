@@ -34,6 +34,7 @@ import type { MiniApp as MiniAppType } from '@shared/data/types/miniApp'
 
 const LAUNCHPAD_GRID_CLASS = 'grid grid-cols-[repeat(auto-fit,minmax(max(92px,calc((100%_-_40px)/6)),1fr))] gap-2 px-2'
 const LAUNCHPAD_ITEM_CLASS = 'mx-auto w-[92px]'
+
 const APP_ICON_SURFACE_CLASS =
   'relative flex size-14 items-center justify-center overflow-hidden rounded-2xl bg-muted group-focus-visible:inset-ring-2 group-focus-visible:inset-ring-ring'
 const APP_ICON_FRAME_CLASS =
@@ -60,6 +61,7 @@ export default function LaunchpadPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [defaultPaintingProvider] = usePreference('feature.paintings.default_provider')
+
   const {
     pinned,
     openedKeepAliveMiniApps,
@@ -70,6 +72,7 @@ export default function LaunchpadPage() {
     removeCustomMiniApp,
     reorderMiniAppsByStatus
   } = useMiniApps()
+
   const { shortcuts, isPinned, setPinned } = useSidebarShortcuts()
   const { orderedAppIds, reorderApps } = useLaunchpadAppOrder()
   const suppressClickUntilRef = useRef(0)
@@ -86,10 +89,12 @@ export default function LaunchpadPage() {
       ),
     [shortcuts]
   )
+
   const openedMiniAppIdSet = useMemo(
     () => new Set(openedKeepAliveMiniApps.map((app) => app.appId)),
     [openedKeepAliveMiniApps]
   )
+
   const toggleMiniApp = useCallback(
     (appId: string) => {
       const app = pinned.find((item) => item.appId === appId)
@@ -102,6 +107,7 @@ export default function LaunchpadPage() {
     },
     [pinned, t, setPinned, miniAppFavoriteIdSet]
   )
+
   const handleSortableDragStart = useCallback((event: { activeId: string | number }) => {
     draggedItemIdRef.current = String(event.activeId)
     suppressClickUntilRef.current = Date.now() + 500
@@ -122,7 +128,9 @@ export default function LaunchpadPage() {
   const navigateToUrl = useCallback(
     (url: string) => {
       const parsedUrl = parseAppRouteUrl(url)
+
       if (!parsedUrl) return
+
       if (parsedUrl.search) {
         return navigate({
           to: parsedUrl.pathname,
@@ -146,6 +154,7 @@ export default function LaunchpadPage() {
     // agents -> new session). Resuming the last-used instance is the sidebar's
     // job, not the launcher's.
     const path = getSidebarMenuPath(favorite, defaultPaintingProvider)
+
     if (!path) return
     void navigateToUrl(path)
   }
@@ -349,8 +358,10 @@ export default function LaunchpadPage() {
 /** Same pinned mini app objects in the same order. */
 function sameMiniAppItems(a: MiniAppType[], b: MiniAppType[]): boolean {
   if (a.length !== b.length) return false
+
   for (let i = 0; i < a.length; i++) {
     if (a[i] !== b[i]) return false
   }
+
   return true
 }

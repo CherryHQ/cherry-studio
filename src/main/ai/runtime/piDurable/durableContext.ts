@@ -25,8 +25,10 @@ export function reserveDurableBranchTx(
       anchorMessageId
     })
   const parent = contexts.branchTx(tx, sessionId, anchorMessageId)
+
   if (!parent || contexts.backendTx(tx, parent.backendId).locator.kind !== 'pi-durable')
     throw new Error('Durable edit requires an existing native backend')
+
   return contexts.reserveBranchTx(tx, {
     id: contextId,
     sessionId,
@@ -38,6 +40,7 @@ export function reserveDurableBranchTx(
 
 export function prepareDurableBranch(sessionId: string, messageId?: string, missingContextId?: string) {
   agentSessionService.assertIndependentSession(sessionId)
+
   return application.get('DbService').withWriteTx((tx) => {
     const root = ensureAgentSessionRootTx(tx, sessionId)
     const anchorMessageId = messageId ?? root
@@ -48,6 +51,7 @@ export function prepareDurableBranch(sessionId: string, messageId?: string, miss
       if (existing.id !== missingContextId) return existing
       contexts.detachBranchTx(tx, existing.id)
     }
+
     const backend = allocateDurableBackendTx(tx)
     return contexts.reserveBranchTx(tx, {
       sessionId,

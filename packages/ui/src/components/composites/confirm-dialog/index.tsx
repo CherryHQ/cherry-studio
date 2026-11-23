@@ -67,6 +67,7 @@ function ConfirmDialog({
     setIsConfirming(true)
     try {
       const result = await onConfirm?.()
+
       if (result !== false) onOpenChange?.(false)
     } finally {
       confirming.current = false

@@ -108,6 +108,7 @@ function MarkdownPreviewContent({
 }: MarkdownPreviewContentProps): ReactNode {
   const navigation = useOptionalFilePreviewNavigation()
   const resolveImageSrc = useCallback((src: string) => resolveMarkdownImageSrc(filePath, src), [filePath])
+
   const openFilePath = useCallback(
     (path: string, location?: FileLocation) => {
       if (!navigation) return
@@ -118,6 +119,7 @@ function MarkdownPreviewContent({
   )
 
   if (loadState.status === 'loading') return <MarkdownPreviewLoading />
+
   if (loadState.status === 'error') return <MarkdownPreviewError />
 
   if (mode === 'source') {
@@ -139,6 +141,7 @@ function MarkdownPreviewContent({
   }
 
   const content = hideFrontmatter ? loadState.content.replace(YAML_FRONTMATTER_PATTERN, '') : loadState.content
+
   if (content.trim().length === 0) return <MarkdownPreviewEmpty />
 
   const markdown = (
@@ -185,9 +188,11 @@ export default function MarkdownFilePreview({
           typeof sourceMetadata === 'function'
             ? await Promise.resolve().then(sourceMetadata)
             : { kind: 'file', size: sourceMetadata }
+
         if (cancelled || loadedMetadata?.kind !== 'file') return
 
         const content = await window.api.fs.readText(filePath)
+
         if (!cancelled) {
           // A completed read resets document-derived renderer state, including failed images.
           setLoadState((current) => ({

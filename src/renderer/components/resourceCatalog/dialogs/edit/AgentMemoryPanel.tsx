@@ -30,8 +30,10 @@ function useMemorySnapshot(agentId: string) {
     const id = ++requestId.current
     setLoading(true)
     setError(false)
+
     try {
       const next = await ipcApi.request('agent.memory.read', { agentId })
+
       if (id === requestId.current) setSnapshot(next)
     } catch {
       if (id === requestId.current) setError(true)
@@ -118,17 +120,22 @@ export function AgentMemoryPanel({
     if (!selected || !draft) return
     if (!canEdit) {
       if (readOnlyReason) toast.error(t(readOnlyReason))
+
       return
     }
+
     // The file may have been refreshed while this draft was open. Never submit a
     // draft against a revision the user has not seen.
     if (draft.version !== selected.version) {
       toast.error(t('agent.memory.conflict'))
       cancelEdit()
       await reload()
+
       return
     }
+
     setSaving(true)
+
     try {
       const updated = await ipcApi.request('agent.memory.write', {
         agentId: agent.id,
@@ -136,11 +143,13 @@ export function AgentMemoryPanel({
         content: draft.text,
         expectedVersion: draft.version
       })
+
       replaceFile(updated)
       setDraft(null)
       toast.success(t('agent.memory.saved'))
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
+
       if (message.includes('AGENT_MEMORY_CONFLICT')) {
         toast.error(t('agent.memory.conflict'))
         cancelEdit()
@@ -161,7 +170,9 @@ export function AgentMemoryPanel({
   useImperativeHandle(ref, () => ({
     confirmLeave: () => {
       if (saving) return Promise.resolve(false)
+
       if (!isDirty) return Promise.resolve(true)
+
       if (leaveRequest.current) return leaveRequest.current.promise
       const { promise, resolve } = Promise.withResolvers<boolean>()
       leaveRequest.current = { promise, resolve }
@@ -185,6 +196,7 @@ export function AgentMemoryPanel({
 
   const copyContent = async () => {
     if (!selected) return
+
     try {
       await navigator.clipboard.writeText(shownContent)
       toast.success(t('agent.memory.copied'))

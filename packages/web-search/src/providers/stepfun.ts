@@ -46,9 +46,11 @@ const STEPFUN_IMAGE_SEARCH_TOPK_MAX = 50
 
 async function searchKeywords(context: ProtocolContext): Promise<readonly WebSearchResult[]> {
   const { call } = context
+
   if (call.capability !== 'searchKeywords') throw new TypeError('Expected keyword search')
   const url = new URL(apiUrl(context.apiHost, 'search'))
   url.pathname = url.pathname.replace(/\/(?:v1\/)?search$/, '/v1/search')
+
   const payload = await requestJson(
     context,
     {
@@ -59,6 +61,7 @@ async function searchKeywords(context: ProtocolContext): Promise<readonly WebSea
     },
     searchSchema
   )
+
   return payload.results.slice(0, call.config.maxResults).map((item) => ({
     title: item.title,
     url: item.url,

@@ -24,6 +24,7 @@ function resolveCherryInContext(context?: CherryInOAuthContext) {
 
   const apiHost = context?.apiHost ?? oauthServer
   validateCherryInApiHost(apiHost)
+
   return { oauthServer, apiHost }
 }
 
@@ -59,6 +60,7 @@ export const cherryInOAuthProvider = {
   createClient: (context?: CherryInOAuthContext) => {
     const { oauthServer, apiHost } = resolveCherryInContext(context)
     const tokenHost = context?.oauthServer ?? apiHost
+
     return new PkceOAuthClient({
       clientId: CHERRYIN_CONFIG.CLIENT_ID,
       authorizeUrl: `${oauthServer}/oauth2/auth`,
@@ -69,6 +71,7 @@ export const cherryInOAuthProvider = {
   },
   afterPersistTokens: async (tokenData, context) => {
     const { apiHost } = resolveCherryInContext(context)
+
     return { apiKeys: await fetchCherryInApiKeys(tokenData.access_token, apiHost) }
   }
 } satisfies OAuthRuntimeProviderDefinition<CherryInOAuthContext, Pick<CherryInSignInResult, 'apiKeys'>>

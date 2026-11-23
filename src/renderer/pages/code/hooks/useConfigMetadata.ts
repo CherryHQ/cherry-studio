@@ -32,6 +32,7 @@ export function useConfigMetadata(selectedCliTool: CodeCli, providers: Provider[
       ),
     [allModels, gatewayProviderIds]
   )
+
   const defaultGatewayModelId =
     defaultModelId && gatewayModelsById.has(defaultModelId as Model['id']) ? (defaultModelId as Model['id']) : undefined
 

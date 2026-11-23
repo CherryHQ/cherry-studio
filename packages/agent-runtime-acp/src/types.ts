@@ -78,6 +78,7 @@ export interface AcpRuntimeOptions {
 }
 
 export type AcpInputDraft = Omit<InputDraft, 'text'> & { readonly content: readonly ContentBlock[] }
+
 export interface AcpNativeMessage {
   readonly id: string
   readonly kind: 'user_message_chunk' | 'agent_message_chunk' | 'agent_thought_chunk'
@@ -92,6 +93,7 @@ export interface AcpSessionState {
   readonly tools: readonly ToolCallUpdate[]
   readonly metadata: readonly SessionUpdate[]
 }
+
 export interface AcpObservationFrame {
   readonly revision: number
   readonly event: ObservationPayload

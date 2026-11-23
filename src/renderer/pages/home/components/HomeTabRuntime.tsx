@@ -27,6 +27,7 @@ export function HomeTabRuntime({ title, emoji, icon, preserveVisuals, activeTopi
 
   useEffect(() => {
     if (!isActiveTab) return
+
     if (activeTopicId && activeTopicSource === 'query') {
       cacheService.setPersist('ui.chat.last_used_topic_id', activeTopicId)
     }

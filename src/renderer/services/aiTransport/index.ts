@@ -2,6 +2,8 @@
 // this barrel; the directory's other files are internal. See
 // docs/dev/references/architecture/renderer.md §5.
 export { getStreamBlockedMessage } from './getStreamBlockedMessage'
+
 export { messageProjectionService } from './MessageProjectionService'
+
 export { streamDispatchService } from './StreamDispatchService'
 export { type ToolResultSnapshot, toolResultService } from './ToolResultService'

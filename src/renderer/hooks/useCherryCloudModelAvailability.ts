@@ -38,6 +38,7 @@ export function useCherryCloudModelAvailability(enabled = true) {
   const fact = receipt?.models
   const cloudAvailability = fact && fact.freshness !== 'unknown' ? fact.value : undefined
   const availabilityFreshness = fact?.freshness ?? 'unknown'
+
   const availabilityError = useMemo(
     () => (fact && fact.freshness !== 'fresh' && fact.error ? new Error(fact.error) : receiptError),
     [fact, receiptError]
@@ -84,7 +85,9 @@ export function useCherryCloudModelAvailability(enabled = true) {
         if (access.isUnavailable(model)) {
           return t(isFree ? 'models.detail.free_quota_exhausted' : 'models.detail.quota_exhausted')
         }
+
         if (!isFree) return undefined
+
         return t(
           access.isHidden(model, false)
             ? 'models.detail.limited_time_free_agent_only'

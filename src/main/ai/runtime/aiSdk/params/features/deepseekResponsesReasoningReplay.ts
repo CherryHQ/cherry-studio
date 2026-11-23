@@ -14,10 +14,12 @@ function createDeepseekResponsesReasoningReplayMiddleware(): LanguageModelMiddle
 
     transformParams: async ({ params }) => {
       if (!Array.isArray(params.prompt)) return params
+
       return {
         ...params,
         prompt: params.prompt.map((message) => {
           if (message.role !== 'assistant') return message
+
           return {
             ...message,
             content: message.content.map((part) => {

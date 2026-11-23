@@ -33,6 +33,7 @@ export function applyMigrations(db: DbType, migrationsFolder: string): void {
   // it actually applies.
   const enforced = isForeignKeysEnforced(db)
   db.run(sql.raw('PRAGMA foreign_keys = OFF'))
+
   try {
     migrate(db, { migrationsFolder })
   } finally {
@@ -45,6 +46,7 @@ export function applyMigrations(db: DbType, migrationsFolder: string): void {
   // would be unrecoverable for the user — but it must never pass unremarked.
   if (enforced) {
     const violations = db.all(sql.raw('PRAGMA foreign_key_check'))
+
     if (violations.length > 0) {
       logger.error('Migration left dangling foreign key references', { violations })
     }

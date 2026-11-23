@@ -31,6 +31,7 @@ const AGENT_INLINE_RESULT_PRESENTATIONS = [
     matches: isAgentNavigateResponse,
     renderResult: (toolResponse) => {
       const result = getAgentNavigateResult(toolResponse)
+
       return result ? <NavigateToolInline input={result.input} output={result.output} /> : undefined
     }
   },
@@ -39,6 +40,7 @@ const AGENT_INLINE_RESULT_PRESENTATIONS = [
     matches: isPrepareDiagnosticReportToolResponse,
     renderResult: (toolResponse) => {
       const result = getPrepareDiagnosticReportResult(toolResponse)
+
       return result ? <PrepareDiagnosticReportTool result={result} /> : undefined
     }
   },
@@ -55,6 +57,7 @@ const AGENT_INLINE_RESULT_PRESENTATIONS = [
     matches: isTaskWriteToolResponse,
     renderResult: (toolResponse) => {
       const result = getScheduledTaskResult(toolResponse)
+
       return result ? <ScheduledTaskToolInline result={result} /> : undefined
     }
   }
@@ -73,8 +76,10 @@ export const agentInlineResultPresentationRegistry = {
         return <PreviewResult presentation={presentation} toolResponse={toolResponse} />
       }
       const result = presentation.renderResult(toolResponse)
+
       if (result) return result
     }
+
     return undefined
   }
 }

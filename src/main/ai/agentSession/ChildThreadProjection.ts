@@ -42,6 +42,7 @@ import { markLocalInput } from './nativeSubmission'
 import { ThreadMessageProjection, type MessageDecorator } from './ThreadMessageProjection'
 
 const logger = loggerService.withContext('ChildThreadProjection')
+
 type CommittedHistory = {
   responseIds?: Readonly<Record<string, string>>
   messages: readonly RuntimeMessage[]
@@ -134,16 +135,19 @@ export class ChildThreadProjection {
     this.attaching ??= this.attachSource().finally(() => {
       this.attaching = undefined
     })
+
     return this.attaching
   }
 
   private async attachSource(): Promise<void> {
     if (this.stopped) throw new Error('Child projection is closed')
+
     if (this.source) return this.flush()
     await this.observation?.stop()
     await this.pending
     const source = {}
     this.source = source
+
     const result = await this.handle.observe(async (event) => {
       if (this.publishingArchive) await this.publishingArchive
       if (this.stopped || this.source !== source) return
@@ -160,8 +164,10 @@ export class ChildThreadProjection {
         application
           .get('CacheService')
           .setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), { result: event.result })
+
         return
       }
+
       if (event.type === 'snapshot' && event.contextUsage) {
         this.contextVersion++
         application
@@ -183,14 +189,17 @@ export class ChildThreadProjection {
         }
         return
       }
+
       if (event.type === 'message.remove') this.removed.add(event.ref.id)
       if (event.type === 'message.reconcile') {
         for (const ref of event.replaces ?? []) {
           const id = this.nativeIds[ref.id] ?? this.productIds.get(ref.id)
+
           if (id) this.productIds.set(event.message.id, id)
           this.removed.add(ref.id)
         }
       }
+
       try {
         await this.projection.accept(event)
         if (event.type === 'subagent.upsert') return
@@ -199,6 +208,7 @@ export class ChildThreadProjection {
         this.schedule()
         throw error
       }
+
       if (
         event.type === 'snapshot' ||
         event.type === 'gap' ||
@@ -217,17 +227,22 @@ export class ChildThreadProjection {
         this.needsHistory = true
       this.schedule()
     })
+
     if (this.stopped || this.source !== source) {
       if (result.status === 'confirmed') await result.value.stop()
+
       return
     }
+
     if (result.status !== 'confirmed') {
       this.source = undefined
       throw new Error(result.error.message)
     }
+
     this.observation = result.value
     const contextVersion = this.contextVersion
     const usage = await this.handle.contextUsage()
+
     if (!this.stopped && this.source === source && contextVersion === this.contextVersion)
       application
         .get('CacheService')
@@ -404,13 +419,16 @@ export class ChildThreadProjection {
   flush(): Promise<void> {
     if (this.timer) clearTimeout(this.timer)
     this.timer = undefined
+
     const work = this.pending
       .then(() => this.reduce())
       .catch((error) => {
         this.needsHistory = true
         throw error
       })
+
     this.pending = work.catch(() => {})
+
     return work
   }
 
@@ -465,14 +483,18 @@ export class ChildThreadProjection {
     if (archive) {
       this.history = archive
       this.canonicalIds = new Map()
+
       for (const [id, live] of Object.entries(archive.aliases))
         if (!this.canonicalIds.has(live)) this.canonicalIds.set(live, id)
     }
     for (const id of archive?.removed ?? []) this.removed.add(id)
+
     for (const [old, source] of Object.entries(this.history?.legacy ?? {}))
       if (this.removed.has(source.messageId)) this.removed.add(old)
+
     for (const [id, live] of Object.entries(this.history?.aliases ?? {}))
       if (this.removed.has(id)) this.removed.add(live)
+
     for (const item of archive?.messages ?? [])
       if (
         item.metadata?.inputId &&
@@ -480,6 +502,7 @@ export class ChildThreadProjection {
         messages.inputBinding(this.context.sessionId, item.metadata.inputId)?.contextId === this.context.id
       )
         this.nativeIds[item.id] = item.metadata.inputId
+
     for (const [nativeId, liveId] of Object.entries(archive?.aliases ?? {})) {
       const id =
         this.nativeIds[nativeId] ??
@@ -491,6 +514,7 @@ export class ChildThreadProjection {
       this.productIds.set(liveId, id)
       this.committedLiveIds.add(liveId)
     }
+
     let next = new Map(this.saved)
     const covered = new Set<string>()
     if (archive) {
@@ -518,6 +542,7 @@ export class ChildThreadProjection {
       for (const message of recovered.snapshot().messages) {
         const id = (this.nativeIds[message.id] ??= this.productIds.get(message.id) ?? uuid())
         const rows = this.materialize(message, id)
+
         for (const row of rows) {
           covered.add(row.id)
           if (
@@ -546,6 +571,7 @@ export class ChildThreadProjection {
       if (this.removed.has(message.id)) continue
       const id = this.nativeIds[message.id] ?? this.productIds.get(message.id) ?? uuid()
       this.productIds.set(message.id, id)
+
       if (
         (covered.has(id) && this.archiveEdits?.has(id)) ||
         ((covered.has(id) || this.committedLiveIds.has(message.id)) && next.get(id)?.metadata?.status !== 'pending') ||
@@ -559,18 +585,24 @@ export class ChildThreadProjection {
         next.set(row.id, row)
       }
     }
+
     const mappings = new Map([...Object.entries(this.nativeIds), ...this.productIds])
     const retained = new Set([...mappings].flatMap(([source, id]) => (!this.removed.has(source) ? [id] : [])))
+
     for (const source of this.removed) {
       const id = mappings.get(source)
+
       if (id && !retained.has(id)) next.delete(id)
     }
+
     const sourceOrder = new Set<string>()
+
     for (const message of [...(this.history?.messages ?? []), ...current.messages]) {
       if (this.removed.has(message.id)) continue
       for (const row of this.sourceRow(message.id)?.fragments ?? [])
         if (next.has(row.messageId)) sourceOrder.add(row.messageId)
     }
+
     const ordered = sourceOrder.values()
     // Uncovered archive rows may outlive native coverage; their absence is not a removal.
     const order = [...next.keys()].map((id) => (sourceOrder.has(id) ? ordered.next().value! : id))
@@ -640,6 +672,7 @@ export class ChildThreadProjection {
       })
       if (checkpointChanged) this.savedCheckpoint = checkpointOf(checkpoint)
       this.saved.clear()
+
       for (const [id, message] of next) this.saved.set(id, message)
     }
     const topicId = buildAgentSessionTopicId(this.context.sessionId)
@@ -724,9 +757,12 @@ export class ChildThreadProjection {
     const accepted = this.materialized.get(id)
     if (accepted?.source === message) return accepted.rows
     const assignments = new Map<number, string>()
+
     for (const [old, source] of Object.entries(this.history?.legacy ?? {})) {
       const row = this.nativeIds[old]
+
       if (source.messageId !== nativeId || !row) continue
+
       for (const part of source.parts) assignments.set(part, row)
     }
     const rows = new Map<string, CherryUIMessage & { partIds: string[] }>()
@@ -751,14 +787,17 @@ export class ChildThreadProjection {
 
   private composeSources(current: readonly CherryUIMessage[]): void {
     const sources = new Map<string, { id: string; role: CherryUIMessage['role'] }>()
+
     for (const message of [...(this.history?.messages ?? []), ...current]) {
       const id = this.canonical(message.id)
       sources.set(id, { id, role: message.role })
     }
+
     const groups: Composition = {}
     let placed = false
     let reply: string | undefined
     const covered = new Set<string>()
+
     for (const source of sources.values()) {
       if (this.removed.has(source.id)) continue
       const fragments = this.sourceRow(source.id)?.fragments
@@ -767,11 +806,14 @@ export class ChildThreadProjection {
         reply = undefined
         continue
       }
+
       if (source.role !== 'assistant' || !fragments?.length) continue
       const owner = placed ? (reply ??= fragments[0].messageId) : fragments[0].messageId
       groups[owner] = [...(groups[owner] ?? []), ...fragments]
+
       for (const fragment of fragments) covered.add(fragment.messageId)
     }
+
     for (const [id, fragments] of Object.entries(this.composition))
       if (fragments.some((fragment) => covered.has(fragment.messageId))) delete this.composition[id]
     Object.assign(this.composition, groups)

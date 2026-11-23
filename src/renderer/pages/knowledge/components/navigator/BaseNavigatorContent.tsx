@@ -48,6 +48,7 @@ const BaseNavigatorContent = ({
     setPinned: setSidebarShortcutPinned,
     remove: removeSidebarShortcut
   } = useSidebarShortcuts()
+
   const sidebarPinnedBaseIds = useMemo(
     () =>
       new Set(
@@ -59,9 +60,11 @@ const BaseNavigatorContent = ({
       ),
     [sidebarShortcuts]
   )
+
   const handleToggleSidebar = useCallback(
     (base: KnowledgeBaseListItem) => {
       const target = createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.KNOWLEDGE_BASE, base.id)
+
       if (sidebarPinnedBaseIds.has(base.id)) removeSidebarShortcut(target)
       else setSidebarShortcutPinned(target, true, base.name)
     },
@@ -75,10 +78,12 @@ const BaseNavigatorContent = ({
   // what the user collapsed (instead of what is open) keeps newly appearing
   // sections open by default.
   const [collapsedValues, setCollapsedValues] = useState<readonly string[]>([])
+
   const openValues = useMemo(
     () => sectionValues.filter((value) => !collapsedValues.includes(value)),
     [collapsedValues, sectionValues]
   )
+
   const handleValueChange = useCallback(
     (nextOpenValues: string[]) => {
       setCollapsedValues(sectionValues.filter((value) => !nextOpenValues.includes(value)))
@@ -94,6 +99,7 @@ const BaseNavigatorContent = ({
     const over = getNavigatorDragData(operation.target)
     if (!active || !over) return
     let persist: () => Promise<void>
+
     if (active.type === 'group') {
       const activeGroupId = active.groupId
       const overGroupId = over.groupId
@@ -111,12 +117,16 @@ const BaseNavigatorContent = ({
             ? { before: over.base.id }
             : { after: over.base.id }
           : { position: 'last' }
+
       const targetSection = sections.find((section) => section.groupId === targetGroupId)
+
       if (!targetSection) return
       setCollapsedValues((values) => values.filter((value) => value !== (targetGroupId ?? UNGROUPED_SECTION_VALUE)))
       persist = () => onReorderBase(base.id, { groupId: targetGroupId, anchor })
     }
+
     savingRef.current = true
+
     try {
       await persist()
     } catch (error) {

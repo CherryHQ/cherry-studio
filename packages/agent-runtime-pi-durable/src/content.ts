@@ -144,6 +144,7 @@ export class ContentProjection {
 
   tool(callId: string): (ToolLocation & { id: string; part: ToolPart }) | undefined {
     const owner = this.calls.get(callId)
+
     if (!owner) return
     const message = this.messages[owner.message]
     const part = message.parts[owner.index]

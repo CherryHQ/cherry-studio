@@ -11,6 +11,7 @@ import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubs
 
 export function SubscriptionSettings() {
   const { t } = useTranslation()
+
   const {
     session: { status, loadState, login, cancelLogin, isAuthorizing, isCancellingLogin },
     plansQuery: { data: plans, error, isLoading: loading, mutate },
@@ -18,6 +19,7 @@ export function SubscriptionSettings() {
     upcomingPaid,
     isPlansReady
   } = useCherryCloudPlans()
+
   const paidPlan = activePaid ?? upcomingPaid
   const failed = Boolean(error) || (!loading && !isPlansReady)
 
@@ -37,6 +39,7 @@ export function SubscriptionSettings() {
   if (status?.phase !== 'signed-in') {
     // Placeholders until the first status arrives, so a signed-in user never sees the sign-in prompt flash.
     const statusPending = !status && loadState === 'loading'
+
     return (
       <div className="space-y-6">
         {header}

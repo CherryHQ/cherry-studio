@@ -262,14 +262,19 @@ export function createMemoryEndpoint(envPath = ''): BuiltinMcpEndpoint {
       ? envPath
       : path.resolve(envPath) // Use path.resolve for relative paths based on CWD
     : getDefaultMemoryPath()
+
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Graph loading and persistence can reject arbitrary values; log the failure before marking this manager unavailable.
   const manager = KnowledgeGraphManager.create(memoryPath).catch((error: unknown) => {
     logger.error('Failed to initialize KnowledgeGraphManager:', { error })
+
     return null
   })
+
   const getManager = async (): Promise<KnowledgeGraphManager> => {
     const initialized = await manager
+
     if (!initialized) throw new Error('Memory server failed to initialize. Cannot process requests.')
+
     return initialized
   }
 
@@ -277,6 +282,7 @@ export function createMemoryEndpoint(envPath = ''): BuiltinMcpEndpoint {
     createServer: () => {
       const server = new McpServer({ name: 'memory-server', version: '1.1.0' })
       registerMemoryTools(server, getManager)
+
       return server
     },
     close: async () => undefined
@@ -343,6 +349,7 @@ function registerMemoryTools(server: McpServer, getManager: () => Promise<Knowle
     },
     async ({ entityNames }) => {
       await (await getManager()).deleteEntities(entityNames)
+
       return text('Entities deleted successfully')
     }
   )
@@ -362,6 +369,7 @@ function registerMemoryTools(server: McpServer, getManager: () => Promise<Knowle
     },
     async ({ deletions }) => {
       await (await getManager()).deleteObservations(deletions)
+
       return text('Observations deleted successfully')
     }
   )
@@ -376,6 +384,7 @@ function registerMemoryTools(server: McpServer, getManager: () => Promise<Knowle
     },
     async ({ relations }) => {
       await (await getManager()).deleteRelations(relations)
+
       return text('Relations deleted successfully')
     }
   )

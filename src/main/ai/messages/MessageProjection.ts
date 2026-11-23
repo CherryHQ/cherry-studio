@@ -18,6 +18,7 @@ import type { CherryUIMessage } from '@shared/data/types/message'
 const logger = loggerService.withContext('MessageProjection')
 
 type ProjectionView<S extends ProjectionState> = S & { messages: readonly CherryUIMessage[] }
+
 type ProjectionInput<S extends ProjectionState> = ProjectionView<S> | (() => ProjectionView<S>)
 
 /** Publishes current views; native observation and persistence remain with the owner. */
@@ -49,6 +50,7 @@ export class MessageProjection<S extends ProjectionState> {
 
   subscribe(listener: (update: MessageProjectionUpdate<S>) => void): () => void {
     this.listeners.add(listener)
+
     return () => {
       this.listeners.delete(listener)
     }
@@ -166,6 +168,7 @@ export class MessageProjection<S extends ProjectionState> {
             })
           return true
         })
+
       patches.push(...(appendOnly ? appended : [{ type: 'message' as const, message }]))
     }
     for (const ref of this.changedResults.values()) patches.push({ type: 'tool-result', ref })

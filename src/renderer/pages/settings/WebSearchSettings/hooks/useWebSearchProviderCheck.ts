@@ -62,6 +62,7 @@ export function useWebSearchProviderCheck({ provider, capability }: UseWebSearch
         setChecking(false)
         logger.error('Web search provider check failed', error as Error)
         const errorMessage = error instanceof Error ? error.message : String(error)
+
         if (error instanceof IpcError && error.code === webSearchErrorCodes.WEB_SEARCH_PAGE_FETCH_FAILED) {
           toast.error({
             title: t('settings.tool.websearch.check_failed'),

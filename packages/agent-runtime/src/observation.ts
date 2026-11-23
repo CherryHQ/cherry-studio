@@ -169,6 +169,7 @@ export class ThreadFeed {
         this.indexMessages()
         break
       }
+
       case 'message.remove':
         this.partChanges.delete(next.ref.id)
         this.value = { ...this.value, messages: this.value.messages.filter((item) => item.id !== next.ref.id) }
@@ -243,21 +244,26 @@ export class ThreadFeed {
     let sent = 1
     let delivered = 0
     let lost = false
+
     type Delivery = { value: T; through: number; shouldClose: boolean; recovery?: T }
+
     const captureFrame = (event: ObservationPayload, delivery: Parameters<typeof capture>[1]) =>
       immutable(capture(event, delivery))
     let pending: Delivery[] = [
       { value: captureFrame(this.snapshot, 'baseline').value, through: sent, shouldClose: false }
     ]
     const barriers = new Set<{ through: number; resolve(): void; reject(error: Error): void }>()
+
     const settle = () => {
       for (const barrier of barriers) {
         if (delivered < barrier.through && !stopped) continue
         barriers.delete(barrier)
+
         if (delivered >= barrier.through) barrier.resolve()
         else barrier.reject(new Error('Observation stopped before delivery drained'))
       }
     }
+
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Observer sinks may throw or reject with arbitrary values; forward the original failure while isolating the host reporter from delivery.
     const report = (error: unknown) => {
       try {
@@ -266,12 +272,14 @@ export class ThreadFeed {
         /* Reporting cannot affect execution. */
       }
     }
+
     const stop = () => {
       stopped = true
       pending = []
       this.observers.delete(observer)
       settle()
     }
+
     const schedule = () => {
       if (running || stopped) return
       running = true
@@ -283,6 +291,7 @@ export class ThreadFeed {
             await sink(value)
             delivered = Math.max(delivered, through)
             settle()
+
             if (shouldClose) stop()
           }
         } catch (error) {
@@ -293,21 +302,26 @@ export class ThreadFeed {
         }
       })
     }
+
     const observer = {
       send: (event: ObservationPayload) => {
         if (stopped || lost) return
         const captured = captureFrame(event, 'update')
+
         const next: Delivery = {
           value: captured.value,
           through: ++sent,
           shouldClose: event.type === 'closed',
           ...(captured.retain && { recovery: captureFrame(this.snapshot, 'recovery').value })
         }
+
         pending.push(next)
+
         if (pending.length > 100) {
           const retained = pending
             .filter((item) => item.recovery !== undefined)
             .map((item) => ({ ...item, value: item.recovery! }))
+
           const gap: ObservationPayload = { type: 'gap', reason: 'overflow' }
           const snapshot = this.snapshot
           if (retained.length > 1000) {
@@ -320,8 +334,10 @@ export class ThreadFeed {
             ]
             report(new Error('Observation exceeded recoverable delivery backlog'))
             schedule()
+
             return
           }
+
           pending = [
             ...(started ? [] : [pending[0]]),
             { value: captureFrame(gap, 'update').value, through: delivered, shouldClose: false },
@@ -338,12 +354,15 @@ export class ThreadFeed {
             ...(next.shouldClose ? [next] : [])
           ]
         }
+
         schedule()
       },
       stop
     }
+
     this.observers.add(observer)
     schedule()
+
     return {
       drain: () =>
         new Promise<void>((resolve, reject) => {

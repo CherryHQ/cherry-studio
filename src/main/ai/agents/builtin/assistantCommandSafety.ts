@@ -88,5 +88,6 @@ export async function isFeedbackSubmissionCommand(command: string, dialect: Comm
 export function isPermanentDeletionToolName(toolName: string): boolean {
   if (!toolName.startsWith('mcp__')) return false
   const sourceToolName = toolName.split('__').at(-1)?.toLowerCase()
+
   return ['delete', 'delete_file', 'delete_directory', 'remove_file', 'remove_directory'].includes(sourceToolName ?? '')
 }

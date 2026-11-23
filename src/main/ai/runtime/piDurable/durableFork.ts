@@ -16,8 +16,10 @@ export async function forkDurable(
   ])
   const identity = await durableContextIdentity()
   const selected = DurableForkCheckpointSchema.parse(input.checkpoint)
+
   if (selected.backendId !== input.sourceBackendId) throw new AgentSessionForkError('unsupported_checkpoint')
   const checkpoints = input.checkpoints.map((value) => DurableForkCheckpointSchema.parse(value))
+
   if (
     checkpoints.some(
       (value) => value.backendId !== selected.backendId || value.conversationId !== selected.conversationId
@@ -25,6 +27,7 @@ export async function forkDurable(
   )
     throw new AgentSessionForkError('unsupported_checkpoint')
   input.signal.throwIfAborted()
+
   const conversationId = await session.commit(async (tx) => {
     const source = Number(selected.conversationId) as ConversationId
     const entryId = Number(selected.entryId) as EntryId
@@ -50,25 +53,33 @@ export async function forkDurable(
     }
     const conversations: ConversationRecord[] = []
     let next: Parameters<typeof tx.scanConversations>[2]
+
     do {
       const page = await tx.scanConversations({}, 256, next)
       conversations.push(...page.items)
       next = page.next
     } while (next)
+
     for (const record of conversations) {
       if (record.owner) continue
       const doc = await tx.doc(identity, record.id)
+
       if (doc.contextId !== input.targetSessionId) continue
+
       if (record.parent?.conversationId !== source || record.parent.at !== entryId)
         throw new AgentSessionForkError('history_corrupt')
+
       return String(record.id)
     }
+
     input.signal.throwIfAborted()
     const fork = await tx.forkConversation(source, entryId, { ownership: { kind: 'ownerless' } })
     const doc = await tx.doc(identity, fork.id)
     doc.contextId = input.targetSessionId
+
     return String(fork.id)
   }, BACKGROUND_CONTEXT)
+
   return {
     contextId: input.targetSessionId,
     resumeToken: conversationId,

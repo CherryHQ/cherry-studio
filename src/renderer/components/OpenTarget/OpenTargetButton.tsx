@@ -58,6 +58,7 @@ export function OpenTargetButton({
   const handleOpen = useCallback(
     async (target = selectedTarget) => {
       if (!target) return
+
       try {
         await openTarget(target)
       } catch (error) {
@@ -70,6 +71,7 @@ export function OpenTargetButton({
   const primaryLabel = selectedTarget
     ? t('common.open_in', { name: selectedTarget.name ?? getOpenTargetLabel(selectedTarget, t) })
     : t('agent.preview_pane.default_app')
+
   const primaryIcon = selectedTarget ? <OpenTargetIcon target={selectedTarget} /> : <FolderOpen size={16} />
   const menuItems = targets.map((target) => {
     const label = getOpenTargetLabel(target, t)

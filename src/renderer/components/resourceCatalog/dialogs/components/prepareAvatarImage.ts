@@ -7,8 +7,10 @@ export async function prepareAvatarImage(
   isActive: () => boolean
 ): Promise<Uint8Array<ArrayBuffer> | undefined> {
   const error = checkEntityImageSize(file)
+
   if (error) {
     toast.error(error)
+
     return
   }
   const area = await AvatarCropPopup.show({ file, shape: 'square' })

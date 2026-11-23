@@ -37,8 +37,10 @@ export function AgentExecutionTimeline({ toolResponse: originalResponse }: { too
   const taskStatus = isSubagentTool ? use(SubagentStatusContext)(toolResponse.toolCallId, status) : undefined
 
   const deferredPartialArguments = useDeferredValue(partialArguments)
+
   const parsedPartialArgs = useMemo(() => {
     if (!deferredPartialArguments) return undefined
+
     try {
       return parsePartialJson(deferredPartialArguments)
     } catch {
@@ -54,7 +56,9 @@ export function AgentExecutionTimeline({ toolResponse: originalResponse }: { too
     if (toolResponse.approval?.approved === false) {
       return <ToolApprovalOutcome approval={toolResponse.approval} />
     }
+
     const isLoading = status === 'streaming' || status === 'invoking'
+
     return (
       <StreamingContext value={isLoading}>
         <AskUserQuestionCard toolResponse={toolResponse} />
@@ -69,6 +73,7 @@ export function AgentExecutionTimeline({ toolResponse: originalResponse }: { too
   }
 
   const isLoading = effectiveStatus === 'streaming' || effectiveStatus === 'invoking'
+
   return (
     <>
       <AgentToolCallCard

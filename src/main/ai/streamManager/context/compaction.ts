@@ -53,9 +53,11 @@ export function summaryRow(
   const attachments = attachmentHandles?.length
     ? `\n\n[Files attached in this conversation remain readable in full via the read_file tool: ${attachmentHandles.join(', ')}]`
     : ''
+
   const persisted = persistedOutputPaths?.length
     ? `\n\n[Tool output archived from this conversation remains readable in full via the fs_read tool at: ${persistedOutputPaths.join(', ')}]`
     : ''
+
   return {
     id: summaryMessageId(boundaryId),
     role: 'user',
@@ -68,6 +70,7 @@ export function findDeepestMarker(rows: CompactionRow[]): number {
   for (let i = rows.length - 1; i >= 0; i--) {
     if (rows[i].compactionSummary) return i
   }
+
   return -1
 }
 
@@ -82,7 +85,9 @@ export function applyDeepestMarker(
   persistedOutputPaths?: readonly string[]
 ): CompactionRow[] {
   const d = findDeepestMarker(rows)
+
   if (d < 0) return rows
+
   // non-null: findDeepestMarker only returns an index whose compactionSummary is truthy
   return [
     summaryRow(rows[d].id, rows[d].compactionSummary!, attachmentHandles, persistedOutputPaths),
@@ -106,11 +111,14 @@ export async function planKeepBoundary(
 ): Promise<number | null> {
   let acc = 0
   let keepStart: number | null = null
+
   for (let i = rows.length - 1; i >= 0; i--) {
     acc += await estimateAt(i)
     if (acc > keepBudget) break
+
     if (rows[i].role === 'user') keepStart = i
   }
+
   if (keepStart === null) {
     for (let i = rows.length - 1; i >= 0; i--) {
       if (rows[i].role === 'user') {
@@ -119,6 +127,8 @@ export async function planKeepBoundary(
       }
     }
   }
+
   if (keepStart === null || keepStart === 0) return null
+
   return keepStart
 }

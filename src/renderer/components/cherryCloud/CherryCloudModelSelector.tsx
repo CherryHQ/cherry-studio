@@ -39,6 +39,7 @@ import {
 } from './useCherryCloudModelSelectorData'
 
 type WithoutComposition<T> = T extends unknown ? Omit<T, 'composition'> : never
+
 export type CherryCloudModelSelectorProps = WithoutComposition<ModelSelectorProps> & {
   offerFilter?: CherryCloudOfferFilter
   showSubscriptionOffers?: boolean
@@ -48,6 +49,7 @@ export type CherryCloudModelSelectorProps = WithoutComposition<ModelSelectorProp
 
 function OfferIcon({ id, name }: { id: string; name: string }) {
   const icon = useIcon(getModelLogoRef({ id, name }, CHERRY_CLOUD_PROVIDER_ID))
+
   return icon ? (
     <icon.Avatar size={24} className="border border-border" />
   ) : (
@@ -93,17 +95,21 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
     offerFilter,
     showSubscriptionOffers
   )
+
   const { isAvailabilityReady, isModelHidden } = availability
   const amdStatus = useCherryCloudAmdStatus(enabled && offers.some(({ kind }) => kind === 'amd'))
   const { providers } = useProviders({ enabled: true }, { enabled })
   const { models } = useModels({ enabled: true }, { fetchEnabled: enabled })
+
   const provider =
     providers.find((item) => item.id === CHERRY_CLOUD_PROVIDER_ID) ??
     providers.find((item) => item.id === CHERRYAI_PROVIDER_ID)
+
   const onOpenChange = (next: boolean) => {
     if (props.open === undefined) setInternalOpen(next)
     props.onOpenChange?.(next)
   }
+
   const subscribe = () => {
     onOpenChange(false)
     void startCherryCloudSubscription()
@@ -162,6 +168,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
               !isModelHidden(model, includeAgentOnlyModels ?? false) &&
               (filter?.(model, provider) ?? true)
           )
+
           if (owned) return []
           const row = lockedRows[kind]
           const tags = kind === 'subscription' ? capabilityTags : (['free', ...capabilityTags] as const)
@@ -256,6 +263,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
     ],
     emptyContent: subscribeEntry
   }
+
   return (
     <ModelSelector
       {...selectorProps}

@@ -75,14 +75,8 @@ export function useComposerQuoteInsertion<T extends QuoteInsertionActions>(
       insertQuote(selectedText)
     })
     const offSelection = EventEmitter.on(EVENT_NAMES.INSERT_COMPOSER_QUOTE, (payload) => {
-      if (!topicId || !payload || typeof payload !== 'object') return
-      if (!('topicId' in payload) || payload.topicId !== topicId) return
-      if (!('text' in payload) || typeof payload.text !== 'string') return
-      const sourceMessageId =
-        'sourceMessageId' in payload && typeof payload.sourceMessageId === 'string'
-          ? payload.sourceMessageId
-          : undefined
-      insertQuote(payload.text, sourceMessageId)
+      if (!topicId || payload.topicId !== topicId) return
+      insertQuote(payload.text, payload.sourceMessageId)
     })
     return () => {
       offIpc?.()

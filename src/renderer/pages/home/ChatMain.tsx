@@ -70,6 +70,7 @@ const ChatMain: FC<ChatMainProps> = ({
     messageHead,
     afterMessages
   })
+
   return (
     <MessageListProvider value={value}>
       <MessageList enableSearch />

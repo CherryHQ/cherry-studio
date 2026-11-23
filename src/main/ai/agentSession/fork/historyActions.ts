@@ -28,8 +28,10 @@ export function inspectForkBoundary(
   if (!driver) return { reason: 'unsupported_checkpoint' }
   if (!driver.isForkCheckpoint) return { reason: 'runtime_unsupported' }
   if (boundary.role !== 'assistant' || boundary.status !== 'success') return { reason: 'not_turn_boundary' }
+
   if (boundary.anchor == null) return { reason: 'legacy_history' }
   const anchor = RuntimeForkAnchorSchema.safeParse(boundary.anchor)
+
   if (
     !anchor.success ||
     anchor.data.checkpoint.runtime !== driver.type ||

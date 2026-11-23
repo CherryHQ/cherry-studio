@@ -28,9 +28,11 @@ export async function pipeMessageStream(
   const reader = source.stream.getReader()
   const readMessage = () => materializeAgentMessage(header, source.readParts())
   let threw: { error: unknown } | undefined
+
   const onAbort = () => {
     void reader.cancel(signal.reason).catch(() => {})
   }
+
   if (signal.aborted) onAbort()
   else signal.addEventListener('abort', onAbort, { once: true })
   function deliver<T>(consume: (value: T) => void) {
@@ -52,7 +54,9 @@ export async function pipeMessageStream(
     onMessage(readMessage())
     while (true) {
       const { done, value } = await reader.read()
+
       if (done) break
+
       if (value.type === 'error') {
         threw = { error: value.error }
         break
@@ -77,6 +81,7 @@ export async function pipeMessageStream(
     parts.dispose()
     reconciled.dispose()
     signal.removeEventListener('abort', onAbort)
+
     if (threw) await reader.cancel(threw.error).catch(() => {})
     reader.releaseLock()
   }

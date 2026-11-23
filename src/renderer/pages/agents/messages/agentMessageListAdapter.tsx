@@ -64,6 +64,7 @@ import { useAgentTimeline } from './useAgentTimeline'
 
 const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
   const { default: popup } = await import('@renderer/components/ObsidianExportPopup')
+
   return popup.show({ title, messages, processingMethod: '1' })
 }
 
@@ -112,6 +113,7 @@ function withTerminalErrorFallback(
     const needsFallback =
       (status === 'error' && !resolvedParts.some((part) => part.type === 'data-error')) ||
       (status === 'success' && !hasVisiblePart)
+
     if (!needsFallback) continue
 
     replacements.set(message.id, [
@@ -129,6 +131,7 @@ function withTerminalErrorFallback(
 export function locateAgentMessageInList(topicId: string, messageId: string, highlight?: boolean): boolean {
   const runtime = agentMessageListRuntimes.get(topicId) ?? null
   dispatchLocateMessage(runtime, messageId, highlight)
+
   return runtime !== null
 }
 
@@ -204,7 +207,9 @@ const resolveWorkspaceFilePath = (workspacePath: string | undefined, rawPath: st
 /** Resolve for an action the user explicitly asked for — an unresolvable path is an error they must see. */
 const requireWorkspaceFilePath = (workspacePath: string | undefined, rawPath: string): AbsoluteFilePath => {
   const resolved = resolveWorkspaceFilePath(workspacePath, rawPath)
+
   if (!resolved) throw new Error(`Cannot resolve "${rawPath}" to an absolute path without a workspace root`)
+
   return resolved
 }
 
@@ -251,6 +256,7 @@ export function useAgentMessageListProviderValue({
   const runtimeControls = useSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId))
   const pendingSteerIds = normalInteractionsEnabled ? runtimeControls?.pendingSteerIds : undefined
   const resolvedAgentId = assistantId ?? topic.assistantId
+
   const messageItemCacheRef = useRef(
     new WeakMap<
       AgentTimelineRow,
@@ -261,6 +267,7 @@ export function useAgentMessageListProviderValue({
       }
     >()
   )
+
   const displayPartsByMessageId = useMemo(
     () => withTerminalErrorFallback(messages, partsByMessageId, t('error.no_response')),
     [messages, partsByMessageId, t]
@@ -292,6 +299,7 @@ export function useAgentMessageListProviderValue({
     () => new Set(timeline.rows.filter((row) => row.isRunBoundary === false).map((row) => row.id)),
     [timeline.rows]
   )
+
   const displayStreamingLayers = useMemo(() => {
     if (!streamingLayers) return undefined
     const active = new Set(streamingLayers.liveMessageIds)
@@ -354,12 +362,14 @@ export function useAgentMessageListProviderValue({
     (message: MessageListItem): DoctorSubjectRef | undefined => {
       if (!resolvedAgentId) return undefined
       const model = message ? getMessageListItemModel(message) : undefined
+
       return model
         ? { kind: 'agent', agentId: resolvedAgentId, providerId: model.provider, modelId: model.id }
         : { kind: 'agent', agentId: resolvedAgentId }
     },
     [resolvedAgentId]
   )
+
   const {
     errorActions,
     exportActions,
@@ -414,6 +424,7 @@ export function useAgentMessageListProviderValue({
     async (path) => {
       const resolvedPath = requireWorkspaceFilePath(workspacePath, path)
       const metadata = await ipcApi.request('file.get_metadata', createFilePathHandle(resolvedPath))
+
       return metadata?.kind === 'directory'
     },
     [workspacePath]
@@ -445,10 +456,12 @@ export function useAgentMessageListProviderValue({
           settleActionRequest: settleAgentSessionImageActionRequest,
           targetId: sessionId
         })
+
         return unbindCaptureRuntime
       }
 
       agentMessageListRuntimes.set(topic.id, runtime)
+
       const unsubscribeSend = scrollToBottomOnSend
         ? EventEmitter.on(EVENT_NAMES.SEND_MESSAGE, ({ topicId }: { topicId: string }) => {
             if (topicId === topic.id) runtime.scrollToBottom()
@@ -457,6 +470,7 @@ export function useAgentMessageListProviderValue({
 
       return () => {
         unsubscribeSend?.()
+
         if (agentMessageListRuntimes.get(topic.id) === runtime) {
           agentMessageListRuntimes.delete(topic.id)
         }
@@ -504,6 +518,7 @@ export function useAgentMessageListProviderValue({
   )
 
   const { notifyError } = leafCapabilities
+
   const openForkSourceSession = useCallback(
     async (sourceSessionId: string) => {
       try {
@@ -517,26 +532,33 @@ export function useAgentMessageListProviderValue({
     },
     [navigateToForkSource, notifyError, sessionId, t]
   )
+
   const forkSession = useCallback(
     async (messageId: string) => {
       if (!sessionId) return
+
       try {
         const result = await ipcApi.request('ai.agent.session.fork', {
           sourceSessionId: sessionId,
           messageId
         })
+
         openRoute('/app/agents', { sessionId: result.sessionId })
       } catch (error) {
         const reason = agentSessionForkFailureReason(error)
+
         if (reason) {
           notifyError(agentSessionForkReasonLabel(t, reason))
+
           return
         }
+
         throw error
       }
     },
     [sessionId, t, notifyError]
   )
+
   const agentRenderConfig = useMemo(
     () => ({
       ...renderConfig,
@@ -546,6 +568,7 @@ export function useAgentMessageListProviderValue({
     }),
     [renderConfig]
   )
+
   const state = useMemo<MessageListState>(
     () => ({
       topic,
@@ -734,6 +757,7 @@ export function useAgentMessageListProviderValue({
   )
 
   const assistantAvatarSources = useMessageAuthorAvatarSources(messageItems, topic.id)
+
   const meta = useMemo<MessageListMeta>(
     () => ({
       selectionLayer: true,

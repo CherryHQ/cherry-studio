@@ -1,5 +1,7 @@
 export { createWebSearchClient } from './createWebSearchClient'
+
 export { REMOTE_PROVIDER_IDS } from './types'
+
 export type {
   ProviderRegistration,
   RemoteProviderId,
@@ -22,6 +24,9 @@ export type {
   WebSearchTransport,
   WebSearchValidationIssue
 } from './types'
+
 export { validateWebSearchCall } from './validation'
+
 export { isWebSearchError, WebSearchError, WebSearchTransportError } from './WebSearchError'
+
 export type { WebSearchErrorInfo, WebSearchErrorKind } from './WebSearchError'

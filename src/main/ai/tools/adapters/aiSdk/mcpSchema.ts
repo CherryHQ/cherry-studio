@@ -11,6 +11,7 @@ export function createMcpJsonSchemaValidator<T = unknown>(schema: JSONSchema7) {
   // oxlint-disable-next-line quality/no-unknown-parameters -- MCP tool inputs stay untyped until the selected server-provided JSON schema validator accepts them.
   return (value: unknown) => {
     const result = validate(value)
+
     return result.valid
       ? { success: true as const, value: result.data as T }
       : { success: false as const, error: new Error(result.errorMessage) }

@@ -14,9 +14,11 @@ import type { AgentSessionMessageData, AgentSessionMessageRecord } from '@data/s
 function submissionDraft(message: AgentSessionMessageRecord, preparedText?: string): InputDraft {
   if (preparedText !== undefined) return { inputId: runtimeId(message.id), text: preparedText }
   if (!message.data.parts?.length) throw new Error('Native submission requires message content')
+
   const text = message.data.parts
     .map((part) => {
       if (part.type !== 'text') throw new Error('Native submission currently requires text-only message content')
+
       return part.text
     })
     .join('\n')

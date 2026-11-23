@@ -30,6 +30,7 @@ export interface CatalogItem {
 
 function CatalogBadges({ item }: { item: CatalogItem }) {
   if (!item.inactiveBadge && !item.statusBadge) return null
+
   return (
     <span className="flex shrink-0 items-center gap-1">
       {item.inactiveBadge ? (
@@ -103,10 +104,12 @@ export const AddCatalogPopover: FC<{
 
   const filteredOptions = useMemo(() => {
     const q = search.trim().toLowerCase()
+
     if (!q) return options
 
     return options.filter((option) => {
       const item = option.item
+
       return item.name.toLowerCase().includes(q) || (item.description ?? '').toLowerCase().includes(q)
     })
   }, [options, search])
@@ -114,6 +117,7 @@ export const AddCatalogPopover: FC<{
   const handleOpenChange = (nextOpen: boolean) => {
     if (disabled && nextOpen) return
     setOpen(nextOpen)
+
     if (!nextOpen) setSearch('')
   }
 

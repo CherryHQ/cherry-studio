@@ -22,6 +22,7 @@ const webSearchFieldClassName =
 const WebSearchSettings: FC = () => {
   const { t } = useTranslation()
   const { theme } = useTheme()
+
   const {
     defaultFetchUrlsProvider,
     defaultSearchKeywordsProvider,

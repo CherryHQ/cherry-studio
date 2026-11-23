@@ -48,6 +48,7 @@ const HorizontalScrollContainer: React.FC<HorizontalScrollContainerProps> = ({
     if (expandable) {
       // 确保不是点击了其他交互元素（如 tag 的关闭按钮）
       const target = e.target as HTMLElement
+
       if (!target.closest('[data-no-expand]')) {
         setIsExpanded(!isExpanded)
       }
@@ -56,6 +57,7 @@ const HorizontalScrollContainer: React.FC<HorizontalScrollContainerProps> = ({
 
   useEffect(() => {
     const scrollElement = scrollRef.current
+
     if (!scrollElement) return
 
     let frame: number | null = null

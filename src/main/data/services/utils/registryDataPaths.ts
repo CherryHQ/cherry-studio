@@ -29,6 +29,7 @@ export interface OverrideSnapshotRejection {
 
 function inspectOverrideSnapshot(): { manifest: CatalogManifest } | { rejection: OverrideSnapshotRejection } | null {
   const manifestPath = application.getPath('feature.provider_registry.override', OVERRIDE_MANIFEST)
+
   if (!existsSync(manifestPath)) return null
 
   let manifest: CatalogManifest
@@ -91,6 +92,7 @@ export function readActiveOverrideManifest(): CatalogManifest | null {
 export function resolveRegistryPaths(): RegistryPaths {
   const bundled = 'feature.provider_registry.data' as const
   const modelData = readActiveOverrideManifest() ? 'feature.provider_registry.override' : bundled
+
   return {
     models: application.getPath(modelData, 'models.json'),
     providers: application.getPath(bundled, 'providers.json'),

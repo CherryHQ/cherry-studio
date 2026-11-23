@@ -22,6 +22,7 @@ export class ProjectionSubscriptions<Update = MessageProjectionUpdate> {
   ): Promise<MessageProjectionView | null> {
     this.detach(sender, id)
     let subscriptions = this.windows.get(sender)
+
     if (!subscriptions) {
       const windowSubscriptions = new Map<string, () => void>()
       subscriptions = windowSubscriptions
@@ -38,6 +39,7 @@ export class ProjectionSubscriptions<Update = MessageProjectionUpdate> {
       if (sender.isDestroyed() || subscriptions.get(id) !== stop) return null
       if (!source) {
         subscriptions.delete(id)
+
         return null
       }
       stop = source.subscribe(send)

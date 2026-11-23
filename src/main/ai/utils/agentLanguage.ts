@@ -6,6 +6,7 @@ import type { Assistant } from '@shared/data/types/assistant'
 /** Trimmed, non-empty, length-bounded label via the shared schema; null when invalid. */
 function normalizeAgentLanguage(value: AgentLanguage | null | undefined): string | null {
   const parsed = AgentLanguageSchema.safeParse(value)
+
   return parsed.success ? parsed.data : null
 }
 
@@ -23,6 +24,7 @@ function resolveEffectiveAgentLanguage(
   const perAgent = agent.configuration?.language
 
   if (perAgent === null) return null
+
   return normalizeAgentLanguage(perAgent) ?? normalizeAgentLanguage(globalLanguage)
 }
 

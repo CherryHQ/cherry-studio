@@ -37,6 +37,7 @@ export async function resolveSdkConfig(
     utilityTask,
     resolvedEndpoint
   })
+
   return {
     sdkConfig: {
       ...config,

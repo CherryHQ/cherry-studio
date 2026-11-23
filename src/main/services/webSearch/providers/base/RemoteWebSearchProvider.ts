@@ -70,6 +70,7 @@ export class RemoteWebSearchProvider extends BaseWebSearchProvider {
       throw new WebSearchConfigError('capability_unsupported', 'Image search is not supported by this provider')
     }
     const apiHost = overrides.apiHost ?? resolveProviderApiHost(this.provider, capability)
+
     const common = {
       providerId: this.protocol.metadata.id,
       input,
@@ -77,7 +78,9 @@ export class RemoteWebSearchProvider extends BaseWebSearchProvider {
       signal: httpOptions?.signal ?? undefined,
       timeoutMs: overrides.timeoutMs
     }
+
     let response: WebSearchResultSet
+
     try {
       // searchImages is rejected above, so the result set always carries keyword/fetch results here.
       if (capability === 'searchKeywords') {
@@ -85,10 +88,13 @@ export class RemoteWebSearchProvider extends BaseWebSearchProvider {
           apiHost,
           maxResults: config.maxResults
         }
+
         if (overrides.useDefaultResultCount !== undefined)
           Object.assign(keywordConfig, { useDefaultResultCount: overrides.useDefaultResultCount })
+
         if (this.provider.id === 'searxng')
           Object.assign(keywordConfig, { engines: overrides.engines ?? this.provider.engines })
+
         if (['bocha', 'querit', 'yuanbao'].includes(this.provider.id))
           Object.assign(keywordConfig, { excludeDomains: config.excludeDomains })
         response = await this.client.execute<WebSearchKeywordsCall>({ ...common, capability, config: keywordConfig })
@@ -102,10 +108,13 @@ export class RemoteWebSearchProvider extends BaseWebSearchProvider {
         )
           ? (error.code as WebSearchConfigErrorCode)
           : 'capability_unsupported'
+
         throw new WebSearchConfigError(code, error.message, { cause: error })
       }
+
       throw error
     }
+
     return {
       query: input,
       providerId: this.provider.id,

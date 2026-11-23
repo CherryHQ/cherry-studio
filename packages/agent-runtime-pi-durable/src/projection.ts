@@ -184,6 +184,7 @@ export class DurableProjection {
   input(input: InputState): void {
     if (!this.committed) return
     const known = this.feed.state.inputs.find((value) => value.inputId && value.inputId === input.inputId)
+
     if (known && !input.nativeInput && (known.nativeInput || known.outcome)) return
     const { events } = this.acceptInputFacts(this.feed.state.inputs, [input])
     this.publish(events, undefined)
@@ -339,6 +340,7 @@ export class DurableProjection {
     const content = this.committedContent(view.entries)
     const generation = live?.generation
     const previous = this.preview
+
     const preview =
       generation?.message && live?.run
         ? previous?.task === live.run.taskId && previous.attempt === generation.attempt
@@ -366,18 +368,21 @@ export class DurableProjection {
           }
     )
     let reset = false
+
     if (previous && previous !== preview) {
       const candidates = view.entries.flatMap((entry) =>
         entry.byTaskId === previous.task && entry.id > previous.after
           ? (entry.model ?? []).flatMap((message, index) => (message.role === 'assistant' ? [{ entry, index }] : []))
           : []
       )
+
       if (candidates.length !== 1) reset = true
       else {
         const { entry, index } = candidates[0]
         this.aliases[entryMessageId(entry, index)] = previous.id
       }
     }
+
     if (reset) this.feed.publish({ type: 'gap', reason: 'mapping-reset' })
     this.preview = preview
     const retry = generation?.retry

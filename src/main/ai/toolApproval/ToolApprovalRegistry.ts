@@ -70,18 +70,22 @@ class ToolApprovalRegistry {
    */
   register(entry: PendingApprovalRegistration): boolean {
     const { approvalId, signal } = entry
+
     if (this.pending.has(approvalId)) {
       logger.warn('Duplicate approval registration — rejecting', { approvalId })
       entry.resolve({ approved: false, reason: 'Duplicate approval registration' })
+
       return false
     }
 
     if (signal?.aborted) {
       entry.resolve({ approved: false, reason: 'Tool request was cancelled before approval' })
+
       return false
     }
 
     const stored: PendingApproval = { ...entry, presentation: entry.presentation ?? 'stream' }
+
     if (signal) {
       const abortListener = () => this.cancel([approvalId], 'aborted')
       stored.abortListener = abortListener
@@ -89,12 +93,14 @@ class ToolApprovalRegistry {
     }
 
     this.pending.set(approvalId, stored)
+
     return true
   }
 
   /** The pending call itself, so main can preview what approving it would do. */
   peekCall(approvalId: string): Pick<PendingApproval, 'sessionId' | 'toolName' | 'originalInput'> | undefined {
     const entry = this.pending.get(approvalId)
+
     if (!entry) return undefined
     return { sessionId: entry.sessionId, toolName: entry.toolName, originalInput: entry.originalInput }
   }
@@ -102,7 +108,9 @@ class ToolApprovalRegistry {
   /** Returns `undefined` for unknown ids (already dispatched / session expired). */
   peek(approvalId: string): ApprovalRegistration | undefined {
     const entry = this.pending.get(approvalId)
+
     if (!entry) return undefined
+
     return {
       sessionId: entry.sessionId,
       contextId: entry.contextId,
@@ -129,10 +137,12 @@ class ToolApprovalRegistry {
   /** Returns `undefined` for unknown ids (already dispatched / session expired). */
   dispatch(approvalId: string, decision: DispatchDecision): ApprovalRegistration | undefined {
     const entry = this.pending.get(approvalId)
+
     if (!entry) return undefined
     this.pending.delete(approvalId)
     this.detachAbort(entry)
     entry.resolve(decision)
+
     return {
       sessionId: entry.sessionId,
       contextId: entry.contextId,
@@ -147,8 +157,11 @@ class ToolApprovalRegistry {
         ? [entry.approvalId]
         : []
     )
+
     const count = this.cancel(approvalIds, reason)
+
     if (count > 0) logger.info('Aborted pending approvals', { sessionId, count, reason })
+
     return count
   }
 
@@ -159,7 +172,9 @@ class ToolApprovalRegistry {
    */
   clear(reason = 'service-shutdown'): number {
     const count = this.cancel([...this.pending.keys()], reason)
+
     if (count > 0) logger.info('Cleared all pending approvals', { count, reason })
+
     return count
   }
 
@@ -173,12 +188,16 @@ class ToolApprovalRegistry {
 
   private cancel(approvalIds: readonly string[], reason: string): number {
     const aborted: AbortedApproval[] = []
+
     for (const approvalId of approvalIds) {
       const registration = this.dispatch(approvalId, { approved: false, reason })
+
       if (registration) aborted.push({ ...registration, approvalId, reason })
     }
+
     // Notify after the sweep so listeners can register new approvals.
     for (const entry of aborted) this._onAborted.fire(entry)
+
     return aborted.length
   }
 

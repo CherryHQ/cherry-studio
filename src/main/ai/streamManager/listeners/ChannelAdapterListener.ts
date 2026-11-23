@@ -13,6 +13,7 @@ import { StreamReplyText } from './StreamReplyText'
 
 const logger = loggerService.withContext('ChannelAdapterListener')
 const INCOMPLETE_CITATION_MARKER_PATTERN = /[ \t]?\[(?:c(?:i(?:t(?:e(?::[\w-]*)?)?)?)?)?$/
+
 // Sanitizing re-scans the whole reply, so coalesce deltas instead of paying that per chunk.
 const LIVE_UPDATE_INTERVAL_MS = 250
 
@@ -70,8 +71,10 @@ export class ChannelAdapterListener implements StreamListener {
 
   private pushLiveUpdate(): void {
     this.liveUpdateTimer = undefined
+
     // The stream manager prunes a retired adapter without a terminal callback, so this timer can outlive it.
     if (!this.isAlive()) return
+
     // Best-effort streaming update; adapter chooses to throttle. Sanitize here — this is
     // the live delivery path that reaches the IM platform, so secrets (keys/tokens) must
     // be redacted before they leave.
@@ -102,6 +105,7 @@ export class ChannelAdapterListener implements StreamListener {
 
     try {
       const handled = await this.completeStream(text, status)
+
       if (!handled && text) {
         await this.deliver(status === 'paused' ? `${text}\n\n_(${t('common.channel_stopped')})_` : text)
       }
@@ -117,11 +121,14 @@ export class ChannelAdapterListener implements StreamListener {
   async onError(result: StreamErrorResult): Promise<void> {
     if (this.settled) return
     this.settle()
+
     try {
       const error = sanitizeChannelOutput(result.error.message ?? t('common.channel_message_processing_error')).text
+
       const handled = await this.adapter.onStreamError(this.platformChatId, error, this.responseOptions, {
         suppressDelivery: this.suppressErrorMessage
       })
+
       if (!handled && !this.suppressErrorMessage) {
         await this.deliver(t('common.channel_error', { error }))
       }
