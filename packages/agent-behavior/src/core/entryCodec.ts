@@ -1,6 +1,6 @@
-import type { ItemId, JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
+import type { ItemId, ThreadId } from '@cherrystudio/agent-runtime'
 
-import { type Fields, isFields } from './args'
+import type { Fields } from './args'
 import {
   type DeliveredRun,
   ENTRY_KINDS,
@@ -21,14 +21,20 @@ import {
   type UsageFact
 } from './facts'
 
-export type EncodedEntry = { readonly kind: EntryKind; readonly data: JsonValue }
+export type EncodedEntry = { readonly kind: EntryKind; readonly data: Fields }
 
 export type RawEntry = {
   readonly id: ItemId
   readonly kind: string
-  readonly data: JsonValue | undefined
+  readonly data: unknown
   readonly text?: string
 }
+
+// oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Native extension records contain unvalidated values; individual decoders check only the fields they consume.
+type RawFields = { readonly [field: string]: unknown }
+
+const isRawFields = (value: unknown): value is RawFields =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 type SummaryUsage = Extract<PolicyRecord, { readonly type: 'summary-usage' }>['value']
 
@@ -65,13 +71,12 @@ const STOP_CAUSES: Members<TurnStop['cause']> = {
   'goal-withdraw': true
 }
 
-const isMember = <T extends string>(value: JsonValue, members: Members<T>): boolean =>
+const isMember = <T extends string>(value: unknown, members: Members<T>): value is T =>
   typeof value === 'string' && Object.hasOwn(members, value)
 
-const optionalGoalId = (value: JsonValue | undefined): boolean =>
-  value === undefined || value === null || typeof value === 'string'
+const optionalGoalId = (value: unknown): boolean => value === undefined || value === null || typeof value === 'string'
 
-const isOptionalMember = <T extends string>(value: JsonValue | undefined, members: Members<T>): boolean =>
+const isOptionalMember = <T extends string>(value: unknown, members: Members<T>): value is T | undefined =>
   value === undefined || isMember(value, members)
 
 const withKey = (fields: Fields, key: string | undefined): Fields => (key === undefined ? fields : { ...fields, key })
@@ -115,7 +120,7 @@ export function decodeEntry(entry: RawEntry): HistoryEntry | undefined {
   // Status and message markers may store no data; every other kind then fails its own field checks.
   const data = entry.data ?? {}
 
-  if (!isFields(data)) return undefined
+  if (!isRawFields(data)) return undefined
   const { key, ...fields } = data
 
   if (key !== undefined && typeof key !== 'string') return undefined
@@ -128,7 +133,7 @@ export function decodeEntry(entry: RawEntry): HistoryEntry | undefined {
   return marker ? { kind: 'marker', id: entry.id, ...keyed, marker, text: entry.text ?? '' } : undefined
 }
 
-function decodeRecord(kind: string, f: Fields): PolicyRecord | undefined {
+function decodeRecord(kind: string, f: RawFields): PolicyRecord | undefined {
   switch (kind) {
     case ENTRY_KINDS.summaryUsage: {
       const fields: readonly (keyof UsageFact)[] = [
@@ -142,9 +147,10 @@ function decodeRecord(kind: string, f: Fields): PolicyRecord | undefined {
 
       const usage = f.usage
 
+      // SAFETY: This branch requires valid owner fields and all six finite, nonnegative usage fields in the input object.
       return (f.goalId === null || typeof f.goalId === 'string') &&
         (f.goalRoundId === undefined || typeof f.goalRoundId === 'string') &&
-        isFields(usage) &&
+        isRawFields(usage) &&
         fields.every((key) => typeof usage[key] === 'number' && Number.isFinite(usage[key]) && usage[key] >= 0)
         ? { type: 'summary-usage', value: f as SummaryUsage }
         : undefined
@@ -162,6 +168,7 @@ function decodeRecord(kind: string, f: Fields): PolicyRecord | undefined {
     }
 
     case ENTRY_KINDS.goalNotice:
+      // SAFETY: The stored notice has a string text and an own member of the allowed notice-level union.
       return typeof f.text === 'string' && isMember(f.level, NOTICE_LEVELS)
         ? { type: 'goal-notice', value: f as GoalNotice }
         : undefined
@@ -176,6 +183,7 @@ function decodeRecord(kind: string, f: Fields): PolicyRecord | undefined {
         ? { type: 'subagent-run', value: f as SubagentRunRecord }
         : undefined
     case ENTRY_KINDS.subagentOrigin:
+      // SAFETY: All four fields required by SubagentOrigin pass the scalar checks before this branch is selected.
       return typeof f.parentToolCallId === 'string' &&
         typeof f.description === 'string' &&
         typeof f.modelKey === 'string' &&
@@ -183,14 +191,17 @@ function decodeRecord(kind: string, f: Fields): PolicyRecord | undefined {
         ? { type: 'subagent-origin', value: f as SubagentOrigin }
         : undefined
     case ENTRY_KINDS.plan:
+      // SAFETY: The stored plan's required active and at fields are checked as boolean and number.
       return typeof f.active === 'boolean' && typeof f.at === 'number'
         ? { type: 'plan', value: f as PlanState }
         : undefined
     case ENTRY_KINDS.turnStop:
+      // SAFETY: The stored stop has a numeric timestamp and a cause from the allowed stop-cause union.
       return typeof f.at === 'number' && isMember(f.cause, STOP_CAUSES)
         ? { type: 'turn-stop', value: f as TurnStop }
         : undefined
     case ENTRY_KINDS.idleDriverExit:
+      // SAFETY: The generation field is the complete record contract and is checked as a number.
       return typeof f.generation === 'number'
         ? { type: 'idle-driver-exit', value: f as { readonly generation: number } }
         : undefined
@@ -214,9 +225,10 @@ function decodeRecord(kind: string, f: Fields): PolicyRecord | undefined {
   }
 }
 
-function decodeMarker(kind: string, f: Fields): MarkerFact | undefined {
+function decodeMarker(kind: string, f: RawFields): MarkerFact | undefined {
   switch (kind) {
     case ENTRY_KINDS.goalRound:
+      // SAFETY: The stored round's required scalar fields and round-kind member are checked before this branch is selected.
       return typeof f.id === 'string' &&
         typeof f.goalId === 'string' &&
         typeof f.revision === 'number' &&
@@ -240,19 +252,20 @@ function decodeMarker(kind: string, f: Fields): MarkerFact | undefined {
 }
 
 /** Keeps what a notification delivers today; the per-run `usage` older entries carry is dropped (R3). */
-function decodeRuns(list: JsonValue): DeliveredRun[] | undefined {
+function decodeRuns(list: unknown): DeliveredRun[] | undefined {
   if (!Array.isArray(list)) return undefined
   const runs: DeliveredRun[] = []
 
   for (const item of list) {
-    if (!isFields(item)) return undefined
+    if (!isRawFields(item)) return undefined
     const { sessionId, run, outcome, stoppedBy } = item
 
     if (typeof sessionId !== 'string' || typeof run !== 'number' || !isMember(outcome, OUTCOMES)) return undefined
 
     if (!isOptionalMember(stoppedBy, STOPPERS)) return undefined
-    const delivered = { sessionId: sessionId as ThreadId, run, outcome: outcome as SubagentOutcome }
-    runs.push(stoppedBy === undefined ? delivered : { ...delivered, stoppedBy: stoppedBy as SubagentStopper })
+
+    const delivered = { sessionId: sessionId as ThreadId, run, outcome }
+    runs.push(stoppedBy === undefined ? delivered : { ...delivered, stoppedBy })
   }
 
   return runs
