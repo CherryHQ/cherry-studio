@@ -218,12 +218,14 @@ export const normalizeShortcutToken = (value: string): ShortcutToken | undefined
   const letterMatch = trimmed.match(/^Key([A-Z])$/)
 
   if (letterMatch) {
+    // SAFETY: The anchored capture is one uppercase ASCII letter, all of which are in SHORTCUT_LETTERS.
     return letterMatch[1] as ShortcutLetter
   }
 
   const digitMatch = trimmed.match(/^(?:Digit|Numpad)(\d)$/)
 
   if (digitMatch) {
+    // SAFETY: The anchored capture is one ASCII digit, all of which are in SHORTCUT_DIGITS.
     return digitMatch[1] as ShortcutDigit
   }
 
@@ -250,7 +252,6 @@ export const normalizeShortcutToken = (value: string): ShortcutToken | undefined
   return undefined
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Stored shortcut bindings may contain invalid tokens; this boundary validates the whole binding.
 export const normalizeShortcutBinding = (value: unknown): ShortcutBinding => {
   if (!Array.isArray(value)) {
     return []
@@ -323,10 +324,7 @@ const getEventKeyToken = (event: KeyboardEventLike) => {
   return token && !isShortcutModifier(token) ? token : undefined
 }
 
-export const getShortcutBindingFromKeyboardEvent = (
-  event: KeyboardEventLike,
-  platform?: 'darwin' | 'win32' | 'linux'
-): ShortcutBinding => {
+export const getShortcutBindingFromKeyboardEvent = (event: KeyboardEventLike, platform?: string): ShortcutBinding => {
   const binding: ShortcutToken[] = []
 
   if (platform === 'darwin') {
