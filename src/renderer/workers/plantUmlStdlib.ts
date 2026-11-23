@@ -31,7 +31,7 @@ function toStdlibLines(source: string): string[] {
     .map((line) => (line.startsWith("'") ? line : line.replace(C4_UNPREFIXED_SWITCH, '$$$1')))
 }
 
-const C4_FILES: Record<string, string> = {
+const C4_FILES = {
   c4,
   c4_component: c4Component,
   c4_container: c4Container,
@@ -41,9 +41,12 @@ const C4_FILES: Record<string, string> = {
   c4_sequence: c4Sequence
 }
 
-const BUNDLES: Record<string, () => Record<string, string[]>> = {
-  'c4.min.js': () => Object.fromEntries(Object.entries(C4_FILES).map(([file, source]) => [file, toStdlibLines(source)]))
-}
+const BUNDLES = new Map<string, () => Record<string, string[]>>([
+  [
+    'c4.min.js',
+    () => Object.fromEntries(Object.entries(C4_FILES).map(([file, source]) => [file, toStdlibLines(source)]))
+  ]
+])
 
 declare global {
   // The bundled PlantUML engine worker reads `PLANTUML_STDLIB[name][file]` on the worker global object.
@@ -53,7 +56,7 @@ declare global {
 
 /** Registers a bundled library when the engine requests it; returns false for libraries that are not bundled. */
 export function loadPlantUmlStdlib(resource: string): boolean {
-  const bundle = BUNDLES[resource.toLowerCase()]
+  const bundle = BUNDLES.get(resource.toLowerCase())
   if (!bundle) return false
   const registry = (globalThis.PLANTUML_STDLIB ??= {})
   registry[resource.slice(0, -'.min.js'.length).toLowerCase()] = bundle()
