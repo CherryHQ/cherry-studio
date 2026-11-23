@@ -6,7 +6,7 @@ import path from 'node:path'
 import { loggerService } from '@logger'
 import { type Disposable, Emitter } from '@main/core/lifecycle'
 import { getErrorCode } from '@main/utils/error'
-import type { AbsoluteFilePath } from '@shared/types/file'
+import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import {
   type DirectoryTreeOptions,
   type SerializedTreeNode,
@@ -84,8 +84,8 @@ async function statQuiet(absPath: string): Promise<TreeNodeStats | undefined> {
   }
 }
 
-async function findNearestExistingDirectory(absPath: string): Promise<string> {
-  let candidate = normalizePath(path.posix.dirname(absPath))
+async function findNearestExistingDirectory(absPath: AbsoluteFilePath): Promise<AbsoluteFilePath> {
+  let candidate = AbsoluteFilePathSchema.parse(normalizePath(path.dirname(absPath)))
 
   while (true) {
     try {
@@ -96,7 +96,7 @@ async function findNearestExistingDirectory(absPath: string): Promise<string> {
       if (getErrorCode(error) !== 'ENOENT') throw error
     }
 
-    const parent = normalizePath(path.posix.dirname(candidate))
+    const parent = AbsoluteFilePathSchema.parse(normalizePath(path.dirname(candidate)))
 
     if (parent === candidate) {
       throw new Error(`No existing directory found above ${absPath}`)
@@ -152,8 +152,8 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
   private watcher: ObservationLease | null = null
   private watcherClosePromise: Promise<void> | null = null
   private readonly options: ResolvedTreeOptions
-  private readonly rootPath: string
-  private watcherRootPath: string
+  private readonly rootPath: AbsoluteFilePath
+  private watcherRootPath: AbsoluteFilePath
   // Loaded once during `init()`; what the user's `.gitignore` (plus the
   // always-on `.git` exclusion) says to skip. `null` when the caller
   // opted out via `respectGitignore: false` or the file isn't readable.
@@ -177,7 +177,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     options: ResolvedTreeOptions,
     private readonly observations: Pick<FileObservationService, 'acquire'>
   ) {
-    this.rootPath = normalizePath(rootPath)
+    this.rootPath = AbsoluteFilePathSchema.parse(normalizePath(path.resolve(rootPath)))
     this.watcherRootPath = this.rootPath
     this.options = options
     this.root = new TreeDirRoot(this.rootPath)
@@ -338,7 +338,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
         withStats: undefined
       }
     ])
-    const watcher = this.observations.acquire(key, this.watcherRootPath as AbsoluteFilePath, watchOptions, (ev) => {
+    const watcher = this.observations.acquire(key, this.watcherRootPath, watchOptions, (ev) => {
       if (this.initialEvents) {
         this.initialEvents.push(ev)
       } else {
@@ -644,9 +644,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     this.map.clear()
 
     if (watcher) {
-      this.watcherClosePromise = watcher
-        .disposeAsync()
-        .catch((err) => logger.error('Watcher close failed', err as Error))
+      this.watcherClosePromise = watcher.disposeAsync().catch((err) => logger.error('Watcher close failed', err))
     }
   }
 
@@ -669,9 +667,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     this.map.clear()
 
     if (watcher) {
-      this.watcherClosePromise = watcher
-        .disposeAsync()
-        .catch((err) => logger.error('Watcher close failed', err as Error))
+      this.watcherClosePromise = watcher.disposeAsync().catch((err) => logger.error('Watcher close failed', err))
       await this.watcherClosePromise
     }
   }
@@ -688,6 +684,7 @@ export async function createDirectoryTree(
 ): Promise<DirectoryTreeBuilder> {
   const resolved = resolveOptions(options)
   const builder = new DirectoryTreeBuilderImpl(rootPath, resolved, observations)
+
   try {
     await builder.init()
 
