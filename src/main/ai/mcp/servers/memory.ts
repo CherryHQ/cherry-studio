@@ -66,6 +66,7 @@ class KnowledgeGraphManager {
   public static async create(memoryPath: string): Promise<KnowledgeGraphManager> {
     const manager = new KnowledgeGraphManager(memoryPath)
     await fs.mkdir(path.dirname(manager.memoryPath), { recursive: true })
+
     return manager
   }
 
@@ -73,7 +74,7 @@ class KnowledgeGraphManager {
     try {
       return await realpath(this.memoryPath)
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return this.memoryPath
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return this.memoryPath
       throw error
     }
   }
@@ -83,7 +84,7 @@ class KnowledgeGraphManager {
     try {
       data = await fs.readFile(target, 'utf-8')
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { entities: [], relations: [] }
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return { entities: [], relations: [] }
       throw error
     }
     if (data.trim() === '') return { entities: [], relations: [] }
@@ -92,10 +93,7 @@ class KnowledgeGraphManager {
     } catch (error) {
       const backupPath = `${target}.corrupt-${Date.now()}`
       await fs.rename(target, backupPath)
-      logger.error(
-        `Failed to parse memory file, moved it to ${backupPath} and started with an empty graph:`,
-        error as Error
-      )
+      logger.error(`Failed to parse memory file, moved it to ${backupPath} and started with an empty graph:`, error)
       return { entities: [], relations: [] }
     }
   }
@@ -117,7 +115,7 @@ class KnowledgeGraphManager {
           )
           await atomicWriteFile(target, JSON.stringify(graph, null, 2), { mode })
         } catch (error) {
-          logger.error('Failed to save knowledge graph:', error as Error)
+          logger.error('Failed to save knowledge graph:', error)
           throw error
         }
       }
@@ -263,7 +261,6 @@ export function createMemoryEndpoint(envPath = ''): BuiltinMcpEndpoint {
       : path.resolve(envPath) // Use path.resolve for relative paths based on CWD
     : getDefaultMemoryPath()
 
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Graph loading and persistence can reject arbitrary values; log the failure before marking this manager unavailable.
   const manager = KnowledgeGraphManager.create(memoryPath).catch((error: unknown) => {
     logger.error('Failed to initialize KnowledgeGraphManager:', { error })
 
@@ -290,7 +287,6 @@ export function createMemoryEndpoint(envPath = ''): BuiltinMcpEndpoint {
 }
 
 function registerMemoryTools(server: McpServer, getManager: () => Promise<KnowledgeGraphManager>): void {
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Graph tools return different result shapes; this common encoder preserves their JSON fields and omission semantics.
   const json = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }] })
   const text = (value: string) => ({ content: [{ type: 'text' as const, text: value }] })
 

@@ -50,7 +50,6 @@ class ObservabilitySinkRegistry {
 
   writeRawOtlpPayload(
     otlpPath: Parameters<NonNullable<ObservabilitySink['writeRawOtlpPayload']>>[0],
-    // oxlint-disable-next-line quality/no-unknown-parameters -- Preserve raw OTLP payloads for each sink before adapter conversion; callSink isolates serialization failures.
     payload: unknown
   ): void {
     for (const sink of this.sinks.values()) {
@@ -64,11 +63,11 @@ class ObservabilitySinkRegistry {
 
       if (result && typeof result.catch === 'function') {
         void result.catch((error) => {
-          logger.warn(`Observability sink ${sink.id} failed ${operation}`, error as Error)
+          logger.warn(`Observability sink ${sink.id} failed ${operation}`, error)
         })
       }
     } catch (error) {
-      logger.warn(`Observability sink ${sink.id} failed ${operation}`, error as Error)
+      logger.warn(`Observability sink ${sink.id} failed ${operation}`, error)
     }
   }
 }

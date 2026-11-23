@@ -176,7 +176,7 @@ function endRootSpan(exec: StreamExecution, outcome: 'ok' | 'aborted' | 'error',
 
     span.end()
   } catch (err) {
-    logger.warn('Failed to end root span', err as Error)
+    logger.warn('Failed to end root span', err)
   }
 }
 
@@ -375,11 +375,11 @@ function withCompactionAnchors(message: CherryUIMessage, exec: StreamExecution):
 function ensureTerminalFinalMessage(exec: StreamExecution): CherryUIMessage {
   if (exec.finalMessage) return withCompactionAnchors(exec.finalMessage, exec)
 
-  const finalMessage = {
+  const finalMessage: CherryUIMessage = {
     id: exec.anchorMessageId ?? randomUUID(),
     role: 'assistant',
     parts: []
-  } as CherryUIMessage
+  }
 
   exec.finalMessage = finalMessage
 
@@ -387,9 +387,10 @@ function ensureTerminalFinalMessage(exec: StreamExecution): CherryUIMessage {
 }
 
 function toolNameFromApprovalChunk(chunk: UIMessageChunk): string | undefined {
-  const metadata = (chunk as { providerMetadata?: { cherry?: { toolName?: unknown } } }).providerMetadata
+  const metadata = 'providerMetadata' in chunk ? chunk.providerMetadata : undefined
+  const toolName = metadata?.cherry?.toolName
 
-  return typeof metadata?.cherry?.toolName === 'string' ? metadata.cherry.toolName : undefined
+  return typeof toolName === 'string' ? toolName : undefined
 }
 
 /**
@@ -1969,7 +1970,6 @@ export class AiStreamManager extends BaseService {
     modelId: ExecutionId,
     error: SerializedError,
     expectedExecution?: StreamExecution,
-    // oxlint-disable-next-line quality/no-unknown-parameters -- Provider setup and stream catches retain arbitrary rejection values beside serialized UI errors; prompt listeners need the original failure.
     originalError?: unknown
   ): Promise<void> {
     const stream = this.activeStreams.get(topicId)
@@ -2906,7 +2906,6 @@ export class AiStreamManager extends BaseService {
     stream: ActiveStream,
     exec: StreamExecution,
     result: StreamDoneResult | StreamPausedResult | StreamErrorResult,
-    // oxlint-disable-next-line quality/no-unknown-parameters -- Forward the unmodified provider rejection only to prompt-stream error listeners while persistence and cleanup keep their established ordering.
     originalError?: unknown
   ): Promise<void> {
     const dead: string[] = []

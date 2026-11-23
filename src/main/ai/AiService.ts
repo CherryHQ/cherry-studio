@@ -150,20 +150,26 @@ export function resolveRequiredNativeFileSupport(
   const required: MutableNativeFileSupport = { ...NO_NATIVE_FILE_REQUIREMENTS }
 
   for (const message of messages) {
-    const m = message as { parts?: unknown[]; content?: unknown }
-    const parts = Array.isArray(m.parts) ? m.parts : Array.isArray(m.content) ? m.content : []
+    if (typeof message !== 'object' || message === null) continue
+
+    const parts: readonly unknown[] =
+      'parts' in message && Array.isArray(message.parts)
+        ? message.parts
+        : 'content' in message && Array.isArray(message.content)
+          ? message.content
+          : []
 
     for (const part of parts) {
-      const p = part as { type?: string; mediaType?: string }
+      if (typeof part !== 'object' || part === null || !('type' in part)) continue
 
-      if (p.type === 'image' && primarySupport.image) required.image = true
+      if (part.type === 'image' && primarySupport.image) required.image = true
 
-      if (p.type !== 'file' || typeof p.mediaType !== 'string') continue
+      if (part.type !== 'file' || !('mediaType' in part) || typeof part.mediaType !== 'string') continue
 
-      if (p.mediaType.startsWith('image/') && primarySupport.image) required.image = true
-      else if (p.mediaType.startsWith('video/') && primarySupport.video) required.video = true
-      else if (p.mediaType.startsWith('audio/') && primarySupport.audio) required.audio = true
-      else if (p.mediaType === 'application/pdf' && primarySupport.pdf) required.pdf = true
+      if (part.mediaType.startsWith('image/') && primarySupport.image) required.image = true
+      else if (part.mediaType.startsWith('video/') && primarySupport.video) required.video = true
+      else if (part.mediaType.startsWith('audio/') && primarySupport.audio) required.audio = true
+      else if (part.mediaType === 'application/pdf' && primarySupport.pdf) required.pdf = true
     }
   }
 
@@ -500,7 +506,7 @@ export class AiService extends BaseService {
     // neither blocks init.
     void installBuiltinSkills()
       .catch((error) => {
-        logger.error('Failed to install built-in skills', error as Error)
+        logger.error('Failed to install built-in skills', error)
       })
       .then(() =>
         skillService.reconcileSkills().catch((error) => {
@@ -1297,7 +1303,7 @@ export class AiService extends BaseService {
     // catch-all (DEFAULT_DIFFUSION_REGISTRATION).
     const wireProviderId =
       sdkConfig.providerId === 'newapi' && sdkConfig.providerOptionsKey === 'google' ? 'google' : sdkConfig.providerId
-    const registration = WIRE_REGISTRY[wireProviderId] ?? DEFAULT_DIFFUSION_REGISTRATION
+    const registration = WIRE_REGISTRY.get(wireProviderId) ?? DEFAULT_DIFFUSION_REGISTRATION
     // OpenAI-compatible models read providerOptions[actualProviderId], not the adapter id.
     const deliveryKey = sdkConfig.providerId === 'openai-compatible' ? sdkConfig.providerOptionsKey : wireProviderId
     const imageProviderOptions = buildVendorProviderOptions(deliveryKey, params, registration, vendorBag)
@@ -1326,7 +1332,9 @@ export class AiService extends BaseService {
 
     if (structured.seed !== undefined) imageOptions.seed = structured.seed
 
-    if (structured.aspectRatio) imageOptions.aspectRatio = structured.aspectRatio as `${number}:${number}`
+    if (structured.aspectRatio) {
+      imageOptions.aspectRatio = structured.aspectRatio as `${number}:${number}`
+    }
 
     if (Object.keys(imageProviderOptions).length > 0) imageOptions.providerOptions = imageProviderOptions
 
@@ -1475,7 +1483,11 @@ export class AiService extends BaseService {
       const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')
 
       if (rejected) throw rejected.reason
-      const inputFileIds = settled.length ? settled.map((r) => (r as PromiseFulfilledResult<string>).value) : undefined
+
+      const inputFileIds = settled.length
+        ? settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
+        : undefined
+
       const maskFileId = request.mask ? await persistInputImage(request.mask) : undefined
       const requestSize = resolveImageRequestSize(structured.size)
 
@@ -1546,6 +1558,7 @@ export class AiService extends BaseService {
     }
 
     if (snapshot.status === 'completed') {
+      // SAFETY: This newly enqueued image job uses the registered abandon-recovery handler whose sole success result is ImageGenerationJobOutput.
       const output = snapshot.output as ImageGenerationJobOutput | null
 
       return { files: output?.files ?? [] }
@@ -1620,10 +1633,9 @@ export class AiService extends BaseService {
     const callerHeaders = request.requestOptions?.headers
 
     const headers = callerHeaders
-      ? (Object.fromEntries(Object.entries(callerHeaders).filter(([, value]) => value !== undefined)) as Record<
-          string,
-          string
-        >)
+      ? Object.fromEntries(
+          Object.entries(callerHeaders).filter((entry): entry is [string, string] => entry[1] !== undefined)
+        )
       : undefined
 
     const rerankParams: RerankParams = {
@@ -1838,12 +1850,12 @@ export class AiService extends BaseService {
           // with the caller's key, no job row, no result download.
           const vendorTransport = imageSupport?.modes?.[probeMode]?.vendorTransport
           probe = (async () => {
-            const { config } = await resolveProviderAiSdkConfig(provider, model, {
+            const { config, imageTransportConfig } = await resolveProviderAiSdkConfig(provider, model, {
               apiKeyOverride: request.apiKeyOverride
             })
 
             const wireModelId = resolveWireModelId(model, resolveEffectiveEndpoint(provider, model).endpointType)
-            const transport = resolveImageTransport(config.providerId, wireModelId, config.providerSettings)
+            const transport = resolveImageTransport(imageTransportConfig, wireModelId)
 
             if (!transport) {
               throw new Error(`Image health check: no transport for '${config.providerId}' (model '${wireModelId}')`)

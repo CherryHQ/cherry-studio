@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 
 import {
+  isCallToolResult,
   isInputRequiredResult,
   SdkHttpError,
   SseError,
@@ -37,7 +38,6 @@ import { WindowType } from '@main/core/window/types'
 import { t } from '@main/i18n'
 import { clampImageForModel } from '@main/utils/image'
 import { isMcpToolDisabledBySource } from '@shared/ai/tools/mcpSourcePolicy'
-import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { UniqueModelIdSchema } from '@shared/data/types/model'
@@ -134,7 +134,7 @@ export const McpGetResourcePayloadSchema = z.object({
 })
 
 const logger = loggerService.withContext('McpRuntimeService')
-const mcpStatusCacheKey = (serverId: string): SharedCacheKey => `mcp.status.${serverId}`
+const mcpStatusCacheKey = (serverId: string): `mcp.status.${string}` => `mcp.status.${serverId}`
 const MCP_CONNECT_TIMEOUT_FLOOR_MS = 180_000
 const MCP_CONNECT_RETRY_BASE_MS = 10_000
 const MCP_CONNECT_MAX_ATTEMPTS = 5
@@ -151,26 +151,45 @@ function canAuthorizeInteractively(requestContext?: McpInteractionContext | null
 }
 
 /** Delay before the next automatic connect; Infinity waits for restart or a config change. */
-// oxlint-disable-next-line quality/no-unknown-parameters -- Connection and health promises can reject with arbitrary values; only recognized SDK authentication/HTTP failures stop automatic retries.
 export function connectRetryDelayMs(error: unknown, attempts: number): number {
   if (attempts >= MCP_CONNECT_MAX_ATTEMPTS) return Infinity
 
-  for (let cause = error, depth = 0; cause && depth < 5; cause = (cause as Error).cause, depth++) {
+  for (let cause = error, depth = 0; cause && depth < 5; depth++) {
     if (UnauthorizedError.isInstance(cause)) return Infinity
     const status = SseError.isInstance(cause) ? cause.code : SdkHttpError.isInstance(cause) ? cause.status : undefined
 
     if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) return Infinity
+    cause = (typeof cause === 'object' || typeof cause === 'function') && 'cause' in cause ? cause.cause : undefined
   }
 
   return MCP_CONNECT_RETRY_BASE_MS * 2 ** (attempts - 1)
 }
 
+function normalizeMcpLogLevel(level: string): McpServerLogEntry['level'] {
+  switch (level) {
+    case 'debug':
+    case 'info':
+    case 'warn':
+    case 'error':
+    case 'stderr':
+    case 'stdout':
+      return level
+    case 'warning':
+      return 'warn'
+    case 'critical':
+    case 'alert':
+    case 'emergency':
+      return 'error'
+    case 'notice':
+    default:
+      return 'info'
+  }
+}
+
 interface PendingInteraction {
   windowId: WindowId
-  // oxlint-disable-next-line quality/no-unknown-parameters -- The IPC response envelope leaves value untyped; the server-requested elicitation JSON schema validates accepted form content.
   validate?: (value: unknown) => boolean
   resolve(response: McpInteractionResponse): void
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Pending interactions reject with arbitrary AbortSignal.reason values as well as window/runtime shutdown errors.
   reject(error: unknown): void
   cleanup(): void
 }
@@ -182,11 +201,9 @@ type McpToolListChangedEvent = {
   tools: Tool[]
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Server log data, caught transport failures and tool arguments have independent schemas; redact before publishing serializable diagnostics.
 export function redactSensitive(input: unknown): Serializable {
   const maxStringLength = 300
 
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Nested diagnostic fields may include cycles, functions, bigints or secrets; each value must be inspected before serialization.
   const redact = (value: unknown, seen: WeakSet<object>): Serializable => {
     if (value == null) return null
 
@@ -338,7 +355,6 @@ export class McpRuntimeService extends BaseService {
     return mcpServerService.getById(serverId)
   }
 
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Connection, health and catalog catches supply arbitrary failures; normalize only their display message for the status cache.
   public setServerStatus(serverId: string, state: McpRuntimeState, error?: unknown, authorizing?: boolean): void {
     if (this.removedServerIds.has(serverId)) return
 
@@ -347,7 +363,7 @@ export class McpRuntimeService extends BaseService {
 
     const cacheService = application.get('CacheService')
     const key = mcpStatusCacheKey(serverId)
-    const current = cacheService.getShared(key) as McpRuntimeStatus | undefined
+    const current = cacheService.getShared(key)
 
     if (current && current.state === state && current.lastError === lastError && current.authorizing === authorizing)
       return
@@ -388,7 +404,9 @@ export class McpRuntimeService extends BaseService {
 
   private isServerKeyForId(serverKey: string, serverId: string): boolean {
     try {
-      return (JSON.parse(serverKey) as { id?: unknown }).id === serverId
+      const parsed: unknown = JSON.parse(serverKey)
+
+      return parsed !== null && typeof parsed === 'object' && 'id' in parsed && parsed.id === serverId
     } catch {
       return false
     }
@@ -440,7 +458,7 @@ export class McpRuntimeService extends BaseService {
         const redacted = redactSensitive(data)
         this.emitServerLog(server, {
           timestamp: Date.now(),
-          level: level as McpServerLogEntry['level'],
+          level: normalizeMcpLogLevel(level),
           message: safeSerialize(redacted) ?? 'No data',
           data: redacted,
           source: source || 'server'
@@ -463,6 +481,7 @@ export class McpRuntimeService extends BaseService {
       return createInProcessMcpConnection({
         appVersion: app.getVersion(),
         endpoint: await createBuiltinMcpEndpoint(
+          // SAFETY: mcpTransportKind selects inMemory only for names recognized by the builtin implementation catalog.
           server.name as BuiltinMcpServerName,
           [...(server.args || [])],
           server.env || {}
@@ -497,7 +516,6 @@ export class McpRuntimeService extends BaseService {
     })
   }
 
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Request/connect/health catches include SDK failures and caller cancellation reasons; classification must preserve the original thrown value.
   private logFailure(server: McpServer, operation: string, error: unknown, signal?: AbortSignal): void {
     const failure = classifyMcpFailure(
       error,
@@ -649,7 +667,6 @@ export class McpRuntimeService extends BaseService {
     return waitForConnection(initialize, signal)
   }
 
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Failed connect and health promises supply the exact rejection retained by the retry gate and rethrown to subsequent callers.
   private recordConnectionFailure(server: McpServer, error: unknown, interactive: boolean): void {
     const serverKey = this.getServerKey(server)
     const attempts = (this.connectFailures.get(serverKey)?.attempts ?? 0) + 1
@@ -849,7 +866,6 @@ export class McpRuntimeService extends BaseService {
 
   public async callToolById(
     toolId: string,
-    // oxlint-disable-next-line quality/no-unknown-parameters -- Dynamic MCP tools accept caller objects or JSON strings; callToolByServer normalizes strings before the selected connection handles tool arguments.
     params: unknown,
     callId?: string,
     interactionContext?: McpInteractionContext,
@@ -908,7 +924,8 @@ export class McpRuntimeService extends BaseService {
             try {
               normalizedArgs = JSON.parse(normalizedArgs)
             } catch (error) {
-              throw new McpConfigurationError(`Invalid JSON tool arguments for ${name}: ${(error as Error).message}`)
+              if (!(error instanceof SyntaxError)) throw error
+              throw new McpConfigurationError(`Invalid JSON tool arguments for ${name}: ${error.message}`)
             }
           }
         }
@@ -1040,8 +1057,8 @@ export class McpRuntimeService extends BaseService {
       options.signal
     )
 
-    if (method === 'tools/call' && !isInputRequiredResult(result) && 'content' in result) {
-      return clampToolResultImages(result as CallToolResult, getServerLogger(server))
+    if (method === 'tools/call' && !isInputRequiredResult(result) && isCallToolResult(result)) {
+      return clampToolResultImages(result, getServerLogger(server))
     }
 
     return result
@@ -1387,7 +1404,6 @@ export class McpRuntimeService extends BaseService {
         resolve(response)
       }
 
-      // oxlint-disable-next-line quality/no-unknown-parameters -- AbortSignal.reason is arbitrary; settle once and remove interaction listeners before forwarding that original rejection.
       const fail = (error: unknown) => {
         if (settled) return
         settled = true
@@ -1562,10 +1578,7 @@ export class McpRuntimeService extends BaseService {
     try {
       return mcpServerService.list({ id: serverId }).items.length > 0
     } catch (error) {
-      logger.warn(
-        `Row-existence check failed for server ${serverId}; treating the row as still present`,
-        error as Error
-      )
+      logger.warn(`Row-existence check failed for server ${serverId}; treating the row as still present`, error)
 
       return true
     }
@@ -1587,14 +1600,14 @@ export class McpRuntimeService extends BaseService {
       try {
         application.get('McpCatalogService').clearSharedToolsCache(server.id)
       } catch (error) {
-        getServerLogger(server).error('Post-removal tools cache cleanup failed', error as Error)
+        getServerLogger(server).error('Post-removal tools cache cleanup failed', error)
       }
 
       try {
         if (rowDeleted) application.get('CacheService').deleteShared(mcpStatusCacheKey(server.id))
         else this.setServerStatus(server.id, 'disabled')
       } catch (error) {
-        getServerLogger(server).error('Post-removal status cleanup failed', error as Error)
+        getServerLogger(server).error('Post-removal status cleanup failed', error)
       }
     }
 
@@ -1606,7 +1619,7 @@ export class McpRuntimeService extends BaseService {
           await deleteOAuthStorage(oauthServerUrlHash(server.baseUrl), application.getPath('feature.mcp.oauth'))
         }
       } catch (error) {
-        getServerLogger(server).error('Failed to clean OAuth storage', error as Error)
+        getServerLogger(server).error('Failed to clean OAuth storage', error)
       }
     }
 
