@@ -12,7 +12,7 @@
  * Electron dialog, with no validation layer of its own. Introducing
  * `AbsoluteFilePathSchema.parse()` would add new throw sites to a module that is
  * already `@deprecated` and slated for deletion, changing v1 behavior instead of
- * migrating it. The casts only feed `getFileType` (extension reads). */
+ * migrating it. The casts only feed `getFileType` (extension/content classification). */
 import * as fs from 'fs'
 import { writeFileSync } from 'fs'
 import { readFile } from 'fs/promises'
@@ -27,6 +27,7 @@ import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 import { assertOutsideManagedStorageMutation } from '@main/services/file'
 import { validateNotesDirectory as validateNotesDirectoryPath } from '@main/services/notesDirectory'
+import { getErrorMessage } from '@main/utils/error'
 import { getFileType } from '@main/utils/file'
 import { extractLegacyDocText } from '@main/utils/legacyDoc'
 import { checkName, getName, readTextFileWithAutoEncoding, sanitizeFilename } from '@main/utils/legacyFile'
@@ -170,7 +171,7 @@ class FileStorage {
     try {
       await shell.trashItem(nativePath)
     } catch (error) {
-      logger.warn(`Failed to move item to trash, deleting permanently: ${nativePath}`, error as Error)
+      logger.warn(`Failed to move item to trash, deleting permanently: ${nativePath}`, error)
       await fs.promises.rm(nativePath, { recursive: true, force: true })
     }
   }
@@ -189,7 +190,7 @@ class FileStorage {
       await this.trashOrRemove(nativePath)
       logger.debug(`External file moved to trash successfully: ${nativePath}`)
     } catch (error) {
-      logger.error('Failed to delete external file:', error as Error)
+      logger.error('Failed to delete external file:', error)
       throw error
     }
   }
@@ -208,7 +209,7 @@ class FileStorage {
       await this.trashOrRemove(nativePath)
       logger.debug(`External directory moved to trash successfully: ${nativePath}`)
     } catch (error) {
-      logger.error('Failed to delete external directory:', error as Error)
+      logger.error('Failed to delete external directory:', error)
       throw error
     }
   }
@@ -232,7 +233,7 @@ class FileStorage {
       await fs.promises.rename(filePath, newPath)
       logger.debug(`File moved successfully: ${filePath} to ${newPath}`)
     } catch (error) {
-      logger.error('Move file failed:', error as Error)
+      logger.error('Move file failed:', error)
       throw error
     }
   }
@@ -256,7 +257,7 @@ class FileStorage {
       await fs.promises.rename(dirPath, newDirPath)
       logger.debug(`Directory moved successfully: ${dirPath} to ${newDirPath}`)
     } catch (error) {
-      logger.error('Move directory failed:', error as Error)
+      logger.error('Move directory failed:', error)
       throw error
     }
   }
@@ -280,7 +281,7 @@ class FileStorage {
       await fs.promises.rename(filePath, newFilePath)
       logger.debug(`File renamed successfully: ${filePath} to ${newFilePath}`)
     } catch (error) {
-      logger.error('Rename file failed:', error as Error)
+      logger.error('Rename file failed:', error)
       throw error
     }
   }
@@ -304,7 +305,7 @@ class FileStorage {
       await fs.promises.rename(dirPath, newDirPath)
       logger.debug(`Directory renamed successfully: ${dirPath} to ${newDirPath}`)
     } catch (error) {
-      logger.error('Rename directory failed:', error as Error)
+      logger.error('Rename directory failed:', error)
       throw error
     }
   }
@@ -334,7 +335,7 @@ class FileStorage {
         const data = await officeParser.parseOfficeAsync(filePath)
         return data
       } catch (error) {
-        logger.error('Failed to read document file:', error as Error)
+        logger.error('Failed to read document file:', error)
         throw error
       }
     }
@@ -346,7 +347,7 @@ class FileStorage {
         return await fs.promises.readFile(filePath, 'utf-8')
       }
     } catch (error) {
-      logger.error('Failed to read text file:', error as Error)
+      logger.error('Failed to read text file:', error)
       throw new Error(`Failed to read file: ${filePath}.`)
     }
   }
@@ -424,8 +425,8 @@ class FileStorage {
 
       return dirPath
     } catch (error) {
-      logger.error('Failed to create directory:', error as Error)
-      throw new Error(`Failed to create directory: ${dirPath}. Error: ${(error as Error).message}`)
+      logger.error('Failed to create directory:', error)
+      throw new Error(`Failed to create directory: ${dirPath}. Error: ${getErrorMessage(error, 'Unknown error')}`)
     }
   }
 
@@ -467,7 +468,7 @@ class FileStorage {
 
       return null
     } catch (err) {
-      logger.error('[IPC - Error] An error occurred opening the file:', err as Error)
+      logger.error('[IPC - Error] An error occurred opening the file:', err)
 
       return null
     }
@@ -504,10 +505,10 @@ class FileStorage {
       writeFileSync(result.filePath, content, { encoding: 'utf-8' })
 
       return result.filePath
-    } catch (err: any) {
-      logger.error('[IPC - Error] An error occurred saving the file:', err as Error)
+    } catch (err) {
+      logger.error('[IPC - Error] An error occurred saving the file:', err)
 
-      return Promise.reject('An error occurred saving the file: ' + err?.message)
+      return Promise.reject('An error occurred saving the file: ' + getErrorMessage(err, 'Unknown error'))
     }
   }
 
@@ -532,7 +533,7 @@ class FileStorage {
         return true
       }
     } catch (error) {
-      logger.error('[IPC - Error] An error occurred saving the image:', error as Error)
+      logger.error('[IPC - Error] An error occurred saving the image:', error)
     }
 
     return false
@@ -552,7 +553,7 @@ class FileStorage {
 
       return null
     } catch (err) {
-      logger.error('[IPC - Error] An error occurred selecting the folder:', err as Error)
+      logger.error('[IPC - Error] An error occurred selecting the folder:', err)
 
       return null
     }
@@ -635,7 +636,7 @@ class FileStorage {
           fileOperations.push({ sourcePath: filePath, targetPath: finalPath })
         } catch (error) {
           failedFiles += 1
-          logger.error('Failed to prepare file operation:', error as Error, { filePath })
+          logger.error('Failed to prepare file operation:', error, { filePath })
         }
       }
 
@@ -648,7 +649,10 @@ class FileStorage {
             await fs.promises.mkdir(folder, { recursive: true })
           }
         } catch (error) {
-          logger.debug('Folder already exists or creation failed', { folder, error: (error as Error).message })
+          logger.debug('Folder already exists or creation failed', {
+            folder,
+            error: getErrorMessage(error, 'Unknown error')
+          })
         }
       }
 
@@ -695,7 +699,7 @@ class FileStorage {
         failedFiles
       }
     } catch (error) {
-      logger.error('Batch upload failed:', error as Error)
+      logger.error('Batch upload failed:', error)
       throw error
     }
   }
