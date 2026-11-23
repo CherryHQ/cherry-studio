@@ -184,7 +184,7 @@ export function useConfigPanelController({
           gateway
         })
       } catch (err) {
-        logger.error('Failed to inject CLI config on edit:', err as Error)
+        logger.error('Failed to inject CLI config on edit:', err)
 
         // Preference and the external CLI files form one user-visible config. Restore the saved
         // provider snapshot when the external write fails so the UI cannot advertise unapplied values.
@@ -202,7 +202,7 @@ export function useConfigPanelController({
               await deleteProviderConfig(provider.id)
             }
           } catch (rollbackError) {
-            logger.error('Failed to roll back CLI provider config preference:', rollbackError as Error)
+            logger.error('Failed to roll back CLI provider config preference:', rollbackError)
           }
         }
 
@@ -241,7 +241,7 @@ export function useConfigPanelController({
             // Active state must reflect whether managed credentials were cleared.
             await setCurrentProvider(null)
           } catch (err) {
-            logger.error('Failed to clear CLI config on disable:', err as Error)
+            logger.error('Failed to clear CLI config on disable:', err)
             toast.error(t('code.apply_failed'))
           }
 
@@ -281,7 +281,7 @@ export function useConfigPanelController({
           try {
             await setCurrentProvider(provider.id)
           } catch (err) {
-            logger.error('Failed to select CLI provider:', err as Error)
+            logger.error('Failed to select CLI provider:', err)
             toast.error(t('code.apply_failed'))
           }
 
@@ -307,7 +307,7 @@ export function useConfigPanelController({
           await setCurrentProvider(provider.id)
           if (gateway) toast.info(t('code.api_gateway.requires_running'))
         } catch (err) {
-          logger.error('Failed to inject CLI config on enable:', err as Error)
+          logger.error('Failed to inject CLI config on enable:', err)
           toast.error(t('code.apply_failed'))
         }
       })().finally(() => {
@@ -355,7 +355,7 @@ export function useConfigPanelController({
         await applyProviderConfig(provider, { modelId }, true)
         return true
       } catch (error) {
-        logger.error('Failed to select CLI model', error as Error)
+        logger.error('Failed to select CLI model', error)
         toast.error(t('code.apply_failed'))
         return false
       } finally {
