@@ -120,6 +120,7 @@ const PopupContainer = ({ id, apiKey: newApiKey, baseUrl, type, name, open, reso
   const foundProvider = providers.find((p) => p.id === finalId)
   const replace = foundProvider !== undefined && resolution === 'replace'
   const existingApiHost = getProviderHostTopology(foundProvider).primaryBaseUrl
+
   const { data: apiKeysData, isLoading: apiKeysLoading } = useQuery('/providers/:providerId/api-keys', {
     params: { providerId: finalId },
     enabled: foundProvider !== undefined,
@@ -201,6 +202,7 @@ const PopupContainer = ({ id, apiKey: newApiKey, baseUrl, type, name, open, reso
 
     if (!nameChanged && finalApiKey === baseProvider.apiKey && finalApiHost === baseProvider.apiHost) {
       resolve({ updatedProvider: undefined, isNew: !foundProvider, nameOnly: false, displayName })
+
       return
     }
 
@@ -210,6 +212,7 @@ const PopupContainer = ({ id, apiKey: newApiKey, baseUrl, type, name, open, reso
       apiKey: finalApiKey,
       apiHost: finalApiHost
     }
+
     resolve({
       updatedProvider,
       isNew: !foundProvider,

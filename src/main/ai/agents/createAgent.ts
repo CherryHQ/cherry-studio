@@ -50,6 +50,7 @@ export async function createAgent(request: CreateAgentCommand) {
     } catch (error) {
       logger.warn('Failed to provision heartbeat schedule for new agent', { agentId, error })
     }
+
     return agent
   } catch (error) {
     try {
@@ -60,6 +61,7 @@ export async function createAgent(request: CreateAgentCommand) {
         cleanupError
       })
     }
+
     throw error
   }
 }

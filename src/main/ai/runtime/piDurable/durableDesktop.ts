@@ -33,25 +33,31 @@ export async function prepareDurableDesktop(
     input.modelId,
     input.knowledgeBaseIds
   )
+
   await warmAgentMcpToolCatalogs(discovery.agent.mcps ?? [])
+
   const snapshot = await capturePiConnectionSnapshot(
     input.sessionId,
     input.agentId,
     input.modelId,
     input.knowledgeBaseIds
   )
+
   const { session, agent } = snapshot
   const cwd = session.workspace.path
   await prepareAgentSessionWorkspaceDirectory(session)
   let permissionMode = input.permissionModeOverride ?? agent.configuration?.permission_mode ?? 'default'
   let disabled = new Set((agent.disabledTools ?? []).map(normalizePiDisabledToolId))
   const agentDataPath = await ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id)
+
   const mountedServers = resolveMountedMcpServers(agent, {
     browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
     computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
     channelLinked: snapshot.linkedChannel !== null
   })
+
   const mountedPolicies = listBuiltinToolPolicies({ mountedServers })
+
   const policies = (approval: string, enforce = false) =>
     new Set(
       mountedPolicies
@@ -104,13 +110,16 @@ export async function prepareDurableDesktop(
       input.modelId
     )
   )
+
   try {
     const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
+
     const bash = tools.createBashTool({
       commandPrefix: buildPiLoginPathPrefix(getPathFromEnvironment(env))
     })
+
     registry.install(
       native.defineExtension({
         ...coding,
@@ -131,12 +140,14 @@ export async function prepareDurableDesktop(
         registry.install(native.defineExtension({ ...extension, name: `${namespace}/${extension.name}` }))
       }
     }
+
     const environment = new NodeExecutionEnv({
       cwd,
       shellPath: resolvePiShellPath(),
       // Per-call PATH overrides the SDK's inherited environment. Merge the complete PATH here.
       shellEnv: mergePiShellExecutionEnv(env)
     })
+
     const agentConfig: AgentChange = {
       ...(namespace && { extensions: registry.snapshot().installed() }),
       tools: {
@@ -149,6 +160,7 @@ export async function prepareDurableDesktop(
       cwd,
       instructions: prompt.instructions
     }
+
     return {
       snapshot,
       registry,
@@ -185,6 +197,7 @@ export async function prepareDurableDesktop(
         permissionMode = mode
         const names = (current.agent.disabledTools ?? []).map(normalizePiDisabledToolId)
         disabled = active ? new Set([...disabled, ...names]) : new Set(names)
+
         return { signature: current.signature, permissionChanged }
       },
       async close() {

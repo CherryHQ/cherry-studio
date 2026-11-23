@@ -38,7 +38,9 @@ import { readDurableRequest } from './durableRequest'
 import { projectFollowupEdit } from './recoverDurableReplies'
 
 type Binding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
+
 type Behavior = Awaited<ReturnType<typeof createPiBehaviorHost>>
+
 export interface DurableRoot {
   context: AgentSessionContextRow
   input: AgentRuntimeConnectInput
@@ -54,6 +56,7 @@ export interface DurableRoot {
     followups(queue: readonly DurableFollowup[], paused: boolean): void
   }
 }
+
 const logger = loggerService.withContext('DurableBackend')
 
 /** One Harness and its host resources for a native store; connections only borrow root accesses. */
@@ -104,10 +107,12 @@ export class DurableBackend {
       import('@earendil-works/pi-durable'),
       import('@cherrystudio/agent-runtime-pi-durable')
     ])
+
     const owner = new DurableBackend(createRegistry())
     const root = await prepareDurableRoot(context.id)
     if ('status' in root) return root
     let storageOwned = true
+
     try {
       const recovery = discovered ?? (await DurableBackend.readWork(context.backendId, root.storage))
       const pending: DurableRoot[] = []
@@ -126,6 +131,7 @@ export class DurableBackend {
       if (!pending.some((host) => host.context.id === context.id)) await owner.prepare(input, context)
       for (const [thread, nativeId] of recovery.roots) owner.nativeRoots.set(thread, rootContexts.get(nativeId)!)
       storageOwned = false
+
       const created = await createPiDurableRuntime({
         backendId: runtimeId(context.backendId),
         openStorage: async () => root.storage,
@@ -142,6 +148,7 @@ export class DurableBackend {
             getParent: (attributes) => {
               const id = attributes['conversation.id']
               const rootId = typeof id === 'number' && owner.nativeRoots.get(runtimeId(String(id)))
+
               return rootId ? owner.roots.get(rootId)?.input.trace : undefined
             }
           }),
@@ -150,6 +157,7 @@ export class DurableBackend {
           env: (target) => owner.forThread(runtimeId(String(target.conversationId))).desktop.environment,
           conversationCreated: (_tx, record) => {
             const parent = record.owner && owner.nativeRoots.get(runtimeId(String(record.owner.conversationId)))
+
             if (parent) owner.nativeRoots.set(runtimeId(String(record.id)), parent)
           }
         },
@@ -162,6 +170,7 @@ export class DurableBackend {
             const host = owner.forThread(parent.id)
             owner.nativeRoots.set(thread.id, host.context.id)
             const binding = await host.behavior.configureChild({ thread, modelKey })
+
             return {
               ...host.desktop.agentConfig,
               model: { provider: binding.model.provider, modelId: binding.model.id }
@@ -215,6 +224,7 @@ export class DurableBackend {
           if (!owner.models!.getModel(ref.provider, ref.modelId))
             throw new Error('Durable checkpoint model binding is unavailable')
       const host = owner.roots.get(context.id)!
+
       const opened = root.nativeId
         ? await owner.runtime.open({ backendId: runtimeId(context.backendId), id: runtimeId(root.nativeId) })
         : await owner.runtime.create({
@@ -288,6 +298,7 @@ export class DurableBackend {
       }
       const binding = await bindModel(desktop.snapshot.model, desktop.snapshot.provider)
       this.models = binding.modelRuntime
+
       const behavior = await createPiBehaviorHost({
         contextId: context.id,
         input,
@@ -302,6 +313,7 @@ export class DurableBackend {
         usageSessionId: (thread) => this.usageSessionId(thread),
         toolCallIdentity: (call) => this.toolCallIdentity(context.backendId, call)
       })
+
       const host: DurableRoot = {
         context,
         input,
@@ -414,34 +426,46 @@ export class DurableBackend {
   private forThread(thread: ThreadId): DurableRoot {
     const id = this.nativeRoots.get(thread)
     const root = id && this.roots.get(id)
+
     if (!root) throw new Error(`Durable conversation ${thread} has no product host`)
+
     return root
   }
 
   private async usageSessionId(thread: ThreadId): Promise<string> {
     const root = this.forThread(thread)
+
     const find = async (id: ThreadId): Promise<AgentSessionContextRow> => {
       if (id === root.context.nativeThreadId) return root.context
       const opened = await this.runtime.open({ backendId: runtimeId(root.context.backendId), id })
+
       if (opened.status !== 'confirmed') throw new Error(opened.error.message)
+
       try {
         const relation = await opened.value.durable.relation()
+
         if (!relation?.origin) throw new Error('Durable child origin is unavailable')
         const parent = await find(relation.parent.id)
+
         return contexts.child(parent.id, id, relation.origin.toolCallId, relation.origin.description ?? id)
       } finally {
         await opened.value.release()
       }
     }
+
     return (await find(thread)).sessionId
   }
 
   private async toolCallIdentity(backendId: string, call: CallRef) {
     const opened = await this.runtime.open({ backendId: runtimeId(backendId), id: call.thread })
+
     if (opened.status !== 'confirmed') throw new Error(opened.error.message)
+
     try {
       const id = await opened.value.durable.behaviorToolCallId(call)
+
       if (!id) throw new Error('Durable behavior call has no native identity')
+
       return { toolCallId: id, parentToolCallId: (await opened.value.durable.relation())?.origin?.toolCallId }
     } finally {
       await opened.value.release()
@@ -451,6 +475,7 @@ export class DurableBackend {
   private host(): HostPorts {
     const host = (thread: ThreadId) => this.forThread(thread).behavior.host
     const global = () => this.roots.values().next().value!.behavior.host
+
     return {
       approvals: {
         facts: (call, tool) => host(call.thread).approvals.facts(call, tool),

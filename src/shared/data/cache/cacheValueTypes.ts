@@ -221,11 +221,17 @@ export type CachePaintingGenerationState = {
 
 export type CacheAgentSessionCost = AgentSessionCostSnapshot | null
 export type CacheAgentSessionContextUsage = AgentSessionContextUsage | null
+
 export type CacheAgentSessionCompactionState = AgentSessionCompactionState | null
+
 export type CacheAgentSessionApiRetryState = AgentSessionApiRetryState | null
+
 export type CacheAgentSessionSlashCommands = AgentSessionSlashCommand[] | null
+
 export type CacheAgentSessionBackgroundTasks = AgentSessionBackgroundTasks
+
 export type CacheAgentSessionTaskEvents = AgentSessionTaskEvents
+
 export type CacheAgentSessionTurnOrigin = AutonomousTurnOrigin | null
 
 /**

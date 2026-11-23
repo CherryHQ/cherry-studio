@@ -27,9 +27,11 @@ interface Props {
 
 const ModelAvatar: FC<Props> = ({ model, size, className, fallback }) => {
   const Icon = useIcon(getModelLogoRef(model))
+
   if (Icon) {
     return <Icon.Avatar size={size} className={className} />
   }
+
   return (
     fallback ?? (
       <Avatar

@@ -16,6 +16,7 @@ const dotParser = dot().language.parser
 // 管理 viz 实例
 const vizInitializer = new AsyncInitializer(async () => {
   const module = await import('@viz-js/viz')
+
   return await module.instance()
 })
 
@@ -38,6 +39,7 @@ const GraphvizPreview = ({
       const { roles } = resolveMermaidTheme(container)
       // Viz ignores its node/edge default options, so prepend defaults to the body; Helvetica has Graphviz metrics.
       const font = 'fontname="Helvetica,Arial,sans-serif"'
+
       const defaults = [
         `graph [bgcolor="transparent" color="${roles.border}" fontcolor="${roles.text}" ${font}];`,
         `node [color="${roles.border}" fontcolor="${roles.text}" ${font}];`,

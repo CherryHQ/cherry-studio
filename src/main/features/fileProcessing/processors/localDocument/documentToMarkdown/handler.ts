@@ -50,6 +50,7 @@ export const localDocumentToMarkdownHandler: FileProcessingCapabilityHandler<'do
     if (file.ext?.toLowerCase() !== 'pdf') {
       throw new Error(`Local document processing only supports PDF files, got ${file.ext ?? 'no extension'}`)
     }
+
     if (!application.get('LocalModelService').isDefaultModelReady('ocr')) {
       throw new Error('Local OCR model is not downloaded')
     }
@@ -84,6 +85,7 @@ export const localDocumentToMarkdownHandler: FileProcessingCapabilityHandler<'do
 
           if (anydocMarkdown !== null) {
             executionContext.reportProgress(100)
+
             return { kind: 'markdown', markdownContent: anydocMarkdown }
           }
         }
@@ -91,6 +93,7 @@ export const localDocumentToMarkdownHandler: FileProcessingCapabilityHandler<'do
         logger.info('PDF requires OCR fallback; using local OCR for the complete document', {
           pageCount
         })
+
         return {
           kind: 'markdown',
           markdownContent: await ocrPdfPagesToMarkdown(pdfBytes, pageCount, executionContext)

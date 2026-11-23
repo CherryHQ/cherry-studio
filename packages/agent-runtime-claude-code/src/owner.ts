@@ -47,6 +47,7 @@ interface Task {
   terminal?: boolean
   origin?: Subagent['origin']
 }
+
 interface Input {
   uuid: string
   steer: boolean
@@ -122,10 +123,12 @@ export class ClaudeOwner {
   projection(sessionId: string, agentId?: string): ClaudeProjection {
     const thread = claudeThread(this.runtime.backendId, sessionId, agentId)
     let projection = this.projections.get(thread.id)
+
     if (!projection) {
       projection = new ClaudeProjection(thread, this.report)
       this.projections.set(thread.id, projection)
     }
+
     return projection
   }
 
@@ -161,6 +164,7 @@ export class ClaudeOwner {
         resolve({ ...rejected('submit', 'closed'), inputId: input.state.inputId })
         continue
       }
+
       this.inputFacts(input, ['dispatch-started'])
       resolve({
         status: 'acknowledged',
@@ -178,12 +182,16 @@ export class ClaudeOwner {
   ): OperationResult<void> {
     if (this.closing || this.lost || this.resetFrom || projection.thread.id !== this.activeSession)
       return rejected('start', 'closed')
+
     if (warm && this.sdk) return rejected('start', 'already-started')
+
     try {
       this.start(warm)
+
       return { status: 'confirmed', value: undefined }
     } catch (error) {
       this.report(error)
+
       return rejected('start', 'native-start-failed')
     }
   }
@@ -194,11 +202,14 @@ export class ClaudeOwner {
     invoke: (query: Query) => Promise<T>
   ): Promise<OperationResult<T>> {
     const started = this.connect(projection)
+
     if (started.status !== 'confirmed') return rejected(operation, 'closed')
+
     try {
       return { status: 'confirmed', value: await invoke(this.sdk!) }
     } catch (error) {
       this.report(error)
+
       return { status: 'unknown', error: runtimeError(operation, 'native-error') }
     }
   }
@@ -214,10 +225,12 @@ export class ClaudeOwner {
   async contextUsage(projection: ClaudeProjection): Promise<OperationResult<ThreadContextUsage>> {
     if (this.closing || this.lost || this.resetFrom || projection.thread.id !== this.activeSession)
       return rejected('contextUsage', 'closed')
+
     if (!this.sdk) return { status: 'unknown', error: runtimeError('contextUsage', 'not-connected') }
     const epoch = this.contextEpoch
     const read = ++this.contextRead
     let result: OperationResult<ThreadContextUsage>
+
     try {
       const native = await this.sdk.getContextUsage()
       const value = normalizeContextUsage(native, this.contextWindow(native.model))
@@ -229,17 +242,22 @@ export class ClaudeOwner {
       this.report(error)
       result = { status: 'unknown', error: runtimeError('contextUsage', 'native-error') }
     }
+
     if (this.closing || this.lost || this.resetFrom) return rejected('contextUsage', 'closed')
+
     if (epoch !== this.contextEpoch || read !== this.contextRead || projection.thread.id !== this.activeSession)
       return { status: 'unknown', error: runtimeError('contextUsage', 'context-changed') }
+
     if (JSON.stringify(projection.feed.snapshot.contextUsage) !== JSON.stringify(result))
       projection.publish([{ type: 'context.changed', result }])
+
     return result
   }
 
   private start(warm?: Parameters<ClaudeThreadHandle['claude']['start']>[0]): void {
     if (this.sdk) return
     const nativeSpawn = this.config.spawnClaudeCodeProcess
+
     if (warm)
       this.exit = warm.exited.then(() => {
         this.exited = true
@@ -266,18 +284,22 @@ export class ClaudeOwner {
                     stdio: ['pipe', 'pipe', 'pipe'],
                     windowsHide: true
                   })
+
               if (!nativeSpawn && 'stderr' in child) {
                 const stderr = child.stderr as NodeJS.ReadableStream
                 stderr.on('data', (data: Buffer) => this.config.stderr?.(data.toString()))
               }
+
               this.exit = new Promise<void>((resolve) => {
                 const finish = () => {
                   this.exited = true
                   resolve()
                 }
+
                 if (child.exitCode !== null || child.signalCode) finish()
                 else child.once('exit', finish)
               })
+
               return child
             }
           }
@@ -293,9 +315,11 @@ export class ClaudeOwner {
       } finally {
         this.lost = true
         this.wake?.()
+
         if (this.reading) await this.reading.catch(this.report)
         this.failPending()
         this.drained = true
+
         if (!this.closing) {
           for (const projection of this.projections.values()) {
             await projection.close()
@@ -318,17 +342,21 @@ export class ClaudeOwner {
   ): Promise<SubmitResult> {
     const refuse = (code: string, status: 'rejected' | 'unsupported' = 'rejected'): Promise<SubmitResult> =>
       Promise.resolve({ status, inputId, error: runtimeError('submit', code) })
+
     if (this.closing || this.lost || this.resetFrom || projection.thread.id !== this.activeSession)
       return refuse('closed')
     if (this.compaction) return refuse('compacting')
     if (this.inputs.has(inputId) || this.nativeInputIds.has(inputId)) return refuse('duplicate-input')
     if (typeof content === 'string' ? !content.trim() : !content.length) return refuse('empty-input')
+
     try {
       this.start()
     } catch (error) {
       this.report(error)
+
       return refuse('native-start-failed')
     }
+
     const uuid = isUuid(inputId) ? inputId : randomUUID()
     return new Promise<SubmitResult>((resolve) => {
       const input: Input = {
@@ -346,6 +374,7 @@ export class ClaudeOwner {
         parent_tool_use_id: null,
         session_id: this.activeSession
       }
+
       if (policy !== 'steer') projection.control.beginTurn()
       if (uuid !== inputId) this.nativeInputIds.set(inputId, uuid)
       this.inputs.set(uuid, input)
@@ -452,6 +481,7 @@ export class ClaudeOwner {
     input.state = { ...input.state, facts: [...new Set([...input.state.facts, ...facts])], ...terminal }
     const event: ObservationPayload = { type: 'input.changed', input: input.state }
     input.projection.publish([event])
+
     return event
   }
 
@@ -497,23 +527,31 @@ export class ClaudeOwner {
     if (message.subtype === 'background_tasks_changed') {
       for (const native of message.tasks) {
         if (this.tasks.has(native.task_id)) continue
+
         const task: Task = {
           sessionId: this.activeSession,
           agent: native.task_type === 'local_agent',
           runId: native.run_id,
           parentId: native.parent_task_id
         }
+
         this.tasks.set(native.task_id, task)
+
         if (task.agent) this.projection(task.sessionId, native.task_id)
         this.relation(native.task_id, task)
       }
+
       return false
     }
+
     if (!('task_id' in message)) return false
     let task = this.tasks.get(message.task_id)
+
     if (task?.runId && message.run_id && message.run_id < task.runId) return true
     const newRun = message.run_id !== undefined && message.run_id !== task?.runId
+
     if (task && newRun) task.terminal = false
+
     if (message.subtype === 'task_started') {
       const callOwner = message.tool_use_id ? this.toolOwners.get(message.tool_use_id) : undefined
       const callAgent = callOwner?.thread.id.split('/')[1]
@@ -534,7 +572,9 @@ export class ClaudeOwner {
       this.tasks.set(message.task_id, task)
       this.relation(message.task_id, task)
     }
+
     if (!task) return false
+
     if (message.run_id) task.runId = message.run_id
     const child = task.agent ? this.projection(task.sessionId, message.task_id) : undefined
     const events: ObservationPayload[] = []
@@ -557,7 +597,9 @@ export class ClaudeOwner {
       task.terminal = true
       events.push({ type: 'activity.changed', activity: { state: 'idle' } })
     }
+
     child?.publish(events, { source: 'live', message })
+
     return false
   }
 
@@ -565,6 +607,7 @@ export class ClaudeOwner {
     if (this.consumeCompaction(message)) return
     if (isCommandLifecycle(message)) {
       const input = this.inputs.get(message.command_uuid)
+
       if (input) {
         switch (message.state) {
           case 'queued':
@@ -583,10 +626,13 @@ export class ClaudeOwner {
             void exhaustive
           }
         }
+
         input.projection.publish([], { source: 'live', message })
       }
+
       return
     }
+
     if (message.type === 'conversation_reset') {
       this.contextEpoch++
       this.projection(this.activeSession).publish([
@@ -597,8 +643,10 @@ export class ClaudeOwner {
         source: 'live',
         message
       })
+
       return
     }
+
     if (
       this.resetFrom &&
       ((message.type === 'system' && message.subtype === 'init') ||
@@ -613,26 +661,33 @@ export class ClaudeOwner {
         old.publish([], { source: 'live', message })
       }
     }
+
     if (message.type === 'system' && this.consumeTask(message)) return
     const agentId = 'agent_id' in message ? message.agent_id : undefined
     const task = agentId ? this.tasks.get(agentId) : undefined
     const root = this.projection(task?.sessionId ?? this.activeSession)
+
     const commandInput =
       message.type === 'result' && 'local_command' in message && message.user_message_uuid
         ? this.inputs.get(message.user_message_uuid)
         : undefined
+
     const projection =
       commandInput?.projection ?? (agentId ? this.projection(task?.sessionId ?? this.activeSession, agentId) : root)
+
     if (!agentId && 'parent_tool_use_id' in message && message.parent_tool_use_id) {
       return
     }
+
     const events: ObservationPayload[] = []
+
     const nextModel =
       !agentId && message.type === 'system' && message.subtype === 'init'
         ? message.model
         : !agentId && message.type === 'stream_event' && message.event.type === 'message_start'
           ? message.event.message.model
           : undefined
+
     if (nextModel && nextModel !== this.contextModel) {
       this.contextModel = nextModel
       this.contextEpoch++
@@ -641,20 +696,27 @@ export class ClaudeOwner {
         result: { status: 'unknown', error: runtimeError('contextUsage', 'model-changed') }
       })
     }
+
     if (message.type === 'result' && 'modelUsage' in message)
       for (const [model, usage] of Object.entries(message.modelUsage))
         if (usage.contextWindow > 0) this.contextWindows.set(model, usage.contextWindow)
+
     if (!agentId && message.type === 'stream_event') {
       const event = message.event
+
       const usage =
         event.type === 'message_start' ? event.message.usage : event.type === 'message_delta' ? event.usage : undefined
+
       const model = this.contextModel ?? this.config.model
       const window = model ? this.contextWindow(model) : undefined
+
       if (event.type === 'message_start') this.liveInputUsage = {}
+
       if (usage) {
         for (const key of ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'] as const)
           if (usage[key] != null) this.liveInputUsage[key] = usage[key]
       }
+
       const tokens =
         (this.liveInputUsage.input_tokens ?? 0) +
         (this.liveInputUsage.cache_read_input_tokens ?? 0) +
@@ -675,17 +737,21 @@ export class ClaudeOwner {
         })
       }
     }
+
     const compactedContext =
       !agentId && message.type === 'system' && message.subtype === 'compact_boundary'
         ? { status: 'unknown' as const, error: runtimeError('contextUsage', 'compacted') }
         : undefined
+
     if (compactedContext) {
       this.contextEpoch++
       events.push({ type: 'context.changed', result: compactedContext })
     }
+
     if (message.type === 'assistant') {
       events.push(...projection.remove(message.supersedes ?? []))
       events.push(...projection.message(message, { live: !agentId, aborted: message.aborted }))
+
       for (const block of message.message.content)
         if (block.type === 'tool_use') this.toolOwners.set(block.id, projection)
     } else if (message.type === 'user') {
@@ -704,6 +770,7 @@ export class ClaudeOwner {
           break
         case 'compact_boundary':
           events.push({ type: 'gap', reason: 'mapping-reset' })
+
           if (compactedContext) events.push({ ...projection.feed.snapshot, contextUsage: compactedContext })
           break
         case 'permission_denied':
@@ -746,6 +813,7 @@ export class ClaudeOwner {
       if (content.length) {
         events.push(...content)
       }
+
       events.push({ type: 'activity.changed', activity: { state: 'idle' } })
     } else {
       switch (message.type) {
@@ -762,8 +830,10 @@ export class ClaudeOwner {
         }
       }
     }
+
     const steers: string[] = []
     const requesting = message.type === 'system' && message.subtype === 'status' && message.status === 'requesting'
+
     if (message.type === 'assistant' || message.type === 'stream_event' || message.type === 'result' || requesting) {
       // Request membership precedes streamed content; reply UUIDs may still describe the original turn.
       const uuids: readonly unknown[] =
@@ -772,17 +842,22 @@ export class ClaudeOwner {
           : 'user_message_uuid' in message && typeof message.user_message_uuid === 'string'
             ? [message.user_message_uuid]
             : []
+
       for (const uuid of uuids) {
         if (typeof uuid !== 'string') continue
         const input = this.inputs.get(uuid)
+
         if (!input) continue
+
         if (input.steer && !input.boundary) {
           input.boundary = true
           steers.push(input.state.inputId)
         }
+
         if (message.type !== 'result') this.inputFacts(input, ['placed'])
         else {
           const local = 'local_command' in message && !!message.local_command
+
           const outcome =
             message.terminal_reason === 'aborted_streaming' || message.terminal_reason === 'aborted_tools'
               ? 'aborted'
@@ -791,6 +866,7 @@ export class ClaudeOwner {
                 : local || message.stop_reason === 'end_turn' || message.terminal_reason === 'completed'
                   ? 'completed'
                   : 'unanswered'
+
           this.inputFacts(input, local ? ['locally-handled'] : ['placed'], {
             outcome,
             error: outcome === 'failed' ? runtimeError('submit', 'native-result-error') : undefined
@@ -798,6 +874,7 @@ export class ClaudeOwner {
         }
       }
     }
+
     projection.publish(
       events,
       { source: 'live', message },
@@ -814,27 +891,36 @@ export class ClaudeOwner {
       return { status: 'confirmed' as const, value: undefined }
     }
     if (!this.sdk) return { status: 'confirmed' as const, value: undefined }
+
     try {
       const receipt = await this.sdk.interrupt()
+
       for (const uuid of receipt?.still_queued ?? []) {
         const input = this.inputs.get(uuid)
+
         if (input) this.inputFacts(input, ['accepted', 'queued'])
       }
+
       return { status: 'confirmed' as const, value: undefined }
     } catch (error) {
       this.report(error)
+
       return { status: 'unknown' as const, error: runtimeError('interrupt', 'native-error') }
     }
   }
 
   async stopTask(taskId: string) {
     if (this.closing || this.lost) return rejected('stopTask', 'closed')
+
     if (!this.tasks.has(taskId) || !this.sdk) return rejected('stopTask', 'unknown-task')
+
     try {
       await this.sdk.stopTask(taskId)
+
       return { status: 'confirmed' as const, value: undefined }
     } catch (error) {
       this.report(error)
+
       return { status: 'unknown' as const, error: runtimeError('stopTask', 'native-error') }
     }
   }
@@ -842,27 +928,34 @@ export class ClaudeOwner {
   async refresh(sessionId: string): Promise<boolean> {
     if (this.reading) {
       await this.reading
+
       return this.refresh(sessionId)
     }
+
     this.buffered = []
     this.reading = (async () => {
       const archive = await readArchive(this.runtime.configDir, this.config.cwd, sessionId)
       if (!archive) return false
       const root = this.projection(sessionId)
+
       const entriesFor = (agentId?: string): NativeArchiveEntry[] =>
         archive.entries
           .filter((batch) => batch.subpath === (agentId ? `subagents/agent-${agentId}` : undefined))
           .flatMap((batch) => batch.entries)
+
       this.archives.set(root.thread.id, root.restore(archive.messages, entriesFor()))
+
       for (const native of archive.children) {
         const child = this.projection(sessionId, native.agentId)
         const entries = entriesFor(native.agentId)
         this.archives.set(child.thread.id, child.restore(native.messages, entries))
       }
+
       for (const native of archive.children) {
         const entries = entriesFor(native.agentId)
         const parent = native.messages.find((message) => message.parent_agent_id)?.parent_agent_id
         const metadata = entries.find((entry) => Object.hasOwn(entry, 'parentAgentId'))
+
         const parentId =
           parent ??
           (metadata?.parentAgentId === null
@@ -870,8 +963,10 @@ export class ClaudeOwner {
             : typeof metadata?.parentAgentId === 'string'
               ? metadata.parentAgentId
               : undefined)
+
         const task: Task = this.tasks.get(native.agentId) ?? { sessionId, agent: true, parentId }
         const toolCallId = native.messages.find((message) => message.parent_tool_use_id)?.parent_tool_use_id
+
         if (!task.origin && toolCallId) {
           const parentView = this.projection(sessionId, parentId ?? undefined)
           const call = parentView.spawnCall(toolCallId)
@@ -880,17 +975,20 @@ export class ClaudeOwner {
             task.origin = { toolCallId, ...(typeof description === 'string' && { description }) }
           }
         }
+
         this.tasks.set(native.agentId, task)
         this.relation(native.agentId, task)
       }
       return true
     })()
+
     try {
       return await this.reading
     } finally {
       this.reading = undefined
       const buffered = this.buffered
       this.buffered = undefined
+
       for (const message of buffered ?? []) await this.consume(message)
     }
   }
@@ -901,11 +999,13 @@ export class ClaudeOwner {
       if (!(await this.refresh(projection.thread.id.split('/')[0])))
         return rejected('archive', 'native-storage-missing')
       const archive = this.archives.get(projection.thread.id)
+
       return archive
         ? { status: 'confirmed', value: cloneHistoryData(archive) }
         : rejected('archive', 'native-storage-missing')
     } catch (error) {
       this.report(error)
+
       return rejected('archive', 'native-storage-missing')
     }
   }
@@ -913,16 +1013,21 @@ export class ClaudeOwner {
   async settled(): Promise<void> {
     await this.compaction?.completion
     let observation: Observation | undefined
+
     try {
       await new Promise<void>((resolve, reject) => {
         observation = this.projection(this.activeSession).feed.observe((batch) => {
           const closed = batch.events.find((event) => event.type === 'closed')
+
           if (closed) {
             if (closed.reason === 'shutdown') resolve()
             else reject(new Error('Claude native source closed before quiescence'))
+
             return
           }
+
           const state = this.projection(this.activeSession).control.snapshot
+
           if (
             !state.active &&
             !state.backgroundWorkActive &&
@@ -942,6 +1047,7 @@ export class ClaudeOwner {
     this.wake?.()
     this.failPending()
     this.sdk?.close()
+
     if (this.sdk) {
       let timeout: ReturnType<typeof setTimeout> | undefined
       await Promise.race([
@@ -952,8 +1058,11 @@ export class ClaudeOwner {
         })
       ])
       clearTimeout(timeout)
+
       if (!this.exited) return { status: 'unknown', error: runtimeError('shutdown', 'process-exit-unconfirmed') }
+
       if (!this.drained) return { status: 'unknown', error: runtimeError('shutdown', 'source-drain-unconfirmed') }
+
       for (const sessionId of new Set([...this.projections.keys()].map((id) => id.split('/')[0]))) {
         try {
           await this.refresh(sessionId)
@@ -962,10 +1071,12 @@ export class ClaudeOwner {
         }
       }
     }
+
     for (const projection of this.projections.values()) {
       await projection.close()
       projection.feed.close('shutdown')
     }
+
     return { status: 'confirmed', value: undefined }
   }
 }

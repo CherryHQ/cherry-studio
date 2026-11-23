@@ -92,6 +92,7 @@ function taskEventData({ message, status }: ClaudeTaskFact): AgentTaskEventPartD
     toolUseId: 'tool_use_id' in message ? message.tool_use_id : undefined,
     status
   }
+
   switch (message.subtype) {
     case 'task_started':
       return {
@@ -144,5 +145,6 @@ function taskUsage(
   value: Extract<ClaudeTaskFact['message'], { subtype: 'task_progress' | 'task_notification' }>['usage']
 ): AgentTaskEventPartData['usage'] {
   if (!value) return undefined
+
   return { totalTokens: value.total_tokens, toolUses: value.tool_uses, durationMs: value.duration_ms }
 }

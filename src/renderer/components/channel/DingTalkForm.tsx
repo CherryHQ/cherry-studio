@@ -11,6 +11,7 @@ export function DingTalkForm(props: ChannelFormProps) {
   const { channel, onConfigChange, draft } = props
   const { t } = useTranslation()
   const id = useId()
+
   const fields = [
     { key: 'client_id', label: t('agent.channels.dingtalk.clientId') },
     { key: 'robot_code', label: t('agent.channels.dingtalk.robotCode') },
@@ -19,6 +20,7 @@ export function DingTalkForm(props: ChannelFormProps) {
     { key: 'allowed_chat_ids', label: t('agent.channels.dingtalk.chatIds'), list: true },
     { key: 'allowed_user_ids', label: t('agent.channels.dingtalk.userIds'), list: true }
   ]
+
   return (
     <div className="flex flex-col gap-3">
       {!draft && <ChannelQrRegistration channel={channel} />}
@@ -28,6 +30,7 @@ export function DingTalkForm(props: ChannelFormProps) {
           const value = field.list
             ? ((channel.config[field.key] as string[]) ?? []).join(', ')
             : ((channel.config[field.key] as string) ?? '')
+
           return (
             <div key={field.key}>
               <Label htmlFor={`${id}-${field.key}`} className="mb-1 block font-normal text-xs">
@@ -42,6 +45,7 @@ export function DingTalkForm(props: ChannelFormProps) {
                 className="h-8 text-sm"
                 onBlur={(event) => {
                   if (event.target.value === value) return
+
                   const next = field.list
                     ? [
                         ...new Set(
@@ -54,6 +58,7 @@ export function DingTalkForm(props: ChannelFormProps) {
                     : field.secret
                       ? event.target.value
                       : event.target.value.trim()
+
                   onConfigChange({ configPatch: { [field.key]: next } })
                 }}
               />

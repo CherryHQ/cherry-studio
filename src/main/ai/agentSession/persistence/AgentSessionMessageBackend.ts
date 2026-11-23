@@ -60,6 +60,7 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
     const { finalMessage, status, runtimeStats } = input
     const runtimeResumeToken = this.getRuntimeResumeToken()
     let forkAnchor: RuntimeForkAnchor | undefined
+
     if (status === 'success') {
       try {
         const candidate = this.opts.forkAnchor?.()
@@ -68,6 +69,7 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
         logger.warn('Fork checkpoint capture failed; preserving completed answer', { error })
       }
     }
+
     const projection = this.opts.projection?.()
     const parts = finalMessage?.parts ?? []
     const messageId = finalMessage?.id ?? this.opts.assistantMessageId
@@ -77,14 +79,18 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
         runtimeResumeToken && runtimeAnchor?.checkpoint.runtime === 'pi'
           ? preparePiBranch(this.opts.sessionId, messageId, runtimeResumeToken)
           : undefined
+
       const saveContext: Omit<Parameters<typeof agentSessionMessageService.saveMessage>[0], 'message'> = {
         sessionId: this.opts.sessionId,
         runtimeAnchor,
         localSessionCost: this.opts.localSessionCost?.(),
         localTurnUsage: this.opts.localTurnUsage?.()
       }
+
       if (runtimeAnchor && nativeContext) saveContext.nativeContextId = nativeContext.id
+
       if (runtimeResumeToken) saveContext.runtimeResumeToken = runtimeResumeToken
+
       if (runtimeStats) saveContext.runtimeStats = runtimeStats
       if (placement) {
         saveContext.partIds = placement.partIds
@@ -108,7 +114,9 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
         }
       )
     }
+
     let saved
+
     try {
       saved = save(forkAnchor)
     } catch (error) {
@@ -116,7 +124,9 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
       logger.warn('Fork checkpoint persistence failed; retrying completed answer without checkpoint', { error })
       saved = save()
     }
+
     this.opts.onPersisted?.()
+
     return {
       messageId: saved.id,
       messageRevision: String(Date.parse(saved.updatedAt)),

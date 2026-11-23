@@ -24,11 +24,14 @@ function getToolState(toolId: CodeCliId, configs: CodeCliConfigs): CodeCliToolSt
   // legacy '' sentinel; normalize on read (this is the preference's only read
   // choke point) so the next write self-heals. No migration needed.
   const legacyIds = Object.keys(state.providers).filter((id) => (state.providers[id].modelId as string) === '')
+
   if (legacyIds.length === 0) return state
   const providers = { ...state.providers }
+
   for (const id of legacyIds) {
     providers[id] = { ...providers[id], modelId: null }
   }
+
   return { ...state, providers }
 }
 
@@ -45,6 +48,7 @@ export const useCodeCli = (selectedCliTool: CodeCli = DEFAULT_TOOL) => {
   const currentToolState = useMemo(() => getToolState(selectedCliTool, configs), [selectedCliTool, configs])
 
   const currentProviderId = currentToolState.current
+
   const currentProviderConfig = useMemo(
     () => (currentProviderId ? (currentToolState.providers[currentProviderId] ?? null) : null),
     [currentToolState, currentProviderId]
@@ -73,7 +77,9 @@ export const useCodeCli = (selectedCliTool: CodeCli = DEFAULT_TOOL) => {
       const existing = getToolState(toolId, configsRef.current).providers[providerId]
       const nextConfig = 'config' in partial ? partial.config : existing?.config
       const next: CliProviderConfig = { modelId: partial.modelId }
+
       if (nextConfig !== undefined) next.config = nextConfig
+
       if (partial.sortIndex !== undefined || existing?.sortIndex !== undefined)
         next.sortIndex = partial.sortIndex ?? existing?.sortIndex
       await patchToolState(toolId, (prev) => ({
@@ -81,6 +87,7 @@ export const useCodeCli = (selectedCliTool: CodeCli = DEFAULT_TOOL) => {
         providers: { ...prev.providers, [providerId]: next }
       }))
       logger.info('Upserted CLI provider config', { toolId, providerId })
+
       return providerId
     },
     [patchToolState, selectedCliTool]
@@ -92,6 +99,7 @@ export const useCodeCli = (selectedCliTool: CodeCli = DEFAULT_TOOL) => {
       await patchToolState(toolId, (prev) => {
         const nextProviders = { ...prev.providers }
         delete nextProviders[providerId]
+
         return {
           ...prev,
           providers: nextProviders,

@@ -9,5 +9,6 @@ export function projectStreamMessageForRenderer(topicId: string, message: Cherry
 
 export function projectStreamChunkPayloadForRenderer(payload: StreamChunkPayload): StreamChunkPayload {
   const chunk = projectStreamChunkForRenderer(payload.chunk, payload.topicId, payload.anchorMessageId)
+
   return chunk === payload.chunk ? payload : { ...payload, chunk }
 }

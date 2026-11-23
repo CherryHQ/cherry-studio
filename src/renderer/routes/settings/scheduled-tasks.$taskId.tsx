@@ -11,6 +11,7 @@ export const Route = createFileRoute('/settings/scheduled-tasks/$taskId')({
     if (typeof search.runId === 'string' && search.runId.trim()) {
       result.runId = search.runId
     }
+
     return result
   },
   beforeLoad: ({ params, search }) => {

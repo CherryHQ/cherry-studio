@@ -137,13 +137,16 @@ export const cherryCloudAccountPlansSchema = z.looseObject({
 })
 
 export type CherryCloudAccountPlans = z.infer<typeof cherryCloudAccountPlansSchema>
+
 export type CherryCloudPlanModel = z.infer<typeof cherryCloudPlanModelSchema>
+
 export type CherryCloudPublicPlanCatalog = z.infer<typeof cherryCloudPublicPlanCatalogSchema>
 
 const cherryCloudLoginResultSchema = z.strictObject({
   outcome: z.enum(['signed-in', 'cancelled', 'expired', 'rejected', 'stopped']),
   status: cherryCloudStatusSchema
 })
+
 export type CherryCloudLoginResult = z.infer<typeof cherryCloudLoginResultSchema>
 
 function endpointFactSchema<TSchema extends z.ZodType>(value: TSchema) {
@@ -168,6 +171,7 @@ export const cherryCloudRefreshReasonSchema = z.enum([
   'models',
   'quota_refusal'
 ])
+
 export type CherryCloudRefreshReason = z.infer<typeof cherryCloudRefreshReasonSchema>
 
 export const cherryCloudAccountReceiptSchema = z.strictObject({
@@ -180,6 +184,7 @@ export const cherryCloudAccountReceiptSchema = z.strictObject({
   models: endpointFactSchema(cherryCloudModelSyncResultSchema),
   plans: endpointFactSchema(cherryCloudAccountPlansSchema)
 })
+
 export type CherryCloudAccountReceipt = z.infer<typeof cherryCloudAccountReceiptSchema>
 
 const cherryCloudAccountRefreshResultSchema = z.discriminatedUnion('outcome', [
@@ -187,6 +192,7 @@ const cherryCloudAccountRefreshResultSchema = z.discriminatedUnion('outcome', [
   z.strictObject({ outcome: z.literal('failed'), receipt: cherryCloudAccountReceiptSchema }),
   z.strictObject({ outcome: z.enum(['superseded', 'aborted', 'signed-out']), status: cherryCloudStatusSchema })
 ])
+
 export type CherryCloudAccountRefreshResult = z.infer<typeof cherryCloudAccountRefreshResultSchema>
 
 export const cherryCloudRequestSchemas = {

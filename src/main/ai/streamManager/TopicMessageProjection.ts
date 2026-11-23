@@ -44,6 +44,7 @@ export class TopicMessageProjection extends MessageProjection<TopicProjectionSta
       this.executions.clear()
       this.messages.clear()
     }
+
     for (const execution of executions) {
       this.executions.set(execution.executionId, {
         executionId: execution.executionId,
@@ -76,6 +77,7 @@ export class TopicMessageProjection extends MessageProjection<TopicProjectionSta
 
   accumulate(modelId: ExecutionId, attemptId: number, message: CherryUIMessage): void {
     const execution = this.executions.get(modelId)
+
     if (!execution || execution.attemptId !== attemptId || execution.status !== 'active') return
     if (this.agent?.modelId === modelId) this.relayAgentMessage(execution, message)
     else {
@@ -140,6 +142,7 @@ export class TopicMessageProjection extends MessageProjection<TopicProjectionSta
         persistenceError
       })
     }
+
     this.publish(true)
   }
 
@@ -149,8 +152,10 @@ export class TopicMessageProjection extends MessageProjection<TopicProjectionSta
   ): void {
     for (const execution of this.executions.values()) {
       if (result.modelId && result.modelId !== execution.executionId) continue
+
       if (result.attemptId !== undefined && result.attemptId !== execution.attemptId) continue
       let message = result.finalMessage ?? this.messages.get(execution.executionId)
+
       if (result.status === 'error' && !message?.parts.some((part) => part.type === 'data-error')) {
         message = {
           id: message?.id ?? execution.anchorMessageId ?? crypto.randomUUID(),
@@ -184,6 +189,7 @@ export class TopicMessageProjection extends MessageProjection<TopicProjectionSta
       this.executions.set(execution.executionId, terminal)
       if (message && this.agent?.modelId === execution.executionId) this.relayAgentMessage(terminal, message)
     }
+
     this.publish(true)
   }
 

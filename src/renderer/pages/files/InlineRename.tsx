@@ -24,6 +24,7 @@ export function InlineRename({
       'inlineRenameFocus',
       () => {
         const input = ref.current
+
         if (!input) return
 
         input.focus()

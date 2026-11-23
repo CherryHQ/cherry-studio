@@ -373,7 +373,9 @@ export function ensureAgentSessionRootTx(db: DbOrTx, sessionId: string): string 
     .from(messages)
     .where(and(eq(messages.sessionId, sessionId), eq(messages.role, 'root')))
     .get()
+
   if (root) return root.id
+
   const created = db
     .insert(messages)
     .values({
@@ -384,7 +386,9 @@ export function ensureAgentSessionRootTx(db: DbOrTx, sessionId: string): string 
     })
     .returning({ id: messages.id })
     .get()
+
   db.update(sessions).set({ activeNodeId: created.id }).where(eq(sessions.id, sessionId)).run()
+
   return created.id
 }
 
@@ -394,7 +398,9 @@ export function getAgentSessionHead(db: DbOrTx, sessionId: string): string | nul
     .from(sessions)
     .where(eq(sessions.id, sessionId))
     .get()
+
   if (!session) throw DataApiErrorFactory.notFound('Session', sessionId)
+
   return session.activeNodeId
 }
 
@@ -424,7 +430,9 @@ export function readStoredAgentSessionPath(
   includePartIds = false
 ) {
   const selected = head ?? getAgentSessionHead(db, sessionId)
+
   if (!selected) return []
+
   const rows = db
     .select({ ...getTableColumns(messages), provenance: messageProvenanceSql() })
     .from(messages)
@@ -449,6 +457,7 @@ export function readAgentSessionAncestry(db: DbOrTx, sessionId: string, head: st
     .from(messages)
     .where(and(eq(messages.sessionId, sessionId), inArray(messages.id, agentSessionPathIds(sessionId, head))))
     .all()
+
   return orderAgentSessionPath(rows, head)
 }
 
@@ -459,11 +468,13 @@ export function orderAgentSessionPath<T extends { id: string; parentId: string |
   const byId = new Map(rows.map((row) => [row.id, row]))
   const path: T[] = []
   let row = byId.get(selected)
+
   while (row) {
     path.push(row)
     byId.delete(row.id)
     row = row.parentId ? byId.get(row.parentId) : undefined
   }
+
   return path.reverse()
 }
 

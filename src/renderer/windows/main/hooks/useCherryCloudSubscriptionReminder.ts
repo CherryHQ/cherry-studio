@@ -15,24 +15,32 @@ export function useCherryCloudSubscriptionReminder(): void {
   const last = useRef<{ scopeId: string; paidId: string | null; observedRevision: number } | null>(null)
   useEffect(() => {
     if (session.status?.phase !== 'signed-in') return
+
     const onFocus = () => {
       void refresh('focus_refresh').catch(() => undefined)
     }
+
     window.addEventListener('focus', onFocus)
+
     return () => window.removeEventListener('focus', onFocus)
   }, [refresh, session.status?.phase])
   useEffect(() => {
     if (!receipt || receipt.status.phase !== 'signed-in') {
       last.current = null
+
       return
     }
+
     const status = receipt.status
     const plans = receipt.plans
+
     if (plans.freshness !== 'fresh') return
     const previous = last.current
+
     if (previous?.scopeId === status.scopeId && previous.observedRevision === plans.observedRevision) return
     const paidId = activePaid?.id ?? null
     last.current = { scopeId: status.scopeId, paidId, observedRevision: plans.observedRevision }
+
     if (previous?.scopeId !== status.scopeId || previous.paidId !== null || !activePaid) return
     const message = t('settings.subscription.activated', { plan: activePaid.plan.display_name })
     // While the China notification stream is live, the notification center announces the change instead.
@@ -44,5 +52,6 @@ export function useCherryCloudSubscriptionReminder(): void {
 
 async function notificationsAnnounceChanges(): Promise<boolean> {
   if (getAppEdition() !== 'cn') return false
+
   return ipcApi.request('cherry_cloud.notifications.active.get').catch(() => false)
 }

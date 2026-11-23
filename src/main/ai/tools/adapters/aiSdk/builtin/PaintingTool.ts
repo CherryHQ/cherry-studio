@@ -44,6 +44,7 @@ function recordTopicImages(topicId: string, files: readonly { id: string }[]): v
 
 function buildGenerateImageTool(configuredModel?: ConfiguredPaintingModel) {
   const inputSchema = buildGenerateImageToolSchema(configuredModel?.support)
+
   return dynamicTool({
     description: GENERATE_IMAGE_DESCRIPTION,
     inputSchema,
@@ -80,4 +81,5 @@ export function createGenerateImageToolEntry(): ToolEntry {
 }
 
 export type { GenerateImageToolInput }
+
 export type GenerateImageToolOutput = PaintingResult

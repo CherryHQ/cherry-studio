@@ -18,14 +18,18 @@ export function createWebSearchClient(deps: {
   providers: readonly ProviderRegistration[]
 }): WebSearchClient {
   const providers = new Map<RemoteProviderId, ProviderRegistration>()
+
   for (const registration of deps.providers) {
     const id = registration.provider.metadata.id
+
     if (providers.has(id)) throw new TypeError(`Duplicate web search provider: ${id}`)
+
     for (const capability of registration.capabilities) {
       if (!registration.provider.metadata.capabilities.some((item) => item.capability === capability)) {
         throw new TypeError(`Unsupported web search capability: ${id}/${capability}`)
       }
     }
+
     providers.set(id, { provider: registration.provider, capabilities: [...registration.capabilities] })
   }
   async function execute<C extends WebSearchCall>(call: C): Promise<WebSearchExecuteResult<C>> {
@@ -35,6 +39,7 @@ export function createWebSearchClient(deps: {
         { cause: call.signal.reason }
       )
     const registration = providers.get(call.providerId)
+
     if (!registration || !registration.capabilities.includes(call.capability)) {
       throw new WebSearchError({
         ...call,
@@ -43,6 +48,7 @@ export function createWebSearchClient(deps: {
         message: 'The requested web search provider/capability is not enabled'
       })
     }
+
     const results = await runProtocol(call, deps.transport, (context) => registration.provider.execute(context))
     const mapped = results.map((result) => ({ ...result, sourceInput: call.input }))
     if (call.capability === 'searchImages') {

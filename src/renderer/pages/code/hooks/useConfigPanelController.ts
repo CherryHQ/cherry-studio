@@ -74,8 +74,10 @@ export function useConfigPanelController({
       if (!writesCliConfig || !isApiGatewayProviderId(providerId) || !apiGatewayProvider) {
         return undefined
       }
+
       await apiGatewayProvider.ensureRunning()
       const apiKey = await apiGatewayProvider.getApiKey()
+
       return { provider: apiGatewayProvider.provider, apiKey }
     },
     [apiGatewayProvider, writesCliConfig]
@@ -106,11 +108,13 @@ export function useConfigPanelController({
         if (!values.cliConfigFiles?.length) {
           throw new Error('Cannot save CLI config without config files')
         }
+
         const files = values.cliConfigFiles
         await writeCliConfigDraft({
           cliTool: selectedCliTool,
           files
         })
+
         if (hasModelValue || hasConfigValue) {
           await upsertProviderConfig(provider.id, {
             modelId,
@@ -118,6 +122,7 @@ export function useConfigPanelController({
           })
         }
         logger.info('Updated CLI config file draft', { toolId: selectedCliTool })
+
         return
       }
 
@@ -131,6 +136,7 @@ export function useConfigPanelController({
         },
         isApiGatewayProviderId(provider.id) ? gatewayModelsById : undefined
       )
+
       const cliConfigModelId = values.cliConfigModelId ?? resolvedCliConfigContext?.modelId
       const writePrimaryModel = values.writePrimaryModel ?? resolvedCliConfigContext?.writePrimaryModel
       if (isApiGatewayProviderId(provider.id) && writePrimaryModel === false && !cliConfigModelId) {
@@ -148,6 +154,7 @@ export function useConfigPanelController({
       }
       const previousProviderConfig = providerConfigs[provider.id]
       let providerConfigPersisted = false
+
       if (hasModelValue || hasConfigValue) {
         await upsertProviderConfig(provider.id, {
           modelId,
@@ -157,10 +164,12 @@ export function useConfigPanelController({
       }
       logger.info('Updated CLI provider config', { toolId: selectedCliTool, providerId: provider.id })
       if (!cliConfigModelId) return
+
       if (!shouldApplyCliConfig) {
         if (shouldEnableAfterSave) {
           await setCurrentProvider(provider.id)
         }
+
         return
       }
 
@@ -176,6 +185,7 @@ export function useConfigPanelController({
         })
       } catch (err) {
         logger.error('Failed to inject CLI config on edit:', err as Error)
+
         // Preference and the external CLI files form one user-visible config. Restore the saved
         // provider snapshot when the external write fails so the UI cannot advertise unapplied values.
         if (providerConfigPersisted) {
@@ -185,6 +195,7 @@ export function useConfigPanelController({
                 modelId: previousProviderConfig.modelId,
                 config: previousProviderConfig.config
               }
+
               if (previousProviderConfig.sortIndex !== undefined) rollback.sortIndex = previousProviderConfig.sortIndex
               await upsertProviderConfig(provider.id, rollback)
             } else {
@@ -194,9 +205,11 @@ export function useConfigPanelController({
             logger.error('Failed to roll back CLI provider config preference:', rollbackError as Error)
           }
         }
+
         // Rethrow so the submitting dialog keeps the user's draft and stays open.
         throw err
       }
+
       if (shouldEnableAfterSave) {
         await setCurrentProvider(provider.id)
       }
@@ -231,30 +244,36 @@ export function useConfigPanelController({
             logger.error('Failed to clear CLI config on disable:', err as Error)
             toast.error(t('code.apply_failed'))
           }
+
           return
         }
 
         // Ensure the provider has a model before injecting. If none is saved,
         // open configuration so the user chooses explicitly.
         const cfg = providerConfigs[provider.id]
+
         const cliConfigContext = resolveCliConfigApplyContext(
           selectedCliTool,
           provider.id,
           cfg,
           isApiGatewayProviderId(provider.id) ? gatewayModelsById : undefined
         )
+
         if (cfg?.modelId && !parseConfiguredModelId(cfg.modelId) && !cliConfigContext) {
           await upsertProviderConfig(provider.id, { modelId: null })
           pendingEnableProviderIdRef.current = provider.id
           setPanelSession((current) => current + 1)
           setEditingProvider(provider)
           toast.error(t('code.launch.validation_error'))
+
           return
         }
+
         if (!cliConfigContext) {
           pendingEnableProviderIdRef.current = provider.id
           setPanelSession((current) => current + 1)
           setEditingProvider(provider)
+
           return
         }
 
@@ -265,6 +284,7 @@ export function useConfigPanelController({
             logger.error('Failed to select CLI provider:', err as Error)
             toast.error(t('code.apply_failed'))
           }
+
           return
         }
 
@@ -276,6 +296,7 @@ export function useConfigPanelController({
           const gateway = isApiGatewayProviderId(provider.id)
             ? await resolveGatewayWriteContext(provider.id)
             : undefined
+
           await writeCliConfigDraft({
             cliTool: selectedCliTool,
             modelId: cliConfigContext.modelId,

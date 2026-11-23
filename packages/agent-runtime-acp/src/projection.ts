@@ -125,12 +125,14 @@ export class Projection {
           : message
       this.publish({ type: 'message.reconcile', message: { ...finished, metadata: { completeness } } })
     }
+
     this.activeMessages.clear()
     this.boundary()
   }
 
   async update(update: SessionUpdate): Promise<void> {
     let event: ObservationPayload | undefined
+
     if (
       update.sessionUpdate === 'agent_message_chunk' ||
       update.sessionUpdate === 'agent_thought_chunk' ||
@@ -138,12 +140,14 @@ export class Projection {
     ) {
       const kind = update.sessionUpdate
       const nativeId = update.messageId ?? undefined
+
       const id =
         nativeId !== undefined
           ? JSON.stringify([this.sessionId, kind, nativeId])
           : this.current?.kind === kind
             ? this.current.id
             : `${this.epoch}:${++this.sequence}`
+
       this.current = { kind, id }
       let source = this.messages.get(id)
       if (!source) {
@@ -159,6 +163,7 @@ export class Projection {
       this.current = undefined
       const id = JSON.stringify([this.sessionId, 'tool', update.toolCallId])
       this.activeMessages.add(id)
+
       const chunks: Chunk[] = [
         {
           type: 'tool-input-available',
@@ -168,6 +173,7 @@ export class Projection {
           dynamic: true
         }
       ]
+
       if (tool.status === 'completed')
         chunks.push({
           type: 'tool-output-available',
@@ -175,6 +181,7 @@ export class Projection {
           output: tool.rawOutput ?? tool.content ?? null,
           dynamic: true
         })
+
       if (tool.status === 'failed')
         chunks.push({
           type: 'tool-output-error',
@@ -195,7 +202,9 @@ export class Projection {
       if (update.sessionUpdate === 'usage_update' || update.sessionUpdate === 'config_option_update')
         event = { ...this.feed.snapshot, contextUsage: this.contextUsage() }
     }
+
     this.publishing = update
+
     try {
       // Snapshot ticks keep native-only updates on the same bounded observation queue.
       this.publish(event ?? this.feed.snapshot)
@@ -241,5 +250,6 @@ export class Projection {
 function filePart(content: ContentBlock): Extract<RuntimeMessage['parts'][number], { type: 'file' }> | undefined {
   if (content.type === 'image' || content.type === 'audio')
     return { type: 'file', mediaType: content.mimeType, url: `data:${content.mimeType};base64,${content.data}` }
+
   return undefined
 }

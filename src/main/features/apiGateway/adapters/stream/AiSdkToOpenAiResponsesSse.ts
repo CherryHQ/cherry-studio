@@ -193,7 +193,8 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
   /**
    * Build base response object for streaming events.
    * Returns a partial response with only the fields needed for streaming.
-   * The gateway emits its supported fields rather than the full SDK response.
+   * Cast to Response for SDK compatibility - streaming events intentionally
+   * omit fields that are not available until completion.
    */
   private buildBaseResponse(status: ResponseStatus = 'in_progress'): PartialStreamingResponse {
     return {
@@ -245,7 +246,7 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
 
   /**
    * Build base response and cast to Response for event emission.
-   * SDK event declarations require the complete response despite this gateway's subset.
+   * This is safe because streaming consumers expect partial data.
    */
   private buildResponseForEvent(status: ResponseStatus = 'in_progress'): Response {
     return this.buildBaseResponse(status) as Response
@@ -377,7 +378,6 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
         break
 
       case 'message-metadata':
-        // SAFETY: Gateway usage comes from the AI SDK observer's MessageStats projection; stream listeners erase its metadata type without changing the payload.
         this.applyUsageMetadata(chunk.messageMetadata as GatewayUsageMetadata | undefined)
         break
 
@@ -691,7 +691,6 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
    * Handle finish event
    */
   private handleFinish(chunk: { finishReason?: FinishReason; messageMetadata?: unknown }): void {
-    // SAFETY: Gateway metadata is the observer-owned MessageStats projection or absent; the listener interface erases that type.
     this.applyUsageMetadata(chunk.messageMetadata as GatewayUsageMetadata | undefined)
 
     switch (chunk.finishReason) {
@@ -738,7 +737,8 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
   }
 
   /**
-   * Build the gateway's response subset for non-streaming output.
+   * Build a complete Response object for non-streaming responses.
+   * Returns a partial response cast to Response type.
    */
   buildNonStreamingResponse(): Response {
     const partialResponse: PartialStreamingResponse = {

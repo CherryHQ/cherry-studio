@@ -6,6 +6,7 @@ export function mergeMessagesById(...sources: CherryUIMessage[][]): CherryUIMess
   for (const messages of sources) {
     for (const message of messages) {
       const existing = byId.get(message.id)
+
       if (!existing) {
         byId.set(message.id, message)
         continue

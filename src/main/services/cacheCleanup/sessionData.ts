@@ -87,9 +87,11 @@ async function inspectAdditionalPartitions() {
 async function measureSessionCache(ses: Session, item: string): Promise<SizeMeasurement> {
   try {
     const bytes = await ses.getCacheSize()
+
     return { bytes, issues: [] }
   } catch (error) {
     logger.warn('Failed to query Electron session cache size', { item, error })
+
     return { bytes: 0, issues: [issue(item, 'inspection_failed')] }
   }
 }
@@ -121,6 +123,7 @@ export async function inspectNormalCache(): Promise<CacheCleanupSizeSnapshot> {
   const diskTargets = sessions.flatMap(({ item, root }) =>
     root ? NORMAL_CACHE_RELATIVE_PATHS.map((relativePath) => ({ item, path: path.join(root, relativePath) })) : []
   )
+
   diskTargets.push({ item: 'trace', path: paths.trace }, { item: 'legacy_trace', path: paths.legacyTrace })
 
   const measurements = await Promise.all([
@@ -133,6 +136,7 @@ export async function inspectNormalCache(): Promise<CacheCleanupSizeSnapshot> {
 
 export async function inspectSiteData(): Promise<CacheCleanupSizeSnapshot> {
   const paths = getCleanupPaths()
+
   const targets: Array<{ item: string; path: string; excludedPaths?: ReadonlySet<string> }> = COOKIE_RELATIVE_PATHS.map(
     (relativePath) => ({
       item: 'default_session_cookies',

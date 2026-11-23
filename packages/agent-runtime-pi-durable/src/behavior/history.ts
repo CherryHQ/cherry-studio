@@ -51,30 +51,37 @@ export const nativeSummaryUsage = defineDoc({
   // oxlint-disable-next-line quality/no-known-value-widening -- Later persisted summary records need their owner and usage contract; inference from the empty initial object would omit it.
   initial: (): { records: Record<string, { owner: GoalOwner; usage: UsageFact; runId?: number }> } => ({ records: {} })
 })
+
 export function conversationId(thread: ThreadId): ConversationId {
   const id = Number(thread)
+
   if (!Number.isSafeInteger(id) || id < 0 || String(id) !== thread)
     throw new Error(`Invalid Durable conversation ${thread}`)
+
   return id as ConversationId
 }
 
 export async function pages<T>(read: (cursor?: Cursor) => Promise<Page<T, Cursor>>): Promise<T[]> {
   const items: T[] = []
   let cursor: Cursor | undefined
+
   do {
     const page = await read(cursor)
     items.push(...page.items)
     cursor = page.next
   } while (cursor)
+
   return items
 }
 
 function summaryUsage(entry: EntryRecord) {
   if (!CompactionEntry.is(entry)) return undefined
   const metadata = entry.data.metadata
+
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata) || typeof metadata.kind !== 'string')
     return undefined
   const decoded = decodeEntry({ id: runtimeId(String(entry.id)), kind: metadata.kind, data: metadata.data })
+
   return decoded?.kind === 'record' && decoded.record.type === 'summary-usage' ? decoded : undefined
 }
 
@@ -147,6 +154,7 @@ export class HistoryFold {
       while (ids.length < number - 1) ids.push(undefined)
       ids.push(run)
     }
+
     return ids
   }
 
@@ -195,6 +203,7 @@ export class HistoryFold {
           : message.content.flatMap((part) => (part.type === 'text' ? [part.text] : []))
       )
       .join('\n')
+
     const decoded = decodeEntry({ id, kind: entry.kind, data: entry.data, text })
     if (decoded) {
       if (decoded.kind !== 'record' || entry.conversationId === this.owner) this.#push(decoded)
@@ -340,6 +349,7 @@ async function catchUp(tx: Tx, fold: HistoryFold) {
     fold.generation = (await tx.task(fold.generation.id))!
   const after = fold.ends.at(-1)?.entry
   let cursor: Cursor | undefined
+
   do {
     const page = await tx.scanEntries(
       {
@@ -411,6 +421,7 @@ export async function readFacts(
   const end = at === undefined ? fold.history.length : (fold.ends.findLast((item) => item.entry <= at)?.end ?? 0)
   const history = fold.history.slice(0, end)
   const summaries = await tx.doc(nativeSummaryUsage, id)
+
   for (const [key, value] of Object.entries(summaries.records)) {
     history.push({
       kind: 'record',
@@ -418,6 +429,7 @@ export async function readFacts(
       record: { type: 'summary-usage', value: { ...value.owner, usage: { ...value.usage } } }
     })
   }
+
   const live = await tx.doc(LiveDoc, id)
   const inbox = await tx.doc(InboxDoc, id)
   const record = (await tx.conversation(id))!
@@ -434,6 +446,7 @@ export async function readFacts(
     const ids = childFold.runIds()
     const runUsage = Array.from(ids, () => ({ ...ZERO_USAGE }))
     const childSummaries = await tx.doc(nativeSummaryUsage, childId)
+
     for (const value of Object.values(childSummaries.records)) {
       const run = ids.findIndex((id) => id === value.runId)
       if (run >= 0) addUsage(runUsage[run], value.usage)
@@ -448,6 +461,7 @@ export async function readFacts(
       lastItem: runtimeId(String(childFold.ends.at(-1)!.entry))
     })
   }
+
   const keysSeen = new Set(history.flatMap((entry) => ('key' in entry && entry.key ? [entry.key] : [])))
   for (const task of fold.jobs.values()) {
     const input = task.input as { key?: string }
@@ -460,6 +474,7 @@ export async function readFacts(
     queuedUserInput: inbox.items.some((item) => item.mode !== 'write' && !item.entry),
     hostCallInFlight: false
   }
+
   if (!live.run && outcome) {
     Object.assign(liveFacts, {
       runEnd: {
@@ -467,6 +482,7 @@ export async function readFacts(
       }
     } satisfies Pick<ConversationFacts['live'], 'runEnd'>)
   }
+
   return {
     thread: threadId(id),
     lineage:

@@ -29,7 +29,9 @@ const CATEGORY_KEYS: Record<ContextCategoryKey | 'buffer' | 'free', string> = {
   buffer: 'compact_buffer',
   free: 'free_space'
 }
+
 const CATEGORY_KIND_ORDER = { used: 0, buffer: 1, free: 2, deferred: 3 }
+
 const RESOURCE_GROUP_ORDER: ContextCategoryKey[] = [
   'mcp-tools',
   'memory-files',
@@ -41,6 +43,7 @@ const RESOURCE_GROUP_ORDER: ContextCategoryKey[] = [
   'messages',
   'other'
 ]
+
 const CATEGORY_COLORS: Partial<Record<ContextCategoryKey, string>> = {
   messages: 'var(--chart-1)',
   'mcp-tools': 'var(--chart-2)',
@@ -63,14 +66,17 @@ const formatTokens = (tokens: number) =>
 
 function resourceLabel(resource: ContextResource, serverNames: ReadonlyMap<string, string>): string {
   const name = resource.name.split(/[\\/]/).at(-1) ?? resource.name
+
   if (resource.category !== 'mcp-tools') return name
   const parsed = parseFunctionCallToolName(name)
   const serverId = resource.source || parsed?.serverPart
   const server = serverId ? (serverNames.get(serverId) ?? serverId) : undefined
+
   const tool = startCase(parsed?.toolPart ?? name.replace(/^mcp__/, '')).replace(
     /\b(Mcp|Js|Cli|Api|Url|Id|Json|Sql|Http)\b/g,
     (word) => word.toUpperCase()
   )
+
   return server ? `${server} · ${tool}` : tool
 }
 
@@ -130,6 +136,7 @@ export function AgentContextUsageSummary({
         .filter((category) => category.tokens > 0)
         .sort((a, b) => CATEGORY_KIND_ORDER[a.kind] - CATEGORY_KIND_ORDER[b.kind] || b.tokens - a.tokens)
     : []
+
   const data =
     usage?.used && windowTokens > 0 && percentage !== null
       ? {

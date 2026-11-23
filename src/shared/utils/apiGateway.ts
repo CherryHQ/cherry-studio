@@ -13,6 +13,7 @@ export const INTERNAL_CREDENTIAL_PREFIX = 'cs-internal-'
  */
 export function gatewayClientOrigin(host: string, port: number): string {
   const reachable = host === '0.0.0.0' ? '127.0.0.1' : host === '::' ? '::1' : host
+
   return `http://${reachable.includes(':') ? `[${reachable}]` : reachable}:${port}`
 }
 
@@ -31,9 +32,11 @@ export function formatGatewayModelId(providerId: string, apiModelId: string): st
   if (providerId.includes(':')) {
     throw new Error(`Provider id "${providerId}" contains ":" and cannot be addressed through the API gateway`)
   }
+
   if (isManagedCherryAiDefaultModel(providerId, apiModelId)) {
     throw new Error('CherryAI managed default model is not available through the API gateway')
   }
+
   return `${providerId}:${apiModelId}`
 }
 

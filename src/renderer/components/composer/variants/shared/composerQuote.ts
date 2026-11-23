@@ -82,6 +82,7 @@ export function useComposerQuoteInsertion<T extends QuoteInsertionActions>(
         'sourceMessageId' in payload && typeof payload.sourceMessageId === 'string'
           ? payload.sourceMessageId
           : undefined
+
       insertQuote(payload.text, sourceMessageId)
     })
     return () => {

@@ -30,6 +30,7 @@ export function CherryCloudQuotaNotice({ exhaustion }: { exhaustion: CherryCloud
     amd_activation_required: t('models.amd_free.sign_in_hint'),
     unknown: t(exhaustion.reason === 'unknown' && exhaustion.state === 'error' ? 'error.unknown' : 'common.loading')
   }
+
   const Icon = quota || reason === 'unknown' ? Clock : Lock
 
   return (

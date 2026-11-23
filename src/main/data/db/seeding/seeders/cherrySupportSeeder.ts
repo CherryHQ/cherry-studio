@@ -22,10 +22,12 @@ export class CherrySupportSeeder implements ISeeder {
       const existing = agentService.findBuiltinAgentByRoleTx(tx, builtinRole, {
         includeDeleted: true
       })
+
       if (existing) {
         if (existing.name === 'Cherry 支持') {
           agentService.updateAgentTx(tx, existing.id, { name: loadBuiltinAgentSeedDefaults(builtinRole, 'zh-CN').name })
         }
+
         return
       }
 

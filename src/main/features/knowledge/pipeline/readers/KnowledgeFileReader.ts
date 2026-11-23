@@ -43,16 +43,19 @@ export function createSupportedFileReader(filePath: AbsoluteFilePath): VectorSto
     case '.doc':
       return new AnydocReader(async () => {
         const { DocReader } = await import('./files/DocReader')
+
         return new DocReader()
       })
     case '.docx':
       return new AnydocReader(async () => {
         const { DocxReader } = await import('@vectorstores/readers/docx')
+
         return new DocxReader()
       })
     case '.epub':
       return new AnydocReader(async () => {
         const { EpubReader } = await import('./files/EpubReader')
+
         return new EpubReader()
       }, true)
     case '.ppt':

@@ -101,8 +101,10 @@ export class ClaudeFeed {
       } else if (isLivePartInput(event) && live) this.live.add(event.ref.id)
       else if (event.type === 'message.remove') this.live.delete(event.ref.id)
     }
+
     for (const value of native) {
       const message = value.message
+
       if (message.type === 'stream_event') continue
       const key =
         message.type === 'system' && 'subtype' in message
@@ -147,6 +149,7 @@ export class ClaudeFeed {
       retracted: [...this.pendingRetractions]
     })
     this.pendingRetractions.clear()
+
     for (const send of this.observers) send(batch)
   }
 
@@ -185,20 +188,24 @@ export class ClaudeFeed {
     )
     let pending: Delivery[] = [{ batch: capture(this.baseline(), true), through: sent }]
     const barriers = new Set<{ through: number; resolve(): void; reject(error: Error): void }>()
+
     const settle = () => {
       for (const barrier of barriers) {
         if (delivered < barrier.through && !stopped) continue
         barriers.delete(barrier)
+
         if (delivered >= barrier.through) barrier.resolve()
         else barrier.reject(new Error('Observation stopped before delivery drained'))
       }
     }
+
     const stop = () => {
       stopped = true
       pending = []
       this.observers.delete(send)
       settle()
     }
+
     const drain = () => {
       if (draining || stopped) return
       draining = true
@@ -216,6 +223,7 @@ export class ClaudeFeed {
             await sink(batch)
             delivered = Math.max(delivered, through)
             settle()
+
             if (batch.events.some((event) => event.type === 'closed')) stop()
           }
         } catch (error) {
@@ -226,8 +234,10 @@ export class ClaudeFeed {
         }
       })
     }
+
     const send = (batch: ClaudeObservation) => {
       if (stopped || lost) return
+
       for (const [previous, replacement] of Object.entries(batch.replaces ?? {}))
         if (historical.has(previous)) historical.add(replacement)
       const through = ++sent
@@ -249,6 +259,7 @@ export class ClaudeFeed {
         ]
         this.report(new Error('Claude observer exceeded recoverable control backlog'))
         drain()
+
         return
       }
       const closed = batch.events.find((event) => event.type === 'closed')
@@ -268,8 +279,10 @@ export class ClaudeFeed {
       if (critical || closed) protectedThrough = through
       drain()
     }
+
     this.observers.add(send)
     drain()
+
     return {
       drain: () =>
         new Promise<void>((resolve, reject) => {

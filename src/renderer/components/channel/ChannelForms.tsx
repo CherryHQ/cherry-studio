@@ -72,6 +72,7 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
   const [fieldValues, setFieldValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(fields.map((f) => [f.key, (cfg[f.key] as string) ?? '']))
   )
+
   const [chatIds, setChatIds] = useState(((cfg[idsKey] as string[]) ?? []).join(', '))
 
   useEffect(() => {
@@ -83,6 +84,7 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
   const saveField = useCallback(
     (key: string, value: string) => {
       const trimmed = value.trim()
+
       if (trimmed !== ((cfg[key] as string) ?? '')) {
         onConfigChange(patchConfig ? { configPatch: { [key]: trimmed } } : { config: { ...cfg, [key]: trimmed } })
       }
@@ -95,6 +97,7 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
+
     if (JSON.stringify(ids) !== JSON.stringify((cfg[idsKey] as string[]) ?? [])) {
       onConfigChange(patchConfig ? { configPatch: { [idsKey]: ids } } : { config: { ...cfg, [idsKey]: ids } })
     }
@@ -153,6 +156,7 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
 /** Stands in for the QR code until the channel exists: its login runs after the Agent is created. */
 const ChannelQrPendingNotice: FC<{ title: string }> = ({ title }) => {
   const { t } = useTranslation()
+
   return (
     <div className="flex items-center gap-3 rounded-md border border-border-subtle p-3">
       <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-accent text-muted-foreground">
@@ -170,6 +174,7 @@ const ChannelQrPendingNotice: FC<{ title: string }> = ({ title }) => {
 
 export const TelegramForm: FC<ChannelFormProps> = (props) => {
   const { t } = useTranslation()
+
   return (
     <ChannelFieldsForm
       {...props}
@@ -193,6 +198,7 @@ export const TelegramForm: FC<ChannelFormProps> = (props) => {
 const FeishuDomainSelector: FC<ChannelFormProps> = ({ channel, onConfigChange }) => {
   const { t } = useTranslation()
   const cfg = channel.config
+
   return (
     <div>
       <Label className="mb-1 block font-normal text-xs">{t('agent.channels.feishu.domain')}</Label>
@@ -226,6 +232,7 @@ export const FeishuForm: FC<ChannelFormProps> = (props) => {
 
   useIpcOn('channel.feishu.qr_login', (data) => {
     if (data.channelId !== channel.id) return
+
     if (data.status === 'confirmed') {
       setQrUrl(null)
       setStatus('confirmed')
@@ -344,6 +351,7 @@ export const FeishuForm: FC<ChannelFormProps> = (props) => {
         onOpenChange={(open) => {
           if (open) return
           setQrUrl(null)
+
           if (status === 'pending') setStatus('idle')
         }}>
         <DialogContent guardDismiss={status === 'pending'} className="max-w-90" closeLabel={t('common.close')}>
@@ -369,6 +377,7 @@ export const FeishuForm: FC<ChannelFormProps> = (props) => {
 
 export const DiscordForm: FC<ChannelFormProps> = (props) => {
   const { t } = useTranslation()
+
   return (
     <ChannelFieldsForm
       {...props}
@@ -464,6 +473,7 @@ export const WeChatForm: FC<ChannelFormProps & { onRemove?: () => void }> = ({ o
     void ipcApi.request('channel.wechat.has_credentials', channel.id).then((result) => {
       if (result.exists) {
         setStatus('confirmed')
+
         if (result.userId) setLoginUserId(result.userId)
       }
     })
@@ -471,9 +481,11 @@ export const WeChatForm: FC<ChannelFormProps & { onRemove?: () => void }> = ({ o
 
   useIpcOn('channel.wechat.qr_login', (data) => {
     if (data.channelId !== channel.id) return
+
     if (data.status === 'confirmed') {
       setQrUrl(null)
       setStatus('confirmed')
+
       if (data.userId) setLoginUserId(data.userId)
     } else if (data.status === 'expired') {
       setQrUrl(null)
@@ -545,6 +557,7 @@ export const WeChatForm: FC<ChannelFormProps & { onRemove?: () => void }> = ({ o
         onOpenChange={(open) => {
           if (open) return
           setQrUrl(null)
+
           if (status !== 'confirmed' && onRemove) onRemove()
         }}>
         <DialogContent guardDismiss={status === 'pending'} className="max-w-90" closeLabel={t('common.close')}>
@@ -570,6 +583,7 @@ export const WeChatForm: FC<ChannelFormProps & { onRemove?: () => void }> = ({ o
 
 export const SlackForm: FC<ChannelFormProps> = (props) => {
   const { t } = useTranslation()
+
   return (
     <ChannelFieldsForm
       {...props}

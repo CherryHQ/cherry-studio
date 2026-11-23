@@ -18,6 +18,7 @@ export function agentSessionForkAvailability(
         ? actions.fork
         : 'unsupported_checkpoint'
   const enabled = failure === null
+
   return {
     visible: true,
     enabled,

@@ -95,10 +95,12 @@ export class RootMessageProjection {
     const context = contexts.context(contextId)
     this.sessionId = context.sessionId
     const saved = context.checkpointMapping?.root
+
     for (const id of saved?.removed ?? []) this.removed.add(id)
     for (const [id, range] of Object.entries(saved?.sources ?? {})) {
       if (!this.removed.has(id)) this.sources.set(id, range)
     }
+
     this.indexSources()
   }
 
@@ -169,14 +171,18 @@ export class RootMessageProjection {
     const changed = new Set<string>()
     let reindex = false
     const groups = new Map<string, string[]>()
+
     for (const [old, source] of Object.entries(update.legacy ?? {})) {
       if (this.removed.has(old) && !this.sources.has(source.messageId)) this.removed.add(source.messageId)
+
       if (!this.sources.has(old) || old === source.messageId) continue
       groups.set(source.messageId, [...(groups.get(source.messageId) ?? []), old])
     }
+
     for (const [id, old] of groups) {
       const owners = new Set(old.map((key) => this.sources.get(key)!.messageId))
       const message = update.messages.find((message) => message.id === id)
+
       if (owners.size !== 1 || !message) continue
       const owner = owners.values().next().value!
       if (!this.restoreReply(owner)) {
@@ -189,11 +195,14 @@ export class RootMessageProjection {
       const ordered = [...this.sources].flatMap(([key, value]) =>
         key === first ? [[id, merged] as const] : old.includes(key) ? [] : [[key, value] as const]
       )
+
       this.sources.clear()
+
       for (const [key, value] of ordered) this.sources.set(key, value)
       reindex = true
       changed.add(owner)
     }
+
     for (const id of update.removed) {
       this.removed.add(id)
       const previous = this.activeSource(id)
@@ -202,27 +211,35 @@ export class RootMessageProjection {
         this.replySources.get(previous.messageId)?.delete(id)
         for (const { partId } of previous.entries) this.liveParts.delete(partId)
       }
+
       this.sources.delete(id)
     }
+
     for (const [old, replacement] of Object.entries(update.replaces)) {
       const previous = this.sources.get(old)
+
       if (!previous) {
         if (this.removed.has(old) && !this.sources.has(replacement)) this.removed.add(replacement)
         continue
       }
+
       const ordered = [...this.sources].map(([id, value]) => [id === old ? replacement : id, value] as const)
       this.sources.clear()
+
       for (const [id, value] of ordered) this.sources.set(id, value)
       reindex = true
       this.removed.add(old)
     }
+
     if (reindex) this.indexSources()
     const live = new Set(update.live)
     const refresh = new Set(update.refresh)
+
     for (const message of update.messages) {
       if (message.role === 'user') this.answering = update.inputs?.[message.id]
       if (message.role !== 'assistant' || this.removed.has(message.id)) continue
       const previous = this.sources.get(message.id)
+
       if (previous && !live.has(message.id) && !refresh.has(message.id)) continue
       const owner =
         previous?.messageId ??
@@ -236,6 +253,7 @@ export class RootMessageProjection {
       this.sources.set(message.id, { messageId: owner, entries })
       for (const part of message.parts) {
         if (!isToolUIPart(part)) continue
+
         if (part.state.startsWith('output-')) this.pendingTools.delete(part.toolCallId)
         this.extras.set(
           owner,
@@ -246,6 +264,7 @@ export class RootMessageProjection {
           })
         )
       }
+
       const sources = this.replySources.get(owner) ?? new Set<string>()
       sources.add(message.id)
       this.replySources.set(owner, sources)
@@ -610,6 +629,7 @@ export class RootMessageProjection {
           })
         )
       }
+
       const pending = this.pendingTools.get(chunk.toolCallId) ?? { messageId }
       const input = chunk.type === 'tool-input-available' ? chunk : pending.input
       if (
@@ -679,6 +699,7 @@ export class RootMessageProjection {
   retireToolApproval(toolCallId: string): boolean {
     if (!this.toolCallMessageId(toolCallId)) return false
     const pending = this.pendingTools.get(toolCallId)
+
     if (this.approvals.has(toolCallId) || this.retiredToolApprovals.has(toolCallId)) return false
     this.retiredToolApprovals.add(toolCallId)
     if (pending) {
@@ -691,6 +712,7 @@ export class RootMessageProjection {
   private decorate(part: CherryUIMessage['parts'][number]): CherryUIMessage['parts'][number] {
     if (!isToolUIPart(part)) return part
     const approval = this.approvals.get(part.toolCallId)
+
     if (approval) {
       if (!approval.approved) {
         return {
@@ -701,15 +723,20 @@ export class RootMessageProjection {
           approval: { ...approval, approved: false }
         }
       }
+
       if (part.state === 'output-denied') return part
       const allowed = { ...approval, approved: true as const }
+
       return part.state === 'output-available' || part.state === 'output-error'
         ? { ...part, approval: allowed }
         : { ...part, state: 'approval-responded', approval: allowed }
     }
+
     if (part.state === 'output-available' || part.state === 'output-error' || part.state === 'output-denied')
       return part
+
     if (part.approval?.approved !== undefined) return part
+
     if (this.retiredToolApprovals.has(part.toolCallId)) {
       return {
         ...part,
@@ -718,8 +745,11 @@ export class RootMessageProjection {
         input: this.pendingTools.get(part.toolCallId)?.input?.input ?? part.input
       }
     }
+
     const pending = this.pendingTools.get(part.toolCallId)
+
     if (!pending?.approvalId) return part
+
     return {
       ...part,
       state: 'approval-requested',
@@ -732,8 +762,10 @@ export class RootMessageProjection {
   taskEvent(data: AgentTaskEventPartData): string | undefined {
     if (!data.toolUseId) return undefined
     const messageId = this.toolCallMessageId(data.toolUseId)
+
     if (!messageId) return undefined
     const extras = this.extras.get(messageId) ?? []
+
     const next = {
       type: 'data-agent-task-event' as const,
       id: `task-${data.taskId}`,
@@ -789,11 +821,13 @@ export class RootMessageProjection {
     const pending = normalize(this.pendingParts(message.id, sourceEntries))
     this.extras.set(message.id, [...pending.map((entry) => this.ownPart(entry, entry.payload)), ...extras])
     for (const [id, tool] of this.pendingTools) if (tool.messageId === message.id) this.pendingTools.delete(id)
+
     return { ...message, parts: this.parts(message.id) ?? [] }
   }
 
   private indexSources(): void {
     this.replySources.clear()
+
     for (const [id, source] of this.sources) {
       const ids = this.replySources.get(source.messageId) ?? new Set<string>()
       ids.add(id)
@@ -805,6 +839,7 @@ export class RootMessageProjection {
     for (const id of contexts.removedRootSourceIds(this.contextId)) {
       this.removed.add(id)
       const source = this.sources.get(id)
+
       if (!source) continue
       this.sources.delete(id)
       this.replySources.get(source.messageId)?.delete(id)
@@ -812,6 +847,7 @@ export class RootMessageProjection {
       if (!messages.hasSessionMessage(this.sessionId, source.messageId)) {
         for (const { partId } of this.extras.get(source.messageId) ?? []) this.liveParts.delete(partId)
         this.extras.delete(source.messageId)
+
         for (const [id, tool] of this.pendingTools)
           if (tool.messageId === source.messageId) this.pendingTools.delete(id)
       }
@@ -821,6 +857,7 @@ export class RootMessageProjection {
   checkpoint(uncommitted: ReadonlySet<string> = new Set()): RootProjectionCheckpoint {
     this.syncRemoved()
     const sources: RootProjectionCheckpoint['root']['sources'] = {}
+
     for (const [id, source] of this.sources) {
       if (uncommitted.has(source.messageId)) continue
       sources[id] =

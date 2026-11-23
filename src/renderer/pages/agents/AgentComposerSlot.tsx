@@ -158,6 +158,7 @@ function AgentComposerSlot({
         : undefined,
     [editTarget, isQueuedEdit, onCancelEdit, t]
   )
+
   const renderComposer = (isEditing = false) =>
     agentId ? (
       <AgentComposer
@@ -187,6 +188,7 @@ function AgentComposerSlot({
     ) : (
       <MissingAgentHomeComposer onAgentChange={onAgentChange} agentChanging={agentChanging} />
     )
+
   const context: ComposerContextValue = {
     ...composerContext,
     overrides: [

@@ -60,6 +60,7 @@ export const ThinkingBlockContent = memo(
       }),
       [id, content, isStreaming]
     )
+
     const { messageFont, fontSize } = useMessageRenderConfig()
 
     if (!content) return null
@@ -96,10 +97,12 @@ const ThinkingBlock: React.FC<Props> = ({
   const contentId = useId()
   const contentRef = useRef<HTMLDivElement>(null)
   const followingRef = useRef(true)
+
   const [previousThoughtAutoCollapse, setPreviousThoughtAutoCollapse] = useMessageDisclosureState(
     `reasoning-preference:${id}`,
     thoughtAutoCollapse
   )
+
   const hasContent = !!content
 
   const toggleExpanded = useCallback(() => {
@@ -108,27 +111,36 @@ const ThinkingBlock: React.FC<Props> = ({
 
   useEffect(() => {
     const panel = contentRef.current
+
     if (!panel || !isExpanded || !isStreaming) return
+
     const observer = new ResizeObserver(() => {
       if (followingRef.current) panel.scrollTop = getRealBottom(panel)
     })
+
     observer.observe(panel)
+
     if (panel.firstElementChild) observer.observe(panel.firstElementChild)
+
     return () => observer.disconnect()
   }, [hasContent, isExpanded, isStreaming])
   const thinkingPreviewScanStateRef = useRef<ThinkingPreviewScanState | undefined>(undefined)
   const { anchorRef, withScrollAnchor } = useScrollAnchor<HTMLDivElement>()
 
   const isThinking = isStreaming
+
   const previewText = useMemo(
     () => (!isThinking && showTitlePreview ? normalizeThinkingPreview(content ?? '') : ''),
     [content, isThinking, showTitlePreview]
   )
+
   const thinkingPreviewScanResult = useMemo(
     () => (isThinking ? scanThinkingPreview(content ?? '', thinkingPreviewScanStateRef.current) : undefined),
     [content, isThinking]
   )
+
   const nextStreamingPreview = thinkingPreviewScanResult?.preview ?? ''
+
   const streamingPreviewText = useMinimumDisplayDuration(nextStreamingPreview, {
     enabled: isThinking,
     getKey: getThinkingPreviewKey,
@@ -165,6 +177,7 @@ const ThinkingBlock: React.FC<Props> = ({
         onClick={() => withScrollAnchor(toggleExpanded, { enterReadingMode: !isExpanded })}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return
+
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
             withScrollAnchor(toggleExpanded, { enterReadingMode: !isExpanded })
@@ -206,6 +219,7 @@ const ThinkingBlock: React.FC<Props> = ({
           id: contentId,
           onScroll: () => {
             const panel = contentRef.current
+
             if (!panel || !isExpanded || !isStreaming) return
             followingRef.current = getDistanceToBottom(panel) <= VERTICAL_SCROLL_OVERFLOW_TOLERANCE_PX
           }
@@ -225,6 +239,7 @@ const ThinkingTimeSeconds = memo(({ isThinking }: { isThinking: boolean }) => {
   const { t } = useTranslation()
 
   if (isThinking) return t('message.tools.placeholder.thinking')
+
   return t('common.reasoning_content')
 })
 

@@ -40,6 +40,7 @@ export function createAutomationReplController(
 ): AutomationReplController {
   const service = application.get('AutomationReplService')
   const runtime = application.get('AgentSessionRuntimeService')
+
   const owner = {
     kind: 'agent' as const,
     sessionId,
@@ -52,8 +53,10 @@ export function createAutomationReplController(
   let run: AutomationRun | undefined
   let finishing = Promise.resolve()
   let closed = false
+
   const access = () => {
     const agent = agentService.getAgent(agentId)
+
     if (
       closed ||
       !agent ||
@@ -72,6 +75,7 @@ export function createAutomationReplController(
         browserReadOnly: Boolean(options.isReadOnly?.())
       }
     }
+
     return {
       ...resolveAutomationAccess(agent, {
         channelLinked: false,
@@ -84,6 +88,7 @@ export function createAutomationReplController(
       }
     }
   }
+
   const finish = () => {
     const previous = run
     run = undefined
@@ -92,19 +97,24 @@ export function createAutomationReplController(
       .then(() => {})
       .catch((error) => logger.warn('Automation turn cleanup failed', { error }))
   }
+
   const terminal = runtime.onTurnTerminal((event) => {
     if (event.sessionId === sessionId && event.boundary !== 'row-roll') finish()
   })
+
   const idle = runtime.onRuntimeIdle((event) => {
     if (event.sessionId === sessionId && !runtime.getLiveAssistantMessageId(sessionId)) finish()
   })
+
   const currentRun = async () => {
     await finishing
     access()
     run ??= service.beginRun(owner, runtime.getLiveAssistantMessageId(sessionId)!, access)
+
     return run
   }
   let cleanup: Promise<void> | undefined
+
   const dispose = () => {
     if (cleanup) return cleanup
     closed = true
@@ -112,6 +122,7 @@ export function createAutomationReplController(
     idle.dispose()
     finish()
     cleanup = finishing.then(() => service.close(owner))
+
     return cleanup
   }
   const createServer = (): McpServer => {
@@ -144,6 +155,7 @@ export function createAutomationReplServer(
   server.server.onclose = () => {
     void controller.dispose().catch((error) => logger.warn('Automation disconnect cleanup failed', { error }))
   }
+
   server.close = async () => {
     try {
       await controller.dispose()
@@ -151,5 +163,6 @@ export function createAutomationReplServer(
       await close()
     }
   }
+
   return server
 }

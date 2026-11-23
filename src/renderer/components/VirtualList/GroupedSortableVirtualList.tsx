@@ -54,6 +54,7 @@ type GroupDragData<TGroup> = DragDataBase<TGroup> & {
 }
 
 type RowDragData<TGroup, TItem> = GroupDragData<TGroup> | ItemDragData<TGroup, TItem>
+
 const ROW_DRAG_DATA = Symbol('rowDragData')
 
 type ActiveDragState<TGroup, TItem> = {
@@ -241,6 +242,7 @@ function getEventData<TGroup, TItem>(
 ): RowDragData<TGroup, TItem> | null {
   if (data === null || typeof data !== 'object' || !(ROW_DRAG_DATA in data)) return null
   const payload = data[ROW_DRAG_DATA]
+
   return payload !== null && typeof payload === 'object' ? (registry.get(payload) ?? null) : null
 }
 
@@ -256,6 +258,7 @@ function isItemOverOwnGroupHeader<TGroup, TItem>(active: RowDragData<TGroup, TIt
 
 function joinClassNames(...classNames: Array<false | null | string | undefined>) {
   const next = classNames.filter(Boolean).join(' ')
+
   return next || undefined
 }
 
@@ -345,6 +348,7 @@ function buildDragEndPayload<TGroup, TItem>(
 ): GroupedSortableVirtualListDragPayload<TGroup, TItem> | null {
   if (isItemDragData(active)) {
     const overItem = isItemDragData(over) ? over.item : undefined
+
     return {
       type: 'item',
       activeId: active.itemId,
@@ -419,6 +423,7 @@ function buildDropPayloadFromOperation<TGroup, TItem>(
 
   const position = getDropPosition(operation, active, over)
   const payload = buildDragEndPayload(active, over, position)
+
   if (!payload) return null
 
   return { active, over, payload, position }
@@ -428,8 +433,11 @@ function getDropPositionFromState<TGroup, TItem>(over: RowDragData<TGroup, TItem
   if (!dropState) return null
 
   const overTargetId = isItemDragData(over) ? over.itemId : over.groupId
+
   if (dropState.rowType !== over.rowType) return null
+
   if (dropState.targetId !== overTargetId) return null
+
   if (dropState.targetGroupId !== over.groupId) return null
 
   return dropState.position
@@ -454,9 +462,11 @@ function buildDropPayloadFromStateOrOperation<TGroup, TItem>(
     (itemOwnGroupHeaderNoop || statePosition !== null) && isItemDragData(active) && !isItemDragData(over)
       ? groupAppendDropTargets?.get(over.groupId)
       : undefined
+
   const payloadOver = appendDropTarget ?? over
   const position = appendDropTarget ? 'after' : (statePosition ?? getDropPosition(operation, active, over))
   const payload = buildDragEndPayload(active, payloadOver, position)
+
   if (!payload) return null
 
   return { active, over: payloadOver, payload, position }
@@ -497,6 +507,7 @@ function getDropTargetRowState<TGroup, TItem>({
   rowType?: 'group' | 'item'
 }) {
   const isBlocked = activeDragState?.blockedGroupIds.has(groupId) ?? false
+
   const isAllowed =
     !isBlocked &&
     rowType !== undefined &&
@@ -524,6 +535,7 @@ function shouldDropPayload<TGroup, TItem>(
 ) {
   if (payload.type === 'group') {
     if (!dragCapabilities.groups) return false
+
     return (
       canDropGroup?.({
         activeGroup: payload.activeGroup,
@@ -540,7 +552,9 @@ function shouldDropPayload<TGroup, TItem>(
 
   if (!dragCapabilities.items) return false
   const isSameGroup = payload.sourceGroupId === payload.targetGroupId
+
   if (isSameGroup && !dragCapabilities.itemSameGroup) return false
+
   if (!isSameGroup && !dragCapabilities.itemCrossGroup) return false
 
   return (
@@ -662,6 +676,7 @@ function ItemRow<TGroup, TItem>({
     rowId: data.itemId,
     rowType: 'item'
   })
+
   const isActiveItem =
     activeDragState?.active !== undefined &&
     isItemDragData(activeDragState.active) &&
@@ -834,14 +849,17 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
     () => ({ ...DEFAULT_DRAG_CAPABILITIES, ...dragCapabilities }),
     [dragCapabilities]
   )
+
   const [activeDragState, setActiveDragState] = useState<ActiveDragState<TGroup, TItem> | null>(null)
   const [overDropState, setOverDropState] = useState<OverDropState | null>(null)
   const activeDragDataRef = useRef<RowDragData<TGroup, TItem> | null>(null)
   const overDropStateRef = useRef<OverDropState | null>(null)
   const dragDataRegistry = useMemo(() => new WeakMap<object, RowDragData<TGroup, TItem>>(), [])
+
   const registerDragData = useCallback(
     <TData extends RowDragData<TGroup, TItem>>(data: TData) => {
       dragDataRegistry.set(data, data)
+
       return { ...data, [ROW_DRAG_DATA]: data }
     },
     [dragDataRegistry]
@@ -851,6 +869,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
     () => buildGroupedVirtualRows(groups, Boolean(renderGroupHeader), Boolean(renderGroupFooter)),
     [groups, renderGroupFooter, renderGroupHeader]
   )
+
   const getEffectiveGroupBoundaryId = useCallback(
     (group: TGroup, groupIndex: number) => getGroupBoundaryId?.(group, groupIndex) ?? getGroupId(group, groupIndex),
     [getGroupBoundaryId, getGroupId]
@@ -919,6 +938,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
       }
 
       const groupTargets = targets.get(groupId)
+
       if (!groupTargets) continue
 
       groupTargets.after = { position: 'after', row }
@@ -942,6 +962,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
       }
 
       const groupTargets = targets.get(groupId)
+
       if (!groupTargets) continue
 
       if (row.type === 'item') {
@@ -958,6 +979,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
   const estimateRowSize = useCallback(
     (index: number) => {
       const row = rows[index]
+
       if (!row) return 0
 
       if (row.type === 'group-header') {
@@ -976,6 +998,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
   const buildRowDragData = useCallback(
     (row: GroupedSortableVirtualListRow<TGroup, TItem, THeader, TFooter>): RowDragData<TGroup, TItem> | null => {
       const groupId = getGroupId(row.group, row.groupIndex)
+
       if (row.type === 'group-header') {
         return buildGroupDragData(row.group, groupId, row.groupIndex, 'header')
       }
@@ -1021,26 +1044,32 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
 
       for (const row of rows) {
         const groupId = getGroupId(row.group, row.groupIndex)
+
         if (!candidateDataByGroupId.has(groupId)) {
           candidateDataByGroupId.set(groupId, [])
           groupIds.push(groupId)
         }
 
         const rowDragData = buildRowDragData(row)
+
         if (rowDragData) {
           candidateDataByGroupId.get(groupId)?.push(rowDragData)
         }
       }
 
       const blockedGroupIds = new Set<UniqueIdentifier>()
+
       for (const groupId of groupIds) {
         if (!isItemDragData(active) && groupId === active.groupId) continue
 
         const isAllowed = (candidateDataByGroupId.get(groupId) ?? []).some((over) => {
           const payload = buildDragEndPayload(active, over, 'before')
+
           if (!payload) return false
+
           if (payload.type === 'item' && payload.overType === 'item' && payload.activeId === payload.overId)
             return false
+
           return shouldDropPayload(payload, effectiveDragCapabilities, canDropGroup, canDropItem)
         })
 
@@ -1084,6 +1113,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
           overlaySize: initialRect ? { height: initialRect.height, width: initialRect.width } : undefined
         })
       }
+
       if (active) onDragStart?.(buildDragStartPayload(active))
     },
     [buildBlockedGroupIds, canDragActive, clearDragState, dragDataRegistry, onDragStart]
@@ -1137,14 +1167,17 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
       if (isGroupDrag) {
         const targetGroupId = overDropState.targetGroupId
         const localExtent = groupIndicatorTargets.get(targetGroupId)
+
         if (!localExtent) return null
 
         const headerRow = localExtent.before.row
         const boundaryId = getEffectiveGroupBoundaryId(headerRow.group, headerRow.groupIndex)
+
         const target =
           boundaryId === targetGroupId
             ? groupBoundaryIndicatorTargets.get(boundaryId)?.[overDropState.position]
             : localExtent[overDropState.position]
+
         return target?.row === row ? target.position : null
       }
 
@@ -1152,12 +1185,14 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
         if (row.type !== 'item') return null
 
         const itemId = getItemId(row.item, row.itemIndex, row.group, row.groupIndex, row.itemIndexInGroup)
+
         return itemId === overDropState.targetId ? overDropState.position : null
       }
 
       if (overDropState.targetGroupId !== groupId) return null
 
       const target = groupAppendIndicatorTargets.get(groupId)
+
       return target?.row === row ? target.position : null
     },
     [
@@ -1184,11 +1219,15 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
             dragDataRegistry,
             groupAppendDropTargets
           )
+
       clearDragState()
+
       if (!result || !canDragActive(result.active)) return
 
       const { payload } = result
+
       if (payload.type === 'item' && payload.overType === 'item' && payload.activeId === payload.overId) return
+
       if (!shouldDropPayload(payload, effectiveDragCapabilities, canDropGroup, canDropItem)) return
 
       onDragEnd?.(payload)
@@ -1246,10 +1285,12 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
       }
 
       const itemId = getItemId(row.item, row.itemIndex, row.group, row.groupIndex, row.itemIndexInGroup)
+
       const itemDisabled =
         disabled ||
         !effectiveDragCapabilities.items ||
         !(canDragItem?.(row.item, row.itemIndex, row.group, row.groupIndex, row.itemIndexInGroup) ?? true)
+
       const data = registerDragData(
         buildItemDragData({
           group: row.group,
@@ -1297,6 +1338,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
 
   const dragOverlayContent = useMemo(() => {
     const active = activeDragState?.active
+
     if (!active) return null
 
     if (isItemDragData(active)) {
@@ -1306,6 +1348,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
     const headerRow = rows.find(
       (row) => row.type === 'group-header' && getGroupId(row.group, row.groupIndex) === active.groupId
     )
+
     if (!headerRow || headerRow.type !== 'group-header') return null
 
     return renderGroupHeader?.(headerRow.header, headerRow.group, headerRow.groupIndex) ?? null

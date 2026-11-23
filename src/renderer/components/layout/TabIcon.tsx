@@ -24,6 +24,7 @@ export const TabIcon: FC<{ tab: Tab; size: number; className?: string }> = ({ ta
   // A broken uploaded avatar falls back to the saved emoji, like the chat header.
   const icon = tab.icon && tab.icon === failedIcon ? tab.iconFallback : tab.icon
   const isMiniApp = tab.url.startsWith(MINI_APP_ROUTE_PREFIX)
+
   if (tab.url === '/app/browser' || tab.url.startsWith('/app/browser?')) {
     return (
       <Avatar className={cn('rounded-[3px]', className)} style={{ width: size, height: size }}>
@@ -49,6 +50,7 @@ export const TabIcon: FC<{ tab: Tab; size: number; className?: string }> = ({ ta
         <span className={cn('inline-block shrink-0', className)} style={{ width: size, height: size }} />
       )
     }
+
     if (isMiniApp) {
       return (
         <img
@@ -60,6 +62,7 @@ export const TabIcon: FC<{ tab: Tab; size: number; className?: string }> = ({ ta
         />
       )
     }
+
     return (
       <img
         src={icon}
@@ -71,6 +74,8 @@ export const TabIcon: FC<{ tab: Tab; size: number; className?: string }> = ({ ta
       />
     )
   }
+
   const Icon = getTabIcon(tab)
+
   return <Icon size={size} strokeWidth={1.6} className={className} />
 }

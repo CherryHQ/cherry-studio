@@ -47,7 +47,9 @@
  */
 
 export { createContentHasher, hashContent, parseContentHash } from './contentHash'
+
 export { createPathOverlapCheck, nearestExistingRealPathSync, type PathNameBehavior } from './pathIdentity'
+
 export {
   assertPathVersionUnchanged,
   atomicWriteFile,
@@ -86,7 +88,9 @@ export {
   stat,
   write
 } from './fs'
+
 export { decodeTextBufferIfText, getFileType, isTextByContent, mimeToExt } from './metadata'
+
 export {
   canonicalizePathForContainment,
   canWrite,
@@ -97,4 +101,5 @@ export {
   isSameOrInside,
   resolvePath
 } from './path'
+
 export { getPathStatus, type PathStatus, type PathStatusKind } from './pathStatus'

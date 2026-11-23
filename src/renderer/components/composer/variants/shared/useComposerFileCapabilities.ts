@@ -60,6 +60,7 @@ export function useComposerFileCapabilities(
     // Agent reads attachments from disk by path → all file types, any active model.
     if (!isChatSurface) {
       const enabled = fallbackModel != null
+
       // The modality lists stay for callers that read them as a catalog (dialog
       // filters, image-paste detection); `anyFileExt` is what lifts the filter.
       return {
@@ -73,6 +74,7 @@ export function useComposerFileCapabilities(
       models.length > 0 ? models.every(predicate) : fallbackModel ? predicate(fallbackModel) : false
     const audio = supports(MEDIA_INPUT_PREDICATES.audio)
     const video = supports(MEDIA_INPUT_PREDICATES.video)
+
     return {
       canAddImageFile: true,
       canAddTextFile: true,

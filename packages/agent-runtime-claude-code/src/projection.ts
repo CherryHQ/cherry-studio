@@ -36,6 +36,7 @@ import { isSyntheticTurnCloser } from './synthetic'
 import type { ClaudeArchive, ClaudeNativeMessage } from './types'
 
 type Part = RuntimeMessage['parts'][number]
+
 type ToolPart = Extract<Part, { type: 'dynamic-tool' }>
 function deniedTool(part: ToolPart): ToolPart {
   return {
@@ -180,6 +181,7 @@ export class ClaudeProjection {
     for (const uuid of uuids) {
       this.retracted.add(uuid)
       this.feed.forget(uuid)
+
       for (const callId of this.results.get(uuid) ?? []) {
         const call = this.calls.get(callId)
         const owner = call && this.messages.get(call.id)
@@ -192,9 +194,12 @@ export class ClaudeProjection {
           })
         }
       }
+
       this.results.delete(uuid)
+
       if (this.messages.delete(uuid)) events.push({ type: 'message.remove', ref: this.ref(uuid) })
     }
+
     return events
   }
 
@@ -203,6 +208,7 @@ export class ClaudeProjection {
     options: { aborted?: boolean; inputId?: InputId; live?: boolean } = {}
   ): ObservationPayload[] {
     if (!message.uuid || (message.type === 'assistant' && isSyntheticTurnCloser(message.message))) return []
+
     if (options.aborted) this.aborted.add(message.uuid)
     const partial = this.aborted.has(message.uuid)
     const content = message.message.content
@@ -235,20 +241,26 @@ export class ClaudeProjection {
   ): ObservationPayload[] {
     if (this.retracted.has(uuid)) return []
     const events: ObservationPayload[] = []
+
     const value: RuntimeMessage = {
       id: uuid,
       role,
       parts: [],
       metadata: { completeness: this.aborted.has(uuid) ? 'partial' : 'complete', inputId: options.inputId }
     }
+
     const bound: number[] = []
+
     for (const [index, block] of content.entries()) {
       if (!block) continue
+
       if ('result' in block) {
         events.push(...this.applyResult(uuid, block.result))
         continue
       }
+
       let part = block.part
+
       const provisional =
         options.live && this.stream?.apiId === apiId
           ? [...this.stream!.blocks.entries()].find(
@@ -258,9 +270,11 @@ export class ClaudeProjection {
                 (!entry.callId || (part.type === 'dynamic-tool' && entry.callId === part.toolCallId))
             )
           : undefined
+
       if (provisional) {
         provisional[1].bound = uuid
         bound.push(provisional[0])
+
         if (part.type === 'dynamic-tool' && !provisional[1].stopped)
           part = {
             type: 'dynamic-tool',
@@ -271,6 +285,7 @@ export class ClaudeProjection {
             state: 'input-streaming'
           }
       }
+
       if (part.type === 'dynamic-tool') {
         const callId = part.toolCallId
         const prior = this.calls.get(callId)
@@ -278,14 +293,19 @@ export class ClaudeProjection {
         this.calls.set(part.toolCallId, { id: uuid, index: value.parts.length, part })
         if (previous?.type === 'dynamic-tool' && previous.state.startsWith('output-')) part = previous
       }
+
       const key = `${uuid}:${index}`
+
       if (this.legacy[key]?.messageId !== uuid || this.legacy[key]?.parts[0] !== value.parts.length) {
         this.legacy[key] = { messageId: uuid, parts: [value.parts.length] }
         this.legacyChanged = true
       }
+
       value.parts.push(part)
     }
+
     this.sources.add(uuid)
+
     if (value.parts.length || content.length === 0) {
       const replaces = bound.length && this.stream ? [this.ref(this.stream.id)] : undefined
       events.push(this.updateSource(value, replaces))
@@ -294,12 +314,14 @@ export class ClaudeProjection {
         events.push(...this.preview())
       }
     }
+
     return events
   }
 
   private applyResult(uuid: string, result: ToolResult): ObservationPayload[] {
     const call = this.calls.get(result.toolCallId)
     const owner = call && this.messages.get(call.id)
+
     if (!call || !owner) return []
     const part: ToolPart = {
       ...result,
@@ -329,6 +351,7 @@ export class ClaudeProjection {
 
   private preview(): ObservationPayload[] {
     const stream = this.stream
+
     if (!stream) return []
     const parts: Part[] = []
     for (const block of stream.blocks.values()) {
@@ -349,6 +372,7 @@ export class ClaudeProjection {
       this.stream = { apiId: event.message.id, id: `live:${randomUUID()}`, blocks: new Map() }
       return [{ type: 'activity.changed', activity: { state: 'active' } }]
     }
+
     const stream = this.stream
     if (!stream || !('index' in event)) return []
     const ref = this.ref(stream.id)
@@ -388,8 +412,10 @@ export class ClaudeProjection {
         if (value.type === 'dynamic-tool') this.calls.set(value.toolCallId, { id: stream.id, index: part, part: value })
         events.push({ type: 'message.parts', ref, changes: [{ type: 'put', part, value }] })
       }
+
       return events
     }
+
     const block = stream.blocks.get(event.index)
     if (!block || block.stopped || (block.callId && this.denied.has(block.callId))) return []
     const value = block.value
@@ -456,17 +482,23 @@ export class ClaudeProjection {
     const opening = entries.find((entry) => entry.childOpening)?.uuid
     if (opening) this.opening = { nativeId: opening }
     const metadata = new Map(entries.flatMap((entry) => (entry.uuid ? [[entry.uuid, entry]] : [])))
+
     const removals = entries.flatMap((entry) => {
       const ids = entry.supersedes ?? entry.retracted_message_uuids
+
       return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
     })
+
     const events = this.remove(removals)
     const selected = messages.filter((message) => !this.retracted.has(message.uuid))
     const inputs = new Map(before.inputs.map((input) => [input.nativeInput?.id, input.inputId]))
+
     for (const message of selected) {
       if (message.type === 'assistant' && isSyntheticTurnCloser(message.message)) continue
+
       if (metadata.get(message.uuid)?.isAbortedMidStream === true) this.aborted.add(message.uuid)
       const decoded = decodeArchiveContent(message.message, this.aborted.has(message.uuid))
+
       if (decoded)
         events.push(
           ...this.updateContent(message.uuid, message.type, decoded.blocks, decoded.id, {
@@ -474,29 +506,36 @@ export class ClaudeProjection {
           })
         )
     }
+
     this.feed.publish(
       events,
       selected.map((message): ClaudeNativeMessage => {
         const entry = metadata.get(message.uuid)
         const native: ClaudeNativeMessage = { source: 'archive', message }
+
         if (message.type === 'assistant' && entry?.type === 'assistant' && entry.isApiErrorMessage === true) {
           Object.assign(native, { isApiErrorMessage: true } satisfies Pick<ClaudeNativeMessage, 'isApiErrorMessage'>)
         }
+
         return native
       }),
       this.legacy
     )
     this.legacyChanged = false
+
     const content = selected.flatMap((message) =>
       this.messages.has(message.uuid) ? [this.messages.get(message.uuid)!] : []
     )
+
     const ids = new Set(content.map((message) => message.id))
     const retained = new Map<string | undefined, RuntimeMessage[]>()
     let anchor: string | undefined
+
     for (const message of this.feed.snapshot.messages) {
       if (ids.has(message.id)) anchor = message.id
       else if (!this.retracted.has(message.id)) retained.set(anchor, [...(retained.get(anchor) ?? []), message])
     }
+
     this.feed.publish([
       {
         ...this.feed.snapshot,
@@ -506,6 +545,7 @@ export class ClaudeProjection {
         ]
       }
     ])
+
     return {
       content,
       ...(opening && { aliases: { [opening]: this.thread.id } }),
@@ -528,7 +568,9 @@ export class ClaudeProjection {
       message?.source === 'live' && message.message.type !== 'command_lifecycle'
         ? this.invocations.accept(message.message)
         : []
+
     if (controls.some((control) => control.type === 'input-boundary')) this.control.beginTurn()
+
     if (message?.source === 'live' && message.message.type !== 'command_lifecycle') this.control.accept(message.message)
     this.feed.publish(events, message ? [message] : [], this.legacyChanged ? this.legacy : undefined, invocations, [
       ...controls,
