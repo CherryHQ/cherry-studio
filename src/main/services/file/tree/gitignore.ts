@@ -115,7 +115,7 @@ export async function loadGitignorePredicate(rootPath: string): Promise<Gitignor
     const code = (err as NodeJS.ErrnoException).code
 
     if (code !== 'ENOENT') {
-      logger.warn(`Could not read .gitignore under ${normalizedRoot} (${code ?? 'unknown'})`, err as Error)
+      logger.warn(`Could not read .gitignore under ${normalizedRoot} (${code ?? 'unknown'})`, err)
     }
   }
 
@@ -126,7 +126,7 @@ export async function loadGitignorePredicate(rootPath: string): Promise<Gitignor
     ig = ignore()
     ig.add(rules)
   } catch (err) {
-    logger.warn(`Failed to parse .gitignore under ${normalizedRoot}`, err as Error)
+    logger.warn(`Failed to parse .gitignore under ${normalizedRoot}`, err)
 
     return null
   }

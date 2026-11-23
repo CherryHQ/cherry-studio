@@ -7,9 +7,9 @@ import type {
   ConditionContext,
   DependencyNode,
   Phase,
-  ServiceConstructor,
   ServiceEntry,
   ServiceMetadata,
+  ServiceRegistration,
   ServiceToken
 } from './types'
 
@@ -57,9 +57,10 @@ export class ServiceContainer {
 
   /**
    * Register a service
-   * @param target - Service class constructor
+   * @param registration - Service class constructor or synchronous factory
    */
-  public register<T>(target: ServiceConstructor<T>): void {
+  public register<T>(registration: ServiceRegistration<T>): void {
+    const target = typeof registration === 'function' ? registration : registration.target
     const name = getServiceName(target)
 
     if (this.services.has(name)) {
@@ -84,10 +85,7 @@ export class ServiceContainer {
           }
         } catch (error) {
           this.excluded.set(name, phase)
-          logger.warn(
-            `Service '${name}' excluded: condition '${condition.description}' threw during evaluation`,
-            error as Error
-          )
+          logger.warn(`Service '${name}' excluded: condition '${condition.description}' threw during evaluation`, error)
 
           return
         }
@@ -105,10 +103,10 @@ export class ServiceContainer {
 
     const entry: ServiceEntry<T> = {
       token: name,
-      provider: {
-        useClass: target,
-        metadata
-      }
+      provider:
+        typeof registration === 'function'
+          ? { kind: 'class', useClass: registration, metadata }
+          : { ...registration, metadata }
     }
 
     this.services.set(name, entry)
@@ -136,16 +134,11 @@ export class ServiceContainer {
       throw new Error(`[ServiceContainer] Service '${name}' is conditional — use getOptional('${name}').`)
     }
 
-    // Return existing instance if available
-    if (entry.instance) {
-      return entry.instance as T
+    if (!entry.instance) {
+      entry.instance = this.createInstance(entry)
     }
 
-    // Create and store instance
-    const instance = this.createInstance<T>(entry)
-    entry.instance = instance
-
-    return instance
+    return entry.instance as T
   }
 
   /**
@@ -173,16 +166,11 @@ export class ServiceContainer {
       throw new Error(`[ServiceContainer] Service '${name}' is not conditional — use get('${name}').`)
     }
 
-    // Return existing instance if available
-    if (entry.instance) {
-      return entry.instance as T
+    if (!entry.instance) {
+      entry.instance = this.createInstance(entry)
     }
 
-    // Create and store instance
-    const instance = this.createInstance<T>(entry)
-    entry.instance = instance
-
-    return instance
+    return entry.instance as T
   }
 
   /**
@@ -353,8 +341,9 @@ export class ServiceContainer {
   /**
    * Create a service instance with dependency injection
    */
-  private createInstance<T>(entry: ServiceEntry): T {
-    const { metadata, useClass } = entry.provider
+  private createInstance<T>(entry: ServiceEntry<T>): T {
+    const { provider } = entry
+    const { metadata } = provider
     const deps: unknown[] = []
 
     // Resolve dependencies
@@ -367,6 +356,6 @@ export class ServiceContainer {
     }
 
     // Create instance with dependencies
-    return new useClass(...deps) as T
+    return provider.kind === 'factory' ? provider.create() : new provider.useClass(...deps)
   }
 }

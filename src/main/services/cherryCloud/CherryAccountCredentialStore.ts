@@ -38,7 +38,6 @@ function credentialsPath(): string {
   return application.getPath('feature.cherry_account.credentials_file')
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Credential-file reads can reject arbitrary values; only a verified ENOENT is treated as an absent credential file.
 function isMissingFileError(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT'
 }
@@ -52,7 +51,7 @@ export class CherryAccountCredentialStore {
       raw = readFileSync(filePath, 'utf8')
     } catch (error) {
       if (isMissingFileError(error)) return null
-      logger.warn('Failed to read Cherry account credentials', error as Error)
+      logger.warn('Failed to read Cherry account credentials', error)
 
       return null
     }
@@ -98,7 +97,7 @@ export class CherryAccountCredentialStore {
       unlinkSync(filePath)
     } catch (error) {
       if (!isMissingFileError(error))
-        logger.warn(`Failed to remove Cherry account credentials file ${path.basename(filePath)}`, error as Error)
+        logger.warn(`Failed to remove Cherry account credentials file ${path.basename(filePath)}`, error)
     }
   }
 }

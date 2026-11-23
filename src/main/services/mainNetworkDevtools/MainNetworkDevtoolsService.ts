@@ -178,7 +178,7 @@ export class MainNetworkDevtoolsService extends BaseService {
     try {
       await this.startWebSocketServer()
     } catch (error) {
-      logger.error('Failed to start Main Network DevTools websocket server', error as Error)
+      logger.error('Failed to start Main Network DevTools websocket server', error)
     }
   }
 
@@ -311,10 +311,10 @@ export class MainNetworkDevtoolsService extends BaseService {
     this.originalHttpsGet = https.get
     this.originalHttpsRequest = https.request
 
-    this.monitoredHttpGet = this.wrapHttpMethod(this.originalHttpGet as RequestLike, 'http')
-    this.monitoredHttpRequest = this.wrapHttpMethod(this.originalHttpRequest as RequestLike, 'http')
-    this.monitoredHttpsGet = this.wrapHttpMethod(this.originalHttpsGet as RequestLike, 'https')
-    this.monitoredHttpsRequest = this.wrapHttpMethod(this.originalHttpsRequest as RequestLike, 'https')
+    this.monitoredHttpGet = this.wrapHttpMethod(this.originalHttpGet, 'http')
+    this.monitoredHttpRequest = this.wrapHttpMethod(this.originalHttpRequest, 'http')
+    this.monitoredHttpsGet = this.wrapHttpMethod(this.originalHttpsGet, 'https')
+    this.monitoredHttpsRequest = this.wrapHttpMethod(this.originalHttpsRequest, 'https')
 
     http.get = this.monitoredHttpGet
     http.request = this.monitoredHttpRequest
@@ -339,7 +339,14 @@ export class MainNetworkDevtoolsService extends BaseService {
     })
   }
 
-  private wrapHttpMethod(originalMethod: RequestLike, source: 'http' | 'https'): RequestLike {
+  private wrapHttpMethod(
+    originalMethod: typeof http.request | typeof https.request,
+    source: 'http' | 'https'
+  ): RequestLike {
+    // SAFETY: The saved Node method owns overload dispatch and validation;
+    // unchanged arguments either produce a ClientRequest or retain its thrown error.
+    const forward = originalMethod as RequestLike
+
     return (...args: unknown[]) => {
       const startedAt = performance.now()
       const description = describeHttpRequest(source, args)
@@ -347,7 +354,7 @@ export class MainNetworkDevtoolsService extends BaseService {
       let request: ClientRequest
 
       try {
-        request = originalMethod(...args)
+        request = forward(...args)
       } catch (error) {
         this.updateEvent(id, {
           state: 'error',
@@ -666,14 +673,12 @@ function isRequestOptions(value: unknown): value is RequestOptions {
   return Boolean(value) && typeof value === 'object' && !(value instanceof URL)
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Captured Node options are only structurally recognized; normalize raw protocol, host, port and path fields before native validation.
 function normalizeOptionValue(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined
 
   return String(value)
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Header dictionaries can contain arbitrary runtime values; normalize each non-redacted value for the diagnostic view.
 function normalizeHeaderValue(value: unknown): string {
   if (Array.isArray(value)) return value.map((item) => String(item)).join(', ')
 
@@ -691,7 +696,6 @@ function getHeaderValue(headers: Record<string, string> | undefined, name: strin
   return undefined
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Fetch instrumentation captures the raw body before native validation and must recognize unsupported values without consuming streams.
 export function captureRequestBody(body: unknown, contentType?: string): MainNetworkDevtoolsBody | undefined {
   if (body === undefined || body === null) return undefined
 
@@ -789,7 +793,6 @@ function createBodyAccumulator(contentType?: string) {
   }
 
   return {
-    // oxlint-disable-next-line quality/no-unknown-parameters -- Node write/end overloads expose raw chunk, encoding or callback arguments before the native method validates them.
     append(chunk: unknown, encoding?: unknown) {
       if (chunk === undefined || chunk === null || typeof chunk === 'function') return
 
@@ -946,7 +949,6 @@ function looksJson(text: string): boolean {
   return trimmed.startsWith('{') || trimmed.startsWith('[')
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- The request hook observes raw write/end arguments; size binary buffers and views before falling back to diagnostic text.
 function getChunkSize(chunk: unknown): number {
   if (typeof chunk === 'string') return chunk.length
 
@@ -983,7 +985,6 @@ function isSensitiveName(name: string, extraNames: readonly string[] | undefined
   return isSensitiveKey(normalized) || (extraNames?.includes(normalized) ?? false)
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Fetch, response cloning and stream reads can reject with non-Error values; normalize their message for the captured request.
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }

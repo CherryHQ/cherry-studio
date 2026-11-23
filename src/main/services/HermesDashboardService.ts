@@ -141,7 +141,7 @@ export class HermesDashboardService extends BaseService {
           return { success: true, url }
         } catch (error) {
           await this.stopOwnedProcessLocked().catch((stopError) => {
-            logger.warn('Failed to stop Hermes Dashboard after launch failure', stopError as Error)
+            logger.warn('Failed to stop Hermes Dashboard after launch failure', stopError)
           })
           this.updateStatus('error')
 
@@ -364,7 +364,6 @@ function sanitizeDiagnostic(value: string): string {
   return redactSecretText(value).slice(0, DIAGNOSTIC_LIMIT)
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Dashboard startup catches process and network failures; only the owned start-error class supplies a structured reason.
 function getStartFailureReason(error: unknown, message: string): HermesDashboardStartFailureReason {
   if (error instanceof HermesDashboardStartError) return error.reason
 
