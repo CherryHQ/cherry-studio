@@ -17,7 +17,6 @@ import {
 let seq = 0
 const streams = new Map<string, (chunk: string) => void>()
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Main pushes event-specific IPC payloads; this registry forwards them unchanged to guest handlers without claiming a shared domain shape.
 const listeners = new Map<string, Set<(payload: unknown) => void | Promise<void>>>()
 
 ipcRenderer.on(MINI_APP_STREAM_CHANNEL, (_e, { requestId, chunk }) => streams.get(requestId)?.(chunk))
@@ -46,7 +45,6 @@ ipcRenderer.on(MINI_APP_EVENT_CHANNEL, (_e, { event, payload }) => {
  * it there still pays the memory cost the limit exists to avoid. Refusing here keeps
  * the allocation inside the guest's own (sandboxed, disposable) renderer.
  */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Untrusted guest JavaScript can bypass declared string types; coerce and bound the exact value forwarded before IPC copies it into main.
 const assertPayloadSize = (value: unknown, cap: number, what: string): string => {
   // COERCED before it is measured, and the coerced string is what the caller forwards.
   // The parameter types are not a gate — the guest is untrusted JS — and an `ArrayBuffer`
@@ -75,33 +73,41 @@ const gateCallId = (id?: string) =>
  * carries into the main process in full before Zod drops it — the exact allocation
  * these gates exist to prevent. Main still validates; this only bounds.
  */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Raw guest fields can be arbitrary values; convert once while preserving undefined for main's required-field validation.
 const str = (value: unknown) => (value === undefined ? undefined : String(value))
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Guest chat arguments are untrusted; rebuild only bounded fields here and leave role/model/content validity to the main capability parser.
 const gateChat = (params: unknown) => {
-  const raw = (params ?? {}) as { messages?: unknown; reasoning?: unknown; model?: unknown }
-  const messages = Array.isArray(raw.messages) ? raw.messages : undefined
+  const raw = params !== null && typeof params === 'object' ? params : {}
+  const sourceMessages = 'messages' in raw ? raw.messages : undefined
+  const hasMessages = Array.isArray(sourceMessages)
+  const messages: Array<{ role: string | undefined; content: string | undefined }> = []
 
-  if (messages && messages.length > MINI_APP_GUEST_LIMITS.chatMessages) {
-    throw guestRefusal(`Mini app chat exceeds the ${MINI_APP_GUEST_LIMITS.chatMessages} message limit`)
-  }
+  if (hasMessages) {
+    const length = sourceMessages.length
 
-  return {
-    messages: messages?.map((m) => {
-      const { role, content } = (m ?? {}) as { role?: unknown; content?: unknown }
-      // Coerced ONCE, and measured on the string that is actually forwarded. Converting a
-      // second time asks the guest's own `toString()` again, and a stateful one can answer
-      // short here and enormous there — the gate passes and main structured-clones the
-      // real size before Zod ever looks at it. `?? ''` measures only; `undefined` still
-      // travels as `undefined`, which main's required `z.string()` refuses as before.
+    if (!Number.isInteger(length) || length < 0 || length > MINI_APP_GUEST_LIMITS.chatMessages) {
+      throw guestRefusal(`Mini app chat exceeds the ${MINI_APP_GUEST_LIMITS.chatMessages} message limit`)
+    }
+
+    messages.length = length
+
+    for (let index = 0; index < length; index++) {
+      if (!(index in sourceMessages)) continue
+      const item: unknown = sourceMessages[index]
+      const message = item !== null && typeof item === 'object' ? item : {}
+      const role = 'role' in message ? message.role : undefined
+      const content = 'content' in message ? message.content : undefined
+      // Stateful conversions must produce the same string that is measured and forwarded.
       const text = str(content)
       assertPayloadSize(text ?? '', MINI_APP_GUEST_LIMITS.chatContentChars, 'chat content')
 
-      return { role: str(role)?.slice(0, 16), content: text }
-    }),
-    reasoning: str(raw.reasoning)?.slice(0, 16),
-    model: str(raw.model)?.slice(0, 16)
+      messages[index] = { role: str(role)?.slice(0, 16), content: text }
+    }
+  }
+
+  return {
+    messages: hasMessages ? messages : undefined,
+    reasoning: str('reasoning' in raw ? raw.reasoning : undefined)?.slice(0, 16),
+    model: str('model' in raw ? raw.model : undefined)?.slice(0, 16)
   }
 }
 
@@ -117,21 +123,25 @@ const gateFetch = (raw: { url?: unknown; method?: unknown; headers?: unknown; bo
   // Coerced once and measured on the forwarded string — see `gateChat`.
   const url = str(params.url)
   assertPayloadSize(url ?? '', MINI_APP_GUEST_LIMITS.fetchUrlChars, 'request url')
-  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- Guest JavaScript can supply native or stateful header values; coerce each once and bound the forwarded string before IPC.
-  const headers = (params.headers ?? {}) as Record<string, unknown>
 
-  if (Object.keys(headers).length > MINI_APP_GUEST_LIMITS.fetchHeaderCount) {
+  const rawHeaders = params.headers ?? {}
+
+  const headers =
+    Object.keys(rawHeaders).length <= MINI_APP_GUEST_LIMITS.fetchHeaderCount ? Object.entries(rawHeaders) : undefined
+
+  if (!headers || headers.length > MINI_APP_GUEST_LIMITS.fetchHeaderCount) {
     throw guestRefusal(`Mini app request exceeds the ${MINI_APP_GUEST_LIMITS.fetchHeaderCount} header limit`)
   }
 
-  const bounded: Record<string, string> = {}
+  const bounded = Object.fromEntries(
+    headers.map(([name, value]) => {
+      assertPayloadSize(name, MINI_APP_GUEST_LIMITS.fetchHeaderNameChars, 'header name')
+      const text = String(value ?? '')
+      assertPayloadSize(text, MINI_APP_GUEST_LIMITS.fetchHeaderValueChars, 'header value')
 
-  for (const [name, value] of Object.entries(headers)) {
-    assertPayloadSize(name, MINI_APP_GUEST_LIMITS.fetchHeaderNameChars, 'header name')
-    const text = String(value ?? '')
-    assertPayloadSize(text, MINI_APP_GUEST_LIMITS.fetchHeaderValueChars, 'header value')
-    bounded[name] = text
-  }
+      return [name, text] as const
+    })
+  )
 
   const body = str(params.body)
 
@@ -166,11 +176,9 @@ const unwrap = (result: BridgeResult) => {
   throw cherryError(result.error)
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Bounded guest method payloads still require main's capability-specific schemas; this transport only invokes and unwraps the shared reply envelope.
 const call = async (method: string, params?: unknown) =>
   unwrap(await ipcRenderer.invoke(MINI_APP_BRIDGE_CHANNEL, { method, params }))
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- gateChat bounds allocation without proving the chat schema; main validates params while this transport owns stream registration and cleanup.
 const callStreaming = async (method: string, params: unknown, onChunk: (chunk: string) => void, callId?: string) => {
   const requestId = `r${++seq}`
   streams.set(requestId, onChunk)
@@ -201,7 +209,6 @@ contextBridge.exposeInMainWorld('cherry', {
     // The APP's own label. Attaching an id to the returned promise would depend on
     // contextBridge preserving custom properties across worlds — unverified.
 
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- contextBridge exposes this directly to guest JavaScript; gateChat must bound and rebuild arbitrary arguments before main validates them.
     chat: async (params: unknown, opts?: { onChunk?: (c: string) => void; callId?: string } | null) => {
       const { onChunk, callId } = opts ?? {}
 
@@ -280,7 +287,6 @@ contextBridge.exposeInMainWorld('cherry', {
   },
   // NOT async: it returns the unsubscribe function itself, and `cherry.d.ts` types it
   // that way. An author writes `const off = cherry.on(...)`, not `await`.
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Guest handlers subscribe by event name and receive its raw main-process payload; the bridge only registers and isolates handler failures.
   on: (event: string, handler: (payload: unknown) => void | Promise<void>) => {
     const set = listeners.get(event) ?? new Set()
     set.add(handler)
