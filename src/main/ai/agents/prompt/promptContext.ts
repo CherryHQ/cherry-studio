@@ -4,6 +4,7 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { getErrorCode } from '@main/utils/error'
 import type { AgentConfiguration } from '@shared/data/types/agent'
 
 import { buildBootstrapInstructions, SOUL_CONTENT_THRESHOLD } from '../bootstrap'
@@ -31,7 +32,7 @@ async function resolveFile(dir: string, name: string, failOnError = false): Prom
 
     return undefined
   } catch (error) {
-    if (failOnError && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    if (failOnError && getErrorCode(error) !== 'ENOENT') throw error
     // exact match not found, try case-insensitive
   }
 
@@ -308,7 +309,6 @@ ${sections}`
     expectedRoot = path.dirname(filePath),
     failOnError = false
   ): Promise<string | undefined> {
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Prompt reads can reject arbitrary values; required-file errors preserve the original cause and optional files remain absent.
     const fail = (error: unknown): undefined => {
       if (failOnError) {
         throw new Error(`Failed to read required agent prompt file: ${filePath}`, { cause: error })
@@ -387,7 +387,7 @@ ${sections}`
 
       return trimmed
     } catch (error) {
-      logger.error(`Failed to read ${filePath}`, error as Error)
+      logger.error(`Failed to read ${filePath}`, error)
 
       return fail(error)
     } finally {

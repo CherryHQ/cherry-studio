@@ -434,7 +434,7 @@ export class AgentSessionDeliveryService extends BaseService {
           // throw after ownership has crossed into a live stream; do not label that turn pre-start
           // failure or make it eligible for replay.
           if (!manager.hasLiveStream(prepared.topicId)) throw error
-          logger.warn('Delivery send threw after runtime ownership handoff; keeping it delivering', error as Error, {
+          logger.warn('Delivery send threw after runtime ownership handoff; keeping it delivering', error, {
             requestId: current.id,
             sessionId: current.sessionId,
             assistantMessageId: persisted.assistantMessageId
@@ -479,7 +479,6 @@ export class AgentSessionDeliveryService extends BaseService {
     return outcome
   }
 
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Admission catches routing, workspace, and data failures; recognized errors determine delivery status before logging the original value.
   private failBeforeStart(message: AgentSessionMessageEntity, error: unknown): void {
     const fallbackMessage = 'Internal Session delivery error'
 
