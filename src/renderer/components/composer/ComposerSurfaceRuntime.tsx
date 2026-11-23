@@ -122,15 +122,15 @@ const ROOT_QUICK_PANEL_TRIGGER_SOURCES = [
 ] as const
 const EMPTY_SUGGESTION_SOURCES: readonly ComposerSuggestionSource[] = []
 const COMMAND_COMPLETION_PANEL = 'agent-command-completion'
-const SLASH_SUBCOMMAND_DESCRIPTION_KEYS: Record<string, string> = {
-  '/goal budget': 'chat.input.slash_commands.subcommands.goal_budget',
-  '/goal clear': 'chat.input.slash_commands.subcommands.goal_clear',
-  '/goal edit': 'chat.input.slash_commands.subcommands.goal_edit',
-  '/goal pause': 'chat.input.slash_commands.subcommands.goal_pause',
-  '/goal resume': 'chat.input.slash_commands.subcommands.goal_resume',
-  '/goal rounds': 'chat.input.slash_commands.subcommands.goal_rounds',
-  '/plan off': 'chat.input.slash_commands.subcommands.plan_off'
-}
+const SLASH_SUBCOMMAND_DESCRIPTION_KEYS: ReadonlyMap<string, string> = new Map([
+  ['/goal budget', 'chat.input.slash_commands.subcommands.goal_budget'],
+  ['/goal clear', 'chat.input.slash_commands.subcommands.goal_clear'],
+  ['/goal edit', 'chat.input.slash_commands.subcommands.goal_edit'],
+  ['/goal pause', 'chat.input.slash_commands.subcommands.goal_pause'],
+  ['/goal resume', 'chat.input.slash_commands.subcommands.goal_resume'],
+  ['/goal rounds', 'chat.input.slash_commands.subcommands.goal_rounds'],
+  ['/plan off', 'chat.input.slash_commands.subcommands.plan_off']
+])
 type SlashCompletionCommand = SlashCommand & Pick<AgentSessionSlashCommand, 'aliases' | 'builtin'>
 
 function getSlashCompletion(commands: readonly SlashCompletionCommand[], query: string, t: TFunction) {
@@ -147,7 +147,8 @@ function getSlashCompletion(commands: readonly SlashCompletionCommand[], query: 
         exact && subcommands && !subcommands.includes(partial)
           ? subcommands.flatMap((label) => {
               if (!label.startsWith(partial)) return []
-              const key = exact.builtin === true && SLASH_SUBCOMMAND_DESCRIPTION_KEYS[`${exact.command} ${label}`]
+              const key =
+                exact.builtin === true ? SLASH_SUBCOMMAND_DESCRIPTION_KEYS.get(`${exact.command} ${label}`) : undefined
               return [{ label, description: key ? t(key) : undefined }]
             })
           : []
