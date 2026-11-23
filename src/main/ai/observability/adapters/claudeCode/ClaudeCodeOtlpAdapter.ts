@@ -104,10 +104,12 @@ const STATUS_BY_VALUE: ReadonlyMap<string, string> = new Map([
 ])
 
 export class ClaudeCodeOtlpAdapter {
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Collector JSON parsing does not validate OTLP structure; conversion failures propagate to its HTTP 400 boundary before span entities are published.
   static spansFromPayload(payload: unknown, resolveTraceContext: TraceContextResolver): SpanEntity[] {
     const result: SpanEntity[] = []
-    const resourceSpans = arrayFrom((payload as { resourceSpans?: unknown })?.resourceSpans)
+
+    const resourceSpans = arrayFrom(
+      payload !== null && typeof payload === 'object' && 'resourceSpans' in payload ? payload.resourceSpans : undefined
+    )
 
     for (const resourceSpan of resourceSpans) {
       const resourceAttributes = prefixAttributes(
@@ -136,10 +138,12 @@ export class ClaudeCodeOtlpAdapter {
     return result
   }
 
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Collector input is JSON with unverified OTLP nesting; conversion must finish before publishing log events, and failures become HTTP 400.
   static logEventsFromPayload(payload: unknown): ClaudeCodeOtlpLogEvent[] {
     const result: ClaudeCodeOtlpLogEvent[] = []
-    const resourceLogs = arrayFrom((payload as { resourceLogs?: unknown })?.resourceLogs)
+
+    const resourceLogs = arrayFrom(
+      payload !== null && typeof payload === 'object' && 'resourceLogs' in payload ? payload.resourceLogs : undefined
+    )
 
     for (const resourceLog of resourceLogs) {
       const resourceAttributes = prefixAttributes(
@@ -637,7 +641,6 @@ function unixNanoToHrTime(value: string | number | undefined): [number, number] 
   }
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- OTLP resource/scope/record fields are unvalidated JSON; missing or non-array collections retain the existing empty-collection behavior.
 function arrayFrom(value: unknown): unknown[] {
   return Array.isArray(value) ? value : []
 }
