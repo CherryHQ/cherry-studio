@@ -490,9 +490,8 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
           this.fileProcessingWaits.delete(itemId)
           this.scheduleFileProcessingCheck(baseId, itemId, task.id, { parentJobId, processedRelativePath })
         })
-        // oxlint-disable-next-line anti-slop/no-unknown-parameters -- File-processing completion or result-check scheduling can reject arbitrarily; log that failure without rejecting the already-admitted ingestion call.
         .catch((error: unknown) => {
-          logger.error('Failed to schedule the file-processing result check', error as Error, {
+          logger.error('Failed to schedule the file-processing result check', error, {
             baseId,
             itemId,
             fileProcessingTaskId: task.id
@@ -567,7 +566,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
         logger.info('Recovered interrupted knowledge items', { count: failedCount })
       }
     } catch (error) {
-      logger.error('Failed to recover interrupted knowledge items', error as Error)
+      logger.error('Failed to recover interrupted knowledge items', error)
     }
   }
 
@@ -577,7 +576,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     try {
       deletingRootGroups = knowledgeItemService.getDeletingRootGroups()
     } catch (error) {
-      logger.error('Failed to scan deleting knowledge items for recovery', error as Error)
+      logger.error('Failed to scan deleting knowledge items for recovery', error)
 
       return
     }
@@ -605,7 +604,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
             }
           )
         } catch (error) {
-          logger.error('Failed to enqueue recovered knowledge delete cleanup', error as Error, {
+          logger.error('Failed to enqueue recovered knowledge delete cleanup', error, {
             baseId,
             rootItemIds: rootItemIdChunk
           })
@@ -689,7 +688,6 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     )
   }
 
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Item planning/copy/admission catches pass the original failure; rollback diagnostics must not replace the error rethrown by addItems.
   private rollbackAcceptedItems(baseId: string, items: KnowledgeItem[], originalError: unknown): void {
     for (const item of items) {
       try {
@@ -804,7 +802,6 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     baseId: string,
     items: KnowledgeItem[],
     completedSchedulingItemIds: Set<string>,
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Job scheduling can throw any value after item admission; derive the failed-item message while the caller rethrows the original failure.
     originalError: unknown
   ): void {
     const message = originalError instanceof Error ? originalError.message : String(originalError)

@@ -42,10 +42,7 @@ export interface ResolvedGatewayModelAddress {
 }
 
 function gatewayModelError(message: string, status: number): Error & { status: number } {
-  const error = new Error(message) as Error & { status: number }
-  error.status = status
-
-  return error
+  return Object.assign(new Error(message), { status })
 }
 
 /** Enabled providers from the data layer (`ProviderService`, not Redux). */
@@ -53,7 +50,7 @@ function getAvailableProviders(): Provider[] {
   try {
     return providerService.list({ enabled: true })
   } catch (error) {
-    logger.error('Failed to list providers', error as Error)
+    logger.error('Failed to list providers', error)
 
     return []
   }
@@ -72,13 +69,13 @@ async function listAllAvailableModels(providers?: Provider[]): Promise<Model[]> 
       try {
         models.push(...modelService.list({ providerId: provider.id, enabled: true }))
       } catch (error) {
-        logger.error(`Failed to list models for provider ${provider.id}`, error as Error)
+        logger.error(`Failed to list models for provider ${provider.id}`, error)
       }
     }
 
     return models
   } catch (error) {
-    logger.error('Failed to list available models', error as Error)
+    logger.error('Failed to list available models', error)
 
     return []
   }
@@ -192,7 +189,7 @@ export async function getGatewayModelCatalog(): Promise<{ apiModel: ApiModel; na
 
     return Array.from(uniqueModels.values())
   } catch (error) {
-    logger.error('Error getting models', error as Error)
+    logger.error('Error getting models', error)
     return []
   }
 }

@@ -22,7 +22,6 @@ interface LocalImportFailure {
   targetPath?: string
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- ZIP/directory import catches include filesystem and plugin failures; only recognized typed failures receive localized recovery guidance.
 function describeLocalImportFailure(error: unknown, kind: 'zip' | 'directory'): LocalImportFailure | null {
   if (error instanceof SkillImportError) {
     switch (error.code) {
@@ -58,7 +57,6 @@ function describeLocalImportFailure(error: unknown, kind: 'zip' | 'directory'): 
 async function toSkillResult<T>(
   op: () => Promise<T>,
   failMessage: string,
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- The operation can reject with any value; the optional mapper recognizes only its import-specific failures before the generic text fallback.
   describeFailure?: (error: unknown) => LocalImportFailure | null
 ): Promise<SkillResult<T>> {
   try {
@@ -73,7 +71,7 @@ async function toSkillResult<T>(
         targetPath: failure.targetPath
       })
     } else {
-      logger.error(failMessage, error as Error)
+      logger.error(failMessage, error)
     }
 
     return {

@@ -1,4 +1,4 @@
-import Anthropic from '@anthropic-ai/sdk'
+import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk'
 import type { MessageCountTokensParams } from '@anthropic-ai/sdk/resources'
 
 import { loggerService } from '@logger'
@@ -35,12 +35,10 @@ export async function tryRemoteAnthropicCount(
     const cfg = await providerToAiSdkConfig(provider, model)
 
     const settings = cfg.providerSettings as {
-      baseURL?: string
-      apiKey?: string
-      headers?: Record<string, string>
-      // The proxy-aware `customFetch` (+ any provider signing wrapper) `providerToAiSdkConfig`
-      // installs — reused so count traffic honours the app proxy / relay auth, not bypasses it.
-      fetch?: typeof globalThis.fetch
+      baseURL?: ClientOptions['baseURL']
+      apiKey?: ClientOptions['apiKey']
+      headers?: ClientOptions['defaultHeaders']
+      fetch?: ClientOptions['fetch']
     }
 
     const apiKey = settings.apiKey
@@ -65,7 +63,7 @@ export async function tryRemoteAnthropicCount(
 
     return input_tokens
   } catch (error) {
-    logger.warn('remote count_tokens failed, falling back to local estimate', error as Error)
+    logger.warn('remote count_tokens failed, falling back to local estimate', error)
 
     return undefined
   }

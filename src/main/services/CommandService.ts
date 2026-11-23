@@ -27,7 +27,6 @@ export class CommandService extends BaseService {
   protected async onInit() {
     this.registerBuiltInHandlers()
 
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Renderer IPC supplies raw menu and anchor payloads; showNativePopupMenu validates both before using native APIs.
     this.ipcHandle(IpcChannel.NativeCommandPopupMenu_Show, (event, model: unknown, anchor: unknown) =>
       showNativePopupMenu(event, model, anchor, (command, window) => {
         if (!this.canExecute(command)) {
@@ -76,10 +75,10 @@ export class CommandService extends BaseService {
 
     try {
       void Promise.resolve(handler(window)).catch((error) => {
-        logger.error(`Command handler failed: ${command}`, error as Error)
+        logger.error(`Command handler failed: ${command}`, error)
       })
     } catch (error) {
-      logger.error(`Command handler failed: ${command}`, error as Error)
+      logger.error(`Command handler failed: ${command}`, error)
     }
   }
 
