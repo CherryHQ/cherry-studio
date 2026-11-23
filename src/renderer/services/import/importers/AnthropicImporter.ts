@@ -128,7 +128,7 @@ export class AnthropicImporter implements ConversationImporter {
   async parse(fileContent: string): Promise<ImportResult> {
     logger.info('Starting Anthropic Claude import...')
 
-    const parsed = JSON.parse(fileContent)
+    const parsed: unknown = JSON.parse(fileContent)
     const conversations = (Array.isArray(parsed) ? parsed : [parsed]) as AnthropicConversation[]
 
     if (conversations.length === 0) {
@@ -145,7 +145,7 @@ export class AnthropicImporter implements ConversationImporter {
 
         if (importedConversation) importedConversations.push(importedConversation)
       } catch (convError) {
-        logger.warn(`Failed to convert conversation "${conversation.name}":`, convError as Error)
+        logger.warn(`Failed to convert conversation "${conversation.name}":`, convError)
       }
     }
 

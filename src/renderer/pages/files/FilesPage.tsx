@@ -30,7 +30,7 @@ import { isMac } from '@renderer/utils/platform'
 import { createSidebarShortcutTarget, SIDEBAR_SHORTCUT_PROVIDER_IDS } from '@renderer/utils/sidebar'
 import type { FileEntry, FileEntryId } from '@shared/data/types/file'
 import type { OutputFor } from '@shared/ipc/types'
-import type { AbsoluteFilePath, FileType } from '@shared/types/file'
+import type { AbsoluteFilePath } from '@shared/types/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFileEntryHandle, getFileTypeByExt, toSafeFileUrl } from '@shared/utils/file'
 
@@ -432,7 +432,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
         loadMoreFiles()
       } catch (error) {
         pendingLoadMoreRef.current = false
-        logger.error('Failed to load more files', error as Error)
+        logger.error('Failed to load more files', error)
       }
     })
   }, [])
@@ -474,7 +474,6 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
           const normalizedPath = normalizeFilePreviewPath(filePath)
 
           if (file.type === 'image') {
-            // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Image preview can reject any value; normalize only for logging while the user receives the generic localized preview error.
             void ImagePreviewService.show(toSafeFileUrl(normalizedPath, file.format)).catch((error: unknown) => {
               const normalized = error instanceof Error ? error : new Error(safeToString(error))
               logger.error('Failed to open image preview', normalized)
@@ -492,7 +491,6 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
             refreshKey: current?.filePath === normalizedPath ? current.refreshKey + 1 : 0
           }))
         })
-        // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Physical-path lookup can reject any value; the request token rejects stale failures before safe logging and localized preview feedback.
         .catch((error: unknown) => {
           if (requestRef.current !== requestToken) return
           const normalized = error instanceof Error ? error : new Error(safeToString(error))
@@ -529,7 +527,6 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
           refreshKey: 0
         })
       })
-      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Route-targeted entry lookup or path resolution may reject any value; ignore stale requests before logging and clearing the failed reveal.
       .catch((error: unknown) => {
         if (openRequestTokenRef.current !== requestToken) return
         const normalized = error instanceof Error ? error : new Error(safeToString(error))
@@ -551,7 +548,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
 
   const handleShowInFolder = useCallback((id: string) => {
     void ipcApi.request('file.show_in_folder', createFileEntryHandle(id)).catch((error) => {
-      logger.error('Failed to show file in folder', error as Error)
+      logger.error('Failed to show file in folder', error)
     })
   }, [])
 
@@ -561,7 +558,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
         await navigator.clipboard.writeText(path)
         toast.success(t('common.copied'))
       } catch (error) {
-        logger.error('Failed to copy file path', error as Error)
+        logger.error('Failed to copy file path', error)
         toast.error(t('common.copy_failed'))
       }
     },
@@ -577,7 +574,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
         reportImportFailures(result, t('files.error.import_partial_failed'))
         await refetchFiles()
       } catch (error) {
-        logger.error('Failed to import files', error as Error)
+        logger.error('Failed to import files', error)
         toast.error(t('files.error.import_failed'))
       }
     },
@@ -599,7 +596,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
 
       await handleImportPaths(paths)
     } catch (error) {
-      logger.error('Failed to select files for import', error as Error)
+      logger.error('Failed to select files for import', error)
       toast.error(t('files.error.import_failed'))
     }
   }, [handleImportPaths, t])
@@ -621,7 +618,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
 
     if (!fileStats) return counts
 
-    for (const type of ['image', 'video', 'audio', 'text', 'document', 'other'] as FileType[]) {
+    for (const type of ['image', 'video', 'audio', 'text', 'document', 'other'] as const) {
       counts[`type_${type}`] = 0
     }
 
@@ -720,7 +717,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
       try {
         await refetchFiles()
       } catch (error) {
-        logger.warn('Failed to refresh files after deletion', error as Error)
+        logger.warn('Failed to refresh files after deletion', error)
       }
 
       const { trashedInternalIds: alreadyTrashedIds } = await inspectFailedFileIds(trashResult.failed)
@@ -760,7 +757,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
             try {
               await refetchFiles()
             } catch (error) {
-              logger.warn('Failed to refresh files after restore', error as Error)
+              logger.warn('Failed to refresh files after restore', error)
             }
 
             const { activeInternalIds } = await inspectFailedFileIds(restoreResult.failed)
@@ -828,7 +825,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
 
           if (confirmed) await performDelete(new Set(targets.map((file) => file.id)))
         } catch (error) {
-          logger.error('Failed to delete files', error as Error)
+          logger.error('Failed to delete files', error)
           toast.error(t('files.error.delete_failed'))
         } finally {
           deleteRequestPendingRef.current = false
@@ -873,7 +870,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
         setRenamingId(null)
         await refetchFiles()
       } catch (error) {
-        logger.error('Failed to rename file', error as Error)
+        logger.error('Failed to rename file', error)
         toast.error(t('files.error.rename_failed'))
         setRenamingId(null)
       }

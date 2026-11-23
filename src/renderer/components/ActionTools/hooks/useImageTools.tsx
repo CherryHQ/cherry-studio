@@ -6,6 +6,7 @@ import { loggerService } from '@logger'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ImagePreviewService } from '@renderer/services/ImagePreviewService'
 import { toast } from '@renderer/services/toast'
+import { getEventTargetNode } from '@renderer/utils/dom'
 import { download as downloadFile } from '@renderer/utils/download'
 import { svgToPngBlob, svgToSvgBlob } from '@renderer/utils/image'
 
@@ -50,6 +51,7 @@ export const useImageTools = (
 
     if (!imgElement) return null
 
+    // SAFETY: The SVG selected above keeps its element interface when cloned; DOM declarations return only Node.
     const clonedElement = imgElement.cloneNode(true) as SVGElement
     clonedElement.style.transform = ''
     clonedElement.style.transformOrigin = ''
@@ -196,7 +198,7 @@ export const useImageTools = (
     const handleWheel = (e: WheelEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.target) {
         // 确认事件发生在容器内部
-        if (container.contains(e.target as Node)) {
+        if (container.contains(getEventTargetNode(e.target))) {
           e.preventDefault()
           e.stopPropagation()
           const delta = e.deltaY < 0 ? 0.1 : -0.1
@@ -227,7 +229,7 @@ export const useImageTools = (
 
       return true
     } catch (error) {
-      logger.error('Copy failed:', error as Error)
+      logger.error('Copy failed:', error)
       toast.error(t('message.copy.failed'))
 
       return false
@@ -260,7 +262,7 @@ export const useImageTools = (
           URL.revokeObjectURL(pngUrl)
         }
       } catch (error) {
-        logger.error('Download failed:', error as Error)
+        logger.error('Download failed:', error)
         toast.error(t('message.download.failed'))
       }
     },
@@ -280,7 +282,7 @@ export const useImageTools = (
 
       await ImagePreviewService.show(imgElement, { format: 'svg' })
     } catch (error) {
-      logger.error('Dialog preview failed:', error as Error)
+      logger.error('Dialog preview failed:', error)
       toast.error(t('message.dialog.failed'))
     }
   }, [getCleanImgElement, t])

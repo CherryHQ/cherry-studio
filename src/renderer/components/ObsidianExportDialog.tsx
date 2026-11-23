@@ -234,7 +234,7 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
       .request('export.obsidian.get_vaults')
       .then(setVaults)
       .catch((error) => {
-        logger.error('获取Obsidian Vault失败:', error as Error)
+        logger.error('获取Obsidian Vault失败:', error)
         setVaults(null)
       })
   }, [])
@@ -250,7 +250,7 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
       })
       .catch((error) => {
         if (active) {
-          logger.error('获取Obsidian文件失败:', error as Error)
+          logger.error('获取Obsidian文件失败:', error)
           setDirectory({ vault: selectedVault, files: null })
         }
       })

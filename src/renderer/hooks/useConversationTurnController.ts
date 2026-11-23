@@ -18,7 +18,6 @@ export interface UseConversationTurnControllerOptions<TInput, TConversation> {
   openStream?: (request: AiStreamOpenRequest, input: TInput) => Promise<AiStreamOpenResponse>
   refreshMetadata?: (conversation: TConversation, ack: AiStreamOpenResponse) => Promise<void> | void
   onAccepted?: (ack: Exclude<AiStreamOpenResponse, { mode: 'blocked' }>, input: TInput) => Promise<void> | void
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Conversation creation, stream setup and lifecycle callbacks may reject any value; the caller owns error presentation.
   onError?: (error: unknown, input: TInput) => void
 }
 
@@ -69,7 +68,7 @@ export function useConversationTurnController<TInput, TConversation>({
         // Main was opening the stream. Its metadata cache still must converge; only scope-owned
         // adapter/phase/toast state is suppressed below.
         void Promise.resolve(refreshMetadata?.(conversation, ack)).catch((err) => {
-          logger.warn('Failed to refresh conversation metadata after stream open', err as Error)
+          logger.warn('Failed to refresh conversation metadata after stream open', err)
         })
 
         if (!isCurrentScope()) return ack.mode !== 'blocked'
@@ -94,7 +93,7 @@ export function useConversationTurnController<TInput, TConversation>({
         try {
           await onRollback()
         } catch (rollbackErr) {
-          logger.warn('Failed to rollback conversation history after stream open failure', rollbackErr as Error)
+          logger.warn('Failed to rollback conversation history after stream open failure', rollbackErr)
         }
 
         if (!isCurrentScope()) return false
