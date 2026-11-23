@@ -5,6 +5,7 @@ import { useCache } from '@renderer/data/hooks/useCache'
 import { useOptionalTabsContext } from '@renderer/hooks/tab'
 import { ipcApi } from '@renderer/ipc'
 import type { MiniAppInput } from '@renderer/utils/miniAppDescriptor'
+import { miniAppTransientDescriptorCacheKey } from '@shared/data/cache/cacheKey'
 import type { MiniApp } from '@shared/data/types/miniApp'
 import { fileUrlToPath } from '@shared/utils/file'
 
@@ -35,7 +36,7 @@ export const useMiniAppPopup = () => {
   const openSmartMiniApp = useCallback(
     (config: MiniAppInput) => {
       if (!openTab) return openExternalMiniAppUrl(config.url)
-      cacheService.setShared(`mini_app.transient_descriptor.${config.appId}`, config)
+      cacheService.setShared(miniAppTransientDescriptorCacheKey(config.appId), config)
       openTab(`/app/mini-app/${config.appId}`, {
         title: config.name,
         icon: config.logoSrc ?? config.logo,

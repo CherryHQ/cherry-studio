@@ -107,7 +107,7 @@ const SpanDetail: FC<SpanDetailProps> = ({ node, onShowList }) => {
       await navigator.clipboard.writeText(fullContent)
       setCopiedContent({ nodeId: node.id, tab: safeTab, content: fullContent })
     } catch (error) {
-      logger.error('Failed to copy span detail content', error as Error)
+      logger.error('Failed to copy span detail content', error)
       toast.error(t('common.copy_failed'))
     }
   }
@@ -122,7 +122,6 @@ const SpanDetail: FC<SpanDetailProps> = ({ node, onShowList }) => {
     const url = URL.createObjectURL(blob)
     const filename = `trace-${node.id}-${safeTab}.${contentLanguage === 'json' ? 'json' : 'txt'}`
 
-    // oxlint-disable-next-line quality/no-unknown-parameters -- The download helper may throw or reject any value; cleanup and localized reporting must retain that failure.
     const fail = (error: unknown) => {
       logger.error('Failed to download span detail content', error instanceof Error ? error : { error })
       toast.error(t('common.save_failed'))

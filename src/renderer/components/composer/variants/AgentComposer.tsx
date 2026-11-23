@@ -430,14 +430,14 @@ const AgentComposerRoot = ({
     }
   }, [session, agent, agentId, sessionId, sessionSlashCommands])
 
-  const initialState = useMemo(
+  const initialState = useMemo<React.ComponentProps<typeof ComposerToolRuntimeProvider>['initialState']>(
     () => ({
       mentionedModels: [],
       selectedKnowledgeBases: [],
       files: initialDraft.files,
       isExpanded: false,
       couldAddImageFile: false,
-      extensions: [] as string[]
+      extensions: []
     }),
     [initialDraft]
   )
@@ -1113,9 +1113,7 @@ const AgentComposerInner = ({
   useEffect(() => {
     if (!layerActive) return
 
-    return EventEmitter.on(EVENT_NAMES.FOCUS_CHAT_COMPOSER, (payload) => {
-      const topicId = typeof payload === 'object' && payload ? (payload as { topicId?: string }).topicId : undefined
-
+    return EventEmitter.on(EVENT_NAMES.FOCUS_CHAT_COMPOSER, ({ topicId }) => {
       if (topicId !== sessionTopicId) return
       actionsRef.current.focus('end')
     })
@@ -1124,13 +1122,8 @@ const AgentComposerInner = ({
   useEffect(() => {
     if (!layerActive) return
 
-    return EventEmitter.on(EVENT_NAMES.INSERT_AGENT_COMPOSER_TOKEN, (payload) => {
-      const data =
-        typeof payload === 'object' && payload
-          ? (payload as { topicId?: string; token?: ComposerDraftToken; updateOnly?: boolean })
-          : null
-
-      if (!data?.token || data.topicId !== sessionTopicId) return
+    return EventEmitter.on(EVENT_NAMES.INSERT_AGENT_COMPOSER_TOKEN, (data) => {
+      if (data.topicId !== sessionTopicId) return
       data.updateOnly ? actionsRef.current.insertToken(data.token, true) : actionsRef.current.insertToken(data.token)
     })
   }, [actionsRef, layerActive, sessionTopicId])
@@ -1139,12 +1132,8 @@ const AgentComposerInner = ({
   useEffect(() => {
     if (!layerActive) return
 
-    return EventEmitter.on(EVENT_NAMES.ATTACH_AGENT_COMPOSER_PATH, (payload) => {
-      const data = payload as
-        | { topicId?: string; path?: string; kind?: 'file' | 'directory'; name?: string }
-        | undefined
-
-      if (!data?.path || data.topicId !== sessionTopicId) return
+    return EventEmitter.on(EVENT_NAMES.ATTACH_AGENT_COMPOSER_PATH, (data) => {
+      if (!data.path || data.topicId !== sessionTopicId) return
 
       if (data.kind === 'directory') {
         const key = getPathComparisonKey(data.path)
@@ -1706,7 +1695,7 @@ const AgentComposerInner = ({
 
         return true
       } catch (error: unknown) {
-        logger.warn('Failed to send message:', error as Error)
+        logger.warn('Failed to send message:', error)
         toast.errorFromException(error)
 
         return false
@@ -1846,9 +1835,8 @@ const AgentComposerInner = ({
   // A message the runtime withdrew before the agent received it: sent again as it was, or brought back to edit.
   useEffect(() => {
     if (!layerActive) return
-    return EventEmitter.on(EVENT_NAMES.RESTORE_AGENT_COMPOSER_MESSAGE, (payload) => {
-      const data = payload as { topicId?: string; messageId?: string; parts?: CherryMessagePart[]; send?: boolean }
-      if (!data?.messageId || !data.parts?.length || data.topicId !== sessionTopicId) return
+    return EventEmitter.on(EVENT_NAMES.RESTORE_AGENT_COMPOSER_MESSAGE, (data) => {
+      if (!data.messageId || !data.parts.length || data.topicId !== sessionTopicId) return
       if (data.send) {
         void sendQueuedPayload(
           { text: getComposerHistoryText(data.parts), userMessageParts: data.parts },

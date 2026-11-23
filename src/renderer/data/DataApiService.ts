@@ -180,6 +180,7 @@ export class DataApiService implements ApiClient {
         hasData: !!response.data
       })
 
+      // SAFETY: Shared method/path handlers own T; preload erases the response payload type across IPC.
       return response.data as T
     } catch (error) {
       // Ensure we have a DataApiError for consistent handling
@@ -460,7 +461,7 @@ export class DataApiService implements ApiClient {
       try {
         listener(batch)
       } catch (error) {
-        logger.error('data change listener failed', error as Error)
+        logger.error('data change listener failed', error)
       }
     }
   }

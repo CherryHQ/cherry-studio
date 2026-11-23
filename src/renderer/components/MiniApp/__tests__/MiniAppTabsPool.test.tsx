@@ -16,6 +16,7 @@ import { useMiniAppPopup } from '@renderer/hooks/useMiniAppPopup'
 import { useMiniAppRuntime } from '@renderer/hooks/useMiniAppRuntime'
 import MiniAppPane from '@renderer/pages/miniApps/components/MiniAppPane'
 import { webviewRuntimeService } from '@renderer/services/WebviewRuntimeService'
+import { miniAppTransientDescriptorCacheKey } from '@shared/data/cache/cacheKey'
 
 import MiniAppTabsPool from '../MiniAppTabsPool'
 
@@ -378,7 +379,7 @@ describe('MiniApp guest ownership', () => {
     expect(queryGuest('a')).toBeNull()
     expect(screen.getByLabelText('tabs')).not.toHaveTextContent('a')
     act(() =>
-      cacheService.setShared('mini_app.transient_descriptor.a', {
+      cacheService.setShared(miniAppTransientDescriptorCacheKey('a'), {
         appId: 'a',
         name: 'Transient',
         url: 'https://a.example'

@@ -32,7 +32,6 @@ interface PopupMessageOAuthOptions<T> {
   matches: (data: unknown) => data is T
   getKey: (data: T) => string | Promise<string>
   setKey: (key: string) => void | Promise<void>
-  // oxlint-disable-next-line quality/no-unknown-parameters -- OAuth key retrieval/storage callbacks can reject any value; the popup flow forwards the failure to its owner.
   onError?: (error: unknown) => void
 }
 
@@ -66,27 +65,25 @@ function openNamedPopup(authUrl: string, popupName: string, features: string): W
 }
 
 function isSecretKeyOAuthPayload(data: unknown): data is SecretKeyOAuthPayload {
-  return (
-    Array.isArray(data) &&
-    data.length > 0 &&
-    typeof data[0] === 'object' &&
-    data[0] !== null &&
-    typeof (data[0] as { secretKey?: unknown }).secretKey === 'string'
-  )
+  if (!Array.isArray(data) || data.length === 0) return false
+  const first: unknown = data[0]
+
+  return typeof first === 'object' && first !== null && 'secretKey' in first && typeof first.secretKey === 'string'
 }
 
 function isAihubmixOAuthPayload(data: unknown): data is AihubmixOAuthPayload {
-  return typeof data === 'object' && data !== null && (data as { key?: unknown }).key === 'cherry_studio_oauth_callback'
+  return typeof data === 'object' && data !== null && 'key' in data && data.key === 'cherry_studio_oauth_callback'
 }
 
 function isNestedApiKeyOAuthPayload(data: unknown): data is NestedApiKeyOAuthPayload {
-  if (typeof data !== 'object' || data === null) return false
-  const nestedData = (data as { data?: unknown }).data
+  if (typeof data !== 'object' || data === null || !('data' in data)) return false
+  const nestedData = data.data
 
   return (
     typeof nestedData === 'object' &&
     nestedData !== null &&
-    typeof (nestedData as { apikey?: unknown }).apikey === 'string'
+    'apikey' in nestedData &&
+    typeof nestedData.apikey === 'string'
   )
 }
 
@@ -170,7 +167,8 @@ export const oauthWithAihubmix = async (setKey) => {
     matches: isAihubmixOAuthPayload,
     getKey: async (data) => {
       const callbackData = typeof data.data === 'object' && data.data !== null ? data.data : {}
-      const { iv, encryptedData } = callbackData as { iv?: unknown; encryptedData?: unknown }
+      const iv = 'iv' in callbackData ? callbackData.iv : undefined
+      const encryptedData = 'encryptedData' in callbackData ? callbackData.encryptedData : undefined
 
       if (typeof iv !== 'string' || typeof encryptedData !== 'string') {
         throw new Error('Invalid OAuth callback payload')
@@ -189,7 +187,7 @@ export const oauthWithAihubmix = async (setKey) => {
     },
     setKey,
     onError: (error) => {
-      logger.error('[oauthWithAihubmix] error', error as Error)
+      logger.error('[oauthWithAihubmix] error', error)
       toast.error(i18n.t('settings.provider.oauth.error'))
     }
   })
@@ -262,7 +260,7 @@ export const oauthWithPPIO = async (setKey) => {
           reject(new Error('No access token received'))
         }
       } catch (error) {
-        logger.error('[PPIO OAuth] Error processing callback:', error as Error)
+        logger.error('[PPIO OAuth] Error processing callback:', error)
         reject(error)
       } finally {
         removeListener()
@@ -280,7 +278,7 @@ export const oauthWith302AI = async (setKey) => {
     matches: isNestedApiKeyOAuthPayload,
     getKey: (data) => data.data.apikey,
     setKey,
-    onError: (error) => logger.error('[oauthWith302AI] error', error as Error)
+    onError: (error) => logger.error('[oauthWith302AI] error', error)
   })
 }
 
@@ -293,7 +291,7 @@ export const oauthWithAiOnly = async (setKey) => {
     matches: isSecretKeyOAuthPayload,
     getKey: (data) => data[0].secretKey,
     setKey,
-    onError: (error) => logger.error('[oauthWithAiOnly] error', error as Error)
+    onError: (error) => logger.error('[oauthWithAiOnly] error', error)
   })
 }
 
@@ -324,7 +322,7 @@ export const oauthWithTokenDance = async (setKey) => {
     const apiKey = await ipcApi.request('oauth.tokendance.authorize_api_key')
     setKey(apiKey)
   } catch (error) {
-    logger.error('[oauthWithTokenDance] error', error as Error)
+    logger.error('[oauthWithTokenDance] error', error)
     toast.error(i18n.t('settings.provider.oauth.error'))
   }
 }

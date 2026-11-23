@@ -12,12 +12,13 @@ import {
   getAgentConfigToolKind,
   isValidAgentToolsType,
   readAcpTool,
-  renderTool,
+  renderRawTool,
   TerminalOutput,
   UnknownToolRenderer
 } from '@renderer/components/chat/messages/tools/agent'
 import { AgentToolsType } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import { ToolArgsTable } from '@renderer/components/chat/messages/tools/shared/ArgsTable'
+import { isToolArgumentObject } from '@renderer/components/chat/messages/tools/shared/toolArgumentObject'
 import { ToolDisclosure, type ToolDisclosureItem } from '@renderer/components/chat/messages/tools/shared/ToolDisclosure'
 import type { ToolResponseLike } from '@renderer/components/chat/messages/tools/toolResponse'
 import type { MessageToolApprovalInput } from '@renderer/components/chat/messages/types'
@@ -202,7 +203,7 @@ function normalizeArgs(
 ): Exclude<Parameters<typeof ToolArgsTable>[0]['args'], undefined> {
   if (args === undefined || args === null) return null
 
-  if (typeof args === 'object') return args
+  if (Array.isArray(args) || isToolArgumentObject(args)) return args
 
   return { value: args }
 }
@@ -253,15 +254,6 @@ function stripLocalPermissionEnvelope(value: unknown) {
   return Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'localPermissionOptions'))
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters, quality/no-unsafe-dictionary-type -- Permission arguments come from unvalidated tool envelopes; narrow object/string inputs before rendering builtin tools.
-function isBuiltinToolInput(value: unknown): value is Record<string, unknown> | string | undefined {
-  return (
-    value === undefined ||
-    typeof value === 'string' ||
-    (typeof value === 'object' && value !== null && !Array.isArray(value))
-  )
-}
-
 function BuiltinPermissionPreview({ toolResponse }: { toolResponse: NormalToolResponse }) {
   const toolName = toolResponse.tool.name
   const rawInput = toolResponse.arguments
@@ -288,8 +280,9 @@ function BuiltinPermissionToolDisclosure({
 }) {
   const renderedItem = acp
     ? getAcpToolDisclosure({ tool: acp })
-    : isValidAgentToolsType(toolName) && isBuiltinToolInput(input)
-      ? renderTool(toolName, input)
+    : isValidAgentToolsType(toolName) &&
+        (input === undefined || typeof input === 'string' || isToolArgumentObject(input))
+      ? renderRawTool(toolName, { input })
       : UnknownToolRenderer({ toolName, input })
 
   const item: ToolDisclosureItem = {
@@ -323,7 +316,7 @@ function McpPermissionPreview({
   configPreview: ConfigPreviewProps | null
 }) {
   const { t } = useTranslation()
-  const args = normalizeArgs(stripLocalPermissionEnvelope(toolResponse.arguments) as ToolResponseLike['arguments'])
+  const args = normalizeArgs(stripLocalPermissionEnvelope(toolResponse.arguments))
   const argsPreview = args ? (
     <ScrollArea
       viewportProps={{ className: 'overflow-x-hidden', 'data-testid': 'permission-mcp-args-scroll' }}
@@ -529,7 +522,7 @@ export default function PermissionRequestComposer({
       try {
         await onRespond(input)
       } catch (error) {
-        logger.error('Failed to send permission response', error as Error, {
+        logger.error('Failed to send permission response', error, {
           action,
           approvalId
         })

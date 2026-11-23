@@ -16,16 +16,11 @@ import {
   createRecentSessionEntryFromSession,
   recordGlobalSearchRecentEntry
 } from '@renderer/components/GlobalSearch/globalSearchGroups'
-import {
-  type GlobalSearchAgentSessionMessageSelectionPayload,
-  type GlobalSearchAgentSessionSelectionPayload,
-  isGlobalSearchSelectionForTab
-} from '@renderer/components/GlobalSearch/globalSearchSelectionEvents'
+import { isGlobalSearchSelectionForTab } from '@renderer/components/GlobalSearch/globalSearchSelectionEvents'
 import HistoryRecordsView from '@renderer/components/history/HistoryRecordsView'
 import { ConversationResourceView } from '@renderer/components/resourceCatalog/conversation'
 import { usePersistCache } from '@renderer/data/hooks/useCache'
 import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
-import { resolveTemplate } from '@renderer/data/utils/dataApiPath'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { useActiveSession, useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useAgentSessionsSource } from '@renderer/hooks/resourceViewSources'
@@ -36,7 +31,6 @@ import { useConversationCenterSurface } from '@renderer/hooks/useConversationCen
 import { useConversationLocateRequest } from '@renderer/hooks/useConversationLocateRequest'
 import { useConversationShellPaneState } from '@renderer/hooks/useConversationShellPaneState'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
-import type { ResourceListRevealPayload } from '@renderer/services/resourceListRevealEvents'
 import { toast } from '@renderer/services/toast'
 import type { AppRouter } from '@renderer/types/router'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
@@ -46,11 +40,9 @@ import { getDefaultRouteTitle } from '@renderer/utils/routeTitle'
 import { cn } from '@renderer/utils/style'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
-import type { ConcreteApiPaths } from '@shared/data/api/paths'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
-import type { InstalledSkill } from '@shared/data/types/agent'
 
 import AgentChat from './AgentChat'
 import AgentSidePanel from './AgentSidePanel'
@@ -442,7 +434,7 @@ const AgentPage = () => {
 
   useEffect(() => {
     const unsubscribe = EventEmitter.on(EVENT_NAMES.REVEAL_ACTIVE_RESOURCE_LIST, (payload) => {
-      const { source, tabId } = payload as ResourceListRevealPayload
+      const { source, tabId } = payload
 
       if (source !== 'agents' || tabId !== currentTabId) return
       revealActiveSessionInResourceList()
@@ -517,7 +509,7 @@ const AgentPage = () => {
 
         return { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: lastUsedWorkspaceId }
       } catch (err) {
-        logger.warn('Failed to reuse remembered workspace for new agent session', err as Error, {
+        logger.warn('Failed to reuse remembered workspace for new agent session', err, {
           workspaceId: lastUsedWorkspaceId
         })
         setLastUsedWorkspaceId(null)
@@ -560,7 +552,7 @@ const AgentPage = () => {
           `/agent-sessions/${result.session.id}`,
           ...result.deletedDuplicateSessionIds.map((sessionId) => `/agent-sessions/${sessionId}`)
         ]).catch((err) => {
-          logger.warn('Failed to refresh session metadata after placeholder resolution', err as Error)
+          logger.warn('Failed to refresh session metadata after placeholder resolution', err)
         })
       }
 
@@ -596,7 +588,7 @@ const AgentPage = () => {
 
         return session
       } catch (err) {
-        logger.error('Failed to create empty agent session', err as Error, { agentId })
+        logger.error('Failed to create empty agent session', err, { agentId })
         toast.error(formatErrorMessageWithPrefix(err, t('agent.session.create.error.failed')))
 
         return null
@@ -650,7 +642,7 @@ const AgentPage = () => {
       })
       .catch((err) => {
         if (generation !== routeAgentActivationGenerationRef.current) return
-        logger.error('Failed to create empty agent session', err as Error, { agentId: routeAgentId })
+        logger.error('Failed to create empty agent session', err, { agentId: routeAgentId })
         toast.error(formatErrorMessageWithPrefix(err, t('agent.session.create.error.failed')))
       })
       .finally(() => {
@@ -725,7 +717,7 @@ const AgentPage = () => {
 
         activateSession(session, agentId)
       } catch (err) {
-        logger.error('Failed to create agent session after agent creation', err as Error, { agentId })
+        logger.error('Failed to create agent session after agent creation', err, { agentId })
         toast.error(formatErrorMessageWithPrefix(err, t('agent.session.create.error.failed')))
       } finally {
         isCreatingEmptySessionRef.current = false
@@ -836,17 +828,13 @@ const AgentPage = () => {
   })
 
   useEffect(() => {
-    const unsubscribeSession = EventEmitter.on(EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION, (payload) => {
-      const selection = payload as GlobalSearchAgentSessionSelectionPayload
-
+    const unsubscribeSession = EventEmitter.on(EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION, (selection) => {
       if (!selection.sessionId || !isGlobalSearchSelectionForTab(selection, currentTabId)) return
 
       handleGlobalSearchSessionSelect(selection.sessionId)
     })
 
-    const unsubscribeMessage = EventEmitter.on(EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE, (payload) => {
-      const selection = payload as GlobalSearchAgentSessionMessageSelectionPayload
-
+    const unsubscribeMessage = EventEmitter.on(EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE, (selection) => {
       if (!selection.sessionId || !selection.messageId || !isGlobalSearchSelectionForTab(selection, currentTabId))
         return
 
@@ -872,7 +860,7 @@ const AgentPage = () => {
       try {
         await invalidateCache(['/agents', '/agent-sessions', `/agent-sessions/${routeSessionId}`])
       } catch (err) {
-        logger.warn('Failed to refresh Agent cache for prepared feedback session', err as Error, {
+        logger.warn('Failed to refresh Agent cache for prepared feedback session', err, {
           sessionId: routeSessionId
         })
       }
@@ -880,7 +868,7 @@ const AgentPage = () => {
       setFeedbackComposerLaunch(routeFeedbackComposerLaunch)
     } catch (err) {
       setFeedbackComposerLaunch(null)
-      logger.error('Failed to prepare Cherry Support feedback session', err as Error)
+      logger.error('Failed to prepare Cherry Support feedback session', err)
       toast.error(t('settings.about.feedback.agent_error'))
       showMissingAgentSelection()
     } finally {
@@ -912,12 +900,11 @@ const AgentPage = () => {
 
     try {
       if (!routeSessionId || !routeSkillId) throw new Error('Skill intent is missing its prepared session or Skill')
-      const skillPath = resolveTemplate('/skills/:skillId', { skillId: routeSkillId }) as ConcreteApiPaths
 
       const [skill] = await Promise.all([
-        dataApiService.get(skillPath) as Promise<InstalledSkill>,
+        dataApiService.get(`/skills/${routeSkillId}`),
         invalidateCache(['/agents', '/skills', '/agent-sessions', `/agent-sessions/${routeSessionId}`]).catch((err) => {
-          logger.warn('Failed to refresh Agent cache for prepared Skill session', err as Error, {
+          logger.warn('Failed to refresh Agent cache for prepared Skill session', err, {
             sessionId: routeSessionId,
             skillId: routeSkillId
           })
@@ -929,7 +916,7 @@ const AgentPage = () => {
       )
     } catch (err) {
       setSkillComposerLaunch(null)
-      logger.error('Failed to prepare Skill session', err as Error, {
+      logger.error('Failed to prepare Skill session', err, {
         sessionId: routeSessionId,
         skillId: routeSkillId
       })
@@ -964,7 +951,7 @@ const AgentPage = () => {
     try {
       if (routeSessionId) {
         await invalidateCache(['/agents', '/agent-sessions', `/agent-sessions/${routeSessionId}`]).catch((err) => {
-          logger.warn('Failed to refresh Agent cache for prepared task session', err as Error, {
+          logger.warn('Failed to refresh Agent cache for prepared task session', err, {
             sessionId: routeSessionId
           })
         })
@@ -1061,7 +1048,7 @@ const AgentPage = () => {
         reenterAgentRoute()
       } catch (err) {
         if (requestId !== ownerFallbackRequestIdRef.current) return
-        logger.error('Failed to settle agent page after deleting active agent', err as Error, { deletedAgentId })
+        logger.error('Failed to settle agent page after deleting active agent', err, { deletedAgentId })
         toast.error(formatErrorMessageWithPrefix(err, t('agent.session.create.error.failed')))
         reenterAgentRoute()
       }

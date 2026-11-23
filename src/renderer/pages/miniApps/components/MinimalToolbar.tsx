@@ -123,7 +123,7 @@ const MinimalToolbar: FC<Props> = ({
         logger.error('togglePin failed', { code: e.code, message: e.message })
         toast.error(e.message || t(fallbackKey))
       } else {
-        logger.error('togglePin failed', err as Error)
+        logger.error('togglePin failed', err)
         toast.error(t(fallbackKey))
       }
     })
@@ -163,7 +163,6 @@ const MinimalToolbar: FC<Props> = ({
       const loadGeneration = ++addressLoadGenerationRef.current
       const loadOwner = { appId: app.appId, webview, webviewRevision }
 
-      // oxlint-disable-next-line quality/no-unknown-parameters -- Webview navigation can reject arbitrary values; retain owner/generation checks before classifying or reporting failure.
       const handleLoadFailure = (error: unknown) => {
         const currentOwner = addressLoadOwnerRef.current
 

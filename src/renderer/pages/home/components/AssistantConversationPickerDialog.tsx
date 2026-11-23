@@ -133,7 +133,7 @@ export function AssistantConversationPickerDialog({
         createdIdRef.current = created.id
         return created.id
       } catch (error) {
-        logger.error('Failed to create assistant from conversation picker', error as Error)
+        logger.error('Failed to create assistant from conversation picker', error)
         throw error
       }
     },

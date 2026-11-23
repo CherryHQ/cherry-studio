@@ -131,7 +131,6 @@ const MiniApp: FC<Props> = ({
         } as const)
       : {}
 
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Mini-app mutations may reject arbitrary values; DataApi guards select structured failures before generic reporting.
   const reportFailure = (fallbackKey: string) => (err: unknown) => {
     const e = toDataApiError(err)
 
@@ -172,7 +171,7 @@ const MiniApp: FC<Props> = ({
         toast.error(t('settings.miniApps.custom.remove_error'))
       }
 
-      logger.error('Failed to remove custom mini app:', error as Error)
+      logger.error('Failed to remove custom mini app:', error)
     } finally {
       setRemovingCustom(false)
     }

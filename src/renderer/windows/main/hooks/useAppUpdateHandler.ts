@@ -71,7 +71,6 @@ export function useAppUpdateHandler() {
         })
         .then((openReleases) => {
           if (openReleases) {
-            // oxlint-disable-next-line quality/no-unknown-parameters -- Opening the release page can reject arbitrary values; centralized logging owns that terminal action failure.
             void ipcApi.request('system.shell.open_website', GITHUB_RELEASES_URL).catch((error: unknown) => {
               logger.error('Failed to open releases page', error instanceof Error ? error : { error })
             })
@@ -118,7 +117,7 @@ export function useAppUpdateHandler() {
         .catch((error) => {
           // Update state stays `downloaded` — AboutSettings' static entry
           // still lets the user open the dialog and install.
-          logger.error('Failed to load UpdateDialogPopup chunk:', error as Error)
+          logger.error('Failed to load UpdateDialogPopup chunk:', error)
         })
     }
   })

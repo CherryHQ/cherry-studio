@@ -13,14 +13,12 @@ import {
   miniAppIdFromTabUrl,
   miniAppResourceKey
 } from '@renderer/utils/miniAppKeepAlive'
+import { miniAppTransientDescriptorCacheKey } from '@shared/data/cache/cacheKey'
 
 function useMiniAppDescriptors(appIds: string[]) {
   const { data: apps } = useQuery('/mini-apps')
 
-  const descriptors = useSharedCacheSelector(
-    appIds.map((id) => `mini_app.transient_descriptor.${id}` as const),
-    (values) => values
-  )
+  const descriptors = useSharedCacheSelector(appIds.map(miniAppTransientDescriptorCacheKey), (values) => values)
 
   const byId = useMemo(
     () =>

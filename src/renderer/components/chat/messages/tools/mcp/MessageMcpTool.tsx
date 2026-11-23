@@ -113,7 +113,7 @@ const MessageMcpTool: FC<Props> = ({ toolResponse }) => {
       setCopiedMap((prev) => ({ ...prev, [toolId]: true }))
       setTimeoutTimer('copyContent', () => setCopiedMap((prev) => ({ ...prev, [toolId]: false })), 2000)
     } catch (error) {
-      logger.error('Failed to copy tool response:', error as Error)
+      logger.error('Failed to copy tool response:', error)
       notifyError?.(t('message.copy.failed'))
     }
   }
@@ -204,7 +204,6 @@ type ExtractedContent = {
 /**
  * Extract preview content from MCP tool response using SDK schema
  */
-// oxlint-disable-next-line quality/no-unknown-parameters -- Historical tool results may lack an MCP envelope; validate recognized content and safely format opaque fallback data.
 const extractPreviewContent = (response: unknown): ExtractedContent => {
   if (!response) return { text: '', images: [], links: [] }
 
@@ -288,7 +287,6 @@ const truncateArgText = (text: string): string => {
   return result.isTruncated ? `${result.data}\n... truncated (${result.originalLength} chars)` : result.data
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Tool argument fields are extension-defined; this bounded preview narrows each value before formatting it.
 const formatArgPreviewValue = (value: unknown, depth = 0): string => {
   if (value === null) return 'null'
 

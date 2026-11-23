@@ -5,12 +5,13 @@ import { useTranslation } from 'react-i18next'
 import BeatLoader from 'react-spinners/BeatLoader'
 
 import { cacheService } from '@data/CacheService'
-import { useSharedCacheValue } from '@data/hooks/useCache'
+import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { useCurrentTab, useCurrentTabId } from '@renderer/hooks/tab'
 import { useOptionalTabsContext } from '@renderer/hooks/tab'
 import { toTransientMiniApp, useMiniAppPopup } from '@renderer/hooks/useMiniAppPopup'
 import { useMiniApps } from '@renderer/hooks/useMiniApps'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
+import { miniAppTransientDescriptorCacheKey } from '@shared/data/cache/cacheKey'
 import type { MiniApp } from '@shared/data/types/miniApp'
 
 // Tab mode page shell — relies on the global MiniAppTabsPool instead of creating WebViews directly
@@ -37,7 +38,10 @@ const MiniAppPage: FC = () => {
 
   // Authoritative descriptor for a transient app (no database row, opened via openSmartMiniApp).
   // Every window's keep-alive entry is only a local snapshot of this cross-window value.
-  const transientDescriptor = useSharedCacheValue(`mini_app.transient_descriptor.${appId ?? ''}` as const)
+  const transientDescriptor = useSharedCacheSelector(
+    appId ? [miniAppTransientDescriptorCacheKey(appId)] : [],
+    ([descriptor]) => descriptor
+  )
 
   // Find the app from all available apps (including transient ones in the keep-alive list)
   const app = useMemo((): MiniApp | null => {

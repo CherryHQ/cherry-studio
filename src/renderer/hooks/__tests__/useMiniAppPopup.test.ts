@@ -2,6 +2,8 @@ import { MockCacheUtils, mockCacheService } from '@test-mocks/renderer/CacheServ
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { miniAppTransientDescriptorCacheKey } from '@shared/data/cache/cacheKey'
+
 import { useMiniAppPopup } from '../useMiniAppPopup'
 
 const mocks = vi.hoisted(() => ({ openTab: vi.fn(), request: vi.fn(async () => {}), hasContext: true }))
@@ -21,7 +23,7 @@ describe('MiniApp navigation', () => {
     const config = { appId: 'transient', name: 'Preview', url: 'https://example.com/one' }
     act(() => result.current.openSmartMiniApp(config))
     act(() => result.current.openSmartMiniApp({ ...config, url: 'https://example.com/two' }))
-    expect(mockCacheService.getShared('mini_app.transient_descriptor.transient')).toMatchObject({
+    expect(mockCacheService.getShared(miniAppTransientDescriptorCacheKey('transient'))).toMatchObject({
       url: 'https://example.com/two'
     })
     expect(mocks.openTab).toHaveBeenLastCalledWith(

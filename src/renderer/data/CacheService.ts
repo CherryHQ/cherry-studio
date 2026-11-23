@@ -38,6 +38,11 @@ import type {
   CacheSyncMessage,
   CacheTierSummary
 } from '@shared/data/cache/cacheTypes'
+import {
+  findMatchingSharedCacheSchemaKey,
+  getSharedCacheDefaultValue,
+  getUseCacheDefaultValue
+} from '@shared/data/cache/templateKey'
 
 const STORAGE_PERSIST_KEY = 'cs_cache_persist'
 
@@ -168,6 +173,8 @@ export class CacheService {
    * ```
    */
   get<K extends UseCacheKey>(key: K): InferUseCacheValue<K> | undefined {
+    getUseCacheDefaultValue(key)
+
     return this.getInternal(key)
   }
 
@@ -247,6 +254,7 @@ export class CacheService {
    * ```
    */
   set<K extends UseCacheKey>(key: K, value: InferUseCacheValue<K>, ttl?: number): void {
+    getUseCacheDefaultValue(key)
     this.setInternal(key, value, ttl)
   }
 
@@ -346,6 +354,8 @@ export class CacheService {
    * @returns True if key exists and is valid, false otherwise
    */
   has<K extends UseCacheKey>(key: K): boolean {
+    getUseCacheDefaultValue(key)
+
     return this.hasInternal(key)
   }
 
@@ -396,6 +406,8 @@ export class CacheService {
    * @returns True if deletion succeeded, false if key is protected by active hooks
    */
   delete<K extends UseCacheKey>(key: K): boolean {
+    getUseCacheDefaultValue(key)
+
     return this.deleteInternal(key)
   }
 
@@ -449,6 +461,7 @@ export class CacheService {
    * @returns True if key has TTL configured
    */
   hasTTL<K extends UseCacheKey>(key: K): boolean {
+    getUseCacheDefaultValue(key)
     const entry = this.memoryCache.get(key)
 
     return entry?.expireAt !== undefined
@@ -482,6 +495,7 @@ export class CacheService {
    * @returns True if key has TTL configured
    */
   hasSharedTTL<K extends SharedCacheKey>(key: K): boolean {
+    getSharedCacheDefaultValue(key)
     const entry = this.sharedCache.get(key)
 
     return entry?.expireAt !== undefined
@@ -495,6 +509,8 @@ export class CacheService {
    * @returns Cached value or undefined if not found or expired
    */
   getShared<K extends SharedCacheKey>(key: K): InferSharedCacheValue<K> | undefined {
+    getSharedCacheDefaultValue(key)
+
     return this.getSharedInternal(key)
   }
 
@@ -524,7 +540,9 @@ export class CacheService {
    * @returns Physically stored value, or undefined if absent
    */
   getSharedSnapshot<K extends SharedCacheKey>(key: K): InferSharedCacheValue<K> | undefined {
-    return this.sharedCache.get(key)?.value as InferSharedCacheValue<K> | undefined
+    getSharedCacheDefaultValue(key)
+
+    return this.sharedCache.get(key)?.value
   }
 
   /**
@@ -553,6 +571,7 @@ export class CacheService {
    * @param ttl - Time to live in milliseconds (optional)
    */
   setShared<K extends SharedCacheKey>(key: K, value: InferSharedCacheValue<K>, ttl?: number): void {
+    getSharedCacheDefaultValue(key)
     this.setSharedInternal(key, value, ttl)
   }
 
@@ -610,6 +629,8 @@ export class CacheService {
    * @returns True if key exists and is valid, false otherwise
    */
   hasShared<K extends SharedCacheKey>(key: K): boolean {
+    getSharedCacheDefaultValue(key)
+
     return this.hasSharedInternal(key)
   }
 
@@ -638,6 +659,8 @@ export class CacheService {
    * @returns True if deletion succeeded, false if key is protected by active hooks
    */
   deleteShared<K extends SharedCacheKey>(key: K): boolean {
+    getSharedCacheDefaultValue(key)
+
     return this.deleteSharedInternal(key)
   }
 
@@ -712,6 +735,7 @@ export class CacheService {
     key: K,
     value: CacheSetStateAction<RendererPersistCacheSchema[K]>
   ): void {
+    // SAFETY: getPersist returns this same K's value; the conditional type adds only a shallow readonly view of that reference.
     const nextValue =
       typeof value === 'function' ? value(this.getPersist(key) as ReadonlyValue<RendererPersistCacheSchema[K]>) : value
 
@@ -1023,6 +1047,11 @@ export class CacheService {
       let syncedCount = 0
 
       for (const [key, entry] of Object.entries(allShared)) {
+        if (findMatchingSharedCacheSchemaKey(key) === undefined) {
+          logger.warn('Rejected invalid shared cache key', { key })
+          continue
+        }
+
         if (this.sharedKeysUpdatedDuringInitialSync.has(key)) continue
 
         // Skip expired entries
@@ -1048,7 +1077,7 @@ export class CacheService {
         `Synced ${syncedCount} changed shared cache entries from Main (total: ${Object.keys(allShared).length})`
       )
     } catch (error) {
-      logger.error('Failed to sync shared cache from Main:', error as Error)
+      logger.error('Failed to sync shared cache from Main:', error)
     } finally {
       this.sharedKeysUpdatedDuringInitialSync.clear()
       this.markSharedCacheReady()
@@ -1092,7 +1121,7 @@ export class CacheService {
         try {
           callback()
         } catch (error) {
-          logger.error(`Subscriber callback error for key ${key}:`, error as Error)
+          logger.error(`Subscriber callback error for key ${key}:`, error)
         }
       })
     }
@@ -1104,9 +1133,12 @@ export class CacheService {
    * Load persist cache from localStorage with default value initialization
    */
   private loadPersistCache(): void {
+    // SAFETY: These own keys come from the complete local default object; no stored value validation is implied.
+    const schemaKeys = Object.keys(DefaultRendererPersistCache) as RendererPersistCacheKey[]
+
     // First, initialize with default values
-    for (const [key, defaultValue] of Object.entries(DefaultRendererPersistCache)) {
-      this.persistCache.set(key as RendererPersistCacheKey, defaultValue)
+    for (const key of schemaKeys) {
+      this.persistCache.set(key, DefaultRendererPersistCache[key])
     }
 
     try {
@@ -1123,8 +1155,6 @@ export class CacheService {
       const data = JSON.parse(stored)
 
       // Only load keys that exist in schema, overriding defaults
-      const schemaKeys = Object.keys(DefaultRendererPersistCache) as RendererPersistCacheKey[]
-
       for (const key of schemaKeys) {
         if (key in data) {
           this.persistCache.set(key, data[key])
@@ -1135,7 +1165,7 @@ export class CacheService {
       this.savePersistCache()
       logger.debug('Loaded persist cache from localStorage with defaults')
     } catch (error) {
-      logger.error('Failed to load persist cache:', error as Error)
+      logger.error('Failed to load persist cache:', error)
       localStorage.removeItem(STORAGE_PERSIST_KEY)
       // Fallback to defaults only
       logger.debug('Fallback to default persist cache values')
@@ -1168,7 +1198,7 @@ export class CacheService {
       localStorage.setItem(STORAGE_PERSIST_KEY, jsonData)
       logger.verbose(`Saved persist cache to localStorage, size: ${(size / (1024 * 1024)).toFixed(2)} MB`)
     } catch (error) {
-      logger.error('Failed to save persist cache:', error as Error)
+      logger.error('Failed to save persist cache:', error)
     }
   }
 
@@ -1211,6 +1241,12 @@ export class CacheService {
     // Listen for cache sync messages from other windows
     window.api.cache.onSync((message: CacheSyncMessage) => {
       if (message.type === 'shared') {
+        if (findMatchingSharedCacheSchemaKey(message.key) === undefined) {
+          logger.warn('Rejected invalid shared cache key', { key: message.key })
+
+          return
+        }
+
         if (!this.sharedCacheReady) this.sharedKeysUpdatedDuringInitialSync.add(message.key)
 
         if (message.value === undefined) {
@@ -1245,9 +1281,9 @@ export class CacheService {
         this.sharedCache.set(message.key, entry)
         this.notifySubscribers(message.key)
       } else if (message.type === 'persist') {
-        if (isEqual(this.persistCache.get(message.key as RendererPersistCacheKey), message.value)) return
+        if (isEqual(this.persistCache.get(message.key), message.value)) return
         // Update persist cache (other windows only update memory, not localStorage)
-        this.persistCache.set(message.key as RendererPersistCacheKey, message.value)
+        this.persistCache.set(message.key, message.value)
         this.notifySubscribers(message.key)
       }
     })

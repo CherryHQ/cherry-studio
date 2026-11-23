@@ -71,4 +71,26 @@ describe('askUserQuestionDraftCache', () => {
       currentIndex: 0
     })
   })
+
+  it('encodes colon-delimited approval ids so runtime cache validation accepts them', () => {
+    const approvalId = 'behavior:req-1'
+    writeAskUserQuestionDraftCache(approvalId, {
+      selectedAnswers: { 0: ['Yes'] },
+      customAnswers: { 1: 'Details' },
+      currentIndex: 1
+    })
+
+    expect(readAskUserQuestionDraftCache(approvalId)).toEqual({
+      selectedAnswers: { 0: ['Yes'] },
+      customAnswers: { 1: 'Details' },
+      currentIndex: 1
+    })
+
+    clearAskUserQuestionDraftCache(approvalId)
+    expect(readAskUserQuestionDraftCache(approvalId)).toEqual({
+      selectedAnswers: {},
+      customAnswers: {},
+      currentIndex: 0
+    })
+  })
 })

@@ -30,6 +30,7 @@ import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { getEventTargetElement } from '@renderer/utils/dom'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { getFileNameFromHtmlTitle } from '@renderer/utils/formats'
 import { stripMetaRefresh } from '@renderer/utils/htmlArtifact'
@@ -73,10 +74,7 @@ interface HtmlArtifactViewProps {
 }
 
 function isWheelConsumedByEmbeddedDocument(event: WheelEvent): boolean {
-  const targetNode = event.target as Node | null
-
-  const element =
-    targetNode?.nodeType === Node.ELEMENT_NODE ? (targetNode as Element) : (targetNode?.parentElement ?? null)
+  const element = getEventTargetElement(event.target)
 
   const frameDocument = element?.ownerDocument
 
@@ -318,9 +316,7 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
       onHeightChange(nextHeight)
     }
 
-    const forwardWheelIntent = (event: Event) => {
-      const wheelEvent = event as WheelEvent
-
+    const forwardWheelIntent = (wheelEvent: WheelEvent) => {
       if (!isScrollActiveRef.current) {
         wheelEvent.preventDefault()
         routeWheelScroll(viewport, scrollRuntime, wheelEvent.deltaY)
@@ -540,7 +536,7 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
       await window.api.file.write(tempPath, html)
       await ipcApi.request('system.shell.open_path', tempPath)
     } catch (error) {
-      logger.error('Failed to open HTML artifact externally', error as Error)
+      logger.error('Failed to open HTML artifact externally', error)
       toast.error(formatErrorMessageWithPrefix(error, t('chat.artifacts.preview.openExternal.error.content')))
     }
   }
@@ -554,7 +550,7 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
 
       toast.success(t('message.download.success'))
     } catch (error) {
-      logger.error('Failed to download HTML artifact', error as Error)
+      logger.error('Failed to download HTML artifact', error)
       toast.error(formatErrorMessageWithPrefix(error, t('message.download.failed')))
     }
   }
@@ -565,7 +561,7 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
       toast.success(t('code_block.copy.success'))
       setCopiedTemporarily(true)
     } catch (error) {
-      logger.error('Failed to copy HTML artifact source', error as Error)
+      logger.error('Failed to copy HTML artifact source', error)
       toast.error(t('code_block.copy.failed'))
       setCopiedTemporarily(false)
     }

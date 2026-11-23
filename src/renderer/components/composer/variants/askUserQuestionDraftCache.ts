@@ -1,4 +1,5 @@
 import { cacheService } from '@data/CacheService'
+import { cacheKeySegment } from '@shared/data/cache/cacheKey'
 import type { CacheAskUserQuestionDraft } from '@shared/data/cache/cacheValueTypes'
 
 /**
@@ -17,7 +18,7 @@ export type AskUserQuestionDraftCache = CacheAskUserQuestionDraft
 export type AskUserQuestionDraftCacheKey = `agent.ask_user_question_draft.${string}`
 
 export const getAskUserQuestionDraftCacheKey = (approvalId: string): AskUserQuestionDraftCacheKey =>
-  `agent.ask_user_question_draft.${approvalId}`
+  `agent.ask_user_question_draft.${cacheKeySegment(approvalId)}`
 
 const EMPTY_DRAFT: AskUserQuestionDraftCache = {
   selectedAnswers: {},

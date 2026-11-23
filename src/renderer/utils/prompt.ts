@@ -12,5 +12,5 @@ export const replacePromptVariables = (userSystemPrompt: string, modelName?: str
     system: () => ipcApi.request('system.get_device_type'),
     language: getLanguage,
     arch: async () => (await ipcApi.request('app.get_info')).arch,
-    onError: (variable, error) => logger.error(`Failed to resolve ${variable}`, error as Error)
+    onError: (variable, error) => logger.error(`Failed to resolve ${variable}`, error)
   })

@@ -134,7 +134,7 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId, scrollToB
   }, [chosenAssistantId, latestAssistantUIMsg, isPending, requestStartedAt, temporaryTopicId])
 
   const content = useMemo(
-    () => (latestAssistantUIMsg ? getTextFromParts(latestAssistantUIMsg.parts as CherryMessagePart[]) : ''),
+    () => (latestAssistantUIMsg ? getTextFromParts(latestAssistantUIMsg.parts) : ''),
     [latestAssistantUIMsg]
   )
 
@@ -155,7 +155,7 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId, scrollToB
     // Kick the result-renderer chunk off immediately — rendering waits for the
     // first streamed message, but the download must overlap the model latency.
     importActionResultContent().catch((error) => {
-      logger.warn('Failed to preload ActionResultContent chunk:', error as Error)
+      logger.warn('Failed to preload ActionResultContent chunk:', error)
     })
   }, [])
 

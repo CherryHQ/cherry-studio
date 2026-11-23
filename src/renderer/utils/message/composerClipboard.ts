@@ -5,9 +5,9 @@ import {
   isComposerClipboardTokenKind
 } from '@renderer/utils/composerTokenPolicy'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { type CherryFileMeta, type ComposerMessageToken, readCherryMeta } from '@shared/data/types/uiParts'
-import { AbsoluteFilePathSchema, FILE_TYPE, type FileType, type FileUrlString } from '@shared/types/file'
-import { fileUrlToPath, getFileTypeByExt } from '@shared/utils/file'
+import { type ComposerMessageToken, readCherryMeta } from '@shared/data/types/uiParts'
+import { AbsoluteFilePathSchema, FILE_TYPE, type FileType } from '@shared/types/file'
+import { getFileTypeByExt, tryFileUrlToPath } from '@shared/utils/file'
 
 import type { ComposerAttachment } from './composerAttachment'
 import {
@@ -118,7 +118,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Clipboard JSON and opaque source-token metadata supply these fields; accept only actual strings before sanitizing or restoring tokens.
 function readString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
 }
@@ -127,7 +126,6 @@ function getFileExtensionFromName(name: string | undefined) {
   return name?.match(/\.[^.]+$/)?.[0] ?? ''
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Clipboard and source-token file metadata are untyped; accept only finite numeric sizes for display and restored attachments.
 function readNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
@@ -137,19 +135,14 @@ function stripFileUrl(value: string | undefined): string | undefined {
 
   if (!value.startsWith('file://')) return value
 
-  try {
-    return fileUrlToPath(value as FileUrlString)
-  } catch {
-    return value.replace(/^file:\/\//, '')
-  }
+  return tryFileUrlToPath(value) ?? value.replace(/^file:\/\//, '')
 }
 
 function isFileType(value: unknown): value is FileType {
-  return typeof value === 'string' && Object.values(FILE_TYPE).includes(value as FileType)
+  return typeof value === 'string' && Object.values(FILE_TYPE).some((type) => type === value)
 }
 
 function readFileDisplayPayload(
-  // oxlint-disable-next-line quality/no-unknown-parameters -- File payloads come from forgeable clipboard JSON or opaque token metadata; copy only checked display fields and an explicitly allowed handle, never paths.
   payload: unknown,
   options: { includeHandle?: boolean } = {}
 ): FileClipboardPayload | undefined {
@@ -224,7 +217,6 @@ function resolveFileRestorationHandle(handle: string, sourceId: string): Compose
 
 function createAttachmentFromWritePayload(
   token: Pick<ComposerClipboardSourceToken, 'id' | 'label'>,
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Source-token payloads are opaque; require a matching file source ID and a validated local path or Blob before registering a session restoration handle.
   payload: unknown
 ): ComposerAttachment | null {
   if (!isRecord(payload)) return null
@@ -289,7 +281,6 @@ function registerTrustedPromptFragmentNonce(): string {
   return nonce
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Any app can forge clipboard MIME data; only a string nonce retained in this renderer session may restore hidden prompt text.
 function isTrustedPromptFragmentNonce(nonce: unknown): boolean {
   const value = readString(nonce)
 
@@ -307,7 +298,6 @@ function hasUnsafeComposerClipboardFileTokenId(token: Pick<ComposerClipboardSour
   return isComposerFileTokenPathLike(id)
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- A token rejected by the clipboard sanitizer reaches this fallback; inspect its kind and string ID to downgrade path-like file IDs to visible text.
 function isUnsafeComposerClipboardFileToken(token: unknown) {
   if (!isRecord(token)) return false
 
@@ -333,7 +323,6 @@ function createComposerClipboardTextHtml(text: string): string {
   return `<p>${inlineHtml || '<br>'}</p>`
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Clipboard JSON or unsanitized composer metadata supplies tokens; validate kind, label, safe ID and whitelisted payload before emitting a clipboard token.
 function sanitizeComposerClipboardToken(
   token: unknown,
   mode: 'read' | 'write',
@@ -373,7 +362,6 @@ function sanitizeComposerClipboardToken(
 }
 
 function sanitizeComposerClipboardSegment(
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Clipboard fragment segments are forgeable JSON; validate their variant and fields, and gate hidden prompt restoration on session trust.
   segment: unknown,
   trustedPromptText: boolean
 ): ComposerClipboardSegment | null {
@@ -453,15 +441,10 @@ function getTokenFallbackText(
 }
 
 function readMessageFilePayload(part: CherryMessagePart): FileClipboardPayload | undefined {
-  if ((part as { type?: string }).type !== 'file') return undefined
+  if (part.type !== 'file') return undefined
 
-  const filePart = part as {
-    filename?: string
-    mediaType?: string
-    url?: string
-  }
-
-  const cherry = readCherryMeta(part) as CherryFileMeta | undefined
+  const filePart = part
+  const cherry = readCherryMeta(part)
   const fileTokenSourceId = cherry?.fileTokenSourceId
 
   if (!fileTokenSourceId) return undefined
@@ -815,7 +798,7 @@ export async function writeComposerRichClipboardContent(content: ComposerRichCli
 
         return
       } catch (error) {
-        logger.warn('Failed to write composer clipboard custom formats, falling back to text-only data', error as Error)
+        logger.warn('Failed to write composer clipboard custom formats, falling back to text-only data', error)
         await navigator.clipboard.write([new clipboardItemConstructor(baseItems)])
 
         return
