@@ -26,7 +26,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
 import { MockMainDbServiceExport } from '@test-mocks/main/DbService'
 import { eq } from 'drizzle-orm'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, expectTypeOf, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
@@ -37,9 +37,16 @@ import { JobManager } from '@main/core/job/JobManager'
 import type { JobHandle, JobHandler, JobSettledEvent } from '@main/core/job/types'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
-import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
+import { JobSnapshotSchema, type JobSnapshot } from '@shared/data/api/schemas/jobs'
 
 import { drainTrailingDispatch } from './_helpers'
+
+declare module '@main/core/job/jobRegistry' {
+  interface JobRegistry {
+    'settled.late-finalize': { message: string }
+    'failure.arbitrary': { label: string }
+  }
+}
 
 vi.mock('@application', async () => {
   const mod = await import('@test-mocks/main/application')
@@ -185,6 +192,61 @@ describe('JobManager integration', () => {
   beforeAll(() => {
     BaseService.resetInstances()
   })
+
+  it.each([
+    { label: 'null', rejection: null, message: 'null' },
+    { label: 'undefined', rejection: undefined, message: 'undefined' },
+    { label: 'string', rejection: 'provider unavailable', message: 'provider unavailable' },
+    { label: 'message object', rejection: { message: 'provider unavailable' }, message: 'provider unavailable' },
+    { label: 'empty Error message', rejection: new Error(''), message: 'Error' },
+    { label: 'invalid message field', rejection: { message: 42 }, message: '[object Object]' },
+    {
+      label: 'unreadable message and conversion',
+      rejection: {
+        get message() {
+          throw new Error('unreadable message')
+        },
+        [Symbol.toPrimitive]() {
+          throw new Error('unprintable rejection')
+        }
+      },
+      message: 'Unknown job failure'
+    }
+  ])(
+    'retries arbitrary handler rejection $label and resolves a persisted terminal failure',
+    async ({ label, rejection, message }) => {
+      let attempts = 0
+      const handler: JobHandler = {
+        recovery: 'abandon',
+        defaultRetryPolicy: { maxAttempts: 2, backoff: 'fixed', baseDelayMs: 1, maxDelayMs: 1 },
+        async execute() {
+          attempts += 1
+          throw rejection
+        }
+      }
+      const { scheduler, jobManager } = await bootstrapManager({ handlers: [['failure.arbitrary', handler]] })
+      const unhandled: unknown[] = []
+      const onUnhandled = (error: unknown) => unhandled.push(error)
+      process.on('unhandledRejection', onUnhandled)
+
+      try {
+        const handle = jobManager.enqueue('failure.arbitrary', { label }, { maxAttempts: 2 })
+        const terminal = await handle.finished
+        await drainAllQueues(jobManager)
+
+        expect(attempts).toBe(2)
+        expect(terminal).toMatchObject({
+          status: 'failed',
+          error: { code: 'JOB_HANDLER_THREW', message, retryable: true }
+        })
+        expect(jobService.getById(handle.id)).toMatchObject({ status: 'failed', error: terminal.error })
+        expect(unhandled).toEqual([])
+      } finally {
+        process.off('unhandledRejection', onUnhandled)
+        await teardownManager(scheduler, jobManager)
+      }
+    }
+  )
 
   describe('startup recovery', () => {
     it('abandon: turns every non-terminal job into cancelled', async () => {
@@ -1221,54 +1283,133 @@ describe('JobManager integration', () => {
       await teardownManager(scheduler, jobManager)
     })
 
-    it('outer .catch chain swallows leaked errors even when fallback finalize also throws', async () => {
-      const handler: JobHandler = {
-        recovery: 'retry',
-        cancelTimeoutMs: 500,
-        defaultConcurrency: 2,
-        async execute() {
-          throw new Error('handler-intentional-failure')
+    it.each([new Error('synthetic-corrupt-terminal'), undefined, 'synthetic-corrupt-terminal'])(
+      'completes awaiters with a failed snapshot while preserving failed persistence for recovery (%s)',
+      async (terminalFailure) => {
+        const settledEvents: JobSettledEvent[] = []
+        const handler: JobHandler = {
+          recovery: 'retry',
+          cancelTimeoutMs: 500,
+          defaultConcurrency: 2,
+          async execute() {
+            throw new Error('handler-intentional-failure')
+          },
+          onSettled(event) {
+            settledEvents.push(event)
+          }
+        }
+        const { scheduler, jobManager } = await bootstrapManager({
+          handlers: [['retry.fallback.task.2', handler]]
+        })
+
+        const unhandled: unknown[] = []
+        const listener = (reason: unknown) => unhandled.push(reason)
+        process.on('unhandledRejection', listener)
+
+        const retrySpy = vi.spyOn(jobService, 'setDelayedRetryTx').mockImplementation(() => {
+          throw Object.assign(new Error('synthetic-corrupt'), { code: 'SQLITE_CORRUPT' })
+        })
+        const terminalSpy = vi.spyOn(jobService, 'setTerminalTx').mockImplementation(() => {
+          throw terminalFailure
+        })
+
+        try {
+          const handle = jobManager.enqueue('retry.fallback.task.2' as never, { message: 'doubled-doom' } as never, {
+            maxAttempts: 3,
+            priority: 7,
+            metadata: { origin: 'completion-regression' }
+          })
+
+          // Failed retry and terminal writes leave the row running for recovery.
+          // That row must not reach observers whose contract requires a terminal snapshot.
+          await drainAllQueues(jobManager)
+          const completion = await handle.finished
+
+          expect(unhandled).toHaveLength(0)
+          const persisted = jobService.getById(handle.id)
+          expect(persisted?.status).toBe('running')
+          expect(settledEvents).toEqual([])
+          expectTypeOf<Awaited<JobHandle['finished']>['status']>().toEqualTypeOf<'completed' | 'failed' | 'cancelled'>()
+          expect(completion).toMatchObject({
+            id: handle.id,
+            type: 'retry.fallback.task.2',
+            queue: handle.snapshot.queue,
+            priority: 7,
+            input: { message: 'doubled-doom' },
+            metadata: { origin: 'completion-regression' },
+            attempt: persisted?.attempt,
+            maxAttempts: 3,
+            parentId: persisted?.parentId,
+            scheduleId: persisted?.scheduleId,
+            cancelRequested: persisted?.cancelRequested,
+            status: 'failed',
+            error: { code: 'JOB_FINALIZE_TX_FAILED', retryable: true }
+          })
+          expect(JobSnapshotSchema.safeParse(completion).success).toBe(true)
+        } finally {
+          process.off('unhandledRejection', listener)
+          retrySpy.mockRestore()
+          terminalSpy.mockRestore()
+          await teardownManager(scheduler, jobManager)
         }
       }
-      const { scheduler, jobManager } = await bootstrapManager({
-        handlers: [['retry.fallback.task.2', handler]]
-      })
-
-      const unhandled: unknown[] = []
-      const listener = (reason: unknown) => unhandled.push(reason)
-      process.on('unhandledRejection', listener)
-
-      // Force both writes to fail so the §D outer .catch path becomes the
-      // last line of defense.
-      const retrySpy = vi.spyOn(jobService, 'setDelayedRetryTx').mockImplementation(() => {
-        throw Object.assign(new Error('synthetic-corrupt'), { code: 'SQLITE_CORRUPT' })
-      })
-      const terminalSpy = vi.spyOn(jobService, 'setTerminalTx').mockImplementation(() => {
-        throw Object.assign(new Error('synthetic-corrupt-terminal'), { code: 'SQLITE_CORRUPT' })
-      })
-
-      jobManager.enqueue('retry.fallback.task.2' as never, { message: 'doubled-doom' } as never, { maxAttempts: 3 })
-
-      // Drive the dispatch + handler + fallback chain. With both retry and
-      // terminal writes mocked to fail, the production code falls all the
-      // way through to synthesizeFailedSnapshot in finalizeJob and then
-      // exits the IIFE via the finally block. We assert only the absence
-      // of unhandled rejections — the DB row is intentionally left in
-      // 'running' (which the watchdog or startup recovery would reclaim
-      // in production).
-      await drainAllQueues(jobManager)
-      await new Promise((r) => setTimeout(r, 100))
-
-      expect(unhandled).toHaveLength(0)
-
-      process.off('unhandledRejection', listener)
-      retrySpy.mockRestore()
-      terminalSpy.mockRestore()
-      await teardownManager(scheduler, jobManager)
-    })
+    )
   })
 
   describe('settled event payload', () => {
+    it('delivers cancellation once when the late handler terminal write throws undefined', async () => {
+      const entered = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const events: JobSettledEvent[] = []
+      const { scheduler, jobManager } = await bootstrapManager({
+        handlers: [
+          [
+            'settled.late-finalize',
+            {
+              recovery: 'abandon',
+              cancelTimeoutMs: 1,
+              async execute() {
+                entered.resolve()
+                await release.promise
+                return { ok: true }
+              },
+              onSettled(event) {
+                events.push(event)
+              }
+            }
+          ]
+        ]
+      })
+      const terminalWrite = vi.spyOn(jobService, 'setTerminalTx')
+      let hold: ReturnType<JobManager['pause']> | undefined
+
+      try {
+        const handle = jobManager.enqueue('settled.late-finalize', { message: 'cancel before releasing handler' })
+        await entered.promise
+        hold = jobManager.pause('late-finalize regression')
+        expect(await jobManager.cancel(handle.id)).toEqual({ outcome: 'timed-out' })
+        await expect(handle.finished).resolves.toMatchObject({ status: 'cancelled' })
+        expect(events.map((event) => event.status)).toEqual(['cancelled'])
+
+        terminalWrite.mockImplementation(() => {
+          throw undefined
+        })
+        release.resolve()
+        expect(await jobManager.drainInFlight({ timeoutMs: 1000 })).toMatchObject({
+          stragglerIds: [],
+          startupRecoveryPending: false
+        })
+        expect(events.map((event) => event.status)).toEqual(['cancelled'])
+        expect(jobService.getById(handle.id)?.status).toBe('cancelled')
+      } finally {
+        release.resolve()
+        if (hold) await jobManager.drainInFlight({ timeoutMs: 1000 })
+        terminalWrite.mockRestore()
+        await teardownManager(scheduler, jobManager)
+        hold?.dispose()
+      }
+    })
+
     it('delivers input / parentId / final metadata to onSettled and exposes ctx.parentId', async () => {
       const settledEvents: JobSettledEvent<{ label: string }>[] = []
       const ctxParentIds: Array<string | null> = []
