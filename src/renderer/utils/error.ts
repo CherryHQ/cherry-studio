@@ -11,9 +11,10 @@ import type {
   SerializedAiSdkError,
   SerializedAiSdkInvalidToolInputError,
   SerializedAiSdkNoSuchToolError,
+  SerializedAiSdkRetryError,
   SerializedError
 } from '@renderer/types/error'
-import { isSerializedAiSdkApiCallError, isSerializedAiSdkRetryError } from '@renderer/types/error'
+import { isSerializedAiSdkApiCallError } from '@renderer/types/error'
 import { getSafeProviderErrorMessage, serializeNestedProviderError } from '@shared/ai/providerError'
 import { aiErrorDetail, aiStreamAdmissionReason, isAgentSessionArchiveBusyError } from '@shared/ipc/errors/ai'
 import { CliConfigError } from '@shared/utils/cliConfig'
@@ -25,7 +26,6 @@ import { parseJSON } from './json'
 
 export { getErrorDetails, readErrorMessage, safeToString, toError } from './errorDetails'
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- UI catch handlers pass arbitrary rejections; Zod, Axios and AgentServer guards select known formats before the generic diagnostic formatter.
 export function formatErrorMessage(error: unknown): string {
   try {
     if (error instanceof CliConfigError) return t(error.key, error.params)
@@ -49,7 +49,6 @@ export function formatErrorMessage(error: unknown): string {
   }
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Catch handlers and PromiseSettledResult.reason can contain any value; IPC guards and Error checks select a user-facing message.
 export function getErrorMessage(error: unknown): string {
   const actionableMessage = getActionableAiErrorMessage(error)
 
@@ -68,7 +67,6 @@ export function getErrorMessage(error: unknown): string {
   return t('error.unknown')
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Mutation catch handlers pass raw rejections; actionable IPC errors and getErrorMessage validate what can become notification text.
 export function formatErrorMessageWithPrefix(error: unknown, prefix: string): string {
   const actionableMessage = getActionableAiErrorMessage(error)
 
@@ -78,7 +76,6 @@ export function formatErrorMessageWithPrefix(error: unknown, prefix: string): st
   return `${prefix}: ${msg}`
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Raw mutation failures reach this helper; IPC error-code and reason guards select only recognized localized guidance.
 function getActionableAiErrorMessage(error: unknown): string | undefined {
   if (isAgentSessionArchiveBusyError(error)) return t('recycle_bin.move.blocked_generation')
 
@@ -146,11 +143,6 @@ export const isAbortError = (error: any): boolean => {
   return false
 }
 
-// TODO: format
-export const formatMcpError = (error: { message: string }) => {
-  return error.message
-}
-
 const getBaseError = (error: Error) => {
   return {
     name: error.name ?? null,
@@ -183,7 +175,7 @@ const serializeNoSuchToolError = (error: NoSuchToolError): SerializedAiSdkNoSuch
 export const serializeError = (error: AiSdkErrorUnion): SerializedError => {
   const unknownError: unknown = error
 
-  if (APICallError.isInstance(unknownError)) return serializeNestedProviderError(unknownError) as SerializedError
+  if (APICallError.isInstance(unknownError)) return serializeNestedProviderError(unknownError)
 
   // 统一所有可能的错误字段
   const serializedError: SerializedError = {
@@ -335,13 +327,18 @@ export function formatAiSdkError(error: SerializedAiSdkError): string {
   return text.trim()
 }
 
-function retryProviderText(error: SerializedError): string {
-  if (!isSerializedAiSdkRetryError(error)) return ''
+type ProviderErrorSource = SerializedError | SerializedAiSdkRetryError['lastError']
+
+function retryProviderText(error: ProviderErrorSource): string {
+  if (!error || typeof error !== 'object' || Array.isArray(error)) return ''
+
+  if (!('cause' in error && 'reason' in error && 'lastError' in error && 'errors' in error)) return ''
+
   const attempts = Array.isArray(error.errors) ? [...error.errors].reverse() : []
 
   for (const nested of [error.lastError, ...attempts]) {
     if (!nested || typeof nested !== 'object' || Array.isArray(nested)) continue
-    const text = providerErrorText(nested as SerializedError)
+    const text = providerErrorText(nested)
 
     if (text) return text
   }
@@ -351,12 +348,21 @@ function retryProviderText(error: SerializedError): string {
 
 /** The provider's own error text. `message` degrades to the HTTP statusText ("Forbidden")
  *  whenever the body misses the SDK's error schema, so `responseBody` wins. */
-export function providerErrorText(error: SerializedError | undefined): string {
-  if (!error) return ''
-  if (error.errorSource === 'local') return getSafeLocalErrorMessage(error.message)
-  const payload = getSafeProviderErrorMessage({ responseBody: error.responseBody, data: error.data })
+export function providerErrorText(error: ProviderErrorSource | undefined): string {
+  if (!error || typeof error !== 'object' || Array.isArray(error)) return ''
+  if ('errorSource' in error && error.errorSource === 'local')
+    return getSafeLocalErrorMessage('message' in error ? error.message : undefined)
 
-  return payload || retryProviderText(error) || getSafeProviderErrorMessage({ message: error.message })
+  const payload = getSafeProviderErrorMessage({
+    responseBody: 'responseBody' in error ? error.responseBody : undefined,
+    data: 'data' in error ? error.data : undefined
+  })
+
+  return (
+    payload ||
+    retryProviderText(error) ||
+    getSafeProviderErrorMessage({ message: 'message' in error ? error.message : undefined })
+  )
 }
 
 export const formatAgentServerError = (error: AgentServerError) =>
@@ -376,7 +382,6 @@ export const formatAxiosError = (error: AxiosError) => {
  * Safely serialize an unknown error to SerializedError format.
  * Used specifically for health check error handling.
  */
-// oxlint-disable-next-line quality/no-unknown-parameters -- Model checks reject IPC errors, SDK errors or arbitrary values; guarded detail recovery and safeToString normalize them for diagnostics.
 export function serializeHealthCheckError(error: unknown): SerializedError {
   // The `ai.*` IpcApi routes wrap a provider failure as an IpcError carrying the
   // full SerializedError (statusCode, responseBody, AI SDK subtype) in `data` — main
