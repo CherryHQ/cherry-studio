@@ -228,7 +228,7 @@ export class LifecycleManager extends EventEmitter {
         await cpuProfiler.stopAndWrite(cpuProfilePath)
         logger.info(`[Diagnostics] CPU profile written to ${cpuProfilePath}`)
       } catch (err) {
-        logger.warn('[Diagnostics] Failed to write CPU profile', err as Error)
+        logger.warn('[Diagnostics] Failed to write CPU profile', err)
       }
     }
 
@@ -348,8 +348,8 @@ export class LifecycleManager extends EventEmitter {
 
       this.emitLifecycleEvent(LifecycleEvents.SERVICE_READY, serviceName, LifecycleState.Ready)
     } catch (error) {
-      this.emitLifecycleEvent(LifecycleEvents.SERVICE_ERROR, serviceName, LifecycleState.Stopped, error as Error)
-      this.handleError(serviceName, error as Error, metadata.errorStrategy)
+      this.emitLifecycleEvent(LifecycleEvents.SERVICE_ERROR, serviceName, LifecycleState.Stopped, error)
+      this.handleError(serviceName, error, metadata.errorStrategy)
     }
   }
 
@@ -391,7 +391,7 @@ export class LifecycleManager extends EventEmitter {
     const run = instance._doStop().then(
       (): TeardownOutcome => 'completed',
       (error): TeardownOutcome => {
-        logger.error(`Error stopping service '${serviceName}':`, error as Error)
+        logger.error(`Error stopping service '${serviceName}':`, error)
 
         return 'failed'
       }
@@ -429,7 +429,7 @@ export class LifecycleManager extends EventEmitter {
     const run = instance._doDestroy().then(
       (): TeardownOutcome => 'completed',
       (error): TeardownOutcome => {
-        logger.error(`Error destroying service '${serviceName}':`, error as Error)
+        logger.error(`Error destroying service '${serviceName}':`, error)
 
         return 'failed'
       }
@@ -473,7 +473,7 @@ export class LifecycleManager extends EventEmitter {
   /**
    * Handle service initialization error based on strategy
    */
-  private handleError(serviceName: string, error: Error, strategy: 'fail-fast' | 'graceful' | 'custom'): void {
+  private handleError(serviceName: string, error: unknown, strategy: 'fail-fast' | 'graceful' | 'custom'): void {
     const cancelled = isCancellation(error)
     logFailure(logger, `Service '${serviceName}' initialization failed:`, error, 'service.initialize', {
       source: 'application',
@@ -497,7 +497,7 @@ export class LifecycleManager extends EventEmitter {
   /**
    * Emit a lifecycle event
    */
-  private emitLifecycleEvent(event: LifecycleEvent, name: string, state: LifecycleState, error?: Error): void {
+  private emitLifecycleEvent(event: LifecycleEvent, name: string, state: LifecycleState, error?: unknown): void {
     const payload: LifecycleEventPayload = { name, state, error }
     this.emit(event, payload)
   }
@@ -643,7 +643,7 @@ export class LifecycleManager extends EventEmitter {
       const instance = this.container.getInstance(serviceName)
 
       if (!instance) continue
-      void instance._doAllReady().catch((error: Error) => {
+      void instance._doAllReady().catch((error: unknown) => {
         logger.error(`Service '${serviceName}' onAllReady failed:`, error)
         this.emitLifecycleEvent(LifecycleEvents.SERVICE_ERROR, serviceName, LifecycleState.Ready, error)
       })
@@ -878,10 +878,10 @@ export class LifecycleManager extends EventEmitter {
       logger.info(`Service '${name}' started (${duration.toFixed(3)}ms)`)
     } catch (error) {
       const metadata = this.container.getMetadata(name)
-      this.emitLifecycleEvent(LifecycleEvents.SERVICE_ERROR, name, LifecycleState.Stopped, error as Error)
+      this.emitLifecycleEvent(LifecycleEvents.SERVICE_ERROR, name, LifecycleState.Stopped, error)
 
       if (metadata) {
-        this.handleError(name, error as Error, metadata.errorStrategy)
+        this.handleError(name, error, metadata.errorStrategy)
       }
 
       return
@@ -904,10 +904,10 @@ export class LifecycleManager extends EventEmitter {
         logger.info(`Service '${depName}' started (cascade) (${depDuration.toFixed(3)}ms)`)
       } catch (error) {
         const metadata = this.container.getMetadata(depName)
-        this.emitLifecycleEvent(LifecycleEvents.SERVICE_ERROR, depName, LifecycleState.Stopped, error as Error)
+        this.emitLifecycleEvent(LifecycleEvents.SERVICE_ERROR, depName, LifecycleState.Stopped, error)
 
         if (metadata) {
-          this.handleError(depName, error as Error, metadata.errorStrategy)
+          this.handleError(depName, error, metadata.errorStrategy)
         }
       }
     }
@@ -970,8 +970,8 @@ export class LifecycleManager extends EventEmitter {
         logger.info(`Service '${serviceName}' paused (${duration.toFixed(3)}ms)`)
       }
     } catch (error) {
-      logger.error(`Error pausing service '${serviceName}':`, error as Error)
-      this.emitLifecycleEvent(LifecycleEvents.SERVICE_ERROR, serviceName, instance.state, error as Error)
+      logger.error(`Error pausing service '${serviceName}':`, error)
+      this.emitLifecycleEvent(LifecycleEvents.SERVICE_ERROR, serviceName, instance.state, error)
     }
   }
 
@@ -996,8 +996,8 @@ export class LifecycleManager extends EventEmitter {
         logger.info(`Service '${serviceName}' resumed (${duration.toFixed(3)}ms)`)
       }
     } catch (error) {
-      logger.error(`Error resuming service '${serviceName}':`, error as Error)
-      this.emitLifecycleEvent(LifecycleEvents.SERVICE_ERROR, serviceName, instance.state, error as Error)
+      logger.error(`Error resuming service '${serviceName}':`, error)
+      this.emitLifecycleEvent(LifecycleEvents.SERVICE_ERROR, serviceName, instance.state, error)
     }
   }
 
@@ -1051,8 +1051,8 @@ export class LifecycleManager extends EventEmitter {
       await instance._doActivate()
       this.emitLifecycleEvent(LifecycleEvents.SERVICE_ACTIVATED, name, LifecycleState.Ready)
     } catch (error) {
-      logger.error(`Error activating '${name}':`, error as Error)
-      this.emitLifecycleEvent(LifecycleEvents.SERVICE_ERROR, name, LifecycleState.Ready, error as Error)
+      logger.error(`Error activating '${name}':`, error)
+      this.emitLifecycleEvent(LifecycleEvents.SERVICE_ERROR, name, LifecycleState.Ready, error)
     }
   }
 
@@ -1089,8 +1089,8 @@ export class LifecycleManager extends EventEmitter {
       await instance._doDeactivate()
       this.emitLifecycleEvent(LifecycleEvents.SERVICE_DEACTIVATED, name, LifecycleState.Ready)
     } catch (error) {
-      logger.error(`Error deactivating '${name}':`, error as Error)
-      this.emitLifecycleEvent(LifecycleEvents.SERVICE_ERROR, name, LifecycleState.Ready, error as Error)
+      logger.error(`Error deactivating '${name}':`, error)
+      this.emitLifecycleEvent(LifecycleEvents.SERVICE_ERROR, name, LifecycleState.Ready, error)
     }
   }
 }

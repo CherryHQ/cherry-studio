@@ -14,3 +14,7 @@ export function topicLastSeenCompletionCacheKey(topicId: string): `topic.stream.
 export function topicScrollAnchorCacheKey(topicId: string): `chat.scroll_anchor.${string}` {
   return `chat.scroll_anchor.${cacheKeySegment(topicId)}`
 }
+
+export function miniAppTransientDescriptorCacheKey(appId: string): `mini_app.transient_descriptor.${string}` {
+  return `mini_app.transient_descriptor.${cacheKeySegment(appId)}`
+}

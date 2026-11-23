@@ -1,6 +1,8 @@
+import { cacheKeySegment } from '@shared/data/cache/cacheKey'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-export const AGENT_SESSION_FOLLOWUPS_CACHE_KEY = (topicId: string) => `agent.session.followups.${topicId}` as const
+export const AGENT_SESSION_FOLLOWUPS_CACHE_KEY = (topicId: string): `agent.session.followups.${string}` =>
+  `agent.session.followups.${cacheKeySegment(topicId)}`
 
 export interface AgentSessionFollowup {
   id: string
