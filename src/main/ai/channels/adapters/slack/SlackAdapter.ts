@@ -12,7 +12,7 @@ import {
   type ChannelStreamErrorOptions,
   type SendMessageOptions
 } from '../../ChannelAdapter'
-import { isSlashCommand } from '../../constants'
+import { parseSlashCommand } from '../../constants'
 import { FlushController } from '../../FlushController'
 import { splitMessage } from '../../utils'
 import { toSlackMarkdown } from './slackMarkdown'
@@ -307,7 +307,7 @@ class SlackAdapter extends ChannelAdapter {
       throw new Error(`Failed to open Socket Mode connection: HTTP ${response.status}`)
     }
 
-    const data = (await response.json()) as { ok: boolean; url?: string; error?: string }
+    const data = SlackApiResponseSchema.extend({ url: z.string().optional() }).parse(await response.json())
 
     if (!data.ok || !data.url) {
       throw new Error(`Socket Mode connection failed: ${data.error ?? 'no URL returned'}`)
@@ -446,15 +446,16 @@ class SlackAdapter extends ChannelAdapter {
 
     if (!text && imageUrls.length === 0 && fileAttachments.length === 0) return
 
-    if (isSlashCommand(text)) {
-      if (text.startsWith('/whoami')) {
+    const command = parseSlashCommand(text)
+
+    if (command) {
+      if (command === 'whoami') {
         await this.sendWhoami(chatId)
 
         return
       }
 
-      const cmd = text.split(/\s+/)[0].slice(1) as 'new' | 'compact' | 'help'
-      this.emit('command', { chatId, userId, userName, command: cmd })
+      this.emit('command', { chatId, userId, userName, command })
     } else {
       // Download images (with bot token auth for private files)
       let images: ImageAttachment[] | undefined
@@ -498,12 +499,12 @@ class SlackAdapter extends ChannelAdapter {
       return
     }
 
-    if (['new', 'compact', 'help'].includes(command)) {
+    if (command === 'new' || command === 'compact' || command === 'help') {
       this.emit('command', {
         chatId,
         userId,
         userName,
-        command: command as 'new' | 'compact' | 'help'
+        command
       })
     }
   }
