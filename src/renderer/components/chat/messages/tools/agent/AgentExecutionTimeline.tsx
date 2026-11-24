@@ -2,20 +2,19 @@ import { parse as parsePartialJson } from 'partial-json'
 import { use, useDeferredValue, useMemo } from 'react'
 
 import { useScopedPartsMap } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
 
 import { SubagentStatusContext } from '../../blocks/SubagentStatusContext'
 import { NavigateToolInline } from '../NavigateTool'
 import { AgentToolsType, isAskUserQuestionToolName } from '../shared/agentToolTypes'
 import { getEffectiveStatus, StreamingContext } from '../shared/GenericTools'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
-import { isToolPartAwaitingApproval } from '../toolResponse'
+import { isToolPartAwaitingApproval, type ToolResponseLike } from '../toolResponse'
 import { useToolResponsePreview } from '../useToolResponsePreview'
 import { AgentToolCallCard } from './AgentToolCallCard'
 import { AskUserQuestionCard } from './AskUserQuestionCard'
 import { isCherrySessionToolResponse } from './sessionToolResult'
 
-export function AgentExecutionTimeline({ toolResponse: originalResponse }: { toolResponse: NormalToolResponse }) {
+export function AgentExecutionTimeline({ toolResponse: originalResponse }: { toolResponse: ToolResponseLike }) {
   const name = originalResponse.tool.name
   const { toolResponse } = useToolResponsePreview(
     originalResponse,
