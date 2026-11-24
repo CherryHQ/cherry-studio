@@ -1,7 +1,6 @@
 export type ImageActionType = 'copy' | 'export'
 
 type ImageActionSettlement = {
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Image action producers may reject with any value; forward the original reason unchanged to pending promises.
   reject: (reason?: unknown) => void
   resolve: () => void
 }
@@ -34,12 +33,9 @@ export function createImageActionBus<TTarget, TTargetKey extends string, TReques
     target: TTarget,
     options?: TRequestOptions
   ): ImageActionRequest<TTarget, TTargetKey> {
-    let settlement: ImageActionSettlement | undefined
+    const { promise, resolve, reject } = Promise.withResolvers<void>()
 
-    const promise = new Promise<void>((resolve, reject) => {
-      settlement = { resolve, reject }
-    })
-
+    // SAFETY: The two bus owners use single, nonreserved literal keys: topic and session; this object writes that target field.
     const request = {
       id: nextRequestId++,
       promise,
@@ -47,7 +43,7 @@ export function createImageActionBus<TTarget, TTargetKey extends string, TReques
       [targetKey]: target
     } as ImageActionRequest<TTarget, TTargetKey>
 
-    settlements.set(request.id, settlement as ImageActionSettlement)
+    settlements.set(request.id, { resolve, reject })
     pendingRequests.push(request)
     onRequest?.(type, target, options)
 
@@ -86,7 +82,6 @@ export function createImageActionBus<TTarget, TTargetKey extends string, TReques
     return matches
   }
 
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Image action producers may reject with any value; forward the original reason unchanged to pending promises.
   function rejectPendingImageActions(targetId: string | undefined, reason: unknown): void {
     const remaining: ImageActionRequest<TTarget, TTargetKey>[] = []
 
