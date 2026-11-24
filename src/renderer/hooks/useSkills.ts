@@ -23,7 +23,6 @@ const logger = loggerService.withContext('useSkills')
 // launcher whenever the array changes — an infinite render loop during load.
 const EMPTY_SKILLS: readonly InstalledSkill[] = Object.freeze([])
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- SkillResult.error and IPC rejections are unrestricted; this boundary reads Error messages or safely coerces other failures to text.
 function skillErrorMessage(error: unknown): string {
   try {
     if (error instanceof Error) {
@@ -43,7 +42,6 @@ function unwrapSkillResult<T>(result: SkillResult<T>): T {
   throw new Error(skillErrorMessage(result.error))
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- System skill import catches arbitrary IPC rejections; skillErrorMessage normalizes them before logging and showing a toast.
 function reportSkillMutationError(action: string, error: unknown): string {
   const message = skillErrorMessage(error)
   logger.error(`Failed to ${action}`, { error: message })
@@ -52,7 +50,6 @@ function reportSkillMutationError(action: string, error: unknown): string {
   return message
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- ZIP and directory install catch paths receive arbitrary rejections; normalize their message while preserving original Error instances.
 function logAndRethrowSkillMutationError(action: string, error: unknown): never {
   const message = skillErrorMessage(error)
   logger.error(`Failed to ${action}`, { error: message })
@@ -155,6 +152,7 @@ export function useInstalledSkills(agentId?: string, options: { enabled?: boolea
 
   if (agentId) Object.assign(queryOptions, { query: { agentId } })
   const { data, isLoading, isRefreshing, error, refetch } = useQuery('/skills', queryOptions)
+  const skills: readonly InstalledSkill[] = data ?? EMPTY_SKILLS
   useDataChange(enabled ? '/skills' : [], () => refetch())
 
   const refresh = useCallback(async () => {
@@ -164,7 +162,7 @@ export function useInstalledSkills(agentId?: string, options: { enabled?: boolea
   }, [refetch])
 
   return {
-    skills: data ?? (EMPTY_SKILLS as InstalledSkill[]),
+    skills,
     loading: isLoading,
     refreshing: isRefreshing,
     error: error?.message ?? null,
