@@ -3,10 +3,10 @@ import { useTranslation } from 'react-i18next'
 import { Spinner } from '@cherrystudio/ui'
 import Link from '@renderer/components/chat/messages/markdown/Link'
 import Favicon from '@renderer/components/icons/FallbackFavicon'
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
 import { webSearchInputSchema, type WebSearchOutputItem, webSearchOutputSchema } from '@shared/ai/builtinTools'
 
 import { ToolDisclosure } from '../shared/ToolDisclosure'
+import type { ToolResponseLike } from '../toolResponse'
 import { useToolResponsePreview } from '../useToolResponsePreview'
 
 /** Split a result URL into the favicon hostname (keeps `www.`) and the display domain (drops it). */
@@ -31,7 +31,6 @@ function isRecord(value: unknown): value is {
 }
 
 /** Display target emitted by provider-executed Responses web search tools. */
-// oxlint-disable-next-line quality/no-unknown-parameters -- Provider-executed web search uses provider-specific output; check the action discriminator and actual string fields before displaying a target.
 function getProviderWebSearchTarget(response: unknown): string {
   if (!isRecord(response) || !isRecord(response.action)) return ''
 
@@ -51,7 +50,7 @@ function getProviderWebSearchTarget(response: unknown): string {
   }
 }
 
-const MessageWebSearchToolLabel = ({ toolResponse }: { toolResponse: NormalToolResponse }) => {
+const MessageWebSearchToolLabel = ({ toolResponse }: { toolResponse: ToolResponseLike }) => {
   const { t } = useTranslation()
   const inputParse = webSearchInputSchema.safeParse(toolResponse.arguments)
   const outputParse = webSearchOutputSchema.safeParse(toolResponse.response)
@@ -98,7 +97,7 @@ const MessageWebSearchToolLabel = ({ toolResponse }: { toolResponse: NormalToolR
   )
 }
 
-export const MessageWebSearchToolTitle = ({ toolResponse: originalResponse }: { toolResponse: NormalToolResponse }) => {
+export const MessageWebSearchToolTitle = ({ toolResponse: originalResponse }: { toolResponse: ToolResponseLike }) => {
   const { toolResponse } = useToolResponsePreview(originalResponse)
   const outputParse = webSearchOutputSchema.safeParse(toolResponse.response)
   const hasResults = toolResponse.status === 'done' && outputParse.success && outputParse.data.length > 0
@@ -123,7 +122,7 @@ export const MessageWebSearchToolTitle = ({ toolResponse: originalResponse }: { 
   )
 }
 
-export const MessageWebSearchToolBody = ({ toolResponse }: { toolResponse: NormalToolResponse }) => {
+export const MessageWebSearchToolBody = ({ toolResponse }: { toolResponse: ToolResponseLike }) => {
   const outputParse = webSearchOutputSchema.safeParse(toolResponse.response)
 
   if (toolResponse.status !== 'done' || !outputParse.success) return null

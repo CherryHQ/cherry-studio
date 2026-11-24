@@ -1,12 +1,12 @@
 import { Spinner } from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
 import { kbSearchInputSchema, type KbSearchOutputItem, kbSearchOutputSchema } from '@shared/ai/builtinTools'
 
 import { ToolDisclosure } from '../shared/ToolDisclosure'
+import type { ToolResponseLike } from '../toolResponse'
 import { useToolResponsePreview } from '../useToolResponsePreview'
 
-function MessageKnowledgeSearchToolLabel({ toolResponse }: { toolResponse: NormalToolResponse }) {
+function MessageKnowledgeSearchToolLabel({ toolResponse }: { toolResponse: ToolResponseLike }) {
   const inputParse = kbSearchInputSchema.safeParse(toolResponse.arguments)
   const outputParse = kbSearchOutputSchema.safeParse(toolResponse.response)
   const query = inputParse.success ? inputParse.data.query : ''
@@ -31,7 +31,7 @@ function MessageKnowledgeSearchToolLabel({ toolResponse }: { toolResponse: Norma
 export function MessageKnowledgeSearchToolTitle({
   toolResponse: originalResponse
 }: {
-  toolResponse: NormalToolResponse
+  toolResponse: ToolResponseLike
 }) {
   const { toolResponse } = useToolResponsePreview(originalResponse)
   const outputParse = kbSearchOutputSchema.safeParse(toolResponse.response)
@@ -57,7 +57,7 @@ export function MessageKnowledgeSearchToolTitle({
   )
 }
 
-export function MessageKnowledgeSearchToolBody({ toolResponse }: { toolResponse: NormalToolResponse }) {
+export function MessageKnowledgeSearchToolBody({ toolResponse }: { toolResponse: ToolResponseLike }) {
   const outputParse = kbSearchOutputSchema.safeParse(toolResponse.response)
 
   if (toolResponse.status !== 'done' || !outputParse.success) return null
