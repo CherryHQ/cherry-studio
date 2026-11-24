@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
 import { CHERRYAI_DEFAULT_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
-import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY, type RuntimeParameterSupport } from '@shared/data/types/model'
 import {
   getRawModelId,
   isAudioModel,
   isEmbeddingModel,
   isFunctionCallingModel,
   isClaudeFixedSamplingModel,
+  isMaxTemperatureOneModel,
   isGatewayRoutableModel,
   isGenerateImageModel,
   isNonChatModel,
@@ -31,7 +32,36 @@ const createModel = (capabilities: Model['capabilities'] = []): Model => ({
   isHidden: false
 })
 
+const baseParameterSupport: RuntimeParameterSupport = {
+  maxTokens: true,
+  stopSequences: true,
+  systemMessage: true
+}
+
 describe('shared model capability helpers', () => {
+  it.each<{ support: RuntimeParameterSupport | undefined; expected: boolean }>([
+    { support: undefined, expected: true },
+    { support: baseParameterSupport, expected: true },
+    { support: { ...baseParameterSupport, temperature: { supported: true } }, expected: false },
+    {
+      support: { ...baseParameterSupport, temperature: { supported: true, range: { min: 0, max: 1 } } },
+      expected: true
+    },
+    {
+      support: { ...baseParameterSupport, temperature: { supported: true, range: { min: 0, max: 2 } } },
+      expected: false
+    }
+  ])('uses declared temperature ranges before model-family fallback: %j', ({ support, expected }) => {
+    const model: Model = {
+      ...createModel(),
+      id: 'anthropic::claude-sonnet-4-5',
+      apiModelId: 'claude-sonnet-4-5',
+      parameterSupport: support
+    }
+
+    expect(isMaxTemperatureOneModel(model)).toBe(expected)
+  })
+
   it.each([
     [undefined, 'gpt-4o'],
     ['', 'gpt-4o'],
