@@ -45,18 +45,19 @@ export const GLOBAL_INSTALL_PLAN_DENIAL =
   'Plan mode is read-only: global package installation is not allowed. Exit plan mode before retrying.'
 export const FILE_WRITE_PLAN_DENIAL = 'Plan mode is read-only. Exit plan mode before editing files.'
 export const CLAUDE_FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'NotebookEdit', 'Write'])
+
 export const GLOBAL_INSTALL_UNATTENDED_DENIAL =
   'Global package installation requires approval and cannot run without a responder. Retry interactively or use Full Access.'
 
-export const WORKSPACE_PATH_FIELDS = {
-  Edit: 'file_path',
-  Glob: 'path',
-  Grep: 'path',
-  MultiEdit: 'file_path',
-  NotebookEdit: 'notebook_path',
-  Read: 'file_path',
-  Write: 'file_path'
-} as const
+export const WORKSPACE_PATH_FIELDS: ReadonlyMap<string, string> = new Map([
+  ['Edit', 'file_path'],
+  ['Glob', 'path'],
+  ['Grep', 'path'],
+  ['MultiEdit', 'file_path'],
+  ['NotebookEdit', 'notebook_path'],
+  ['Read', 'file_path'],
+  ['Write', 'file_path']
+])
 
 /**
  * Runtime boundary format for the snapshot's auto-allow exceptions. The maintained source is the
@@ -77,6 +78,7 @@ function shellCommand(ctx: ToolGuardContext): string | undefined {
 
 const globalInstallCommand = (ctx: ToolGuardContext): GuardHit | null => {
   const command = shellCommand(ctx)
+
   if (!command) return null
   const reason = detectGlobalInstall(command)
 
@@ -85,6 +87,7 @@ const globalInstallCommand = (ctx: ToolGuardContext): GuardHit | null => {
 
 const miseMutationCommand = (ctx: ToolGuardContext): GuardHit | null => {
   const command = shellCommand(ctx)
+
   if (!command) return null
   const reason = detectMiseMutation(command)
 
@@ -114,7 +117,7 @@ const unsupportedImageRead = (ctx: ToolGuardContext): GuardHit | null => {
 }
 
 const pathOutsideAllowedRoots = async (ctx: ToolGuardContext): Promise<GuardHit | null> => {
-  const pathField = WORKSPACE_PATH_FIELDS[ctx.toolName as keyof typeof WORKSPACE_PATH_FIELDS]
+  const pathField = WORKSPACE_PATH_FIELDS.get(ctx.toolName)
 
   if (!pathField) return null
   const requestedPath = ctx.input?.[pathField]
@@ -139,6 +142,7 @@ const skillWithAbsentDependency = async (ctx: ToolGuardContext): Promise<GuardHi
 
 const bashRepeatWithoutProgress = (ctx: ToolGuardContext): GuardHit | null => {
   const command = shellCommand(ctx)
+
   if (!command) return null
   const run = ctx.bashNoProgressRun?.(command)
 
@@ -149,6 +153,7 @@ const bashRepeatWithoutProgress = (ctx: ToolGuardContext): GuardHit | null => {
 
 const matchesRequiredApproval = (ctx: ToolGuardContext, bypassApproval: 'lift' | 'enforce'): GuardHit | null => {
   const policy = findBuiltinToolPolicy(ctx.toolName, ctx.mountedServers, ctx.input)
+
   return policy?.approval === 'required' && policy.bypassApproval === bypassApproval ? {} : null
 }
 
