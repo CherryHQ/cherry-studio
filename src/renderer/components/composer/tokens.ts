@@ -1,33 +1,28 @@
 import { normalizeQuoteTokenPromptText } from '@renderer/components/composer/quoteToken'
+import type { ComposerDraftToken as BaseComposerDraftToken, ComposerDraftTokenKind } from '@renderer/types/composer'
 import {
   COMPOSER_INPUT_TOKEN_KINDS,
   type ComposerInputTokenKind,
-  type ComposerTokenKind,
   isComposerTokenKind
 } from '@renderer/utils/composerTokenPolicy'
 
-export type ComposerDraftTokenKind = ComposerTokenKind
+export type { ComposerDraftTokenKind } from '@renderer/types/composer'
 
 export const ACTIVE_COMPOSER_INPUT_TOKEN_KINDS = COMPOSER_INPUT_TOKEN_KINDS
 
 export type ActiveComposerInputTokenKind = ComposerInputTokenKind
 
-export interface ComposerDraftToken {
-  id: string
-  kind: ComposerDraftTokenKind
-  label: string
-  icon?: string
-  description?: string
-  sourceMessageId?: string
-  promptText?: string
-  payload?: unknown
-}
+export type ComposerDraftToken = {
+  [Kind in ComposerDraftTokenKind]: Extract<BaseComposerDraftToken, { kind: Kind }> & {
+    sourceMessageId?: string
+  }
+}[ComposerDraftTokenKind]
 
-export type ActiveComposerInputToken = ComposerDraftToken & { kind: ActiveComposerInputTokenKind }
+export type ActiveComposerInputToken = Extract<ComposerDraftToken, { kind: ActiveComposerInputTokenKind }>
 
-export type PromptVariableComposerInputToken = ActiveComposerInputToken & { kind: 'promptVariable' }
+export type PromptVariableComposerInputToken = Extract<ComposerDraftToken, { kind: 'promptVariable' }>
 
-export interface ComposerSerializedToken extends ComposerDraftToken {
+export type ComposerSerializedToken = ComposerDraftToken & {
   index: number
   textOffset: number
 }
@@ -41,7 +36,6 @@ export function isComposerDraftTokenKind(value: unknown): value is ComposerDraft
   return isComposerTokenKind(value)
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Tiptap token attributes also come from restored draft JSON; accept a field only after checking that it is a string.
 function readString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
 }

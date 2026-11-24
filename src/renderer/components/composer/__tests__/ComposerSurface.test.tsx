@@ -1,7 +1,8 @@
 import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { Editor } from '@tiptap/core'
+import { Editor, getSchema } from '@tiptap/core'
+import { NodeSelection } from '@tiptap/pm/state'
 import { Mapping } from '@tiptap/pm/transform'
 import type * as TiptapReact from '@tiptap/react'
 import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode } from 'react'
@@ -1780,17 +1781,16 @@ describe('ComposerSurface', () => {
   })
 
   it('commits IME composition to a selected prompt variable once composition ends', async () => {
+    const { createComposerEditorPreset } = await vi.importActual<typeof ComposerPreset>('../composerPreset')
+    const schema = getSchema(createComposerEditorPreset())
     mocks.selection = {
       from: 5,
-      node: {
-        type: { name: 'composerToken' },
-        attrs: {
-          id: 'prompt-variable:0:city',
-          kind: 'promptVariable',
-          label: 'city',
-          promptText: '${city}'
-        }
-      }
+      node: schema.nodes.composerToken.create({
+        id: 'prompt-variable:0:city',
+        kind: 'promptVariable',
+        label: 'city',
+        promptText: '${city}'
+      })
     }
     render(<Harness />)
 
@@ -3358,13 +3358,11 @@ describe('ComposerSurface', () => {
 
     await waitFor(() => expect(mocks.editorOptions).toBeDefined())
 
-    mocks.selection = {
-      empty: false,
-      from: 1,
-      to: 2,
-      node: { type: { name: 'composerToken' } },
-      $from: { nodeBefore: null }
-    }
+    const { createComposerEditorPreset } = await vi.importActual<typeof ComposerPreset>('../composerPreset')
+    const schema = getSchema(createComposerEditorPreset())
+    const token = schema.nodes.composerToken.create({ id: 'file:one', kind: 'file', label: 'one.txt' })
+    const doc = schema.nodes.doc.create(null, schema.nodes.paragraph.create(null, token))
+    mocks.selection = NodeSelection.create(doc, 1)
     const event = {
       key: 'Backspace',
       isComposing: false,
@@ -4291,14 +4289,18 @@ describe('ComposerSurface', () => {
       vi.mocked(window.api.file.getPathForFile).mockReturnValue(file.path)
       window.api.file.get = vi.fn().mockResolvedValue(file)
       if (selected) {
+        const { createComposerEditorPreset } = await vi.importActual<typeof ComposerPreset>('../composerPreset')
+        const schema = getSchema(createComposerEditorPreset())
         mocks.selection = {
           empty: false,
           from: 1,
           to: 2,
-          node: {
-            type: { name: 'composerToken' },
-            attrs: { id: 'prompt-variable:0:city', kind: 'promptVariable', label: '${city}', promptText: '${city}' }
-          },
+          node: schema.nodes.composerToken.create({
+            id: 'prompt-variable:0:city',
+            kind: 'promptVariable',
+            label: '${city}',
+            promptText: '${city}'
+          }),
           $from: { nodeBefore: null }
         }
       }
