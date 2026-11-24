@@ -4,7 +4,7 @@ import { assistantDataService } from '@data/services/AssistantService'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
-import { DataApiErrorFactory, isDataApiError, toDataApiError } from '@shared/data/api/errors'
+import { DataApiError, isDataApiError, toDataApiError } from '@shared/data/api/errors'
 import type {
   EntitySearchGroup,
   EntitySearchQuery,
@@ -25,19 +25,23 @@ function getUpdatedAtFromMs(updatedAtFrom: string | undefined): number | undefin
   return Number.isFinite(value) ? value : undefined
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Entity search adapters can reject arbitrary values; DataApi normalization preserves owned error details while adding the failing entity type.
 function withTypeContext(type: EntitySearchType, error: unknown) {
   const context = `entity search type ${type}`
   const apiError = toDataApiError(error, context)
 
   if (!isDataApiError(error)) return apiError
 
-  return DataApiErrorFactory.create(
+  const wrapped = new DataApiError(
     apiError.code,
     `${context} failed: ${apiError.message}`,
+    apiError.status,
     apiError.details,
     apiError.requestContext
   )
+
+  if (apiError.reportingHandled) wrapped.reportingHandled = true
+
+  return wrapped
 }
 
 export class EntitySearchService {
