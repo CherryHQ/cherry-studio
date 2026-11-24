@@ -63,7 +63,7 @@ function PageSidePanel({
   const headerContent = header ?? standardTitle
   const hasHeader = !!headerContent || showCloseButton
   const panelRef = useRef<HTMLDivElement>(null)
-  const triggerRef = useRef<HTMLElement | null>(null)
+  const restoreFocusRef = useRef<(() => void) | null>(null)
   const closedByPointerDownRef = useRef(false)
   const scopedContainer = usePortalContainer()
   const portalContainer = scopedContainer ?? (typeof document === 'undefined' ? null : document.body)
@@ -112,13 +112,20 @@ function PageSidePanel({
               onOpenAutoFocus={(event) => {
                 event.preventDefault()
                 closedByPointerDownRef.current = false
-                triggerRef.current = document.activeElement as HTMLElement | null
+                const trigger = document.activeElement
+                const focus = trigger && 'focus' in trigger ? trigger.focus : undefined
+                restoreFocusRef.current =
+                  typeof focus === 'function'
+                    ? () => {
+                        focus.call(trigger)
+                      }
+                    : null
                 panelRef.current?.focus()
               }}
               onCloseAutoFocus={(event) => {
                 event.preventDefault()
-                triggerRef.current?.focus()
-                triggerRef.current = null
+                restoreFocusRef.current?.()
+                restoreFocusRef.current = null
               }}
               onEscapeKeyDown={(event) => {
                 event.preventDefault()
