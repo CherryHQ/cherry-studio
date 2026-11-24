@@ -97,6 +97,7 @@ export class RootMessageProjection {
     const saved = context.checkpointMapping?.root
 
     for (const id of saved?.removed ?? []) this.removed.add(id)
+
     for (const [id, range] of Object.entries(saved?.sources ?? {})) {
       if (!this.removed.has(id)) this.sources.set(id, range)
     }
@@ -192,6 +193,7 @@ export class RootMessageProjection {
       const first = old[0]
       const previous = old.flatMap((key) => this.activeSource(key)!.entries)
       const merged = { messageId: owner, entries: this.sourceEntries(owner, previous, message.parts) }
+
       const ordered = [...this.sources].flatMap(([key, value]) =>
         key === first ? [[id, merged] as const] : old.includes(key) ? [] : [[key, value] as const]
       )
@@ -206,6 +208,7 @@ export class RootMessageProjection {
     for (const id of update.removed) {
       this.removed.add(id)
       const previous = this.activeSource(id)
+
       if (previous) {
         changed.add(previous.messageId)
         this.replySources.get(previous.messageId)?.delete(id)
@@ -246,11 +249,13 @@ export class RootMessageProjection {
         (live.has(message.id) ? currentMessageId : undefined) ??
         (this.answering ? this.answerOwner(this.answering) : undefined)
       if (!owner || !this.restoreReply(owner)) continue
+
       if (!this.extras.has(owner)) this.extras.set(owner, [])
       const before = this.activeSource(message.id)?.entries
       const entries = this.sourceEntries(owner, before, message.parts)
       if (before?.length !== entries.length || entries.some((part, index) => part !== before[index])) changed.add(owner)
       this.sources.set(message.id, { messageId: owner, entries })
+
       for (const part of message.parts) {
         if (!isToolUIPart(part)) continue
 
@@ -470,6 +475,7 @@ export class RootMessageProjection {
     this.syncRemoved()
     if (!this.restoreReply(messageId)) return undefined
     const sources = [...(this.replySources.get(messageId) ?? [])].map((id) => this.activeSource(id)!)
+
     if (!sources.length && !this.extras.has(messageId)) return undefined
     const slots = sources.flatMap((source) => source.entries)
     const read = this.sourcePartReader(messageId)
@@ -575,6 +581,7 @@ export class RootMessageProjection {
 
   private pendingParts(messageId: string, sources: readonly ExecutionPart[]): ExecutionPart[] {
     const entries: ExecutionPart[] = []
+
     for (const [toolCallId, pending] of this.pendingTools) {
       if (
         pending.messageId !== messageId ||
@@ -607,6 +614,7 @@ export class RootMessageProjection {
   ): 'reconcile' | AcceptedRootPart | false {
     if ('transient' in chunk && chunk.transient) return false
     if (!this.restoreReply(messageId)) return false
+
     if (chunk.type === 'tool-input-available' || chunk.type === 'tool-approval-request') {
       if (!this.extras.has(messageId)) this.extras.set(messageId, [])
       if (chunk.type === 'tool-approval-request') {
@@ -706,6 +714,7 @@ export class RootMessageProjection {
       if (pending.input) this.toolIdentity(pending.messageId, toolCallId)
       delete pending.approvalId
     }
+
     return true
   }
 
@@ -813,6 +822,7 @@ export class RootMessageProjection {
           entry.payload === part || isDeepStrictEqual(entry.payload, part) ? slot : this.ownPart(slot, entry.payload)
         ]
       })
+
     for (const id of this.replySources.get(message.id) ?? []) {
       const source = this.activeSource(id)!
       source.entries = prepareParts(source.entries, (part) => this.decorate(part))
@@ -820,6 +830,7 @@ export class RootMessageProjection {
     const extras = prepareParts(this.extras.get(message.id) ?? [], (part) => this.decorateExtra(part))
     const pending = normalize(this.pendingParts(message.id, sourceEntries))
     this.extras.set(message.id, [...pending.map((entry) => this.ownPart(entry, entry.payload)), ...extras])
+
     for (const [id, tool] of this.pendingTools) if (tool.messageId === message.id) this.pendingTools.delete(id)
 
     return { ...message, parts: this.parts(message.id) ?? [] }
