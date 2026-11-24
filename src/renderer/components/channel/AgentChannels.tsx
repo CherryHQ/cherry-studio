@@ -81,14 +81,13 @@ export function AgentChannels({
     const sameType = channels.filter((channel) => channel.type === platform.type).length
     // Created inactive: credential platforms need their fields, QR platforms log in from this page.
     const created = await createChannel({
-      type: platform.type,
+      ...platform.createDefaults,
       name: sameType ? `${title} ${sameType + 1}` : title,
       agentId,
       workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM },
-      config: platform.defaultConfig,
       isActive: false,
       permissionMode: null
-    } as never)
+    })
     setCreating(false)
     if (created) setEditingId(created.id)
   }
