@@ -2,6 +2,7 @@ import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import { useTranslation } from 'react-i18next'
 
 import { ToolArgsTable } from '../shared/ArgsTable'
+import { isToolArgumentObject } from '../shared/toolArgumentObject'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { ToolResultLinkList } from '../shared/ToolResultLinkList'
 import { getToolResultLinks, type ToolResultLinkData } from '../shared/toolResultLinks'
@@ -43,7 +44,6 @@ const getToolDisplayName = (name: string) => {
  * blocks was carved out with the v2 renderer, so they are rendered here alongside the text.
  */
 function extractMcpContent(
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Live or persisted fallback outputs may belong to any tool; validate CallToolResult before projecting MCP text, images and links.
   output: unknown
 ): { text: string | null; images: Array<{ data: string; mimeType: string }>; links: ToolResultLinkData[] } | null {
   if (!output || typeof output !== 'object' || !('content' in output)) return null
@@ -93,11 +93,10 @@ export function UnknownToolRenderer({ toolName, input, output }: UnknownToolProp
   }
 
   // Normalize input/output for table display
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Unknown tools have no shared input/output schema; retain objects and wrap primitive payloads for the generic argument table.
   const normalizeArgs = (value: unknown): Exclude<Parameters<typeof ToolArgsTable>[0]['args'], undefined> => {
     if (value === undefined || value === null) return null
 
-    if (typeof value === 'object') return value as NonNullable<Parameters<typeof ToolArgsTable>[0]['args']>
+    if (Array.isArray(value) || isToolArgumentObject(value)) return value
 
     // Wrap primitive values
     return { value }

@@ -121,7 +121,6 @@ function isLegacyAgentToolName(toolName: string): boolean {
   return AGENT_TOOL_NAMES.has(toolName) || toolName.startsWith(AGENT_MCP_TOOLS_PREFIX)
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Stored provider metadata spans runtime versions; verify Cherry's envelope and each consumed tool field before projecting it.
 function extractCherryToolMetadataFrom(metadata: unknown): ToolMetadata | undefined {
   if (!isRecord(metadata)) return undefined
   const cherry = isRecord(metadata.cherry) ? metadata.cherry : undefined
@@ -254,7 +253,8 @@ function normalizeErrorOutput(
 
 function normalizePiFileInput(
   name: string,
-  input: Exclude<NormalToolResponse['arguments'], string | unknown[] | undefined>
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- The caller proves the object container; PI aliases preserve other unparsed tool-owned fields.
+  input: Record<string, unknown>
 ) {
   if (name !== 'read' && name !== 'write' && name !== 'edit') return input
 
@@ -335,7 +335,7 @@ export function buildToolResponseFromPart(part: CherryMessagePart, fallbackId?: 
     const mcpResponse: McpToolResponse = {
       id: toolCallId,
       tool,
-      arguments: toolPart.input as McpToolResponse['arguments'],
+      arguments: toolPart.input,
       status,
       response: mcpResult.success ? mcpResult.data : response,
       ...approvalFields,
@@ -356,7 +356,7 @@ export function buildToolResponseFromPart(part: CherryMessagePart, fallbackId?: 
   const normalResponse: NormalToolResponse = {
     id: toolCallId,
     tool,
-    arguments: normalizedInput as NormalToolResponse['arguments'],
+    arguments: normalizedInput,
     status,
     response,
     ...approvalFields,

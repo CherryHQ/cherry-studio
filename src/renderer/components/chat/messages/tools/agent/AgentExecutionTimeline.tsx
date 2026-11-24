@@ -38,7 +38,7 @@ export function AgentExecutionTimeline({ toolResponse: originalResponse }: { too
 
   const deferredPartialArguments = useDeferredValue(partialArguments)
 
-  const parsedPartialArgs = useMemo(() => {
+  const parsedPartialArgs = useMemo<unknown>(() => {
     if (!deferredPartialArguments) return undefined
 
     try {
