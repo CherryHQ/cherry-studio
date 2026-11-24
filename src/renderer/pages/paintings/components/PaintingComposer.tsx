@@ -83,13 +83,12 @@ function isSummaryConfigItem(item: BaseConfigItem): item is SummaryConfigItem {
 
 function formatSummaryValue(
   item: SummaryConfigItem,
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Summary controls read dynamic persisted draft fields; per-control readers validate values against the registry or numeric contract.
   value: unknown,
   params: PaintingData['params'],
   translate: (key: string) => string
 ): string | undefined {
   // Size-bearing fields render as chip-style dimensions, matching the size chips.
-  if ((SIZE_PREVIEW_KEYS as readonly string[]).includes(item.key ?? '')) {
+  if (SIZE_PREVIEW_KEYS.some((key) => key === item.key)) {
     if (value === 'custom') {
       const width = optionalFiniteNumber(params?.customSize_width)
       const height = optionalFiniteNumber(params?.customSize_height)
@@ -134,7 +133,7 @@ function paramsSummary(
     // formatSummaryValue; every other option still goes through the typed
     // catalog + declared-option boundary below.
     const value = isOptionsConfigItem(item)
-      ? storedValue === 'custom' && (SIZE_PREVIEW_KEYS as readonly string[]).includes(item.key)
+      ? storedValue === 'custom' && SIZE_PREVIEW_KEYS.some((key) => key === item.key)
         ? storedValue
         : resolveOptionValue(item, storedValue, params ?? {}, translate)
       : (params?.[item.key] ?? item.initialValue)

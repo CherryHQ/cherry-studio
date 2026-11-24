@@ -14,10 +14,10 @@ interface RequestTopicImageActionOptions {
   emit?: boolean
 }
 
-const TOPIC_IMAGE_EVENT_NAMES: Record<TopicImageActionType, string> = {
+const TOPIC_IMAGE_EVENT_NAMES = {
   copy: EVENT_NAMES.COPY_TOPIC_IMAGE,
   export: EVENT_NAMES.EXPORT_TOPIC_IMAGE
-}
+} satisfies Record<TopicImageActionType, string>
 
 const topicImageActionBus = createImageActionBus<Topic, 'topic', RequestTopicImageActionOptions>({
   targetKey: 'topic',
@@ -51,7 +51,6 @@ export function consumePendingTopicImageActions(
   return topicImageActionBus.consumePendingImageActions(topicId, type)
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Topic capture loading may reject arbitrary values; preserve the same failure when settling pending image actions.
 export function rejectPendingTopicImageActions(topicId: string | undefined, reason: unknown): void {
   topicImageActionBus.rejectPendingImageActions(topicId, reason)
 }

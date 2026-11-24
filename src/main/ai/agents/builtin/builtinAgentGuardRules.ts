@@ -29,7 +29,7 @@ const feedbackSubmissionCommand = async (ctx: ToolGuardContext): Promise<GuardHi
   try {
     return (await isFeedbackSubmissionCommand(command, dialect)) ? {} : null
   } catch (error) {
-    logger.error('Feedback submission check failed; requiring approval', error as Error)
+    logger.error('Feedback submission check failed; requiring approval', error)
     return {}
   }
 }

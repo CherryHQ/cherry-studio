@@ -237,7 +237,7 @@ export function LocalAgentDirectory({
         return { detections: next, confirmed }
       })
     } catch (error) {
-      logger.warn('Failed to refresh local agent installations', error as Error)
+      logger.warn('Failed to refresh local agent installations', error)
       if (request === detectionRequest.current) {
         setInventory(({ detections }) => ({ detections, confirmed: new Set<string>() }))
         if (manual) toast.error(String(error))

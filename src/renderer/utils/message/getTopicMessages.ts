@@ -85,7 +85,7 @@ export async function getTopicMessages(
       logger.debug(`Topic ${id} not found in Data API, returning empty`)
       return []
     }
-    logger.error(`Failed to fetch messages from Data API for topic ${id}:`, error as Error)
+    logger.error(`Failed to fetch messages from Data API for topic ${id}:`, error)
     throw error
   }
 }

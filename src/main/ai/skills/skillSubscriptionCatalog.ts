@@ -17,18 +17,15 @@ import { readGithubSkillCatalog, resolveGithubSkillSourceUrl } from './skillRemo
 const MAX_FEED_BYTES = 16 * 1024 * 1024
 
 // oxlint-disable quality/no-unsafe-dictionary-type -- JSON/RSS container checks leave fields unvalidated; text and URL readers own their decoding.
-// oxlint-disable-next-line quality/no-unknown-parameters -- JSON Feed entries and parsed RSS nodes are untyped; accept only object records before reading optional feed fields.
+// SAFETY: The branch establishes an object container only; field values stay unknown for the existing feed readers.
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 
 // oxlint-enable quality/no-unsafe-dictionary-type
-// oxlint-disable-next-line quality/no-unknown-parameters -- Optional feed fields may have arbitrary JSON/XML shapes; only actual strings may become labels, URLs or MIME values.
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- RSS uses singleton-or-array nodes while JSON Feed optional arrays remain unvalidated; normalize their containers before per-entry decoding.
 const array = (value: unknown): unknown[] => (Array.isArray(value) ? value : value ? [value] : [])
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Feed titles, descriptions and categories can be non-string values; text rejects those before stripping markup for display.
 const plainText = (value: unknown) =>
   text(value)
     .replace(/<[^>]*>/g, '')
@@ -64,7 +61,6 @@ function skillItem(sourceId: string, url: string, kind: 'github' | 'zip', name: 
   }
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Feed links and attachment URLs are unvalidated; require text and normalize the resolved URL before accepting a GitHub or ZIP installation target.
 function installTarget(value: unknown, base: string, mime = '') {
   try {
     const url = normalizeSubscriptionUrl(new URL(text(value), base).href)

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 
 import { app } from 'electron'
+import * as z from 'zod'
 
 import { application } from '@application'
 import type { AppEdition } from '@shared/types/appEdition'
@@ -10,7 +11,6 @@ const APPLICATION_IDS = {
   cn: 'com.cherryai.cherrystudio.cn'
 } as const satisfies Record<AppEdition, string>
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Packaged metadata comes from JSON and development input from the environment; validate the supported edition literals before caching.
 function parseAppEdition(value: unknown): AppEdition {
   if (value === undefined || value === 'global') {
     return 'global'
@@ -30,9 +30,9 @@ function resolveAppEdition(): AppEdition {
     return parseAppEdition(developmentEdition)
   }
 
-  const packageMetadata = JSON.parse(readFileSync(application.getPath('app.root', 'package.json'), 'utf8')) as {
-    cherryEdition?: unknown
-  }
+  const packageMetadata = z
+    .object({ cherryEdition: z.unknown().optional() })
+    .parse(JSON.parse(readFileSync(application.getPath('app.root', 'package.json'), 'utf8')))
 
   return parseAppEdition(packageMetadata.cherryEdition)
 }

@@ -103,21 +103,18 @@ const getAgentToolLabel = (toolName: string, t: Translate): string => {
   return labelKey ? t(labelKey) : toolName
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Streamed and extension-defined tool arguments need container and string-field checks before display.
 function getStringArg(args: unknown, key: string): string | undefined {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return undefined
-  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Streamed native and extension arguments share no field schema; this dynamic read checks the selected value before display.
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- SAFETY: args is a non-array object; its fields remain unknown and the selected value is checked below.
   const value = (args as Record<string, unknown>)[key]
 
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Tool inputs may be structured payloads or raw strings; this reader accepts only nonblank strings.
 function getStringInput(args: unknown): string | undefined {
   return typeof args === 'string' && args.trim() ? args.trim() : undefined
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Task tools use different ID fields in partial arguments; getStringArg validates each field before interpolation.
 function getTaskIdTarget(args: unknown, t: Translate): string | undefined {
   const taskId = getStringArg(args, 'taskId') ?? getStringArg(args, 'task_id') ?? getStringArg(args, 'shell_id')
 
@@ -197,7 +194,6 @@ function truncateCommandPreview(command: string): string {
   return `${prefix}…`
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Streamed shell arguments may lack a valid command; getStringArg checks it before preview formatting.
 function getCommandPreview(toolName: string, args: unknown): { text: string; fullText: string } | undefined {
   if (toolName !== AgentToolsType.Bash && toolName !== AgentToolsType.BashOutput) return undefined
 
@@ -307,7 +303,6 @@ function getActivityLabels(active: boolean, t: Translate) {
       }
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Shell descriptions and commands come from partial tool arguments; checked string readers feed activity classification.
 function getCommandActivity(args: unknown, active: boolean, t: Translate): ToolActivity {
   const description = getStringArg(args, 'description')
   const command = getStringArg(args, 'command')
@@ -439,7 +434,6 @@ function getCommandActivity(args: unknown, active: boolean, t: Translate): ToolA
 
 export function getReadableToolActivity(
   toolName: string,
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Streamed and extension-defined inputs reach this dispatcher; field readers validate strings or use generic labels.
   args: unknown,
   active: boolean,
   t: Translate
@@ -555,7 +549,6 @@ export function getReadableToolActivity(
   }
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Raw tool arguments are forwarded to the activity reader, which validates display fields and tolerates partial inputs.
 export function getReadableToolDescription(toolName: string, args: unknown, t: Translate): string | undefined {
   return getReadableToolActivity(toolName, args, false, t)?.description
 }
@@ -564,7 +557,6 @@ function isActiveStatus(status: ToolStatus | undefined): boolean {
   return status === 'pending' || status === 'invoking' || status === 'streaming' || status === 'waiting'
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Extension tool arguments are unvalidated; selected display fields are checked as strings.
 const getToolDescription = (toolName: string, args: unknown, t: Translate): string | undefined => {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return undefined
 
@@ -753,7 +745,7 @@ const ToolHeader: FC<ToolHeaderProps> = ({
   if (tool?.type === 'mcp') {
     return (
       <McpToolHeader
-        tool={tool as McpTool}
+        tool={tool}
         description={description}
         stats={stats}
         showStatus={showStatus}

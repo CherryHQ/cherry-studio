@@ -17,7 +17,7 @@ function reply(id: string, modelId: string, error?: Record<string, unknown>): Ch
     role: 'assistant',
     parts: error ? [{ type: 'data-error', data: error }] : [{ type: 'text', text: 'ok' }],
     metadata: { modelId, status: error ? 'error' : 'success' }
-  } as CherryUIMessage
+  }
 }
 
 describe('endsWithProviderQuotaError', () => {

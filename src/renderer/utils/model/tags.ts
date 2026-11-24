@@ -75,7 +75,7 @@ export function modelMatchesDisplayTag(
   }
 
   if (tag === SERVER_TOOL.WEB_SEARCH) {
-    return provider ? isBuiltinWebSearchAvailable(model as Model, provider) : false
+    return provider ? isBuiltinWebSearchAvailable(model, provider) : false
   }
 
   return modelMatchesDisplayCapabilityTag(model, tag)

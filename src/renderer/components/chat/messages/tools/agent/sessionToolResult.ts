@@ -84,7 +84,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Tool responses arrive as direct objects, JSON strings or MCP text-content envelopes; decode text and require an object before receipt validation.
 function parseJsonResult(value: unknown) {
   const text =
     isRecord(value) && Array.isArray(value.content)
@@ -107,7 +106,6 @@ function parseJsonResult(value: unknown) {
   }
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- session_create output comes from tool-response transport; validate success, session ID and nested delivery strings before creating a card.
 export function parseSessionCreateResult(value: unknown): SessionCreateResult | undefined {
   const candidate = parseJsonResult(value)
 
@@ -159,7 +157,6 @@ export function getSessionCreateTargetAgentName(result: SessionCreateResult | un
   return result?.delivery?.receiverSnapshot?.agentName?.trim() || undefined
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- session_send output comes from tool-response transport; validate success and nested receiver/snapshot strings before creating a navigation target.
 export function parseSessionSendResult(value: unknown): SessionSendResult | undefined {
   const candidate = parseJsonResult(value)
 
@@ -198,13 +195,11 @@ export interface SessionSearchResultSession {
   sessionName: string
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- session_search output may be JSON or an MCP envelope; validate session entries and optional agent names before rendering openable cards.
 export function parseSessionSearchResult(value: unknown): SessionSearchResultSession[] {
   const candidate = parseJsonResult(value)
 
   if (!candidate || !Array.isArray(candidate.sessions)) return []
 
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Search arrays can contain malformed entries; validate every field used by navigation before constructing a target.
   return candidate.sessions.flatMap((session: unknown): SessionSearchResultSession[] => {
     if (
       !isRecord(session) ||
@@ -231,7 +226,6 @@ export interface SessionReadResult {
   sessionId: string
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- session_read output may be JSON or an MCP envelope; require a session ID and an addressable agent/topic source before navigation.
 export function parseSessionReadResult(value: unknown): SessionReadResult | undefined {
   const candidate = parseJsonResult(value)
 

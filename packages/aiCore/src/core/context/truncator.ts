@@ -31,7 +31,6 @@ import type { ContextLogger } from './types'
  * Only pass a skeleton returned by this codec's deflate back to assemble.
  */
 export interface EntityToolOutputCodec {
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Tool results include opaque errors, markers and unrelated payloads; each registered codec validates its own entity shape or declines with null.
   deflate(value: unknown): { skeleton: JSONValue; blobs: Array<{ key: string; text: string }> } | null
   assemble(skeleton: JSONValue, texts: Record<string, string>): JSONValue
 }
@@ -130,6 +129,7 @@ export async function truncateToolResults(
       if (toolPolicy?.codec && part.output.type === 'json') {
         const trimmed = await truncateEntities(
           part,
+          part.output,
           toolPolicy.codec,
           { threshold: effThreshold, headChars: effHeadChars, tailChars: effTailChars },
           offloader,
@@ -228,12 +228,12 @@ type ToolPolicy =
  */
 async function truncateEntities(
   part: LanguageModelV3ToolResultPart,
+  output: Extract<LanguageModelV3ToolResultOutput, { type: 'json' }>,
   codec: EntityToolOutputCodec,
   budget: { threshold: number; headChars: number; tailChars: number },
   offloader: Offloader | null,
   logger: ContextLogger
 ): Promise<LanguageModelV3ToolResultPart | null> {
-  const output = part.output as Extract<LanguageModelV3ToolResultOutput, { type: 'json' }>
   const deflated = codec.deflate(output.value)
 
   if (deflated === null) return null

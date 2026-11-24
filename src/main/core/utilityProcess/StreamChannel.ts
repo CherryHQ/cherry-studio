@@ -152,7 +152,6 @@ export class StreamChannel {
     return this.inputEnded
   }
 
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Stream cancellation rejects pending readers and writers with the original arbitrary reason, including falsy values.
   abort(reason: unknown): void {
     if (this.failure) return
     this.failure = { reason }

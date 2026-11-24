@@ -61,7 +61,6 @@ type OAuthFetchOptions<TContext extends OAuthRuntimeProviderContext = OAuthRunti
  */
 const TRANSIENT_4XX = new Set([408, 425, 429])
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Refresh can fail outside OAuth HTTP; only verified terminal OAuth 4xx errors revoke the stored session.
 function isTerminalRefreshError(error: unknown): boolean {
   return (
     error instanceof OAuthHttpError && error.status >= 400 && error.status < 500 && !TRANSIENT_4XX.has(error.status)
@@ -73,7 +72,8 @@ function isTerminalRefreshError(error: unknown): boolean {
 export class OAuthRuntimeService extends BaseService {
   private readonly logger = loggerService.withContext('OAuthRuntimeService')
   private readonly tokenStore: OAuthTokenStore = new ProviderAuthConfigOAuthTokenStore()
-  private readonly definitions = oauthProviderDefinitions
+  private readonly definitions: Readonly<Partial<Record<string, OAuthRuntimeProviderDefinition>>> =
+    oauthProviderDefinitions
   private readonly transports = new Map<string, LoopbackCallbackTransport>()
   private readonly refreshPromises = new Map<string, Promise<RefreshResult>>()
   private readonly activeSignIns = new Map<string, ActiveSignIn>()
@@ -122,7 +122,7 @@ export class OAuthRuntimeService extends BaseService {
   }
 
   private getDefinition(providerId: string): OAuthRuntimeProviderDefinition {
-    const definition = this.definitions[providerId as keyof typeof this.definitions]
+    const definition = Object.hasOwn(this.definitions, providerId) ? this.definitions[providerId] : undefined
 
     if (!definition) {
       throw new OAuthServiceError(`No OAuth provider registered for provider: ${providerId}`)

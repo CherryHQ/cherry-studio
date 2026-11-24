@@ -6,7 +6,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- External JSON Schema type fields can be unions or malformed values; only recognized scalar names produce a concrete JSDoc type.
 function jsonSchemaTypeToJs(schemaType: unknown): string {
   if (typeof schemaType !== 'string') {
     return '*'
@@ -115,7 +114,6 @@ function appendPropertyParams(
  *
  * This mirrors mcphub's `inspect` output style.
  */
-// oxlint-disable-next-line quality/no-unknown-parameters -- Serialized tool schemas are not deep-validated by their wrappers; verify each consumed field and keep wildcard documentation for supported boolean schemas.
 export function schemaToJSDoc(toolName: string, description: string | undefined, inputSchema: unknown): string {
   const schema = isRecord(inputSchema) ? inputSchema : undefined
 

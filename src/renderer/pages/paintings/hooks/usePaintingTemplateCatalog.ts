@@ -16,26 +16,26 @@ export interface PaintingTemplatePreset extends PaintingTemplateTranslation {
   imageUrl: string
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Bundled catalog JSON is untyped at file read; validate every template identifier before constructing resource paths.
 function normalizeManifest(value: unknown): string[] {
   if (!Array.isArray(value)) return []
 
   return value.filter((item): item is string => typeof item === 'string' && PAINTING_TEMPLATE_ID_PATTERN.test(item))
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Locale JSON is a raw file payload; admit only entries whose label and prompt are actual strings.
 function normalizeTranslations(value: unknown): Record<string, PaintingTemplateTranslation> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
 
   return Object.fromEntries(
     Object.entries(value).filter((entry): entry is [string, PaintingTemplateTranslation] => {
-      const translation = entry[1]
+      const translation: unknown = entry[1]
 
-      return Boolean(
-        translation &&
+      return (
+        translation !== null &&
         typeof translation === 'object' &&
-        typeof (translation as PaintingTemplateTranslation).label === 'string' &&
-        typeof (translation as PaintingTemplateTranslation).prompt === 'string'
+        'label' in translation &&
+        typeof translation.label === 'string' &&
+        'prompt' in translation &&
+        typeof translation.prompt === 'string'
       )
     })
   )

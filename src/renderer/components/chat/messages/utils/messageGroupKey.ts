@@ -57,7 +57,7 @@ export function withHistoricalProcessGroups(
   return result
 }
 
-export function groupMessageListItems(messages: MessageListItem[]) {
+export function groupMessageListItems(messages: readonly MessageListItem[]) {
   const grouped: Record<string, MessageListItem[]> = {}
 
   for (const message of messages) {

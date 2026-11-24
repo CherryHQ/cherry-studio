@@ -42,7 +42,6 @@ import {
 } from '@renderer/utils/sidebar'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
 import {
   isAgentNotFoundError,
   isAgentSessionArchiveBusyError,
@@ -53,6 +52,7 @@ import {
   buildResolvedIconTypeMenuAction,
   buildResolvedResourceEntityMenuAction,
   renderAgentEntityIcon,
+  RESOURCE_ICON_TYPE_OPTIONS,
   ResourceList,
   SessionListOptionsMenu
 } from './base'
@@ -69,7 +69,6 @@ const AGENT_ENTITY_ARCHIVE_ACTION_ID = 'agent-entity.archive'
 const AGENT_ENTITY_PERMANENT_DELETE_ACTION_ID = 'agent-entity.delete-permanently'
 const AGENT_ENTITY_TOGGLE_SIDEBAR_ACTION_ID = 'agent-entity.toggle-sidebar'
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Permanent agent deletion rejects arbitrary IPC failures; recognized not-found/busy codes select recovery text while native Error identity is preserved.
 function permanentAgentDeleteError(err: unknown, message: (key: string) => string): Error {
   if (isAgentNotFoundError(err)) return new Error(message('recycle_bin.delete.stale'))
 
@@ -202,7 +201,6 @@ export function AgentResourceList({
   )
 
   const handleActivationError = useCallback(
-    // oxlint-disable-next-line quality/no-unknown-parameters -- Agent rail load/create operations can reject any value; forward the original failure to central logging and the checked notification formatter.
     (error: unknown) => {
       logger.error('Failed to activate agent resource from classic-layout rail', { error })
       toast.error(formatErrorMessageWithPrefix(error, t('common.error')))
@@ -285,7 +283,6 @@ export function AgentResourceList({
   )
 
   const handleReorderError = useCallback(
-    // oxlint-disable-next-line quality/no-unknown-parameters -- Agent reorder mutations reject arbitrary values; central logging and the notification formatter own interpretation of the failure.
     (error: unknown) => {
       logger.error('Failed to reorder agent classic-layout rail', { error })
       toast.error(formatErrorMessageWithPrefix(error, t('agent.session.reorder.error.failed')))
@@ -712,7 +709,11 @@ export function AgentResourceList({
       }
 
       if (action.id.startsWith(`${AGENT_ENTITY_ICON_TYPE_ACTION_ID}.`)) {
-        void setAssistantIconType(action.id.slice(AGENT_ENTITY_ICON_TYPE_ACTION_ID.length + 1) as AssistantIconType)
+        const iconType = RESOURCE_ICON_TYPE_OPTIONS.find(
+          (type) => action.id === `${AGENT_ENTITY_ICON_TYPE_ACTION_ID}.${type}`
+        )
+
+        if (iconType) void setAssistantIconType(iconType)
 
         return
       }

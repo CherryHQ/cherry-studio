@@ -41,7 +41,6 @@ type UrlTransport = SSEClientTransport | StreamableHTTPClientTransport
 
 export interface ExternalMcpConnectionLog {
   info(message: string, data?: { era: McpConnection['era']; serverVersion?: McpConnection['serverVersion'] }): void
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Legacy handshake retries log their original arbitrary rejection as well as structured launch/transport diagnostics.
   warn(message: string, data?: unknown): void
   stdio(message: string): void
 }
@@ -67,7 +66,6 @@ function prefersOAuth(server: Pick<McpServer, 'installSource' | 'name' | 'header
   return !Object.keys(server.headers ?? {}).some((key) => key.toLowerCase() === 'authorization')
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Connection catches include arbitrary failures; only native SSE 405 or SDK HTTP 404/405 permit changing transports.
 function isTransportFallbackError(error: unknown): boolean {
   if (error instanceof SseError) return error.code === 405
 
@@ -277,11 +275,11 @@ export async function createExternalMcpConnection({
     } catch (error) {
       if (callbackServer === server) callbackServer = undefined
       await server.close().catch(() => undefined)
-      const code = (error as NodeJS.ErrnoException)?.code
+      const code = error !== null && typeof error === 'object' && 'code' in error ? error.code : undefined
       throw new Error(
         t('settings.mcp.oauth.callback.listen_error', {
           port: authProvider.config.callbackPort,
-          reason: code ?? (error instanceof Error ? error.message : String(error))
+          reason: String(code ?? (error instanceof Error ? error.message : String(error)))
         }),
         { cause: error }
       )

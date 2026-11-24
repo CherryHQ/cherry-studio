@@ -27,7 +27,7 @@ export function useWheelZoom(): void {
           timeout: 1500
         })
       } catch (error) {
-        logger.error('Failed to adjust interface zoom', error as Error)
+        logger.error('Failed to adjust interface zoom', error)
       }
     }
 

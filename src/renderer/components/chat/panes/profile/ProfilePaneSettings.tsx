@@ -41,7 +41,7 @@ function useSaveWithToast() {
   return useCallback(
     (save: Promise<unknown>, context: Record<string, string>) => {
       save.catch((error: unknown) => {
-        logger.error('Failed to save a profile pane setting', error as Error, context)
+        logger.error('Failed to save a profile pane setting', error, context)
         toast.error(t('library.config.dialogs.edit.save_failed'))
       })
     },

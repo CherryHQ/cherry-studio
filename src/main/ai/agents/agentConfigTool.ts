@@ -384,7 +384,7 @@ function safeName(read: () => { name: string }): string | undefined {
 }
 
 function modelName(id: string): string {
-  const { providerId, modelId } = parseUniqueModelId(id as UniqueModelId)
+  const { providerId, modelId } = parseUniqueModelId(id)
   return safeName(() => modelService.getByKey(providerId, modelId)) ?? id
 }
 

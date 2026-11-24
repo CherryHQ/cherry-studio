@@ -27,7 +27,6 @@ export class PiRuntimeDriver implements AgentSessionRuntimeDriver {
   readonly type = 'pi'
   readonly commands = piCommandCapabilities
   readonly fork = forkPiSession
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Persisted checkpoint JSON is accepted only after PiForkCheckpointSchema validates its native identifiers.
   isForkCheckpoint(value: unknown): boolean {
     return PiForkCheckpointSchema.safeParse(value).success
   }

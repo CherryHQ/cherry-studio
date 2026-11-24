@@ -91,6 +91,7 @@ export class ModernMcpProxy {
 
       if (context.mcpReq.requestState() !== undefined) request.requestState = context.mcpReq.requestState()
 
+      // SAFETY: The connection selects the SDK result schema by this same method; forwarding erases that association and preserves InputRequiredResult.
       return application.get('McpRuntimeService').forwardRequest(config.id, method, request, {
         signal: context.mcpReq.signal,
         capabilities: context.mcpReq.envelope?.[CLIENT_CAPABILITIES_META_KEY] ?? {},
@@ -119,7 +120,6 @@ export class ModernMcpProxy {
     return server
   }
 
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Elysia parses JSON but does not validate MCP; the SDK transport owns JSON-RPC validation and malformed-request responses.
   async fetch(request: Request, parsedBody?: unknown): Promise<Response> {
     this.lastActivityAt = Date.now()
     const response = await this.handler.fetch(request, { parsedBody })

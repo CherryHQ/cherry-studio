@@ -72,13 +72,14 @@ export async function withDeadline<T>(
  * is called — and names its own budget, since a listing and a submit do not
  * wait equally long.
  */
-export async function requestJson<T>(
+/* oxlint-disable quality/no-unknown-returns -- GET preserves endpoint-specific JSON; listing and extension-compatible workflow consumers own field handling. */
+export async function requestJson(
   url: string,
   fallback: string,
   signal: AbortSignal | undefined,
   options: ComfyuiRequestOptions,
   timeoutMs: number
-): Promise<T> {
+): Promise<unknown> {
   const doFetch = options.fetch ?? fetch
 
   return withDeadline(
@@ -103,7 +104,8 @@ export async function requestJson<T>(
         throw createPaintingGenerateError('REMOTE_ERROR', { message })
       }
 
-      return (await response.json()) as T
+      return response.json()
     }
   )
 }
+/* oxlint-enable quality/no-unknown-returns */

@@ -1160,7 +1160,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     this.events.push({ type: 'message-metadata', messageMetadata: this.turnUsage.record(usage) })
   }
 
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Durable failures cross an in-process rejection channel; preserve the original value while independently closing owned resources.
   private fail(error: unknown) {
     this.failure = error
     this.events.push({ type: 'error', error })

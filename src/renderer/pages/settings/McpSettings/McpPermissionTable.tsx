@@ -91,7 +91,7 @@ export default function McpPermissionTable<T extends PermissionEntry>({
     <DataTable
       {...tableProps}
       columns={columns}
-      rowKey="id"
+      rowKey={(entry) => entry.id}
       tableLayout="fixed"
       className="bg-transparent [&_[data-slot=table-cell]]:bg-transparent [&_[data-slot=table-head]]:bg-transparent [&_[data-slot=table-header]]:bg-transparent [&_[data-slot=table-header]_[data-slot=table-row]]:bg-transparent"
       rowClassName="bg-transparent"

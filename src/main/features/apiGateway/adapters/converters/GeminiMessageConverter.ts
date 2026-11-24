@@ -138,10 +138,7 @@ function contentToText(content: GeminiContent | string | undefined): string {
 
   if (!Array.isArray(content.parts)) return ''
 
-  return content.parts
-    .filter((part) => typeof part.text === 'string')
-    .map((part) => part.text as string)
-    .join('\n')
+  return content.parts.flatMap((part) => (typeof part.text === 'string' ? [part.text] : [])).join('\n')
 }
 
 /** The multimodal `functionResponse.parts` (Gemini 3+) as `file` UI parts. */
@@ -230,7 +227,6 @@ function takeToolOutput(call: GeminiFunctionCall, responses: CollectedToolRespon
  * `OBJECT`, …) into the JSON Schema vocabulary the SDK expects. Modern
  * clients send `parametersJsonSchema` (already JSON Schema) and skip this.
  */
-// oxlint-disable-next-line quality/no-unknown-parameters -- Client Gemini schema definitions and recursive nodes are unvalidated; this converter must inspect them while preserving extension keywords.
 function geminiSchemaToJsonSchema(schema: unknown): JsonSchemaLike {
   if (!schema || typeof schema !== 'object') return {}
   // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- SAFETY: Only the schema container is checked; client extension keywords retain their original unvalidated values.

@@ -80,7 +80,7 @@ export async function buildAgentPrompt({
   instructionsSlot,
   overrides = agent.configuration?.prompt_overrides
 }: BuildAgentPromptOptions): Promise<AgentRuntimePrompt> {
-  const builtinRole = agent.configuration?.builtin_role as string | undefined
+  const builtinRole = agent.configuration?.builtin_role
   const isAssistant = builtinRole === 'assistant'
   let instructions = agent.instructions
 

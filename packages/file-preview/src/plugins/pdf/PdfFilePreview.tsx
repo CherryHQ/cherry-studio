@@ -58,7 +58,7 @@ function isEffectiveBackground(value: string): boolean {
 }
 
 function resolveThemeBackground(element: HTMLElement | null): string | null {
-  const candidates = [element, document.documentElement].filter(Boolean) as HTMLElement[]
+  const candidates = [element, document.documentElement].filter((candidate) => candidate !== null)
 
   for (const candidate of candidates) {
     const value = getComputedStyle(candidate).getPropertyValue('--background').trim()
@@ -91,7 +91,9 @@ function normalizePinchWheelDelta(event: WheelEvent): number {
 }
 
 function detachDocument(viewer: PdfJsViewer): void {
-  ;(viewer.setDocument as (pdfDocument: PDFDocumentProxy | null) => void)(null)
+  // SAFETY: PDF.js 5.4.296 implements null as cancel/reset/detach; its setDocument declaration omits the supported null case.
+  const setDocument = viewer.setDocument as (pdfDocument: PDFDocumentProxy | null) => void
+  setDocument.call(viewer, null)
 }
 
 function PdfPreviewTooLarge() {
@@ -265,7 +267,6 @@ export default function PdfFilePreview({
           if (!reference) setPickedPage(null)
           onSelection(reference)
         })
-        // oxlint-disable-next-line quality/no-unknown-parameters -- pdf.js page/text extraction can reject with any value; report only the current pick's failure and clear its host selection.
         .catch((error: unknown) => {
           if (token !== pickTokenRef.current) return
           setPickedPage(null)
@@ -364,7 +365,6 @@ export default function PdfFilePreview({
         setIsOutlineOpen(false)
       }
 
-      // oxlint-disable-next-line quality/no-unknown-parameters -- pdf.js destination navigation has an untyped rejection channel; normalize it for a non-terminal navigation diagnostic.
       void linkService.goToDestination(destination).catch((error: unknown) => {
         const normalized = error instanceof Error ? error : new Error(String(error))
         logger.error(`Failed to navigate PDF outline: ${sourceId}`, normalized, 'navigation_error')
@@ -449,7 +449,6 @@ export default function PdfFilePreview({
       })()
     }
 
-    // oxlint-disable-next-line quality/no-unknown-parameters -- Worker/resource setup and pdf.js loading catches join range-reader failures here; normalize only after checking the current document.
     const failLoad = (error: unknown) => {
       if (cancelled || failed) return
 
@@ -551,7 +550,6 @@ export default function PdfFilePreview({
         setOutlineItems(items ?? [])
         setOutlineStatus('ready')
       })
-      // oxlint-disable-next-line quality/no-unknown-parameters -- pdf.js getOutline rejections are unconstrained; normalize a current-document diagnostic while leaving page rendering usable.
       .catch((error: unknown) => {
         if (cancelled || isCurrentDocument?.() === false) return
         const normalized = error instanceof Error ? error : new Error(String(error))
@@ -860,7 +858,6 @@ export default function PdfFilePreview({
           restoredViewerRef.current = pdfViewer
           setStatus('ready')
         })
-        // oxlint-disable-next-line quality/no-unknown-parameters -- firstPagePromise and asynchronous page-geometry restoration can reject arbitrarily; normalize before failing the current preview.
         .catch((error: unknown) => {
           if (!isCurrent()) return
           const normalized = error instanceof Error ? error : new Error(String(error))

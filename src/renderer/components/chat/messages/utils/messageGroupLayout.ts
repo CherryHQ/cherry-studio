@@ -19,7 +19,7 @@ export function getEffectiveMultiModelMessageStyle(
   if (messages[0]?.historicalProcessGroupId) return 'vertical'
   if (messages.length < 2) return 'fold'
 
-  return (getMessageUiState(messages[0]?.id).multiModelMessageStyle as MultiModelMessageStyle) || defaultStyle
+  return getMessageUiState(messages[0]?.id).multiModelMessageStyle || defaultStyle
 }
 
 export function shouldUseWideLayoutForMessageGroup(

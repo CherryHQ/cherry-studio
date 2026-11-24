@@ -367,7 +367,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
         setClipboardText(text.trim())
       }
     } catch (clipboardError) {
-      logger.warn('Failed to read clipboard:', clipboardError as Error)
+      logger.warn('Failed to read clipboard:', clipboardError)
     }
   }, [readClipboardAtStartup])
 

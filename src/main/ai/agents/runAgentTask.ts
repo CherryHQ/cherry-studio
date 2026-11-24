@@ -210,13 +210,17 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
         agentDataPath,
         error
       })
-      const liveTemplate = scheduleSnapshot?.jobInputTemplate as { agentId?: unknown; prompt?: unknown } | null
+      const liveTemplate = scheduleSnapshot?.jobInputTemplate
 
       if (
         scheduleId &&
         scheduleSnapshot?.type === 'agent.task' &&
-        liveTemplate?.agentId === agentId &&
-        liveTemplate?.prompt === HEARTBEAT_PROMPT_SENTINEL
+        typeof liveTemplate === 'object' &&
+        liveTemplate !== null &&
+        'agentId' in liveTemplate &&
+        liveTemplate.agentId === agentId &&
+        'prompt' in liveTemplate &&
+        liveTemplate.prompt === HEARTBEAT_PROMPT_SENTINEL
       ) {
         pauseHeartbeatSchedule(
           agentId,
@@ -296,7 +300,6 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
   const startTimeMs = Date.now()
 
   let resolveExecution!: (text: string) => void
-  // oxlint-disable-next-line quality/no-unknown-parameters -- This native Promise reject forwards the original runtime failure to task completion without changing its identity.
   let rejectExecution!: (err: unknown) => void
 
   const executionDone = new Promise<string>((resolve, reject) => {

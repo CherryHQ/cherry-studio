@@ -236,7 +236,6 @@ function toGroupFooterDroppableId(id: UniqueIdentifier) {
 }
 
 function getEventData<TGroup, TItem>(
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Dnd-kit copies erased metadata; a private marker must resolve to this list's registered generic group/item payload.
   data: unknown,
   registry: WeakMap<object, RowDragData<TGroup, TItem>>
 ): RowDragData<TGroup, TItem> | null {
@@ -1401,13 +1400,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
   )
 }
 
-const MemoizedGroupedSortableVirtualList = memo(GroupedSortableVirtualList) as <
-  TGroup,
-  TItem,
-  THeader = TGroup,
-  TFooter = unknown
->(
-  props: GroupedSortableVirtualListProps<TGroup, TItem, THeader, TFooter>
-) => React.ReactElement
+// SAFETY: React.memo erases the generic call signature; this wrapper forwards the same component props unchanged.
+const MemoizedGroupedSortableVirtualList = memo(GroupedSortableVirtualList) as typeof GroupedSortableVirtualList
 
 export default MemoizedGroupedSortableVirtualList

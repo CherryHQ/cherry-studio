@@ -39,7 +39,6 @@ export function currentRuntimeProfile(): LocalInferenceRuntimeProfile {
   return runtimeProfile
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Native inference errors and cause chains are untyped; unreadable diagnostics must not prevent cleanup or the hardware-to-CPU retry.
 export function describeError(error: unknown): string {
   const details: string[] = []
   const seen = new Set<object>()
@@ -91,6 +90,7 @@ export function applyInitData(initData: InferenceInitData): void {
 }
 
 export async function getMlxAsr(): Promise<typeof MlxAsrRuntime> {
+  // SAFETY: projectRequire resolves the fixed package off the initialized app root; the URL import loses its declaration association.
   mlxAsr ??= (await import(
     pathToFileURL(projectRequire().resolve('@cherrystudio/mlx-asr')).href
   )) as typeof MlxAsrRuntime

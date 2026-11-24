@@ -8,7 +8,6 @@ import { SkeletonSpan } from './GenericTools'
 /**
  * Format argument value for display in table
  */
-// oxlint-disable-next-line quality/no-unknown-parameters -- Tool extensions own argument values; formatting must handle non-JSON values without interrupting message rendering.
 export const formatArgValue = (value: unknown): string => {
   if (value === undefined) return ''
 

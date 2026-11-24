@@ -157,7 +157,7 @@ export function useProfileStarters({
         prompt: buildInput()
       })
       .catch((error: unknown) => {
-        if (!cancelled) logger.warn('Profile starter generation failed', error as Error)
+        if (!cancelled) logger.warn('Profile starter generation failed', error)
         return null
       })
       .then((items) => {

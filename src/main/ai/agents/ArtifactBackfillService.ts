@@ -53,7 +53,7 @@ export class ArtifactBackfillService extends BaseService {
     this.due = false
     void this.inFlightWork.track(
       backfillPastOutputs(signal).catch((error: unknown) => {
-        if (!signal.aborted) logger.warn('Historical outputs will be retried next launch', error as Error)
+        if (!signal.aborted) logger.warn('Historical outputs will be retried next launch', error)
       })
     )
   }

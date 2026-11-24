@@ -1,10 +1,10 @@
-import type { ChatRequestOptions } from 'ai'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
 import type { ChatWriteActions } from '@renderer/hooks/chat/ChatWriteContext'
+import type { StreamCommandRequestOptions } from '@renderer/hooks/useStreamCommands'
 import { ipcApi } from '@renderer/ipc'
 import { getStreamBlockedMessage } from '@renderer/services/aiTransport'
 import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
@@ -75,7 +75,7 @@ interface Params {
   topic: Topic
   uiMessages: CherryUIMessage[]
   activeNodeId: string | null
-  regenerate: (options?: ChatRequestOptions) => Promise<void>
+  regenerate: (options?: StreamCommandRequestOptions) => Promise<void>
   stop: () => Promise<void>
   refresh: () => Promise<void>
   cache: ReturnType<typeof useTopicMessagesCache>
@@ -571,7 +571,6 @@ export function useChatWriteActions(params: Params): Result {
       setActiveBranch: handleSetActiveBranch,
       refresh: async () => {
         await refresh()
-
         return []
       }
     }),
