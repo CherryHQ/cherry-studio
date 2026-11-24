@@ -40,6 +40,7 @@ import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStr
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { classifyTurn } from '@shared/ai/transport'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { topicStreamStatusCacheKey } from '@shared/data/cache/cacheKey'
 import { isAgentSessionNotFoundError } from '@shared/ipc/errors/ai'
 
 import { HistoryRecordsContent } from './components/HistoryRecordsContent'
@@ -71,14 +72,14 @@ function AgentHistoryRowState({
   children: (state: HistoryRowState) => ReactElement
 }) {
   const topicId = useAgentSessionStreamTopic(sessionId)
-  useSharedCacheValue(`topic.stream.statuses.${topicId}` as const)
+  useSharedCacheValue(topicStreamStatusCacheKey(topicId))
   return children({ isRenaming: false })
 }
 
 function isAgentHistorySessionBusy(sessionId: string): boolean {
   const topicId =
     cacheService.getShared(AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(sessionId)) ?? buildAgentSessionTopicId(sessionId)
-  const entry = cacheService.getShared(`topic.stream.statuses.${topicId}` as const)
+  const entry = cacheService.getShared(topicStreamStatusCacheKey(topicId))
   const flags = classifyTurn(entry?.status)
 
   return flags.isStreamLive || flags.isAwaitingApproval || (entry?.awaitingApprovalAnchors?.length ?? 0) > 0
