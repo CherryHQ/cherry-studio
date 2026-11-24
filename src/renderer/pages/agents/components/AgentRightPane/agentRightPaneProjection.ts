@@ -155,7 +155,6 @@ function getToolNameFromPart(part: CherryMessagePart): string | undefined {
   return toolName.trim() || undefined
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Live, persisted and deferred tool outputs vary by runtime; read checked string/content fields before projecting text into preview or flow messages.
 function textFromContent(value: unknown): string | undefined {
   if (typeof value === 'string') return value.trim() || undefined
 
@@ -201,7 +200,6 @@ function getToolPromptText(part: CherryMessagePart | undefined): string | undefi
 
 const LEGACY_ASYNC_AGENT_LAUNCH_RECEIPT_PREFIX = 'Async agent launched successfully.'
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Agent flow output may be a launch receipt or a normal result; check the raw object status or recognized legacy text before hiding control receipts.
 function isBackgroundAgentLaunchReceipt(output: unknown, text: string | undefined): boolean {
   const status = isRecord(output) ? output.status : undefined
 
@@ -223,7 +221,7 @@ function createFlowTextMessage(
   return {
     id,
     role,
-    parts: [{ type: 'text', text }] as CherryMessagePart[],
+    parts: [{ type: 'text', text }],
     metadata: {
       createdAt,
       status: role === 'assistant' ? 'success' : undefined
@@ -322,7 +320,6 @@ function extractLatestLocalPreviewUrl(text: string): string | null {
 }
 
 /** Extracts the last usable loopback URL from one resolved tool output. */
-// oxlint-disable-next-line quality/no-unknown-parameters -- Inline and ai.tool.get_result outputs are runtime-defined; textFromContent extracts display text before matching loopback preview URLs.
 export function findAgentPreviewUrlInOutput(output: unknown): string | null {
   const text = textFromContent(output)
 
@@ -473,7 +470,6 @@ export function buildAgentToolFlowProjection(
   messages: CherryUIMessage[],
   partsByMessageId: MessagePartRows,
   selectedToolCallId?: string,
-  // oxlint-disable-next-line quality/no-unknown-parameters -- useToolResult returns runtime-defined deferred output; the flow projector checks its text and receipt fields before creating messages.
   selectedToolOutput?: unknown
 ): AgentToolFlowProjection {
   const toolNodes: AgentToolFlowNode[] = []
@@ -635,7 +631,7 @@ export function buildAgentToolFlowProjection(
     )
 
     if (assistantParts.length || isFlowActive) {
-      const assistantMessage = {
+      const assistantMessage: CherryUIMessage = {
         id: `${selectedToolCallId}:agent-flow-assistant`,
         role: 'assistant',
         parts: assistantParts,
@@ -643,7 +639,7 @@ export function buildAgentToolFlowProjection(
           createdAt: selectedCreatedAt,
           status: isFlowActive ? 'pending' : 'success'
         }
-      } as CherryUIMessage
+      }
 
       flowMessages.push(assistantMessage)
       flowPartsByMessageId[assistantMessage.id] = assistantParts
