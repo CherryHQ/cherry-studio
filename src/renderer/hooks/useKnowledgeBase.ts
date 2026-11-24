@@ -14,7 +14,6 @@ const logger = loggerService.withContext('useKnowledgeBases')
 const EMPTY_KNOWLEDGE_BASES: KnowledgeBaseListItem[] = []
 const KNOWLEDGE_BASES_QUERY = { sortBy: 'orderKey', sortOrder: 'asc' } as const
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Knowledge mutations and cache invalidation can reject arbitrary values; preserve Error instances and normalize other failures for hook state and rethrow.
 const normalizeError = (error: unknown): Error => {
   if (error instanceof Error) {
     return error
@@ -259,7 +258,7 @@ export const useEnableKnowledgeBaseEmbedding = () => {
         throw new Error('Knowledge base embedding model is required')
       }
 
-      if (!Number.isInteger(dimensions) || (dimensions as number) <= 0) {
+      if (typeof dimensions !== 'number' || !Number.isInteger(dimensions) || dimensions <= 0) {
         throw new Error(`Knowledge base dimensions must be a positive integer, received "${dimensions}"`)
       }
 
