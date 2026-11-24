@@ -353,6 +353,7 @@ export class ThreadMessageProjection {
         unchanged.add(index)
         return before.view.parts[index]
       }
+      // SAFETY: Registered Claude/Pi/PiDurable adapters construct only SDK built-in parts, without custom data-* payloads.
       return cloneObservationValue(part) as CherryUIMessage['parts'][number]
     })
     const message = projectRuntimeMessage(source, parts, this.decorate, unchanged)
