@@ -33,7 +33,7 @@ import { composeHooks } from './params/composeHooks'
 
 type AppProviderKey = StringKeys<AppProviderSettingsMap>
 
-/* oxlint-disable quality/no-unknown-parameters, quality/no-unknown-returns, quality/no-known-value-widening -- Stream promises can reject with any value; wrap only the recognized SDK failure and preserve every other rejection by identity. */
+/* oxlint-disable quality/no-unknown-returns, quality/no-known-value-widening -- Stream promises can reject with any value; wrap only the recognized SDK failure and preserve every other rejection by identity. */
 function normalizeStreamError(error: unknown, providerId: string, modelId: string): unknown {
   if (isMissingFinishReason(error)) {
     return new MissingFinishReasonError(error, providerId, modelId)
@@ -41,7 +41,7 @@ function normalizeStreamError(error: unknown, providerId: string, modelId: strin
 
   return error
 }
-/* oxlint-enable quality/no-unknown-parameters, quality/no-unknown-returns, quality/no-known-value-widening */
+/* oxlint-enable quality/no-unknown-returns, quality/no-known-value-widening */
 
 type ObserverMap = {
   [K in keyof AgentLoopHooks]?: Array<NonNullable<AgentLoopHooks[K]>>
@@ -57,7 +57,7 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
 
   /** Internal observer — composes ahead of caller hookParts via `composeHooks`. */
   on<K extends keyof AgentLoopHooks>(key: K, fn: NonNullable<AgentLoopHooks[K]>): () => void {
-    const list = (this.observers[key] ??= []) as Array<NonNullable<AgentLoopHooks[K]>>
+    const list: Array<NonNullable<AgentLoopHooks[K]>> = (this.observers[key] ??= [])
     list.push(fn)
 
     return () => {
@@ -77,6 +77,7 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
   private composedHooks(): AgentLoopHooks {
     const parts: Array<Partial<AgentLoopHooks>> = []
 
+    // SAFETY: on() is the only writer and indexes this private map with keyof AgentLoopHooks.
     for (const key of Object.keys(this.observers) as Array<keyof AgentLoopHooks>) {
       const list = this.observers[key]
 
@@ -357,7 +358,6 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
       }
     }
 
-    // oxlint-disable-next-line quality/no-unknown-parameters -- Runtime failures can be arbitrary rejections; serialize non-Error values before invoking the typed application hook.
     const invokeOnError = async (err: unknown): Promise<'retry' | 'abort' | void> => {
       if (!hooks.onError) return undefined
 
