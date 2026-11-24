@@ -33,7 +33,7 @@ export interface AiRequestMetadata {
  * 递归调用函数类型
  * 泛型化以保持类型推导
  */
-type RecursiveCallFn<TParams = unknown, TResult = unknown> = (newParams: Partial<TParams>) => Promise<TResult>
+type RecursiveCallFn<TParams = unknown, TResult = unknown> = (newParams: Partial<TParams>) => Promise<TResult | null>
 
 /**
  * AI 请求上下文
@@ -95,7 +95,7 @@ export interface AiPlugin<TParams = unknown, TResult = unknown> {
 
   onRequestEnd?: (context: AiRequestContext<TParams, TResult>, result: TResult) => void | Promise<void>
 
-  onError?: (error: Error, context: AiRequestContext<TParams, TResult>) => void | Promise<void>
+  onError?: (error: unknown, context: AiRequestContext<TParams, TResult>) => void | Promise<void>
 
   // 【Stream】流处理 - 直接使用 AI SDK
   transformStream?: (
