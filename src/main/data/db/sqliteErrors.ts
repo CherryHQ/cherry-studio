@@ -90,14 +90,13 @@ export type SqliteErrorHandlers = {
  * Walk the `.cause` chain of `err`, yielding each `Error` encountered up to
  * `MAX_CAUSE_DEPTH` levels. Stops when a non-Error is reached. Internal helper.
  */
-// oxlint-disable-next-line quality/no-unknown-parameters -- Caught values and nested Error.cause values may be non-Errors; inspect only verified Error instances up to the depth limit.
 function* walkCauseChain(err: unknown): Generator<Error> {
   let current: unknown = err
 
   for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth++) {
     if (!(current instanceof Error)) return
     yield current
-    current = (current as { cause?: unknown }).cause
+    current = current.cause
   }
 }
 
@@ -152,10 +151,10 @@ function extractCheckName(message: string): string | undefined {
  * if (kind?.kind === 'unique') { ... }
  * ```
  */
-// oxlint-disable-next-line quality/no-unknown-parameters -- DB operations also throw application failures; classify only recognized Error chains and leave other thrown values unclassified.
 export function classifySqliteError(e: unknown): SqliteConstraint | null {
   for (const err of walkCauseChain(e)) {
-    const code = (err as { code?: string }).code
+    const fields: Error & { code?: unknown } = err
+    const code = fields.code
     const message = err.message
 
     // PRIMARYKEY and ROWID constraints are semantically UNIQUE violations —
@@ -244,18 +243,24 @@ export function classifySqliteError(e: unknown): SqliteConstraint | null {
  *
  * For the common case use `defaultHandlersFor` which provides sensible
  * defaults for all four constraint kinds.
+ * Synchronous results are returned unchanged; thenables are adopted as native Promises.
  */
-export function withSqliteErrors<T>(operation: () => T, handlers: SqliteErrorHandlers): T {
+/* eslint-disable @typescript-eslint/no-unused-vars -- The thenable test must infer arbitrary arguments without constraining their types. */
+export function withSqliteErrors<T>(
+  operation: () => T,
+  handlers: SqliteErrorHandlers
+  // oxlint-disable-next-line no-unused-vars, quality/no-unknown-returns -- Only then's callability matters; its arguments and return value may be arbitrary.
+): T extends { then: (...args: infer _Args) => unknown } ? Promise<Awaited<T>> : T
+/* eslint-enable @typescript-eslint/no-unused-vars */
+export function withSqliteErrors<T>(operation: () => T, handlers: SqliteErrorHandlers) {
   try {
     const result = operation()
 
-    // A thenable result defers its error past this synchronous try/catch — either a genuinely
-    // async operation or a not-yet-executed drizzle query builder (`DbService.withWriteTx` runs
-    // synchronously, so it is not a source). Adopt it as a promise so the same classification maps its
-    // rejection. A plain synchronous result (rows array, RunResult, mapped object) skips this.
-    if (result != null && typeof (result as { then?: unknown }).then === 'function') {
-      // oxlint-disable-next-line quality/no-unknown-parameters -- Deferred Drizzle/thenable operations may reject with any value; use the same translation and unchanged-rethrow contract.
-      return Promise.resolve(result).catch((e: unknown) => mapSqliteError(e, handlers)) as T
+    // SAFETY: This view only reads an unknown optional member; JavaScript boxes non-null primitives for property access without proving a PromiseLike contract.
+    const deferred = result as { then?: unknown } | null | undefined
+
+    if (deferred != null && typeof deferred.then === 'function') {
+      return Promise.resolve(result).catch((e: unknown) => mapSqliteError(e, handlers))
     }
 
     return result
@@ -268,7 +273,6 @@ export function withSqliteErrors<T>(operation: () => T, handlers: SqliteErrorHan
  * Classify a SQLite constraint error and rethrow it via the matching handler; if it is not a
  * recognized constraint (or no handler is registered for that kind) rethrow the original error.
  */
-// oxlint-disable-next-line quality/no-unknown-parameters -- Synchronous throws and deferred query rejections must be rethrown by identity unless a matching SQLite constraint handler translates them.
 function mapSqliteError(e: unknown, handlers: SqliteErrorHandlers): never {
   const classification = classifySqliteError(e)
 
