@@ -156,10 +156,12 @@ export class AiSdkToGeminiSse extends BaseStreamAdapter<GeminiGenerateContentRes
 
       case 'finish':
         this.finishReason = toGeminiFinishReason(chunk.finishReason)
+        // SAFETY: Gateway metadata is the observer-owned MessageStats projection or absent; the listener interface erases that type.
         this.applyUsageMetadata(chunk.messageMetadata as GatewayUsageMetadata | undefined)
         break
 
       case 'message-metadata':
+        // SAFETY: Gateway usage comes from the AI SDK observer's MessageStats projection; stream listeners erase its metadata type without changing the payload.
         this.applyUsageMetadata(chunk.messageMetadata as GatewayUsageMetadata | undefined)
         break
 
@@ -199,7 +201,6 @@ export class AiSdkToGeminiSse extends BaseStreamAdapter<GeminiGenerateContentRes
     this.emitParts([part])
   }
 
-  // oxlint-disable-next-line quality/no-unknown-parameters -- AI SDK tool-input-error carries unvalidated input; the adapter forwards tool data without claiming schema validation.
   private appendFunctionCall(name: string, args: unknown, thoughtSignature?: string): void {
     const part: GeminiResponsePart = { functionCall: { name, args: args ?? {} } }
 
