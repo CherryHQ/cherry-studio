@@ -74,10 +74,10 @@ export async function persistProviderModels({
     onPersisted?.(createdModels)
   }
 
+  // SAFETY: Existing IDs start in the map; each restore/create batch checks every requested ID before inserting its results.
   return uniqueSelectedModels.map((model) => persistedModels.get(model.id) as Model)
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Credential/model setup failures are untyped; serialize and classify them before removing known secrets from diagnostics.
 export function getProviderSetupErrorDetails(error: unknown, secrets: Iterable<string>) {
   const serializedError = serializeHealthCheckError(error)
   const classification = classifyError(serializedError)
