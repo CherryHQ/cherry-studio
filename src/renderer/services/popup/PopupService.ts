@@ -75,7 +75,6 @@ class PopupService {
    * repeat call after the entry is closing (or already gone) is a no-op, which is
    * what makes the injected `resolve` safe to call from every dismissal path.
    */
-  // oxlint-disable-next-line quality/no-unknown-parameters -- PopupHost and createPopup pass results through a heterogeneous internal store; the instance ID selects the paired typed resolver.
   settle(instanceId: string, result: unknown): void {
     const entry = this.entries.find((current) => current.instanceId === instanceId)
 
@@ -119,9 +118,10 @@ class PopupService {
       kind: 'component',
       instanceId,
       open: true,
+      // SAFETY: This entry stores Component together with its original P props and R resolver; PopupHost renders that same pair.
       Component: Component as ComponentPopupEntry['Component'],
       props,
-      // oxlint-disable-next-line quality/no-unknown-parameters -- The shared store erases unrelated popup result types; this slot retains the resolver paired with this component and instance.
+      // SAFETY: This instance's component emits R; PopupHost and createPopup forward it to this captured R resolver.
       resolve: resolveFn as (result: unknown) => void
     })
 
@@ -149,7 +149,7 @@ class PopupService {
       open: true,
       confirmType,
       props,
-      // oxlint-disable-next-line quality/no-unknown-parameters -- Confirm host actions settle with booleans; the shared popup slot erases that result type alongside unrelated component popup results.
+      // SAFETY: ConfirmPopupItem resolves this entry with a boolean; its instance ID keeps the captured resolver paired with it.
       resolve: resolveFn as (result: unknown) => void
     })
 
