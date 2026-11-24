@@ -68,14 +68,14 @@ export const imageGenerationJobHandler: JobHandler<ImageGenerationJobPayload> = 
 
     if (!model) throw new Error(`Image generation job: model '${modelId}' not found for provider '${providerId}'`)
 
-    const { config, credentialReceipt } = await resolveProviderAiSdkConfig(provider, model)
+    const { config, credentialReceipt, imageTransportConfig } = await resolveProviderAiSdkConfig(provider, model)
 
     const sdkConfig = {
       ...config,
       modelId: resolveWireModelId(model, resolveEffectiveEndpoint(provider, model).endpointType)
     }
 
-    const transport = resolveImageTransport(sdkConfig.providerId, sdkConfig.modelId, sdkConfig.providerSettings)
+    const transport = resolveImageTransport(imageTransportConfig, sdkConfig.modelId)
 
     if (!transport) {
       throw new Error(
@@ -87,6 +87,7 @@ export const imageGenerationJobHandler: JobHandler<ImageGenerationJobPayload> = 
     // outlives the process that enqueued it, so every execution starts at submit.
     let urls: string[]
     const submitInput = await buildSubmitInput(input, sdkConfig, ctx.signal)
+
     // Built fresh every execution and held in memory only. Upstream persists this
     // to job metadata so a resumed run can still attribute its cost; with
     // `recovery: 'abandon'` no run outlives the process, so persisting it would be
@@ -167,12 +168,13 @@ async function buildSubmitInput(
     providerId === 'dashscope' || providerId === 'qwencloud'
       ? normalizePixelSize(input.size)
       : normalizeImageSize(input.size)
+
   return {
     modelId,
     prompt: input.prompt,
     n: input.n,
-    size: size as ImageGenerationSubmitInput['size'],
-    aspectRatio: input.aspectRatio as `${number}:${number}` | undefined,
+    size,
+    aspectRatio: input.aspectRatio,
     seed: input.seed,
     files,
     mask,
