@@ -1,4 +1,3 @@
-import type { EditorState } from '@uiw/react-codemirror'
 import dayjs from 'dayjs'
 import React, {
   memo,
@@ -14,7 +13,7 @@ import React, {
 import { ErrorBoundary } from 'react-error-boundary'
 import { useTranslation } from 'react-i18next'
 
-import { type CodeEditorHandles } from '@cherrystudio/ui'
+import { type CodeEditorHandles, type CodeEditorProps } from '@cherrystudio/ui'
 import { codeBlockHighlightStyle } from '@cherrystudio/ui/code-block'
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
@@ -98,12 +97,11 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
 
   const { t } = useTranslation()
 
-  const [document, setDocument] = useState(() => ({
-    accepted: children,
-    language,
-    stateRef: { current: null as EditorState | null },
-    epoch: 0
-  }))
+  const [document, setDocument] = useState(() => {
+    const stateRef: NonNullable<CodeEditorProps['stateRef']> = { current: null }
+
+    return { accepted: children, language, stateRef, epoch: 0 }
+  })
 
   if (document.accepted !== children || document.language !== language) {
     const echoed = document.language === language && document.stateRef.current?.sliceDoc() === children
@@ -137,6 +135,7 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
 
   const canEdit = codeEditor.enabled && editable && !isStreaming
   const hasSpecialView = SPECIAL_VIEWS.includes(language)
+  // SAFETY: SPECIAL_VIEWS comes from Object.keys of this fixed map; only members that passed includes are indexed here.
   const specialViewDefinition: SpecialViewDefinition | undefined = hasSpecialView
     ? SPECIAL_VIEW_COMPONENTS[language as keyof typeof SPECIAL_VIEW_COMPONENTS]
     : undefined
@@ -153,6 +152,7 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
       previousMode: 'special'
     })
   }
+
   const viewMode = useMemo<ViewMode>(() => {
     if (language === 'plantuml' && isStreaming) return 'source'
     if (viewState.mode === 'edit' && !canEdit) return 'source'
@@ -473,6 +473,7 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
     }
 
     const ext = getExtensionByLanguage(language)
+
     return (
       <div className="code-block-header flex h-8 items-center border-b-[0.5px] border-border-subtle bg-background-subtle px-2.5 text-xs leading-none font-medium text-muted-foreground">
         <FileIcon path={`file${ext}`} style={{ fontSize: '1.1em', marginRight: 6 }} />
