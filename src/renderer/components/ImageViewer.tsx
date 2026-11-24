@@ -121,8 +121,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
         await copyImageToClipboard(item.src)
         toast.success(t('message.copy.success'))
       } catch (error) {
-        const err = error as Error
-        logger.error(`Failed to copy image: ${err.message}`, { stack: err.stack })
+        logger.error('Failed to copy image', error)
         toast.error(t('message.copy.failed'))
       }
     },
@@ -135,8 +134,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
         await navigator.clipboard.writeText(item.src)
         toast.success(t('message.copy.success'))
       } catch (error) {
-        const err = error as Error
-        logger.error(`Failed to copy image source: ${err.message}`, { stack: err.stack })
+        logger.error('Failed to copy image source', error)
         toast.error(t('message.copy.failed'))
       }
     },
@@ -172,8 +170,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
           toast.success(t('common.saved'))
         }
       } catch (error) {
-        const err = error as Error
-        logger.error(`Failed to save image: ${err.message}`, { stack: err.stack })
+        logger.error('Failed to save image', error)
         toast.error(t('common.save_failed'))
       }
     },
@@ -253,7 +250,6 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     [displayIndex, items, resolvedContextMenuTransform, setOpen]
   )
 
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Preview actions can reject with any value; logging must preserve native errors and opaque rejection metadata.
   const onActionError = React.useCallback((error: unknown, action: ImagePreviewAction, item: ImagePreviewItem) => {
     logger.error(`Image preview action failed: ${action.id}`, {
       error,
