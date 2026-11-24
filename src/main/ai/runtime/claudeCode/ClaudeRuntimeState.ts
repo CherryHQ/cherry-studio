@@ -1,8 +1,8 @@
 import type { ClaudeControl, ClaudeResultFailure, ClaudeTaskFact } from '@cherrystudio/agent-runtime-claude-code'
+import type { MessageStats } from '@shared/data/types/message'
 import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
 
 import type { AgentRuntimeEvent } from '../types'
-import { claudeMessageStats } from './usage'
 
 export class ClaudeCodeResultError extends Error {
   readonly exitCode = 1
@@ -23,11 +23,27 @@ export class ClaudeCodeResultError extends Error {
 
 export function toAgentRuntimeEvent(control: ClaudeControl): AgentRuntimeEvent | undefined {
   switch (control.type) {
-    case 'result':
-      return {
-        type: 'message-metadata',
-        messageMetadata: { stats: claudeMessageStats(control.usage, control.reasoningTokens) }
+    case 'result': {
+      const noCacheTokens = control.usage.input_tokens ?? 0
+      const cacheReadTokens = control.usage.cache_read_input_tokens ?? 0
+      const cacheWriteTokens = control.usage.cache_creation_input_tokens ?? 0
+      // Native input_tokens excludes cache buckets; display statistics count all input tokens.
+      const inputTokens = noCacheTokens + cacheWriteTokens + cacheReadTokens
+      const outputTokens = control.usage.output_tokens ?? 0
+
+      const stats: MessageStats = {
+        inputTokens,
+        outputTokens,
+        totalTokens: inputTokens + outputTokens,
+        inputTokenDetails: { noCacheTokens, cacheReadTokens, cacheWriteTokens }
       }
+
+      if (control.reasoningTokens !== undefined) {
+        stats.outputTokenDetails = { reasoningTokens: control.reasoningTokens }
+      }
+
+      return { type: 'message-metadata', messageMetadata: { stats } }
+    }
     case 'autonomous-turn-state':
       return control.state === 'started'
         ? { ...control, origin: { kind: 'background-work' } }
