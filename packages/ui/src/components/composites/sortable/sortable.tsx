@@ -9,6 +9,7 @@ import { DragOverlay } from '@dnd-kit/react'
 import React, { type ComponentProps, useCallback, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
+import type { ItemKey } from '@cherrystudio/ui/lib/item-key'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { DragDropRoot } from './drag-drop-root'
@@ -49,7 +50,7 @@ interface SortableProps<T> {
   /** Array of sortable items */
   items: T[]
   /** Function or key to get unique identifier for each item */
-  itemKey: keyof T | ((item: T) => SortableItemId)
+  itemKey: ItemKey<T, SortableItemId>
   /** Callback when sorting is complete, receives old and new indices */
   onSortEnd: (event: { oldIndex: number; newIndex: number }) => void
   /** Callback when drag starts */
@@ -125,7 +126,12 @@ function Sortable<T>({
   accessibility
 }: SortableProps<T>) {
   const getId = useCallback(
-    (item: T) => (typeof itemKey === 'function' ? itemKey(item) : (item[itemKey] as SortableItemId)),
+    (item: T): SortableItemId => {
+      if (typeof itemKey === 'function') return itemKey(item)
+
+      // SAFETY: ItemKey only permits fields whose declared values are SortableItemId.
+      return item[itemKey] as SortableItemId
+    },
     [itemKey]
   )
 
