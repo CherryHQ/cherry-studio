@@ -256,6 +256,8 @@ export function applyMessageProjectionUpdate<S extends ProjectionState>(
   )
     return undefined
   const state = omit(update, ['patches', 'order'])
+
+  // SAFETY: Topic and child producers supply states without patches/order; omitting them retains state and revision.
   return projectPersistenceFailures({
     ...state,
     messages: update.order
