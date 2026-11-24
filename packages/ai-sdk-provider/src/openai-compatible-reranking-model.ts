@@ -76,7 +76,6 @@ export class OpenAICompatibleRerankingModel implements RerankingModelV3 {
   }
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- HTTP response.json yields unvalidated provider data; verify the envelope, document indices and finite scores before constructing SDK ranking output.
 function parseRerankResponse(body: unknown, documentCount: number): RerankRanking {
   if (typeof body !== 'object' || body === null || !('results' in body) || !Array.isArray(body.results)) {
     throw new Error('Rerank response must contain a results array')

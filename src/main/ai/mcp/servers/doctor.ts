@@ -7,7 +7,6 @@ import { getErrorMessage } from '@main/utils/error'
 
 const logger = loggerService.withContext('DoctorServer')
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Doctor tools catch arbitrary failures; expose the owned ToolError code while safely formatting other rejection values.
 function formatToolError(error: unknown): string {
   const message = getErrorMessage(error, 'Tool execution failed')
 

@@ -20,7 +20,6 @@ interface NativeBinding {
   /** The structured field name (the `ParamValues` key, `numImages → n`). */
   readonly option: string
   /** Optional wire normalization applied once during the split. */
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Image option bindings receive raw paramValues entries and validate the accepted input before normalization.
   readonly map?: (value: unknown) => string | undefined
 }
 
@@ -53,7 +52,6 @@ export const AI_SDK_NATIVE_BINDINGS = {
   seed: { option: 'seed' },
   aspectRatio: {
     option: 'aspectRatio',
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Dynamic image parameters may contain non-strings; only strings can be normalized as aspect ratios.
     map: (v: unknown) => normalizeAspectRatio(typeof v === 'string' ? v : undefined)
   }
 } as const satisfies Partial<Record<CanonicalParamKey, NativeBinding>>

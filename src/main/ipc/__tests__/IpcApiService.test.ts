@@ -38,13 +38,7 @@ function makeService(): IpcApiService {
 function registeredHandler() {
   const call = vi.mocked(ipcMain.handle).mock.calls.find((c) => c[0] === IpcChannel.IpcApi_Request)
   if (!call) throw new Error('IpcApi request handler was not registered')
-  return call[1] as (
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Admission tests pass partial sender/frame fixtures through the real sender trust gate.
-    event: unknown,
-    route: string,
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- This registered IPC entry receives raw renderer input before the router selects and parses its schema.
-    input: unknown
-  ) => ReturnType<IpcApiService['handleRequest']>
+  return call[1] as (event: unknown, route: string, input: unknown) => ReturnType<IpcApiService['handleRequest']>
 }
 
 const trustedEvent = {

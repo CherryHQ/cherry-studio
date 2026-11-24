@@ -13,7 +13,6 @@ import { isAbortError } from '@main/utils/error'
  * but says 'Request timed out' and carries `{ timeout }` data, so match the wrapped
  * reason text and the data-less shape too.
  */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- MCP operations reject arbitrary values; cancellation requires original reason identity, an AbortError, or the SDK's verified abort wrapper.
 export function isMcpCancellation(error: unknown, signal: AbortSignal): boolean {
   if (!signal.aborted) return false
 

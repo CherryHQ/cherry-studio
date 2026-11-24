@@ -19,7 +19,6 @@ class PinnedTabFeedbackService {
     this.current = { revisions: 0, closed: false }
   }
 
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Observed pinned-tab cache values may be malformed; compare the raw observation with the provider's validated repair result.
   observe(episode: PinnedTabFeedbackEpisode, value: unknown, preparedValue: readonly Tab[]): 'accepted' | 'tripped' {
     // Only reconciliation the provider still owes is feedback; a value already equal
     // to the prepared one was written by someone else and is not bounded here.

@@ -2,7 +2,6 @@ import { offloadMarker } from '../core/context/offload'
 import type { HostPorts, OutputFile } from '../ports/host'
 
 /** The text a rejection carries, for results that report a host failure. */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Host output-store/verifier calls may reject with any value; unreadable diagnostics must still produce a failure result.
 export const reasonOf = (error: unknown): string => {
   try {
     return String(error instanceof Error ? error.message : error)

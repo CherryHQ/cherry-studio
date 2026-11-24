@@ -1,5 +1,11 @@
 import type { LoggerService } from '@main/core/logger/LoggerService'
-import type { JobError, JobScheduleSnapshot, JobSnapshot, JobStatus } from '@shared/data/api/schemas/jobs'
+import type {
+  JobError,
+  JobScheduleSnapshot,
+  JobSnapshot,
+  JobStatus,
+  TerminalJobStatus
+} from '@shared/data/api/schemas/jobs'
 import type { CatchUpPolicy, RetryPolicy, Trigger } from '@shared/data/api/schemas/jobs'
 import type { Serializable } from '@shared/types/serializable'
 
@@ -39,7 +45,6 @@ export interface JobContext<TPayload = unknown> {
    * Report progress (0-100) with optional free-shape detail. Reaches the
    * renderer via CacheService.subscribeSharedChange at jobs.progress.${jobId}.
    */
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Job kinds own their progress-detail shapes; the scheduler transports those optional details without interpreting business fields.
   reportProgress(progress: number, detail?: unknown): void
   /** Logger pre-bound to { jobId, type }. */
   logger: LoggerService
@@ -114,6 +119,8 @@ export interface JobHandler<TPayload = unknown> {
 /** Strongly-typed handler for a registered job type. */
 export type JobHandlerFor<K extends JobType> = JobHandler<JobPayloadOf<K>>
 
+export type TerminalJobSnapshot = JobSnapshot & { status: TerminalJobStatus }
+
 /** Result of `jobManager.enqueue` — id + initial snapshot + terminal promise. */
 export interface JobHandle {
   id: string
@@ -125,7 +132,7 @@ export interface JobHandle {
    * (does not reject) — callers that await across shutdown should race with
    * an external timeout.
    */
-  finished: Promise<JobSnapshot>
+  finished: Promise<TerminalJobSnapshot>
 }
 
 /**

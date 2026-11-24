@@ -112,7 +112,6 @@ export class ClaudeOwner {
     private readonly config: ClaudeSessionOptions,
     sessionId: string,
     private readonly fresh: boolean,
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- SDK, archive and observer failures can be arbitrary rejection values; forward them unchanged to the runtime reporter.
     private readonly report: (error: unknown) => void,
     private readonly bind: (sessionId: string) => void
   ) {
@@ -275,19 +274,21 @@ export class ClaudeOwner {
             includePartialMessages: true,
             forwardSubagentText: true,
             spawnClaudeCodeProcess: (options) => {
-              const child = nativeSpawn
-                ? nativeSpawn(options)
-                : spawn(options.command, options.args, {
-                    cwd: options.cwd,
-                    env: options.env,
-                    signal: options.signal,
-                    stdio: ['pipe', 'pipe', 'pipe'],
-                    windowsHide: true
-                  })
+              let child: ReturnType<NonNullable<typeof nativeSpawn>>
 
-              if (!nativeSpawn && 'stderr' in child) {
-                const stderr = child.stderr as NodeJS.ReadableStream
-                stderr.on('data', (data: Buffer) => this.config.stderr?.(data.toString()))
+              if (nativeSpawn) {
+                child = nativeSpawn(options)
+              } else {
+                const nodeChild = spawn(options.command, options.args, {
+                  cwd: options.cwd,
+                  env: options.env,
+                  signal: options.signal,
+                  stdio: ['pipe', 'pipe', 'pipe'],
+                  windowsHide: true
+                })
+
+                nodeChild.stderr.on('data', (data: Buffer) => this.config.stderr?.(data.toString()))
+                child = nodeChild
               }
 
               this.exit = new Promise<void>((resolve) => {
@@ -971,7 +972,11 @@ export class ClaudeOwner {
           const parentView = this.projection(sessionId, parentId ?? undefined)
           const call = parentView.spawnCall(toolCallId)
           if (call) {
-            const description = (call.input as { description?: unknown })?.description
+            const input = call.input
+
+            const description =
+              typeof input === 'object' && input !== null && 'description' in input ? input.description : undefined
+
             task.origin = { toolCallId, ...(typeof description === 'string' && { description }) }
           }
         }

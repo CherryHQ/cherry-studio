@@ -1,5 +1,6 @@
 import type OpenAI from '@cherrystudio/openai'
 import type { LivePartPatch } from '@shared/ai/messageProjection'
+import type { MultiModelMessageStyle } from '@shared/data/preference/preferenceTypes'
 import type { CherryUIMessage, CherryMessagePart } from '@shared/data/types/message'
 
 export interface ProjectionPartReader {
@@ -65,7 +66,7 @@ export interface MessageUiState {
   foldSelected?: boolean
   /** Active reply when browsing was saved; ignore the selection after branch navigation. */
   foldSelectedBranchId?: string | null
-  multiModelMessageStyle?: string
+  multiModelMessageStyle?: MultiModelMessageStyle
   useful?: boolean
   disclosures?: Record<string, boolean>
 }

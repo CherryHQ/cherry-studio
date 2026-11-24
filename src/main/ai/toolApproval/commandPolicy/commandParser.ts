@@ -78,7 +78,6 @@ export function initializeCommandParser(): Promise<void> {
     ])
 
     languages = { bash, powershell }
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Tree-sitter loading can reject arbitrary values; clear the cached attempt and rethrow the same failure so initialization can retry.
   })().catch((error: unknown) => {
     initialization = undefined
     throw error

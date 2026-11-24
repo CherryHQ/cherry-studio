@@ -271,7 +271,6 @@ function markUnscheduledLeafItemsFailed(
   baseId: string,
   leafItems: KnowledgeItem[],
   completedSchedulingLeafIds: Set<string>,
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Scheduling can reject arbitrary values; safe formatting must still allow every unscheduled leaf to be marked failed.
   originalError: unknown
 ): void {
   const message = getErrorMessage(originalError, 'Knowledge child scheduling failed')

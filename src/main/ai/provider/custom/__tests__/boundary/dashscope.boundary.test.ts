@@ -494,7 +494,7 @@ describe('DashScope newly registered and dated image models', () => {
       modelId: 'z-image-turbo',
       prompt: 'landscape scene',
       n: 1,
-      size: '1536×1024' as ImageGenerationSubmitInput['size'],
+      size: '1536×1024',
       modelDescriptor: syncDescriptor('z-image-turbo', 'generate'),
       providerParams: {}
     })

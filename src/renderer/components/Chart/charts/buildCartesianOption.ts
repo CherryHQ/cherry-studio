@@ -6,10 +6,10 @@ import type { ChartTheme } from '../useChartTheme'
 // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Nested ECharts options retain arbitrary native fields and formatter callbacks; toOptionObject checks each container before mergeAxis reads or spreads it.
 type OptionObject = Record<string, unknown>
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Nested chart options may be absent or nonrecord values; merge only nonarray objects and preserve formatter callbacks.
 export function toOptionObject(value: unknown): OptionObject {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
 
+  // SAFETY: The container is a non-null, nonarray object; every field stays unknown rather than being claimed as a validated ECharts option.
   return value as OptionObject
 }
 

@@ -16,10 +16,24 @@ import {
   findKeybindingConflicts,
   getCommandAccelerator,
   getCommandDefaultShortcutPreference,
+  isPlatformSupported,
   resolveCommandByKeybinding,
   resolveCommandKeybinding,
   resolveCommandShortcutPreference
 } from '../keybindings'
+
+describe('isPlatformSupported', () => {
+  it.each([
+    { platform: 'darwin', supported: true },
+    { platform: 'linux', supported: false },
+    { platform: 'freebsd', supported: false },
+    { platform: undefined, supported: true },
+    { platform: '', supported: true }
+  ])('preserves restrictions and fallback for platform $platform', ({ platform, supported }) => {
+    expect(isPlatformSupported({ supportedPlatforms: ['darwin'] }, platform)).toBe(supported)
+    expect(isPlatformSupported({}, platform)).toBe(true)
+  })
+})
 
 const testRule = (
   command: CommandId,
@@ -119,6 +133,17 @@ describe('command shortcut preferences', () => {
 })
 
 describe('resolveCommandKeybinding', () => {
+  it.each(['freebsd', 'constructor'])('keeps platform restrictions and base bindings for %s', (platform) => {
+    expect(getCommandDefaultShortcutPreference('tab.open_1', platform)?.binding).toEqual(['Alt', '1'])
+    expect(
+      resolveCommandKeybinding({
+        command: 'screenshot.capture',
+        context: { 'feature.screenshot.enabled': true },
+        platform
+      })
+    ).toBeUndefined()
+  })
+
   it('uses user preference when provided', () => {
     const resolved = resolveCommandKeybinding({
       command: 'topic.create',

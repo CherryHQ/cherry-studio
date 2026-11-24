@@ -115,7 +115,6 @@ export function openSpeechStream(
     }
   }
 
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Stream parsing can throw arbitrary values; expose only stable native error codes after joining helper closure.
   async function fail(error: unknown): Promise<never> {
     const terminalError = stop(error instanceof SystemSpeechError ? error.code : 'native_helper_failed')
     await closed

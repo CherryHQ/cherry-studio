@@ -31,6 +31,7 @@ export async function checkCatalogCompatibility(options: CompatibilityCheckOptio
     )
   }
 
+  // SAFETY: Frozen vN modules bundle compatibilityValidatorEntry.ts, which owns these exports; the reported schema version is checked below.
   const validator = (await import(pathToFileURL(validatorPath).href)) as FrozenValidator
 
   if (validator.schemaVersion !== schemaVersion) {
@@ -47,7 +48,6 @@ const isCommandLine = process.argv[1] && path.resolve(process.argv[1]) === scrip
 if (isCommandLine) {
   void checkCatalogCompatibility()
     .then(() => console.log(`Catalog is compatible with frozen registry schema v${REGISTRY_SCHEMA_VERSION}`))
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- A dynamically loaded frozen validator may reject with any value; the CLI reports the failure and exits nonzero.
     .catch((error: unknown) => {
       console.error(error instanceof Error ? error.message : error)
       process.exitCode = 1

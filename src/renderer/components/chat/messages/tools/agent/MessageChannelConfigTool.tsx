@@ -1,13 +1,13 @@
 import { useMemo } from 'react'
 
 import ImageBlock from '@renderer/components/chat/messages/blocks/ImageBlock'
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
 
 import { getChannelAuthQrResult } from '../channelConfigTool'
+import type { ToolResponseLike } from '../toolResponse'
 import { useToolResponsePreview } from '../useToolResponsePreview'
 import { AgentExecutionTimeline } from './AgentExecutionTimeline'
 
-export function MessageChannelConfigTool({ toolResponse: originalResponse }: { toolResponse: NormalToolResponse }) {
+export function MessageChannelConfigTool({ toolResponse: originalResponse }: { toolResponse: ToolResponseLike }) {
   const { toolResponse } = useToolResponsePreview(originalResponse)
   const qrResult = useMemo(() => getChannelAuthQrResult(toolResponse), [toolResponse])
 

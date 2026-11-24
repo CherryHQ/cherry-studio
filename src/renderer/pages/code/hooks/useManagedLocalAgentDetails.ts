@@ -158,7 +158,7 @@ export function useManagedLocalAgentDetails(selectedCliTool: CodeCli.OPENCLAW | 
           }
           return await configPanel.selectModel(option.provider, option.model.id)
         } catch (error) {
-          logger.error('Failed to select managed Agent model', error as Error)
+          logger.error('Failed to select managed Agent model', error)
           toast.error(t('code.apply_failed'))
           return false
         } finally {

@@ -5,11 +5,12 @@
 import type { RemoteErrorShape } from './frames'
 
 /** Flattens any thrown value into the clone-safe subset the wire carries. */
-// oxlint-disable-next-line quality/no-unknown-parameters -- Handler rejections and uncaught child failures can be any value; extract only clone-safe error fields under a serialization guard.
 export function toRemoteError(error: unknown): RemoteErrorShape {
   try {
     if (error instanceof Error) {
-      const code = (error as { code?: unknown }).code
+      // oxlint-disable-next-line quality/no-reflect-get -- Error codes may be virtual Proxy fields; the serialization guard contains unreadable properties and checks the primitive result below.
+      const code = Reflect.get(error, 'code')
+
       const shape: RemoteErrorShape = { name: String(error.name || 'Error'), message: String(error.message) }
 
       if (typeof error.stack === 'string') shape.stack = error.stack
@@ -27,7 +28,6 @@ export function toRemoteError(error: unknown): RemoteErrorShape {
   }
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Non-Error rejection values need diagnostic text; toRemoteError also catches failures from the final String fallback.
 function safeStringify(value: unknown): string {
   try {
     return JSON.stringify(value) ?? String(value)
@@ -38,12 +38,9 @@ function safeStringify(value: unknown): string {
 
 /** Rebuilds a plain Error from a remote shape; custom prototypes are deliberately not reconstructed. */
 export function fromRemoteError(remote: RemoteErrorShape): Error & { code?: string | number } {
-  const error = new Error(remote.message) as Error & { code?: string | number }
-  error.name = remote.name
-
-  if (remote.stack !== undefined) error.stack = remote.stack
-
-  if (remote.code !== undefined) error.code = remote.code
-
-  return error
+  return Object.assign(new Error(remote.message), {
+    name: remote.name,
+    ...(remote.stack !== undefined && { stack: remote.stack }),
+    ...(remote.code !== undefined && { code: remote.code })
+  })
 }

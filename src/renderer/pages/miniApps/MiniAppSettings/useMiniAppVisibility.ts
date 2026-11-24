@@ -18,7 +18,6 @@ const logger = loggerService.withContext('useMiniAppVisibility')
  * what happened.
  */
 function reportFailure(t: (key: string) => string, fallbackKey: string) {
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Mini-app status/reorder mutations may reject any value; DataApi guards own structured-error recognition.
   return (err: unknown) => {
     const e = toDataApiError(err)
 

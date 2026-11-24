@@ -155,6 +155,34 @@ required service tier.`,
       await expect(diagnoseError(makeError(), 'en')).rejects.toThrow(diagnosisUnavailable)
     })
 
+    it.each([
+      { summary: 42, steps: [] },
+      { summary: 'Failure', steps: [42] },
+      { summary: 'Failure', steps: [{}] },
+      { summary: 'Failure', category: {}, steps: [] },
+      { summary: 'Failure', explanation: [], steps: [] }
+    ])('rejects malformed diagnostic fields instead of persisting them: %j', async (response) => {
+      respondWith(JSON.stringify(response))
+      await expect(diagnoseError(makeError(), 'en')).rejects.toThrow(diagnosisUnavailable)
+    })
+
+    it('normalizes supported step forms and missing optional diagnostic text', async () => {
+      respondWith(
+        JSON.stringify({
+          summary: 'Failure',
+          category: null,
+          explanation: '',
+          steps: ['Retry', { text: 'Check access' }]
+        })
+      )
+      await expect(diagnoseError(makeError(), 'en')).resolves.toEqual({
+        summary: 'Failure',
+        category: 'unknown',
+        explanation: 'Failure',
+        steps: [{ text: 'Retry' }, { text: 'Check access' }]
+      })
+    })
+
     it('uses the configured default model for a detailed diagnosis', async () => {
       respondWith(JSON.stringify({ summary: 'Error', explanation: 'Something went wrong.', steps: [] }))
 

@@ -9,7 +9,6 @@ export function isSettingsPath(value: unknown): value is SettingsPath {
   )
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Navigation inputs must be checked against allowed settings routes before choosing a fallback.
 export function normalizeSettingsPath(value: unknown): SettingsPath {
   return isSettingsPath(value) ? value : DEFAULT_SETTINGS_PATH
 }

@@ -51,7 +51,6 @@ function queritUrl(apiHost: string, endpoint: 'search' | 'contents'): string {
   return url.toString()
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Querit HTTP JSON must pass its status schema, including numeric-string status codes, before classification.
 function checkQueritError(context: ProtocolContext, value: unknown): void {
   const parsed = QueritStatusSchema.safeParse(value)
 

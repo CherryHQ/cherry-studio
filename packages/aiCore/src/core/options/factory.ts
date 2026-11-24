@@ -3,7 +3,6 @@ import type { TypedProviderOptions } from './types'
 // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- SDK-specific options include opaque fields such as Anthropic fallback thinking/output_config; merging preserves their values without recursively validating them as JSON.
 type ProviderOptionObject = Record<string, unknown>
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Nested SDK option values can be opaque; only distinguish mergeable objects from scalars and arrays here.
 const isPlainObject = (value: unknown): value is ProviderOptionObject => {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

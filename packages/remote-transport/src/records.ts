@@ -32,7 +32,6 @@ const decoder = new TextDecoder('utf-8', { fatal: true })
 export const binaryRecordBytes = uploadTransferLimits.chunkBytes + uploadTransferLimits.headerBytes + 3
 
 // Preserve reserved keys and optional-field omission without rebuilding wire objects.
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Public outbound records are unvalidated JavaScript values; reject lossy values before JSON serialization.
 function validateControlInput(value: unknown, ancestors = new Set<object>()): void {
   if (value === null || typeof value === 'boolean' || typeof value === 'string') return
 
@@ -58,7 +57,6 @@ function validateControlInput(value: unknown, ancestors = new Set<object>()): vo
   ancestors.delete(value)
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- A public send can contain binary uploads or control values; each branch validates its own wire representation.
 export function encodeRecord(value: unknown): Uint8Array {
   if (isUploadChunk(value)) {
     const { bytes, ...input } = value

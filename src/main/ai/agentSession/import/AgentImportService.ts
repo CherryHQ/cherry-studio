@@ -204,7 +204,7 @@ export class AgentImportService extends BaseService {
     this.save(operation)
     const done = this.run(operation, controller.signal)
       .catch((error) => {
-        logger.error('Failed to persist import progress', error as Error)
+        logger.error('Failed to persist import progress', error)
       })
       .finally(() => this.runs.delete(id))
     this.runs.set(id, { controller, done })

@@ -9,7 +9,6 @@ import type {
 
 export const DEFAULT_WEB_SEARCH_CUTOFF_LIMIT = 2000
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Stored search limits must be checked for finite positive numbers without coercion.
 export function normalizeWebSearchCutoffLimit(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : DEFAULT_WEB_SEARCH_CUTOFF_LIMIT
 }

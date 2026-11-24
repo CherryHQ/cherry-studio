@@ -79,7 +79,7 @@ export function ResultSaveToNotesButton({ selectedText, resultText }: { selected
       await exportContentToNotes(title, content, notesPath)
     } catch (error) {
       // exportContentToNotes owns the user-facing error toast.
-      logger.error('Failed to save selection result to Notes', error as Error)
+      logger.error('Failed to save selection result to Notes', error)
     } finally {
       savingRef.current = false
       if (mountedRef.current) {

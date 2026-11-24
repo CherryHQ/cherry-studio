@@ -4,11 +4,11 @@
  * The model supplies a prompt, model-supported canonical parameters, and optional image references.
  * The actual generation/editing (painting-model resolution, vendor
  * mapping, persistence) lives in the shared `painting` core so the Claude Code
- * MCP bridge runs the exact same logic; this file is just the AI-SDK `dynamicTool()`
+ * MCP bridge runs the exact same logic; this file is just the AI-SDK dynamic-tool
  * wrapper.
  */
 
-import { dynamicTool } from 'ai'
+import { tool } from 'ai'
 
 import { artifactService } from '@data/services/ArtifactService'
 import { loggerService } from '@logger'
@@ -45,11 +45,12 @@ function recordTopicImages(topicId: string, files: readonly { id: string }[]): v
 function buildGenerateImageTool(configuredModel?: ConfiguredPaintingModel) {
   const inputSchema = buildGenerateImageToolSchema(configuredModel?.support)
 
-  return dynamicTool({
+  return tool<unknown, PaintingResult>({
+    type: 'dynamic',
     description: GENERATE_IMAGE_DESCRIPTION,
     inputSchema,
     execute: async (input, options) => {
-      const parsed = inputSchema.parse(input) as GenerateImageToolInput
+      const parsed = inputSchema.parse(input)
       const { request } = getToolCallContext(options)
       const output =
         configuredModel === undefined
@@ -58,7 +59,7 @@ function buildGenerateImageTool(configuredModel?: ConfiguredPaintingModel) {
       if (request.topicId && !isPaintingError(output)) recordTopicImages(request.topicId, output)
       return output
     },
-    toModelOutput: ({ output }) => paintingModelOutput(output as PaintingResult)
+    toModelOutput: ({ output }) => paintingModelOutput(output)
   })
 }
 

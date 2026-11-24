@@ -10,7 +10,7 @@ export function isGatewayBindPermissionError(error: unknown): error is NodeJS.Er
   )
 }
 
-/* oxlint-disable quality/no-unknown-parameters, quality/no-unknown-returns, quality/no-known-value-widening -- Listen promises can reject with any value; translate only recognized permission errors and preserve every other rejection by identity. */
+/* oxlint-disable quality/no-unknown-returns, quality/no-known-value-widening -- Listen promises can reject with any value; translate only recognized permission errors and preserve every other rejection by identity. */
 export function mapGatewayBindError(
   error: unknown,
   endpoint: { host: string; port: number },
@@ -28,4 +28,4 @@ export function mapGatewayBindError(
 
   return new Error(message, { cause: error })
 }
-/* oxlint-enable quality/no-unknown-parameters, quality/no-unknown-returns, quality/no-known-value-widening */
+/* oxlint-enable quality/no-unknown-returns, quality/no-known-value-widening */

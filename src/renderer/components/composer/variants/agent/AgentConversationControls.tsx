@@ -14,6 +14,7 @@ import { AgentSelector } from '@renderer/components/resourceCatalog/selectors'
 import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
 import { useProviderDisplayName } from '@renderer/hooks/useProvider'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
+import { getEventTargetElement } from '@renderer/utils/dom'
 import { getProviderDisplayNameById } from '@renderer/utils/naming'
 import { cn } from '@renderer/utils/style'
 import type { LocalAgentSessionView } from '@shared/ai/localAgent'
@@ -343,7 +344,7 @@ function WorkspaceControl({
       disabled={!onWorkspaceChange || workspaceChanging}
       aria-label={workspaceWarning}
       onClick={(event) => {
-        const target = event.target as Element | null
+        const target = getEventTargetElement(event.target)
 
         if (!canQuickClearWorkspace || !target?.closest('[data-clear-workspace-button]')) {
           return

@@ -433,7 +433,6 @@ async function resolveGithubCommit(
 ): Promise<{ ref: string; namespace: 'heads' | 'tags' | null; oid: string; target: GithubSkillTarget }> {
   const gitCommand = await resolveGitCommand()
 
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Git failures remain unchanged unless the owned output-limit error requires actionable repository context.
   const output = await runGit(gitCommand, ['ls-remote', '--heads', '--tags', '--', repoUrl]).catch((error: unknown) => {
     if (!(error instanceof CommandOutputLimitError)) throw error
     throw new Error(`${repoUrl} lists too many branches and tags to resolve "${refAndPath.join('/')}"`, {
@@ -448,6 +447,7 @@ async function resolveGithubCommit(
 
     if (!oid || !match || fullName.endsWith('^{}')) return []
 
+    // SAFETY: The matched regex restricts capture 1 to heads or tags; RegExpMatchArray does not preserve that literal union.
     return [{ oid, namespace: match[1] as 'heads' | 'tags', name: match[2] }]
   })
 
@@ -586,7 +586,7 @@ function assertGithubTargetTree(
 
   assertNoFoldedPathCollisions(entryPaths)
 
-  if (!entryPaths.some((entryPath) => descriptorFileNames.includes(entryPath as SkillDescriptorFileName))) {
+  if (!entryPaths.some((entryPath) => descriptorFileNames.some((descriptor) => descriptor === entryPath))) {
     throw missingDescriptorError(target, descriptorFileNames)
   }
 

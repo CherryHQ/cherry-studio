@@ -37,7 +37,7 @@ export function enrichLocalAgentModels(models: CatalogModel[], presetId?: string
       }
     })
   } catch (error) {
-    logger.warn('Failed to resolve local agent model display metadata', error as Error, { presetId })
+    logger.warn('Failed to resolve local agent model display metadata', error, { presetId })
     return models
   }
 }

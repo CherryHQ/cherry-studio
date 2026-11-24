@@ -1,5 +1,4 @@
 /** Validate a display candidate without rewriting the text the runtime supplied. */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Runtime suggestion candidates are untrusted; this boundary rejects unsafe text without rewriting valid input.
 export function promptSuggestionForDisplay(value: unknown): string {
   if (typeof value !== 'string' || value.length > 262_144) return ''
   const checked = value.normalize('NFC').trim()

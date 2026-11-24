@@ -87,7 +87,6 @@ export function createClaudeCodeProcessExitError(
 }
 
 /** Preserve interrupted output only when native abortion or a truncated JSON frame proves the boundary. */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Process and stream failures are untyped; only verified string diagnostics can establish a truncated JSON frame.
 export function canSalvageClaudeOutput(error: unknown, bufferedChars: number, aborted: boolean): boolean {
   if (aborted) return true
 

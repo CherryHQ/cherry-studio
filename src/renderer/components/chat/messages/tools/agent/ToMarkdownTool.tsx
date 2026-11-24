@@ -10,7 +10,6 @@ import { SkeletonValue } from '../shared/GenericTools'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import ToolHeader from '../ToolHeader'
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Partial streamed arguments and historical tool inputs are unparsed; display a path only after checking its nonblank string field.
 function readSourcePath(input: unknown): string | undefined {
   if (!input || typeof input !== 'object' || Array.isArray(input) || !('path' in input)) return undefined
   const value = input.path
@@ -19,7 +18,6 @@ function readSourcePath(input: unknown): string | undefined {
 }
 
 /** The tool answers with a JSON receipt — the converted Markdown stays on disk, out of context. */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Runtime and stored results first need MCP envelope validation; validate the JSON text against the tool-owned receipt schema before rendering statistics.
 function parseReceipt(output: unknown): ToMarkdownOutput | null {
   const result = CallToolResultSchema.safeParse(output)
 

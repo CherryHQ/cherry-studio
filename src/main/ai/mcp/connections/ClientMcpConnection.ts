@@ -420,7 +420,6 @@ export class ClientMcpConnection implements McpConnection {
     return tools
   }
 
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Callers pass heterogeneous tool inputs; the MCP schema validates the argument envelope before transport.
   public async callTool(name: string, args: unknown, options: McpCallToolOptions): Promise<CallToolResult> {
     return this.withRequestContext(options, async (signal) => {
       const params = CallToolRequestParamsSchema.parse({

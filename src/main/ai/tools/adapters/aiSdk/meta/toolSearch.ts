@@ -101,7 +101,6 @@ export function createToolSearchTool(
   })
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- SDK model-output adapters can receive saved opaque results; ToolSearchOutputSchema must validate them before formatting.
 function formatSearchForModel(output: unknown): string {
   const parsed = ToolSearchOutputSchema.safeParse(output)
 

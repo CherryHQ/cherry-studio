@@ -9,7 +9,6 @@ export class RuntimeMessageStream {
   private controller!: ReadableStreamDefaultController<UIMessageChunk>
   private readonly reading: Promise<void>
   private pending = Promise.resolve<RuntimeMessage | undefined>(undefined)
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- The SDK reader may reject with any value; each append receipt must receive that exact reason.
   private receipt?: { revision: number; resolve(message: RuntimeMessage): void; reject(error: unknown): void }
   private revision = 0
   private failure?: { error: unknown }

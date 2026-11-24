@@ -73,7 +73,6 @@ export function getKokoroTtsStatus(signal?: AbortSignal): LocalVoiceStatus {
   }
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Native inference, filesystem and utility-process failures have heterogeneous shapes; convert verified model/process codes into bounded voice reasons.
 function normalizeFailure(error: unknown, signal?: AbortSignal): VoiceRuntimeError {
   if (signal?.aborted) return new VoiceRuntimeError('aborted')
 

@@ -24,7 +24,6 @@ export const SKILL_SEARCH_FAILED_ERROR = SHARED_SKILL_SEARCH_FAILED_ERROR
 // Fetch helpers
 // ===========================================================================
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- HTTP JSON is untyped; the supplied parser validates it immediately after decoding.
 async function fetchJson<TResult>(url: string, parse: (raw: unknown) => TResult): Promise<TResult> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
