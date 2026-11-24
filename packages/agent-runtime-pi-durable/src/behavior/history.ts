@@ -15,7 +15,6 @@ import {
   type Page,
   type TaskRecord,
   type TaskId,
-  type ToolTaskInput,
   type Tx
 } from '@earendil-works/pi-durable'
 
@@ -29,7 +28,36 @@ import {
   type UsageFact
 } from '@cherrystudio/agent-behavior'
 import type { GoalOwner } from '@cherrystudio/agent-behavior'
-import { runtimeId, type JsonValue, type ThreadId } from '@cherrystudio/agent-runtime'
+import { runtimeId, type ItemId, type JsonValue, type ThreadId } from '@cherrystudio/agent-runtime'
+
+export function toolCallIdentity(task: Pick<TaskRecord<JsonValue, JsonValue, JsonValue>, 'version' | 'input'>) {
+  const input = task.input
+
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return undefined
+  const kind = 'kind' in input ? input.kind : undefined
+  const assistant = 'assistant' in input ? input.assistant : undefined
+
+  if (kind === 'model' || (task.version === 1 && kind === undefined))
+    return 'callId' in input && typeof input.callId === 'string'
+      ? {
+          kind: 'model' as const,
+          id: input.callId,
+          assistant:
+            typeof assistant === 'number' && Number.isSafeInteger(assistant) && assistant >= 0 ? assistant : undefined
+        }
+      : undefined
+
+  if (kind !== 'nested') return undefined
+  const call = 'call' in input ? input.call : undefined
+
+  return typeof call === 'object' &&
+    call !== null &&
+    !Array.isArray(call) &&
+    'id' in call &&
+    typeof call.id === 'string'
+    ? { kind: 'nested' as const, id: call.id }
+    : undefined
+}
 
 export const threadId = (id: ConversationId): ThreadId => runtimeId(String(id))
 
@@ -58,7 +86,17 @@ export function conversationId(thread: ThreadId): ConversationId {
   if (!Number.isSafeInteger(id) || id < 0 || String(id) !== thread)
     throw new Error(`Invalid Durable conversation ${thread}`)
 
+  // SAFETY: The SDK has no public numeric brand constructor; this canonical safe integer is used for a native conversation lookup.
   return id as ConversationId
+}
+
+export function entryId(item: ItemId): EntryId {
+  const id = Number(item)
+
+  if (!Number.isSafeInteger(id) || id < 0 || String(id) !== item) throw new Error(`Invalid Durable entry ${item}`)
+
+  // SAFETY: The SDK has no public numeric brand constructor; the canonical entry ID is resolved by the native history lookup.
+  return id as EntryId
 }
 
 export async function pages<T>(read: (cursor?: Cursor) => Promise<Page<T, Cursor>>): Promise<T[]> {
@@ -86,8 +124,6 @@ function summaryUsage(entry: EntryRecord) {
 }
 
 type Task = TaskRecord<JsonValue, JsonValue, JsonValue>
-type AssistantItem = Extract<HistoryEntry, { kind: 'assistant' }>
-type ToolResultItem = Extract<HistoryEntry, { kind: 'tool-result' }>
 type Usage = { -readonly [K in keyof UsageFact]: number }
 
 export const ZERO_USAGE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, costUsd: 0 }
@@ -101,8 +137,9 @@ function addUsage(total: Usage, usage: UsageFact) {
   total.costUsd += usage.costUsd
 }
 
-export function taskRun(task: Task): TaskId {
-  return (task.input as GenerationInput).runId ?? task.id
+export function taskRun(task: TaskRecord<JsonValue, JsonValue, JsonValue>): TaskId {
+  // SAFETY: Callers select SDK-owned generation records; runId is their optional native ID, while historical {} uses task.id.
+  return (task.input as Pick<GenerationInput, 'runId'>).runId ?? task.id
 }
 
 /**
@@ -154,7 +191,6 @@ export class HistoryFold {
       while (ids.length < number - 1) ids.push(undefined)
       ids.push(run)
     }
-
     return ids
   }
 
@@ -169,13 +205,14 @@ export class HistoryFold {
     if (task.conversationId === this.owner && task.kind === 'cherry.behavior-job' && task.state.status !== 'terminal')
       this.jobs.set(task.id, task)
     if (task.kind !== ToolTask.definition.name) return
-    const input = task.input as ToolTaskInput
-    if (input.kind !== 'model') return
-    const call = `${input.assistant}:${input.callId}`
+    const input = toolCallIdentity(task)
+    if (input?.kind !== 'model' || input.assistant === undefined) return
+    const call = `${input.assistant}:${input.id}`
     const key = String(task.id)
     this.#toolTasks.set(call, key)
     for (const { at, index } of this.#calls.get(call) ?? []) {
-      const item = this.history[at] as AssistantItem
+      const item = this.history[at]
+      if (item?.kind !== 'assistant') continue
       this.history[at] = {
         ...item,
         toolCalls: item.toolCalls.map((fact, position) =>
@@ -183,11 +220,11 @@ export class HistoryFold {
         )
       }
     }
-    for (const assignment of this.#assignments.get(input.callId) ?? [])
-      if (assignment.call === call) assignment.key = key
-    for (const at of this.#fallbacks.get(input.callId) ?? []) {
-      const item = this.history[at] as ToolResultItem
-      this.history[at] = { ...item, callKey: callKeyOf(this.#resolve(input.callId, at) ?? input.callId) }
+    for (const assignment of this.#assignments.get(input.id) ?? []) if (assignment.call === call) assignment.key = key
+    for (const at of this.#fallbacks.get(input.id) ?? []) {
+      const item = this.history[at]
+      if (item?.kind !== 'tool-result') continue
+      this.history[at] = { ...item, callKey: callKeyOf(this.#resolve(input.id, at) ?? input.id) }
     }
   }
 
@@ -203,7 +240,6 @@ export class HistoryFold {
           : message.content.flatMap((part) => (part.type === 'text' ? [part.text] : []))
       )
       .join('\n')
-
     const decoded = decodeEntry({ id, kind: entry.kind, data: entry.data, text })
     if (decoded) {
       if (decoded.kind !== 'record' || entry.conversationId === this.owner) this.#push(decoded)
@@ -284,8 +320,18 @@ export class HistoryFold {
   }
 
   #addOwn(entry: EntryRecord) {
-    const data = entry.data as { key?: string; cherryRun?: number } | undefined
-    if (data?.key && data.cherryRun !== undefined) this.reservations.push({ key: data.key, run: data.cherryRun })
+    const data = entry.data
+    if (
+      typeof data === 'object' &&
+      data !== null &&
+      !Array.isArray(data) &&
+      typeof data.key === 'string' &&
+      data.key &&
+      typeof data.cherryRun === 'number' &&
+      Number.isSafeInteger(data.cherryRun) &&
+      data.cherryRun >= 1
+    )
+      this.reservations.push({ key: data.key, run: data.cherryRun })
     if (!AssistantEntry.is(entry) && !CompactionEntry.is(entry)) return
     const runId = entry.data.runId
     if (runId === undefined) return
@@ -349,13 +395,12 @@ async function catchUp(tx: Tx, fold: HistoryFold) {
     fold.generation = (await tx.task(fold.generation.id))!
   const after = fold.ends.at(-1)?.entry
   let cursor: Cursor | undefined
-
   do {
     const page = await tx.scanEntries(
       {
         conversationId: fold.owner,
         order: 'ascending',
-        ...(after !== undefined && { minEntryId: (after + 1) as EntryId })
+        ...(after !== undefined && { minEntryId: entryId(runtimeId(String(after + 1))) })
       },
       256,
       cursor
@@ -434,6 +479,7 @@ export async function readFacts(
   const inbox = await tx.doc(InboxDoc, id)
   const record = (await tx.conversation(id))!
   const origin = fold.origins.findLast((item) => item.at < end)?.value
+
   const children = new Map<
     ThreadId,
     { running: boolean; runUsage: UsageFact[]; lastItem: ReturnType<typeof runtimeId<'item'>> }
@@ -455,6 +501,7 @@ export async function readFacts(
       const usage = run === undefined ? undefined : childFold.usage.get(run)
       if (usage) addUsage(runUsage[index], usage)
     })
+
     children.set(child, {
       running: childLive.run !== undefined,
       runUsage,
@@ -464,10 +511,20 @@ export async function readFacts(
 
   const keysSeen = new Set(history.flatMap((entry) => ('key' in entry && entry.key ? [entry.key] : [])))
   for (const task of fold.jobs.values()) {
-    const input = task.input as { key?: string }
-    if (task.abortReason !== 'restart' && !abandoned.has(task.id) && input.key) keysSeen.add(input.key)
+    const input = task.input
+
+    if (typeof input !== 'object' || input === null || Array.isArray(input)) continue
+    if (
+      task.abortReason !== 'restart' &&
+      !abandoned.has(task.id) &&
+      'key' in input &&
+      typeof input.key === 'string' &&
+      input.key
+    )
+      keysSeen.add(input.key)
   }
   const outcome = fold.generation?.state.outcome
+
   const liveFacts: ConversationFacts['live'] = {
     idle: !live.run && inbox.items.length === 0,
     leftoverInputs: live.run ? 0 : inbox.items.filter((item) => item.mode !== 'write').length,

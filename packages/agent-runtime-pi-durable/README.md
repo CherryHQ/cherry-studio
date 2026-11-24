@@ -55,6 +55,8 @@ the input is queued and after reopening. For a child command, the parent decisio
 the target child and the native request key in its transaction. That decision proves dispatch.
 The child submission proves admission. A lookup starts no execution.
 
+Logical IDs are read only from non-empty string `cherryInputId` fields on object metadata. Tool-call origins are projected from the stored fields they need, including version-1 model tasks without `kind`; identity reads do not enable the scheduler or migrate tasks. Gate argument rewrites retain the native SDK's schema validation and `invalid_arguments` result, rather than introducing a second rejection policy in the adapter.
+
 `input.steer.submit` delivers input at the next native input boundary. If the current
 run finishes normally before taking it, the input starts a subsequent run. `input.followUp.submit`
 waits for the final boundary. Both policies can start a run when idle. A paused inbox
