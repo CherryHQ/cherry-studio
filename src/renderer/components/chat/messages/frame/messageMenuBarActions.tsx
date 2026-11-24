@@ -60,7 +60,7 @@ export interface MessageMenuBarActionContext {
   message: MessageListItem
   messageParts: CherryMessagePart[]
   messageForExport: MessageExportView
-  messageContainerRef: RefObject<HTMLDivElement>
+  messageContainerRef: RefObject<HTMLDivElement | null>
   acquireMessageCaptureLease?: (messageId: string) => () => void
   getRenderedMessageElement?: (messageId: string) => HTMLElement | null
   mainTextContent: string
@@ -144,7 +144,6 @@ function canStartEditing({
   return !isTranslating && !!startEditingMessage && (actions.canEditMessage?.(message) ?? !!actions.editMessage)
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Menu actions can throw or reject arbitrary values; centralized logging and notification formatting own presentation.
 function notifyCommandError(id: string, context: MessageMenuBarActionContext, error: unknown) {
   logger.error(`Message menu action failed: ${id}`, error instanceof Error ? error : { error })
   context.actions.notifyError?.(formatErrorMessageWithPrefix(error, context.t('message.error.unknown')))
