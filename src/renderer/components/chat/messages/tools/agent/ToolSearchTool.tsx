@@ -2,12 +2,11 @@ import { useTranslation } from 'react-i18next'
 
 import { safeToString } from '@renderer/utils/error'
 
-import { AgentToolsType, type ToolSearchToolInput, ToolSearchToolOutputSchema } from '../shared/agentToolTypes'
+import { AgentToolsType, ToolSearchToolOutputSchema } from '../shared/agentToolTypes'
 import { ToolArgsTable } from '../shared/ArgsTable'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import ToolHeader from '../ToolHeader'
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Tool search results can originate from several runtimes; validate known output and safely display an unrecognized result.
 function parseOutput(output: unknown) {
   if (!output) return { matches: [] }
   const result = ToolSearchToolOutputSchema.safeParse(output)
@@ -19,17 +18,11 @@ function parseOutput(output: unknown) {
   return { matches: result.data.map((item) => item.tool_name) }
 }
 
-export function ToolSearchTool({
-  input,
-  output
-}: {
-  input?: ToolSearchToolInput
-  output?: unknown
-}): ToolDisclosureItem {
+export function ToolSearchTool({ input, output }: { input?: unknown; output?: unknown }): ToolDisclosureItem {
   const { t } = useTranslation()
   const { matches, message } = parseOutput(output)
 
-  const normalizedInput = input ? { ...input } : null
+  const normalizedInput = input ? Object.fromEntries<unknown>(Object.entries(input)) : null
   const normalizedOutput = matches.length > 0 ? { matches: matches.join(', ') } : message ? { value: message } : null
 
   return {
