@@ -47,7 +47,6 @@ import {
   type TreeNode,
   type TreeResponse
 } from '@shared/data/types/message'
-import type { UniqueModelId } from '@shared/data/types/model'
 import { hasClearContextPart, isBlankUserTurn, readCherryMeta } from '@shared/data/types/uiParts'
 
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
@@ -84,7 +83,7 @@ export interface CreateUserMessageWithPlaceholdersInput {
   userMessage:
     | { mode: 'create'; dto: CreateMessageDto }
     | { mode: 'existing'; id: string }
-    | { mode: 'fill-reserved'; id: string; data: MessageData; modelId?: UniqueModelId }
+    | { mode: 'fill-reserved'; id: string; data: MessageData; modelId?: CreateMessageDto['modelId'] }
   /** If set, placeholders use this group and existing children with groupId=0 are backfilled. */
   siblingsGroupId?: number
   placeholders: AssistantPlaceholder[]
@@ -147,9 +146,11 @@ function rowToMessage(row: MessageRow): Message {
     id: row.id,
     topicId: row.topicId,
     parentId: row.parentId,
+    // SAFETY: message_role_check and NOT NULL constrain this ORM column to MessageRole.
     role: row.role as Message['role'],
     data: parseJson(row.data)!,
     searchableText: row.searchableText,
+    // SAFETY: message_status_check and NOT NULL constrain this ORM column to MessageStatus.
     status: row.status as Message['status'],
     siblingsGroupId: row.siblingsGroupId,
     modelId: row.modelId ?? null,
@@ -212,20 +213,20 @@ function truncatePreview(text: string): string {
   return text.length > PREVIEW_LENGTH ? text.substring(0, PREVIEW_LENGTH) + '...' : text
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Persisted message extensions have versioned payloads; preview only an actual string at the selected field.
 function getStringField(value: unknown, key: string): string | undefined {
   if (!value || typeof value !== 'object') return undefined
 
+  // SAFETY: value is a non-null object; the selected property stays unknown until checked below.
   // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Historical part extensions are opaque; preview only the selected field after checking its value.
   const field = (value as Record<string, unknown>)[key]
 
   return typeof field === 'string' ? field : undefined
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Historical message parts may lack extension data; check the container before projecting nested preview fields.
 function getObjectField(value: unknown, key: string): object | undefined {
   if (!value || typeof value !== 'object') return undefined
 
+  // SAFETY: value is a non-null object; the selected property stays unknown until checked below.
   // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Historical part extensions are opaque; check the selected container before reading nested preview fields.
   const field = (value as Record<string, unknown>)[key]
 
@@ -1749,15 +1750,17 @@ export class MessageService {
 
       const requestedIds = new Set(
         parts
-          .filter((p) => isToolUIPart(p) && p.state === 'approval-requested')
-          .map((p) => (p as { approval?: { id?: string } }).approval?.id)
+          .filter(isToolUIPart)
+          .filter((p) => p.state === 'approval-requested')
+          .map((p) => p.approval?.id)
           .filter((id): id is string => typeof id === 'string')
       )
 
       const settledIds = new Set(
         parts
-          .filter((p) => isToolUIPart(p) && p.state !== 'approval-requested')
-          .map((p) => (p as { approval?: { id?: string } }).approval?.id)
+          .filter(isToolUIPart)
+          .filter((p) => p.state !== 'approval-requested')
+          .map((p) => p.approval?.id)
           .filter((id): id is string => typeof id === 'string')
       )
 
