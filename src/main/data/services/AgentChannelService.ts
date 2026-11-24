@@ -36,7 +36,6 @@ import type { ChannelConfig, ChannelType } from '@shared/data/types/channel'
 
 const logger = loggerService.withContext('ChannelService')
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Stored channel configuration can contain legacy type metadata; select a record before per-channel schema validation.
 function normalizeChannelConfig(config: unknown): ChannelRow['config'] {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return {}
   const rest: ChannelRow['config'] = { ...config }
@@ -47,7 +46,6 @@ function normalizeChannelConfig(config: unknown): ChannelRow['config'] {
 
 function validateChannelConfig(
   type: AgentChannelType,
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Creation and persisted-config repair share this boundary; channel-specific schemas own validation and active-channel requirements.
   config: unknown,
   isActive: boolean
 ): AgentChannelEntity['config'] {
@@ -88,9 +86,9 @@ export class AgentChannelService {
     return {
       ...clean,
       type: row.type,
-      config: normalizeChannelConfig(row.config) as AgentChannelEntity['config'],
+      config: normalizeChannelConfig(row.config),
       workspace: row.workspace,
-      permissionMode: (row.permissionMode ?? undefined) as AgentChannelEntity['permissionMode'],
+      permissionMode: row.permissionMode ?? undefined,
       createdAt: timestampToISO(row.createdAt),
       updatedAt: timestampToISO(row.updatedAt)
     } as AgentChannelEntity
@@ -354,7 +352,12 @@ export class AgentChannelService {
       .from(channelsTable)
       .where(and(eq(channelsTable.type, type), eq(channelsTable.isActive, true)))
       .all()
-      .some((row) => row.id !== id && (row.config as Record<string, string>)[key]?.trim() === botId)
+      .some((row) => {
+        if (row.id === id) return false
+        const existingBotId = row.config[key] as string | null | undefined
+
+        return existingBotId?.trim() === botId
+      })
 
     if (conflict)
       throw DataApiErrorFactory.invalidOperation(
