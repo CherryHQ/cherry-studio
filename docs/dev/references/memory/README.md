@@ -16,8 +16,9 @@ conversations for the current answer. Knowledge Base and `@cherry/memory`
 graph MCP remain independent capabilities.
 
 `SOUL.md` and `USER.md` keep their identity roles. Legacy FACT is migrated
-privately; JOURNAL remains unchanged history. The Agent's existing Memory tab
-shows identity and legacy files.
+privately. FACT and JOURNAL stay on disk as history. In the Agent editor,
+Persona and User profile edit the identity files. Private memory shows the
+migrated entry and topics in a read-only browser.
 
 | Document | What it covers |
 |---|---|
