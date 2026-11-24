@@ -4,6 +4,7 @@ import type { ComponentProps, FC } from 'react'
 import { Avatar, AvatarFallback, Button } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
 import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
+import type { CherryCloudOfferFilter } from '@renderer/components/cherryCloud/useCherryCloudModelSelectorData'
 import { getProviderDisplayName, type ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { getModelLogoRef } from '@renderer/utils/model'
 import { cn } from '@renderer/utils/style'
@@ -23,6 +24,7 @@ export interface DefaultModelSelectorProps extends ModelSelectorTriggerProps {
   includeAgentOnlyModels?: boolean
   showSubscriptionOffers?: boolean
   forUtilityTask?: boolean
+  offerFilter?: CherryCloudOfferFilter
   noneOptionLabel?: string
   onSelect: (model: Model | undefined) => void
 }
@@ -80,6 +82,7 @@ export const DefaultModelSelector: FC<DefaultModelSelectorProps> = ({
   noneOptionLabel,
   showSubscriptionOffers,
   forUtilityTask,
+  offerFilter,
   onSelect,
   'aria-label': ariaLabel
 }) => (
@@ -93,6 +96,7 @@ export const DefaultModelSelector: FC<DefaultModelSelectorProps> = ({
     noneOptionLabel={noneOptionLabel}
     showSubscriptionOffers={showSubscriptionOffers}
     forUtilityTask={forUtilityTask}
+    offerFilter={offerFilter}
     trigger={
       <ModelSelectorTriggerButton
         aria-label={ariaLabel}
