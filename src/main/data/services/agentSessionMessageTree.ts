@@ -15,7 +15,7 @@ import {
 import type { DbOrTx } from '@data/db/types'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import type { CherryMessagePart } from '@shared/data/types/message'
+import type { CherryMessagePart, ContentMessageRole } from '@shared/data/types/message'
 
 import { messageProvenanceSql } from './importedSessionHistory'
 
@@ -441,7 +441,7 @@ export function readStoredAgentSessionPath(
   return attachAgentSessionMessagePartsTx(
     db,
     orderAgentSessionPath(rows, selected)
-      .filter((row) => row.role !== 'root')
+      .filter((row): row is typeof row & { role: ContentMessageRole } => row.role !== 'root')
       .map(({ provenance, ...row }) => ({ ...row, ...(provenance && { provenance }) })),
     includePartIds
   )
