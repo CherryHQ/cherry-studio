@@ -5,6 +5,7 @@ import { getBrowserStartPageUrl, rememberBrowserPageUrl } from '@renderer/servic
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { classifyTurn } from '@shared/ai/transport'
+import { topicStreamStatusCacheKey } from '@shared/data/cache/cacheKey'
 import { normalizeBrowserEntryUrl } from '@shared/utils/browserUrl'
 import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
@@ -203,12 +204,10 @@ export class AgentBrowserRuntimeService {
     const existing = this.get(sessionId, pageId)
     const session = this.sessions.get(sessionId)
 
-    if (
-      !existing ||
-      !session ||
-      Object.entries(patch).every(([key, value]) => existing[key as keyof AgentBrowserResource] === value)
-    )
-      return
+    if (!existing || !session) return
+
+    // SAFETY: RuntimeHost constructs patches from AgentBrowserResource fields; each key compares the resource before merging.
+    if (Object.entries(patch).every(([key, value]) => existing[key as keyof AgentBrowserResource] === value)) return
 
     if (
       patch.url !== undefined &&
@@ -236,7 +235,7 @@ export class AgentBrowserRuntimeService {
     if (this.scope === 'agent') {
       const routeKey = AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(sessionId)
       const topicId = cacheService.getShared(routeKey) ?? buildAgentSessionTopicId(sessionId)
-      const key = `topic.stream.statuses.${topicId}` as const
+      const key = topicStreamStatusCacheKey(topicId)
       if (classifyTurn(cacheService.getShared(key)?.status).isTurnActive) {
         if (!this.turnSubscriptions.has(sessionId)) {
           const update = () => this.releaseUnowned(sessionId)
@@ -244,7 +243,7 @@ export class AgentBrowserRuntimeService {
           const offTopic = cacheService.subscribe(routeKey, () => {
             offStatus()
             const selected = cacheService.getShared(routeKey) ?? buildAgentSessionTopicId(sessionId)
-            offStatus = cacheService.subscribe(`topic.stream.statuses.${selected}`, update)
+            offStatus = cacheService.subscribe(topicStreamStatusCacheKey(selected), update)
             update()
           })
           this.turnSubscriptions.set(sessionId, () => {
