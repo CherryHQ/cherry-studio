@@ -19,7 +19,6 @@ import {
   type SpeechPreferenceInput,
   type SpeechInput,
   type VoiceCommandEvent,
-  type VoiceOperation,
   type VoiceService,
   voiceService
 } from './VoiceService'
@@ -106,7 +105,7 @@ interface PlaybackRun {
   audioAttemptId?: number
   releasing: boolean
   stopped: boolean
-  operation?: VoiceOperation<unknown>
+  operation?: ReturnType<PlaybackVoiceService['generateSpeech']>
   audioFailureRevision: number
   playAttempt?: Promise<void>
   preparing?: Promise<void>
@@ -134,7 +133,6 @@ const IDLE_SNAPSHOT: SpeechPlaybackSnapshot = Object.freeze({
   progress: Object.freeze({ completed: 0, total: 0 })
 })
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Playback combines browser audio, text-iterator and IPC failures; this classifier recognizes VoiceDomainError before exposing a domain reason.
 function errorReason(error: unknown): VoiceErrorReason {
   return error instanceof VoiceDomainError ? error.reason : 'operation_failed'
 }
@@ -216,7 +214,6 @@ export class SpeechPlaybackService {
     })
     this.ownerWindow.addEventListener('beforeunload', this.handleBeforeUnload)
 
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Voice startup may reject; this observer detaches only the matching playback lifecycle and rethrows the arbitrary failure.
     const initialization = this.voice.initialize().catch((error: unknown) => {
       if (generation === this.lifecycleGeneration && this.initialization === initialization) {
         this.detach()
@@ -346,13 +343,11 @@ export class SpeechPlaybackService {
 
         this.assertCurrent(run)
         await this.voice.finishSpeechText({ sessionId: run.sessionId, requestId: operation.requestId, sequence })
-      })()
-        // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Streaming text iteration and IPC writes can fail independently; this handler classifies their arbitrary rejection after cancelling input.
-        .catch((error: unknown) => {
-          textInput.cancel()
+      })().catch((error: unknown) => {
+        textInput.cancel()
 
-          if (!run.stopped) void this.failPlayback(run, errorReason(error)).catch(() => undefined)
-        })
+        if (!run.stopped) void this.failPlayback(run, errorReason(error)).catch(() => undefined)
+      })
     }
 
     return { status: 'started' }
@@ -456,11 +451,11 @@ export class SpeechPlaybackService {
 
   private async finishGeneration(
     run: PlaybackRun,
-    operation: VoiceOperation<unknown>,
+    operation: ReturnType<PlaybackVoiceService['generateSpeech']>,
     claimVisibilityWith?: symbol
   ): Promise<void> {
     try {
-      const result = (await operation.result) as Awaited<ReturnType<PlaybackVoiceService['generateSpeech']>['result']>
+      const result = await operation.result
 
       if (run.operation === operation) run.operation = undefined
       this.assertCurrent(run)
@@ -859,7 +854,6 @@ export class SpeechPlaybackService {
     if (!event.playback) return
     this.acceptTarget(run, event.playback)
     const attemptId = run.target?.attemptId
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- An audio playback command may fail in browser or IPC work; only the current attempt classifies and reports the failure.
     void this.executeTarget(run).catch((error: unknown) => {
       if (run.stopped || run.target?.attemptId !== attemptId) return
 
@@ -893,7 +887,6 @@ export class SpeechPlaybackService {
       run.operation = undefined
       this.releaseRun(run, publishIdle)
     })()
-      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Playback teardown combines several asynchronous resources; this boundary converts any cleanup failure into the stored VoiceDomainError.
       .catch((error: unknown) => {
         const reason = errorReason(error)
         run.cleanupError = new VoiceDomainError(reason)
@@ -986,6 +979,7 @@ export class SpeechPlaybackService {
     const state = this.voice.getSnapshot()
 
     if (state.phase === 'idle' || state.sessionId !== run.sessionId || !state.playback) return
+    // SAFETY: Matching session/playback ownership selects main's playback transitions, which emit only SpeechPlaybackPhase values.
     this.setSnapshot({
       phase: state.phase as Exclude<SpeechPlaybackPhase, 'idle'>,
       sourceLabel: run.sourceLabel,
