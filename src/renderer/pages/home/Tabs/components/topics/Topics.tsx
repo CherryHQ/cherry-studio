@@ -94,6 +94,7 @@ import {
   SIDEBAR_SHORTCUT_PROVIDER_IDS
 } from '@renderer/utils/sidebar'
 import { classifyTurn } from '@shared/ai/transport'
+import { topicStreamStatusCacheKey } from '@shared/data/cache/cacheKey'
 import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
 import { isTrashTargetNotFoundError, isTrashTopicBusyError } from '@shared/ipc/errors/trash'
 
@@ -116,13 +117,12 @@ import { EMPTY_TOPIC_LIST_ITEM_RECONCILIATION, reconcileTopicListItems } from '.
 const logger = loggerService.withContext('Topics')
 
 function isTopicPermanentDeleteBusy(topicId: string): boolean {
-  const entry = cacheService.getShared(`topic.stream.statuses.${topicId}` as const)
+  const entry = cacheService.getShared(topicStreamStatusCacheKey(topicId))
   const flags = classifyTurn(entry?.status)
 
   return flags.isStreamLive || flags.isAwaitingApproval || (entry?.awaitingApprovalAnchors.length ?? 0) > 0
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Permanent topic deletion may fail with IPC or other values; known trash errors select localized stale/busy guidance.
 function permanentDeleteFailureMessage(err: unknown, translate: (key: string) => string): string {
   if (isTrashTargetNotFoundError(err)) return translate('recycle_bin.delete.stale')
 

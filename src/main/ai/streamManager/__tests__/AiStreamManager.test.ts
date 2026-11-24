@@ -5,6 +5,7 @@ import { APICallError, readUIMessageStream, type UIMessageChunk } from 'ai'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AiService } from '@main/ai/AiService'
+import type { Disposable } from '@main/core/lifecycle'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { Emitter } from '@main/core/lifecycle/event'
 import { diagnose } from '@main/services/diagnostics/scan/engine'
@@ -15,6 +16,7 @@ import {
 } from '@shared/ai/messageProjection'
 import { aiStreamAdmissionReasons, type StreamChunkPayload } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { topicStreamStatusCacheKey } from '@shared/data/cache/cacheKey'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { SerializedError } from '@shared/types/error'
 
@@ -102,6 +104,7 @@ function rendererSender() {
 
 const mockAbortPendingTurn = vi.fn<(sessionId: string, reason: string) => boolean>(() => false)
 const mockGetMessageById = vi.hoisted(() => vi.fn())
+const mockBeginActivity = vi.hoisted(() => vi.fn<(reason: string) => Disposable>(() => ({ dispose: vi.fn() })))
 
 // Real by default (steer continuations reach it through `dispatch()`); a test swaps it to observe admission.
 const mockDispatchStreamRequest = vi.hoisted(() => vi.fn())
@@ -206,7 +209,7 @@ const mockWillContinueTopic = vi.fn<(topicId: string) => boolean>(() => false)
 const mockStopSession = vi.fn<(sessionId: string, reason: unknown) => Promise<void>>(async () => undefined)
 
 vi.mock('@application', async () => {
-  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  const { defaultServiceInstances, mockApplicationFactory } = await import('@test-mocks/main/application')
   // `AiService` is not in the shared `ServiceOverrides` union (which only
   // enumerates the minimal set of mocked core services). Cast to widen —
   // AiStreamManager reaches for `application.get('AiService')` at runtime,
@@ -220,6 +223,7 @@ vi.mock('@application', async () => {
       }
     },
     CacheService: fakeCacheService,
+    RuntimeActivityService: { ...defaultServiceInstances.RuntimeActivityService, begin: mockBeginActivity },
     TraceStorageService: { saveSpans: mockSaveSpans },
     AgentSessionRuntimeService: {
       willContinueTopic: mockWillContinueTopic,
@@ -232,6 +236,7 @@ vi.mock('@application', async () => {
 // ── Import after mocks ──────────────────────────────────────────────
 
 const { AiStreamManager } = await import('../AiStreamManager')
+const { RuntimeActivityService } = await import('@main/core/application/RuntimeActivityService')
 const pipeStreamLoopModule = await import('../pipeStreamLoop')
 const { PersistenceListener, TerminalPersistenceError } = await import('../listeners/PersistenceListener')
 const { TraceFlushListener } = await import('../listeners/TraceFlushListener')
@@ -348,6 +353,7 @@ describe('AiStreamManager', () => {
     mockSaveSpans.mockResolvedValue(undefined)
     mockWillContinueTopic.mockReturnValue(false)
     mockAbortPendingTurn.mockReturnValue(false)
+    mockBeginActivity.mockReset().mockImplementation(() => ({ dispose: vi.fn() }))
     mockGetMessageById.mockReset()
     sharedCacheStore.clear()
   })
@@ -668,6 +674,40 @@ describe('AiStreamManager', () => {
   })
 
   describe('streamPrompt', () => {
+    it.each(['done', 'error'] as const)('releases the runtime activity after a %s stream', async (outcome) => {
+      vi.useRealTimers()
+      const activity = new RuntimeActivityService()
+      mockBeginActivity.mockImplementation((reason) => activity.begin(reason))
+      const feed = controlledStream()
+      mockStreamText.mockResolvedValueOnce(feed.stream)
+      const listener = new FakeListener('activity-listener')
+
+      mgr.streamPrompt({
+        streamId: 'activity-stream',
+        uniqueModelId: 'provider-a::model-a',
+        prompt: 'hello',
+        listener
+      })
+
+      expect(activity.hasActiveTasks()).toBe(true)
+      if (outcome === 'done') {
+        feed.enqueue({ type: 'start', messageId: 'activity-response' })
+        feed.enqueue({ type: 'text-start', id: 'reply' })
+        feed.enqueue({ type: 'text-delta', id: 'reply', delta: 'answer' })
+        feed.enqueue({ type: 'text-end', id: 'reply' })
+        feed.enqueue({ type: 'finish' })
+        feed.close()
+      } else {
+        feed.error(new Error('Upstream activity test failure'))
+      }
+
+      await vi.waitFor(() => {
+        if (outcome === 'done') expect(listener.doneResults).toHaveLength(1)
+        else expect(listener.errorResults).toHaveLength(1)
+        expect(activity.hasActiveTasks()).toBe(false)
+      })
+    })
+
     it.each([true, false])('keeps the original exception restricted to prompt streams (%s)', async (prompt) => {
       vi.useRealTimers()
       const original = new APICallError({
@@ -2031,7 +2071,7 @@ describe('AiStreamManager', () => {
         listeners: [a, b],
         isPersistentConversation: true
       })
-      const previousTurnId = (sharedCacheStore.get('topic.stream.statuses.a') as { turnId: string }).turnId
+      const previousTurnId = (sharedCacheStore.get(topicStreamStatusCacheKey('a')) as { turnId: string }).turnId
 
       const terminal = mgr.onExecutionDone('a', 'provider-a::model-a')
       await aDone
@@ -2075,7 +2115,7 @@ describe('AiStreamManager', () => {
         listeners: [a, b],
         isPersistentConversation: true
       })
-      const previousTurnId = (sharedCacheStore.get('topic.stream.statuses.a') as { turnId: string }).turnId
+      const previousTurnId = (sharedCacheStore.get(topicStreamStatusCacheKey('a')) as { turnId: string }).turnId
 
       const terminal = mgr.onExecutionDone('a', 'provider-a::model-a')
       await aDone
@@ -3195,12 +3235,12 @@ describe('AiStreamManager', () => {
         approvalId: 'approval-1',
         toolCallId: 'tc-1'
       })
-      const paused = sharedCacheStore.get('topic.stream.statuses.a') as any
+      const paused = sharedCacheStore.get(topicStreamStatusCacheKey('a')) as any
       expect(paused?.status).toBe('streaming')
       expect(paused?.awaitingApprovalAnchors).toHaveLength(1)
 
       expect(mgr.resolveToolApproval('a', 'tc-1', 'approval-1', true)).toBe(true)
-      const approved = sharedCacheStore.get('topic.stream.statuses.a') as any
+      const approved = sharedCacheStore.get(topicStreamStatusCacheKey('a')) as any
       expect(approved?.status).toBe('streaming')
       expect(approved?.awaitingApprovalAnchors).toHaveLength(0)
       expect(mgr.resolveToolApproval('a', 'tc-1', 'approval-1', true)).toBe(false)
@@ -3210,7 +3250,7 @@ describe('AiStreamManager', () => {
         toolCallId: 'tc-1',
         output: { ok: true }
       })
-      const resumed = sharedCacheStore.get('topic.stream.statuses.a') as any
+      const resumed = sharedCacheStore.get(topicStreamStatusCacheKey('a')) as any
       expect(resumed?.status).toBe('streaming')
       expect(resumed?.awaitingApprovalAnchors).toHaveLength(0)
     })
@@ -3238,7 +3278,7 @@ describe('AiStreamManager', () => {
       expect(mgr.retireToolApproval('a', 'A', owner)).toBe(true)
       expect(listener.chunks).toEqual(chunks)
       expect(exec.pendingApprovalToolCallIds).toEqual(new Set(['B']))
-      expect((sharedCacheStore.get('topic.stream.statuses.a') as any).awaitingApprovalAnchors).toHaveLength(1)
+      expect((sharedCacheStore.get(topicStreamStatusCacheKey('a')) as any).awaitingApprovalAnchors).toHaveLength(1)
       mgr.onChunk('a', 'p::m', { type: 'tool-approval-request', toolCallId: 'B', approvalId: 'B-second' })
       const beforeRetirement = [...listener.chunks]
       expect(mgr.retireToolApproval('a', 'B', owner)).toBe(true)
@@ -3266,7 +3306,7 @@ describe('AiStreamManager', () => {
       expect(mgr.retireToolApproval('a', 'B', owner)).toBe(true)
       expect(mgr.inspect('a')!.status).toBe('awaiting-approval')
       expect(exec.pendingApprovalToolCallIds.size).toBe(0)
-      expect((sharedCacheStore.get('topic.stream.statuses.a') as any).awaitingApprovalAnchors).toEqual([])
+      expect((sharedCacheStore.get(topicStreamStatusCacheKey('a')) as any).awaitingApprovalAnchors).toEqual([])
       expect(exec.resolvedToolApprovals?.size ?? 0).toBe(0)
       expect(listener.chunks.slice(0, chunks.length)).toEqual(chunks)
       const writes = fakeCacheService.setShared.mock.calls.length
@@ -3314,7 +3354,7 @@ describe('AiStreamManager', () => {
       ).toBe(true)
       expect(a.pendingApprovalToolCallIds.size).toBe(0)
       expect(b.pendingApprovalToolCallIds).toEqual(new Set(['shared-id']))
-      expect((sharedCacheStore.get('topic.stream.statuses.a') as any).awaitingApprovalAnchors).toEqual([
+      expect((sharedCacheStore.get(topicStreamStatusCacheKey('a')) as any).awaitingApprovalAnchors).toEqual([
         expect.objectContaining({ anchorMessageId: b.anchorMessageId, attemptId: b.attemptId })
       ])
     })
@@ -3430,7 +3470,7 @@ describe('AiStreamManager', () => {
       // terminal `done` is broadcast to the status cache.
       expect(listener.doneResults).toHaveLength(1)
       expect(listener.doneResults[0].isTopicDone).toBe(false)
-      expect((sharedCacheStore.get('topic.stream.statuses.a') as any)?.status).not.toBe('done')
+      expect((sharedCacheStore.get(topicStreamStatusCacheKey('a')) as any)?.status).not.toBe('done')
 
       await flush()
       expect(dispatchSpy).toHaveBeenCalledWith(expect.anything(), steerReq('a', 'u2'))
@@ -3629,7 +3669,7 @@ describe('AiStreamManager', () => {
       await flush()
 
       // Status cache dropped out of the live state (not stuck `streaming`/`pending`).
-      expect((sharedCacheStore.get('topic.stream.statuses.a') as any)?.status).toBe('error')
+      expect((sharedCacheStore.get(topicStreamStatusCacheKey('a')) as any)?.status).toBe('error')
       // The carried renderer window was told the turn errored.
       expect(wc.errorResults).toHaveLength(1)
       // Queue cleared, not stranded; no live stream left behind.
@@ -3747,7 +3787,7 @@ describe('AiStreamManager', () => {
       // flicker), so the stream object survives for the runtime's follow-up turn to carry listeners.
       expect(listener.doneResults).toHaveLength(1)
       expect(listener.doneResults[0].isTopicDone).toBe(false)
-      expect((sharedCacheStore.get(`topic.stream.statuses.${topicId}`) as any)?.status).not.toBe('done')
+      expect((sharedCacheStore.get(topicStreamStatusCacheKey(topicId)) as any)?.status).not.toBe('done')
     })
 
     it('tears down an agent-session stream when the runtime will not continue', async () => {
@@ -3776,14 +3816,14 @@ describe('AiStreamManager', () => {
       // so the status cache is NOT yet settled to a terminal state and the stream stays in activeStreams.
       await mgr.onExecutionDone(topicId, 'provider-a::model-a')
       expect(mgr.inspect(topicId)).toBeDefined()
-      expect((sharedCacheStore.get(`topic.stream.statuses.${topicId}`) as any)?.status).not.toBe('error')
+      expect((sharedCacheStore.get(topicStreamStatusCacheKey(topicId)) as any)?.status).not.toBe('error')
 
       mgr.terminateHeldTopicStream(topicId, 'provider-a::model-a', error('no model configured'))
 
       // Subscribers learn the topic errored, the cross-window status cache settles to 'error'…
       expect(listener.errorResults).toHaveLength(1)
       expect(listener.errorResults[0].isTopicDone).toBe(true)
-      expect((sharedCacheStore.get(`topic.stream.statuses.${topicId}`) as any)?.status).toBe('error')
+      expect((sharedCacheStore.get(topicStreamStatusCacheKey(topicId)) as any)?.status).toBe('error')
 
       // …and the terminal lifecycle's cleanup evicts the held stream so it's no longer attachable.
       await vi.runAllTimersAsync()
@@ -4737,7 +4777,7 @@ describe('AiStreamManager', () => {
 
   // ── Topic status broadcast ──────────────────────────────────────
   //
-  // These tests cover the `topic.stream.statuses.${topicId}` SharedCache
+  // These tests cover the topicStreamStatusCacheKey(topicId) SharedCache
   // entries — Main's `AiStreamManager.broadcastTopicStatus` writes every
   // state transition under the per-topic template key, and the renderer's
   // `useTopicStreamStatus` hook reacts via `useSharedCache`. The
@@ -4745,10 +4785,10 @@ describe('AiStreamManager', () => {
   // verify both status transitions and `activeExecutions` updates.
 
   describe('topic status broadcast', () => {
-    /** Every value written under `topic.stream.statuses.${topicId}` for the given topic. */
+    /** Every value written under topicStreamStatusCacheKey(topicId) for the given topic. */
     const statusWritesFor = (topicId: string) =>
       fakeCacheService.setShared.mock.calls
-        .filter(([key]) => key === `topic.stream.statuses.${topicId}`)
+        .filter(([key]) => key === topicStreamStatusCacheKey(topicId))
         .map(
           ([, value]) =>
             value as {
@@ -5296,7 +5336,7 @@ describe('AiStreamManager', () => {
     }
 
     const anchorsOf = (topicId: string) =>
-      (sharedCacheStore.get(`topic.stream.statuses.${topicId}`) as { awaitingApprovalAnchors?: unknown[] } | undefined)
+      (sharedCacheStore.get(topicStreamStatusCacheKey(topicId)) as { awaitingApprovalAnchors?: unknown[] } | undefined)
         ?.awaitingApprovalAnchors ?? []
 
     it('onExecutionPaused while awaiting approval clears the flag → status aborted, anchor dropped, no minted chunk', async () => {

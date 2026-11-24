@@ -4,6 +4,7 @@ import { useSharedCacheSelector } from '@renderer/data/hooks/useCache'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { classifyTurn, type TopicStatusSnapshotEntry } from '@shared/ai/transport'
+import { topicStreamStatusCacheKey } from '@shared/data/cache/cacheKey'
 
 export type AgentSessionStreamState = {
   isPending: boolean
@@ -74,9 +75,7 @@ export function useAgentSessionStreamStatuses(
 
   const topics = useSharedCacheSelector(uniqueSessionIds.map(AGENT_SESSION_STREAM_TOPIC_CACHE_KEY), (values) => values)
   return useSharedCacheSelector(
-    uniqueSessionIds.map(
-      (id, index) => `topic.stream.statuses.${topics[index] ?? buildAgentSessionTopicId(id)}` as const
-    ),
+    uniqueSessionIds.map((id, index) => topicStreamStatusCacheKey(topics[index] ?? buildAgentSessionTopicId(id))),
     selector,
     areAgentSessionStreamStatusesEqual
   )
