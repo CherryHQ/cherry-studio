@@ -22,7 +22,7 @@ export function createChannelDraft(
     id: crypto.randomUUID(),
     type: platform.type,
     name: sameType ? `${title} ${sameType + 1}` : title,
-    config: { ...platform.defaultConfig },
+    config: { ...platform.createDefaults.config },
     isActive: false,
     permissionMode: null
   }
