@@ -1148,6 +1148,17 @@ describe('OpenClawService gateway status state machine', () => {
       }
     )
 
+    it.each([{ ok: 'false', status: 'live' }, { ok: 1, status: 'live' }, { ok: true, status: 'starting' }, null, []])(
+      'does not report malformed health JSON as healthy: %j',
+      async (data) => {
+        vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+          new Response(JSON.stringify(data), { status: 200, headers: { 'content-type': 'application/json' } })
+        )
+
+        await expect((service as any).checkGatewayHealthWithError()).resolves.toMatchObject({ status: 'unhealthy' })
+      }
+    )
+
     it('reports an HTML health response without exposing a JSON parser error', async () => {
       vi.spyOn(globalThis, 'fetch').mockResolvedValue(
         new Response('<!doctype html><html></html>', {
