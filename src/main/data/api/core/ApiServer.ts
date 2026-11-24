@@ -11,8 +11,13 @@ import { isCustomStatusResult, SuccessStatus } from '@shared/data/api/types'
 
 import { MiddlewareEngine } from './MiddlewareEngine'
 
-// Handler function type
-type HandlerFunction = (params: { params?: Record<string, string>; query?: any; body?: any }) => Promise<any>
+// Dynamic dispatch pairs each handler with the params extracted from its own route.
+type HandlerFunction = {
+  // oxlint-disable-next-line quality/no-unknown-returns -- Dynamic dispatch erases endpoint results; executeHandler forwards payloads and recognizes only the shared status wrapper.
+  handle(input: { params?: Record<string, string>; query?: unknown; body?: unknown }): Promise<unknown>
+}['handle']
+
+type RuntimeHandlers = Record<string, Partial<Record<HttpMethod, HandlerFunction>>>
 
 const logger = loggerService.withContext('DataApi:Server')
 const DATA_API_TIMING_ENABLED = isDev || DIAGNOSTICS_ENABLED
@@ -25,7 +30,7 @@ const DATA_API_HANDLER_TIMING_ENABLED = isDev
 export class ApiServer {
   private static instance: ApiServer
   private middlewareEngine: MiddlewareEngine
-  private handlers: ApiImplementation
+  private handlers: RuntimeHandlers
 
   private constructor(handlers: ApiImplementation) {
     this.middlewareEngine = new MiddlewareEngine()
@@ -163,7 +168,7 @@ export class ApiServer {
     method: HttpMethod
   ): { handler: HandlerFunction; params: Record<string, string> } | null {
     // Direct lookup first
-    const directHandler = (this.handlers as any)[path]?.[method]
+    const directHandler = this.handlers[path]?.[method]
 
     if (directHandler) {
       return { handler: directHandler, params: {} }
@@ -171,11 +176,14 @@ export class ApiServer {
 
     // Pattern matching for parameterized paths
     for (const [pattern, methods] of Object.entries(this.handlers)) {
-      if (pattern.includes(':') && (methods as any)[method]) {
+      if (!pattern.includes(':')) continue
+      const handler = methods[method]
+
+      if (handler) {
         const params = this.extractPathParams(pattern, path)
 
         if (params !== null) {
-          return { handler: (methods as any)[method], params }
+          return { handler, params }
         }
       }
     }
@@ -341,8 +349,8 @@ export class ApiServer {
   getSystemInfo() {
     const handlerPaths = Object.keys(this.handlers)
 
-    const handlerCount = handlerPaths.reduce((count, path) => {
-      return count + Object.keys((this.handlers as any)[path]).length
+    const handlerCount = Object.values(this.handlers).reduce((count, methods) => {
+      return count + Object.keys(methods).length
     }, 0)
 
     const middlewares = this.middlewareEngine.getMiddlewares()
