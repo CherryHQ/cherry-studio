@@ -164,6 +164,40 @@ export interface ErrorCategoryInput {
   finishReason?: string
 }
 
+const TOOL_INPUT_HEADER_MARKER = 'invalid input for tool '
+const TOOL_INPUT_HEADER_PREFIX_LIMIT = 512
+
+// Linear bounded scan so large multiline errors never trigger regex backtracking.
+function hasToolInputParseHeader(msg: string): boolean {
+  const head = msg.slice(0, TOOL_INPUT_HEADER_PREFIX_LIMIT)
+  const idx = head.indexOf(TOOL_INPUT_HEADER_MARKER)
+  if (idx === -1) return false
+  let cursor = idx - 1
+  while (cursor >= 0 && (head[cursor] === ' ' || head[cursor] === '\t')) cursor -= 1
+  if (
+    cursor >= 0 &&
+    head[cursor] !== ':' &&
+    head[cursor] !== '(' &&
+    head[cursor] !== '（' &&
+    head[cursor] !== '\n' &&
+    head[cursor] !== '\r'
+  )
+    return false
+  const afterMarker = head.slice(idx + TOOL_INPUT_HEADER_MARKER.length)
+  const lineEnd = afterMarker.search(/[\r\n]/)
+  const headerLine = lineEnd === -1 ? afterMarker : afterMarker.slice(0, lineEnd)
+  for (let colon = headerLine.indexOf(':'); colon !== -1; colon = headerLine.indexOf(':', colon + 1)) {
+    if (colon === 0) continue
+    const reason = headerLine.slice(colon + 1).trimStart()
+    for (const phrase of ['json parsing failed', 'type validation failed']) {
+      if (!reason.startsWith(phrase)) continue
+      const next = reason[phrase.length]
+      if (next === undefined || !/[a-z0-9_]/.test(next)) return true
+    }
+  }
+  return false
+}
+
 export function classifyErrorCategory({ text, status, finishReason }: ErrorCategoryInput): ErrorCategory {
   switch (finishReason?.toLowerCase()) {
     case 'content-filter':
@@ -179,13 +213,11 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
   }
 
   const msg = (text ?? '').toLowerCase()
+  const noHttpErrorStatus = status === undefined || (status >= 200 && status < 300)
 
   // AI SDK tool-input errors embed the raw model payload, whose text can match unrelated
   // keywords ("safety", "timeout", "unauthorized"); classify the header before prose rules.
-  if (
-    (status === undefined || (status >= 200 && status < 300)) &&
-    /(?:^|[:(\n]\s*)invalid input for tool [^\r\n]+?:\s*(?:json parsing failed|type validation failed)\b/.test(msg)
-  ) {
+  if (noHttpErrorStatus && hasToolInputParseHeader(msg)) {
     return 'parse'
   }
 
@@ -466,7 +498,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('parse error') ||
     (!requestParseFailure && msg.includes('failed to parse')) ||
     msg.includes('json parse') ||
-    msg.includes('json parsing failed') ||
+    (noHttpErrorStatus && msg.includes('json parsing failed')) ||
     // Upstream "Invalid JSON payload received" (e.g. Google field rejections) is a request error, not a response parse failure.
     (msg.includes('invalid json') && !msg.includes('invalid json payload received')) ||
     msg.includes('malformed json') ||
