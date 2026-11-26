@@ -180,8 +180,12 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
 
   const msg = (text ?? '').toLowerCase()
 
-  // The SDK includes the tool input after this prefix, where arbitrary text can resemble other errors.
-  if (status === undefined && /^invalid input for tool [^\r\n]+?: json parsing failed:/u.test(msg.trimStart())) {
+  // AI SDK tool-input errors embed the raw model payload, whose text can match unrelated
+  // keywords ("safety", "timeout", "unauthorized"); classify the header before prose rules.
+  if (
+    (status === undefined || (status >= 200 && status < 300)) &&
+    /(?:^|[:\n]\s*)invalid input for tool [^\r\n:]+:\s*(?:json parsing failed|type validation failed)\b/.test(msg)
+  ) {
     return 'parse'
   }
 
@@ -459,6 +463,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('parse error') ||
     (!requestParseFailure && msg.includes('failed to parse')) ||
     msg.includes('json parse') ||
+    msg.includes('json parsing failed') ||
     msg.includes('invalid json') ||
     msg.includes('malformed json') ||
     msg.includes('invalid input: expected object, received undefined') ||
