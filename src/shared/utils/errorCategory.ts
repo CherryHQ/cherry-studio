@@ -628,7 +628,13 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   const rawCodes = (codes ?? '').toLowerCase()
   const msg = rawCodes ? (rawText ? `${rawText}\n${rawCodes}` : rawCodes) : rawText
 
-  if (status === undefined && getToolArgumentParseDiagnostic(msg)) {
+  // AI SDK tool-input errors embed the raw model payload, whose text can match unrelated
+  // keywords ("safety", "timeout", "unauthorized"); classify the header before prose rules.
+  if (
+    (status === undefined || (status >= 200 && status < 300)) &&
+    (/(?:^|[:(\n]\s*)invalid input for tool [^\r\n]+?:\s*(?:json parsing failed|type validation failed)\b/.test(msg) ||
+      Boolean(getToolArgumentParseDiagnostic(msg)))
+  ) {
     return 'parse'
   }
 
@@ -940,6 +946,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     msg.includes('parse error') ||
     (!requestParseFailure && msg.includes('failed to parse')) ||
     msg.includes('json parse') ||
+    msg.includes('json parsing failed') ||
     // Upstream "Invalid JSON payload received" (e.g. Google field rejections) is a request error, not a response parse failure.
     (msg.includes('invalid json') && !msg.includes('invalid json payload received')) ||
     msg.includes('malformed json') ||
