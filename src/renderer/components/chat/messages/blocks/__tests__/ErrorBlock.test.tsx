@@ -2985,9 +2985,9 @@ required service tier.`
         />
       )
 
-      expect(screen.getByText(catalog['error.diagnosis.parse'], { exact: true })).toBeInTheDocument()
+      expect(screen.getByText(catalog['error.diagnosis.tool_arguments'], { exact: true })).toBeInTheDocument()
       expect(
-        screen.getByText(`Invalid input for tool ${toolName}: JSON parsing failed.`, { exact: true })
+        screen.getByText(`Invalid input for tool ${toolName}: JSON parsing failed`, { exact: true })
       ).toBeInTheDocument()
       expect(screen.queryByText(catalog['error.diagnosis.stream'], { exact: true })).not.toBeInTheDocument()
       expect(screen.queryByText(catalog['error.diagnosis.network'], { exact: true })).not.toBeInTheDocument()

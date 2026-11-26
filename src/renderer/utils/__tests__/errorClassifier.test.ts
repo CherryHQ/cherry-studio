@@ -357,7 +357,8 @@ describe('classifyError', () => {
   it.each([
     ['write', '{"path":"draft.md","content":"unfinished markdown'],
     ['AskUserQuestion', '{"questions":[{"label":"connection reset'],
-    ['codemode', '{"code":"console.log(123']
+    ['codemode', '{"code":"console.log(123'],
+    ['mcp:write', '{"path":"draft.md","content":"connection reset']
   ])('reports malformed %s arguments as a parse failure', (toolName, input) => {
     const message = `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${input}`
     const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
@@ -1765,7 +1766,8 @@ describe('classifyError AI SDK tool-input parse failures (#25237, #25401)', () =
         toolName: 'write',
         toolInput: '{"path": "/workspace/doc.md", "content": "# Safety & Network Timeout',
         streamStage: 'response-stream'
-      })
+      }),
+      'error.diagnosis.tool_arguments'
     ],
     [
       'serialized AI_InvalidToolInputError with custom cause wording in response stream',
@@ -1776,7 +1778,8 @@ describe('classifyError AI SDK tool-input parse failures (#25237, #25401)', () =
         toolName: 'write',
         toolInput: '{}',
         streamStage: 'response-stream'
-      })
+      }),
+      'error.diagnosis.parse'
     ],
     [
       'StreamError carrying tool-input parse diagnostic in response stream',
@@ -1784,7 +1787,8 @@ describe('classifyError AI SDK tool-input parse failures (#25237, #25401)', () =
         name: 'StreamError',
         message: 'Invalid input for tool AskUserQuestion: JSON parsing failed.',
         streamStage: 'response-stream'
-      })
+      }),
+      'error.diagnosis.parse'
     ],
     [
       'AI_ToolCallRepairError wrapping AI_InvalidToolInputError in response stream',
@@ -1800,12 +1804,13 @@ describe('classifyError AI SDK tool-input parse failures (#25237, #25401)', () =
           toolName: 'write',
           toolInput: '{"path": "/workspace/doc.md"'
         })
-      })
+      }),
+      'error.diagnosis.tool_arguments'
     ]
-  ])('classifies %s as parse instead of stream interruption', (_label, error) => {
+  ])('classifies %s as parse instead of stream interruption', (_label, error, i18nKey) => {
     expect(classifyError(error, 'silicon')).toEqual({
       category: 'parse',
-      i18nKey: 'error.diagnosis.parse',
+      i18nKey,
       navTarget: null
     })
   })

@@ -1398,6 +1398,7 @@ describe('classifyErrorCategory AI SDK tool-input parse failures (#25237, #25401
   })
 
   it.each([
+    [400, 'bad_request'],
     [401, 'auth'],
     [429, 'rate_limit'],
     [500, 'server']
@@ -1410,6 +1411,18 @@ describe('classifyErrorCategory AI SDK tool-input parse failures (#25237, #25401
     ).toBe(category)
   })
 
+  it('keeps HTTP 400 request JSON parsing rejections as bad_request', () => {
+    expect(classifyErrorCategory({ status: 400, text: 'Request body JSON parsing failed' })).toBe('bad_request')
+    expect(classifyErrorCategory({ status: 400, text: 'JSON parsing failed: unexpected EOF' })).toBe('bad_request')
+  })
+
+  it('classifies large multiline whitespace-heavy errors in linear time', () => {
+    const text = `Claude Code failed:\n${' \n'.repeat(50_000)}unexpected exit`
+    const startedAt = performance.now()
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+    expect(performance.now() - startedAt).toBeLessThan(100)
+  })
+
   it('keeps a content-filter finish reason ahead of tool-input parse wording', () => {
     expect(
       classifyErrorCategory({
@@ -1417,5 +1430,24 @@ describe('classifyErrorCategory AI SDK tool-input parse failures (#25237, #25401
         text: 'Invalid input for tool write: JSON parsing failed: Text: {"path": "/workspace/doc.md"'
       })
     ).toBe('content')
+  })
+
+  it('classifies JSON-serialized statusless tool-input diagnostics ahead of embedded transport prose', () => {
+    const serialized = JSON.stringify({
+      error: {
+        message: 'Invalid input for tool write: JSON parsing failed: Text: {"content": "connection reset"'
+      }
+    })
+    expect(classifyErrorCategory({ text: serialized })).toBe('parse')
+  })
+
+  it('keeps sanitized tool-less diagnostics as parse without status and bad_request on HTTP 400', () => {
+    for (const text of [
+      'Invalid input for tool: JSON parsing failed.',
+      'Invalid input for tool: Type validation failed.'
+    ]) {
+      expect(classifyErrorCategory({ text })).toBe('parse')
+      expect(classifyErrorCategory({ status: 400, text })).toBe('bad_request')
+    }
   })
 })
