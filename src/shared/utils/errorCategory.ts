@@ -180,13 +180,12 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
 
   const msg = (text ?? '').toLowerCase()
 
-  // The SDK includes the tool input after this prefix, where arbitrary text can resemble other errors
-  // (e.g. a truncated AskUserQuestion payload containing "connection reset"). Match the diagnostic
-  // anywhere: diagnostics may wrap it with a localized stream banner ("响应传输中断… (Invalid input…)")
-  // or an AI SDK RetryError prefix ("Failed after N attempts. Last error: Invalid input…").
-  // Keeping this before transport branches distinguishes truncated tool output from a network
-  // interruption (#25401).
-  if (status === undefined && /invalid input for tool [^\r\n]+?: json parsing failed:/u.test(msg)) {
+  // AI SDK tool-input errors embed the raw model payload, whose text can match unrelated
+  // keywords ("safety", "timeout", "unauthorized"); classify the header before prose rules.
+  if (
+    (status === undefined || (status >= 200 && status < 300)) &&
+    /(?:^|[:(\n]\s*)invalid input for tool [^\r\n]+?:\s*(?:json parsing failed|type validation failed)\b/.test(msg)
+  ) {
     return 'parse'
   }
 
@@ -467,6 +466,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('parse error') ||
     (!requestParseFailure && msg.includes('failed to parse')) ||
     msg.includes('json parse') ||
+    msg.includes('json parsing failed') ||
     // Upstream "Invalid JSON payload received" (e.g. Google field rejections) is a request error, not a response parse failure.
     (msg.includes('invalid json') && !msg.includes('invalid json payload received')) ||
     msg.includes('malformed json') ||
