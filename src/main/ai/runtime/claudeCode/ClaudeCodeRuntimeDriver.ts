@@ -31,6 +31,7 @@ import { forkClaudeSession } from './claudeFork'
 import { ClaudeSdkConnection } from './ClaudeSdkConnection'
 import { classifyClaudeFailure } from './failureFacts'
 import { ClaudeForkCheckpointSchema } from './forkCheckpoint'
+import { assertSandboxSettingsUnchanged } from './sandboxSettings'
 import {
   AgentSessionWorkspaceError,
   disposeToolPolicySnapshot,
@@ -56,6 +57,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
   private toolPolicySnapshot?: ClaudeAgentToolPolicySnapshot
   /** Staleness identity captured by the materialized request; live facts advance during reconcile. */
   private connectionConfig?: ConnectionConfig
+  private sandboxSettingsCheck?: Pick<Options, 'cwd' | 'settingSources'>
   /** Serializes reconciles per connection so push/pull can't interleave SDK and snapshot writes. */
   private reconcileChain: Promise<unknown> = Promise.resolve()
 
@@ -85,6 +87,9 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     this.connectionConfig = request.connectionConfig
     this.approvalEmitter = request.settings.approvalEmitter
     this.assistantFileToolsEnabled = Boolean(request.settings.mcpServers?.['assistant-files'])
+    this.sandboxSettingsCheck = request.options.sandbox
+      ? { cwd: request.options.cwd, settingSources: request.options.settingSources }
+      : undefined
     this.context = this.prepareContext(
       request.options.env,
       storedResume ?? request.options.resume ?? this.input.nativeSessionId,
@@ -218,6 +223,11 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       return 'rebuild'
     }
     return patched ? 'patched' : 'current'
+  }
+
+  // Settings were checked when this connection was built; a later turn must not trust a stale check.
+  protected async checkInput(): Promise<void> {
+    if (this.sandboxSettingsCheck) await assertSandboxSettingsUnchanged(this.sandboxSettingsCheck)
   }
 
   protected disposeSettings() {
