@@ -14,8 +14,8 @@ import { useActiveNode } from '@renderer/hooks/useNotesQuery'
 import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
 import { useShowWorkspace } from '@renderer/hooks/useShowWorkspace'
 import { ipcApi } from '@renderer/ipc'
-import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { PreparedFileMutation } from '@renderer/services/fileEdit/FileEditSessionManager'
+import type { SearchMatch } from '@renderer/services/NotesSearchService'
 import {
   addDir,
   addNote,
@@ -59,7 +59,12 @@ const NOTES_TREE_OPTIONS: DirectoryTreeOptions = {
 
 type NoteMetadataSnapshot = Pick<Note, 'path' | 'isStarred' | 'isExpanded'>
 
-const NotesPage: FC = () => {
+interface NotesPageProps {
+  notePath?: string
+  onNoteOpened?: () => void
+}
+
+const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   const editorRef = useRef<RichEditorRef>(null)
   const codeEditorRef = useRef<CodeEditorHandles>(null)
   const { t } = useTranslation()
@@ -79,13 +84,7 @@ const NotesPage: FC = () => {
     [activeFilePath]
   )
   const fileSession = useFileEditSession(activeFileHandle, 'notes')
-  const {
-    flush: flushFileDraft,
-    prepareMutation,
-    notifyExternalChange,
-    reload: reloadFileDraft,
-    setDraft: setFileDraft
-  } = fileSession
+  const { flush: flushFileDraft, prepareMutation, reload: reloadFileDraft, setDraft: setFileDraft } = fileSession
   // Render from the in-memory draft so a failed save survives normal
   // re-renders and editor-mode changes until retry or explicit discard.
   const currentContent = fileSession.draft
@@ -102,7 +101,7 @@ const NotesPage: FC = () => {
 
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null)
   const [showConflict, setShowConflict] = useState(false)
-  const composingRef = useRef(false)
+  const [isComposing, setIsComposing] = useState(false)
   const isRenamingRef = useRef(false)
   const isCreatingNoteRef = useRef(false)
   const pendingScrollRef = useRef<{ lineNumber: number; lineContent?: string } | null>(null)
@@ -117,7 +116,7 @@ const NotesPage: FC = () => {
     treeId,
     isLoading: isTreeLoading,
     error: treeError
-  } = useDirectoryTree(notesPath || undefined, NOTES_TREE_OPTIONS, notifyExternalChange)
+  } = useDirectoryTree(notesPath || undefined, NOTES_TREE_OPTIONS)
 
   // Surface tree-create failures (missing ripgrep, EACCES on the notes
   // folder, deleted root). Without this, the user sees a silently-empty
@@ -128,10 +127,13 @@ const NotesPage: FC = () => {
     toast.error(t('notes.tree_load_failed'))
   }, [treeError, notesPath, treeId, t])
 
-  const requestFileTransition = useCallback((transition: () => void) => {
-    // Keep the editor mounted until the input method has committed its text.
-    if (!composingRef.current) transition()
-  }, [])
+  const requestFileTransition = useCallback(
+    (transition: () => void) => {
+      // Keep the editor mounted until the input method has committed its text.
+      if (!isComposing) transition()
+    },
+    [isComposing]
+  )
 
   const mergeTreeState = useCallback((nodes: NotesTreeNode[]): NotesTreeNode[] => {
     return nodes.map((node) => {
@@ -570,19 +572,46 @@ const NotesPage: FC = () => {
   const handleSelectNode = useCallback(
     async (node: NotesTreeNode) => {
       if (node.type === 'file') {
-        if (node.externalPath === activeFilePath) return
+        if (node.externalPath === activeFilePath) {
+          if (notePath) onNoteOpened?.()
+          return
+        }
         // Switching the active path re-reads the file through the session.
         requestFileTransition(() => {
           setActiveFilePath(AbsoluteFilePathSchema.parse(node.externalPath))
           setSelectedFolderId(null)
+          if (notePath) onNoteOpened?.()
         })
       } else if (node.type === 'folder') {
         setSelectedFolderId(node.id)
         handleToggleExpanded(node.id)
       }
     },
-    [activeFilePath, handleToggleExpanded, requestFileTransition, setActiveFilePath]
+    [activeFilePath, handleToggleExpanded, requestFileTransition, setActiveFilePath, notePath, onNoteOpened]
   )
+
+  useEffect(() => {
+    if (!notePath || !hasProjectedTree || isTreeLoading || isComposing) return
+    const node = findNodeByPath(notesTree, normalizePathValue(notePath))
+    if (node?.type !== 'file') return
+    requestFileTransition(() => {
+      if (node.externalPath !== activeFilePath) {
+        setActiveFilePath(AbsoluteFilePathSchema.parse(node.externalPath))
+        setSelectedFolderId(null)
+      }
+      onNoteOpened?.()
+    })
+  }, [
+    notePath,
+    hasProjectedTree,
+    isTreeLoading,
+    isComposing,
+    notesTree,
+    activeFilePath,
+    requestFileTransition,
+    setActiveFilePath,
+    onNoteOpened
+  ])
 
   // 删除节点
   const handleDeleteNode = useCallback(
@@ -984,17 +1013,8 @@ const NotesPage: FC = () => {
     return richContent ?? currentContent
   }, [currentContent])
 
-  // Listen for external requests to locate a specific line in a note
-  useEffect(() => {
-    const handleLocateNoteLine = ({
-      noteId,
-      lineNumber,
-      lineContent
-    }: {
-      noteId: string
-      lineNumber: number
-      lineContent?: string
-    }) => {
+  const handleLocateNoteLine = useCallback(
+    (noteId: string, { lineNumber, lineContent }: SearchMatch) => {
       const targetNode = findNode(notesTree, noteId)
 
       if (!targetNode || targetNode.type !== 'file') {
@@ -1024,23 +1044,19 @@ const NotesPage: FC = () => {
           logger.error('Failed to scroll to line:', error as Error)
         }
       }
-    }
-
-    const unsubscribe = EventEmitter.on(EVENT_NAMES.LOCATE_NOTE_LINE, handleLocateNoteLine)
-    return () => {
-      unsubscribe()
-    }
-  }, [activeNode?.id, activeFilePath, notesTree, requestFileTransition, setActiveFilePath])
+    },
+    [activeFilePath, notesTree, requestFileTransition, setActiveFilePath]
+  )
 
   return (
     <div
       data-ui="notes.view"
       id="notes-page"
       onCompositionStartCapture={() => {
-        composingRef.current = true
+        setIsComposing(true)
       }}
       onCompositionEndCapture={() => {
-        composingRef.current = false
+        setIsComposing(false)
       }}
       className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
       <div id="content-container" className="flex h-full min-h-0 flex-1 flex-row overflow-hidden">
@@ -1067,6 +1083,7 @@ const NotesPage: FC = () => {
                 onMoveNode={handleMoveNode}
                 onSortNodes={handleSortNodes}
                 onUploadFiles={handleUploadFiles}
+                onLocateNoteLine={handleLocateNoteLine}
               />
             </motion.div>
           )}

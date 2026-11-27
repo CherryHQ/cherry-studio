@@ -1,5 +1,4 @@
-import { Icon } from '@iconify/react'
-import { Code2, Compass, DownloadIcon, Eye, Maximize2, ShieldAlert, ZoomIn, ZoomOut } from 'lucide-react'
+import { Check, Code2, Compass, DownloadIcon, Eye, Maximize2, ShieldAlert, ZoomIn, ZoomOut } from 'lucide-react'
 import {
   lazy,
   memo,
@@ -38,6 +37,10 @@ import {
 } from '@renderer/components/CodeBlockView/HtmlArtifactPreviewSurface'
 import HtmlPreviewFrame, { HTML_PREVIEW_RESTRICTED_CSP } from '@renderer/components/CodeBlockView/HtmlPreviewFrame'
 import CodeViewer from '@renderer/components/CodeViewer'
+import CopyIcon from '@renderer/components/icons/CopyIcon'
+import { FileIcon } from '@renderer/components/icons/FileIcon'
+import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { getFileNameFromHtmlTitle } from '@renderer/utils/formats'
@@ -110,8 +113,9 @@ function getIframeContentHeight(
     const frameWindow = iframe.contentWindow
     if (!frameDocument || !body || !documentElement || !frameWindow) return { height: null, memory: null }
 
+    const bodyScrollHeight = body.scrollHeight
     const documentScrollHeight = Math.max(
-      body.scrollHeight,
+      bodyScrollHeight,
       documentElement.scrollHeight,
       frameDocument.scrollingElement?.scrollHeight ?? 0
     )
@@ -127,7 +131,14 @@ function getIframeContentHeight(
     }
 
     const scrollTop = frameWindow.scrollY || documentElement.scrollTop || body.scrollTop
-    let renderedContentBottom = 0
+    // Body overflow includes generated CSS boxes missed by the DOM sweep.
+    const hasBodyOverflow =
+      body !== frameDocument.scrollingElement &&
+      bodyScrollHeight > body.clientHeight &&
+      bodyScrollHeight <= iframe.clientHeight
+    let renderedContentBottom = hasBodyOverflow
+      ? body.getBoundingClientRect().top + scrollTop + body.clientTop + bodyScrollHeight
+      : 0
 
     for (const element of body.querySelectorAll('*')) {
       const bounds = element.getBoundingClientRect()
@@ -416,10 +427,10 @@ const HtmlArtifactConsentCard = memo(function HtmlArtifactConsentCard({
         onClick={onAccept}>
         <span className="flex min-h-12 min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background">
-            <Icon icon="material-icon-theme:html" className="text-[20px]" />
+            <FileIcon path="artifact.html" className="text-[20px]" />
           </span>
-          <span className="truncate font-medium text-[13px] text-foreground leading-5">{title}</span>
-          <span className="shrink-0 rounded-sm bg-background px-1.5 py-0.5 font-medium text-[10px] text-muted-foreground leading-4">
+          <span className="truncate text-[13px] leading-5 font-medium text-foreground">{title}</span>
+          <span className="shrink-0 rounded-sm bg-background px-1.5 py-0.5 text-[10px] leading-4 font-medium text-muted-foreground">
             HTML
           </span>
         </span>
@@ -450,6 +461,7 @@ export function HtmlArtifactPopupOutlet() {
   return (
     <Suspense fallback={null}>
       <HtmlArtifactsPopup
+        key={popupSession.artifactId}
         open
         title={popupSession.title}
         html={popupSession.html}
@@ -494,6 +506,7 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
   const [viewMode, setViewMode] = useState<'preview' | 'code'>('preview')
   const [zoom, setZoom] = useState(DEFAULT_ZOOM)
   const [previewHeight, setPreviewHeight] = useState(INITIAL_PREVIEW_HEIGHT)
+  const [copied, setCopiedTemporarily] = useTemporaryValue(false)
   const hasContent = html.trim().length > 0
   const previewHtml = useStreamingPacedHtml(html, isStreaming)
   const requiresUserConsent = useMemo(
@@ -541,7 +554,7 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
     try {
       const tempPath = await window.api.file.createTempFile('artifacts-preview.html')
       await window.api.file.write(tempPath, html)
-      await window.api.file.openPath(tempPath)
+      await ipcApi.request('system.shell.open_path', tempPath)
     } catch (error) {
       logger.error('Failed to open HTML artifact externally', error as Error)
       toast.error(formatErrorMessageWithPrefix(error, t('chat.artifacts.preview.openExternal.error.content')))
@@ -557,6 +570,18 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
     } catch (error) {
       logger.error('Failed to download HTML artifact', error as Error)
       toast.error(formatErrorMessageWithPrefix(error, t('message.download.failed')))
+    }
+  }
+
+  const handleCopySource = async () => {
+    try {
+      await navigator.clipboard.writeText(html)
+      toast.success(t('code_block.copy.success'))
+      setCopiedTemporarily(true)
+    } catch (error) {
+      logger.error('Failed to copy HTML artifact source', error as Error)
+      toast.error(t('code_block.copy.failed'))
+      setCopiedTemporarily(false)
     }
   }
 
@@ -619,7 +644,7 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
                       type="button"
                       variant="ghost"
                       size="icon-sm"
-                      className="size-6"
+                      className="size-6 text-muted-foreground"
                       aria-label={t('preview.zoom_out')}
                       disabled={zoom <= MIN_ZOOM}
                       onClick={handleZoomOut}>
@@ -631,7 +656,7 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
                       type="button"
                       variant="ghost"
                       size="sm"
-                      className="h-6 min-h-6 min-w-9 px-1 text-muted-foreground text-xs tabular-nums"
+                      className="h-6 min-h-6 min-w-9 px-1 text-xs text-muted-foreground tabular-nums"
                       aria-label={t('preview.reset')}
                       onClick={handleResetZoom}>
                       {zoom}%
@@ -642,7 +667,7 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
                       type="button"
                       variant="ghost"
                       size="icon-sm"
-                      className="size-6"
+                      className="size-6 text-muted-foreground"
                       aria-label={t('preview.zoom_in')}
                       disabled={zoom >= MAX_ZOOM}
                       onClick={handleZoomIn}>
@@ -657,7 +682,7 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  className="size-6"
+                  className="size-6 text-muted-foreground"
                   aria-label={t('chat.artifacts.button.openExternal')}
                   disabled={!hasContent}
                   onClick={handleOpenExternal}>
@@ -669,20 +694,34 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  className="size-6"
+                  className="size-6 text-muted-foreground"
                   aria-label={t('code_block.download.label')}
                   disabled={!hasContent}
                   onClick={handleDownload}>
                   <DownloadIcon className="size-3" />
                 </Button>
               </Tooltip>
+              {showCode && (
+                <Tooltip content={t('code_block.copy.source')} delay={500}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-6 text-muted-foreground"
+                    aria-label={t('code_block.copy.source')}
+                    disabled={!hasContent}
+                    onClick={handleCopySource}>
+                    {copied ? <Check className="lucide-custom size-3 text-success" /> : <CopyIcon className="size-3" />}
+                  </Button>
+                </Tooltip>
+              )}
               {!showCode && (
                 <Tooltip content={t('common.maximize')} delay={500}>
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="size-6"
+                    className="size-6 text-muted-foreground"
                     aria-label={t('common.maximize')}
                     onClick={handleOpenPopup}>
                     <Maximize2 className="size-3" />
@@ -695,7 +734,7 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  className="size-6"
+                  className="size-6 text-muted-foreground"
                   aria-label={toggleLabel}
                   aria-pressed={showCode}
                   onClick={handleToggle}>

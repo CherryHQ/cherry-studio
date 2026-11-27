@@ -1,19 +1,56 @@
-import { useVirtualizer, useWindowVirtualizer } from '@tanstack/react-virtual'
+import {
+  elementScroll,
+  observeElementOffset,
+  observeWindowOffset,
+  useVirtualizer,
+  useWindowVirtualizer,
+  type Virtualizer
+} from '@tanstack/react-virtual'
+import type { EditorState } from '@uiw/react-codemirror'
 import { debounce } from 'es-toolkit/compat'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
-import type { HighlightResult, ThemedToken } from '@cherrystudio/ui/code-highlight'
+import { Button } from '@cherrystudio/ui'
+import type { CodeBlockHighlightResult as HighlightResult, CodeBlockToken } from '@cherrystudio/ui/code-block'
+import { readCodeBlockState } from '@cherrystudio/ui/code-block'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { useCodeHighlight } from '@renderer/hooks/useCodeHighlight'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
+import { jsonIndentColumns, useJsonCodeFolds } from '@renderer/hooks/useJsonCodeFolds'
+import { useIsScrollViewportOwned } from '@renderer/hooks/useScrollViewportOwnership'
 import { codeViewerSelectionManager } from '@renderer/services/CodeViewerSelectionManager'
-import { getReactStyleFromToken } from '@renderer/utils/codeHighlight'
 import { ImageCaptureEvent } from '@renderer/utils/image'
 import { cn } from '@renderer/utils/style'
 import { uuid } from '@renderer/utils/uuid'
 
 const logger = loggerService.withContext('CodeViewer')
+
+function isOutsideCodeViewport(virtualizer: {
+  scrollOffset: number | null
+  scrollRect: { height: number } | null
+  options: { scrollMargin: number }
+  getTotalSize(): number
+}): boolean {
+  const offset = virtualizer.scrollOffset ?? 0
+  const margin = virtualizer.options.scrollMargin
+  return offset + (virtualizer.scrollRect?.height ?? 0) < margin || offset > margin + virtualizer.getTotalSize()
+}
+
+function observeCodeViewportOffset<TScroll extends Element | Window, TItem extends Element>(
+  instance: Virtualizer<TScroll, TItem>,
+  callback: (offset: number, isScrolling: boolean) => void
+) {
+  return (offset: number, isScrolling: boolean) => {
+    const wasOutside = isOutsideCodeViewport(instance)
+    callback(offset, isScrolling)
+    // A short block can cross the viewport without changing its [0, 0] row range.
+    // TanStack then needs a separate visibility notification before scroll-end.
+    if (isOutsideCodeViewport(instance) !== wasOutside) instance.options.onChange?.(instance, isScrolling)
+  }
+}
 
 interface SourcePoint {
   line: number
@@ -28,6 +65,8 @@ interface SavedSelection {
 }
 
 interface CodeViewerProps {
+  /** Seed visible syntax from the matching editor document when switching back to reading. */
+  editorState?: EditorState | null
   /** Code string value. */
   value: string
   /**
@@ -88,6 +127,7 @@ interface CodeViewerProps {
  * Virtualized code viewer with viewport-only highlighting in a worker.
  */
 const CodeViewer = ({
+  editorState,
   value,
   language,
   height,
@@ -101,9 +141,10 @@ const CodeViewer = ({
   onRequestExpand,
   autoScrollToBottom = false
 }: CodeViewerProps) => {
+  const { t } = useTranslation()
   const [_lineNumbers] = usePreference('chat.code.show_line_numbers')
   const [_fontSize] = usePreference('chat.message.font_size')
-  const { getCodePreProperties, isCodeThemeDark, highlightRange, cleanupTokenizers } = useCodeStyle()
+  const { codeBlockStyle, isCodeThemeDark, highlightRange, cleanupTokenizers } = useCodeStyle()
   const [capture, setCapture] = useState<{ lines: string[]; tokens: HighlightResult | null } | null>(null)
   const captureCommitRef = useRef<(() => void) | null>(null)
   useLayoutEffect(() => {
@@ -136,6 +177,30 @@ const CodeViewer = ({
   const highlight = options?.highlight ?? true
 
   const rawLines = useMemo(() => (typeof value === 'string' ? value.split('\n') : []), [value])
+  const json = useJsonCodeFolds(value, language, rawLines)
+  const [folds, setFolds] = useState<{ value: string; lines: Set<number> } | null>(null)
+  const foldedLines = folds?.value === value ? folds.lines : null
+  const visibleLines = useMemo(() => {
+    if (!json || !foldedLines?.size) return null
+    const lines: number[] = []
+    for (let line = 0; line < rawLines.length; line++) {
+      lines.push(line)
+      const closingLine = json.ranges.get(line)
+      if (closingLine !== undefined && foldedLines.has(line)) line = closingLine - 1
+    }
+    return lines
+  }, [foldedLines, json, rawLines.length])
+  const visibleCount = visibleLines?.length ?? rawLines.length
+  const toggleFold = useCallback(
+    (line: number) => {
+      setFolds((previous) => {
+        const lines = new Set(previous?.value === value ? previous.lines : undefined)
+        if (!lines.delete(line)) lines.add(line)
+        return { value, lines }
+      })
+    },
+    [value]
+  )
 
   useLayoutEffect(() => {
     const root = shikiThemeRef.current
@@ -183,37 +248,6 @@ const CodeViewer = ({
     [lineNumbers, rawLines.length]
   )
 
-  // 设置 pre 标签属性
-  useLayoutEffect(() => {
-    let mounted = true
-    const shikiTheme = shikiThemeRef.current
-    if (shikiTheme) {
-      shikiTheme.className = `code-viewer ${className ?? ''}`
-      shikiTheme.classList.add(isCodeThemeDark ? 'shiki-dark' : 'shiki-light')
-    }
-
-    if (!highlight) return
-
-    void getCodePreProperties().then((properties) => {
-      if (!mounted) return
-      const shikiTheme = shikiThemeRef.current
-      if (shikiTheme) {
-        shikiTheme.className = `${properties.class || 'shiki'} code-viewer ${className ?? ''}`
-        // 滚动条适应 shiki 主题变化而非应用主题
-        shikiTheme.classList.add(isCodeThemeDark ? 'shiki-dark' : 'shiki-light')
-
-        if (properties.style) {
-          shikiTheme.style.cssText += `${properties.style}`
-        }
-        // FIXME: 临时解决 SelectionToolbar 无法弹出，走剪贴板回退的问题
-        // shikiTheme.tabIndex = properties.tabindex
-      }
-    })
-    return () => {
-      mounted = false
-    }
-  }, [language, getCodePreProperties, isCodeThemeDark, className, highlight])
-
   // 保存当前选区的逻辑位置
   const saveSelection = useCallback((): SavedSelection | null => {
     const gesture = gestureRef.current
@@ -234,36 +268,19 @@ const CodeViewer = ({
 
     // 查找选区起始和结束位置对应的行号
     const findLineAndOffset = (node: Node, offset: number): { line: number; offset: number } | null => {
-      // 向上查找包含 data-index 属性的元素
-      let element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement
-
-      // 跳过行号元素，找到实际的行内容
-      while (element) {
-        if (element.classList?.contains('line-number')) {
-          // 如果在行号上，移动到同级的 line-content
-          const lineContainer = element.parentElement
-          const lineContent = lineContainer?.querySelector('.line-content')
-          if (lineContent) {
-            element = lineContent
-            break
-          }
-        }
-        if (element.hasAttribute('data-index')) {
-          break
-        }
-        element = element.parentElement
-      }
-
-      if (!element || !element.hasAttribute('data-index')) {
-        logger.warn('Could not find data-index element', {
+      const element = node instanceof Element ? node : node.parentElement
+      const row = element?.closest('[data-source-line]')
+      const lineContent = row?.querySelector('.line-content')
+      if (!row || !lineContent) {
+        logger.warn('Could not find source line for selection', {
           nodeName: node.nodeName,
           nodeType: node.nodeType
         })
         return null
       }
 
-      const lineIndex = parseInt(element.getAttribute('data-index') || '0', 10)
-      const lineContent = element.querySelector('.line-content') || element
+      const lineIndex = Number(row.getAttribute('data-source-line'))
+      if (!lineContent.contains(node)) return { line: lineIndex, offset: 0 }
 
       const prefix = document.createRange()
       prefix.selectNodeContents(lineContent)
@@ -416,35 +433,54 @@ const CodeViewer = ({
     while (parent && !/(auto|scroll|overlay)/.test(getComputedStyle(parent).overflowY)) parent = parent.parentElement
     if (parent === document.body || parent === document.documentElement) parent = null
     setScrollParent(parent)
+    let previousMargin: number | undefined
     const updateMargin = () => {
       const list = listRef.current
       if (!list) return
-      setScrollMargin(
+      const nextMargin =
         list.getBoundingClientRect().top -
-          (parent?.getBoundingClientRect().top ?? 0) +
-          (parent?.scrollTop ?? window.scrollY) -
-          (parent?.clientTop ?? 0)
-      )
+        (parent?.getBoundingClientRect().top ?? 0) +
+        (parent?.scrollTop ?? window.scrollY) -
+        (parent?.clientTop ?? 0)
+      if (nextMargin === previousMargin) return
+      previousMargin = nextMargin
+      setScrollMargin(nextMargin)
     }
     updateMargin()
-    const observer = new ResizeObserver(updateMargin)
-    let ancestor = listRef.current?.parentElement ?? null
-    while (ancestor) {
-      observer.observe(ancestor)
-      if (ancestor === parent) break
-      ancestor = ancestor.parentElement
+    const resizeObserver = new ResizeObserver(updateMargin)
+    const mutationObserver = new MutationObserver((records) => {
+      if (records.some((record) => record.type === 'childList')) observeLayout()
+      updateMargin()
+    })
+    const observeLayout = () => {
+      resizeObserver.disconnect()
+      mutationObserver.disconnect()
+      // Watch the layout around the viewer, excluding its virtual rows and syntax tokens.
+      for (let element: HTMLElement | null = shikiThemeRef.current; element; element = element.parentElement) {
+        resizeObserver.observe(element)
+        mutationObserver.observe(element, { attributeFilter: ['style', 'class'], childList: true })
+        if (element === parent) break
+        // A preceding sibling can move the viewer without resizing a fixed-height ancestor.
+        for (let sibling = element.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+          resizeObserver.observe(sibling)
+          mutationObserver.observe(sibling, { attributeFilter: ['style', 'class'] })
+        }
+      }
     }
+    observeLayout()
     const target = parent ?? window
-    target.addEventListener('scroll', updateMargin, { passive: true })
     target.addEventListener('scroll', handleScroll, { passive: true })
     return () => {
-      observer.disconnect()
-      target.removeEventListener('scroll', updateMargin)
+      resizeObserver.disconnect()
+      mutationObserver.disconnect()
       target.removeEventListener('scroll', handleScroll)
     }
   }, [expanded, handleScroll])
   const getScrollElement = useCallback(() => (expanded ? scrollParent : scrollerRef.current), [expanded, scrollParent])
-  const getItemKey = useCallback((index: number) => `${callerId}-${index}`, [callerId])
+  const getItemKey = useCallback(
+    (index: number) => `${callerId}-${visibleLines?.[index] ?? index}`,
+    [callerId, visibleLines]
+  )
   // `line-height: 1.6` 为全局样式，但是为了避免测量误差在这里取整
   const lineHeight = useMemo(() => Math.round(fontSize * 1.6), [fontSize])
 
@@ -452,9 +488,9 @@ const CodeViewer = ({
     const scroller = scrollerRef.current
     if (!scroller || scroller.clientWidth <= 0) return 0
     const gutterPx = lineNumbers ? gutterDigits * fontSize * 0.6 + 16 : 0
-    const horizontalPadding = fontSize * 2
+    const horizontalPadding = fontSize * 2 + (json ? 16 : 0)
     return Math.max(1, scroller.clientWidth - gutterPx - horizontalPadding)
-  }, [fontSize, gutterDigits, lineNumbers])
+  }, [fontSize, gutterDigits, json, lineNumbers])
 
   const estimateWrappedVisualRows = useCallback(
     (line: string, contentWidth: number) => {
@@ -470,28 +506,45 @@ const CodeViewer = ({
   const estimateSize = useCallback(
     (index: number) => {
       const contentWidth = getWrapContentWidth()
-      const visualRows = estimateWrappedVisualRows(rawLines[index] ?? '', contentWidth)
+      const visualRows = estimateWrappedVisualRows(rawLines[visibleLines?.[index] ?? index] ?? '', contentWidth)
       return lineHeight * visualRows
     },
-    [estimateWrappedVisualRows, getWrapContentWidth, lineHeight, rawLines]
+    [estimateWrappedVisualRows, getWrapContentWidth, lineHeight, rawLines, visibleLines]
   )
+
+  const isViewportOwned = useIsScrollViewportOwned()
 
   // 创建 virtualizer 实例
   const elementVirtualizer = useVirtualizer({
-    count: rawLines.length,
+    count: visibleCount,
     getScrollElement,
     getItemKey,
     estimateSize,
     overscan: 20,
     scrollMargin,
-    enabled: !expanded || scrollParent !== null
+    enabled: !expanded || scrollParent !== null,
+    // Let code blocks sharing the message viewport commit in the same batch.
+    useFlushSync: !isViewportOwned(scrollParent),
+    observeElementOffset: (instance, callback) => {
+      const element = instance.scrollElement
+      const onOffset = observeCodeViewportOffset(instance, callback)
+      instance.shouldAdjustScrollPositionOnItemSizeChange = isViewportOwned(element) ? () => false : undefined
+      // Attachment restores the cached offset after subscribing, so seed it from the actual viewport first.
+      if (element) onOffset(element.scrollTop, false)
+      return observeElementOffset(instance, onOffset)
+    },
+    scrollToFn: (offset, options, instance) => {
+      if (!isViewportOwned(instance.scrollElement)) elementScroll(offset, options, instance)
+    }
   })
   const windowVirtualizer = useWindowVirtualizer({
-    count: rawLines.length,
+    count: visibleCount,
     getItemKey,
     estimateSize,
     overscan: 20,
     scrollMargin,
+    observeElementOffset: (instance, callback) =>
+      observeWindowOffset(instance, observeCodeViewportOffset(instance, callback)),
     enabled: expanded && scrollParent === null
   })
   const virtualizer = expanded && scrollParent === null ? windowVirtualizer : elementVirtualizer
@@ -544,12 +597,11 @@ const CodeViewer = ({
   const previousWrapLayoutSignatureRef = useRef<string | null>(null)
 
   useLayoutEffect(() => {
-    if (!wrapped) return
-    const signature = `${lineNumbers}:${gutterDigits}:${fontSize}`
+    const signature = `${wrapped}:${lineNumbers}:${gutterDigits}:${fontSize}:${Boolean(json)}`
     if (previousWrapLayoutSignatureRef.current === signature) return
     previousWrapLayoutSignatureRef.current = signature
     remeasureRows()
-  }, [expanded, fontSize, gutterDigits, lineNumbers, remeasureRows, wrapped])
+  }, [expanded, fontSize, gutterDigits, json, lineNumbers, remeasureRows, wrapped])
 
   useLayoutEffect(() => {
     if (!wrapped) {
@@ -563,18 +615,18 @@ const CodeViewer = ({
 
     const scroller = scrollerRef.current
     for (const element of scroller?.querySelectorAll<HTMLElement>('[data-index]') ?? []) {
+      const sourceLine = Number(element.dataset.sourceLine)
       const index = Number(element.dataset.index)
-      if (previous[index] !== rawLines[index]) virtualizer.resizeItem(index, element.offsetHeight)
+      if (previous[sourceLine] !== rawLines[sourceLine]) virtualizer.resizeItem(index, element.offsetHeight)
     }
   }, [expanded, rawLines, virtualizer, wrapped])
 
-  const offset = virtualizer.scrollOffset ?? 0
-  const viewportHeight = virtualizer.scrollRect?.height ?? 0
-  const outsideViewport =
-    expanded && (offset + viewportHeight < scrollMargin || offset > scrollMargin + virtualizer.getTotalSize())
+  const outsideViewport = expanded && isOutsideCodeViewport(virtualizer)
   const virtualItems = outsideViewport ? [] : virtualizer.getVirtualItems()
-  const firstIndex = virtualItems[0]?.index
-  const lastIndex = virtualItems.at(-1)?.index
+  const firstItem = virtualItems[0]
+  const lastItem = virtualItems.at(-1)
+  const firstIndex = firstItem && (visibleLines?.[firstItem.index] ?? firstItem.index)
+  const lastIndex = lastItem && (visibleLines?.[lastItem.index] ?? lastItem.index)
   const totalSize = virtualizer.getTotalSize()
 
   // 使用代码高亮 Hook
@@ -583,6 +635,14 @@ const CodeViewer = ({
     language,
     callerId
   })
+  const matchesEditor = useMemo(() => editorState?.sliceDoc() === value, [editorState, value])
+  const editorTokens = useMemo(
+    () =>
+      !tokens && highlight && matchesEditor && editorState && firstIndex !== undefined && lastIndex !== undefined
+        ? readCodeBlockState(editorState, { start: firstIndex, end: lastIndex + 1 })
+        : null,
+    [tokens, highlight, matchesEditor, editorState, firstIndex, lastIndex]
+  )
 
   // 防抖高亮提高流式响应的性能，数字大一点也不会影响用户体验
   const debouncedHighlightLines = useMemo(() => debounce(highlightLines, 300), [highlightLines])
@@ -607,14 +667,14 @@ const CodeViewer = ({
     }
   }, [debouncedHighlightLines])
 
-  // 首帧仅让视口内代码块绕过防抖，避免可见文本闪烁和离屏 Worker 请求突发。
+  // Give plain code a painted frame before starting visible syntax work.
+  // Off-screen blocks keep the debounce to avoid a burst of worker requests.
   useEffect(() => {
     if (!highlight) return
     const shikiTheme = shikiThemeRef.current
     if (firstIndex === undefined || lastIndex === undefined || !shikiTheme) return
 
     if (!hasRequestedHighlightRef.current) {
-      hasRequestedHighlightRef.current = true
       const rect = shikiTheme.getBoundingClientRect()
       const intersectsViewport =
         rect.width > 0 &&
@@ -625,14 +685,21 @@ const CodeViewer = ({
         rect.left < window.innerWidth
 
       if (!intersectsViewport) {
+        hasRequestedHighlightRef.current = true
         void debouncedHighlightLines(firstIndex, lastIndex + 1)
         return
       }
-      void highlightLines(firstIndex, lastIndex + 1)
-      return
+      let frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          hasRequestedHighlightRef.current = true
+          void highlightLines(firstIndex, lastIndex + 1)
+        })
+      })
+      return () => cancelAnimationFrame(frame)
     }
 
     void debouncedHighlightLines(firstIndex, lastIndex + 1)
+    return undefined
   }, [firstIndex, lastIndex, debouncedHighlightLines, highlightLines, highlight])
 
   // Monitor selection changes, clear stale selection state, and auto-expand in collapsed state
@@ -701,7 +768,7 @@ const CodeViewer = ({
   // Report scrollHeight when it might change
   useLayoutEffect(() => {
     onHeightChange?.(scrollerRef.current?.scrollHeight ?? 0)
-  }, [rawLines.length, onHeightChange])
+  }, [visibleCount, onHeightChange])
 
   useLayoutEffect(() => {
     const scroller = scrollerRef.current
@@ -711,21 +778,33 @@ const CodeViewer = ({
   }, [autoScrollToBottom, expanded, rawLines.length, totalSize])
 
   const renderedLines = capture?.lines ?? rawLines
-  const renderedTokens = capture ? capture.tokens : tokens
+  const renderedTokens = capture ? capture.tokens : (tokens ?? editorTokens)
   const renderedItems = capture ? capture.lines.map((_, index) => ({ key: index, index })) : virtualItems
 
   return (
-    <div ref={shikiThemeRef} data-image-capture-content="" style={expanded || capture ? undefined : { height }}>
+    <div
+      ref={shikiThemeRef}
+      data-image-capture-content=""
+      className={cn('code-viewer shiki highlights', isCodeThemeDark ? 'shiki-dark' : 'shiki-light', className)}
+      style={{
+        ...codeBlockStyle,
+        color: 'var(--code-foreground, var(--foreground))',
+        backgroundColor: 'var(--code-background, transparent)',
+        fontFamily: 'var(--code-font-family)',
+        ...(expanded || capture ? {} : { height })
+      }}>
       <div ref={widthProbeRef} aria-hidden="true" data-width-probe className="h-0" />
       <div
         ref={scrollerRef}
-        className="shiki-scroller selectable relative block [scrollbar-color:auto] overflow-x-auto rounded-[inherit] py-[0.5em] pr-0 pl-[1em]"
+        className="shiki-scroller selectable relative block [scrollbar-color:auto] overflow-x-auto rounded-[inherit] pr-0 pl-[1em]"
         onScroll={handleScroll}
         style={
           {
             '--gutter-width': `${gutterDigits}ch`,
             '--line-height': `${lineHeight}px`,
             fontSize,
+            paddingBlock: Math.round(fontSize / 2),
+            tabSize: 2,
             height: expanded || capture ? undefined : height,
             maxHeight: expanded || capture ? undefined : maxHeight,
             overflowY: capture ? 'visible' : expanded ? 'hidden' : 'auto'
@@ -749,23 +828,34 @@ const CodeViewer = ({
                 ? undefined
                 : `translateY(${(virtualItems[0]?.start ?? scrollMargin) - scrollMargin}px)`
             }}>
-            {renderedItems.map((virtualItem) => (
-              <div
-                key={virtualItem.key}
-                data-index={virtualItem.index}
-                ref={capture ? undefined : virtualizer.measureElement}>
-                <VirtualizedRow
-                  rawLine={renderedLines[virtualItem.index]}
-                  tokenLine={highlight ? renderedTokens?.lines[virtualItem.index - renderedTokens.start] : undefined}
-                  highlightEnabled={highlight}
-                  showLineNumbers={lineNumbers}
-                  expanded={expanded}
-                  wrapped={wrapped}
-                  index={virtualItem.index}
-                  isDarkTheme={isCodeThemeDark}
-                />
-              </div>
-            ))}
+            {renderedItems.map((virtualItem) => {
+              const index = capture ? virtualItem.index : (visibleLines?.[virtualItem.index] ?? virtualItem.index)
+              const canFold = !capture && json?.ranges.has(index)
+              const folded = Boolean(canFold && foldedLines?.has(index))
+              return (
+                <div
+                  key={virtualItem.key}
+                  data-index={virtualItem.index}
+                  data-source-line={index}
+                  ref={capture ? undefined : virtualizer.measureElement}>
+                  <VirtualizedRow
+                    rawLine={renderedLines[index]}
+                    tokenLine={
+                      highlight && renderedTokens ? renderedTokens.lines[index - renderedTokens.start] : undefined
+                    }
+                    showLineNumbers={lineNumbers}
+                    expanded={expanded}
+                    wrapped={wrapped}
+                    index={index}
+                    jsonIndent={json?.indent}
+                    showFoldGutter={Boolean(json) && !capture}
+                    folded={folded}
+                    foldLabel={canFold ? t(folded ? 'common.expand' : 'common.collapse') : undefined}
+                    onToggleFold={canFold ? toggleFold : undefined}
+                  />
+                </div>
+              )
+            })}
           </div>
         </div>
       </div>
@@ -775,32 +865,17 @@ const CodeViewer = ({
 
 CodeViewer.displayName = 'CodeViewer'
 
-// 渐进式高亮时，尚未被 shiki 覆盖到的内容用淡化样式提示“高亮即将到来”
-const dimmedTokenStyle = {
-  color: 'inherit',
-  bgColor: 'inherit',
-  htmlStyle: {
-    opacity: '0.35'
-  }
-}
-
-// 关闭高亮（streaming）时，直接以正常不透明度渲染原始文本
-const plainTokenStyle = {
-  color: 'inherit',
-  bgColor: 'inherit',
-  htmlStyle: {
-    opacity: '1'
-  }
-}
-
 interface VirtualizedRowData {
   rawLine: string
-  tokenLine?: ThemedToken[]
-  highlightEnabled: boolean
+  tokenLine?: CodeBlockToken[]
   showLineNumbers: boolean
   expanded: boolean
   wrapped: boolean
-  isDarkTheme: boolean
+  jsonIndent?: number
+  showFoldGutter: boolean
+  folded: boolean
+  foldLabel?: string
+  onToggleFold?: (line: number) => void
 }
 
 /**
@@ -810,51 +885,28 @@ const VirtualizedRow = memo(
   ({
     rawLine,
     tokenLine,
-    highlightEnabled,
     showLineNumbers,
     expanded,
     wrapped,
     index,
-    isDarkTheme
+    jsonIndent,
+    showFoldGutter,
+    folded,
+    foldLabel,
+    onToggleFold
   }: VirtualizedRowData & { index: number }) => {
-    // 补全代码行 tokens，把原始内容拼接到高亮内容之后，确保渲染出整行来。
     const completeTokenLine = useMemo(() => {
-      // 关闭高亮时按原始文本渲染，不淡化；开启高亮时用淡化样式提示尚未覆盖到的内容
-      const fallbackTokenStyle = highlightEnabled ? dimmedTokenStyle : plainTokenStyle
-
-      // 如果出现空行，补一个空元素保证行高
-      if (rawLine.length === 0) {
-        return [
-          {
-            content: '',
-            offset: 0,
-            ...fallbackTokenStyle
-          }
-        ]
-      }
-
-      const currentTokens = tokenLine ?? []
-      const themedContentLength = currentTokens.reduce((acc, token) => acc + token.content.length, 0)
-
-      // 已有内容已经全部高亮，直接返回
-      if (themedContentLength >= rawLine.length) {
-        return currentTokens
-      }
-
-      // 补全剩余内容
-      return [
-        ...currentTokens,
-        {
-          content: rawLine.slice(themedContentLength),
-          offset: themedContentLength,
-          ...fallbackTokenStyle
-        }
-      ]
-    }, [rawLine, tokenLine, highlightEnabled])
+      const tokens = tokenLine ?? []
+      const length = tokens.reduce((total, token) => total + token.content.length, 0)
+      return tokens.length && length >= rawLine.length
+        ? tokens
+        : [...tokens, { content: rawLine.slice(length), offset: length }]
+    }, [rawLine, tokenLine])
+    const indent = jsonIndent ? jsonIndentColumns(rawLine) : 0
 
     return (
       <div
-        className="line flex w-full items-start leading-[var(--line-height)]"
+        className="line flex min-h-[var(--line-height)] w-full items-start leading-[var(--line-height)]"
         style={{
           contain: wrapped ? 'content' : 'none',
           willChange: !wrapped && !expanded ? 'transform' : 'auto'
@@ -866,6 +918,21 @@ const VirtualizedRow = memo(
             {index + 1}
           </span>
         )}
+        {showFoldGutter &&
+          (onToggleFold ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={foldLabel}
+              aria-expanded={!folded}
+              className="h-[var(--line-height)] w-4 select-none text-current opacity-65 hover:opacity-100 focus-visible:opacity-100"
+              onClick={() => onToggleFold(index)}>
+              {folded ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
+            </Button>
+          ) : (
+            <span aria-hidden="true" className="w-4 shrink-0" />
+          ))}
         <span
           className={cn(
             // min-w-0 lets the flex item shrink below its min-content width so long
@@ -874,10 +941,20 @@ const VirtualizedRow = memo(
             // (`.markdown pre span { white-space: pre }`) that would otherwise pin
             // token spans to `pre` and defeat wrapping inside chat code blocks.
             'line-content min-w-0 flex-1 pr-[1em] whitespace-pre',
+            folded && 'after:ml-1 after:opacity-65 after:content-["…"]',
             wrapped ? '[&_*]:break-words! [&_*]:whitespace-pre-wrap!' : '[&_*]:break-normal [&_*]:whitespace-pre'
-          )}>
+          )}
+          style={
+            indent > 0
+              ? {
+                  backgroundImage: `repeating-linear-gradient(to right, color-mix(in srgb, currentColor 24%, transparent) 0 1px, transparent 1px ${jsonIndent}ch)`,
+                  backgroundRepeat: 'no-repeat',
+                  backgroundSize: `${indent}ch 100%`
+                }
+              : undefined
+          }>
           {completeTokenLine.map((token, tokenIndex) => (
-            <span key={tokenIndex} style={getReactStyleFromToken(token, { isDarkTheme })}>
+            <span key={tokenIndex} className={token.className}>
               {token.content}
             </span>
           ))}

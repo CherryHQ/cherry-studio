@@ -1,11 +1,9 @@
-import { Icon } from '@iconify/react'
 import { Copy, FileText, Save } from 'lucide-react'
 import { memo, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
 import {
-  Button,
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
@@ -17,11 +15,11 @@ import {
   ContextMenuTrigger,
   Tooltip
 } from '@cherrystudio/ui'
+import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { getOpenTargetBadge, getOpenTargetLabel, OpenTargetIcon } from '@renderer/components/OpenTarget'
 import { useExternalOpenTargets } from '@renderer/hooks/useExternalOpenTargets'
 import { ipcApi } from '@renderer/ipc'
-import { getFileIconName } from '@renderer/utils/fileIconName'
-import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
+import { normalizeInlineFilePath, parseInlineFileTarget } from '@renderer/utils/filePath'
 import { openFileTarget } from '@renderer/utils/openFileTarget'
 import { isMac, isWin } from '@renderer/utils/platform'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
@@ -49,11 +47,11 @@ export const ClickableFilePath = memo(function ClickableFilePath({
     () => (preserveWrappingPunctuation ? path : normalizeInlineFilePath(path)),
     [path, preserveWrappingPunctuation]
   )
-  const unresolvedTargetPath = useMemo(
-    () => resolveInlineFilePath(path, { preserveWrappingPunctuation }),
+  const target = useMemo(
+    () => parseInlineFileTarget(path, { preserveWrappingPunctuation }),
     [path, preserveWrappingPunctuation]
   )
-  const iconName = useMemo(() => getFileIconName(displayPath), [displayPath])
+  const unresolvedTargetPath = target.path
   const actions = useOptionalMessageListActions()
   const resolvePath = actions?.resolvePath
   const targetPath = useMemo(
@@ -129,14 +127,28 @@ export const ClickableFilePath = memo(function ClickableFilePath({
       e?.stopPropagation()
       // Each action takes the unresolved path and resolves it itself — the pane and `isDirectory`
       // against the workspace, `openPath` in main. `targetPath` is left for the menu and the toast.
-      await openFileTarget(unresolvedTargetPath, {
-        openArtifactFile,
-        openPath,
-        isDirectory,
-        onError: () => notifyError?.(t('chat.input.tools.open_file_error', { path: targetPath }))
-      })
+      await openFileTarget(
+        unresolvedTargetPath,
+        {
+          openArtifactFile,
+          openPath,
+          isDirectory,
+          onError: () => notifyError?.(t('chat.input.tools.open_file_error', { path: targetPath }))
+        },
+        target.location ? { ...target.location } : undefined
+      )
     },
-    [canOpen, isDirectory, notifyError, openArtifactFile, openPath, t, targetPath, unresolvedTargetPath]
+    [
+      canOpen,
+      isDirectory,
+      notifyError,
+      openArtifactFile,
+      openPath,
+      t,
+      targetPath,
+      unresolvedTargetPath,
+      target.location
+    ]
   )
 
   const handleKeyDown = useCallback(
@@ -151,49 +163,24 @@ export const ClickableFilePath = memo(function ClickableFilePath({
 
   return (
     <ContextMenu onOpenChange={setActionsMenuOpen}>
-      <span className="group/file-path inline">
-        <Tooltip asChild content={targetPath} delay={500}>
-          <ContextMenuTrigger
-            asChild
-            disabled={!hasMoreActions}
-            onContextMenu={hasMoreActions ? (e) => e.stopPropagation() : undefined}>
-            <span
-              role={canOpen ? 'link' : undefined}
-              tabIndex={canOpen ? 0 : undefined}
-              onClick={canOpen ? handleOpen : undefined}
-              onKeyDown={canOpen ? handleKeyDown : undefined}
-              className={`break-all [table_&]:break-normal ${
-                canOpen ? 'cursor-pointer text-link hover:underline' : 'cursor-default text-muted-foreground'
-              }`}>
-              <Icon
-                icon={`material-icon-theme:${iconName}`}
-                className="mr-1 inline-block align-text-top"
-                style={{ fontSize: '1.1em' }}
-              />
-              {displayName ?? displayPath}
-            </span>
-          </ContextMenuTrigger>
-        </Tooltip>
-        {hasMoreActions && (
-          <Tooltip asChild content={revealLabel} delay={500}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={revealLabel}
-              className="pointer-events-none ml-0.5 inline-flex size-5 shrink-0 translate-y-0.5 items-center justify-center align-middle text-muted-foreground opacity-0 transition-opacity duration-150 hover:bg-accent hover:text-foreground group-hover/file-path:pointer-events-auto group-hover/file-path:opacity-100 group-focus-within/file-path:pointer-events-auto group-focus-within/file-path:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100"
-              onClick={(event) => {
-                event.stopPropagation()
-                void handleReveal()
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
-              }}>
-              <OpenTargetIcon target={{ id: 'file_manager', kind: 'file_manager' }} />
-            </Button>
-          </Tooltip>
-        )}
-      </span>
+      <Tooltip asChild content={targetPath} delay={500}>
+        <ContextMenuTrigger
+          asChild
+          disabled={!hasMoreActions}
+          onContextMenu={hasMoreActions ? (e) => e.stopPropagation() : undefined}>
+          <span
+            role={canOpen ? 'link' : undefined}
+            tabIndex={canOpen ? 0 : undefined}
+            onClick={canOpen ? handleOpen : undefined}
+            onKeyDown={canOpen ? handleKeyDown : undefined}
+            className={`break-all [table_&]:break-normal ${
+              canOpen ? 'cursor-pointer text-link hover:underline' : 'cursor-default text-muted-foreground'
+            }`}>
+            <FileIcon path={displayPath} className="mr-1 inline-block align-text-top" style={{ fontSize: '1.1em' }} />
+            {displayName ?? displayPath}
+          </span>
+        </ContextMenuTrigger>
+      </Tooltip>
       {hasMoreActions && (
         <ContextMenuContent className="w-56" onClick={(e) => e.stopPropagation()}>
           <ContextMenuItem onSelect={() => void handleOpen()}>
