@@ -246,6 +246,7 @@ export abstract class ClaudeSdkConnection<
     if (isFastSlashCommand(input)) {
       throw new Error('The /fast command is unavailable; use the host Fast control instead')
     }
+    await this.checkInput()
 
     const sdkMessage = await toSdkUserMessage(
       withAgentContext(input.message, input.context),
@@ -970,6 +971,8 @@ export abstract class ClaudeSdkConnection<
   }
 
   protected abstract disposeSettings(): void | Promise<void>
+  /** Runs before an input is submitted; a throw keeps the input from the CLI. */
+  protected async checkInput(): Promise<void> {}
 
   protected acceptNative?(batch: ClaudeObservation): void
   protected commandAllowed(command: AgentSessionSlashCommand): boolean {
