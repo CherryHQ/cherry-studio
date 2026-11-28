@@ -16,6 +16,7 @@ import { ipcApi } from '@renderer/ipc'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import type { FileUIPart } from '@shared/data/types/message'
 import { withCherryMeta } from '@shared/data/types/uiParts'
+import { FILE_IPC_MAX_BYTES_PER_ENTRY } from '@shared/ipc/limits'
 import { createFilePathHandle, toFileUrl } from '@shared/utils/file'
 
 export function withComposerFilePartMeta(
@@ -51,6 +52,19 @@ export function withComposerFilePartMeta(
  * A rejected `createInternalEntry` still leaves that residue — this batch is not
  * atomic — but that failure mode is independent of the caller's input.
  */
+/**
+ * Read a blob into IPC-sendable bytes, failing fast when the payload would
+ * exceed the per-entry IPC cap instead of cloning it across processes.
+ */
+async function blobToCappedBytes(blob: Blob, label: string): Promise<Uint8Array> {
+  if (blob.size > FILE_IPC_MAX_BYTES_PER_ENTRY) {
+    throw new Error(
+      `Cannot send attachment "${label}": it exceeds the ${FILE_IPC_MAX_BYTES_PER_ENTRY / (1024 * 1024)} MiB size limit`
+    )
+  }
+  return new Uint8Array(await blob.arrayBuffer())
+}
+
 export async function buildFilePartsForAttachments(attachments: ComposerAttachment[]): Promise<FileUIPart[]> {
   const paths = attachments.map((attachment) => {
     if (!attachment.path && !attachment.blob) {
@@ -65,7 +79,9 @@ export async function buildFilePartsForAttachments(attachments: ComposerAttachme
       const entry = attachment.blob
         ? await ipcApi.request('file.create_internal_entry', {
             source: 'bytes',
-            data: new Uint8Array(await attachment.blob.arrayBuffer()),
+            // Pre-check before `arrayBuffer()`: the bytes cross IPC whole via
+            // structured clone. The route schema re-validates main-side.
+            data: await blobToCappedBytes(attachment.blob, attachment.origin_name || attachment.name),
             name: attachment.origin_name || attachment.name,
             ext: attachment.ext.replace(/^\./, '') || null,
             cleanupPolicy: 'delete_when_unreferenced'

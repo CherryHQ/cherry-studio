@@ -21,6 +21,7 @@ import {
 import { type CreateTreeIpcResult, DirectoryTreeOptionsSchema, type TreeMutationPushPayload } from '@shared/utils/file'
 
 import { defineRoute } from '../define'
+import { FILE_IPC_MAX_BATCH_BYTES_TOTAL, FILE_IPC_MAX_BYTES_PER_ENTRY } from '../limits'
 import { uint8ArraySchema } from './common'
 import { fileEditRequestSchemas } from './fileEdit'
 
@@ -30,6 +31,30 @@ export const FILE_IPC_MAX_BATCH_IDS = 500
 export const FILE_IPC_MAX_BATCH_CREATE_ITEMS = 100
 /** Maximum bytes returned by one range-read IPC call. */
 export const FILE_IPC_MAX_READ_CHUNK_BYTES = 4 * 1024 * 1024
+
+/**
+ * Maximum decoded bytes for one `base64` create-entry payload, expressed as
+ * data-URL characters: base64 inflates 3 bytes to 4 chars, plus the
+ * `data:<mime>;base64,` prefix slack.
+ */
+const MAX_BASE64_DATA_URL_CHARS = Math.ceil((FILE_IPC_MAX_BYTES_PER_ENTRY * 4) / 3) + 64
+
+/**
+ * Single binary payload guard — mirrors the `entityImage.ts`
+ * `ImageBytesSchema` refinement pattern. Runs main-side after deserialization,
+ * so it is defense-in-depth; renderer callers pre-check sizes before sending.
+ */
+const ipcBytesSchema = uint8ArraySchema.refine(
+  (data) => data.byteLength <= FILE_IPC_MAX_BYTES_PER_ENTRY,
+  'bytes exceed max size'
+)
+
+/** Approximate decoded byte size of a `data:<mime>;base64,…` URL. */
+function decodedBase64Bytes(dataUrl: string): number {
+  const comma = dataUrl.indexOf(',')
+  const payloadChars = comma === -1 ? dataUrl.length : dataUrl.length - comma - 1
+  return Math.floor((payloadChars * 3) / 4)
+}
 
 const fileEntryIdsInputSchema = z.strictObject({
   ids: z.array(FileEntryIdSchema).max(FILE_IPC_MAX_BATCH_IDS)
@@ -82,7 +107,7 @@ const binaryReadResultSchema = z.strictObject({
 
 const writeIfUnchangedInputSchema = z.strictObject({
   handle: FileHandleSchema,
-  data: uint8ArraySchema,
+  data: ipcBytesSchema,
   expectedVersion: FileVersionSchema,
   expectedContentHash: ContentHashSchema.optional()
 })
@@ -104,12 +129,15 @@ export const createInternalEntryInputSchema = z.discriminatedUnion('source', [
   createInternalEntryBaseSchema.extend({ source: z.literal('url'), url: UrlStringSchema }),
   createInternalEntryBaseSchema.extend({
     source: z.literal('base64'),
-    data: Base64StringSchema,
+    data: Base64StringSchema.refine(
+      (data) => data.length <= MAX_BASE64_DATA_URL_CHARS,
+      'base64 payload exceeds max size'
+    ),
     name: SafeNameSchema.optional()
   }),
   createInternalEntryBaseSchema.extend({
     source: z.literal('bytes'),
-    data: uint8ArraySchema,
+    data: ipcBytesSchema,
     name: SafeNameSchema,
     ext: SafeExtSchema.nullable()
   })
@@ -122,9 +150,28 @@ const ensureExternalEntryInputSchema = z.strictObject({
   cleanupPolicy: CleanupPolicySchema
 })
 
-const batchCreateInternalEntriesInputSchema = z.strictObject({
-  items: z.array(createInternalEntryInputSchema).min(1).max(FILE_IPC_MAX_BATCH_CREATE_ITEMS)
-})
+// The item-count cap alone would still admit 100 × 50 MiB in one IPC message,
+// so bound the summed decoded bytes too. Whole-batch reject: `createInternalEntry`
+// copies bytes before inserting a row, so a mid-flight per-item failure would
+// leave permanent residue (see `buildFilePartsForAttachments`).
+const batchCreateInternalEntriesInputSchema = z
+  .strictObject({
+    items: z.array(createInternalEntryInputSchema).min(1).max(FILE_IPC_MAX_BATCH_CREATE_ITEMS)
+  })
+  .superRefine((value, ctx) => {
+    let totalBytes = 0
+    for (const item of value.items) {
+      if (item.source === 'bytes') totalBytes += item.data.byteLength
+      else if (item.source === 'base64') totalBytes += decodedBase64Bytes(item.data)
+    }
+    if (totalBytes > FILE_IPC_MAX_BATCH_BYTES_TOTAL) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'batch bytes exceed max size',
+        path: ['items']
+      })
+    }
+  })
 
 const treeIdSchema = z.string().min(1)
 

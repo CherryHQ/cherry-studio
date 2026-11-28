@@ -21,6 +21,8 @@ vi.mock('word-extractor', () => ({
   }
 }))
 
+import { FILE_IPC_MAX_BYTES_PER_ENTRY } from '@shared/ipc/limits'
+
 import { fileStorage } from '../FileStorage'
 
 const event = {} as Electron.IpcMainInvokeEvent
@@ -122,6 +124,12 @@ describe('FileStorage', () => {
     it('writes the given content', async () => {
       await fileStorage.writeFile(event, tmpFile, 'content')
       expect(fs.readFileSync(tmpFile, 'utf-8')).toBe('content')
+    })
+
+    it('rejects payloads over the per-entry IPC cap', async () => {
+      const oversized = new Uint8Array(FILE_IPC_MAX_BYTES_PER_ENTRY + 1)
+      await expect(fileStorage.writeFile(event, tmpFile, oversized)).rejects.toThrow('size limit')
+      expect(fs.existsSync(tmpFile)).toBe(false)
     })
   })
 
