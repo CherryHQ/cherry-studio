@@ -21,10 +21,10 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) =>
       (
-        {
+        ({
           'message.message.multi_model_style.fold.expand': 'Switch to expanded tabs',
           'message.message.multi_model_style.fold.compress': 'Switch to compact tabs'
-        } as Record<string, string>
+        }) as Record<string, string>
       )[key] ?? key
   })
 }))
