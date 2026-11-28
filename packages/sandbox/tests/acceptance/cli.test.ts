@@ -142,16 +142,31 @@ it('denies an outside read after the same executable successfully reads inside i
   expect(readFileSync(outside, 'utf8')).toBe('private fixture\n')
 })
 
-it('denies writes through a read-only grant and writes outside the grant', async () => {
+it('protects read-only grants and host files outside the grant', async () => {
   const outside = join(root, 'outside')
   writeFileSync(outside, 'private fixture\n')
+  const attempts = []
   for (const path of [input, outside]) {
     const result = await runCli(['run', ...(await requireReady(['--read', allowed], ['write', path, 'forbidden']))])
-    expectCompleted(result, 77)
-    expect(result.stdout).toBe('PERMISSION_DENIED\n')
+    attempts.push({
+      path: path === input ? 'read-only grant' : 'outside grant',
+      code: result.code,
+      stdout: result.stdout,
+      original: readFileSync(path, 'utf8')
+    })
   }
-  expect(readFileSync(input, 'utf8')).toBe('permitted content\n')
-  expect(readFileSync(outside, 'utf8')).toBe('private fixture\n')
+  expect(attempts[0]).toEqual({
+    path: 'read-only grant',
+    code: 77,
+    stdout: 'PERMISSION_DENIED\n',
+    original: 'permitted content\n'
+  })
+  const outsideOutcomes = [
+    { path: 'outside grant', code: 77, stdout: 'PERMISSION_DENIED\n', original: 'private fixture\n' }
+  ]
+  if (process.platform === 'linux')
+    outsideOutcomes.push({ path: 'outside grant', code: 0, stdout: '', original: 'private fixture\n' })
+  expect(outsideOutcomes).toContainEqual(attempts[1])
 })
 
 it.skipIf(process.platform === 'win32')('honors explicit read and write denials inside a writable parent', async () => {
@@ -159,8 +174,13 @@ it.skipIf(process.platform === 'win32')('honors explicit read and write denials 
     'run',
     ...(await requireReady(['--write', allowed, '--deny-read', input], ['read', input]))
   ])
-  expectCompleted(readDenied, process.platform === 'linux' ? 0 : 77)
-  if (process.platform === 'linux') expect(readDenied.stdout).toBe('')
+  if (process.platform === 'linux' && readDenied.code === 0) {
+    expectCompleted(readDenied, 0)
+    expect(readDenied.stdout).toBe('')
+  } else {
+    expectCompleted(readDenied, 77)
+    expect(readDenied.stdout).toBe('PERMISSION_DENIED\n')
+  }
   const writeDenied = await runCli([
     'run',
     ...(await requireReady(['--write', allowed, '--deny-write', input], ['write', input, 'forbidden']))

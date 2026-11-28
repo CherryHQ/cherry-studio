@@ -26,7 +26,9 @@ The adapter supports original-path read/write grants, `network: deny`, raw strea
 and Node/Python stdio RPC. Proxy networking remains unsupported on Linux. Read-only
 mount writes may fail with `EROFS`; hidden paths may fail with `ENOENT`. Explicitly
 denied regular files are masked with `/dev/null`, so reads can return empty content
-rather than a permission error. No process-tree or filesystem-alias certification
+rather than a permission error. Writes to private namespace paths may succeed
+without changing the host file at the same path; read-only grants must still reject
+writes, and ungranted host files must remain unchanged. No process-tree or filesystem-alias certification
 is implied by successful execution.
 
 Native tests are opt-in on Linux so portable contract jobs do not require a host
