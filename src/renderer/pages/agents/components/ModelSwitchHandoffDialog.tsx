@@ -14,6 +14,7 @@ interface ModelSwitchHandoffDialogProps {
   sessionId?: string
   targetModelId?: string
   modelName: string
+  updateAgentDefault?: boolean
   skipConfirmation: boolean
   onSkipConfirmationChange: (skip: boolean) => void
   onOpenChange: (open: boolean) => void
@@ -25,6 +26,7 @@ export function ModelSwitchHandoffDialog({
   sessionId,
   targetModelId,
   modelName,
+  updateAgentDefault,
   skipConfirmation,
   onSkipConfirmationChange,
   onOpenChange,
@@ -83,7 +85,11 @@ export function ModelSwitchHandoffDialog({
         if (!saving) onOpenChange(next)
       }}
       title={t('agent.session.model_switch_confirm.title', { model: modelName })}
-      description={t('agent.session.model_switch_confirm.description')}
+      description={
+        updateAgentDefault
+          ? t('agent.session.model_switch_confirm.description_with_default')
+          : t('agent.session.model_switch_confirm.description')
+      }
       contentClassName="max-h-[90vh] overflow-y-auto"
       content={
         <div className="flex min-w-0 flex-col gap-4">

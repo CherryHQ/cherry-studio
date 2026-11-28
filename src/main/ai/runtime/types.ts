@@ -5,9 +5,12 @@ import type {
   CompactThread,
   InputId,
   InputLookup,
+  InputState,
   ProductInputState,
   LivePartInput,
   OperationResult,
+  RuntimeCommand,
+  RuntimeCommandCatalog,
   ThreadContextUsage,
   ThreadInput
 } from '@cherrystudio/agent-runtime'
@@ -182,6 +185,11 @@ export type AgentControlChunk =
       { type: 'tool-approval-request' | 'data-compaction-anchor' | 'data-agent-task-event' }
     >
 
+export interface NativeRunCompletion {
+  readonly contextId: string
+  readonly inputs: readonly InputState[]
+}
+
 export type AgentRuntimeEvent =
   | {
       type: 'message-projection'
@@ -229,12 +237,15 @@ export type AgentRuntimeEvent =
       forkAnchor?: RuntimeForkAnchor
       status?: 'paused'
       finishReason?: FinishReason
+      nativeRun?: NativeRunCompletion
     }
+  /** A native run ended while its foreground execution continues. */
+  | { type: 'native-run-complete'; nativeRun: NativeRunCompletion }
   /** Steered inputs join the current Run. A native follow-up can start a distinct Run. */
   | { type: 'steer-boundary'; inputIds: readonly string[] }
   | { type: 'run-started'; inputIds: readonly string[] }
-  | { type: 'followup-queue'; queue: AgentSessionFollowup[] }
-  | { type: 'input-state'; contextId: string; input: ProductInputState }
+  | { type: 'followup-queue'; queue: AgentSessionFollowup[]; paused?: boolean; steerIds?: string[]; restored?: true }
+  | { type: 'input-state'; contextId: string; input: ProductInputState; promotion?: { replyId?: string } }
   | { type: 'compaction-start'; trigger?: AgentSessionCompactionTrigger }
   | { type: 'compaction-complete'; anchor?: AgentSessionCompactionAnchorData }
   | { type: 'compaction-error'; error: string; aborted?: boolean }
@@ -270,6 +281,7 @@ export type AgentRuntimeEvent =
       type: 'autonomous-turn-state'
       state: 'started'
       origin: AutonomousTurnOrigin
+      interactive?: true
       sourceToolCallIds?: readonly string[]
       /** A placed product input that native recovery resumed; its existing reply continues. */
       recoveredInputId?: string
@@ -277,6 +289,7 @@ export type AgentRuntimeEvent =
   | { type: 'autonomous-turn-state'; state: 'finished' }
   /** A `retainOnStop` connection finished the requested stop; later input may start. */
   | { type: 'stop-confirmed' }
+  | { type: 'context-boundary'; anchor: string }
   | { type: 'error'; error: unknown }
 
 /**
@@ -289,6 +302,11 @@ export type AgentRuntimeEvent =
  * - `failed`: a live patch failed — fail closed; the connection may be enforcing the OLD policy.
  */
 export type AgentRuntimeReconcileResult = 'current' | 'patched' | 'rebuild' | 'invalid' | 'failed'
+
+export interface FollowupEditOwner {
+  id: string
+  isLive(owner: string): boolean
+}
 
 export interface AgentRuntimeConnection {
   /** Bound product context for controls that precede the first native message. */
@@ -325,7 +343,12 @@ export interface AgentRuntimeConnection {
   readonly compactWithInstructions?: true
   /** Reconcile the captured context without submitting or resuming native execution. */
   lookupInput?(contextId: string, inputId: string): Promise<OperationResult<InputLookup>>
-  changeFollowups?(change: AgentSessionFollowupChange): Promise<boolean>
+  changeFollowups?(
+    change: AgentSessionFollowupChange,
+    activeRun?: { inputId: string; replyId: string },
+    editor?: FollowupEditOwner
+  ): Promise<boolean>
+  acknowledgeFollowupProjection?(contextId: string, inputId: string): void
   /**
    * Re-derive the session's desired config and reconcile the running connection against it.
    * Live-appliable tool-policy facts, permission mode included, are patched in place before the
@@ -354,13 +377,10 @@ export interface AgentRuntimeConnection {
   getContextUsage?(): Promise<OperationResult<ThreadContextUsage>>
   /** Explicit inspection for connections that push live readings and need native history for an exact refresh. */
   inspectContextUsage?(): Promise<OperationResult<ThreadContextUsage>>
-  /**
-   * Read this session's available slash command catalog (`query.supportedCommands()`), including
-   * any custom project/user commands the SDK discovered. Returns null when the runtime can't report
-   * it (no query yet, or a driver that doesn't support it). Optional ⇒ the host falls back to the
-   * static builtin list.
-   */
-  getSupportedCommands?(): Promise<AgentSessionSlashCommand[] | null>
+  /** Read the live catalog. Query drivers can request a native reload with `refresh`. */
+  getSupportedCommands?(refresh?: boolean): Promise<AgentSessionSlashCommand[] | null>
+  /** Acknowledge local handling or runtime admission. Model replies arrive through `events`. */
+  executeCommand?(command: RuntimeSlashCommand): Promise<LocalAgentNotice | void>
   stopTask?(taskId: string): Promise<boolean>
   messageChild?(contextId: string, text: string): Promise<void>
   /** Wait for admitted child execution and its archive writes; does not close the owner. */
@@ -380,8 +400,26 @@ export interface AgentRuntimeConnection {
   closeForEdit?(): Promise<void>
 }
 
+export type RuntimeCatalogCommand = RuntimeCommand & { skillPath?: string }
+
+export interface RuntimeSlashCommand {
+  command: RuntimeCatalogCommand
+  args: string
+  requestId: string
+  branchHead: string
+}
+
+export type RuntimeCommandCapabilities = RuntimeCommandCatalog<void>
+
+export interface RuntimeCommandContext {
+  agent: AgentEntity
+  session: AgentSessionEntity
+  branchHead?: string
+}
+
 export interface AgentSessionRuntimeDriver {
   readonly type: string
+  commands?(context: RuntimeCommandContext): RuntimeCommandCapabilities | Promise<RuntimeCommandCapabilities>
   /** Local CLI runtimes key execution identity by agent rather than by a spawned process. */
   getExecutionId?(agent: AgentEntity): ExecutionId | undefined
   /** Native artifact ownership and checkpoint remapping before session recovery. */
