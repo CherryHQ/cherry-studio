@@ -20,7 +20,7 @@ import { isAbortError } from '@main/utils/error'
 
 import { usesAnthropicMessagesSdk } from '../../messages/anthropicThinking'
 import { ALL_MEDIA, routeToolResultMedia } from '../../messages/messageCapabilities'
-import { toModelMessages } from '../../messages/messageRules'
+import { normalizeModelMessageFileData, toModelMessages } from '../../messages/messageRules'
 import type { AppProviderSettingsMap } from '../../types'
 import { getTerminalModelError } from '../../utils/retryError'
 import { serializeError } from '../../utils/serializeError'
@@ -187,10 +187,14 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
           : {
               // Same wire-media gate `stream()` applies: without it, structured tool-result
               // media (images/audio) rides as JSON/base64 or is rejected on OpenAI/Ollama.
-              messages: routeToolResultMedia(
-                input.messages,
-                this.params.mediaCapabilities ?? ALL_MEDIA,
-                this.params.toolResultMediaCapabilities ?? this.params.mediaCapabilities ?? ALL_MEDIA
+              // Normalize `data:` prefixes first so OpenAI-compatible adapters prefix
+              // exactly once (#19254).
+              messages: normalizeModelMessageFileData(
+                routeToolResultMedia(
+                  input.messages,
+                  this.params.mediaCapabilities ?? ALL_MEDIA,
+                  this.params.toolResultMediaCapabilities ?? this.params.mediaCapabilities ?? ALL_MEDIA
+                )
               ),
               ...(signal && { abortSignal: signal })
             }

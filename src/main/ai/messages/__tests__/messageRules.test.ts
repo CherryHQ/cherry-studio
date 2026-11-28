@@ -7,7 +7,12 @@ import { mcpResultToModelOutput } from '@main/ai/tools/adapters/aiSdk/mcp/utils'
 
 import { createToolSearchTool } from '../../tools/adapters/aiSdk/meta/toolSearch'
 import { ToolRegistry } from '../../tools/adapters/aiSdk/registry'
-import { coalesceConsecutiveSameRole, ensureNonEmptyAssistantContent, toModelMessages } from '../messageRules'
+import {
+  coalesceConsecutiveSameRole,
+  ensureNonEmptyAssistantContent,
+  normalizeModelMessageFileData,
+  toModelMessages
+} from '../messageRules'
 
 const ui = (role: UIMessage['role'], parts: UIMessage['parts'], id = 'm'): UIMessage => ({ id, role, parts })
 
@@ -975,5 +980,63 @@ describe('automation history output boundaries (#23303)', () => {
       ])
     ]
     await expect(toModelMessages(history, undefined, throwingTools)).rejects.toBe(sentinel)
+  })
+})
+
+describe('normalizeModelMessageFileData (#19254)', () => {
+  it('strips data: URL prefixes from file parts so OpenAI adapters prefix once', () => {
+    const input = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'describe this' },
+          { type: 'file', mediaType: 'image/png', data: 'data:image/png;base64,iVBORw0KGgo=' }
+        ]
+      }
+    ] as unknown as ModelMessage[]
+    const out = normalizeModelMessageFileData(input)
+    expect(out[0].content).toEqual([
+      { type: 'text', text: 'describe this' },
+      { type: 'file', mediaType: 'image/png', data: 'iVBORw0KGgo=' }
+    ])
+    // Input must not be mutated; already-bare payloads keep referential stability.
+    expect((input[0].content as unknown[])[1]).toMatchObject({ data: 'data:image/png;base64,iVBORw0KGgo=' })
+    expect(normalizeModelMessageFileData(out)).toBe(out)
+  })
+
+  it('leaves non-base64 data URLs and non-string payloads untouched', () => {
+    const input = [
+      {
+        role: 'user',
+        content: [
+          { type: 'file', mediaType: 'text/plain', data: 'data:text/plain,Hello' },
+          { type: 'file', mediaType: 'image/png', data: 'iVBORw0KGgo=' }
+        ]
+      }
+    ] as unknown as ModelMessage[]
+    expect(normalizeModelMessageFileData(input)).toBe(input)
+  })
+
+  it('preserves user text alongside native image file parts end-to-end', async () => {
+    const model = await toModelMessages([
+      ui('user', [
+        { type: 'text', text: 'describe this' },
+        {
+          type: 'file',
+          mediaType: 'image/png',
+          url: 'data:image/png;base64,iVBORw0KGgo=',
+          filename: 'a.png'
+        }
+      ])
+    ])
+    expect(model).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'describe this' },
+          { type: 'file', mediaType: 'image/png', filename: 'a.png', data: 'iVBORw0KGgo=' }
+        ]
+      }
+    ])
   })
 })
