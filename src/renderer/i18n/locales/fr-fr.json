@@ -401,6 +401,7 @@
   "agent.session.list.title": "Tâches",
   "agent.session.model_switch_confirm.confirm": "Changer de modèle",
   "agent.session.model_switch_confirm.description": "Les différents modèles peuvent comprendre et traiter le contexte différemment. Changer de modèle peut affecter la continuité ou la qualité des réponses suivantes. Ce changement s’applique uniquement à cette session et n’affecte pas les autres sessions du même agent. Voulez-vous continuer ?",
+  "agent.session.model_switch_confirm.description_with_default": "Le changement de modèle peut affecter la continuité des réponses. Il met aussi à jour le modèle par défaut de l’agent, utilisé dans les nouvelles conversations, les conversations existantes qui suivent ce réglage et les tâches planifiées.",
   "agent.session.model_switch_confirm.skip_for_app_run": "Ne me demande plus jusqu'à ce que je quitte l'application.",
   "agent.session.model_switch_confirm.title": "Passer à « {{model}} » ?",
   "agent.session.new": "Nouvelle tâche",

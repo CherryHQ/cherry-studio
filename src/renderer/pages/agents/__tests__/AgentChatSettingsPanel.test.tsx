@@ -27,7 +27,7 @@ const activeModelMock = vi.hoisted(() => ({
   lookupId: undefined as string | null | undefined
 }))
 const updateAgentMock = vi.hoisted(() => ({
-  updateModel: vi.fn()
+  updateAgent: vi.fn()
 }))
 const updateSessionMock = vi.hoisted(() => ({
   updateSession: vi.fn()
@@ -398,8 +398,8 @@ describe('AgentChat settings panel', () => {
     agentComposerPropsMock.last = undefined
     agentConversationControlsPropsMock.last = undefined
     conversationShellPropsMock.last = undefined
-    updateAgentMock.updateModel.mockReset()
-    updateAgentMock.updateModel.mockResolvedValue({ id: 'agent-1' })
+    updateAgentMock.updateAgent.mockReset()
+    updateAgentMock.updateAgent.mockResolvedValue({ id: 'agent-1' })
     updateSessionMock.updateSession.mockReset()
     updateSessionMock.updateSession.mockResolvedValue({ id: 'session-1' } as any)
     agentRightPanePropsMock.openAgentToolFlow.mockReset()
@@ -581,17 +581,14 @@ describe('AgentChat settings panel', () => {
     expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-can-change-workspace', 'false')
   })
 
-  it('switches the model directly when the session has no messages', async () => {
+  it('switches the session and default model directly when the session has no messages', async () => {
     renderAgentChat()
 
     fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
 
     await waitFor(() =>
-      expect(updateSessionMock.updateSession).toHaveBeenCalledWith(
-        {
-          id: 'session-1',
-          model: 'provider::model-2'
-        },
+      expect(updateAgentMock.updateAgent).toHaveBeenCalledWith(
+        { id: 'agent-1', modelSessionId: 'session-1', model: 'provider::model-2' },
         { showSuccessToast: false }
       )
     )
@@ -607,13 +604,13 @@ describe('AgentChat settings panel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
 
-    expect(screen.getByRole('dialog')).toHaveTextContent('agent.session.model_switch_confirm.description')
-    expect(updateSessionMock.updateSession).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toHaveTextContent('agent.session.model_switch_confirm.description_with_default')
+    expect(updateAgentMock.updateAgent).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'agent.session.model_switch_confirm.skip_for_app_run' }))
     fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(updateSessionMock.updateSession).not.toHaveBeenCalled()
+    expect(updateAgentMock.updateAgent).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
     expect(
@@ -622,11 +619,8 @@ describe('AgentChat settings panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'agent.session.model_switch_confirm.confirm' }))
 
     await waitFor(() =>
-      expect(updateSessionMock.updateSession).toHaveBeenCalledWith(
-        {
-          id: 'session-1',
-          model: 'provider::model-2'
-        },
+      expect(updateAgentMock.updateAgent).toHaveBeenCalledWith(
+        { id: 'agent-1', modelSessionId: 'session-1', model: 'provider::model-2' },
         { showSuccessToast: false }
       )
     )
@@ -651,6 +645,7 @@ describe('AgentChat settings panel', () => {
         { showSuccessToast: false }
       )
     )
+    expect(updateAgentMock.updateAgent).not.toHaveBeenCalled()
   })
 
   it('shares the model confirmation opt-out for the current app run when requested', async () => {
@@ -677,7 +672,7 @@ describe('AgentChat settings panel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
 
-    await waitFor(() => expect(updateSessionMock.updateSession).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(updateAgentMock.updateAgent).toHaveBeenCalledTimes(1))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
