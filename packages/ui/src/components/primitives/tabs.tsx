@@ -78,7 +78,7 @@ const tabsTriggerVariants = cva(
   [
     'inline-flex cursor-pointer items-center justify-center text-[13px] font-medium whitespace-nowrap',
     'disabled:pointer-events-none disabled:opacity-50',
-    'transition-[color,background-color,box-shadow] outline-none',
+    'transition-[color,background-color,box-shadow]',
     '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4'
   ],
   {
@@ -87,7 +87,6 @@ const tabsTriggerVariants = cva(
         default: [
           'h-full flex-1 gap-1.5 rounded-[6px] px-2.5',
           'text-muted-foreground hover:text-foreground',
-          'focus-visible:ring-2 focus-visible:ring-primary/40',
           'data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs',
           'dark:data-[state=active]:bg-foreground/[0.12] dark:data-[state=active]:text-foreground dark:data-[state=active]:shadow-none'
         ],
