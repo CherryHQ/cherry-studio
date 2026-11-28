@@ -80,7 +80,7 @@ const CherryInSettings: FC<CherryInSettingsProps> = ({ providerId }) => {
         align="start"
         sideOffset={4}
         className="w-(--radix-popover-trigger-width) rounded-lg border-[0.5px] border-border bg-popover p-1.5 text-popover-foreground shadow-lg">
-        <MenuList>
+        <MenuList menu>
           {API_HOST_OPTIONS.map((option) => {
             const isSelected = option.value === currentHost
             return (

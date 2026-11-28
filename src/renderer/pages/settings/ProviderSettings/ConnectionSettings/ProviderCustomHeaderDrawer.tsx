@@ -482,7 +482,7 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
               </Button>
             </PopoverTrigger>
             <PopoverContent align="start" className="w-56 p-1.5">
-              <MenuList>
+              <MenuList menu>
                 {addableEndpointTypes.map((type) => (
                   <MenuItem
                     key={type}

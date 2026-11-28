@@ -4,6 +4,13 @@ import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
 
+/**
+ * True while the surrounding MenuList opts into menu mode: the list and its
+ * items take WAI-ARIA menu semantics (Refs #25724). Default rendering stays a
+ * plain in-page list.
+ */
+const MenuListMenuContext = React.createContext(false)
+
 // ---------------------------------------------------------------------------
 // MenuItem
 // ---------------------------------------------------------------------------
@@ -69,9 +76,11 @@ function MenuItem({
   suffix,
   asChild,
   ref,
+  tabIndex,
   ...props
 }: MenuItemProps) {
   const Comp = asChild ? Slot : 'button'
+  const inMenu = React.useContext(MenuListMenuContext)
   const descriptionStyle =
     descriptionLines && descriptionLines > 0
       ? ({
@@ -85,6 +94,8 @@ function MenuItem({
     <Comp
       ref={ref}
       type={asChild ? undefined : 'button'}
+      role={inMenu ? 'menuitem' : undefined}
+      tabIndex={tabIndex ?? (inMenu ? -1 : undefined)}
       data-active={active || undefined}
       data-slot="menu-item"
       disabled={disabled || undefined}
@@ -116,10 +127,108 @@ MenuItem.displayName = 'MenuItem'
 // MenuList
 // ---------------------------------------------------------------------------
 
-type MenuListProps = React.ComponentProps<'div'>
+type MenuListProps = React.ComponentProps<'div'> & {
+  /**
+   * Opt into the WAI-ARIA menu pattern: menu/menuitem roles, roving focus,
+   * ArrowUp/ArrowDown, Home/End and single-character typeahead. Leave unset
+   * for in-page lists. Escape, outside-click close and focus return stay with
+   * the surrounding Popover (Refs #25724).
+   */
+  menu?: boolean
+  /** Focus the first enabled item on mount. Defaults to true in menu mode. */
+  autoFocusItem?: boolean
+}
 
-function MenuList({ className, ref, ...props }: MenuListProps) {
-  return <div ref={ref} data-slot="menu-list" className={cn('flex flex-col gap-1', className)} {...props} />
+const TYPEAHEAD_RESET_MS = 500
+
+function MenuList({ className, menu = false, autoFocusItem = true, onKeyDown, ref, ...props }: MenuListProps) {
+  const listRef = React.useRef<HTMLDivElement | null>(null)
+  const typeaheadRef = React.useRef({ chars: '', lastAt: 0 })
+
+  const setRefs = (node: HTMLDivElement | null) => {
+    listRef.current = node
+    if (typeof ref === 'function') ref(node)
+    else if (ref) ref.current = node
+  }
+
+  const menuItems = React.useCallback(
+    () => Array.from(listRef.current?.querySelectorAll<HTMLElement>('[data-slot="menu-item"]:not([disabled])') ?? []),
+    []
+  )
+
+  const moveFocus = React.useCallback(
+    (delta: number) => {
+      const items = menuItems()
+      if (items.length === 0) return
+      const index = items.indexOf(document.activeElement as HTMLElement)
+      if (index === -1) {
+        items[delta > 0 ? 0 : items.length - 1]?.focus()
+      } else {
+        items[(index + delta + items.length) % items.length]?.focus()
+      }
+    },
+    [menuItems]
+  )
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    onKeyDown?.(event)
+    if (!menu || event.defaultPrevented) return
+    switch (event.key) {
+      case 'ArrowDown':
+        event.preventDefault()
+        moveFocus(1)
+        return
+      case 'ArrowUp':
+        event.preventDefault()
+        moveFocus(-1)
+        return
+      case 'Home':
+        event.preventDefault()
+        menuItems()[0]?.focus()
+        return
+      case 'End':
+        event.preventDefault()
+        menuItems().at(-1)?.focus()
+        return
+      default:
+        break
+    }
+    // Single-character typeahead. Never steal input from an editable element
+    // (for example a search field embedded in a filter menu).
+    if (event.key.length !== 1 || event.metaKey || event.ctrlKey || event.altKey) return
+    const target = event.target as HTMLElement | null
+    if (target?.closest('input, textarea, [contenteditable="true"]')) return
+    const now = Date.now()
+    const state = typeaheadRef.current
+    state.chars = now - state.lastAt > TYPEAHEAD_RESET_MS ? event.key : state.chars + event.key
+    state.lastAt = now
+    const query = state.chars.toLowerCase()
+    const items = menuItems()
+    const start = Math.max(items.indexOf(document.activeElement as HTMLElement), 0)
+    const ordered = [...items.slice(start + (state.chars.length > 1 ? 0 : 1)), ...items.slice(0, start + 1)]
+    const match = ordered.find((item) => item.textContent?.trim().toLowerCase().startsWith(query))
+    if (match) {
+      event.preventDefault()
+      match.focus()
+    }
+  }
+
+  React.useEffect(() => {
+    if (menu && autoFocusItem) menuItems()[0]?.focus({ preventScroll: true })
+  }, [menu, autoFocusItem, menuItems])
+
+  return (
+    <MenuListMenuContext.Provider value={menu}>
+      <div
+        ref={setRefs}
+        role={menu ? 'menu' : undefined}
+        data-slot="menu-list"
+        className={cn('flex flex-col gap-1', className)}
+        onKeyDown={handleKeyDown}
+        {...props}
+      />
+    </MenuListMenuContext.Provider>
+  )
 }
 
 MenuList.displayName = 'MenuList'

@@ -180,7 +180,7 @@ export function AssistantConversationPickerDialog({
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-fit min-w-32 rounded-xl p-1.5">
-        <MenuList className="gap-1">
+        <MenuList menu className="gap-1">
           {filterOptions.map((option) => (
             <MenuItem
               key={option.value ?? 'all'}

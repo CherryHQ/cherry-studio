@@ -413,7 +413,7 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
                     </PopoverTrigger>
                   </Tooltip>
                   <PopoverContent align="end" className="w-56 p-1.5">
-                    <MenuList>
+                    <MenuList menu>
                       <MenuItem
                         label={t('html_artifacts.capture.to_file')}
                         icon={<FilePngIcon size={14} className="lucide-custom" />}
