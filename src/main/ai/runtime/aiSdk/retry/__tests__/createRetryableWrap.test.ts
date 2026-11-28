@@ -9,7 +9,7 @@ import { resolveLanguageModel } from '@cherrystudio/ai-core'
 import { routeToolResultMedia } from '../../../../messages/messageCapabilities'
 import { createCustomParamsFetch } from '../../params/customParamsFetch'
 import { providerErrorBoundaryMiddleware } from '../../params/features/providerErrorBoundary'
-import { applyChatRequestRepair, observeChatRequestPlugin } from '../chatRequestRepair'
+import { applyChatTokenFieldRetry, observeChatBudgetPlugin } from '../chatTokenFieldRetry'
 import type { FallbackResolver, RetryFallback } from '../createRetryableWrap'
 import type { RetryPolicy } from '../retryPolicy'
 
@@ -349,7 +349,7 @@ describe('createRetryableWrap', () => {
     const providerFetch: typeof fetch = async (_url, init) => {
       const body = JSON.parse(String(init?.body))
       if (!bothSent) delete body.max_tokens
-      applyChatRequestRepair(body)
+      applyChatTokenFieldRetry(body)
       requests.push(body)
       if (requests.length === 1) return Response.json({ error: { message: dualFieldError } }, { status: 400 })
       return Response.json({
@@ -360,7 +360,7 @@ describe('createRetryableWrap', () => {
       })
     }
     const model = await resolveLanguageModel('openai-chat', { apiKey: 'fixture', fetch: providerFetch }, 'gpt-4o', [
-      observeChatRequestPlugin
+      observeChatBudgetPlugin
     ])
     const wrap = createRetryableWrap({
       fallbacks: [],

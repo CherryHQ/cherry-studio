@@ -12,7 +12,7 @@ Custom OpenAI-compatible chat endpoints may reject `stream_options.include_usage
 
 Pi's gateway binding maps the Chat Completions dialect's `streamOptions` value to `compat.supportsUsageInStreaming`. An endpoint that explicitly disables stream usage omits `stream_options` from the first request, including when the OpenAI SDK would otherwise send it.
 
-For Chat and trusted desktop gateway calls, model retry observes the serialized request. On a 400 explicitly rejecting a `stream_options` field that was sent, it retries once without the top-level field. The repair participates in the model attempt budget and can run before any content is emitted. Public Gateway calls follow their own retry policy.
+The OpenAI and OpenAI-compatible Chat Completions adapters read `providerOptions.openai.includeUsage` when serializing the request. Chat and trusted desktop gateway calls use the SDK error’s request body to verify the field was sent. On an explicit HTTP 400 rejection, model retry sets the option to `false` for the next attempt. The repair shares the model attempt budget and applies before content is emitted. Public Gateway calls follow their own retry policy.
 
 ## Alternatives considered
 

@@ -12,7 +12,7 @@ Status: implemented
 
 Pi 的网关绑定将 Chat Completions 方言的 `streamOptions` 映射到 `compat.supportsUsageInStreaming`。端点显式关闭流式用量时，首次请求即省略 `stream_options`，也覆盖 OpenAI SDK 默认发送该字段的情况。
 
-Chat 和受信的桌面网关调用由模型重试层观察实际序列化的请求。服务端以 400 明确拒绝已发送的 `stream_options` 字段时，去掉该顶层字段重试一次。修复计入模型尝试预算，并且只在输出内容前生效。公开 Gateway 遵循自身的重试策略。
+OpenAI 和 OpenAI-compatible 的 Chat Completions 适配器在序列化请求时读取 `providerOptions.openai.includeUsage`。Chat 和受信的桌面网关调用通过 SDK 错误携带的请求体确认字段已经发送。服务端以 HTTP 400 明确拒绝时，模型重试将该选项设为 `false` 并重发一次。修复计入模型尝试预算，并且只在输出内容前生效。公开 Gateway 遵循自身的重试策略。
 
 ## 考虑过的替代方案
 
