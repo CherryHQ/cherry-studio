@@ -10,11 +10,6 @@ import { visit } from 'unist-util-visit'
 
 import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
-// Known same-tier soft-edge (inherited from the former utils/export):
-// `getTopicMessages` is a non-React data accessor that happens to live in the
-// `useTopic` hook module, so this is a service -> hook import. Sinking the
-// accessor below the hooks tier is deferred as out of scope here.
-import { getTopicMessages } from '@renderer/hooks/useTopic'
 import { getProviderLabelKey } from '@renderer/i18n/label'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
@@ -45,7 +40,9 @@ import {
   getThinkingContent,
   getToolCitationExport
 } from '@renderer/utils/message/find'
+import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 import type { ContentHash } from '@shared/data/types/file'
+import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type FileVersion } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
@@ -288,7 +285,8 @@ const createBaseMarkdown = async (
   includeReasoning: boolean = false,
   excludeCitations: boolean = false,
   normalizeCitations: boolean = true,
-  rawContentOverride?: string
+  rawContentOverride?: string,
+  attributeModel: boolean = false
 ): Promise<{ titleSection: string; reasoningSection: string; contentSection: string; citation: string }> => {
   const forceDollarMathInMarkdown = await preferenceService.get('data.export.markdown.force_dollar_math')
   const author = 'messageSnapshot' in message ? message.messageSnapshot : undefined
@@ -296,7 +294,8 @@ const createBaseMarkdown = async (
   // (e.g. topic exports), so the model/provider still render when those export prefs are on.
   const model = message.model ?? author?.model
   const roleText = await getRoleText(message.role, model?.name, model?.provider, author)
-  const titleSection = `## ${roleText}`
+  const modelLabel = attributeModel && message.role === 'assistant' ? model?.name : undefined
+  const titleSection = modelLabel ? `## ${roleText}\n\n**${modelLabel}**` : `## ${roleText}`
   let reasoningSection = ''
 
   if (includeReasoning) {
@@ -390,7 +389,8 @@ export async function getMessageTitle(message: ExportableMessage, length = 30): 
 export const messageToMarkdown = async (
   message: ExportableMessage,
   excludeCitations?: boolean,
-  rawContentOverride?: string
+  rawContentOverride?: string,
+  attributeModel?: boolean
 ): Promise<string> => {
   const { excludeCitationsInExport, standardizeCitationsInExport } = await preferenceService.getMultiple({
     excludeCitationsInExport: 'data.export.markdown.exclude_citations',
@@ -402,7 +402,8 @@ export const messageToMarkdown = async (
     false,
     shouldExcludeCitations,
     standardizeCitationsInExport,
-    rawContentOverride
+    rawContentOverride,
+    attributeModel
   )
   return [titleSection, '', contentSection, citation].join('\n')
 }
@@ -410,7 +411,8 @@ export const messageToMarkdown = async (
 export const messageToMarkdownWithReasoning = async (
   message: ExportableMessage,
   excludeCitations?: boolean,
-  rawContentOverride?: string
+  rawContentOverride?: string,
+  attributeModel?: boolean
 ): Promise<string> => {
   const { excludeCitationsInExport, standardizeCitationsInExport } = await preferenceService.getMultiple({
     excludeCitationsInExport: 'data.export.markdown.exclude_citations',
@@ -422,7 +424,8 @@ export const messageToMarkdownWithReasoning = async (
     true,
     shouldExcludeCitations,
     standardizeCitationsInExport,
-    rawContentOverride
+    rawContentOverride,
+    attributeModel
   )
   return [titleSection, '', reasoningSection, contentSection, citation].join('\n')
 }
@@ -431,11 +434,14 @@ export const messagesToMarkdown = async (
   messages: ExportableMessage[],
   exportReasoning?: boolean,
   excludeCitations?: boolean,
-  rawContentOverrides?: Map<string, string>
+  rawContentOverrides?: Map<string, string>,
+  attributeModel?: boolean
 ): Promise<string> => {
   const converter = exportReasoning ? messageToMarkdownWithReasoning : messageToMarkdown
   const markdowns = await Promise.all(
-    messages.map((message) => converter(message, excludeCitations, rawContentOverrides?.get(message.id)))
+    messages.map((message) =>
+      converter(message, excludeCitations, rawContentOverrides?.get(message.id), attributeModel)
+    )
   )
   return markdowns.join('\n---\n')
 }
@@ -445,7 +451,8 @@ export const topicToMarkdown = async (
   exportReasoning?: boolean,
   excludeCitations?: boolean,
   rawContentOverrides?: Map<string, string>,
-  messagesOverride?: ExportableMessage[]
+  messagesOverride?: ExportableMessage[],
+  attributeModel?: boolean
 ): Promise<string> => {
   const topicName = `# ${topic.name}`
 
@@ -455,7 +462,9 @@ export const topicToMarkdown = async (
 
   if (messages && messages.length > 0) {
     return (
-      topicName + '\n\n' + (await messagesToMarkdown(messages, exportReasoning, excludeCitations, rawContentOverrides))
+      topicName +
+      '\n\n' +
+      (await messagesToMarkdown(messages, exportReasoning, excludeCitations, rawContentOverrides, attributeModel))
     )
   }
 
@@ -1198,18 +1207,17 @@ export const exportMarkdownToYuque = async (title: string, content: string): Pro
   }
 }
 
-/**
- * 导出Markdown到Obsidian
- * @param attributes 文档属性
- * @param attributes.title 标题
- * @param attributes.created 创建时间
- * @param attributes.source 来源
- * @param attributes.tags 标签
- * @param attributes.processingMethod 处理方式
- * @param attributes.folder 选择的文件夹路径或文件路径
- * @param attributes.vault 选择的Vault名称
- */
-export const exportMarkdownToObsidian = async (attributes: any): Promise<boolean> => {
+export const exportMarkdownToObsidian = async ({
+  vault,
+  title,
+  destination,
+  processingMethod
+}: {
+  vault: string
+  title: string
+  destination?: OutputFor<'export.obsidian.get_files'>[number]
+  processingMethod?: string
+}): Promise<boolean> => {
   if (getExportState()) {
     toast.warning(i18n.t('message.warn.export.exporting'))
     return false
@@ -1218,50 +1226,27 @@ export const exportMarkdownToObsidian = async (attributes: any): Promise<boolean
   setExportingState(true)
 
   try {
-    // 从参数获取Vault名称
-    const obsidianVault = attributes.vault
-    let obsidianFolder = attributes.folder || ''
-    let isMarkdownFile = false
-
-    if (!obsidianVault) {
+    if (!vault) {
       toast.error(i18n.t('chat.topics.export.obsidian_no_vault_selected'))
       return false
     }
 
-    if (!attributes.title) {
+    if (!title) {
       toast.error(i18n.t('chat.topics.export.obsidian_title_required'))
       return false
     }
 
-    // 检查是否选择了.md文件
-    if (obsidianFolder && obsidianFolder.endsWith('.md')) {
-      isMarkdownFile = true
-    }
+    const filePath =
+      destination?.type === 'markdown'
+        ? destination.path
+        : [destination?.path, `${transformObsidianFileName(title)}.md`].filter(Boolean).join('/')
+    let obsidianUrl = `obsidian://new?file=${encodeURIComponent(filePath)}&vault=${encodeURIComponent(vault)}&clipboard`
 
-    let filePath = ''
-
-    // 如果是.md文件，直接使用该文件路径
-    if (isMarkdownFile) {
-      filePath = obsidianFolder
-    } else {
-      // 否则构建路径
-      //构建保存路径添加以 / 结尾
-      if (obsidianFolder && !obsidianFolder.endsWith('/')) {
-        obsidianFolder = obsidianFolder + '/'
-      }
-
-      //构建文件名
-      const fileName = transformObsidianFileName(attributes.title)
-      filePath = obsidianFolder + fileName + '.md'
-    }
-
-    let obsidianUrl = `obsidian://new?file=${encodeURIComponent(filePath)}&vault=${encodeURIComponent(obsidianVault)}&clipboard`
-
-    if (attributes.processingMethod === '3') {
+    if (processingMethod === '3') {
       obsidianUrl += '&overwrite=true'
-    } else if (attributes.processingMethod === '2') {
+    } else if (processingMethod === '2') {
       obsidianUrl += '&prepend=true'
-    } else if (attributes.processingMethod === '1') {
+    } else if (processingMethod === '1') {
       obsidianUrl += '&append=true'
     }
 
