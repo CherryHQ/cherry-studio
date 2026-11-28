@@ -13,7 +13,7 @@
  * denial declares no `bypassBehavior`; there is no effect for bypass to skip.
  */
 
-import { open, readFile, stat } from 'node:fs/promises'
+import { open, stat } from 'node:fs/promises'
 import path from 'node:path'
 
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
@@ -118,28 +118,58 @@ function hasClaudeReadImageSignature(b: Uint8Array): boolean {
   return /^GIF8[79]a/.test(ascii) || (ascii.startsWith('RIFF') && ascii.slice(8, 12) === 'WEBP')
 }
 
-async function readHead(file: string, length: number): Promise<Uint8Array> {
-  const handle = await open(file, 'r')
+const MAX_CLAUDE_READ_IMAGE_BYTES = 128 * 1024 * 1024
+
+async function resolveClaudeReadFile(file: string): Promise<string> {
   try {
-    const { buffer, bytesRead } = await handle.read(Buffer.alloc(length), 0, length, 0)
-    return buffer.subarray(0, bytesRead)
-  } finally {
-    await handle.close()
+    await stat(file)
+    return file
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    const alternate = file.replace(/([ \u202f])(?=(?:AM|PM)\.[^.]+$)/g, (space) => (space === ' ' ? '\u202f' : ' '))
+    if (alternate === file) throw error
+    await stat(alternate)
+    return alternate
   }
 }
 
 const undecodableImageRead = async (ctx: ToolGuardContext): Promise<GuardHit | null> => {
-  if (ctx.supportsImages === false) return null
+  if (ctx.supportsImages === false || ctx.signal?.aborted) return null
   const requestedPath = ctx.input?.file_path
   if (typeof requestedPath !== 'string') return null
   const ext = path.extname(requestedPath).toLowerCase()
   if (ext !== '' && !CLAUDE_READ_IMAGE_EXTS.has(ext)) return null
-  const file = path.resolve(ctx.cwd, requestedPath)
   try {
-    // Opening a FIFO blocks a shared libuv worker until a writer appears; probe regular files only.
+    const file = await resolveClaudeReadFile(path.resolve(ctx.cwd, requestedPath))
+    // Probe before opening so a FIFO cannot occupy a shared libuv worker.
     if (!(await stat(file)).isFile()) return null
-    if (ext === '' && !hasClaudeReadImageSignature(await readHead(file, 16))) return null
-    if (await isDecodableImage(await readFile(file))) return null
+    ctx.signal?.throwIfAborted()
+    const handle = await open(file, 'r')
+    try {
+      const info = await handle.stat()
+      if (!info.isFile()) return null
+      if (info.size > MAX_CLAUDE_READ_IMAGE_BYTES) return { evidence: requestedPath }
+      const chunks: Buffer[] = []
+      let size = 0
+      while (size <= MAX_CLAUDE_READ_IMAGE_BYTES) {
+        ctx.signal?.throwIfAborted()
+        const chunk = Buffer.alloc(Math.min(64 * 1024, MAX_CLAUDE_READ_IMAGE_BYTES + 1 - size))
+        const { bytesRead } = await handle.read(chunk, 0, chunk.length, null)
+        ctx.signal?.throwIfAborted()
+        if (bytesRead === 0) break
+        size += bytesRead
+        if (size > MAX_CLAUDE_READ_IMAGE_BYTES) return { evidence: requestedPath }
+        chunks.push(chunk.subarray(0, bytesRead))
+        if (ext === '' && size >= 16 && !hasClaudeReadImageSignature(chunks[0])) return null
+      }
+      const bytes = Buffer.concat(chunks, size)
+      if (ext === '' && !hasClaudeReadImageSignature(bytes)) return null
+      ctx.signal?.throwIfAborted()
+      if (await isDecodableImage(bytes)) return null
+      ctx.signal?.throwIfAborted()
+    } finally {
+      await handle.close()
+    }
   } catch {
     return null
   }
@@ -265,7 +295,7 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     match: { tool: 'Read', when: undecodableImageRead },
     effect: 'deny',
     reason: (hit) =>
-      `Read cannot open ${hit.evidence}: the file is not a decodable image (it may be truncated or corrupt). Regenerate it or inspect it without loading it as an image.`
+      `Read cannot open ${hit.evidence}: the file is not a decodable image within the 128 MiB limit (it may be oversized, truncated or corrupt). Regenerate it or inspect it without loading it as an image.`
   },
   {
     // Global installs are default-blocking via approval; Full Access opts out;

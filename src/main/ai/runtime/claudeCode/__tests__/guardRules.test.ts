@@ -19,6 +19,11 @@ const mocks = vi.hoisted(() => ({
   evaluateUserDataSqliteGuard: vi.fn<() => Promise<{ ruleId: 'user-data-sqlite-write'; reason: string } | undefined>>()
 }))
 
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, open: vi.fn(actual.open) }
+})
+
 vi.mock('../skillDependencies', () => ({
   SKILL_TOOL_NAME: 'Skill',
   checkSkillRuntimeDependencies: mocks.checkSkillRuntimeDependencies
@@ -188,6 +193,76 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       },
       2000
     )
+
+    it.each([' ', '\u202f'])('validates the CLI alternate screenshot name (%j)', async (space) => {
+      const fsp = await import('node:fs/promises')
+      const other = space === ' ' ? '\u202f' : ' '
+      const actual = `Screenshot 7.30${other}AM.png`
+      await fsp.copyFile(path.join(cwd, 'broken.png'), path.join(cwd, actual))
+      try {
+        expect((await evaluate(readCtx(`Screenshot 7.30${space}AM.png`, { supportsImages: true })))?.effect).toBe(
+          'deny'
+        )
+      } finally {
+        await fsp.rm(path.join(cwd, actual))
+      }
+    })
+
+    it('does not substitute an alternate when the requested file exists', async () => {
+      const fsp = await import('node:fs/promises')
+      await fsp.copyFile(path.join(cwd, 'ok.png'), path.join(cwd, 'Original AM.png'))
+      await fsp.copyFile(path.join(cwd, 'broken.png'), path.join(cwd, 'Original\u202fAM.png'))
+      await expect(evaluate(readCtx('Original AM.png', { supportsImages: true }))).resolves.toBeUndefined()
+    })
+
+    it('rejects oversized sparse images without reading or decoding them', async () => {
+      const fsp = await import('node:fs/promises')
+      const file = path.join(cwd, 'oversized.png')
+      const handle = await fsp.open(file, 'w')
+      await handle.truncate(128 * 1024 * 1024 + 1)
+      await handle.close()
+      const opened = await fsp.open(file, 'r')
+      const readSpy = vi.spyOn(opened, 'read')
+      vi.mocked(fsp.open).mockResolvedValueOnce(opened)
+      try {
+        const decision = await evaluate(readCtx('oversized.png', { supportsImages: true }))
+        expect(decision?.effect).toBe('deny')
+        expect(readSpy).not.toHaveBeenCalled()
+        expect(opened.fd).toBe(-1)
+      } finally {
+        readSpy.mockRestore()
+      }
+    })
+
+    it('stops bounded reads when cancellation arrives mid-read', async () => {
+      const fsp = await import('node:fs/promises')
+      const abort = new AbortController()
+      const opened = await fsp.open(path.join(cwd, 'broken.png'), 'r')
+      const actualRead = opened.read.bind(opened)
+      const readSpy = vi.spyOn(opened, 'read').mockImplementation(async (...args: Parameters<typeof actualRead>) => {
+        const result = await actualRead(...args)
+        abort.abort()
+        return result
+      })
+      vi.mocked(fsp.open).mockResolvedValueOnce(opened)
+      try {
+        await expect(
+          evaluate(readCtx('broken.png', { supportsImages: true, signal: abort.signal }))
+        ).resolves.toBeUndefined()
+        expect(readSpy).toHaveBeenCalledTimes(1)
+        expect(opened.fd).toBe(-1)
+      } finally {
+        readSpy.mockRestore()
+      }
+    })
+
+    it('skips validation when the tool was already cancelled', async () => {
+      const abort = new AbortController()
+      abort.abort()
+      await expect(
+        evaluate(readCtx('broken.png', { supportsImages: true, signal: abort.signal }))
+      ).resolves.toBeUndefined()
+    })
 
     it('leaves text-only models to unsupported-image-read', async () => {
       const decision = await evaluate(readCtx('broken.png', { supportsImages: false }))
