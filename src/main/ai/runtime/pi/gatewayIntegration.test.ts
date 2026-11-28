@@ -2270,21 +2270,22 @@ describe('native Pi through the production gateway', () => {
     )
   }
 
-  it.each([{ speechConfig: { languageCode: 'en-US' } }, { automaticFunctionCalling: { disable: false } }])(
-    'rejects unsupported Gemini config as a local capability failure without an HTTP envelope: %j',
-    async (config) => {
-      const transports = mocks.gatewayService!.createAgentObjectTransports({ sessionId: 'session' })
-      const error = await transports['google-generative-ai'](
-        { model: 'port:wire-model', contents: 'hello', config },
-        {}
-      ).catch((error: unknown) => error)
-      expect(UnsupportedFunctionalityError.isInstance(error)).toBe(true)
-      expect(error).toHaveProperty('message', expect.stringContaining('Unsupported Gemini config'))
-      expect(error).not.toHaveProperty('status')
-      expect(error).not.toHaveProperty('error')
-      expect(requests).toHaveLength(0)
-    }
-  )
+  it.each([
+    { speechConfig: { languageCode: 'en-US' } },
+    { automaticFunctionCalling: { disable: false } },
+    { automaticContinuation: true }
+  ])('rejects unsupported Gemini config as a local capability failure without an HTTP envelope: %j', async (config) => {
+    const transports = mocks.gatewayService!.createAgentObjectTransports({ sessionId: 'session' })
+    const error = await transports['google-generative-ai'](
+      { model: 'port:wire-model', contents: 'hello', config },
+      {}
+    ).catch((error: unknown) => error)
+    expect(UnsupportedFunctionalityError.isInstance(error)).toBe(true)
+    expect(error).toHaveProperty('message', expect.stringContaining('Unsupported Gemini config'))
+    expect(error).not.toHaveProperty('status')
+    expect(error).not.toHaveProperty('error')
+    expect(requests).toHaveLength(0)
+  })
 
   it('keeps local Gemini capability failures out of the native provider HTTP error display', async () => {
     dbh.db
