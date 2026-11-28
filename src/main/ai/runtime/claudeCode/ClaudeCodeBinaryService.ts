@@ -114,6 +114,10 @@ export class ClaudeCodeBinaryService extends BaseService {
     return this.executable
   }
 
+  getInstalledExecutable(): string | undefined {
+    return this.isInstalled() ? this.executable : undefined
+  }
+
   requireExecutable(): string {
     const executable = this.executable
     // Defensive: the runtime must never resolve inside the application image. A path with an
