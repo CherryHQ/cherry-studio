@@ -23,7 +23,8 @@ export function createModelSnapshot(input: {
 export function resolveSnapshotProviderName(providerId: string): string | undefined {
   try {
     const provider = providerService.getByProviderId(providerId)
-    if (providerId === 'moonshot' || providerId === 'moonshot-global') return t(`provider.${providerId}`)
+    if (providerId === 'moonshot') return t('provider.moonshot')
+    if (providerId === 'moonshot-global') return t('provider.moonshot-global')
     const name = provider.name.trim()
     return name || undefined
   } catch {
