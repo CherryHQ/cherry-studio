@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/bug-fix/2026-11-29-popup-menu-keyboard-accessibility.md
+2026-11-29-popup-menu-keyboard-accessibility.md: b531cdc69976c3df51945e59124a28a044f16d6d
+2026-11-29-popup-menu-keyboard-accessibility.zh.md: 67ce51c218b807935d5e4b40b1fa58d5baf67160
