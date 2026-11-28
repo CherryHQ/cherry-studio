@@ -3907,6 +3907,7 @@
   "provider.cherryin": "CherryIN",
   "provider.claude-code": "Claude Code",
   "provider.comfyui": "ComfyUI",
+  "provider.commandcode": "Command Code",
   "provider.copilot": "GitHub Copilot",
   "provider.dashscope": "Platforma Qianwen AI – CN",
   "provider.deepseek": "DeepSeek",
