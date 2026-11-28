@@ -27,6 +27,8 @@ const MessageGroupModelList: FC<MessageGroupModelListProps> = ({
       const isSelected = message.id === selectMessageId
       const model = getMessageListItemModel(message)
       const modelName = model?.name || model?.id
+      const providerName = message.messageSnapshot?.model?.providerName ?? message.model?.providerName
+      const label = modelName && providerName ? `${modelName} | ${providerName}` : modelName
       const avatar = <ModelAvatar className={isProcessing ? 'animation-pulse' : ''} model={model} size={20} />
       const showName = !isCompact || isSelected
 
@@ -35,11 +37,11 @@ const MessageGroupModelList: FC<MessageGroupModelListProps> = ({
           {showName || !modelName ? (
             avatar
           ) : (
-            <Tooltip content={modelName} delay={600}>
+            <Tooltip content={label} delay={600}>
               {avatar}
             </Tooltip>
           )}
-          {showName && <ModelName>{modelName}</ModelName>}
+          {showName && <ModelName>{label}</ModelName>}
         </SegmentedLabel>
       )
     },

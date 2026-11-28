@@ -123,11 +123,11 @@ function resolveAssistantContextOverride(assistantId: string | undefined): Conte
 function buildAssistantMessageSnapshot(
   model: Model,
   assistant: Pick<MessageSnapshot, 'id' | 'name' | 'emoji' | 'avatarFileId'> | undefined
-): MessageSnapshot | undefined {
-  if (!assistant) return undefined
+): MessageSnapshot {
+  const snapshot = buildModelSnapshotFromRuntimeModel(model)
   return {
-    ...assistant,
-    model: buildModelSnapshotFromRuntimeModel(model)
+    ...(assistant ?? { id: model.id, name: snapshot.name }),
+    model: snapshot
   }
 }
 

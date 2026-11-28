@@ -33,6 +33,12 @@ describe('modelSnapshot', () => {
     })
   })
 
+  it('keeps Moonshot CN and global labels distinct', () => {
+    providerService.getByProviderId.mockReturnValue({ name: 'Moonshot AI' })
+    expect(resolveSnapshotProviderName('moonshot')).toBe('Moonshot CN')
+    expect(resolveSnapshotProviderName('moonshot-global')).toBe('Moonshot AI')
+  })
+
   it('omits providerName when the provider cannot be resolved', () => {
     providerService.getByProviderId.mockImplementation(() => {
       throw new Error('missing provider')

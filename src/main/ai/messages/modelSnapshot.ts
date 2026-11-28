@@ -1,4 +1,5 @@
 import { providerService } from '@main/data/services/ProviderService'
+import { t } from '@main/i18n'
 import type { ModelSnapshot } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 import { parseUniqueModelId } from '@shared/data/types/model'
@@ -21,7 +22,9 @@ export function createModelSnapshot(input: {
 
 export function resolveSnapshotProviderName(providerId: string): string | undefined {
   try {
-    const name = providerService.getByProviderId(providerId).name.trim()
+    const provider = providerService.getByProviderId(providerId)
+    if (providerId === 'moonshot' || providerId === 'moonshot-global') return t(`provider.${providerId}`)
+    const name = provider.name.trim()
     return name || undefined
   } catch {
     return undefined

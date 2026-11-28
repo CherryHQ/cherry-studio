@@ -319,6 +319,8 @@
   "paintings.generate_failed": "Görüntü oluşturulamadı",
   "paintings.image_download_failed": "Görsel oluşturuldu ancak indirilemedi.",
   "paintings.image_mix_failed": "Görüntüler harmanlanamadı",
+  "provider.moonshot": "Moonshot",
+  "provider.moonshot-global": "Moonshot AI",
   "selection.name": "Seçim Asistanı",
   "settings.mcp.oauth.callback.listen_error": "127.0.0.1:{{port}} adresinde OAuth geri çağrısı dinlenemedi ({{reason}}). Bağlantı noktasının kullanılabilir olduğundan emin olup yeniden deneyin.",
   "settings.mcp.oauth.callback.message": "Bu sayfayı kapatıp Cherry Studio'ya dönebilirsiniz",
