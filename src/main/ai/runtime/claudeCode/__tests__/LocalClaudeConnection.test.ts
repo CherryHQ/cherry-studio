@@ -4,8 +4,8 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { RuntimeCommandInvocation } from '@cherrystudio/agent-runtime'
 import { application } from '@application'
+import type { RuntimeCommandInvocation } from '@cherrystudio/agent-runtime'
 import type {
   ClaudeObservation,
   ClaudeObservationSink,
