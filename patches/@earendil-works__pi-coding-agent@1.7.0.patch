@@ -677,22 +677,16 @@ index fc41fb4..94815fc 100644
      /**
       * Set model directly.
 diff --git a/dist/core/compaction/compaction.d.ts b/dist/core/compaction/compaction.d.ts
-index 4c2a270..bc21463 100644
+index 4c2a270..c769fc5 100644
 --- a/dist/core/compaction/compaction.d.ts
 +++ b/dist/core/compaction/compaction.d.ts
-@@ -142,4 +142,11 @@ export declare function prepareCompaction(pathEntries: SessionEntry[], settings:
+@@ -142,4 +142,5 @@ export declare function prepareCompaction(pathEntries: SessionEntry[], settings:
   * @param sessionId - Optional routing session ID forwarded without enabling prompt caching
   */
  export declare function compact(preparation: CompactionPreparation, model: Model<any>, apiKey: string | undefined, headers?: Record<string, string>, customInstructions?: string, signal?: AbortSignal, thinkingLevel?: ThinkingLevel, streamFn?: StreamFn, env?: Record<string, string>, retry?: RetryPolicy, callbacks?: RetryCallbacks, sessionId?: string): Promise<CompactionResult>;
 -//# sourceMappingURL=compaction.d.ts.map
 \ No newline at end of file
 +//# sourceMappingURL=compaction.d.ts.map
-+export declare function estimateSystemCharacters(promptCharacters: number, toolCharacters: number): number;
-+export declare function estimateSystemCharacters(promptCharacters: number, toolCharacters: number): number;
-+export declare function estimateSystemCharacters(promptCharacters: number, toolCharacters: number): number;
-+export declare function estimateSystemCharacters(promptCharacters: number, toolCharacters: number): number;
-+export declare function estimateSystemCharacters(promptCharacters: number, toolCharacters: number): number;
-+export declare function estimateSystemCharacters(promptCharacters: number, toolCharacters: number): number;
 +export declare function estimateSystemCharacters(promptCharacters: number, toolCharacters: number): number;
 \ No newline at end of file
 diff --git a/dist/core/compaction/compaction.js b/dist/core/compaction/compaction.js
@@ -998,22 +992,16 @@ index 129679c..4361877 100644
          const resolvedPath = resolvePath(path);
          let header = null;
 diff --git a/dist/core/skills.d.ts b/dist/core/skills.d.ts
-index 4d13be8..a412743 100644
+index 4d13be8..0b7a281 100644
 --- a/dist/core/skills.d.ts
 +++ b/dist/core/skills.d.ts
-@@ -60,4 +60,11 @@ export interface LoadSkillsOptions {
+@@ -60,4 +60,5 @@ export interface LoadSkillsOptions {
   * Returns skills and any validation diagnostics.
   */
  export declare function loadSkills(options: LoadSkillsOptions): LoadSkillsResult;
 -//# sourceMappingURL=skills.d.ts.map
 \ No newline at end of file
 +//# sourceMappingURL=skills.d.ts.map
-+export declare function skillPromptResources(skills: Skill[]): { id: string; name: string; source: string; characters: number }[];
-+export declare function skillPromptResources(skills: Skill[]): { id: string; name: string; source: string; characters: number }[];
-+export declare function skillPromptResources(skills: Skill[]): { id: string; name: string; source: string; characters: number }[];
-+export declare function skillPromptResources(skills: Skill[]): { id: string; name: string; source: string; characters: number }[];
-+export declare function skillPromptResources(skills: Skill[]): { id: string; name: string; source: string; characters: number }[];
-+export declare function skillPromptResources(skills: Skill[]): { id: string; name: string; source: string; characters: number }[];
 +export declare function skillPromptResources(skills: Skill[]): { id: string; name: string; source: string; characters: number }[];
 \ No newline at end of file
 diff --git a/dist/core/skills.js b/dist/core/skills.js
