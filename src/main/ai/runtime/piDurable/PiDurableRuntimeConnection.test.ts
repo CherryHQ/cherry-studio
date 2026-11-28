@@ -93,7 +93,10 @@ import {
 } from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
 import { subagentCall, gate, toolCallPart } from '../../../../../packages/agent-runtime-pi/tests/subagentSupport'
 import type * as AgentMcpServers from '../agentMcpServers'
+import { listCursorSkillCommands } from '../cursor/cursorSkillCommands'
 import type * as GatewayBinding from '../pi/gatewayModelBinding'
+import { listPiSkillCommands } from '../pi/piCommandCatalog'
+import type * as PiConnectionSources from '../pi/piConnectionSignature'
 import type { PiConnectionSnapshot } from '../pi/piConnectionSignature'
 import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
@@ -150,7 +153,8 @@ vi.mock('@application', async () => {
   }
   return mockApplicationFactory(overrides)
 })
-vi.mock('../pi/piConnectionSignature', () => ({
+vi.mock('../pi/piConnectionSignature', async (importOriginal) => ({
+  ...(await importOriginal<typeof PiConnectionSources>()),
   capturePiConnectionSnapshot: mocks.capture,
   PiInvalidConnectionSnapshotError: class extends Error {}
 }))
@@ -175,7 +179,8 @@ vi.mock('@cherrystudio/agent-runtime-pi-durable', async (importOriginal) => {
 })
 vi.mock('../pi/gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
-vi.mock('@main/ai/runtime/agentMcpServers', () => ({
+vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
+  ...(await importOriginal<typeof AgentMcpServers>()),
   warmAgentMcpToolCatalogs: async () => {},
   buildAgentMcpServers: mocks.mcpServers
 }))
@@ -1947,6 +1952,40 @@ describe('desktop Pi Durable connection', () => {
     expect(script.calls).toHaveLength(0)
     expect(events.filter((event) => event.type === 'error')).toEqual([])
   })
+
+  it('returns goal status without opening a reply or requiring a saved user input', async () => {
+    const { connection, events } = await connect()
+    const head = messages.captureHead(input.sessionId)
+    const requestId = 'goal-status-request'
+    await expect(connection.runSlashCommand('goal', '', requestId, head)).resolves.toMatchObject({
+      title: 'No goal is set. Use /goal <objective> to create one.'
+    })
+    expect(messages.captureHead(input.sessionId)).toBe(head)
+    expect(text(events)).toBe('')
+    expect(script.calls).toHaveLength(0)
+  })
+
+  it.each([false, true])(
+    'reads the current workspace Skill descriptor for slash completion (Cursor=%s)',
+    async (cursor) => {
+      const skillDir = join(directory, cursor ? '.cursor' : '.agents', 'skills', 'review')
+      mkdirSync(skillDir, { recursive: true })
+      const descriptorPath = join(skillDir, 'SKILL.md')
+      const writeDescriptor = (description: string) =>
+        writeFileSync(descriptorPath, `---\nname: review\ndescription: ${description}\n---\nReview changes.\n`)
+      const catalog = () =>
+        cursor ? listCursorSkillCommands(snapshot.session.workspace.path) : listPiSkillCommands(snapshot)
+
+      writeDescriptor('Review this workspace')
+      await expect(catalog()).resolves.toMatchObject([
+        { name: 'skill:review', description: 'Review this workspace', skillPath: descriptorPath }
+      ])
+      writeDescriptor('Review the current changes')
+      await expect(catalog()).resolves.toMatchObject([{ description: 'Review the current changes' }])
+      unlinkSync(descriptorPath)
+      await expect(catalog()).resolves.toEqual([])
+    }
+  )
 
   it.each(['/goal', '/goal Recall the imported conversation'])(
     'routes %s locally and retains imported history for the next model input after reopening',
@@ -3856,40 +3895,123 @@ describe('desktop Pi Durable connection', () => {
     expect(script.calls).toHaveLength(2)
   })
 
-  // A truncated answer belongs to its own input; the follow-up placed after it must not inherit the failure.
-  it('reports a truncated answer on its own input and completes the follow-up on its own outcome', async () => {
+  it('saves a truncated Skill reply and completes its queued follow-up independently', async () => {
+    const { sessionId } = input
+    const skillDir = join(directory, '.agents', 'skills', 'review')
+    mkdirSync(skillDir, { recursive: true })
+    const path = join(skillDir, 'SKILL.md')
+    writeFileSync(path, '---\nname: review\ndescription: Review changes.\n---\nReview the diff.\n')
     const held = gate()
     script = respondingModel((call) => {
       const last = JSON.stringify(call.messages.findLast((entry) => entry.role === 'user'))
-      if (last.includes('second')) return assistantReply('second answer')
+      if (last.includes('follow-up question')) return assistantReply('second answer')
       return held.wait(assistantReply('first answer', 'length'))
     })
-    const { connection, events, nativeInputs } = await connect()
-    const first = message('first')
-    await connection.send({ message: first })
-    await held.reached
-    await expect(submitBusy(connection, 'followUp', message('second'))).resolves.toMatchObject({
-      status: 'acknowledged'
+    const invocation = '/skill:review staged changes'
+    const user = message(invocation)
+    const assistant = messages.saveMessage({
+      sessionId,
+      parentId: user.id,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
     })
-    await expect
-      .poll(() => nativeInputs.some((state) => state.nativeInput && state.facts.includes('queued')))
-      .toBe(true)
-    held.open()
-    await done(events)
-
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        type: 'input-state',
-        input: expect.objectContaining({
-          inputId: first.id,
-          outcome: 'unanswered',
-          error: expect.objectContaining({ code: 'output-truncated' })
-        })
+    const connect = driver.connect.bind(driver)
+    let connection: PiDurableRuntimeConnection | undefined
+    vi.spyOn(driver, 'connect').mockImplementation(async (input) => {
+      connection = await connect(input)
+      connections.push(connection)
+      return connection
+    })
+    BaseService.resetInstances()
+    const service = new AgentSessionRuntimeService()
+    const replies = new Map<string, Promise<void>>()
+    function persist(id: string, turnId: string, signal: AbortSignal, listeners: StartRuntimeTurnInput['listeners']) {
+      const source = service.openTurnStream({ sessionId, turnId, signal })
+      const done = pipeMessageStream(
+        source,
+        signal,
+        { id, role: 'assistant' },
+        () => {},
+        () => {},
+        () => {}
+      ).then(async ({ finalMessage, threw }) => {
+        for (const listener of listeners) {
+          if (threw) {
+            const error = threw.error
+            await listener.onError({ status: 'error', finalMessage, error: serializeError(error) }, error)
+          } else {
+            await listener.onDone({ status: 'success', finalMessage })
+          }
+        }
       })
-    )
-    expect(events.filter((event) => event.type === 'error')).toEqual([])
-    expect(events.filter((event) => event.type === 'turn-complete')).toHaveLength(1)
-  })
+      replies.set(id, done)
+    }
+    MockApplicationUtils.setService('AiStreamManager', {
+      startRuntimeTurn: ({ request, abortController, listeners }: StartRuntimeTurnInput) =>
+        persist(request.messageId!, request.runtime!.turnId, abortController!.signal, listeners),
+      drainRuntimeReply: async (_topicId: string, id: string) => {
+        await replies.get(id)
+      },
+      pauseRuntimeTurn: () => {}
+    })
+    try {
+      await service._doInit()
+      sharedHosts()
+      const run = service.beginTurn({
+        ...input,
+        agentType: 'pi-durable',
+        topicId: `agent-session:${sessionId}`,
+        assistantMessageId: assistant.id,
+        userMessage: user
+      })
+      persist(assistant.id, run.turnId, run.abortController.signal, run.listeners)
+      await held.reached
+      const modelInput = JSON.stringify(script.calls[0].messages.findLast(({ role }) => role === 'user'))
+      expect(modelInput).toContain(JSON.stringify(path).slice(1, -1))
+      expect(modelInput).toContain('staged changes')
+      expect(messages.getSessionMessage(sessionId, user.id).data.parts).toEqual([{ type: 'text', text: invocation }])
+
+      const followUp = message('follow-up question')
+      service.enqueueUserMessage(sessionId, followUp, { followUp: true })
+      await expect
+        .poll(() => connection?.lookupInput(connection.contextId!, followUp.id))
+        .toMatchObject({
+          status: 'confirmed',
+          value: { found: true, input: { facts: ['accepted', 'queued'] } }
+        })
+      held.open()
+
+      await expect
+        .poll(() => {
+          const reply = messages.replyTo(sessionId, followUp.id)
+          return reply && messages.getSessionMessage(sessionId, reply.id)
+        })
+        .toMatchObject({
+          status: 'success',
+          data: { parts: expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'second answer' })]) }
+        })
+      await expect
+        .poll(() => messages.getSessionMessage(sessionId, assistant.id))
+        .toMatchObject({
+          status: 'error',
+          data: {
+            parts: expect.arrayContaining([
+              expect.objectContaining({ type: 'text', text: 'first answer' }),
+              expect.objectContaining({
+                type: 'data-error',
+                data: expect.objectContaining({
+                  i18nKey: 'output_token_limit_reached',
+                  finishReason: 'length'
+                })
+              })
+            ])
+          }
+        })
+    } finally {
+      held.open()
+      await service._doDestroy()
+      MockApplicationUtils.resetServices()
+    }
+  }, 20_000)
 
   it('reports both native outcomes and one reply boundary when a steer continues a truncated response', async () => {
     const held = gate()

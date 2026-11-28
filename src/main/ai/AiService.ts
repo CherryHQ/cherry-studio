@@ -189,16 +189,16 @@ function sourceSnapshotForAssistant(assistant: Assistant | undefined): SourceSna
 
 function createCallerRetryWrap(
   maxRetries: number | undefined,
-  recoverOutputTokens: boolean | undefined,
+  repairRejectedRequest: boolean | undefined,
   onRetryEvent?: Parameters<typeof createRetryableWrap>[0]['onRetryEvent'],
   handlesTransportRetry?: boolean,
   streamContinuation?: boolean
 ): ReturnType<typeof createRetryableWrap> {
-  if (!(maxRetries !== undefined && maxRetries > 0) && !recoverOutputTokens) return undefined
+  if (!(maxRetries !== undefined && maxRetries > 0) && !repairRejectedRequest) return undefined
   const policy = resolveModelRetryPolicy(readRetryPolicy(), {
     owner: 'caller',
     maxRetries,
-    recoverOutputTokens,
+    repairRejectedRequest,
     handlesTransportRetry
   })
   return createRetryableWrap({
@@ -764,7 +764,7 @@ export class AiService extends BaseService {
       request.contextOwner === 'caller'
         ? createCallerRetryWrap(
             request.requestOptions?.maxRetries,
-            request.retryOutputTokenLimit,
+            request.repairRejectedRequest,
             (event) => agentRef.current?.write({ type: 'data-retry', id: 'retry', data: event }),
             !!reportTransportFailure,
             request.requestOptions?.streamContinuation
@@ -786,7 +786,7 @@ export class AiService extends BaseService {
             request.usageContext?.recordInvocation
           )
       })
-      const { retryPolicy, outputTokenRetries } = resolveModelRetryPolicy(readRetryPolicy(), {
+      const { retryPolicy, requestRepairRetries } = resolveModelRetryPolicy(readRetryPolicy(), {
         owner: 'chat',
         maxRetries: request.requestOptions?.maxRetries,
         hasApiKeyFallbacks: apiKeyFallbacks.length > 0
@@ -796,7 +796,7 @@ export class AiService extends BaseService {
         primaryReplayRouteId,
         apiKeyFallbacks,
         retryPolicy,
-        outputTokenRetries,
+        requestRepairRetries,
         ...(request.requestOptions?.timeout !== undefined ? { idleTimeoutMs: request.requestOptions.timeout } : {}),
         diagnosticContext: {
           chatId: request.conversation.topicId,
@@ -1003,7 +1003,7 @@ export class AiService extends BaseService {
       request.contextOwner === 'caller'
         ? createCallerRetryWrap(
             request.requestOptions?.maxRetries,
-            request.retryOutputTokenLimit,
+            request.repairRejectedRequest,
             undefined,
             undefined,
             request.requestOptions?.streamContinuation
@@ -1024,7 +1024,7 @@ export class AiService extends BaseService {
             createAiUsageCaptureContext({ ...usageContext(), credentialReceipt: fallbackReceipt })
           )
       })
-      const { retryPolicy, outputTokenRetries } = resolveModelRetryPolicy(readRetryPolicy(), {
+      const { retryPolicy, requestRepairRetries } = resolveModelRetryPolicy(readRetryPolicy(), {
         owner: 'chat',
         maxRetries: request.requestOptions?.maxRetries,
         hasApiKeyFallbacks: apiKeyFallbacks.length > 0
@@ -1034,7 +1034,7 @@ export class AiService extends BaseService {
         primaryReplayRouteId,
         apiKeyFallbacks,
         retryPolicy,
-        outputTokenRetries,
+        requestRepairRetries,
         diagnosticContext: { assistantId: request.assistantId },
         fallbacks: buildFallbackModels({
           request,

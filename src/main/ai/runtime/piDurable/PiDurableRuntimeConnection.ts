@@ -31,6 +31,7 @@ import {
   lookupNativeInput,
   applyNativeSubmissionResult
 } from '@main/ai/agentSession/nativeSubmission'
+import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadProjection } from '@main/ai/agentSession/ThreadProjection'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
@@ -49,6 +50,8 @@ import { PiInvalidConnectionSnapshotError } from '../pi/piConnectionSignature'
 import { PiMessageMetadata } from '../pi/PiMessageMetadata'
 import { PiTurnUsage } from '../pi/PiTurnUsage'
 import { PROMPT_SUGGESTION_INSTRUCTION } from '../promptSuggestion'
+import { withRuntimeSkillPrompt } from '../skillCommands'
+import type { RuntimeSlashCommand } from '../types'
 import type {
   NativeRunCompletion,
   AgentRuntimeConnectInput,
@@ -107,6 +110,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   readonly events = new AsyncEventQueue<AgentRuntimeEvent>()
   private runtime?: PiDurableRuntime
   private handle?: PiDurableThreadHandle
+  private readonly slashCommands = new Set<string>()
   private observation?: Observation
   private context?: ReturnType<typeof prepareDurableBranch>
   private desktop?: DurableRoot['desktop']
@@ -228,9 +232,35 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     return this.handle.durable.predictPrompt(PROMPT_SUGGESTION_INSTRUCTION, signal)
   }
 
+  async executeCommand({ command, args, requestId, branchHead }: RuntimeSlashCommand) {
+    return this.runSlashCommand(command.name, args, requestId, branchHead)
+  }
+
+  async runSlashCommand(name: string, args: string, requestId: string, branchHead: string) {
+    const handle = this.handle
+    if (!handle || this.closing) throw new Error('Durable slash command is unavailable')
+    this.slashCommands.add(requestId)
+    try {
+      const context = await readSessionHistory(this.input.sessionId, branchHead, this.context?.id, true)
+      if (context?.length) {
+        const anchor = messages.getSessionMessage(this.input.sessionId, branchHead)
+        await handle.durable.initializeContext(
+          buildAgentUserContent({ ...anchor, delivery: undefined, data: { parts: context } })
+        )
+      }
+      const notice = await handle.durable.executeCommand({ name, args, inputId: runtimeId(requestId) })
+      return { severity: notice.level, title: notice.text }
+    } finally {
+      this.slashCommands.delete(requestId)
+    }
+  }
+
   async send(input: AgentRuntimeCommand): Promise<void> {
     if (!this.handle || !this.context || this.closing) throw new Error('Durable runtime is unavailable')
-    const text = buildAgentUserContent(input.message)
+    const stopGeneration = this.stopGeneration
+    const message = await withRuntimeSkillPrompt(this.input.sessionId, input.message)
+    if (this.stopGeneration !== stopGeneration || this.closing) return
+    const text = buildAgentUserContent(message)
     const manual = !input.systemReminder && isCompactCommand(text)
     if (manual && this.sending) throw new Error('Durable cannot compact while native work is running')
     // Compaction is not an input run; the host holds input behind its compaction occupancy.
@@ -245,7 +275,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       this.failure = undefined
       this.turnUsage.reset()
     }
-    const stopGeneration = this.stopGeneration
     const snapshot = this.desktop?.snapshot
     let thresholdReached = false
     if (!running && !manual && snapshot?.compactionPercent !== undefined && snapshot.model.contextWindow) {
@@ -328,7 +357,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       (kind: 'steer' | 'follow-up'): NonNullable<AgentRuntimeInput['submit']> =>
       async ({ inputId, message }) => {
         const native = kind === 'steer' ? handle.input.steer.submit : followUp?.submit
-        const text = buildAgentUserContent(message)
+        const prompt = await withRuntimeSkillPrompt(this.input.sessionId, message)
+        const text = buildAgentUserContent(prompt)
         if (
           !native ||
           this.closing ||
@@ -491,6 +521,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     this.editingFollowups.add(inputId)
     try {
       await validateEditedInput(parts)
+      const prompt = await withRuntimeSkillPrompt(this.input.sessionId, {
+        ...message,
+        data: { ...message.data, parts }
+      })
       if (this.closing || !messages.protectNativeFollowupFiles(this.input.sessionId, context.id, inputId, parts)) {
         return false
       }
@@ -499,7 +533,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         inputId,
         revision,
         hold,
-        content: wrapSteerReminder(buildAgentUserContent({ ...message, data: { ...message.data, parts } })),
+        content: wrapSteerReminder(buildAgentUserContent(prompt)),
         parts: JSON.stringify(parts)
       })
       if (edited) messages.applyNativeFollowupEdit(this.input.sessionId, context.id, inputId, parts)
@@ -569,11 +603,13 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
             if (nowActive && !this.sending && !this.closing) {
               // After reopen, Durable resumes a placed input that has no outcome yet; the started event names it.
               const recoveredInputId = batch.resumedInput
-              if (recoveredInputId) this.placed.add(recoveredInputId)
-              else
+              if (recoveredInputId) {
+                this.placed.add(recoveredInputId)
+              } else {
                 for (const input of event.inputs)
                   if (hasProductInputId(input) && input.facts.includes('placed') && !input.outcome)
                     this.captureInput(input, placements)
+              }
               if (!placements.length)
                 this.beginAutonomous(
                   batch.backgroundResults.status === 'confirmed'
@@ -731,7 +767,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     } else if (!this.handle || event.thread === this.handle.thread.id) {
       if (event.type === 'goal-round') this.nextOrigin = { kind: 'goal-round', round: event.round.round }
       if (event.type === 'goal-notice') {
-        this.projection?.notice(event.notice.text)
+        if (!this.slashCommands.has(event.requestKey)) this.projection?.notice(event.notice.text)
       }
     }
   }
