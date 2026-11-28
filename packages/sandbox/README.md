@@ -60,7 +60,7 @@ pnpm --filter @cherrystudio/sandbox demo:rpc --python
 
 Both RPC demos compute `20 → host double(20) → guest add(1) → { value: 41 }`.
 The Python example uses Xcode command-line tools on macOS or `python.exe` on
-Windows. Set `SANDBOX_PYTHON` to an explicit interpreter path if needed. Its
+Windows, or `python3` on Linux. Set `SANDBOX_PYTHON` to an explicit interpreter path if needed. Its
 location is resolved on the host, before sandbox launch. It implements the wire
 format directly and does not install a Python SDK. These examples grant read access
 to their runtime/dependency folders explicitly; adapt those grants for your target.

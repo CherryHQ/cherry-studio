@@ -336,12 +336,17 @@ jobs:
         timeout-minutes: 5
         run: pnpm --dir packages/sandbox exec vitest run --config vitest.acceptance.config.ts tests/acceptance/cli.test.ts
       - name: Platform contracts
-        if: matrix.os != 'windows-11-arm'
+        if: matrix.os != 'windows-11-arm' && runner.os != 'Linux'
         env:
           SANDBOX_LINUX_TESTS: "1"
           VALIDATION_PLAN: ${{ needs.changes.outputs.plan }}
         run: pnpm check --group platform
 
+      - name: Linux sandbox contracts and RPC
+        if: runner.os == 'Linux'
+        env:
+          SANDBOX_LINUX_TESTS: "1"
+        run: pnpm --dir packages/sandbox exec vitest run --config vitest.config.ts tests/contracts/instance.test.ts tests/contracts/lease.test.ts tests/contracts/manager.test.ts tests/contracts/peer.test.ts tests/contracts/proxy.test.ts tests/contracts/validateSpec.test.ts tests/contracts/linuxHost.test.ts tests/cli.test.ts tests/rpc.test.ts
       - name: Linux sandbox isolation acceptance
         if: runner.os == 'Linux'
         env:

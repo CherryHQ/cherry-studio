@@ -234,9 +234,9 @@ describe('CI validation planning', () => {
     expect(commands).toContain('bwrap --unshare-user --unshare-pid --unshare-net')
     expect(commands).toContain('tests/acceptance/linux.test.ts')
     expect(commands).toContain('tests/acceptance/cli.test.ts')
-    expect(steps.find((step: { name?: string }) => step.name === 'Platform contracts').env.SANDBOX_LINUX_TESTS).toBe(
-      '1'
-    )
+    expect(
+      steps.find((step: { name?: string }) => step.name === 'Linux sandbox contracts and RPC').env.SANDBOX_LINUX_TESTS
+    ).toBe('1')
     expect(workflow.jobs['general-test'].needs).toContain('platform-test')
   })
 

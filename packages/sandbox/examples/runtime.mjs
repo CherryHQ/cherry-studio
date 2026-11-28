@@ -5,7 +5,9 @@ import { dirname, join } from 'node:path'
 
 export function runtime(python = false) {
   if (!python) return { executable: realpathSync(process.execPath), read: [dirname(realpathSync(process.execPath))] }
-  const command = process.env.SANDBOX_PYTHON ?? (process.platform === 'win32' ? 'python.exe' : '/usr/bin/xcrun')
+  const command =
+    process.env.SANDBOX_PYTHON ??
+    (process.platform === 'win32' ? 'python.exe' : process.platform === 'darwin' ? '/usr/bin/xcrun' : 'python3')
   const args =
     process.platform === 'darwin' && !process.env.SANDBOX_PYTHON
       ? ['python3', '-c', 'import sys; print(sys.executable)']
