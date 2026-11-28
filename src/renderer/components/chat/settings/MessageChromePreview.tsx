@@ -92,7 +92,6 @@ const MessageChromePreview: FC = () => {
   }
 
   const backgroundChip = (side: 'user' | 'assistant', text: string) => {
-    const pref = side === 'user' ? backgroundUser : backgroundAssistant
     const set = side === 'user' ? setBackgroundUser : setBackgroundAssistant
     const fill = side === 'user' ? userFill : assistantFill
     return (
