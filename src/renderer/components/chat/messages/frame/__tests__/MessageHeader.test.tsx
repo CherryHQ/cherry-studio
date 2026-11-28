@@ -7,6 +7,7 @@ import type * as Ui from '@cherrystudio/ui'
 import type * as Naming from '@renderer/utils/naming'
 
 import type { MessageListMeta } from '../../types'
+import { defaultMessageRenderConfig } from '../../types'
 import MessageHeader from '../MessageHeader'
 
 const providerState = vi.hoisted(() => ({
@@ -74,6 +75,7 @@ vi.mock('../../MessageListProvider', () => ({
   }),
   useMessageListSelection: () => providerState.selection,
   useMessageRenderConfig: () => ({
+    ...defaultMessageRenderConfig,
     userName: 'User',
     messageStyle: 'plain'
   })
