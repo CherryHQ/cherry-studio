@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-11-29-error-report-session-context.md
+2026-11-29-error-report-session-context.md: 0fd73d208e813983836cbe8c9409a9e92561f755
+2026-11-29-error-report-session-context.zh.md: bc0626fbd2766b366c734da8c4a59f4ed5bd30cc
