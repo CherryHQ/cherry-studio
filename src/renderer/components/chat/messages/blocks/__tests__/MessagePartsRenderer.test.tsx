@@ -3443,6 +3443,45 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('mock-error-block')).toHaveAttribute('data-error-message', 'failed after reasoning')
     })
 
+    it('collapses a completed Agent task with thinking, tool calls and errors into one summary', () => {
+      const agentConfig = {
+        ...defaultMessageRenderConfig,
+        collapseCompletedToolHistory: true,
+        expandToolSteps: false,
+        expandLiveToolSteps: true,
+        keepIntermediateAssistantText: true,
+        thoughtAutoCollapse: true
+      }
+      renderParts(
+        [
+          { type: 'reasoning', text: 'Deeply thought', state: 'done' },
+          toolPart('search'),
+          toolPart('cli_search'),
+          { type: 'data-error', data: { name: 'Err', message: 'command failed' } },
+          { type: 'text', text: 'Final result' }
+        ] as unknown as CherryMessagePart[],
+        msg({ status: 'success' }),
+        {},
+        agentConfig
+      )
+
+      const historyTrigger = screen.getByTestId('completed-process-trigger')
+      expect(historyTrigger).toHaveAttribute('aria-expanded', 'false')
+      // Final result stays visible without scrolling past every intermediate step.
+      expect(screen.getByText('Final result')).toBeInTheDocument()
+      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+      expect(screen.queryByTestId('mock-message-tools')).toBeNull()
+      expect(screen.queryByTestId('mock-error-block')).toBeNull()
+
+      fireEvent.click(historyTrigger)
+      expect(historyTrigger).toHaveAttribute('aria-expanded', 'true')
+      expandCollapsedChildToolGroups()
+      expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Deeply thought')
+      expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
+      expect(screen.getByTestId('mock-error-block')).toHaveAttribute('data-error-message', 'command failed')
+      expect(screen.getByText('Final result')).toBeInTheDocument()
+    })
+
     it('keeps prose between tools inside their expandable history when intermediate text is off', () => {
       renderParts([
         toolPart('read'),
