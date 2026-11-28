@@ -4,6 +4,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { RuntimeCommandInvocation } from '@cherrystudio/agent-runtime'
 import { application } from '@application'
 import type {
   ClaudeObservation,
@@ -16,6 +17,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { LocalPermissionOptionsSchema, type LocalAgentConfiguration } from '@shared/ai/localAgent'
 
@@ -93,6 +95,11 @@ async function startLocalClaude(
       openChild: vi.fn(),
       start: () => ({ status: 'confirmed', value: undefined }),
       supportedCommands: async () => ({ status: 'confirmed', value: [] }),
+      executeCommand: async ({ inputId }: RuntimeCommandInvocation) => ({
+        status: 'acknowledged',
+        inputId,
+        facts: ['dispatch-started']
+      }),
       supportedModels: async () => ({
         status: 'confirmed',
         value: [{ value: nativeModel, displayName: nativeModel, description: '' }]
@@ -104,6 +111,12 @@ async function startLocalClaude(
         value: { content: [], legacy: {}, retracted: [] }
       }),
       stopTask: async () => ({ status: 'confirmed', value: undefined }),
+      input: {
+        followUp: {
+          persistence: 'volatile',
+          submit: async ({ inputId }) => ({ status: 'acknowledged', inputId, facts: ['dispatch-started'] })
+        }
+      },
       observe: async (sink) => {
         observationSink = sink
         return {
@@ -168,6 +181,7 @@ async function startLocalClaude(
 
   return {
     connection,
+    sessionId,
     events,
     createdConfig,
     emitObservation: (obs: Partial<ClaudeObservation>) =>
@@ -206,6 +220,33 @@ describe('LocalClaudeConnection', () => {
     expect(manager.tryReserveLiveSpawnPreflight).toHaveBeenCalledOnce()
     await test.connection.close()
     expect(manager.releaseLiveSpawnPreflight).toHaveBeenCalledOnce()
+  })
+
+  it('settles a native local command as feedback without opening a reply', async () => {
+    const { connection, sessionId, events, emitObservation } = await startLocalClaude()
+    const head = agentSessionMessageService.captureHead(sessionId)
+    const requestId = randomUUID()
+    const submitted = connection.runSlashCommand('usage', '', requestId, head)
+    await emitObservation({
+      native: [
+        {
+          source: 'live',
+          message: {
+            type: 'result',
+            subtype: 'success',
+            uuid: randomUUID(),
+            session_id: 'claude-native-1',
+            user_message_uuid: requestId,
+            local_command: 'usage',
+            is_error: false,
+            result: 'Usage details'
+          } as any
+        }
+      ]
+    })
+    await expect(submitted).resolves.toEqual({ severity: 'info', title: 'Usage details' })
+    expect(agentSessionMessageService.captureHead(sessionId)).toBe(head)
+    expect(events.some(({ type }) => type === 'autonomous-turn-state')).toBe(false)
   })
 
   it('emits unified decision options in canUseTool and caches session grants', async () => {

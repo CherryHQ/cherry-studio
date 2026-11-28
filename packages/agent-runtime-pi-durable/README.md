@@ -1,6 +1,6 @@
 # Pi Durable agent runtime
 
-`createPiDurableRuntime` adapts Pi Durable 1.5.2 to the
+`createPiDurableRuntime` adapts Pi Durable 1.7.0 to the
 [agent runtime contracts](../agent-runtime/README.md). It owns one native `Harness`,
 its storage, conversation views, and commit observation. It does not implement
 another scheduler, submission queue, or agent loop. The
@@ -12,7 +12,8 @@ storage bindings, gateway models and host services.
 The factory takes a stable `backendId`, an `openStorage()` factory, native typed
 `HarnessOptions` (models, registry, settings, environment), and optional `onError`.
 Storage must belong exclusively to this runtime. The host supplies its path and
-ensures only one writer uses that namespace. Native `harness.onReport` remains
+ensures only one writer uses that namespace. The runtime mirrors host extensions into
+its own registry so built-in tasks share the scheduler's SDK instance. Native `harness.onReport` remains
 available for native diagnostics; `onError` receives adapter/observer failures.
 
 `create(options)` takes native `ConversationCreateOptions`. `open(ref)` only opens
@@ -33,12 +34,14 @@ still drains admitted relation reads and their final facts before closing feeds.
 
 `resume()` enables the entire Harness scheduler. Reading with `open` or `observe` does not resume it. Native `submit` and `interrupt` can resume the entire
 Harness, including other conversations. Without shared behavior, `interrupt()` uses native ordinary-scope
-abort: queued inputs and owned non-background work are included; queued writes and
-background subtrees are not. These effects are not application-wide cancellation.
+abort includes queued inputs and owned non-background work. Queued writes and background subtrees remain.
+With shared behavior, a user stop on a root records the stop, pauses waiting follow-ups and marks the active run for
+cancellation in the same native transaction. Paused follow-ups keep their inbox entries and submission IDs until the
+host explicitly resumes or withdraws them. Run completion counts only inputs eligible to run.
 
 ## Input and output
 
-A root handle exposes `input.submit`, `input.steer.submit` and a durable `input.followUp.submit`. A behavior-managed child exposes `input.steer.submit`. Before command routing or input submission,
+A root handle exposes `input.submit`, `input.steer.submit` and a durable `input.followUp.submit`. `durable.executeCommand(invocation)` returns a local Goal notice. A behavior-managed child exposes `input.steer.submit`. Before command routing or input submission,
 the desktop may call `durable.initializeContext(text)` to admit initial model-only reference
 history as a passive native write. The native request ID makes repeated initialization
 idempotent across reopening. It starts no model run and is excluded from product projections
@@ -54,15 +57,16 @@ The child submission proves admission. A lookup starts no execution.
 
 `input.steer.submit` delivers input at the next native input boundary. If the current
 run finishes normally before taking it, the input starts a subsequent run. `input.followUp.submit`
-waits for the final boundary. Both policies start a run when the conversation is idle;
-normal completion does not discard accepted input. Explicit interruption still follows
-the native cancellation scope. Read captured input facts to distinguish
-acceptance from placement and completion.
+waits for the final boundary. Both policies can start a run when idle. A paused inbox
+holds follow-ups until resume. The desktop's explicit new turn can start while the inbox
+is paused. Read captured input facts to distinguish acceptance, placement and completion.
 
 The desktop mirrors the ordered native follow-up inbox after attachment and on inbox commits.
-Editing and reordering check the still-waiting entries inside a native transaction. An edit takes
-its native content and product text part to placement under the original submission ID. The desktop
-can reapply that part on reopen. Withdrawing one entry uses the native submission abort operation.
+Editing and reordering check the still-waiting entries inside a native transaction. A persistent edit mark
+stops follow-up placement at that item. Saving updates the native content and revised message parts and
+clears the mark under the original submission ID. The native boundary resumes if the edit deferred dispatch
+and Stop has not paused it. The desktop can reapply edited parts on reopen, including legacy text-only
+edits. Remove settles one waiting submission as `withdrawn` and removes it from the inbox in one commit.
 
 Several inputs can share a native answer. Native `done` alone is insufficient: Durable also uses it for truncated output
 and tool-only termination. The adapter reads the actual assistant stop reason before reporting
@@ -86,15 +90,15 @@ include undelivered reports and unfinished notification generation, including th
 An unknown origin is reported as unknown, never as confirmed drainage. The Pi Durable dependency patch retains atomic observer attachment with storage reads,
 and complete active-context views instead of the default bounded
 transcript window. Durable receipts use native `observeCommits`; synchronous view observations supply the
-matching content, while the public coalesced watch is not used for completion. Native 1.5 publishes
+matching content, while the public coalesced watch is not used for completion. The harness publishes
 the view before the commit observer microtask and publishes successive stored commits separately.
 Preview delivery follows that receipt microtask and cannot establish completion.
 Deferred in-memory progress is a preview without a durable revision; only stored commits can
 confirm foreground completion. Native progress may remain unpersisted for up to its configured
 `persistWithinMs` interval (1,000 ms by default); archives contain stored entries only. Reopen reads all submission
-facts, including placed native-only inputs. Completion stays pending during admission, unresolved input,
-foreground work or compaction, and carries terminal inputs after their content. Revision and pending state stay private to the projection.
-A confirmed rejection releases only its temporary admission hold; unknown admission remains unresolved.
+facts, including placed native-only inputs. A committed change to the foreground run identity settles the
+previous run after its content, carrying only the submissions placed into that run. The same commit can
+identify a successor run. A follow-up that remains queued after failure retains its native submission.
 Initial observation never replays earlier completion. A generation preview already active at attachment remains live for its product consumer; committed output after the unique logical user-input boundary of an unfinished placed input also remains live. Earlier answers, queued inputs and ambiguous boundaries remain historical. A returning preview receives a fresh local identity. When the host supplies saved source IDs, the restored snapshot aliases the saved preview to the same native task and generation attempt or to the task's interrupted output already committed in the active reply. State-only reads and updates use `ThreadFeed.state`. Native views append the same entry records, so
 the projection keeps its committed messages frozen and projects only appended entries. A tool
 result copies the parts array of its owning message once per batch. A generation correction reads
