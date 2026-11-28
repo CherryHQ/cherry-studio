@@ -994,6 +994,39 @@ describe('buildAgentParams provider resolution', () => {
 })
 
 describe('buildAgentParams standard model parameters', () => {
+  it('keeps disabled stream usage off when a saved custom parameter supplies stream_options', async () => {
+    const bodies: unknown[] = []
+    const fetch: typeof globalThis.fetch = async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return Response.json({ error: { message: 'fixture rejection' } }, { status: 400 })
+    }
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: { providerId: 'openai-chat', providerSettings: { apiKey: 'test-key', fetch } },
+      credentialReceipt: { attribution: 'auth', method: 'api-key' }
+    })
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider: makeProvider({
+        id: 'openai',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'openai', dialect: { streamOptions: false } }
+        }
+      }),
+      model: makeModel({ id: 'openai::gpt-4o', providerId: 'openai', apiModelId: 'gpt-4o' }),
+      assistant: makeAssistant({
+        settings: { customParameters: [{ name: 'stream_options', type: 'json', value: '{"include_usage":true}' }] }
+      })
+    })
+    const model = createOpenAI({ apiKey: 'test-key', fetch: result.sdkConfig.providerSettings.fetch }).chat('gpt-4o')
+    await expect(model.doStream({ prompt: [], providerOptions: result.options.providerOptions })).rejects.toThrow(
+      'fixture rejection'
+    )
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]).not.toHaveProperty('stream_options')
+  })
+
   function makeSetup(endpointType: EndpointType, maxOutputTokens?: number) {
     const providerId = endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ? 'anthropic' : 'openai-compatible'
     resolveProviderAiSdkConfigMock.mockResolvedValue({
