@@ -1,6 +1,6 @@
 # Sandbox package
 
-Independent `@cherrystudio/sandbox` package. The public macOS and Windows backends use
+Independent `@cherrystudio/sandbox` package. The public macOS, Windows and Linux backends use
 `@microsoft/mxc-sdk@1.1.0`; the CLI and application callers share `SandboxManager`.
 Node and Python guests can call registered host methods and receive host requests
 through JSON-RPC 2.0 with Content-Length framing over standard input/output.
@@ -8,16 +8,42 @@ through JSON-RPC 2.0 with Content-Length framing over standard input/output.
 The 2026-10-12 acceptance decision prioritizes working sandbox execution and
 bidirectional RPC. MXC's filesystem alias, local socket and process-group cleanup
 semantics are accepted demo limitations, not startup blockers. There is no
-unsandboxed fallback. Windows uses MXC ProcessContainer; Linux remains future work.
+unsandboxed fallback. Windows uses MXC ProcessContainer; Linux uses Bubblewrap.
 Windows explicit deny overrides are rejected
 because MXC 1.0.0 did not enforce them in native tests.
 
 See [current architecture](../../docs/sandbox/architecture.md) for process boundaries,
 module responsibilities, RPC flow, and implemented versus deferred capabilities.
 
+## Linux
+
+Linux selects MXC's Bubblewrap backend explicitly, with no LXC or unrestricted
+fallback. Install `bubblewrap` 0.5.0+ and enable unprivileged user namespaces;
+startup fails if the host cannot provide them. AppArmor or distribution policies
+may block namespace creation even when Bubblewrap is installed.
+
+The adapter supports original-path read/write grants, `network: deny`, raw streams
+and Node/Python stdio RPC. Proxy networking remains unsupported on Linux. Read-only
+mount writes may fail with `EROFS`; hidden paths may fail with `ENOENT`. Explicitly
+denied regular files are masked with `/dev/null`, so reads can return empty content
+rather than a permission error. No process-tree or filesystem-alias certification
+is implied by successful execution.
+
+Native tests are opt-in on Linux so portable contract jobs do not require a host
+sandbox installation. The Linux platform CI leg (scheduled or manually dispatched full CI) requires
+Bubblewrap to work and runs:
+
+```sh
+SANDBOX_LINUX_TESTS=1 pnpm --dir packages/sandbox exec vitest run --config vitest.config.ts tests/cli.test.ts tests/rpc.test.ts
+pnpm --dir packages/sandbox exec vitest run --config vitest.acceptance.config.ts tests/acceptance/cli.test.ts tests/acceptance/linux.test.ts tests/acceptance/diagnostics.test.ts
+```
+
+The current macOS development host has not executed these Linux native tests;
+Linux readiness is established by that CI leg, not by platform-mocked contracts.
+
 ## Run
 
-Requires the repository's Node 24.21+ (24.x) and macOS 15+ or Windows 11.
+Requires the repository's Node 24.21+ (24.x) and macOS 15+, Windows 11, or Linux with Bubblewrap.
 MXC officially supports Windows 11 24H2+; the local 23H2 test host is experimental
 and is identified as such in the probe. The npm SDK includes its native library; normal
 package builds do not require Rust or a self-written native supervisor.
@@ -152,7 +178,7 @@ pnpm --filter @cherrystudio/sandbox lab run --read /absolute/directory -- /bin/c
 to the current drive root (`/` on macOS) and does not grant access. `--timeout-ms`
 defaults to 10000. Paths must exist. Windows accepts local drive paths and rejects
 UNC/device paths and alternate data streams. The public API takes an executable
-and argv; the adapter uses POSIX quoting on macOS and Windows CRT quoting on
+and argv; the adapter uses POSIX quoting on macOS/Linux and Windows CRT quoting on
 Windows, without a Windows command shell. The host environment is not inherited;
 Windows supplies `SYSTEMROOT` and `LOCALAPPDATA` (cwd), overridable by explicit env.
 
@@ -291,5 +317,5 @@ tests have been removed. MXC is the only backend implementation in this package.
 The [backend research](../../docs/sandbox/backend-options.md) preserves earlier
 security findings. Its former stronger gates are historical research targets, not
 blocking conditions for this MXC demo. Local Windows results are from Windows 11
-23H2 x64, Node 24.21.0 and Python 3.13.1. Windows 24H2+, ARM64, Linux and packaged
+23H2 x64, Node 24.21.0 and Python 3.13.1. Windows 24H2+, ARM64 and packaged
 Electron acceptance have not been performed on this host.

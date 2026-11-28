@@ -91,8 +91,8 @@ describe('Nightly CI repair', () => {
   })
 })
 
-describe('ten-runner full validation', () => {
-  it('uses seven Linux runners, macOS, Windows Server contracts and Windows 11 acceptance', () => {
+describe('eleven-runner full validation', () => {
+  it('uses eight Linux runners, macOS, Windows Server contracts and Windows 11 acceptance', () => {
     const jobs = Object.values<{
       'runs-on': string
       steps: { uses?: string }[]
@@ -107,6 +107,7 @@ describe('ten-runner full validation', () => {
 
     expect(runners.sort()).toEqual([
       'macos-latest',
+      'ubuntu-latest',
       'ubuntu-latest',
       'ubuntu-latest',
       'ubuntu-latest',
@@ -222,6 +223,23 @@ describe('CI preparation and preflight', () => {
 })
 
 describe('CI validation planning', () => {
+  it('requires Linux namespace preflight and native sandbox acceptance', () => {
+    const job = workflow.jobs['platform-test']
+    expect(job.strategy.matrix.os).toContain('ubuntu-latest')
+    const steps = job.steps.filter(
+      (step: { if?: string }) =>
+        !step.if || new Function('matrix', 'runner', `return (${step.if})`)({ os: 'ubuntu-latest' }, { os: 'Linux' })
+    )
+    const commands = steps.map((step: { run?: string }) => step.run ?? '').join('\n')
+    expect(commands).toContain('bwrap --unshare-user --unshare-pid --unshare-net')
+    expect(commands).toContain('tests/acceptance/linux.test.ts')
+    expect(commands).toContain('tests/acceptance/cli.test.ts')
+    expect(steps.find((step: { name?: string }) => step.name === 'Platform contracts').env.SANDBOX_LINUX_TESTS).toBe(
+      '1'
+    )
+    expect(workflow.jobs['general-test'].needs).toContain('platform-test')
+  })
+
   it('keeps Windows native acceptance required on Windows 11 and off the Server contract runner', () => {
     const job = workflow.jobs['platform-test']
     expect(job.strategy.matrix.os).toEqual(expect.arrayContaining(['windows-2025', 'windows-11-arm']))

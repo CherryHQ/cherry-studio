@@ -7,7 +7,9 @@ import { createLease } from './lease.js'
 import { compilePolicy } from './policy.js'
 
 export class MxcBackend implements SandboxBackend {
-  readonly id = process.platform === 'win32' ? 'mxc-processcontainer' : 'mxc-seatbelt'
+  private readonly backendName =
+    process.platform === 'win32' ? 'processcontainer' : process.platform === 'linux' ? 'bubblewrap' : 'seatbelt'
+  readonly id = `mxc-${this.backendName}`
 
   async probe(spec: SandboxSpec): Promise<SandboxProbe> {
     const base = {
@@ -20,8 +22,8 @@ export class MxcBackend implements SandboxBackend {
       requirements: [] as SandboxProbe['requirements']
     }
     try {
-      if (!['darwin', 'win32'].includes(process.platform))
-        throw new SandboxError('BACKEND_UNAVAILABLE', 'This MXC adapter supports macOS and Windows')
+      if (!['darwin', 'win32', 'linux'].includes(process.platform))
+        throw new SandboxError('BACKEND_UNAVAILABLE', 'This MXC adapter supports macOS, Windows and Linux')
       const { request, effectivePolicy } = compilePolicy(spec)
       if (process.platform === 'win32') {
         const build = Number(release().split('.')[2])
@@ -40,9 +42,14 @@ export class MxcBackend implements SandboxBackend {
           throw new SandboxError('BACKEND_UNAVAILABLE', 'MXC Windows stdio requires Node 24.21+ (24.x) or 26.8+')
       }
       const { getAvailableBackends, probe } = await import('@microsoft/mxc-sdk/v1')
-      const backendName = process.platform === 'win32' ? 'processcontainer' : 'seatbelt'
+      const backendName = this.backendName
       if (!getAvailableBackends().some((backend) => backend.backend === backendName))
-        throw new SandboxError('BACKEND_UNAVAILABLE', `MXC ${backendName} is unavailable on this host`)
+        throw new SandboxError(
+          'BACKEND_UNAVAILABLE',
+          process.platform === 'linux'
+            ? 'MXC Bubblewrap is unavailable; install bubblewrap 0.5.0+ and enable unprivileged user namespaces'
+            : `MXC ${backendName} is unavailable on this host`
+        )
       if (process.platform === 'win32') {
         const assessment = probe(request)
         if (assessment.error || !assessment.tier)
@@ -79,8 +86,8 @@ export class MxcBackend implements SandboxBackend {
   }
 
   launch(instanceId: string, spec: SandboxSpec) {
-    if (!['darwin', 'win32'].includes(process.platform))
-      throw new SandboxError('BACKEND_UNAVAILABLE', 'This MXC adapter supports macOS and Windows')
+    if (!['darwin', 'win32', 'linux'].includes(process.platform))
+      throw new SandboxError('BACKEND_UNAVAILABLE', 'This MXC adapter supports macOS, Windows and Linux')
     const policy = compilePolicy(spec)
     return createLease(spec, async () => {
       const assessment = await this.probe(spec)

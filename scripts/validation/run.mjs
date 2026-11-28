@@ -116,8 +116,8 @@ if (projects.length) {
           .filter((file) => {
             if (!/\.(test|spec)\.tsx?$/.test(file) || file.startsWith('packages/sandbox/tests/acceptance/'))
               return false
-            if (process.platform === 'win32' && file.startsWith('packages/sandbox/tests/'))
-              return file.startsWith('packages/sandbox/tests/contracts/')
+            if (file.startsWith('packages/sandbox/tests/'))
+              return process.platform !== 'win32' || file.startsWith('packages/sandbox/tests/contracts/')
             return readFileSync(join(root, file), 'utf8').includes('process.platform')
           })
       : []

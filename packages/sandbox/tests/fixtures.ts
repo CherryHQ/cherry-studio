@@ -3,6 +3,10 @@ import { parse } from 'node:path'
 
 import type { SandboxSpec } from '../src/types.js'
 
+export const nativeTestsEnabled =
+  ['darwin', 'win32'].includes(process.platform) ||
+  (process.platform === 'linux' && process.env.SANDBOX_LINUX_TESTS === '1')
+
 export const limits = {
   startupTimeoutMs: 4000,
   lifetimeMs: 5000,

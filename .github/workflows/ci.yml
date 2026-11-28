@@ -284,9 +284,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-2025, windows-11-arm]
+        os: [ubuntu-latest, macos-latest, windows-2025, windows-11-arm]
     steps:
       - uses: actions/checkout@v7
+      - name: Linux sandbox prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          bwrap --unshare-user --unshare-pid --unshare-net --ro-bind / / /usr/bin/true
       - name: macOS native build prerequisites
         if: runner.os == 'macOS'
         run: brew install python-setuptools
@@ -329,8 +338,15 @@ jobs:
       - name: Platform contracts
         if: matrix.os != 'windows-11-arm'
         env:
+          SANDBOX_LINUX_TESTS: "1"
           VALIDATION_PLAN: ${{ needs.changes.outputs.plan }}
         run: pnpm check --group platform
+
+      - name: Linux sandbox isolation acceptance
+        if: runner.os == 'Linux'
+        env:
+          SANDBOX_LINUX_TESTS: "1"
+        run: pnpm --dir packages/sandbox exec vitest run --config vitest.acceptance.config.ts tests/acceptance/cli.test.ts tests/acceptance/linux.test.ts tests/acceptance/diagnostics.test.ts
 
   general-test:
     runs-on: ubuntu-latest

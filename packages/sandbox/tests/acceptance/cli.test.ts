@@ -43,6 +43,20 @@ beforeAll(() => {
       ],
       { timeout: 10000 }
     )
+  } else if (process.platform === 'linux') {
+    execFileSync(
+      'cc',
+      [
+        '-std=c11',
+        '-Wall',
+        '-Wextra',
+        '-Werror',
+        fileURLToPath(new URL('../fixtures/fileAccess.c', import.meta.url)),
+        '-o',
+        executable
+      ],
+      { timeout: 10000 }
+    )
   } else if (process.platform === 'win32') {
     executable = realpathSync(process.execPath)
     fixtureArgs = [
@@ -68,8 +82,10 @@ afterEach(() => {
 })
 
 async function requireReady(options: string[], operation: string[]) {
-  if (!['darwin', 'win32'].includes(process.platform))
-    throw new Error(`ACCEPTANCE_BLOCKED: this runtime fixture requires macOS or Windows, got ${process.platform}`)
+  if (!['darwin', 'win32', 'linux'].includes(process.platform))
+    throw new Error(
+      `ACCEPTANCE_BLOCKED: this runtime fixture requires macOS, Windows or Linux, got ${process.platform}`
+    )
   const args = [...options, '--timeout-ms', '2000', '--', executable, ...fixtureArgs, ...operation]
   const probe = await runCli(['probe', ...args])
   if (probe.code !== 0)
@@ -143,7 +159,8 @@ it.skipIf(process.platform === 'win32')('honors explicit read and write denials 
     'run',
     ...(await requireReady(['--write', allowed, '--deny-read', input], ['read', input]))
   ])
-  expectCompleted(readDenied, 77)
+  expectCompleted(readDenied, process.platform === 'linux' ? 0 : 77)
+  if (process.platform === 'linux') expect(readDenied.stdout).toBe('')
   const writeDenied = await runCli([
     'run',
     ...(await requireReady(['--write', allowed, '--deny-write', input], ['write', input, 'forbidden']))

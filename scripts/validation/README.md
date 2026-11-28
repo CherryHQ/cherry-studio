@@ -90,8 +90,8 @@ with their lifecycle scripts and skip the root workspace export builds.
 Main/preload uses two Vitest shards; selected package tests use a separate unsharded
 Linux job. Neither group waits for the other. Renderer uses three Vitest shards.
 Both matrices disable fail-fast so sibling shards still finish after a failure.
-Together with basic checks and one macOS job and two Windows jobs, a full plan uses
-ten heavy runners and three lightweight classification/aggregation jobs. This targets
+Together with basic checks and one macOS job, one Linux sandbox job and two Windows jobs, a full plan uses
+eleven heavy runners and three lightweight classification/aggregation jobs. This targets
 about ten minutes of execution; shared-runner queue time is measured separately.
 macOS and Windows Server retain the platform-gated test inventory (including system speech).
 Portable TypeScript source changes under `packages/aiCore/src`,
@@ -102,6 +102,12 @@ package configuration, dependency locks, and unknown inputs, retains both native
 platforms. Scheduled/manual full validation always retains both platforms. The plan
 records platform selection separately from its Linux projects; the scope hash and
 required gates use that selection.
+
+The Linux platform leg installs Bubblewrap and checks that unprivileged user/PID/network
+namespaces can be created. It enables `SANDBOX_LINUX_TESTS=1` for native CLI/RPC
+coverage and runs file-permission, network-denial and diagnostic acceptance. A
+missing host prerequisite fails the job. Other Linux jobs retain portable contracts
+without requiring Bubblewrap.
 
 Windows Server 2025 runs platform contracts, including every sandbox contract test, without native
 sandbox execution or system-drive/Null-device preparation.

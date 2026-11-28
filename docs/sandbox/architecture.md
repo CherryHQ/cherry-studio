@@ -53,7 +53,7 @@ flowchart TB
         Manager --> RPC[RpcPeer / vscode-jsonrpc]
         Methods[注册的宿主方法与授权回调] <--> RPC
     end
-    subgraph Target[Seatbelt / ProcessContainer 限制下的目标进程]
+    subgraph Target[Seatbelt / ProcessContainer / Bubblewrap 限制下的目标进程]
         Guest[Node / Python / 普通命令]
     end
     SDK -->|启动与停止| Guest
@@ -72,7 +72,7 @@ RPC 使用 `vscode-jsonrpc@9.0.3`，通过 MXC 暴露的标准流传输。图中
 | --- | --- |
 | [SandboxManager](../../packages/sandbox/src/host/SandboxManager.ts) | 验证并冻结启动描述、分配实例 ID、持有实例、绑定宿主授权上下文、连接 RPC；`dispose()` 停止所持实例 |
 | [instance](../../packages/sandbox/src/host/instance.ts) | 管理 ready/completion、运行时长、取消、停止及清理重试 |
-| [MxcBackend](../../packages/sandbox/src/backends/mxc/MxcBackend.ts) | 探测 macOS Seatbelt / Windows ProcessContainer、Node 运行时和 Windows 初始化要求，编译策略并创建 lease |
+| [MxcBackend](../../packages/sandbox/src/backends/mxc/MxcBackend.ts) | 探测 macOS Seatbelt / Windows ProcessContainer / Linux Bubblewrap、Node 运行时和 Windows 初始化要求，编译策略并创建 lease |
 | [policy](../../packages/sandbox/src/backends/mxc/policy.ts) | 将公共 `SandboxSpec` 映射为 MXC `ContainerRequest`，拒绝不支持的配置，报告有效策略和限制 |
 | [lease](../../packages/sandbox/src/backends/mxc/lease.ts) | 持有 `MxcProcess`，适配 spawn/wait/kill/dispose、标准流、启动期限与 I/O 预算 |
 | [proxy](../../packages/sandbox/src/backends/mxc/proxy.ts) | 实例专属回环代理、目标 host/port 校验、私网 DNS 拒绝与连接回收 |
@@ -166,7 +166,7 @@ sequenceDiagram
 | CLI 与程序 API 共用实现 | 已完成；CLI 黑盒测试覆盖允许读、原文件即时写入、禁止目录外读取 |
 | Node / Python 双向回调 | 已有示例及回归测试；另覆盖授权拒绝、超时、断线与合并帧读取 |
 | Windows 原生命令与 RPC | 已接通 ProcessContainer；实测允许读写、越界拒绝、只读保护、loopback 拒绝、ACL 回收；早期本机 detached 子进程停止结果不能代表托管 BaseContainer，后者的子进程启动与后代回收尚未验收，不纳入当前 demo 必需门槛 |
-| Linux | 当前 adapter 明确拒绝 |
+| Linux | MXC Bubblewrap；目录授权、deny 网络、CLI 与 stdio RPC 已接入；需 Bubblewrap 0.5.0+ 和非特权 user namespace。原生验收由独立 Ubuntu CI 任务执行，当前 macOS 开发机未实测 |
 | 内存/进程数配额、挂载映射、专用通道、unrestricted 网络及 Windows proxy | 当前拒绝请求，不声称已强制执行 |
 | macOS 网络白名单 | HTTP/CONNECT 代理和固定诊断已实现；不包含 TLS 身份校验 |
 | Electron 集成 | Electron 44.9.3 / Node 24.22.0；主进程服务与开发者诊断入口已接通，Windows 原生库在 ASAR 外加载；签名分发另行验证 |

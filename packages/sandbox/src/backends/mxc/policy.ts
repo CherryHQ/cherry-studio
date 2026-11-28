@@ -51,7 +51,7 @@ export function compilePolicy(spec: SandboxSpec): { request: ContainerRequest; e
       }
     : { ...spec.command.env }
   const request: ContainerRequest = {
-    containment: { type: windows ? 'processcontainer' : 'seatbelt' },
+    containment: { type: windows ? 'processcontainer' : process.platform === 'linux' ? 'bubblewrap' : 'seatbelt' },
     command: (windows ? '' : 'exec ') + [spec.command.executable, ...spec.command.args].map(quote).join(' '),
     workingDirectory: spec.command.cwd,
     environment,
@@ -80,7 +80,11 @@ export function compilePolicy(spec: SandboxSpec): { request: ContainerRequest; e
       limits: spec.limits,
       runtimeAccess: [
         {
-          resource: windows ? 'MXC ProcessContainer baseline' : 'MXC Seatbelt baseline',
+          resource: windows
+            ? 'MXC ProcessContainer baseline'
+            : process.platform === 'linux'
+              ? 'MXC Bubblewrap baseline'
+              : 'MXC Seatbelt baseline',
           access: 'runtime defaults',
           reason: 'System paths and services required by the MXC backend'
         }
@@ -93,11 +97,19 @@ export function compilePolicy(spec: SandboxSpec): { request: ContainerRequest; e
             'Explicit denyRead/denyWrite overrides are rejected on Windows because MXC 1.0.0 did not enforce them in native tests.',
             'MXC owns the Windows Job and policy cleanup; detached process-tree cleanup has not been independently certified.'
           ]
-        : [
-            'Filesystem grants are path-based; existing hard-link aliases may access objects outside grants.',
-            'Writable directories allow Unix sockets; network deny does not mean all local IPC is denied.',
-            'MXC terminates the process group; detached descendants are not guaranteed to be reaped.'
-          ]
+        : process.platform === 'linux'
+          ? [
+              'MXC Bubblewrap requires unprivileged user namespaces and bubblewrap 0.5.0+.',
+              'Explicit denied regular files are masked with /dev/null; reads may succeed with empty content.',
+              'Only deny networking is supported by this Linux adapter; proxy networking is not enabled.',
+              'Mount namespaces expose granted original paths; filesystem aliases and local IPC have not been independently certified.',
+              'MXC owns namespace and process cleanup; detached process-tree cleanup has not been independently certified.'
+            ]
+          : [
+              'Filesystem grants are path-based; existing hard-link aliases may access objects outside grants.',
+              'Writable directories allow Unix sockets; network deny does not mean all local IPC is denied.',
+              'MXC terminates the process group; detached descendants are not guaranteed to be reaped.'
+            ]
     }
   }
 }

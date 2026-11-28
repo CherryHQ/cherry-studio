@@ -7,9 +7,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { prepareRpc } from '../examples/runtime.mjs'
 import { SandboxManager } from '../src/host/SandboxManager.js'
-import { spec, readAll } from './fixtures.js'
+import { nativeTestsEnabled, spec, readAll } from './fixtures.js'
 
-describe.skipIf(!['darwin', 'win32'].includes(process.platform))('MXC stdio RPC', () => {
+describe.skipIf(!nativeTestsEnabled)('MXC stdio RPC', () => {
   const root = fileURLToPath(new URL('../', import.meta.url)).replace(/\/$/, '')
   const guests: ReturnType<typeof prepareRpc>[] = []
   afterEach(() => {

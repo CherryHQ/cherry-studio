@@ -39,7 +39,7 @@ describe('host contract', () => {
     expect((await instance.completion).target.status).toBe('not-started')
   })
 
-  it.skipIf(!['darwin', 'win32'].includes(process.platform))(
+  it.skipIf(!['darwin', 'win32', 'linux'].includes(process.platform))(
     'rejects unsupported restrictions instead of weakening them',
     async () => {
       const manager = new SandboxManager()
@@ -71,7 +71,7 @@ describe('host contract', () => {
     }
   )
 
-  it.skipIf(['darwin', 'win32'].includes(process.platform))(
+  it.skipIf(['darwin', 'win32', 'linux'].includes(process.platform))(
     'does not fall back to unrestricted processes on another platform',
     async () => {
       const manager = new SandboxManager()

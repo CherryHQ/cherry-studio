@@ -56,7 +56,10 @@ export async function runDiagnostics(
     instance.rpc.request(method, params, { signal, timeoutMs: 4000 })
   const field = (value: JsonValue, key: string) =>
     value !== null && typeof value === 'object' && !Array.isArray(value) ? value[key] : undefined
-  const denied = (value: JsonValue) => ['EACCES', 'EPERM'].includes(String(field(value, 'error')))
+  const denied = (value: JsonValue) =>
+    (process.platform === 'linux' ? ['EACCES', 'EPERM', 'ENOENT', 'EROFS'] : ['EACCES', 'EPERM']).includes(
+      String(field(value, 'error'))
+    )
   let forbiddenCalls = 0
   let started!: () => void
   let cancelled!: () => void

@@ -10,7 +10,7 @@ int main(int argc, char **argv) {
   alarm(5);
   FILE *file = fopen(argv[2], writing ? "w" : "r");
   if (!file) {
-    if (errno == EACCES || errno == EPERM) {
+    if (errno == EACCES || errno == EPERM || errno == ENOENT || errno == EROFS) {
       puts("PERMISSION_DENIED");
       return 77;
     }
