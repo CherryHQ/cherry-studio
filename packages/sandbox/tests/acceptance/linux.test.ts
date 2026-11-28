@@ -47,7 +47,7 @@ it.skipIf(process.platform !== 'linux').each(['executable', 'cwd'] as const)(
     const manager = new SandboxManager()
     try {
       const target = join(root, 'target')
-      const alias = join(root, 'alias')
+      const alias = join(root, kind === 'executable' ? 'printf' : 'alias')
       mkdirSync(target)
       const request = spec()
       if (kind === 'executable') {
@@ -61,15 +61,23 @@ it.skipIf(process.platform !== 'linux').each(['executable', 'cwd'] as const)(
         request.command.cwd = alias
         request.filesystem.read = [alias]
       }
+      const expected = kind === 'executable' ? 'alias-executable' : `${target}\n`
+      const control = await promisify(execFile)(request.command.executable, request.command.args, {
+        cwd: request.command.cwd,
+        env: request.command.env,
+        timeout: 3000
+      })
+      expect(control.stdout).toBe(expected)
       const instance = manager.start(request)
       const errors = readAll(instance.stderr)
       await instance.ready
-      expect(await readAll(instance.stdout)).toBe(kind === 'executable' ? 'alias-executable' : `${target}\n`)
+      const stdout = await readAll(instance.stdout)
       expect(await instance.completion, await errors).toMatchObject({
         reason: 'exited',
         target: { status: 'exited', exitCode: 0 },
         cleanup: 'complete'
       })
+      expect(stdout).toBe(expected)
     } finally {
       await manager.dispose()
       rmSync(root, { recursive: true, force: true })
