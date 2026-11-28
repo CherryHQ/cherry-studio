@@ -67,3 +67,26 @@ registries can be legitimate exact expectations. A mock call can prove an extern
 absence; a small reviewed snapshot can describe a wire contract. Neither is grounds for automatic
 deletion. Frontend-specific rules, including layout and snapshot exceptions, remain in the
 [Frontend Testing Guidelines](./frontend-testing.md).
+
+## Fault evidence for new or materially changed business tests
+
+A test that cannot fail for the reason its title claims is false coverage. For each new or
+materially changed business-logic test, the change must show all three of the following:
+
+1. An independent contract source: a data-integrity invariant, a public consumer's requirement, an
+   external protocol, an accessibility requirement, or a concrete observed regression. The
+   implementation's current output is not a contract source.
+2. A plausible faulty implementation: a realistic mistake a future change could make, named
+   concretely (for example, "pagination ignores `offset`" or "seeding overwrites customized rows").
+3. The assertion that distinguishes it: verified as correct implementation passes, deliberate fault
+   fails at the intended assertion, restored implementation passes. A compilation or import failure
+   does not count as the fault failing the test, and the temporary fault must never be committed.
+
+Record this evidence in the pull request (a short list per scenario is enough); do not add
+boilerplate comments to every test. When trimming assertions from an existing test, re-check that
+the remaining case still establishes the contract its title claims, and report the actual scope of
+the tests and lint or docs checks run.
+
+Persistence, permission, and race scenarios are high risk: their fault evidence needs independent
+verification. A second reviewer or agent responding "looks covered" without re-running the fault or
+inspecting the distinguishing assertion is not sufficient evidence.

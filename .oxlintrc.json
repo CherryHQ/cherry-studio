@@ -470,6 +470,28 @@
       "files": ["**/__tests__/*.test.{ts,tsx}", "tests/**"]
     },
     {
+      // #24205: enable high-signal test lint rules starting with the tests this issue
+      // changed; extend this list as more tests are touched rather than flipping the
+      // rules repo-wide in one pass. Conditional-assertion and helper exceptions are
+      // reviewed case by case, not blanket-suppressed.
+      "files": [
+        "src/main/services/file/__tests__/FileManager.ipc-v2.test.ts",
+        "src/main/data/services/__tests__/FileEntryService.test.ts",
+        "src/main/data/db/seeding/seeders/__tests__/translateLanguageSeeder.test.ts",
+        "src/shared/data/types/__tests__/uiParts.test.ts",
+        "src/shared/data/api/schemas/__tests__/knowledges.test.ts",
+        "src/renderer/utils/translate/__tests__/scrollSync.test.ts",
+        "src/renderer/windows/main/onboarding/__tests__/OnboardingPage.test.tsx",
+        "packages/file-preview/src/plugins/spreadsheet/__tests__/parser.parseWorkbook.test.ts",
+        "packages/file-preview/src/plugins/spreadsheet/__tests__/formula.evaluator.test.ts"
+      ],
+      "rules": {
+        "vitest/valid-expect": "error",
+        "vitest/no-conditional-expect": "error",
+        "vitest/no-identical-title": "error"
+      }
+    },
+    {
       "env": {
         "browser": true,
         "node": true
