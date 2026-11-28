@@ -1,5 +1,5 @@
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
-import { stepCountIs, type StopCondition, type ToolSet, type UIMessage } from 'ai'
+import { isToolUIPart, stepCountIs, type StopCondition, type ToolSet, type UIMessage } from 'ai'
 
 import { application } from '@application'
 import { type AiPlugin, definePlugin } from '@cherrystudio/ai-core'
@@ -48,8 +48,8 @@ import { collectRetainedContext, type RetainedContext } from '../../../messages/
 import { applyHttpTrace, type AgentRuntimeTraceContext } from '../../../observability'
 import type { ServingCredentialReceipt } from '../../../provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../../../provider/endpoint'
-import { getReplayRouteId } from '../../../provider/replayRoute'
-import { resolveSdkConfig } from '../../../provider/sdkConfig'
+import { getReplayRouteId, selectToolContinuation } from '../../../provider/replayRoute'
+import { resolveReplayRouteId, resolveSdkConfig } from '../../../provider/sdkConfig'
 import type { RequestContext } from '../../../tools/adapters/aiSdk/context'
 import { applyDeferExposition } from '../../../tools/adapters/aiSdk/exposition/applyDeferExposition'
 import { syncMcpToolsToRegistry } from '../../../tools/adapters/aiSdk/mcp/mcpTools'
@@ -197,7 +197,52 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
             : false,
           reasoningEffort: request.reasoningEffort ?? assistant?.settings.reasoning_effort
         })
-  const resolvedEndpoint = webToolRoutes.webSearch === 'server' ? searchEndpoint : defaultEndpoint
+  let resolvedEndpoint = webToolRoutes.webSearch === 'server' ? searchEndpoint : defaultEndpoint
+  const messages = request.messages ?? []
+  const active = messages.slice(messages.findLastIndex((message) => message.role === 'user') + 1)
+  const completed = new Set(
+    active.flatMap((message) =>
+      message.parts.flatMap((part) =>
+        isToolUIPart(part) &&
+        (part.state === 'approval-responded' ||
+          part.state === 'output-available' ||
+          part.state === 'output-error' ||
+          part.state === 'output-denied')
+          ? [part.toolCallId]
+          : []
+      )
+    )
+  )
+  const continuation = selectToolContinuation(
+    active
+      .filter((message) => message.role === 'assistant')
+      .map((message) => ({
+        source: message,
+        toolCallIds: message.parts.flatMap((part) =>
+          isToolUIPart(part) && !part.providerExecuted ? [part.toolCallId] : []
+        ),
+        requiredRoutes: message.parts.flatMap((part) => {
+          const metadata = isToolUIPart(part)
+            ? part.callProviderMetadata
+            : 'providerMetadata' in part
+              ? part.providerMetadata
+              : undefined
+          const route = metadata?.cherry?.replayRouteId
+          return typeof route === 'string' && metadata?.cherry?.replayRequiresRoute !== false ? [route] : []
+        })
+      })),
+    completed
+  )
+  if (continuation) {
+    const endpoints = new Set([resolvedEndpoint.endpointType, ...(model.endpointTypes ?? [])])
+    for (const endpoint of endpoints) {
+      const candidate = resolveEffectiveEndpoint(provider, model, endpoint)
+      if ((await resolveReplayRouteId(provider, model, candidate)) === continuation.routeId) {
+        resolvedEndpoint = candidate
+        break
+      }
+    }
+  }
   const { sdkConfig, credentialReceipt } = await resolveSdkConfig(
     provider,
     model,
