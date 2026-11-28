@@ -26,6 +26,5 @@ Chat 和受信的桌面网关调用由模型重试层观察实际序列化的请
 
 ## 验证
 
-- Regression — `src/main/ai/runtime/pi/gatewayIntegration.test.ts` 覆盖两种 Chat SDK 适配器、Pi Work 单次恢复、独立调用隔离和公开 Gateway 错误透传。
-- Regression — `src/main/ai/provider/__tests__/config.test.ts` 覆盖端点关闭流式用量时从首次请求省略字段。
+- Regression — `src/main/ai/runtime/pi/gatewayIntegration.test.ts` 覆盖两种 Chat SDK 适配器、Pi Work 单次恢复、独立调用隔离以及公开 Gateway 首发省略与错误透传。
 - Regression — `src/main/ai/runtime/pi/gatewayModelBinding.test.ts` 覆盖 Chat Completions 和其他 Pi 协议的流式用量兼容配置。

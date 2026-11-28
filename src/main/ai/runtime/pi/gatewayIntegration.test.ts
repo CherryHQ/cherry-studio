@@ -746,10 +746,24 @@ describe('native Pi through the production gateway', () => {
     }
   )
 
-  it('preserves the stream options rejection on a public Gateway request', async () => {
+  it.each([true, false])('honors the public Gateway stream usage dialect (%s)', async (streamOptions) => {
+    const endpoint = providerService.getByProviderId('port').endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    dbh.db
+      .update(userProviderTable)
+      .set({
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: endpoint!.baseUrl,
+            adapterFamily: 'openai',
+            dialect: { streamOptions }
+          }
+        }
+      })
+      .where(eq(userProviderTable.providerId, 'port'))
+      .run()
     const message = "Unknown parameter: 'stream_options.include_usage'."
-    rejectUpstream = () => ({ message, code: 'unknown_parameter' })
-    const response = await processMessage({
+    rejectUpstream = () => ('stream_options' in requests.at(-1)! ? { message, code: 'unknown_parameter' } : undefined)
+    const stream = processMessage({
       params: {
         model: 'port:wire-model',
         stream: true,
@@ -758,9 +772,15 @@ describe('native Pi through the production gateway', () => {
       inputFormat: 'openai',
       outputFormat: 'openai',
       requestHeaders: new Headers()
-    }).catch((error: unknown) => error)
-    expect(response).toMatchObject({ statusCode: 400, message })
-    expect(requests).toEqual([expect.objectContaining({ stream_options: { include_usage: true } })])
+    })
+    if (streamOptions) {
+      await expect(stream).rejects.toMatchObject({ statusCode: 400, message })
+      expect(requests[0].stream_options).toEqual({ include_usage: true })
+    } else {
+      expect(await (await stream).text()).toContain('Model answer')
+      expect(requests[0]).not.toHaveProperty('stream_options')
+    }
+    expect(requests).toHaveLength(1)
   })
 
   it('lowers a rejected Pi output budget on the same Work request', async () => {

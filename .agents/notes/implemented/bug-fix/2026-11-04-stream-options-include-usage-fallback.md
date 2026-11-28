@@ -26,6 +26,5 @@ Providers that support the field retain usage reporting. A compatible response a
 
 ## Verification
 
-- Regression — `src/main/ai/runtime/pi/gatewayIntegration.test.ts` covers both Chat SDK adapters, one-time recovery for Pi work, subsequent call isolation, and public Gateway error propagation.
-- Regression — `src/main/ai/provider/__tests__/config.test.ts` covers upfront omission when the endpoint disables stream usage.
+- Regression — `src/main/ai/runtime/pi/gatewayIntegration.test.ts` covers both Chat SDK adapters, one-time recovery for Pi work, subsequent call isolation, and the public Gateway’s first-request omission and error propagation.
 - Regression — `src/main/ai/runtime/pi/gatewayModelBinding.test.ts` covers stream usage compatibility for Chat Completions and other Pi protocols.
