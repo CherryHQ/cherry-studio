@@ -511,8 +511,8 @@ describe('readCliConfigFiles', () => {
       await mkdir(path.dirname(ompConfigYaml()), { recursive: true })
       await writeFile(ompConfigYaml(), 'modelRoles: {}\n')
 
-      await expect(readCliConfigFiles(['omp-config'])).resolves.toEqual([
-        { target: 'omp-config', path: ompConfigYaml(), content: 'modelRoles: {}\n' }
+      await expect(readCliConfigFiles(['omp-settings'])).resolves.toEqual([
+        { target: 'omp-settings', path: ompConfigYaml(), content: 'modelRoles: {}\n' }
       ])
     })
 
@@ -521,8 +521,8 @@ describe('readCliConfigFiles', () => {
       await writeFile(ompConfigYml(), 'modelRoles: {yml: true}\n')
       await writeFile(ompConfigYaml(), 'modelRoles: {yaml: true}\n')
 
-      await expect(readCliConfigFiles(['omp-config'])).resolves.toEqual([
-        { target: 'omp-config', path: ompConfigYml(), content: 'modelRoles: {yml: true}\n' }
+      await expect(readCliConfigFiles(['omp-settings'])).resolves.toEqual([
+        { target: 'omp-settings', path: ompConfigYml(), content: 'modelRoles: {yml: true}\n' }
       ])
     })
 
@@ -530,22 +530,22 @@ describe('readCliConfigFiles', () => {
       await mkdir(path.dirname(ompConfigYaml()), { recursive: true })
       await writeFile(ompConfigYaml(), 'modelRoles: {}\n')
 
-      await writeCliConfigFiles(CodeCli.OMP, [{ target: 'omp-config', content: 'modelRoles: {a: 1}\n' }])
+      await writeCliConfigFiles(CodeCli.OMP, [{ target: 'omp-settings', content: 'modelRoles: {a: 1}\n' }])
 
       expect(await readFile(ompConfigYaml(), 'utf-8')).toBe('modelRoles: {a: 1}\n')
       await expect(stat(ompConfigYml())).rejects.toThrow()
     })
 
     it('creates config.yml when neither variant exists', async () => {
-      await writeCliConfigFiles(CodeCli.OMP, [{ target: 'omp-config', content: 'modelRoles: {}\n' }])
+      await writeCliConfigFiles(CodeCli.OMP, [{ target: 'omp-settings', content: 'modelRoles: {}\n' }])
 
       expect(await readFile(ompConfigYml(), 'utf-8')).toBe('modelRoles: {}\n')
       await expect(stat(ompConfigYaml())).rejects.toThrow()
     })
 
     it('maps a missing OMP config to content null with the .yml path', async () => {
-      await expect(readCliConfigFiles(['omp-config'])).resolves.toEqual([
-        { target: 'omp-config', path: ompConfigYml(), content: null }
+      await expect(readCliConfigFiles(['omp-settings'])).resolves.toEqual([
+        { target: 'omp-settings', path: ompConfigYml(), content: null }
       ])
     })
 
@@ -583,14 +583,14 @@ describe('readCliConfigFiles', () => {
       await mkdir(ompConfigYml())
       await writeFile(ompConfigYaml(), 'modelRoles: {}\n')
 
-      await expect(readCliConfigFiles(['omp-config'])).rejects.toThrow()
+      await expect(readCliConfigFiles(['omp-settings'])).rejects.toThrow()
     })
 
     it('rejects when the fallback .yaml path is a directory and .yml is missing', async () => {
       await mkdir(path.dirname(ompConfigYaml()), { recursive: true })
       await mkdir(ompConfigYaml())
 
-      await expect(readCliConfigFiles(['omp-config'])).rejects.toThrow()
+      await expect(readCliConfigFiles(['omp-settings'])).rejects.toThrow()
     })
   })
 })

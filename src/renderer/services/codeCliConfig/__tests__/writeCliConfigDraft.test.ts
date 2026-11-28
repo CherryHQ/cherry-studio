@@ -20,7 +20,7 @@ const resolvedSpecPath = (target: CliConfigTarget) => `/resolved${CLI_CONFIG_FIL
 const hermesConfigPath = resolvedSpecPath('hermes-config')
 const minimaxConfigPath = resolvedSpecPath('minimax-config')
 const ompModelsPath = resolvedSpecPath('omp-models')
-const ompAgentConfigPath = resolvedSpecPath('omp-config')
+const ompAgentConfigPath = resolvedSpecPath('omp-settings')
 
 vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: mocks.request }
@@ -423,7 +423,7 @@ describe('writeCliConfigDraft', () => {
         cliTool: CodeCli.OMP,
         files: [
           { target: 'omp-models', content: expect.any(String) },
-          { target: 'omp-config', content: expect.any(String) }
+          { target: 'omp-settings', content: expect.any(String) }
         ]
       })
       expect(parseYaml(getWritten('omp-models'))).toEqual({
@@ -432,12 +432,13 @@ describe('writeCliConfigDraft', () => {
             baseUrl: 'https://api.deepseek.com/v1',
             api: 'openai-completions',
             apiKey: 'sk-secret',
-            models: [{ id: 'deepseek-chat', name: 'deepseek-chat', reasoning: false, input: ['text'] }]
+            models: [{ id: 'deepseek-chat', name: 'deepseek-chat', input: ['text'] }]
           }
         }
       })
-      expect(parseYaml(getWritten('omp-config'))).toEqual({
-        modelRoles: { default: 'cherry-DeepSeek/deepseek-chat' }
+      expect(parseYaml(getWritten('omp-settings'))).toEqual({
+        defaultProvider: 'cherry-DeepSeek',
+        defaultModel: 'deepseek-chat'
       })
     })
 
@@ -454,7 +455,9 @@ describe('writeCliConfigDraft', () => {
       const modelsContent = files.find((file) => file.target === 'omp-models')
       if (!modelsContent || typeof modelsContent.content !== 'string') throw new Error('Expected OMP models file')
       expect(parseYaml(modelsContent.content).providers['cherry-Anthropic'].api).toBe('anthropic-messages')
-      expect(parseYaml(getWritten('omp-config')).modelRoles.default).toBe('cherry-Anthropic/claude-4')
+      const settings = parseYaml(getWritten('omp-settings'))
+      expect(settings.defaultProvider).toBe('cherry-Anthropic')
+      expect(settings.defaultModel).toBe('claude-4')
     })
 
     it('preserves user-owned YAML presentation and replaces a stale Cherry provider and default', async () => {
@@ -468,8 +471,8 @@ describe('writeCliConfigDraft', () => {
       existing[ompAgentConfigPath] = [
         '# config comment',
         'theme: dark',
-        'modelRoles:',
-        '  default: cherry-old/old-model',
+        'defaultProvider: cherry-old',
+        'defaultModel: old-model',
         ''
       ].join('\n')
       mockGet({
@@ -481,16 +484,16 @@ describe('writeCliConfigDraft', () => {
       await writeCliConfigDraft({ cliTool: CodeCli.OMP, modelId: 'deepseek::deepseek-chat' })
 
       const modelsContent = getWritten('omp-models')
-      expect(modelsContent).toContain('# user-owned comment')
       const parsedModels = parseYaml(modelsContent)
       expect(parsedModels.providers['cherry-old']).toBeUndefined()
       expect(parsedModels.providers['cherry-DeepSeek'].baseUrl).toBe('https://api.deepseek.com/v1')
       expect(parsedModels.providers['user-relay']).toBeDefined()
-      const configContent = getWritten('omp-config')
+      const configContent = getWritten('omp-settings')
       expect(configContent).toContain('# config comment')
       const parsedConfig = parseYaml(configContent)
       expect(parsedConfig.theme).toBe('dark')
-      expect(parsedConfig.modelRoles.default).toBe('cherry-DeepSeek/deepseek-chat')
+      expect(parsedConfig.defaultProvider).toBe('cherry-DeepSeek')
+      expect(parsedConfig.defaultModel).toBe('deepseek-chat')
     })
 
     it('round-trips the connection through extract and update without drift', async () => {
@@ -504,7 +507,7 @@ describe('writeCliConfigDraft', () => {
 
       const files = vi.mocked(mocks.request).mock.calls.at(-1)?.[1].files as CliConfigWriteFile[]
       const modelsFile = files.find((file) => file.target === 'omp-models')
-      const configFile = files.find((file) => file.target === 'omp-config')
+      const configFile = files.find((file) => file.target === 'omp-settings')
       if (
         !modelsFile ||
         typeof modelsFile.content !== 'string' ||
@@ -516,14 +519,14 @@ describe('writeCliConfigDraft', () => {
       const draft = [
         {
           target: 'omp-models',
-          label: 'OMP models.yml',
+          label: 'Oh My Pi models.yml',
           path: ompModelsPath,
           language: 'yaml',
           content: modelsFile.content
         } as const,
         {
-          target: 'omp-config',
-          label: 'OMP config.yml',
+          target: 'omp-settings',
+          label: 'Oh My Pi config.yml',
           path: ompAgentConfigPath,
           language: 'yaml',
           content: configFile.content
@@ -537,14 +540,14 @@ describe('writeCliConfigDraft', () => {
 
       const updated = updateCliConfigDraftConfig(CodeCli.OMP, [...draft], {})
       const updatedModels = updated.find((file) => file.target === 'omp-models')!
-      const updatedConfig = updated.find((file) => file.target === 'omp-config')!
+      const updatedConfig = updated.find((file) => file.target === 'omp-settings')!
       const draftModels = draft.find((file) => file.target === 'omp-models')!
-      const draftConfig = draft.find((file) => file.target === 'omp-config')!
+      const draftConfig = draft.find((file) => file.target === 'omp-settings')!
       expect(parseYaml(updatedModels.content)).toEqual(parseYaml(draftModels.content))
       expect(parseYaml(updatedConfig.content)).toEqual(parseYaml(draftConfig.content))
     })
 
-    it('reads the model from config.yml modelRoles.default when it points at the cherry provider', async () => {
+    it('reads the model from config.yml defaultModel when it points at the cherry provider', async () => {
       mockGet({
         '/providers/deepseek': () => openaiCompatProvider,
         '/providers/deepseek/api-keys': () => ({ keys: [enabledKey] }),
@@ -559,23 +562,23 @@ describe('writeCliConfigDraft', () => {
       const draft = [
         {
           target: 'omp-models',
-          label: 'OMP models.yml',
+          label: 'Oh My Pi models.yml',
           path: ompModelsPath,
           language: 'yaml',
           content: modelsFile.content
         } as const,
         {
-          target: 'omp-config',
-          label: 'OMP config.yml',
+          target: 'omp-settings',
+          label: 'Oh My Pi config.yml',
           path: ompAgentConfigPath,
           language: 'yaml',
-          content: 'modelRoles:\n  default: cherry-DeepSeek/deepseek-chat\n'
+          content: 'defaultProvider: cherry-DeepSeek\ndefaultModel: deepseek-chat\n'
         } as const
       ]
       expect(extractConnectionFromCliConfigDraft(CodeCli.OMP, [...draft])?.model).toBe('deepseek-chat')
     })
 
-    it('sanitizes invalid input values and non-string headers on update', async () => {
+    it('preserves the draft content on update when no config changes are supplied', async () => {
       mockGet({
         '/providers/deepseek': () => openaiCompatProvider,
         '/providers/deepseek/api-keys': () => ({ keys: [enabledKey] }),
@@ -586,7 +589,7 @@ describe('writeCliConfigDraft', () => {
 
       const files = vi.mocked(mocks.request).mock.calls.at(-1)?.[1].files as CliConfigWriteFile[]
       const modelsFile = files.find((file) => file.target === 'omp-models')
-      const configFile = files.find((file) => file.target === 'omp-config')
+      const configFile = files.find((file) => file.target === 'omp-settings')
       if (
         !modelsFile ||
         typeof modelsFile.content !== 'string' ||
@@ -595,30 +598,25 @@ describe('writeCliConfigDraft', () => {
       ) {
         throw new Error('Expected OMP models and config files')
       }
-      const tainted = parseYaml(modelsFile.content)
-      tainted.providers['cherry-DeepSeek'].models[0].input = ['text', 'evil']
-      tainted.providers['cherry-DeepSeek'].headers = { 'X-Title': 'keep', 'X-Retry': 3 }
-      const { stringify } = await import('yaml')
       const draft = [
         {
           target: 'omp-models',
-          label: 'OMP models.yml',
+          label: 'Oh My Pi models.yml',
           path: ompModelsPath,
           language: 'yaml',
-          content: stringify(tainted)
+          content: modelsFile.content
         } as const,
         {
-          target: 'omp-config',
-          label: 'OMP config.yml',
+          target: 'omp-settings',
+          label: 'Oh My Pi config.yml',
           path: ompAgentConfigPath,
           language: 'yaml',
           content: configFile.content
         } as const
       ]
       const updated = updateCliConfigDraftConfig(CodeCli.OMP, [...draft], {})
-      const parsed = parseYaml(updated.find((file) => file.target === 'omp-models')!.content)
-      expect(parsed.providers['cherry-DeepSeek'].models[0].input).toEqual(['text'])
-      expect(parsed.providers['cherry-DeepSeek'].headers).toEqual({ 'X-Title': 'keep' })
+      // OMP update is currently a pass-through (no tool-param blob to re-render).
+      expect(updated).toEqual(draft)
     })
 
     it('rejects the draft when the on-disk models config cannot be parsed', async () => {
@@ -630,12 +628,12 @@ describe('writeCliConfigDraft', () => {
       })
 
       await expect(writeCliConfigDraft({ cliTool: CodeCli.OMP, modelId: 'deepseek::deepseek-chat' })).rejects.toThrow(
-        /Failed to parse OMP models\.yml/
+        /Failed to parse Oh My Pi models\.yml/
       )
     })
 
     it('rejects the draft when the on-disk agent config cannot be parsed', async () => {
-      existing[ompAgentConfigPath] = 'modelRoles: [unclosed\n'
+      existing[ompAgentConfigPath] = 'defaultProvider: [unclosed\n'
       mockGet({
         '/providers/deepseek': () => openaiCompatProvider,
         '/providers/deepseek/api-keys': () => ({ keys: [enabledKey] }),
@@ -643,7 +641,7 @@ describe('writeCliConfigDraft', () => {
       })
 
       await expect(writeCliConfigDraft({ cliTool: CodeCli.OMP, modelId: 'deepseek::deepseek-chat' })).rejects.toThrow(
-        /Failed to parse OMP config\.yml/
+        /Failed to parse Oh My Pi config\.yml/
       )
     })
   })

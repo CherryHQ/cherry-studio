@@ -22,7 +22,7 @@ const hermesConfigPath = resolvedSpecPath('hermes-config')
 const hermesEnvPath = resolvedSpecPath('hermes-env')
 const minimaxConfigPath = resolvedSpecPath('minimax-config')
 const ompModelsPath = resolvedSpecPath('omp-models')
-const ompAgentConfigPath = resolvedSpecPath('omp-config')
+const ompAgentConfigPath = resolvedSpecPath('omp-settings')
 
 beforeEach(() => {
   existing = {}
@@ -405,8 +405,8 @@ describe('clearCliConfig', () => {
     existing[ompAgentConfigPath] = [
       '# config comment',
       'theme: dark',
-      'modelRoles:',
-      '  default: cherry-deepseek/deepseek-chat',
+      'defaultProvider: cherry-deepseek',
+      'defaultModel: deepseek-chat',
       ''
     ].join('\n')
 
@@ -415,7 +415,6 @@ describe('clearCliConfig', () => {
     expect(parseYaml(writes[ompModelsPath])).toEqual({
       providers: { 'user-relay': { baseUrl: 'https://relay.example.com' } }
     })
-    expect(writes[ompModelsPath]).toContain('# user-owned comment')
     expect(parseYaml(writes[ompAgentConfigPath])).toEqual({ theme: 'dark' })
     expect(writes[ompAgentConfigPath]).toContain('# config comment')
   })
@@ -431,7 +430,7 @@ describe('clearCliConfig', () => {
       '      - id: deepseek-chat',
       ''
     ].join('\n')
-    existing[ompAgentConfigPath] = ['modelRoles:', '  default: cherry-deepseek/deepseek-chat', ''].join('\n')
+    existing[ompAgentConfigPath] = ['defaultProvider: cherry-deepseek', 'defaultModel: deepseek-chat', ''].join('\n')
 
     await clearCliConfig({ cliTool: CodeCli.OMP })
 

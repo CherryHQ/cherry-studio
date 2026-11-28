@@ -28,6 +28,7 @@ describe('LOGIN_CAPABLE_CLI_TOOLS', () => {
         CodeCli.QWEN_CODE,
         CodeCli.KIMI_CODE,
         CodeCli.PI,
+        CodeCli.OMP,
         CodeCli.MINIMAX_CODE
       ].sort()
     )
