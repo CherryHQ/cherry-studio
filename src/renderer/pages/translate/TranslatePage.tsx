@@ -49,6 +49,7 @@ import { BUILTIN_LANGUAGE } from '@shared/data/presets/translateLanguages'
 import type { FileProcessingTaskId } from '@shared/data/types/fileProcessing'
 import { isUniqueModelId, type Model as SelectorModel, type UniqueModelId } from '@shared/data/types/model'
 import type { TranslateHistory } from '@shared/data/types/translate'
+import { FILE_IPC_MAX_BYTES_PER_ENTRY, toMiB } from '@shared/ipc/limits'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { MB } from '@shared/utils/constants'
 import { createFilePathHandle } from '@shared/utils/file'
@@ -844,6 +845,12 @@ const TranslatePage: FC = () => {
         if (!filePath) {
           if (!file.type.startsWith('image/')) {
             toast.info(t('common.file.not_supported', { type: getFileExtension(file.name) }))
+            return
+          }
+          // Pre-check before `arrayBuffer()`: pathless clipboard bytes cross
+          // IPC whole via `file.write`, doubling peak memory.
+          if (file.size > FILE_IPC_MAX_BYTES_PER_ENTRY) {
+            toast.info(t('chat.input.file_too_large', { limit: toMiB(FILE_IPC_MAX_BYTES_PER_ENTRY) }))
             return
           }
           const tempFilePath = await window.api.file.createTempFile(file.name)

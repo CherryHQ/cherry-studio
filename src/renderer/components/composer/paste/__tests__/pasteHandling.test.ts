@@ -4,6 +4,7 @@ import { toast } from '@renderer/services/toast'
 import { COMPOSER_FILE_KIND, type FileMetadata } from '@renderer/types/file'
 import { anyFileExt } from '@renderer/utils/file'
 import { type ComposerAttachment, toComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import { FILE_IPC_MAX_BYTES_PER_ENTRY } from '@shared/ipc/limits'
 import { FILE_TYPE } from '@shared/types/file'
 
 import { LONG_TEXT_PASTE_THRESHOLD } from '../../composerPaste'
@@ -436,6 +437,42 @@ describe('pasteHandling', () => {
     expect(window.api.file.createTempFile).toHaveBeenCalledTimes(2)
     expect(files).toHaveLength(2)
     expect(files.map((attachment) => attachment.origin_name)).toEqual(['first.png', 'second.png'])
+  })
+
+  it('skips a pathless clipboard image over the IPC size cap without reading its bytes', async () => {
+    const arrayBuffer = vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]).buffer)
+    const clipboardImage = {
+      name: 'huge.png',
+      type: 'image/png',
+      size: FILE_IPC_MAX_BYTES_PER_ENTRY + 1,
+      arrayBuffer
+    } as unknown as File
+
+    let files: ComposerAttachment[] = []
+    const setFiles = vi.fn((updater: (prevFiles: ComposerAttachment[]) => ComposerAttachment[]) => {
+      files = updater(files)
+    })
+    const event = {
+      preventDefault: vi.fn(),
+      clipboardData: { getData: () => '', files: [clipboardImage] }
+    } as unknown as ClipboardEvent
+
+    const handled = await pasteHandling.handlePaste(
+      event,
+      ['.png'],
+      setFiles,
+      undefined,
+      undefined,
+      undefined,
+      (key) => key
+    )
+
+    expect(handled).toBe(true)
+    expect(arrayBuffer).not.toHaveBeenCalled()
+    expect(window.api.file.createTempFile).not.toHaveBeenCalled()
+    expect(window.api.file.write).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenCalledWith('chat.input.file_too_large')
+    expect(files).toHaveLength(0)
   })
 
   it('attaches a supported screenshot when the clipboard also exposes a text flavor', async () => {

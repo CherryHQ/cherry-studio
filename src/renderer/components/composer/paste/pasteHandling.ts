@@ -4,6 +4,7 @@ import { toast } from '@renderer/services/toast'
 import { COMPOSER_FILE_KIND, type PastedTextFileMetadata } from '@renderer/types/file'
 import { getFileExtension, getFileMetadataByPath, isSupportedExtension, isSupportedFile } from '@renderer/utils/file'
 import { type ComposerAttachment, toComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import { FILE_IPC_MAX_BYTES_PER_ENTRY, toMiB } from '@shared/ipc/limits'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
@@ -69,7 +70,7 @@ export const handlePaste = async (
   pasteLongTextAsFile?: boolean,
   pasteLongTextThreshold?: number,
   resizeTextArea?: () => void,
-  t?: (key: string) => string,
+  t?: (key: string, options?: Record<string, unknown>) => string,
   onFolderPathPasted?: (path: string) => void
 ): Promise<boolean> => {
   try {
@@ -152,6 +153,16 @@ export const handlePaste = async (
           try {
             if (!filePath) {
               if (isSupportedExtension(getFileExtension(file.name), supportExts)) {
+                // Pre-check before `arrayBuffer()`: pathless clipboard bytes
+                // cross IPC whole via `file.write`, doubling peak memory.
+                // Path-backed files above never take this branch.
+                if (file.size > FILE_IPC_MAX_BYTES_PER_ENTRY) {
+                  logger.warn('Skipping oversized clipboard paste', { name: file.name, size: file.size })
+                  if (t) {
+                    toast.info(t('chat.input.file_too_large', { limit: toMiB(FILE_IPC_MAX_BYTES_PER_ENTRY) }))
+                  }
+                  continue
+                }
                 const tempFilePath = await window.api.file.createTempFile(file.name)
                 const arrayBuffer = await file.arrayBuffer()
                 const uint8Array = new Uint8Array(arrayBuffer)
