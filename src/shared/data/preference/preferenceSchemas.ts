@@ -245,6 +245,20 @@ export interface PreferenceSchemas {
     'chat.input.translate.show_confirm': boolean
     // redux/settings/targetLanguage
     'chat.input.translate.target_language': PreferenceTypes.TranslateLangCode
+    // target-key-definitions/complex/complex
+    'chat.message.chrome.avatar.assistant': boolean
+    // target-key-definitions/complex/complex
+    'chat.message.chrome.avatar.user': boolean
+    // target-key-definitions/complex/complex
+    'chat.message.chrome.background.assistant': boolean | null
+    // target-key-definitions/complex/complex
+    'chat.message.chrome.background.user': boolean | null
+    // target-key-definitions/complex/complex
+    'chat.message.chrome.provider_name': boolean
+    // target-key-definitions/complex/complex
+    'chat.message.chrome.timestamp.assistant': boolean
+    // target-key-definitions/complex/complex
+    'chat.message.chrome.timestamp.user': boolean
     // redux/settings/confirmDeleteMessage
     'chat.message.confirm_delete': boolean
     // redux/settings/confirmRegenerateMessage
@@ -946,6 +960,13 @@ export const DefaultPreferences: PreferenceSchemas = {
     'chat.input.translate.auto_translate_with_space': false,
     'chat.input.translate.show_confirm': true,
     'chat.input.translate.target_language': 'en-us',
+    'chat.message.chrome.avatar.assistant': true,
+    'chat.message.chrome.avatar.user': true,
+    'chat.message.chrome.background.assistant': null,
+    'chat.message.chrome.background.user': null,
+    'chat.message.chrome.provider_name': false,
+    'chat.message.chrome.timestamp.assistant': true,
+    'chat.message.chrome.timestamp.user': true,
     'chat.message.confirm_delete': true,
     'chat.message.confirm_regenerate': true,
     'chat.message.expand_live_process': false,
@@ -1267,7 +1288,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 400
+ * - 总配置项: 407
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0
