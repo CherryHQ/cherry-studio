@@ -35,6 +35,7 @@ export function compilePolicy(spec: SandboxSpec): { request: ContainerRequest; e
     denyWrite: paths(spec.filesystem.denyWrite)
   }
   const windows = process.platform === 'win32'
+  const mountPaths = process.platform === 'linux' ? spec.filesystem : filesystem
   const quote = (value: string) =>
     windows
       ? `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`
@@ -58,9 +59,15 @@ export function compilePolicy(spec: SandboxSpec): { request: ContainerRequest; e
     // Node/Python load Win32k-dependent DLLs; other UI restrictions remain requested.
     ...(windows ? { ui: { disable: false, clipboard: 'none' as const, allowInputInjection: false } } : {}),
     filesystem: {
-      readonlyPaths: [realpathSync(spec.command.executable), ...filesystem.read, ...filesystem.denyWrite],
-      readwritePaths: filesystem.write.filter((path) => !filesystem.denyWrite.some((root) => inside(path, root))),
-      deniedPaths: filesystem.denyRead
+      readonlyPaths: [
+        process.platform === 'linux' ? spec.command.executable : realpathSync(spec.command.executable),
+        ...mountPaths.read,
+        ...mountPaths.denyWrite
+      ],
+      readwritePaths: mountPaths.write.filter(
+        (_, index) => !filesystem.denyWrite.some((root) => inside(filesystem.write[index], root))
+      ),
+      deniedPaths: [...mountPaths.denyRead]
     },
     network: { egress: { default: 'deny' }, ingress: { default: 'deny' } }
   }

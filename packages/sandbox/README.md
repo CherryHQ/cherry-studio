@@ -23,7 +23,9 @@ startup fails if the host cannot provide them. AppArmor or distribution policies
 may block namespace creation even when Bubblewrap is installed.
 
 The adapter supports original-path read/write grants, `network: deny`, raw streams
-and Node/Python stdio RPC. Proxy networking remains unsupported on Linux. Read-only
+and Node/Python stdio RPC. Linux mount requests preserve caller symlink spellings
+so MXC can recreate executable and granted-directory aliases; policy checks and
+reports still use canonical paths. Proxy networking remains unsupported on Linux. Read-only
 mount writes may fail with `EROFS`; hidden paths may fail with `ENOENT`. Explicitly
 denied regular files are masked with `/dev/null`, so reads can return empty content
 rather than a permission error. Writes to private namespace paths may succeed

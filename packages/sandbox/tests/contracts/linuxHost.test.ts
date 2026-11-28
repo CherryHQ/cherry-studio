@@ -1,3 +1,7 @@
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { MxcBackend } from '../../src/backends/mxc/MxcBackend.js'
@@ -41,4 +45,47 @@ it('rejects proxy networking until Linux proxy enforcement is integrated', () =>
   expect(() =>
     compilePolicy({ ...request, network: { mode: 'proxy', targets: [{ host: 'example.com', port: 443 }] } })
   ).toThrowError(expect.objectContaining({ code: 'POLICY_UNSUPPORTED' }))
+})
+
+it.skipIf(process.platform === 'win32')('preserves Linux mount aliases while reporting canonical policy paths', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'sandbox-policy-alias-')))
+  try {
+    const target = join(root, 'target')
+    const alias = join(root, 'alias')
+    const executable = join(root, 'command')
+    const actualExecutable = realpathSync('/usr/bin/true')
+    mkdirSync(target)
+    writeFileSync(join(target, 'secret'), 'private')
+    writeFileSync(join(target, 'readonly'), 'read-only')
+    symlinkSync(target, alias)
+    symlinkSync(actualExecutable, executable)
+    const request = spec(executable)
+    request.command.executable = executable
+    request.command.cwd = alias
+    request.filesystem = {
+      read: [alias],
+      write: [alias],
+      denyRead: [join(alias, 'secret')],
+      denyWrite: [join(alias, 'readonly')]
+    }
+    Object.defineProperty(process, 'platform', { value: 'linux' })
+    const { request: policy, effectivePolicy } = compilePolicy(request)
+    expect(policy.command).toBe(`exec '${executable}'`)
+    expect(policy.workingDirectory).toBe(alias)
+    expect(policy.filesystem).toEqual({
+      readonlyPaths: [executable, alias, join(alias, 'readonly')],
+      readwritePaths: [alias],
+      deniedPaths: [join(alias, 'secret')]
+    })
+    expect(effectivePolicy.filesystem).toEqual({
+      read: [target],
+      write: [target],
+      denyRead: [join(target, 'secret')],
+      denyWrite: [join(target, 'readonly')]
+    })
+    request.filesystem.denyWrite = [target]
+    expect(compilePolicy(request).request.filesystem?.readwritePaths).toEqual([])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

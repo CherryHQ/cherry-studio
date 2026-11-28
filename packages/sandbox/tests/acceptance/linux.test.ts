@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process'
-import { realpathSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { dirname } from 'node:path'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 import { expect, it } from 'vitest'
@@ -38,3 +39,40 @@ it.skipIf(process.platform !== 'linux')('denies access to a reachable host loopb
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
   }
 })
+
+it.skipIf(process.platform !== 'linux').each(['executable', 'cwd'] as const)(
+  'launches a direct API request through a symlinked %s without granting its parent',
+  async (kind) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'sandbox-api-alias-')))
+    const manager = new SandboxManager()
+    try {
+      const target = join(root, 'target')
+      const alias = join(root, 'alias')
+      mkdirSync(target)
+      const request = spec()
+      if (kind === 'executable') {
+        symlinkSync(realpathSync('/usr/bin/printf'), alias)
+        request.command.executable = alias
+        request.command.args = ['%s', 'alias-executable']
+      } else {
+        symlinkSync(target, alias)
+        request.command.executable = realpathSync('/usr/bin/pwd')
+        request.command.args = ['-P']
+        request.command.cwd = alias
+        request.filesystem.read = [alias]
+      }
+      const instance = manager.start(request)
+      const errors = readAll(instance.stderr)
+      await instance.ready
+      expect(await readAll(instance.stdout)).toBe(kind === 'executable' ? 'alias-executable' : `${target}\n`)
+      expect(await instance.completion, await errors).toMatchObject({
+        reason: 'exited',
+        target: { status: 'exited', exitCode: 0 },
+        cleanup: 'complete'
+      })
+    } finally {
+      await manager.dispose()
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+)
