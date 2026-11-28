@@ -94,7 +94,7 @@ and history opening do not generate host predictions; a resident result can be r
 | `AgentSessionDeliveryService` | Owns durable cross-Session delivery admission, FIFO scheduling, recovery, finalization, and delivery quiescing. |
 | `AgentLifecycleService` | Coordinates archive, restore, purge, workspace deletion, and Agent-side backup quiescing; see [Agent Lifecycle](./agent-lifecycle.md). |
 | `AgentSessionRuntimeService` | Owns the selected runtime entry and any other Pi Durable roots recovering in the same session. Each entry owns its connection, event consumer, turns, input contexts, persistence and idle timeout. |
-| `AgentSessionRuntimeDriver` | Connects to one concrete agent implementation and exposes `send`, serialized `reconcile`, optional `threadInput` for native admission and `compact()` for manual compaction, `close`, and an event stream. |
+| `AgentSessionRuntimeDriver` | Connects to one concrete agent implementation and exposes `send`, serialized `reconcile`, optional native input and slash-command operations, `close`, and an event stream. |
 | `AiStreamManager` | Keeps the normal topic stream contract: start a turn, attach a follow-up subscriber to a live turn, pause the current runtime turn, and start the next runtime turn. |
 | `AiService.streamText()` | Routes `request.runtime.kind === 'agent-session'` to `AgentSessionRuntimeService.openTurnStream()` and rejects agent-session topics that do not carry runtime metadata. |
 | Runtime packages | Interpret native input, task, completion, content and invocation evidence once, and publish captured typed batches. |
@@ -216,6 +216,8 @@ Do not add Cherry policy directly to one driver. Extend the common materializer,
 
 [Local CLI runtimes](./local-agent-runtime.md#ownership-and-routing) own their configuration and use a provider-free execution identity.
 
+Selecting a Cherry-managed model from the desktop conversation top bar updates the conversation override and the Agent default in one write transaction. The profile pane model selector updates the conversation override. Conversations that use the default and scheduled tasks pick up the new Agent default on their next turn.
+
 ## Fresh turn
 
 1. Renderer sends `ai.stream.open` for topic `agent-session:<sessionId>`.
@@ -301,17 +303,21 @@ Stop is now the only abort source). `enqueueUserMessage()`:
    for an interactive input on the current config. When the connected operation declares durable
    persistence, the Composer sends Enter with `followUp: true` while busy. Other runtimes keep
    the draft in the dock until idle. Pi Durable persists those submissions in its native queue.
-   The dock shows the native waiting order and supports editing, reordering and withdrawing queued
-   inputs. Main saves the complete product input before native submission and keeps it off the
+   The dock shows the native waiting order and supports reordering and withdrawing queued inputs.
+   Editing opens the Work composer after Durable marks the waiting entry. Earlier follow-ups can
+   run while that entry and later follow-ups wait. Saving updates the original entry and clears
+   the edit mark in one native commit. Main saves the complete product input before native submission and keeps it off the
    conversation branch while it waits. Placement publishes the input and reserves its reply
    in the same transaction. Admission records the original request ID for recovery in Durable.
    Startup reconciles those IDs with their committed submissions. Opening the session also checks
    inputs saved before admission. When Durable places the input, the driver emits `run-started` after the preceding
    answer. Main gives it a distinct Run and holds the handoff until the source reply has an open
-   stream and any earlier handoff settles. Steers keep the existing Run and reply. The preceding reply settles as answered at the boundary; Durable reports its
-   input's outcome when the run ends, and the host then replaces a reply whose input did not
-   complete. An autonomous reply settles at that boundary, and a deferred user turn resumes
-   there. Only explicit refusal permits fallback to Main’s queue.
+   stream and any earlier handoff settles. Steers keep the existing Run and reply. The host uses
+   the input outcomes associated with its reply, including steers spanning native runs.
+   When a provider failure leaves follow-ups queued, the failed reply settles and the follow-ups
+   remain available in the dock.
+   An autonomous reply settles at that boundary, and a deferred user turn resumes there.
+   Only explicit refusal permits fallback to Main’s queue.
    An input queued before a restart has no entry-side context; the host reads its bound user
    message instead. If that input starts native work by itself, it also gets a new reply.
 3. **No eligible native operation** —
@@ -327,6 +333,27 @@ original context and input ID. Connection generations fence stale callbacks.
 
 Standalone compaction holds the connected thread idle for the duration of the native operation.
 Matching completion refreshes the context reading. No new chat input or reply is created.
+
+The session command catalog supplies command-name completion in the Agent composer.
+Runtimes can declare `subcommands` for first-argument completion. Pi and Pi Durable
+publish their Goal actions from the same package as the parser, and Codex advertises its
+Goal controls and `/plan off` when the corresponding native command is available.
+Pi and Pi Durable also offer `/skill:<name>` for the managed and workspace Skills
+available to the session. Cherry uses the same eligibility rules as the runtime
+and rereads the descriptor for the candidate's name and description.
+Runtime packages declare offline and live catalog sources. Main supplies the workspace and
+eligible Skill sources, and publishes normalized snapshots. Passive readers use the snapshot.
+Explicit activation or refresh can connect a driver with a live catalog.
+
+The Agent composer sends recognized slash commands through `ai.agent.session.run_slash_command`
+before ordinary conversation admission. The draft retains the command's identity when its
+catalog entry disappears. Main revalidates the current branch and catalog before accepting it.
+For slash-shaped text missing from the Composer cache, Main checks the current catalog.
+The Composer sends it as chat only when Main reports that the invocation is unrecognized.
+Local results return as feedback. An accepted native submission can release the draft while
+the model continues to run. Native work with an assistant reply uses the receive-only
+runtime turn, while a confirmed context switch saves a boundary and its native binding together.
+Cherry skips the command text in conversation messages and composer input recall.
 
 Background notification generations whose native source calls belong to an unfinished reply resume
 that reply and keep its assistant message ID. Main records intermediate native success but holds
@@ -371,7 +398,7 @@ positions retain their order independently of the canonical assistant row.
 
 A `run-checkpoint` event identifies its owning Run through the stable input association and native
 context. Main retains evidence received before placement creates a reply, attaches it to an active
-Run, or updates only the private checkpoint of an already successful Run. A later session-wide
+Run, or updates only the private checkpoint of an already successful Run. A later foreground
 completion cannot replace that exact answer position. Pi Durable obtains these positions from
 committed submission answers, independently of foreground inactivity; cold pending-reply recovery
 commits the same evidence with its terminal body. Receiving a checkpoint does not terminate a Run.
@@ -387,6 +414,11 @@ no assistant header, action footer or selection checkbox. In-loop compaction rem
 group. A paused Run projects one stable interrupted marker from its persisted terminal status,
 after both its last content and its latest placed input. Unplaced queue inputs and
 inputs owned by other Runs do not move that marker.
+
+Once a steer joins a Run, process groups in segments before that input use the completed
+disclosure when their parts settle. Unfinished thinking, tool calls, and approvals keep their
+group active. A focused tool stays mounted until focus leaves its group. Assistant prose remains
+inline before and after the steer, including when the Run ends as paused.
 
 The segment layout selects stable part IDs from the shared projection reader. Text and tool progress
 continue through keyed part subscriptions; only new membership or a baseline changes the list projection.
@@ -1440,8 +1472,9 @@ For connections subject to the idle timer, expiry closes the entry:
 Service stop and destroy close all runtime entries. User Stop (`stopSession()`) additionally
 invokes an optional connection `interrupt()` before closing, including when the visible stream has
 already finished but background work remains. A `retainOnStop` connection (Pi Durable) is
-interrupted but not closed: Stop withdraws queued follow-ups, and the host marks each withdrawn user
-message `paused`, which the transcript shows as not sent with Resend and Edit. The connection's `stopping`
+interrupted and remains open. Stop pauses waiting follow-ups in the native inbox. They keep their order
+and submission IDs across reopen and require an explicit resume to start draining again. A natural turn
+completion drains a running queue. The connection's `stopping`
 occupancy keeps the session busy and holds later input until the connection emits
 `stop-confirmed`. After stop confirmation, Main checks every input admitted to the stopped Run. A completed original
 input cannot replace the paused status while a steered input was aborted or remains unresolved.
