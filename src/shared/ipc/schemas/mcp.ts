@@ -14,6 +14,7 @@ import { McpAppMessageReferenceSchema } from '@shared/types/mcpApp'
 import { McpSkillEntrySchema } from '@shared/types/mcpSkills'
 
 import { defineRoute } from '../define'
+import { MCP_PACKAGE_UPLOAD_MAX_BYTES } from '../limits'
 
 /**
  * MCP (Model Context Protocol) IPC schemas, grouped by subject:
@@ -29,7 +30,17 @@ import { defineRoute } from '../define'
  */
 const serverId = z.object({ serverId: z.string() })
 const serverIdNonEmpty = z.object({ serverId: z.string().min(1) })
-const uploadInput = z.object({ buffer: z.instanceof(ArrayBuffer), fileName: z.string() })
+// Package uploads are the one known-legitimate large IPC payload, so the cap
+// is generous (100 MiB) but finite: without it a whole `.dxt`/`.mcpb` package
+// crosses IPC via structured clone with no upper bound. This refine runs
+// main-side after deserialization, so it is defense-in-depth — the renderer
+// pre-checks `file.size` before `arrayBuffer()` to avoid the clone entirely.
+const uploadInput = z.object({
+  buffer: z
+    .instanceof(ArrayBuffer)
+    .refine((buffer) => buffer.byteLength <= MCP_PACKAGE_UPLOAD_MAX_BYTES, 'package exceeds max size'),
+  fileName: z.string()
+})
 const protocolInstallRequestId = z.object({ requestId: z.uuid() })
 const interactionDecision = z.enum(['accept', 'decline', 'cancel'])
 

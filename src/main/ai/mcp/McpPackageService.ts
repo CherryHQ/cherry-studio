@@ -8,6 +8,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { assertNoFoldedPathCollisions, assertZipEntriesWithin } from '@main/utils/zipSafety'
+import { MCP_PACKAGE_UPLOAD_MAX_BYTES } from '@shared/ipc/limits'
 
 const logger = loggerService.withContext('McpPackageService')
 
@@ -106,8 +107,6 @@ export interface McpPackageUploadResult {
 }
 
 export type McpPackageFormat = 'dxt' | 'mcpb'
-
-const MCP_PACKAGE_UPLOAD_MAX_BYTES = 100 * 1024 * 1024
 
 /**
  * Validate and sanitize a command to prevent path traversal attacks.

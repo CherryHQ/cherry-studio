@@ -31,6 +31,7 @@ import { getFileType } from '@main/utils/file'
 import { extractLegacyDocText } from '@main/utils/legacyDoc'
 import { checkName, getName, readTextFileWithAutoEncoding, sanitizeFilename } from '@main/utils/legacyFile'
 import type { FileMetadata } from '@shared/data/types/legacyFile'
+import { FILE_IPC_MAX_BYTES_PER_ENTRY, toMiB } from '@shared/ipc/limits'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 import { documentExts } from '@shared/utils/file'
@@ -384,6 +385,16 @@ class FileStorage {
     data: Uint8Array | string
   ): Promise<void> => {
     await assertOutsideManagedStorageMutation(filePath)
+    // The clipboard-paste path (`createTempFile` + `write`) carries whole
+    // file bytes over IPC with no schema validation on this legacy channel,
+    // so guard here. Renderer callers pre-check `file.size` to avoid the
+    // structured-clone peak entirely; this is the backstop.
+    const byteLength = typeof data === 'string' ? Buffer.byteLength(data) : data.byteLength
+    if (byteLength > FILE_IPC_MAX_BYTES_PER_ENTRY) {
+      throw new Error(
+        `File write exceeds the ${toMiB(FILE_IPC_MAX_BYTES_PER_ENTRY)} MiB size limit (${byteLength} bytes)`
+      )
+    }
     await fs.promises.writeFile(filePath, data)
   }
 

@@ -20,6 +20,7 @@ const {
   validateCommand,
   validatePackageUploadPayload
 } = await import('../McpPackageService')
+const { MCP_PACKAGE_UPLOAD_MAX_BYTES } = await import('@shared/ipc/limits')
 
 describe('ensurePathWithin', () => {
   // Use path.join to construct cross-platform compatible paths
@@ -291,6 +292,11 @@ describe('validatePackageUploadPayload', () => {
     expect(() => validatePackageUploadPayload(new Uint8Array([1]), 'server.zip', 'dxt')).toThrow('expected a .dxt')
     expect(() => validatePackageUploadPayload(new Uint8Array([1]), '', 'dxt')).toThrow('cannot be empty')
     expect(() => validatePackageUploadPayload(new Uint8Array(), 'server.dxt', 'dxt')).toThrow('cannot be empty')
+  })
+
+  it('rejects payloads over the 100 MiB upload cap', () => {
+    const oversized = new Uint8Array(MCP_PACKAGE_UPLOAD_MAX_BYTES + 1)
+    expect(() => validatePackageUploadPayload(oversized, 'server.dxt', 'dxt')).toThrow('100 MiB')
   })
 })
 
