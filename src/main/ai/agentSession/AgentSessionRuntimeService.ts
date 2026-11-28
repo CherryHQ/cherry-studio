@@ -64,6 +64,7 @@ import {
 import {
   AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY,
   type AgentSessionSlashCommand,
+  isAgentSkillName,
   parseAgentSlashCommand
 } from '@shared/ai/agentSessionSlashCommands'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
@@ -3421,6 +3422,7 @@ export class AgentSessionRuntimeService extends BaseService {
     this.assertSessionWritable(sessionId)
     const invocation = parseAgentSlashCommand(text)
     if (!invocation) return { accepted: false }
+    if (isAgentSkillName(invocation.name)) return { accepted: false, unrecognized: true }
     const session = agentSessionService.getById(sessionId)
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
     if (!agent) return { accepted: false }
@@ -3438,12 +3440,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const missing = (): { accepted: false; unrecognized?: true } =>
       commandName ? { accepted: false } : { accepted: false, unrecognized: true }
 
-    let discoveredOffline: string | undefined
-    if (!commandName && !builtin && !compact && !capabilities?.liveCatalog) {
-      discoveredOffline = (await capabilities?.listOffline?.())?.find(matches)?.name
-      if (agentSessionMessageService.captureHead(sessionId) !== branchHead) return { accepted: false }
-      if (!discoveredOffline) return missing()
-    }
+    if (!builtin && !compact && !capabilities?.liveCatalog) return missing()
 
     await this.prepareBranch(sessionId, branchHead)
     if (agentSessionMessageService.captureHead(sessionId) !== branchHead) return { accepted: false }
@@ -3461,7 +3458,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const live = capabilities?.liveCatalog
       ? await connection.getSupportedCommands?.(!commandName && capabilities.liveCatalog === 'query' ? true : undefined)
       : undefined
-    const command = live?.find(matches) ?? (await capabilities?.listOffline?.())?.find(matches) ?? builtin
+    const command = live?.find(matches) ?? builtin
     if (
       !this.isCurrentGeneration(entry, generation) ||
       this.currentConnection(entry) !== connection ||
@@ -3471,8 +3468,7 @@ export class AgentSessionRuntimeService extends BaseService {
     )
       return { accepted: false }
 
-    const resolvedName = command?.name ?? discoveredOffline
-    const discovered = !commandName && resolvedName ? { commandName: resolvedName, generation } : {}
+    const discovered = !commandName && command ? { commandName: command.name, generation } : {}
     if (entry.slashCommandRequestId) return { accepted: false, ...discovered }
     if (
       compact &&
@@ -3482,12 +3478,10 @@ export class AgentSessionRuntimeService extends BaseService {
     )
       return { accepted: await this.compactSession(sessionId, generation, invocation.args || undefined), ...discovered }
     if (!command) {
-      if (discoveredOffline) return { accepted: false, ...discovered }
       if (capabilities?.liveCatalog === 'query' && !live) return { accepted: false }
       return missing()
     }
-    if (!connection.executeCommand || ('skillPath' in command && this.isSessionBusy(sessionId)))
-      return { accepted: false, ...discovered }
+    if (!connection.executeCommand) return { accepted: false, ...discovered }
     if (senderId) entry.interactionWindowId = senderId
     const requestId = uuidv7()
     entry.slashCommandRequestId = requestId

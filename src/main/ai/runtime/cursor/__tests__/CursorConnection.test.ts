@@ -1,11 +1,21 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { setupTestDatabase } from '@test-helpers/db'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { openCursorSession, sendCursorTurn, type Run, type SDKAgent } from '@cherrystudio/agent-runtime-cursor'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 
 import { acquireLocalAgentBrowserLease } from '../../../mcp/localAgentBrowserBridge'
 import { localLaunch } from '../../__tests__/fixtures/localLaunch'
+import { runtimeDriverRegistry } from '../../registry'
 import type { AgentRuntimeEvent, AgentRuntimeUserInput } from '../../types'
 import { CursorConnection } from '../CursorConnection'
+import { listCursorSkillCommands } from '../cursorSkillCommands'
 
 vi.mock('../../../agentSession/localContext', () => ({
   localContext: () => ({ id: 'local-context', backendId: 'local-backend' }),
@@ -68,55 +78,59 @@ async function createCursorSession(nativeModel?: string) {
 }
 
 describe('CursorConnection', () => {
+  const dbh = setupTestDatabase()
+
   afterEach(() => {
     vi.restoreAllMocks()
     vi.clearAllMocks()
   })
 
-  it('acknowledges a Skill before the underlying turn finishes and still streams the reply', async () => {
+  it('sends a workspace Skill descriptor through the ordinary user turn', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'cursor-skill-'))
+    onTestFinished(() => rm(workspace, { recursive: true, force: true }))
+    const skillDir = join(workspace, '.cursor', 'skills', 'review')
+    await mkdir(skillDir, { recursive: true })
+    const path = join(skillDir, 'SKILL.md')
+    await writeFile(path, '---\nname: review\ndescription: Review changes.\n---\nReview the diff.\n')
+    dbh.db
+      .insert(agentTable)
+      .values({ id: 'agent-cursor', name: 'Cursor', type: 'local', instructions: '', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'workspace', name: 'Workspace', path: workspace, type: 'user', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'session-cursor', agentId: 'agent-cursor', workspaceId: 'workspace', name: 'Chat', orderKey: 'a0' })
+      .run()
     const { connection, events, closeAndDrain } = await createCursorSession()
-    const skillPath = '/workspace/.cursor/skills/review/SKILL.md'
-    const finish = Promise.withResolvers<void>()
-    vi.mocked(sendCursorTurn).mockImplementation(async (_agent, content, _mode, host) => {
-      return {
-        status: 'completed',
-        wait: async () => {
-          await finish.promise
-          if ('skillPath' in content && content.skillPath === skillPath && content.args === 'changes')
-            host.append('text', 'Reviewed using the selected Skill')
-          return { status: 'completed' }
-        }
-      } as unknown as Run
+    onTestFinished(closeAndDrain)
+    vi.spyOn(runtimeDriverRegistry, 'getAgentSessionDriver').mockReturnValue({
+      type: 'local',
+      validateSession: () => {},
+      connect: async () => connection,
+      commands: ({ session }) => ({ listOffline: () => listCursorSkillCommands(session.workspace.path) })
     })
+    vi.mocked(sendCursorTurn).mockImplementation(
+      async (_agent, { text }, _mode, host) =>
+        ({
+          status: 'completed',
+          wait: async () => {
+            if (text.includes(JSON.stringify(path)) && text.endsWith('staged changes'))
+              host.append('text', 'Reviewed with the selected Skill')
+            return { status: 'completed' }
+          }
+        }) as unknown as Run
+    )
 
-    try {
-      await connection.executeCommand({
-        command: { name: 'skill:review', description: 'Review changes', argumentHint: '', skillPath },
-        args: 'changes',
-        requestId: 'command-request',
-        branchHead: 'branch-head'
-      })
-      expect(events.some(({ type }) => type === 'turn-complete')).toBe(false)
-      finish.resolve()
-      await expect.poll(() => events.some(({ type }) => type === 'turn-complete')).toBe(true)
-    } finally {
-      finish.resolve()
-      await closeAndDrain()
-    }
-
-    expect(events).toContainEqual({
-      type: 'autonomous-turn-state',
-      state: 'started',
-      origin: { kind: 'native-turn' },
-      interactive: true
-    })
+    await connection.send(userInput('skill-message', '/skill:review staged changes'))
     expect(events).toContainEqual(
       expect.objectContaining({
         type: 'message.parts',
-        changes: expect.arrayContaining([expect.objectContaining({ text: 'Reviewed using the selected Skill' })])
+        changes: expect.arrayContaining([expect.objectContaining({ text: 'Reviewed with the selected Skill' })])
       })
     )
-    expect(events.some(({ type }) => type === 'input-state')).toBe(false)
   })
 
   it('reports the last model call as context usage and keeps the turn total for billing', async () => {

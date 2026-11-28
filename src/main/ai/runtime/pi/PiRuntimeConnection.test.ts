@@ -47,6 +47,7 @@ import {
   tempDir
 } from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
 import { gate, subagentCall, toolCallPart } from '../../../../../packages/agent-runtime-pi/tests/subagentSupport'
+import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import * as piBehaviorHost from './piBehaviorHost'
 import type { PiConnectionSnapshot } from './piConnectionSignature'
@@ -273,21 +274,29 @@ describe('desktop Pi root connection', () => {
     return existsSync(directory) ? readdirSync(directory) : []
   }
 
-  it('projects a Skill reply without a saved command input', async () => {
-    const { connection, events } = await connect()
-    const head = messages.captureHead(input.sessionId)
-    await connection.runSkillCommand('Use the selected Skill to review the report.', uuid(), head)
-    await done(events)
+  it('expands a workspace Skill in an ordinary user message', async () => {
+    const skillDir = join(directory, '.agents', 'skills', 'review')
+    mkdirSync(skillDir, { recursive: true })
+    const path = join(skillDir, 'SKILL.md')
+    writeFileSync(path, '---\nname: review\ndescription: Review changes.\n---\nReview the diff.\n')
+    const drivers = vi.spyOn(runtimeDriverRegistry, 'getAgentSessionDriver').mockReturnValue(new PiRuntimeDriver())
+    try {
+      const { connection, events } = await connect()
+      const inputText = '/skill:review staged changes'
+      const user = message(inputText)
+      await connection.send({ message: user })
+      await done(events)
 
-    expect(JSON.stringify(script.calls[0].messages)).toContain('Use the selected Skill to review the report.')
-    expect(text(events)).toContain('Hello world')
-    expect(events).toContainEqual({
-      type: 'autonomous-turn-state',
-      state: 'started',
-      origin: { kind: 'native-turn' },
-      interactive: true
-    })
-    expect(messages.captureHead(input.sessionId)).toBe(head)
+      const prompt = script.calls[0].messages.findLast(({ role }) => role === 'user')
+      expect(JSON.stringify(prompt)).toContain(JSON.stringify(path).slice(1, -1))
+      expect(JSON.stringify(prompt)).toContain('staged changes')
+      expect(messages.getSessionMessage(input.sessionId, user.id).data.parts).toEqual([
+        { type: 'text', text: inputText }
+      ])
+      expect(text(events)).toContain('Hello world')
+    } finally {
+      drivers.mockRestore()
+    }
   })
 
   it.each([false, true])('limits PowerShell exposure to Windows and honors disabledTools (%s)', async (disabled) => {

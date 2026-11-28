@@ -5,7 +5,6 @@ import type { EntryId } from '@earendil-works/pi-durable'
 
 import type { BehaviorEvent } from '@cherrystudio/agent-behavior'
 import {
-  buildSkillCommandPrompt,
   hasProductInputId,
   isPartBatch,
   runtimeId,
@@ -51,7 +50,7 @@ import { PiInvalidConnectionSnapshotError } from '../pi/piConnectionSignature'
 import { PiMessageMetadata } from '../pi/PiMessageMetadata'
 import { PiTurnUsage } from '../pi/PiTurnUsage'
 import { PROMPT_SUGGESTION_INSTRUCTION } from '../promptSuggestion'
-import { isSkillCommandInput, skillCommandInputId } from '../skillCommands'
+import { withRuntimeSkillPrompt } from '../skillCommands'
 import type { RuntimeSlashCommand } from '../types'
 import type {
   NativeRunCompletion,
@@ -234,8 +233,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   async executeCommand({ command, args, requestId, branchHead }: RuntimeSlashCommand) {
-    if (command.skillPath)
-      return this.runSkillCommand(buildSkillCommandPrompt(command.skillPath, args), requestId, branchHead)
     return this.runSlashCommand(command.name, args, requestId, branchHead)
   }
 
@@ -258,41 +255,12 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     }
   }
 
-  async runSkillCommand(prompt: string, requestId: string, branchHead: string) {
-    const context = await readSessionHistory(this.input.sessionId, branchHead, this.context?.id, true)
-    const handle = this.handle
-    const send = handle?.input.submit
-    if (!handle || !send || !this.context || this.sending || this.active || this.compacting || this.closing)
-      throw new Error('Durable session is unavailable or busy')
-
-    const inputId = skillCommandInputId(requestId)
-    this.beginAutonomous(undefined, inputId, true)
-    const stopGeneration = this.stopGeneration
-    try {
-      if (context?.length) {
-        const anchor = messages.getSessionMessage(this.input.sessionId, branchHead)
-        await handle.durable.initializeContext(
-          buildAgentUserContent({ ...anchor, delivery: undefined, data: { parts: context } })
-        )
-      }
-      if (this.stopGeneration !== stopGeneration || this.closing) {
-        this.finishTurn(undefined, true)
-        return
-      }
-      const submitted = send({ inputId, text: prompt })
-      this.admission = submitted.catch(() => undefined)
-      const result = await submitted
-      if (result.status !== 'acknowledged') throw new Error(result.error.message)
-    } catch (error) {
-      this.failure = error
-      this.finishTurn()
-      throw error
-    }
-  }
-
   async send(input: AgentRuntimeCommand): Promise<void> {
     if (!this.handle || !this.context || this.closing) throw new Error('Durable runtime is unavailable')
-    const text = buildAgentUserContent(input.message)
+    const stopGeneration = this.stopGeneration
+    const message = await withRuntimeSkillPrompt(this.input.sessionId, input.message)
+    if (this.stopGeneration !== stopGeneration || this.closing) return
+    const text = buildAgentUserContent(message)
     const manual = !input.systemReminder && isCompactCommand(text)
     if (manual && this.sending) throw new Error('Durable cannot compact while native work is running')
     // Compaction is not an input run; the host holds input behind its compaction occupancy.
@@ -307,7 +275,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       this.failure = undefined
       this.turnUsage.reset()
     }
-    const stopGeneration = this.stopGeneration
     const snapshot = this.desktop?.snapshot
     let thresholdReached = false
     if (!running && !manual && snapshot?.compactionPercent !== undefined && snapshot.model.contextWindow) {
@@ -390,7 +357,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       (kind: 'steer' | 'follow-up'): NonNullable<AgentRuntimeInput['submit']> =>
       async ({ inputId, message }) => {
         const native = kind === 'steer' ? handle.input.steer.submit : followUp?.submit
-        const text = buildAgentUserContent(message)
+        const prompt = await withRuntimeSkillPrompt(this.input.sessionId, message)
+        const text = buildAgentUserContent(prompt)
         if (
           !native ||
           this.closing ||
@@ -553,6 +521,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     this.editingFollowups.add(inputId)
     try {
       await validateEditedInput(parts)
+      const prompt = await withRuntimeSkillPrompt(this.input.sessionId, {
+        ...message,
+        data: { ...message.data, parts }
+      })
       if (this.closing || !messages.protectNativeFollowupFiles(this.input.sessionId, context.id, inputId, parts)) {
         return false
       }
@@ -561,7 +533,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         inputId,
         revision,
         hold,
-        content: wrapSteerReminder(buildAgentUserContent({ ...message, data: { ...message.data, parts } })),
+        content: wrapSteerReminder(buildAgentUserContent(prompt)),
         parts: JSON.stringify(parts)
       })
       if (edited) messages.applyNativeFollowupEdit(this.input.sessionId, context.id, inputId, parts)
@@ -632,7 +604,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
               // After reopen, Durable resumes a placed input that has no outcome yet; the started event names it.
               const recoveredInputId = batch.resumedInput
               if (recoveredInputId) {
-                if (!isSkillCommandInput(recoveredInputId)) this.placed.add(recoveredInputId)
+                this.placed.add(recoveredInputId)
               } else {
                 for (const input of event.inputs)
                   if (hasProductInputId(input) && input.facts.includes('placed') && !input.outcome)
@@ -667,14 +639,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       }
       if (!parts) this.projection.accept({ ...batch, events })
       const completion = batch.completion
-      const nativeRun = completion && {
-        contextId: this.context!.id,
-        inputs: completion.inputs.map((input): InputState => {
-          const { inputId, nativeInput, ...state } = input
-          // A Skill submission has a native identity but no saved user message.
-          return nativeInput && isSkillCommandInput(inputId) ? { ...state, nativeInput } : input
-        })
-      }
+      const nativeRun = completion && { contextId: this.context!.id, inputs: completion.inputs }
       if (nativeRun && completion?.nextRunId !== undefined) this.events.push({ type: 'native-run-complete', nativeRun })
       // The answer before a placed input arrives in the same batch, so the boundary follows its projection.
       if (placements.length) {
@@ -686,7 +651,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         this.events.push({ type: 'run-started', inputIds: placements })
       }
       for (const answer of batch.answers ?? []) {
-        if (isSkillCommandInput(answer.inputId)) continue
         this.events.push({
           type: 'run-checkpoint',
           contextId: this.context!.id,
@@ -722,7 +686,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     }
   }
 
-  private beginAutonomous(sourceToolCallIds?: readonly string[], recoveredInputId?: string, interactive = false) {
+  private beginAutonomous(sourceToolCallIds?: readonly string[], recoveredInputId?: string) {
     this.sending = true
     this.autonomous = true
     this.failure = undefined
@@ -730,17 +694,15 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     this.events.push({
       type: 'autonomous-turn-state',
       state: 'started',
-      origin: isSkillCommandInput(recoveredInputId) ? { kind: 'native-turn' } : this.nextOrigin,
+      origin: this.nextOrigin,
       sourceToolCallIds,
-      ...(isSkillCommandInput(recoveredInputId)
-        ? { interactive: interactive ? true : undefined }
-        : { recoveredInputId })
+      recoveredInputId
     })
     this.nextOrigin = { kind: 'background-work' }
   }
 
   private captureInput(input: InputState, placements?: string[]) {
-    if (!hasProductInputId(input) || isSkillCommandInput(input.inputId)) return
+    if (!hasProductInputId(input)) return
     const messageId = input.inputId
     const promotion = this.followupPromotions.get(messageId)
     this.events.push({ type: 'input-state', contextId: this.context!.id, input, ...(promotion && { promotion }) })

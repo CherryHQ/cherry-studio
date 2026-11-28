@@ -15,3 +15,7 @@ export function parseAgentSlashCommand(text: string) {
   const match = /^\/(\S+)(?:\s+([\s\S]+))?$/.exec(text.trim())
   return match && { name: match[1], args: match[2]?.trim() ?? '' }
 }
+
+export function isAgentSkillName(name: string) {
+  return /^skill:[\w-]+$/.test(name)
+}

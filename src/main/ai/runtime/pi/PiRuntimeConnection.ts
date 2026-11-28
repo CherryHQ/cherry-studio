@@ -7,7 +7,6 @@ import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { application } from '@application'
 import type { BehaviorEvent, CallRef } from '@cherrystudio/agent-behavior'
 import {
-  buildSkillCommandPrompt,
   hasProductInputId,
   isPartBatch,
   runtimeId,
@@ -33,7 +32,6 @@ import {
   lookupNativeInput,
   applyNativeSubmissionResult
 } from '@main/ai/agentSession/nativeSubmission'
-import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadProjection } from '@main/ai/agentSession/ThreadProjection'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '@main/ai/runtime/agentMcpServers'
@@ -58,7 +56,7 @@ import { AsyncEventQueue } from '@shared/utils/async'
 import { markReportingHandled } from '@shared/utils/errorReporting'
 
 import { PROMPT_SUGGESTION_INSTRUCTION } from '../promptSuggestion'
-import { isSkillCommandInput, skillCommandInputId } from '../skillCommands'
+import { withRuntimeSkillPrompt } from '../skillCommands'
 import type { RuntimeSlashCommand } from '../types'
 import type {
   AgentRuntimeConnectInput,
@@ -434,22 +432,24 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
     this.sending = true
     this.failure = undefined
     this.turnUsage.reset()
-    const content = buildAgentUserContent(input.message)
-    const command = input.systemReminder ? undefined : parseManualCompactCommand(content)
-    if (command) {
-      this.manualCompactInFlight = 'command'
-      try {
-        const result = await this.handle.compact!(command.instructions || undefined)
-        await this.observation?.drain()
-        if (result.status !== 'confirmed') this.failure ??= new Error(result.error.message)
-        this.finishTurn()
-      } finally {
-        this.manualCompactInFlight = undefined
-      }
-      return
-    }
     try {
-      const prompt = input.context ? buildAgentUserContent(input.message, input.context) : content
+      const message = await withRuntimeSkillPrompt(this.input.sessionId, input.message)
+      if (this.closing) return
+      const content = buildAgentUserContent(message)
+      const command = input.systemReminder ? undefined : parseManualCompactCommand(content)
+      if (command) {
+        this.manualCompactInFlight = 'command'
+        try {
+          const result = await this.handle.compact!(command.instructions || undefined)
+          await this.observation?.drain()
+          if (result.status !== 'confirmed') this.failure ??= new Error(result.error.message)
+          this.finishTurn()
+        } finally {
+          this.manualCompactInFlight = undefined
+        }
+        return
+      }
+      const prompt = input.context ? buildAgentUserContent(message, input.context) : content
       await this.submit(input, input.systemReminder ? wrapSteerReminder(prompt) : prompt)
     } catch (error) {
       this.sending = false
@@ -479,6 +479,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
       steer: {
         whenIdle: 'reject',
         submit: async ({ inputId, message, context }) => {
+          const prompt = await withRuntimeSkillPrompt(this.input.sessionId, message)
           if (!this.active || this.closing || this.handle !== handle)
             return {
               status: 'rejected',
@@ -488,7 +489,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
           this.pendingSteers.add(inputId)
           const result = await handle.input.steer.submit({
             inputId,
-            text: wrapSteerReminder(buildAgentUserContent(message, context))
+            text: wrapSteerReminder(buildAgentUserContent(prompt, context))
           })
           if (result.status === 'rejected' || result.status === 'unsupported') this.pendingSteers.delete(inputId)
           return result
@@ -497,9 +498,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
     }
   }
 
-  async executeCommand({ command, args, requestId, branchHead }: RuntimeSlashCommand) {
-    if (command.skillPath)
-      return this.runSkillCommand(buildSkillCommandPrompt(command.skillPath, args), requestId, branchHead)
+  async executeCommand({ command, args, requestId }: RuntimeSlashCommand) {
     return this.runSlashCommand(command.name, args, requestId)
   }
 
@@ -512,41 +511,6 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
       return { severity: notice.level, title: notice.text }
     } finally {
       this.slashCommands.delete(requestId)
-    }
-  }
-
-  async runSkillCommand(prompt: string, requestId: string, branchHead: string) {
-    const context = await readSessionHistory(this.input.sessionId, branchHead, this.context?.id, true)
-    const send = this.handle?.input.submit
-    if (!send || !this.context || this.sending || this.active || this.closing || this.manualCompactInFlight)
-      throw new Error('Pi session is unavailable or busy')
-
-    let text = prompt
-    if (context?.length) {
-      const anchor = messages.getSessionMessage(this.input.sessionId, branchHead)
-      text = buildAgentUserContent({
-        ...anchor,
-        delivery: undefined,
-        data: { parts: [...context, { type: 'text', text: prompt }] }
-      })
-    }
-    this.sending = true
-    this.autonomous = true
-    this.failure = undefined
-    this.turnUsage.reset()
-    this.eventQueue.push({
-      type: 'autonomous-turn-state',
-      state: 'started',
-      origin: { kind: 'native-turn' },
-      interactive: true
-    })
-    try {
-      const result = await send({ inputId: skillCommandInputId(requestId), text })
-      if (result.status !== 'acknowledged') throw new Error(result.error.message)
-    } catch (error) {
-      this.failure = error
-      this.finishTurn()
-      throw error
     }
   }
 
@@ -613,11 +577,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
           if (event.type === 'context.changed') this.eventQueue.push({ type: 'context-usage', result: event.result })
           if (event.type === 'snapshot' && event.contextUsage)
             this.eventQueue.push({ type: 'context-usage', result: event.contextUsage })
-          if (
-            event.type === 'input.changed' &&
-            hasProductInputId(event.input) &&
-            !isSkillCommandInput(event.input.inputId)
-          ) {
+          if (event.type === 'input.changed' && hasProductInputId(event.input)) {
             const input = event.input
             this.eventQueue.push({ type: 'input-state', contextId: this.context!.id, input })
             if (input.facts.includes('placed') && this.pendingSteers.delete(input.inputId))

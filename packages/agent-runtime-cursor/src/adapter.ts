@@ -11,7 +11,6 @@ import {
   type SendOptions
 } from '@cursor/sdk'
 
-import { buildSkillCommandPrompt } from '@cherrystudio/agent-runtime'
 import type {
   CompactThread,
   InputDraft,
@@ -160,7 +159,7 @@ export async function openCursorSession(input: {
 
 export function sendCursorTurn(
   agent: Pick<SDKAgent, 'send'>,
-  prompt: SDKUserMessage | { skillPath: string; args: string },
+  prompt: SDKUserMessage,
   mode: CursorPermissionMode,
   host: {
     modelCallCompleted(modelCallId: string, inputTokens: number): void
@@ -195,9 +194,7 @@ export function sendCursorTurn(
       )
     }
   }
-  const message =
-    'skillPath' in prompt ? { text: buildSkillCommandPrompt(prompt.skillPath, prompt.args), images: [] } : prompt
-  return agent.send(message, { mode: mode === 'plan' ? 'plan' : 'agent', onDelta, ...(model && { model }) })
+  return agent.send(prompt, { mode: mode === 'plan' ? 'plan' : 'agent', onDelta, ...(model && { model }) })
 }
 
 export function bindCursorSteer(

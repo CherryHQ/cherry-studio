@@ -85,7 +85,7 @@ import { resolveReasoningEffortForModel } from '@renderer/utils/model'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
-import { parseAgentSlashCommand, type AgentCommandIntent } from '@shared/ai/agentSessionSlashCommands'
+import { isAgentSkillName, parseAgentSlashCommand, type AgentCommandIntent } from '@shared/ai/agentSessionSlashCommands'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { getLocalAgentProtocol, getLocalSessionPermission } from '@shared/ai/localAgent'
 import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
@@ -843,7 +843,7 @@ const AgentComposerInner = ({
   const commandIntentFor = useCallback(
     (value: string): AgentCommandIntent | undefined => {
       const invocation = parseAgentSlashCommand(value)
-      if (!invocation) return
+      if (!invocation || isAgentSkillName(invocation.name)) return
       if (commandIntentRef.current?.textName === invocation.name) return commandIntentRef.current
       const item = (sessionData?.slashCommands ?? capabilities?.slashCommands)?.find(
         (item) =>
@@ -1778,7 +1778,7 @@ const AgentComposerInner = ({
       if (!payload) return
 
       const invocation = parseAgentSlashCommand(payload.text)
-      if (invocation && !payload.attachments?.length && !launchOptions?.editing) {
+      if (invocation && !isAgentSkillName(invocation.name) && !payload.attachments?.length && !launchOptions?.editing) {
         const command = commandIntentFor(payload.text)
         directSendInFlightRef.current = true
         setIsDirectSending(true)

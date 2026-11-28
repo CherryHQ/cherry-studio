@@ -40,20 +40,17 @@ it('uses the workspace Skill when an enabled user directory contains the same na
   ])
 })
 
-it('passes a Skill descriptor path and arguments to the SDK through its existing tool policy', async () => {
-  const skillPath = '/workspace/.cursor/skills/review/SKILL.md'
+it('sends a prepared user prompt through the existing SDK tool policy', async () => {
+  const text = 'Read the selected Skill instructions and review the staged changes.'
   const host = { modelCallCompleted: vi.fn(), append: vi.fn(), toolStarted: vi.fn(), toolCompleted: vi.fn() }
   const accepted = new Error('Observed SDK send')
   const send: SDKAgent['send'] = async (message, options) => {
-    expect(message.text).toContain(JSON.stringify(skillPath))
-    expect(message.text).toContain('\n\nReview the staged changes.')
+    expect(message.text).toBe(text)
     expect(options?.mode).toBe('plan')
     expect(options?.local?.customTools).toBeUndefined()
     throw accepted
   }
-  await expect(sendCursorTurn({ send }, { skillPath, args: 'Review the staged changes.' }, 'plan', host)).rejects.toBe(
-    accepted
-  )
+  await expect(sendCursorTurn({ send }, { text, images: [] }, 'plan', host)).rejects.toBe(accepted)
 })
 
 it.each([undefined, 'saved-agent'])('opens %s with the native workspace, toolset and permissions', async (agentId) => {
