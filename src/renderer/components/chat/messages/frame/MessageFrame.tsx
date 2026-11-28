@@ -30,6 +30,7 @@ import {
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
 import MessageAttachments from './MessageAttachments'
+import { messageBackgroundAttribute } from './messageChrome'
 import MessageContent from './MessageContent'
 import MessageErrorBoundary from './MessageErrorBoundary'
 import MessageHeader, { AgentSessionDeliveryBadge } from './MessageHeader'
@@ -112,6 +113,11 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   )
 
   const isLastMessage = index === 0 || !!isGrouped
+  const chromeBackground = messageBackgroundAttribute(
+    isAssistantMessage ? renderConfig.assistantBackground : renderConfig.userBackground,
+    messageStyle,
+    isAssistantMessage ? 'assistant' : 'user'
+  )
 
   const activityState = useMessageListItemActivityState(message)
   const isProcessing = activityState.isProcessing
@@ -311,6 +317,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
         })
       )}
       aria-disabled={isEditing ? true : undefined}
+      data-chrome-background={chromeBackground}
       ref={messageContainerRef}
       onClickCapture={handleMessageSelectClick}>
       {isUserBubbleMessage ? (
