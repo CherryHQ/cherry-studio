@@ -392,6 +392,27 @@ describe('file editing lifetime', () => {
     vi.mocked(ipcApi.request).mockImplementation(original)
   })
 
+  it('checks the target again when a retained draft of a moved file is reopened, keeping the draft', async () => {
+    const lease = await manager.acquire('notes', handle)
+    failWrite = true
+    lease.acceptEdit('retained draft')
+    await expect(lease.flush()).rejects.toThrow()
+    const prepared = await manager.prepareMutation()
+    await prepared.finish({ supersededPaths: [path] })
+    lease.release()
+
+    const original = vi.mocked(ipcApi.request).getMockImplementation()!
+    vi.mocked(ipcApi.request).mockImplementation(async (route, ...args) => {
+      if (route === 'file.edit.read') throw new IpcError(fileErrorCodes.EDIT_MISSING, 'missing after rename')
+      return original(route, ...args)
+    })
+    const reopened = await manager.acquire('notes', handle)
+    await vi.waitFor(() => expect(reopened.getSnapshot().readError).toBeInstanceOf(Error))
+    expect(reopened.getSnapshot().draft).toBe('retained draft')
+    vi.mocked(ipcApi.request).mockImplementation(original)
+    failWrite = false
+  })
+
   it('treats sessions under a moved folder as superseded', async () => {
     const lease = await manager.acquire('notes', handle)
     const prepared = await manager.prepareMutation()

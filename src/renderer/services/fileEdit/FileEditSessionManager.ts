@@ -193,6 +193,10 @@ export class FileEditSessionManager {
       const epoch = this.acquisitionEpoch
       const retained = this.sessions.get(key)
       if (retained) {
+        // `superseded` only suppresses revalidation for the attachment a rename/move/delete left behind.
+        // Reopening the retained draft is a new attachment: it must check its target again, so a draft
+        // whose path is gone reopens unavailable instead of editable.
+        retained.superseded = false
         const lease = this.attach(retained)
         void this.invalidate(retained)
         return lease
