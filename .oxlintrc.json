@@ -488,8 +488,10 @@
       "plugins": ["vitest"],
       "rules": {
         // Keep this rollout to the three reviewed rules. The Vitest plugin also
-        // defaults its type-aware mock-signature rule on; migrate those separately.
+        // enables other warning-category rules in CI; migrate those separately.
         "vitest/require-mock-type-parameters": "off",
+        "vitest/require-to-throw-message": "off",
+        "vitest/expect-expect": "off",
         "vitest/valid-expect": "error",
         "vitest/no-conditional-expect": "error",
         "vitest/no-identical-title": "error"
