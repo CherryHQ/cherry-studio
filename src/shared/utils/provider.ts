@@ -284,6 +284,25 @@ export function isBuiltinWebFetchAvailable(
   return isBuiltinServerToolAvailable(model, provider, SERVER_TOOL.URL_CONTEXT, endpointType)
 }
 
+/**
+ * Discoverable web-search capability state for one provider-model pair.
+ * Keeps the two serving sides distinct: `native` is the provider's built-in
+ * server tool, `external` means the model can call function tools so search
+ * can be served by a configured external provider (e.g. Tavily in
+ * Settings → Web Search), `unsupported` means neither side can serve it.
+ */
+export type WebSearchCapabilityState = 'native' | 'external' | 'unsupported'
+
+export function resolveWebSearchCapabilityState(
+  model: Model,
+  provider: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools'> | undefined,
+  endpointType?: EndpointType
+): WebSearchCapabilityState {
+  if (provider && isBuiltinWebSearchAvailable(model, provider, endpointType)) return 'native'
+  if (isFunctionCallingModel(model)) return 'external'
+  return 'unsupported'
+}
+
 function isBuiltinServerToolAvailable(
   model: Model,
   provider: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools'>,
