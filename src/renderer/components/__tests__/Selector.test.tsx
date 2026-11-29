@@ -1,8 +1,10 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 import Selector from '../Selector'
+
+vi.unmock('@cherrystudio/ui')
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -24,6 +26,14 @@ vi.mock('@renderer/i18n/resolver', () => ({
     t: (key: string) => key
   }
 }))
+
+beforeAll(() => {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+})
 
 describe('Selector', () => {
   it('keeps the field name when its selected value changes', () => {
@@ -136,5 +146,86 @@ describe('Selector', () => {
     )
 
     expect(screen.getByRole('combobox', { name: /system/i })).toBeInTheDocument()
+  })
+
+  it('drives the listbox with arrows, Home/End and Enter, with focus inside the listbox', async () => {
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <Selector
+        aria-label="Backup"
+        value={1}
+        onChange={onChange}
+        options={[
+          { label: 'Off', value: 0 },
+          { label: 'Every minute', value: 1 },
+          { label: 'Hourly', value: 2, disabled: true },
+          { label: 'Daily', value: 3 }
+        ]}
+      />
+    )
+
+    const combobox = screen.getByRole('combobox', { name: 'Backup' })
+    await user.click(combobox)
+
+    // Focus moves into the listbox; the selected option is the active descendant.
+    const listbox = await screen.findByRole('listbox')
+    await waitFor(() => expect(listbox).toHaveFocus())
+    const options = screen.getAllByRole('option')
+    expect(listbox).toHaveAttribute('aria-activedescendant', options[1].id)
+    expect(options[1]).toHaveAttribute('data-active', 'true')
+
+    // ArrowDown wraps around the disabled option; Home/End jump to the ends.
+    await user.keyboard('{ArrowDown}')
+    expect(listbox).toHaveAttribute('aria-activedescendant', options[3].id)
+    await user.keyboard('{ArrowDown}')
+    expect(listbox).toHaveAttribute('aria-activedescendant', options[0].id)
+    await user.keyboard('{End}')
+    expect(listbox).toHaveAttribute('aria-activedescendant', options[3].id)
+    await user.keyboard('{Home}')
+    expect(listbox).toHaveAttribute('aria-activedescendant', options[0].id)
+
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(onChange).toHaveBeenCalledWith(1)
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
+  })
+
+  it('supports typeahead and closes with Escape, returning focus to the trigger', async () => {
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <Selector
+        aria-label="Language"
+        onChange={onChange}
+        placeholder="Languages"
+        options={[
+          { label: 'English', value: 'en-US' },
+          { label: 'Chinese', value: 'zh-CN' },
+          { label: 'French', value: 'fr-FR' }
+        ]}
+      />
+    )
+
+    const combobox = screen.getByRole('combobox', { name: 'Language' })
+    await user.click(combobox)
+    const listbox = await screen.findByRole('listbox')
+    const options = screen.getAllByRole('option')
+
+    await user.keyboard('f')
+    expect(listbox).toHaveAttribute('aria-activedescendant', options[2].id)
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
+
+    await user.click(combobox)
+    const reopened = await screen.findByRole('listbox')
+    const reopenedOptions = screen.getAllByRole('option')
+    await user.keyboard('c')
+    expect(reopened).toHaveAttribute('aria-activedescendant', reopenedOptions[1].id)
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
+    expect(onChange).not.toHaveBeenCalled()
+    expect(combobox).toHaveFocus()
   })
 })

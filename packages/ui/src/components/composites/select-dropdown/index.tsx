@@ -1,7 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ChevronDown, X } from 'lucide-react'
-import type { ReactNode, RefObject } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import type { KeyboardEvent, ReactNode, RefObject } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import { Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui/components/primitives/popover'
 import { ScrollArea } from '@cherrystudio/ui/components/primitives/scroll-area'
@@ -82,13 +82,15 @@ function VirtualRows<T extends { id: string }>({
   itemHeight,
   maxHeight,
   overscan,
+  activeIndex,
   renderRow
 }: {
   items: T[]
   itemHeight: number
   maxHeight: number
   overscan: number
-  renderRow: (item: T) => ReactNode
+  activeIndex: number
+  renderRow: (item: T, index: number) => ReactNode
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null)
   useModalPopoverWheel(scrollerRef)
@@ -98,6 +100,12 @@ function VirtualRows<T extends { id: string }>({
     estimateSize: () => itemHeight,
     overscan
   })
+
+  useEffect(() => {
+    if (activeIndex >= 0) {
+      virtualizer.scrollToIndex(activeIndex, { align: 'auto' })
+    }
+  }, [activeIndex, virtualizer])
 
   return (
     <ScrollArea type="auto" style={{ maxHeight }} viewportProps={{ ref: scrollerRef }}>
@@ -109,7 +117,7 @@ function VirtualRows<T extends { id: string }>({
               key={item.id}
               className="absolute top-0 left-0 w-full"
               style={{ height: vItem.size, transform: `translateY(${vItem.start}px)` }}>
-              {renderRow(item)}
+              {renderRow(item, vItem.index)}
             </div>
           )
         })}
@@ -137,15 +145,98 @@ export function SelectDropdown<T extends { id: string }>({
 }: SelectDropdownProps<T>) {
   const [open, setOpen] = useState(false)
   const selected = items.find((i) => i.id === selectedId)
+  const listboxId = useId()
+  const [activeIndex, setActiveIndex] = useState(-1)
+  const optionElementsRef = useRef(new Map<number, HTMLElement>())
+  const typeaheadRef = useRef({ text: '', at: 0 })
 
-  const renderRow = (item: T) => {
+  const optionId = (index: number) => `${listboxId}-option-${index}`
+
+  useEffect(() => {
+    if (!open) {
+      setActiveIndex(-1)
+      typeaheadRef.current = { text: '', at: 0 }
+      return
+    }
+    const selectedIndex = items.findIndex((item) => item.id === selectedId)
+    setActiveIndex(selectedIndex >= 0 ? selectedIndex : items.length > 0 ? 0 : -1)
+  }, [open, items, selectedId])
+
+  useEffect(() => {
+    if (activeIndex < 0) return
+    const activeElement = optionElementsRef.current.get(activeIndex)
+    activeElement?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeIndex])
+
+  const handleListboxKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (items.length === 0) return
+    const move = (next: number) => {
+      event.preventDefault()
+      setActiveIndex(next)
+    }
+    switch (event.key) {
+      case 'ArrowDown':
+        move(Math.min(activeIndex + 1, items.length - 1))
+        return
+      case 'ArrowUp':
+        move(Math.max(activeIndex - 1, 0))
+        return
+      case 'Home':
+        move(0)
+        return
+      case 'End':
+        move(items.length - 1)
+        return
+      case 'Enter':
+      case ' ':
+        event.preventDefault()
+        if (activeIndex >= 0 && items[activeIndex]) {
+          onSelect(items[activeIndex].id)
+          setOpen(false)
+        }
+        return
+      default:
+        break
+    }
+    if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      const now = Date.now()
+      const buffer = now - typeaheadRef.current.at < 1000 ? typeaheadRef.current.text + event.key : event.key
+      typeaheadRef.current = { text: buffer, at: now }
+      const needle = buffer.toLowerCase()
+      for (let step = 1; step <= items.length; step++) {
+        const index = (activeIndex + step) % items.length
+        const text = optionElementsRef.current.get(index)?.textContent?.trim().toLowerCase() ?? ''
+        if (text.startsWith(needle)) {
+          setActiveIndex(index)
+          break
+        }
+      }
+    }
+  }
+
+  const renderRow = (item: T, index: number) => {
     const isSelected = selectedId === item.id
+    const optionProps = {
+      id: optionId(index),
+      role: 'option',
+      'aria-selected': isSelected,
+      tabIndex: -1,
+      ref: (el: HTMLElement | null) => {
+        if (el) {
+          optionElementsRef.current.set(index, el)
+        } else {
+          optionElementsRef.current.delete(index)
+        }
+      }
+    }
     if (onRemove) {
       return (
         <div
+          {...optionProps}
           className={cn(
             'flex items-center gap-1 rounded-md pr-1 transition-[color]',
-            isSelected && 'bg-primary/10 text-primary'
+            isSelected && 'bg-primary/10 text-primary',
+            index === activeIndex && 'bg-muted'
           )}>
           <button
             type="button"
@@ -168,6 +259,7 @@ export function SelectDropdown<T extends { id: string }>({
     }
     return (
       <button
+        {...optionProps}
         type="button"
         onClick={() => {
           onSelect(item.id)
@@ -175,7 +267,8 @@ export function SelectDropdown<T extends { id: string }>({
         }}
         className={cn(
           'w-full rounded-md px-2.5 py-1.5 text-left text-sm transition-[color]',
-          isSelected ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-muted'
+          isSelected ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-muted',
+          index === activeIndex && 'bg-muted'
         )}>
         {renderItem(item, isSelected)}
       </button>
@@ -187,6 +280,10 @@ export function SelectDropdown<T extends { id: string }>({
       <PopoverTrigger asChild>
         <button
           type="button"
+          role="combobox"
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-controls={listboxId}
           className={cn(
             'flex h-9 w-full items-center justify-between rounded-md border bg-transparent px-3 text-sm transition-colors hover:bg-muted/30',
             open ? 'border-primary/40 ring-1 ring-primary/15' : 'border-border-subtle',
@@ -209,6 +306,11 @@ export function SelectDropdown<T extends { id: string }>({
       <PopoverContent
         align="start"
         sideOffset={4}
+        role="listbox"
+        id={listboxId}
+        tabIndex={-1}
+        aria-activedescendant={activeIndex >= 0 ? optionId(activeIndex) : undefined}
+        onKeyDown={handleListboxKeyDown}
         style={{ width: 'var(--radix-popover-trigger-width)' }}
         className="rounded-md border border-border-subtle bg-popover p-1 shadow-lg">
         {items.length === 0 && emptyText ? (
@@ -219,12 +321,13 @@ export function SelectDropdown<T extends { id: string }>({
             itemHeight={itemHeight}
             maxHeight={maxHeight}
             overscan={overscan}
+            activeIndex={activeIndex}
             renderRow={renderRow}
           />
         ) : (
           <ScrollContainer className={cn(onRemove && 'space-y-1')} maxHeight={maxHeight}>
-            {items.map((item) => (
-              <div key={item.id}>{renderRow(item)}</div>
+            {items.map((item, index) => (
+              <div key={item.id}>{renderRow(item, index)}</div>
             ))}
           </ScrollContainer>
         )}
