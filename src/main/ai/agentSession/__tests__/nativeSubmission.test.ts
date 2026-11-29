@@ -32,7 +32,7 @@ it('preserves an interrupted input recovery target across same-anchor runtime ta
     sessionId,
     message: { role: 'user', data: { parts: [{ type: 'text', text: 'Interrupted input' }] } }
   })
-  prepareNativeSubmission(sessionId, input.id, stale.id, 'reject')
+  prepareNativeSubmission(sessionId, input.id, stale.id)
   const original = { backendId: stale.backendId, nativeThreadId: stale.nativeThreadId! }
 
   const moved = prepareDurableBranch(sessionId)
