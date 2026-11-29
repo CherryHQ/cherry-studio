@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-11-28-ipc-byte-transfer-limits.md
-2026-11-28-ipc-byte-transfer-limits.md: 8e5279ebbb894f6068a2800888bcc8ccd6a4747c
-2026-11-28-ipc-byte-transfer-limits.zh.md: d1c3fe8e5c6371bbb94a1d4b7cf17bb3f558e95e
+2026-11-28-ipc-byte-transfer-limits.md: a13c1606213e81a094e34cb0b3c7133757d78d09
+2026-11-28-ipc-byte-transfer-limits.zh.md: 1fee970c357c68f2830a45644ca741809cf38a6d
