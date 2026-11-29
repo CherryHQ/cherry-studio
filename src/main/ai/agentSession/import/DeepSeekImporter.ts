@@ -17,17 +17,28 @@ export class DeepSeekImporter implements ConversationImporter {
         let messages = 0
         const missingFiles: string[] = []
         for (const item of archive.index) {
-          const source = await archive.load(item.id)
-          messages += source.messages.length
-          if (messages > 100_000) throw new Error('DeepSeek archive has too many messages')
-          for (const attachment of deepseekFiles(source))
-            if (attachment.export_path === null) missingFiles.push(attachment.file_name)
+          try {
+            const source = await archive.load(item.id)
+            messages += source.messages.length
+            if (messages > 100_000) throw new Error('DeepSeek archive has too many messages')
+            for (const attachment of deepseekFiles(source))
+              if (attachment.export_path === null) missingFiles.push(attachment.file_name)
+          } catch {
+            // One malformed conversation must not block preview of the rest.
+            // Failures are reported per conversation during import.
+            continue
+          }
         }
         return { messages, missingFiles }
       },
       load: async (sourceId, context) => {
         const source = await archive.load(sourceId)
         const messages: ImportMessageNode[] = []
+        const parseTime = (value: string, fallback: number) => {
+          const parsed = Date.parse(value)
+          return Number.isFinite(parsed) ? parsed : fallback
+        }
+        const now = Date.now()
         for (const message of source.messages) {
           context.signal.throwIfAborted()
           const content = await deepseekContent(message, archive.read, context.files, context.saveFile)
@@ -44,8 +55,18 @@ export class DeepSeekImporter implements ConversationImporter {
                 insertedAt: message.inserted_at,
                 status: message.status,
                 missingFiles: message.fragments.flatMap((part) =>
-                  part.type === 'FILE'
-                    ? part.files
+                  part.type === 'FILE' && 'files' in part && Array.isArray((part as { files?: unknown }).files)
+                    ? (
+                        part as {
+                          files: Array<{
+                            id: string
+                            file_name: string
+                            file_size: number
+                            export_path: string | null
+                            is_image: boolean
+                          }>
+                        }
+                      ).files
                         .filter((attachment) => attachment.export_path === null)
                         .map((attachment) => ({
                           id: attachment.id,
@@ -59,13 +80,15 @@ export class DeepSeekImporter implements ConversationImporter {
             },
             model:
               message.role === 'ASSISTANT' ? { id: 'imported-history', name: this.name, provider: this.id } : undefined,
-            createdAt: Date.parse(message.inserted_at)
+            createdAt: parseTime(message.inserted_at, now)
           })
         }
+        const createdAt = parseTime(source.inserted_at, now)
+        const updatedAt = parseTime(source.updated_at, createdAt)
         return {
           name: source.title || this.name,
-          createdAt: Date.parse(source.inserted_at),
-          updatedAt: Date.parse(source.updated_at),
+          createdAt,
+          updatedAt,
           activeSourceId: source.current_message_id === null ? null : String(source.current_message_id),
           messages
         }

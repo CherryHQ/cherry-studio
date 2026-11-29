@@ -223,22 +223,42 @@ export class AgentImportService extends BaseService {
         for (const sourceId of archive.sourceIds) {
           signal.throwIfAborted()
           this.assertAgent(operation.agentId)
-          const result = await this.importConversation({ operation, importer, archive, sourceId, signal })
-          operation[result.published ? 'skipped' : 'imported']++
-          operation.remaining--
-          operation.sessionIds.push(result.sessionId)
+          try {
+            const result = await this.importConversation({ operation, importer, archive, sourceId, signal })
+            operation[result.published ? 'skipped' : 'imported']++
+            operation.remaining--
+            operation.sessionIds.push(result.sessionId)
+          } catch (error) {
+            if (signal.aborted) throw error
+            operation.failed++
+            operation.remaining--
+            const message = error instanceof Error ? error.message : String(error)
+            operation.error =
+              operation.failed === 1
+                ? `Failed ${sourceId}: ${message}`
+                : `Failed ${operation.failed} conversations; last ${sourceId}: ${message}`
+            logger.warn('Skipped a DeepSeek conversation that failed validation', { sourceId, error })
+          }
           this.save(operation)
         }
       } finally {
         await archive.close()
       }
-      operation.status = 'completed'
+      if (operation.imported + operation.skipped > 0) {
+        operation.status = 'completed'
+      } else if (operation.failed > 0) {
+        operation.status = 'failed'
+      } else {
+        operation.status = 'completed'
+      }
     } catch (error) {
       operation.status = signal.aborted ? 'cancelled' : 'failed'
       if (!signal.aborted) {
-        operation.failed = operation.remaining > 0 ? 1 : 0
-        operation.remaining -= operation.failed
-        operation.error = error instanceof Error ? error.message : String(error)
+        if (operation.failed === 0) {
+          operation.failed = operation.remaining > 0 ? 1 : 0
+          operation.remaining -= operation.failed
+        }
+        if (!operation.error) operation.error = error instanceof Error ? error.message : String(error)
       }
     }
     this.save(operation)
