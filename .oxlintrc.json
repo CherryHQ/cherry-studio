@@ -487,11 +487,24 @@
       ],
       "plugins": ["vitest"],
       "rules": {
-        // Keep this rollout to the three reviewed rules. The Vitest plugin also
-        // enables other warning-category rules in CI; migrate those separately.
+        // Keep this rollout to the three reviewed rules. Disable the remaining
+        // Vitest correctness defaults from the pinned Oxlint version explicitly;
+        // --deny-warnings must not turn them into an undocumented wider gate.
+        "vitest/expect-expect": "off",
+        "vitest/hoisted-apis-on-top": "off",
+        "vitest/no-conditional-tests": "off",
+        "vitest/no-disabled-tests": "off",
+        "vitest/no-focused-tests": "off",
+        "vitest/no-standalone-expect": "off",
+        "vitest/prefer-snapshot-hint": "off",
+        "vitest/require-awaited-expect-poll": "off",
+        "vitest/require-local-test-context-for-concurrent-snapshots": "off",
         "vitest/require-mock-type-parameters": "off",
         "vitest/require-to-throw-message": "off",
-        "vitest/expect-expect": "off",
+        "vitest/valid-describe-callback": "off",
+        "vitest/valid-expect-in-promise": "off",
+        "vitest/valid-title": "off",
+        "vitest/warn-todo": "off",
         "vitest/valid-expect": "error",
         "vitest/no-conditional-expect": "error",
         "vitest/no-identical-title": "error"
