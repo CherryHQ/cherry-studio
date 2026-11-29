@@ -62,6 +62,7 @@ const CherryInSettings: FC<CherryInSettingsProps> = ({ providerId }) => {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
+        aria-haspopup="menu"
         className={cn(fieldClasses.inputGroupBlock, 'group cursor-pointer justify-between text-left outline-none')}>
         <span
           className={cn(

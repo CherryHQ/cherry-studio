@@ -165,7 +165,7 @@ export function AssistantConversationPickerDialog({
   ]
   const toolbar = (
     <Popover open={filterOpen} onOpenChange={setFilterOpen}>
-      <PopoverTrigger asChild>
+      <PopoverTrigger asChild aria-haspopup="menu">
         <button
           type="button"
           aria-label={t('selector.assistant.filter')}

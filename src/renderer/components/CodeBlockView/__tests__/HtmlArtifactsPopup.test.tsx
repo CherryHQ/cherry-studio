@@ -79,9 +79,23 @@ describe('HtmlArtifactsPopup', () => {
   it('dismisses the capture menu after selecting a destination', () => {
     render(<HtmlArtifactsPopup open editable={false} title="HTML Artifacts" html="<h1>Hello</h1>" onClose={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'html_artifacts.capture.label' }))
-    fireEvent.click(screen.getByRole('button', { name: /html_artifacts\.capture\.to_file/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /html_artifacts\.capture\.to_file/ }))
 
-    expect(screen.queryByRole('button', { name: /html_artifacts\.capture\.to_file/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /html_artifacts\.capture\.to_file/ })).not.toBeInTheDocument()
+  })
+
+  it('advertises the capture trigger as a menu that controls the open menu', () => {
+    render(<HtmlArtifactsPopup open editable={false} title="HTML Artifacts" html="<h1>Hello</h1>" onClose={vi.fn()} />)
+    const trigger = screen.getByRole('button', { name: 'html_artifacts.capture.label' })
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    const menu = screen.getByRole('menu')
+    const controlled = trigger.getAttribute('aria-controls')
+    expect(controlled).toBeTruthy()
+    expect(document.getElementById(controlled as string)).toContainElement(menu)
   })
 
   it('renders a script-less frame and keeps capture available for an inert fragment', () => {

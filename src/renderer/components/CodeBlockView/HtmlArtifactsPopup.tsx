@@ -402,7 +402,7 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
               {effectiveCanCapturePreview && (
                 <Popover open={captureOpen} onOpenChange={setCaptureOpen}>
                   <Tooltip content={t('html_artifacts.capture.label')}>
-                    <PopoverTrigger asChild>
+                    <PopoverTrigger asChild aria-haspopup="menu">
                       <Button
                         variant="ghost"
                         size="icon-sm"
