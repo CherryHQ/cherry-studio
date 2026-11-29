@@ -281,6 +281,25 @@ export const ModelRushModelsResponseSchema = z
     }
   })
 
+// === Command Code (OpenAI-compatible with advertised endpoint routes) ===
+
+export const CommandCodeModelsResponseSchema = z.object({
+  data: z.array(
+    z.looseObject({
+      id: z.string(),
+      name: z.string().optional(),
+      created: z.number().optional(),
+      owned_by: z.string().optional(),
+      context_length: z.number().optional(),
+      supported_endpoints: z
+        .array(z.string())
+        .nullable()
+        .optional()
+        .transform((v) => v ?? undefined)
+    })
+  )
+})
+
 // === OVMS (OpenVINO Model Server) ===
 
 export const OVMSConfigResponseSchema = z.record(

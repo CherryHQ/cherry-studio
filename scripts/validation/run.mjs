@@ -17,6 +17,7 @@ const { values } = parseArgs({
     committed: { type: 'boolean' },
     group: { type: 'string' },
     shard: { type: 'string' },
+    'format-checked': { type: 'boolean' },
     'no-tests': { type: 'boolean' },
     'github-output': { type: 'boolean' }
   }
@@ -69,11 +70,13 @@ else {
 if (values.plan || values['github-output']) process.exit(0)
 
 const tasks = plan.tasks.filter(
-  (task) => !values.group || values.group === 'checks' || checkTasks[task].group === values.group
+  (task) =>
+    !(task === 'format' && values['format-checked']) &&
+    (!values.group || values.group === 'checks' || checkTasks[task].group === values.group)
 )
 const projects =
   values.group === 'platform' && plan.platform
-    ? ['main', 'shared', 'system-speech']
+    ? ['main', 'shared', 'system-speech', 'sandbox']
     : plan.projects.filter((project) => {
         if (!values.group || values.group === 'tests') return true
         if (values.group === 'main') return ['main', 'preload'].includes(project)
@@ -101,15 +104,22 @@ for (const task of tasks) run(checkTasks[task].args)
 if (projects.length) {
   const files =
     values.group === 'platform'
-      ? execFileSync('git', ['ls-files', '-z', '--', 'src/main', 'src/shared', 'native/system-speech'], {
-          cwd: root,
-          encoding: 'utf8'
-        })
+      ? execFileSync(
+          'git',
+          ['ls-files', '-z', '--', 'src/main', 'src/shared', 'native/system-speech', 'packages/sandbox/tests'],
+          {
+            cwd: root,
+            encoding: 'utf8'
+          }
+        )
           .split('\0')
-          .filter(
-            (file) =>
-              /\.(test|spec)\.tsx?$/.test(file) && readFileSync(join(root, file), 'utf8').includes('process.platform')
-          )
+          .filter((file) => {
+            if (!/\.(test|spec)\.tsx?$/.test(file) || file.startsWith('packages/sandbox/tests/acceptance/'))
+              return false
+            if (file.startsWith('packages/sandbox/tests/'))
+              return process.platform !== 'win32' || file.startsWith('packages/sandbox/tests/contracts/')
+            return readFileSync(join(root, file), 'utf8').includes('process.platform')
+          })
       : []
   if (values.group === 'platform' && !files.length) throw new Error('No platform-gated tests found')
   run([
