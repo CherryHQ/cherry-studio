@@ -36,7 +36,7 @@ Status: proposed
 - AC5 — `DataSourcePanelHeader` 的键盘行为与其播报的角色一致(验证:单元、渲染层)
 - AC6 — `Selector` 与 `SelectDropdown` 实现列表框模式(角色、aria-selected/activedescendant、方向键、Home/End、首字符定位);其调用点(包括基于 `SelectDropdown` 的 `EnvironmentDependencies.tsx` 之 `UrlPresetField`)无需改动(验证:单元)
 - AC7 — `LanguagePicker`、`VertexAiSettings`、`TerminalConfigPanel` 历史与 `EmojiPicker` 网格支持方向键导航并具有正确角色(验证:单元、渲染层)
-- AC8 — `CompactMenu` story 展示带角色与键盘支持的菜单模式(验证:单元)
+- AC8 — `CompactMenu` story 展示带角色与键盘支持的菜单模式,并适用 AC2 的触发器与控制目标检查:触发器声明 `aria-haspopup="menu"`,其 `aria-controls` 指向带有 `role="menu"` 的元素,而非对话框包装层(验证:单元)
 
 ## 风险
 

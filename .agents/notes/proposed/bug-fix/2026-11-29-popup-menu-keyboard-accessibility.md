@@ -36,7 +36,7 @@ All keyboard behavior is covered by unit tests with jsdom focus assertions; no E
 - AC5 — `DataSourcePanelHeader` keyboard behavior matches its announced roles (verification: unit, renderer)
 - AC6 — `Selector` and `SelectDropdown` implement the listbox pattern (roles, aria-selected/activedescendant, arrows, Home/End, typeahead); their call sites, including `EnvironmentDependencies.tsx`'s `UrlPresetField` on `SelectDropdown`, need no changes (verification: unit)
 - AC7 — `LanguagePicker`, `VertexAiSettings`, `TerminalConfigPanel` history and the `EmojiPicker` grid support arrow navigation with correct roles (verification: unit, renderer)
-- AC8 — The `CompactMenu` story demonstrates menu mode with its roles and keyboard support (verification: unit)
+- AC8 — The `CompactMenu` story demonstrates menu mode with its roles and keyboard support, and applies AC2's trigger and control-target checks: the trigger advertises `aria-haspopup="menu"` and its `aria-controls` resolves to the element that has `role="menu"`, not to a dialog wrapper (verification: unit)
 
 ## Risks
 
