@@ -54,6 +54,8 @@ const toolApprovalRespondMock = vi.hoisted(() => vi.fn())
 const agentSessionRefreshMock = vi.hoisted(() => vi.fn())
 const citationsPanelModuleLoads = vi.hoisted(() => ({ value: 0 }))
 
+vi.mock('@renderer/services/voice', () => ({ autoReadService: { sync: vi.fn(), stop: vi.fn(), cancel: vi.fn() } }))
+
 // Tool-approval responses now go through ipcApi.request('ai.tool.respond_approval', …).
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
@@ -411,6 +413,11 @@ describe('AgentChat settings panel', () => {
       configurable: true,
       value: {}
     })
+  })
+
+  it('renders exactly one composer for an ordinary Agent session', () => {
+    renderAgentChat()
+    expect(screen.getAllByTestId('agent-composer')).toHaveLength(1)
   })
 
   it.each([true, false])(
