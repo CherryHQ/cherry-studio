@@ -1,20 +1,4 @@
-/**
- * The Claude Agent SDK emits harness updates (agent/skill catalogs, deferred-tool
- * notices, "MCP servers are still connecting") as `role: 'system'` messages inside
- * `messages`, and `AnthropicMessageConverter` keeps them where the client put them.
- * That position is what makes the prompt prefix stable: a new update appends at the
- * tail, so everything before it still hits the provider's prefix cache.
- *
- * Not every target accepts that shape, so `SYSTEM_IN_PLACE_ENDPOINTS` allowlists the
- * ones whose AI SDK converter was verified to emit a non-leading system message rather
- * than throw.
- *
- * For the rest there are two outcomes. A client that negotiated
- * `mid-conversation-system-2026-04-07` gets a 400 naming the beta and downgrades itself
- * to `<system-reminder>` blocks inside user turns — which keeps *its* prefix stable, so
- * nothing is lost. A client that did not negotiate it has no downgrade path, so its
- * messages are folded instead: correct output, at the cost of the prefix cache.
- */
+import type { AppProviderId } from '@main/ai/types'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 
@@ -42,8 +26,9 @@ const SYSTEM_IN_PLACE_ENDPOINTS: ReadonlySet<EndpointType> = new Set([
 ])
 
 /** Whether `endpointType` keeps a non-leading system message in place instead of rejecting it. */
-export function keepsSystemMessagesInPlace(endpointType: EndpointType | undefined): boolean {
-  return endpointType !== undefined && SYSTEM_IN_PLACE_ENDPOINTS.has(endpointType)
+export function keepsSystemMessagesInPlace(endpointType: EndpointType | undefined, adapter?: AppProviderId): boolean {
+  // The Open Responses serializer puts all system text in top-level instructions.
+  return adapter !== 'open-responses' && endpointType !== undefined && SYSTEM_IN_PLACE_ENDPOINTS.has(endpointType)
 }
 
 const systemText = (message: CherryUIMessage): string =>
@@ -105,10 +90,32 @@ function midConversationSystemUnsupported(): Error & { status: number } {
 export function positionInlineSystemMessages(
   messages: CherryUIMessage[],
   endpointType: EndpointType | undefined,
-  requestHeaders: Headers | undefined
+  requestHeaders: Headers | undefined,
+  isClaudeCodeAgentRequest = false,
+  adapter?: AppProviderId
 ): CherryUIMessage[] {
-  if (keepsSystemMessagesInPlace(endpointType)) return messages
+  const claudeCodeAdapter = isClaudeCodeAgentRequest ? adapter : undefined
+  if (keepsSystemMessagesInPlace(endpointType, claudeCodeAdapter)) return messages
   if (!hasNonLeadingSystemMessage(messages)) return messages
   if (negotiatedMidConversationSystem(requestHeaders)) throw midConversationSystemUnsupported()
+  if (isClaudeCodeAgentRequest) {
+    let hasAssistant = false
+    messages = messages.map((message) => {
+      hasAssistant ||= message.role === 'assistant'
+      const { parts } = message
+      if (!hasAssistant || message.role !== 'system' || !parts.length || !parts.every((part) => part.type === 'text')) {
+        return message
+      }
+      return {
+        ...message,
+        role: 'user',
+        parts: parts.map((part, index) =>
+          index === 0 ? { ...part, text: `Context from Claude Code runtime:\n${part.text}` } : part
+        )
+      }
+    })
+  }
+  // Keep the adapter's existing serialization of the initialization instruction blocks.
+  if (claudeCodeAdapter === 'open-responses') return messages
   return hoistSystemMessages(messages)
 }

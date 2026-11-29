@@ -442,6 +442,14 @@ without caller hints, shared automatic caching remains enabled. Trusted reasonin
 overrides do not discard the caller's unrelated provider options. The pinned AI
 SDK patch preserves result metadata separately from tool-call metadata.
 
+For authenticated Claude Code sessions without the `mid-conversation-system`
+beta, the compatibility fallback carries text system messages after the first
+assistant message as user content labeled as Claude Code runtime context.
+Initialization instructions keep their existing serialization. This also
+applies to the `open-responses` adapter, which collects system text into
+top-level `instructions`. Native inline instruction roles are preserved on
+eligible adapters, including the OpenAI Responses adapter.
+
 ## Adapter system
 
 Two independent dialect axes, chosen by `inputFormat` / `outputFormat`:
