@@ -63,6 +63,8 @@ For Engineering Task, read [references/engineering-task.md](references/engineeri
 
 Based on the selected template, ask the user for required information only. Follow the template's required fields and option constraints (for example, Platform and Priority choices).
 
+If the issue should carry images or videos (screenshots the user gave you, or ones you captured while reproducing), read [references/attachments.md](references/attachments.md) before Step 4.
+
 ### Step 4: Build and Preview Issue Content
 
 Create a temp file and write the issue content:
