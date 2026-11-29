@@ -151,18 +151,27 @@ const Selector = <V extends string | number>({
 
   // Opening the popup marks the selected (else first enabled) option active.
   // DOM focus stays on the combobox trigger, which drives the listbox via aria-activedescendant.
+  // Initialized only when the popup opens: a selection change while open must
+  // not reset the active option (e.g. toggling one multi-select entry).
+  const openInitializedRef = useRef(false)
   useEffect(() => {
     if (!open) {
+      openInitializedRef.current = false
       setActiveIndex(-1)
       typeaheadRef.current = { text: '', at: 0 }
       return
     }
+    if (openInitializedRef.current) {
+      if (activeIndex >= flatOptions.length) setActiveIndex(findEnabledIndex(-1, 1))
+      return
+    }
+    openInitializedRef.current = true
     const selectedIndex = flatOptions.findIndex((opt) =>
       selectedValues.some((selectedValue) => isSameValue(selectedValue, opt.value))
     )
     const initialIndex = selectedIndex >= 0 && isEnabledIndex(selectedIndex) ? selectedIndex : findEnabledIndex(-1, 1)
     setActiveIndex(initialIndex)
-  }, [open, flatOptions, selectedValues, isEnabledIndex, findEnabledIndex])
+  }, [open, flatOptions, selectedValues, isEnabledIndex, findEnabledIndex, activeIndex])
 
   useEffect(() => {
     if (activeIndex < 0) return
@@ -207,7 +216,14 @@ const Selector = <V extends string | number>({
       for (let step = 1; step <= flatOptions.length; step += 1) {
         const index = (activeIndex + step) % flatOptions.length
         const opt = flatOptions[index]
-        if (opt && isEnabledIndex(index) && getNodeText(opt.label).toLowerCase().startsWith(lower)) {
+        if (
+          opt &&
+          isEnabledIndex(index) &&
+          getNodeText(opt.label)
+            .replace(/^[^\p{L}\p{N}]+/u, '')
+            .toLowerCase()
+            .startsWith(lower)
+        ) {
           setActiveIndex(index)
           break
         }
@@ -260,6 +276,7 @@ const Selector = <V extends string | number>({
           }}
           disabled={disabled || option.disabled}
           tabIndex={-1}
+          onMouseDown={(event) => event.preventDefault()}
           className={cn(
             'flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-hidden transition-[color]',
             'hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground',

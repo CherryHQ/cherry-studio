@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 import Selector from '../Selector'
@@ -98,6 +99,73 @@ describe('Selector', () => {
     await userEvent.click(screen.getByRole('option', { name: /french/i }))
 
     expect(onChange).toHaveBeenCalledWith(['en-US', 'zh-CN', 'fr-FR'])
+  })
+
+  it('keeps the active option after a multi-select toggle and preserves trigger focus on click', async () => {
+    const user = userEvent.setup()
+
+    function Harness() {
+      const [value, setValue] = useState<string[]>(['en-US'])
+      return (
+        <Selector
+          multiple
+          aria-label="Spell check"
+          value={value}
+          onChange={(next) => setValue(next as string[])}
+          options={[
+            { label: 'English', value: 'en-US' },
+            { label: 'Français', value: 'fr-FR' },
+            { label: 'Deutsch', value: 'de-DE' }
+          ]}
+        />
+      )
+    }
+
+    render(<Harness />)
+
+    const combobox = screen.getByRole('combobox', { name: 'Spell check' })
+    combobox.focus()
+    await user.keyboard('{ArrowDown}')
+    await screen.findByRole('listbox')
+    const options = screen.getAllByRole('option')
+
+    // English is selected, so it starts active; navigate to Français and toggle it.
+    expect(combobox).toHaveAttribute('aria-activedescendant', options[0].id)
+    await user.keyboard('{ArrowDown}')
+    expect(combobox).toHaveAttribute('aria-activedescendant', options[1].id)
+    await user.keyboard(' ')
+    // The selection update must not reset the active row back to English.
+    expect(combobox).toHaveAttribute('aria-activedescendant', options[1].id)
+
+    // Clicking an option must not move DOM focus off the trigger or reset active.
+    await user.click(screen.getByRole('option', { name: /Deutsch/ }))
+    expect(combobox).toHaveFocus()
+    expect(combobox).toHaveAttribute('aria-activedescendant', options[1].id)
+  })
+
+  it('matches typeahead against option text without a decorative flag prefix', async () => {
+    const user = userEvent.setup()
+    render(
+      <Selector
+        multiple
+        aria-label="Spell check"
+        value={[]}
+        onChange={vi.fn()}
+        options={[
+          { label: '🇬🇧 English', value: 'en-US' },
+          { label: '🇫🇷 Français', value: 'fr-FR' }
+        ]}
+      />
+    )
+
+    const combobox = screen.getByRole('combobox', { name: 'Spell check' })
+    combobox.focus()
+    await user.keyboard('{ArrowDown}')
+    await screen.findByRole('listbox')
+    const options = screen.getAllByRole('option')
+
+    await user.keyboard('f')
+    expect(combobox).toHaveAttribute('aria-activedescendant', options[1].id)
   })
 
   it('does not emit changes when disabled', async () => {

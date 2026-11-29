@@ -176,3 +176,60 @@ describe('SelectDropdown', () => {
     })
   })
 })
+
+describe('SelectDropdown removable rows', () => {
+  it('exposes Remove as an independently named action outside the option semantics', () => {
+    const onRemove = vi.fn()
+    render(<SelectDropdown {...defaultProps} selectedId="1" onRemove={onRemove} removeLabel="Remove" />)
+    fireEvent.click(screen.getByRole('combobox'))
+
+    const removeButtons = screen.getAllByRole('button', { name: 'Remove' })
+    expect(removeButtons).toHaveLength(items.length)
+    for (const button of removeButtons) {
+      expect(button.closest('[role="option"]')).toBeNull()
+    }
+    fireEvent.click(removeButtons[0])
+    expect(onRemove).toHaveBeenCalledWith('1')
+    // The option itself still selects on click.
+    fireEvent.click(screen.getByRole('option', { name: 'Beta' }))
+    expect(defaultProps.onSelect).toHaveBeenCalledWith('2')
+  })
+})
+
+describe('SelectDropdown virtualization', () => {
+  // jsdom reports zero element sizes; give the virtualizer a real viewport height.
+  let sizeSpy: ReturnType<typeof vi.spyOn>
+  beforeAll(() => {
+    sizeSpy = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(280)
+  })
+  afterEach(() => {
+    sizeSpy.mockRestore()
+  })
+
+  it('typeahead matches labels beyond the rendered window and the active row stays mounted', () => {
+    const many = Array.from({ length: 100 }, (_, i) => ({ id: `item-${i}`, label: `Model-${i}` }))
+    render(
+      <SelectDropdown
+        {...defaultProps}
+        items={many}
+        selectedId="item-0"
+        virtualize
+        itemHeight={36}
+        getItemLabel={(item) => item.label}
+      />
+    )
+    const combobox = screen.getByRole('combobox')
+    fireEvent.click(combobox)
+
+    // Model 99 is far outside the overscan window; DOM text is unavailable there.
+    for (const key of 'model-99') {
+      fireEvent.keyDown(combobox, { key })
+    }
+    const activeId = combobox.getAttribute('aria-activedescendant')
+    expect(activeId).toBeTruthy()
+    // The published id must keep resolving: the active row is force-mounted.
+    const activeRow = document.getElementById(activeId as string)
+    expect(activeRow).not.toBeNull()
+    expect(activeRow).toHaveTextContent('Model-99')
+  })
+})

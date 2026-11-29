@@ -1,7 +1,8 @@
-import { useVirtualizer } from '@tanstack/react-virtual'
+import type { Range } from '@tanstack/react-virtual'
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { ChevronDown, X } from 'lucide-react'
 import type { KeyboardEvent, ReactNode, RefObject } from 'react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 
 import { Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui/components/primitives/popover'
 import { ScrollArea } from '@cherrystudio/ui/components/primitives/scroll-area'
@@ -14,6 +15,8 @@ export interface SelectDropdownProps<T extends { id: string }> {
   renderSelected: (item: T) => ReactNode
   renderItem: (item: T, isSelected: boolean) => ReactNode
   renderTriggerLeading?: ReactNode
+  /** DOM-independent label used for typeahead; required for virtualized lists (unmounted rows have no DOM text). */
+  getItemLabel?: (item: T) => string
   onRemove?: (id: string) => void
   removeLabel?: string
   placeholder?: string
@@ -94,11 +97,22 @@ function VirtualRows<T extends { id: string }>({
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null)
   useModalPopoverWheel(scrollerRef)
+  // Always render the active row: aria-activedescendant must keep resolving
+  // even after the user wheel-scrolls it outside the overscan window.
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const next = new Set(defaultRangeExtractor(range))
+      if (activeIndex >= 0 && activeIndex < items.length) next.add(activeIndex)
+      return Array.from(next).sort((a, b) => a - b)
+    },
+    [activeIndex, items.length]
+  )
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scrollerRef.current,
     estimateSize: () => itemHeight,
-    overscan
+    overscan,
+    rangeExtractor
   })
 
   useEffect(() => {
@@ -133,6 +147,7 @@ export function SelectDropdown<T extends { id: string }>({
   renderSelected,
   renderItem,
   renderTriggerLeading,
+  getItemLabel,
   onRemove,
   removeLabel,
   placeholder,
@@ -213,7 +228,13 @@ export function SelectDropdown<T extends { id: string }>({
       const needle = buffer.toLowerCase()
       for (let step = 1; step <= items.length; step++) {
         const index = (activeIndex + step) % items.length
-        const text = optionElementsRef.current.get(index)?.textContent?.trim().toLowerCase() ?? ''
+        const item = items[index]
+        const text = (
+          (item && getItemLabel?.(item)) ??
+          optionElementsRef.current.get(index)?.textContent?.trim() ??
+          item?.id ??
+          ''
+        ).toLowerCase()
         if (text.startsWith(needle)) {
           setActiveIndex(index)
           break
@@ -238,23 +259,24 @@ export function SelectDropdown<T extends { id: string }>({
       }
     }
     if (onRemove) {
+      // The Remove button is a sibling of the option, never a descendant:
+      // option children are presentational to assistive technology, so a
+      // nested button would not be an independently discoverable action.
       return (
-        <div
-          {...optionProps}
-          className={cn(
-            'flex items-center gap-1 rounded-md pr-1 transition-[color]',
-            isSelected && 'bg-primary/10 text-primary',
-            index === activeIndex && 'bg-muted'
-          )}>
-          <button
-            type="button"
+        <div className="flex items-center gap-1 rounded-md pr-1">
+          <div
+            {...optionProps}
             onClick={() => {
               onSelect(item.id)
               setOpen(false)
             }}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted">
+            className={cn(
+              'flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-[color] hover:bg-muted',
+              isSelected && 'bg-primary/10 text-primary',
+              index === activeIndex && 'bg-muted'
+            )}>
             {renderItem(item, isSelected)}
-          </button>
+          </div>
           <button
             type="button"
             aria-label={removeLabel}
