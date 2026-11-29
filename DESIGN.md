@@ -197,6 +197,8 @@ Keyboard focus uses two channels, both colored by `--ring`:
   marks focus.
 - Borderless controls, such as filled, ghost, and link buttons, tabs, and menu-list rows, keep their focus-visible
   fill, text, or underline change alongside the halo.
+- The halo follows the control's corner radius. Text-only controls, such as links, that have no radius of their own
+  add `rounded-sm` so the halo is not square.
 - When another element shows focus for the focused one, such as an input group or search bar around its input, or
   a preview frame inside a card button, that element draws the border and halo, and the focused element opts out.
 - Text fields that are the only control of a transient surface (a popup search, a find overlay, the quick assistant
