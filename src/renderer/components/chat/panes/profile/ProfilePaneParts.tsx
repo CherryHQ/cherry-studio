@@ -121,7 +121,7 @@ export function ProfileStartersSection({
               key={card.key}
               type="button"
               onClick={card.onClick}
-              className="flex items-center gap-2.5 rounded-xl border border-border-subtle px-3 py-2 text-left outline-none transition-colors hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring">
+              className="flex items-center gap-2.5 rounded-xl border border-border-subtle px-3 py-2 text-left transition-colors hover:bg-accent/40 focus-visible:border-ring">
               <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">{card.icon}</span>
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-foreground text-sm">{card.title}</span>
