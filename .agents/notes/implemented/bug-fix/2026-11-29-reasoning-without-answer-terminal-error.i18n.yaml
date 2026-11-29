@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-29-reasoning-without-answer-terminal-error.md
+2026-11-29-reasoning-without-answer-terminal-error.md: b1c6b81b6b7b52dca3fa9996db0b2bc939244766
+2026-11-29-reasoning-without-answer-terminal-error.zh.md: c103e853e1ced97fc05c564ea24e0621bd15dd9c

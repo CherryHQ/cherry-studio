@@ -105,6 +105,58 @@ export function finalizeInterruptedParts(
 }
 
 /**
+ * Whether a terminal assistant message carries a user-visible answer.
+ *
+ * Text counts only when non-empty after trimming. Any non-text/non-reasoning
+ * part (tool calls, files, data cards) counts as visible progress so agent
+ * tool-only turns are not mistaken for the blank-after-reasoning failure
+ * (#19314). `data-retry` is a transient live status stripped before storage
+ * and must not count.
+ */
+export function hasRenderableAnswer(parts: CherryMessagePart[]): boolean {
+  return parts.some((part) => {
+    if (part.type === 'text') return (part.text ?? '').trim().length > 0
+    if (part.type === 'reasoning') return false
+    if (part.type === 'data-retry') return false
+    return true
+  })
+}
+
+/**
+ * Whether a terminal message holds reasoning content but no answer — the
+ * silent blank state from #19314 (reasoning finished, final answer missing).
+ */
+export function isReasoningWithoutAnswer(parts: CherryMessagePart[]): boolean {
+  const hasReasoning = parts.some((part) => part.type === 'reasoning' && (part.text ?? '').trim().length > 0)
+  return hasReasoning && !hasRenderableAnswer(parts)
+}
+
+/**
+ * Retryable terminal error for a clean stream end with no renderable answer.
+ * Shared by the stream manager guard and the persistence fallback so a
+ * reasoning-only `success` can never persist as a silent blank bubble.
+ */
+export function emptyAnswerError(hasReasoning: boolean): {
+  name: string
+  message: string
+  stack: null
+  streamStage: string
+  isRetryable: boolean
+  providerErrorCategory: string
+} {
+  return {
+    name: 'EmptyResponseError',
+    message: hasReasoning
+      ? 'The model finished reasoning but returned no final answer. Regenerate or retry the request.'
+      : 'The model returned an empty response. Regenerate or retry the request.',
+    stack: null,
+    streamStage: 'response-stream',
+    isRetryable: true,
+    providerErrorCategory: 'stream'
+  }
+}
+
+/**
  * Drop parts that carry no renderable content — empty/whitespace-only `text`
  * and `reasoning` parts. The AI SDK accumulator can leave these behind at step
  * boundaries (e.g. a final text step that produced no output); persisting them
