@@ -16,11 +16,16 @@ import { parse } from 'yaml'
 // CJS build script — vitest interops the module.exports fine.
 import {
   assertPrebuiltPackages,
+  getNativeModuleFilters,
+  isMac12Packaging,
   isWin7Packaging,
   keepPackages,
+  MAC12_PREBUILT_ADDONS,
+  prepareLegacyNativeAddons,
   prepareNativeModulesForElectron,
   prepareSystemSpeechHelper,
   prepareWin7NativeAddons,
+  resolveBuildTargetContext,
   resolveElectronHeaderUrl,
   WIN7_PREBUILT_ADDONS
 } from '../packaging/before-pack'
@@ -291,6 +296,40 @@ describe('legacy electron-builder configs and header resolution', () => {
       macAddons.push(addon.packageName)
     })
     expect(macAddons).toEqual([])
+
+    expect(isMac12Packaging(mac12Context)).toBe(true)
+    expect(resolveBuildTargetContext(mac12Context)).toMatchObject({
+      platform: 'darwin',
+      arch: 'arm64',
+      electronVersion: '43.8.13',
+      legacyTarget: 'mac12'
+    })
+
+    const mac12X64Context = {
+      arch: Arch.x64,
+      packager: { projectDir: '/repo', platform: { name: 'mac' }, config: mac12Config }
+    }
+    const mac12Installed: string[] = []
+    await prepareLegacyNativeAddons(
+      mac12X64Context,
+      async (addon: { packageName: string; targetPackageName?: string; version: string }) => {
+        mac12Installed.push(`${addon.packageName}@${addon.version}->${addon.targetPackageName}`)
+      }
+    )
+    expect(mac12Installed).toEqual(['sqlite-vec-darwin-x64@0.1.6->@aiany/sqlite-vec-darwin-x64'])
+    expect(MAC12_PREBUILT_ADDONS).toHaveLength(1)
+
+    const win7Filters = getNativeModuleFilters('win32', 'x64', { legacyTarget: 'win7' })
+    expect(win7Filters).toEqual(
+      expect.arrayContaining([
+        '!**/node_modules/@cursor/sdk-win32-x64/**',
+        '!**/node_modules/@firecrawl/anydoc-win32-x64-msvc/**',
+        '!**/node_modules/@napi-rs/system-ocr-win32-x64-msvc/**',
+        '!**/node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/**'
+      ])
+    )
+    const mac12Filters = getNativeModuleFilters('darwin', 'arm64', { legacyTarget: 'mac12' })
+    expect(mac12Filters).toContain('!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**')
 
     const defaultTools = resolveToolsForTarget({ win7: false })
     expect(defaultTools).toBe(TOOLS)

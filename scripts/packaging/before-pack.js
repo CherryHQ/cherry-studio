@@ -109,6 +109,14 @@ function isWin7Packaging(context) {
 }
 exports.isWin7Packaging = isWin7Packaging
 
+function isMac12Packaging(context) {
+  if (process.env.CHERRY_MAC12_PACKAGING === 'true') return true
+  const platform = platformToArch[context?.packager?.platform?.name]
+  const minimumSystemVersion = context?.packager?.config?.mac?.minimumSystemVersion
+  return platform === 'darwin' && typeof minimumSystemVersion === 'string' && minimumSystemVersion.startsWith('12.')
+}
+exports.isMac12Packaging = isMac12Packaging
+
 function resolveElectronHeaderUrl(context) {
   const override = process.env.CHERRY_ELECTRON_HEADER_URL?.trim()
   if (override) return override
@@ -118,6 +126,17 @@ function resolveElectronHeaderUrl(context) {
   return undefined
 }
 exports.resolveElectronHeaderUrl = resolveElectronHeaderUrl
+
+/** Resolve target platform, architecture, Electron headers, and legacy variant cleanly once. */
+function resolveBuildTargetContext(context) {
+  const arch = context?.arch === Arch.arm64 ? 'arm64' : 'x64'
+  const platform = platformToArch[context?.packager?.platform?.name]
+  const electronVersion = context?.packager?.config?.electronVersion
+  const headerURL = resolveElectronHeaderUrl(context)
+  const legacyTarget = isWin7Packaging(context) ? 'win7' : isMac12Packaging(context) ? 'mac12' : null
+  return { platform, arch, electronVersion, headerURL, legacyTarget }
+}
+exports.resolveBuildTargetContext = resolveBuildTargetContext
 
 /**
  * Pre-Rust-1.78 Windows x64 prebuilt `.node` binaries that do not import Win8+
@@ -149,8 +168,22 @@ const WIN7_PREBUILT_ADDONS = [
 ]
 exports.WIN7_PREBUILT_ADDONS = WIN7_PREBUILT_ADDONS
 
+const MAC12_PREBUILT_ADDONS = [
+  {
+    packageName: 'sqlite-vec-darwin-x64',
+    targetPackageName: '@aiany/sqlite-vec-darwin-x64',
+    version: '0.1.6',
+    tarballUrl: 'https://registry.npmjs.org/sqlite-vec-darwin-x64/-/sqlite-vec-darwin-x64-0.1.6.tgz',
+    sha256: 'ee709fdb5309d2fd593deb851989c672a55c4b87a3542900f3665f0eca44365f',
+    binaryFile: 'vec0.dylib'
+  }
+]
+exports.MAC12_PREBUILT_ADDONS = MAC12_PREBUILT_ADDONS
+
 async function defaultInstallWin7Addon(addon, projectRoot) {
-  const pkgJsonPath = require.resolve(`${addon.packageName}/package.json`, { paths: [projectRoot] })
+  const pkgJsonPath = require.resolve(`${addon.targetPackageName ?? addon.packageName}/package.json`, {
+    paths: [projectRoot]
+  })
   const moduleDir = path.dirname(pkgJsonPath)
   const targetBinary = path.join(moduleDir, addon.binaryFile)
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-win7-addon-'))
@@ -181,6 +214,21 @@ async function defaultInstallWin7Addon(addon, projectRoot) {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 }
+
+async function prepareLegacyNativeAddons(context, installAddonFn = defaultInstallWin7Addon) {
+  const { arch, legacyTarget } = resolveBuildTargetContext(context)
+  const projectRoot = context.packager.projectDir
+  if (legacyTarget === 'win7' && arch === 'x64') {
+    for (const addon of WIN7_PREBUILT_ADDONS) {
+      await installAddonFn(addon, projectRoot)
+    }
+  } else if (legacyTarget === 'mac12' && arch === 'x64') {
+    for (const addon of MAC12_PREBUILT_ADDONS) {
+      await installAddonFn(addon, projectRoot)
+    }
+  }
+}
+exports.prepareLegacyNativeAddons = prepareLegacyNativeAddons
 
 async function prepareWin7NativeAddons(context, installAddonFn = defaultInstallWin7Addon) {
   if (!isWin7Packaging(context) || context.arch !== Arch.x64) return
@@ -225,13 +273,14 @@ async function prepareNativeModulesForElectron(
   // better-sqlite3's binding.gyp skips compilation when a bundled N-API prebuild exists.
   process.env.npm_package_config_node_gyp_force_build = '1'
   const headerURL = resolveElectronHeaderUrl(context)
+  const onlyModules = platform === 'darwin' ? ['better-sqlite3', 'node-mac-permissions'] : ['better-sqlite3']
   try {
     await rebuildFn({
       buildPath: projectRoot,
       electronVersion,
       platform,
       arch,
-      onlyModules: ['better-sqlite3'],
+      onlyModules,
       force: true,
       buildFromSource: true,
       ...(headerURL ? { headerURL } : {})
@@ -300,30 +349,39 @@ function prepareSystemSpeechHelper(
 }
 exports.prepareSystemSpeechHelper = prepareSystemSpeechHelper
 
-const getNativeModuleFilters = (platform, arch) => {
+const getNativeModuleFilters = (platform, arch, options = {}) => {
   const keptPackages = keepPackages(platform, arch)
-  return [
+  const filters = [
     ...packages.filter((name) => !keptPackages.includes(name)).map((name) => `!**/node_modules/${name}/**`),
     `!**/node_modules/better-sqlite3/prebuilds/!(${platform}-${arch}.node)`,
     `!**/node_modules/selection-hook/prebuilds/!(${platform}-${arch})/**`
   ]
+  if (options.legacyTarget === 'win7') {
+    filters.push(
+      '!**/node_modules/@cursor/sdk-win32-x64/**',
+      '!**/node_modules/@firecrawl/anydoc-win32-x64-msvc/**',
+      '!**/node_modules/@napi-rs/system-ocr-win32-x64-msvc/**',
+      '!**/node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/**'
+    )
+  } else if (options.legacyTarget === 'mac12') {
+    filters.push(`!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-${arch}/**`)
+  }
+  return filters
 }
 exports.getNativeModuleFilters = getNativeModuleFilters
 
 exports.default = async function (context) {
-  const arch = context.arch === Arch.arm64 ? 'arm64' : 'x64'
-  const platformName = context.packager.platform.name
-  const platform = platformToArch[platformName]
+  const { platform, arch, electronVersion, headerURL, legacyTarget } = resolveBuildTargetContext(context)
 
   prepareSystemSpeechHelper(context)
 
   await prepareNativeModulesForElectron(context)
-  await prepareWin7NativeAddons(context)
+  await prepareLegacyNativeAddons(context)
   buildSelectionPanel({ platform, arch })
-  buildExternalApp({ platform, arch, packaging: true })
+  buildExternalApp({ platform, arch, packaging: true, electronVersion, headerURL })
   assertPrebuiltPackages(platform, arch)
 
-  const win7 = isWin7Packaging(context)
+  const win7 = legacyTarget === 'win7'
   console.log(`Downloading bundled binaries for ${platform}-${arch}${win7 ? ' (win7 compatible)' : ''}...`)
   execSync(
     `node "${path.join(__dirname, '../download-binaries.js')}" ${platform} ${arch} --packaging${win7 ? ' --win7' : ''}`,
@@ -358,5 +416,5 @@ exports.default = async function (context) {
     .filter((p) => p !== currentPlatformKey)
     .map((p) => '!resources/binaries/' + p + '/**')
 
-  await excludePackages([...getNativeModuleFilters(platform, arch), ...excludeBundledBinaryFilters])
+  await excludePackages([...getNativeModuleFilters(platform, arch, { legacyTarget }), ...excludeBundledBinaryFilters])
 }

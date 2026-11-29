@@ -4,6 +4,8 @@ const { createRequire } = require('node:module')
 const path = require('path')
 
 const { readProjectBuildMetadata, replacePackagedBetterSqlite3 } = require('../linux-native/compat')
+const { resolveBuildTargetContext } = require('./before-pack')
+const { verifyLegacyBinaryAbi } = require('./verify-legacy-abi')
 
 function installComputerUseRuntime(context) {
   const platform = context.electronPlatformName
@@ -50,7 +52,10 @@ function installComputerUseRuntime(context) {
 exports.installComputerUseRuntime = installComputerUseRuntime
 
 exports.default = async function (context) {
-  installComputerUseRuntime(context)
+  const { platform: targetPlatform, arch: targetArch, legacyTarget } = resolveBuildTargetContext(context)
+  if (!legacyTarget) {
+    installComputerUseRuntime(context)
+  }
   const platform = context.packager.platform.name
   if (platform === 'windows') {
     fs.rmSync(path.join(context.appOutDir, 'LICENSE.electron.txt'), { force: true })
@@ -70,5 +75,15 @@ exports.default = async function (context) {
       `Installed GLIBC-compatible better-sqlite3 for linux-${arch} at ${destination} ` +
         `(ABI ${manifest.electronAbi}, ${JSON.stringify(manifest.requirements)})\n`
     )
+  }
+
+  if (legacyTarget === 'win7' || legacyTarget === 'mac12') {
+    verifyLegacyBinaryAbi({
+      appOutDir: context.appOutDir,
+      platform: targetPlatform,
+      arch: targetArch,
+      legacyTarget,
+      resourcesDir: context.packager.getResourcesDir(context.appOutDir)
+    })
   }
 }
