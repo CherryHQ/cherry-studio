@@ -1071,6 +1071,16 @@ export class AgentService {
             this.assertKnowledgeBasesExistTx(tx, newKnowledgeBaseIds)
           }
           this.updateAgentTx(tx, id, updateData)
+          if (updates.modelSessionId) {
+            if (!updates.model) {
+              throw DataApiErrorFactory.invalidOperation('update agent', 'A conversation model is required')
+            }
+            const session = agentSessionService.getConversationById(updates.modelSessionId)
+            if (session.agentId !== id) {
+              throw DataApiErrorFactory.invalidOperation('update agent', 'Conversation belongs to another agent')
+            }
+            agentSessionService.updateTx(tx, session.id, { model: updates.model })
+          }
           // Replace MCP associations if provided
           if (newMcps !== undefined) {
             tx.delete(agentMcpServerTable).where(eq(agentMcpServerTable.agentId, id)).run()
@@ -1101,6 +1111,7 @@ export class AgentService {
       defaultHandlersFor('Agent', id)
     )
 
+    if (updates.modelSessionId) agentSessionService.notifyModelUpdated(updates.modelSessionId)
     const updated = this.getAgent(id)
     if (updated) {
       this.notifyReadModelChange([id], 'projection')

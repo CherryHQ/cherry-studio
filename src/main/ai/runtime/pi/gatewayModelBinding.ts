@@ -6,6 +6,7 @@ import type { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { getPiTraceContext } from '@main/ai/observability'
+import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import { resolveGatewayModelAddress } from '@main/features/apiGateway/utils/models'
 import { isPiCompatibleModel, mapEndpointToPiApi } from '@shared/ai/piModelCompatibility'
 import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
@@ -13,6 +14,7 @@ import type { Provider } from '@shared/data/types/provider'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { getRawModelId } from '@shared/utils/model'
+import { resolveEndpointDialect } from '@shared/utils/provider'
 
 import { resolveEffectiveEndpoint } from '../../provider/endpoint'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from '../../provider/replayRoute'
@@ -37,7 +39,10 @@ export async function createPiGatewayModelBinding(
   onUsage?: (usage: Usage, nativeSessionId: string | undefined, responseId?: string) => void,
   sharedModels?: ModelRuntime,
   onRetry?: (event: RetryPartData, nativeSessionId: string) => void,
-  nativeProviders?: readonly [string, ...string[]]
+  bindingOptions?: {
+    nativeProviders?: readonly [string, ...string[]]
+    transportFailures?: WeakMap<AssistantMessage, RecoverableModelTransportFailure>
+  }
 ): Promise<{
   modelRuntime: ModelRuntime
   model: NonNullable<ReturnType<ModelRuntime['getModel']>>
@@ -55,6 +60,7 @@ export async function createPiGatewayModelBinding(
   const adapterFamily = endpointType ? provider.endpointConfigs?.[endpointType]?.adapterFamily : undefined
   const api = mapEndpointToPiApi(endpointType, adapterFamily) ?? 'openai-completions'
   const gateway = application.get('ApiGatewayService')
+  const { nativeProviders, transportFailures } = bindingOptions ?? {}
   const modelId = formatGatewayModelId(provider.id, getRawModelId(model))
   const modalities: ('text' | 'image')[] = ['text']
   if (
@@ -65,6 +71,16 @@ export async function createPiGatewayModelBinding(
   }
   const [{ InMemoryCredentialStore, createAssistantMessageEventStream }, { ModelRuntime }, streamSimple] =
     await Promise.all([loadPiAi(), loadPiSdk(), loadPiApiStreamSimple(api)])
+  const compat: Record<string, unknown> = {
+    // CherryIN can omit the signature delta on thinking blocks that must be replayed.
+    ...(provider.id === 'cherryin' && api === 'anthropic-messages' ? { allowEmptySignature: true } : {}),
+    // Cherry's endpoint capability overrides pi's always-true stream usage inference
+    // (pi-ai `supportsUsageInStreaming !== false` sends `stream_options.include_usage`).
+    // `stream_options` is chat-completions-only; Responses never carries it.
+    ...(api === 'openai-completions'
+      ? { supportsUsageInStreaming: resolveEndpointDialect(provider, endpointType).streamOptions }
+      : {})
+  }
   const modelRuntime =
     sharedModels ??
     (await ModelRuntime.create({
@@ -90,13 +106,13 @@ export async function createPiGatewayModelBinding(
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: resolveAgentContextWindow(model),
         maxTokens: model.maxOutputTokens ?? 8_192,
-        // CherryIN can omit the signature delta on thinking blocks that must be replayed.
-        ...(provider.id === 'cherryin' && api === 'anthropic-messages' ? { compat: { allowEmptySignature: true } } : {})
+        ...(Object.keys(compat).length > 0 ? { compat } : {})
       }
     ],
     streamSimple: (model, context, options) => {
       const output = createAssistantMessageEventStream()
       void (async () => {
+        let transportFailure: RecoverableModelTransportFailure | undefined
         try {
           options?.signal?.throwIfAborted()
           const pending = getPendingPiReplayMessage(context)
@@ -110,7 +126,8 @@ export async function createPiGatewayModelBinding(
               origin.model,
               undefined,
               modelRuntime,
-              onRetry
+              onRetry,
+              transportFailures ? { transportFailures } : undefined
             )
             const stream = binding.modelRuntime.streamSimple(binding.model, context, options)
             for await (const event of stream) output.push(event)
@@ -134,7 +151,13 @@ export async function createPiGatewayModelBinding(
               traceContext: getPiTraceContext(options?.telemetry),
               onRetryEvent: (event) => {
                 if (options?.sessionId && !options.readOnlyFork) onRetry?.(event, options.sessionId)
-              }
+              },
+              ...(transportFailures &&
+                !options?.readOnlyFork && {
+                  onModelTransportFailure: (failure) => {
+                    transportFailure = failure
+                  }
+                })
             }),
             disableContinuation: true,
             reasoning: undefined,
@@ -149,7 +172,11 @@ export async function createPiGatewayModelBinding(
             }
             output.push(event)
           }
-          output.end(await stream.result())
+          const result = await stream.result()
+          if (transportFailure && !options?.signal?.aborted && result.stopReason === 'error') {
+            transportFailures?.set(result, transportFailure)
+          }
+          output.end(result)
         } catch (cause) {
           const reason = options?.signal?.aborted ? 'aborted' : 'error'
           const error: AssistantMessage = {
@@ -170,6 +197,7 @@ export async function createPiGatewayModelBinding(
             stopReason: reason,
             errorMessage: cause instanceof Error ? cause.message : String(cause)
           }
+          if (transportFailure && reason === 'error') transportFailures?.set(error, transportFailure)
           output.push({ type: 'error', reason, error })
           output.end(error)
         }

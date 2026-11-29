@@ -224,6 +224,11 @@ export class AgentSessionService {
   private readonly sessionUpdated = new Emitter<{ sessionId: string }>()
   readonly onSessionUpdated: Event<{ sessionId: string }> = this.sessionUpdated.event
 
+  notifyModelUpdated(sessionId: string): void {
+    this.notifyReadModelChange([sessionId], 'projection')
+    this.sessionUpdated.fire({ sessionId })
+  }
+
   notifyReadModelChange(
     sessionIds: readonly string[],
     kind: 'membership' | 'projection',
