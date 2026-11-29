@@ -219,6 +219,40 @@ describe('pasteHandling', () => {
     expect(files[0]?.fileTokenSourceId).not.toBe(selectedFile.id)
   })
 
+  it('rejects over-cap long pasted text before any file IPC with a size toast', async () => {
+    // UTF-8 bytes (not chars) cross IPC; 'x' is 1 byte each, so cap+1 chars
+    // exercises the byte guard without exotic unicode. One 50 MiB string is
+    // held for this boundary test only.
+    const clipboardText = 'x'.repeat(FILE_IPC_MAX_BYTES_PER_ENTRY + 1)
+    const preventDefault = vi.fn()
+    const setFiles = vi.fn()
+    const event = {
+      preventDefault,
+      clipboardData: {
+        getData: (type: string) => (type === 'text' ? clipboardText : ''),
+        files: []
+      }
+    } as unknown as ClipboardEvent
+
+    const handled = await pasteHandling.handlePaste(
+      event,
+      ['.txt'],
+      setFiles,
+      true,
+      LONG_TEXT_PASTE_THRESHOLD,
+      undefined,
+      (key) => key
+    )
+
+    expect(handled).toBe(true)
+    expect(preventDefault).toHaveBeenCalled()
+    expect(window.api.file.createTempFile).not.toHaveBeenCalled()
+    expect(window.api.file.write).not.toHaveBeenCalled()
+    expect(window.api.file.get).not.toHaveBeenCalled()
+    expect(setFiles).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenCalledWith('chat.input.file_too_large')
+  })
+
   it('creates a text file instead of attaching an image for rich long clipboard text', async () => {
     const clipboardText = 'x'.repeat(LONG_TEXT_PASTE_THRESHOLD + 1)
     const textFile: FileMetadata = {

@@ -85,6 +85,16 @@ export const handlePaste = async (
         // 长文本直接转文件，阻止默认粘贴
         event.preventDefault()
 
+        // Pre-check UTF-8 bytes before IPC: the whole string crosses via
+        // `File_Write` (structured clone). Over-cap text stays in the editor
+        // path with an explicit toast instead of failing post-transfer.
+        if (new TextEncoder().encode(clipboardText).byteLength > FILE_IPC_MAX_BYTES_PER_ENTRY) {
+          logger.warn('Skipping oversized pasted text', { chars: clipboardText.length })
+          if (t) {
+            toast.info(t('chat.input.file_too_large', { limit: toMiB(FILE_IPC_MAX_BYTES_PER_ENTRY) }))
+          }
+          return true
+        }
         const tempFilePath = await window.api.file.createTempFile('pasted_text.txt')
         await window.api.file.write(tempFilePath, clipboardText)
         const selectedFile = await getFileMetadataByPath(tempFilePath)

@@ -33,11 +33,21 @@ export const FILE_IPC_MAX_BATCH_CREATE_ITEMS = 100
 export const FILE_IPC_MAX_READ_CHUNK_BYTES = 4 * 1024 * 1024
 
 /**
- * Maximum decoded bytes for one `base64` create-entry payload, expressed as
- * data-URL characters: base64 inflates 3 bytes to 4 chars, plus the
- * `data:<mime>;base64,` prefix slack.
+ * Decoded byte size of a `data:<mime>;base64,…` URL, consistent with the
+ * decoder: strips the `data:…;base64,` prefix and subtracts base64 padding
+ * (`=` / `==`) instead of counting it as payload. Used by both the per-entry
+ * base64 guard and the batch-total estimate so a 50 MiB + 1 byte image is
+ * rejected in both places and an exactly-100 MiB mix (50 MiB base64 + 50 MiB
+ * bytes) is accepted.
  */
-const MAX_BASE64_DATA_URL_CHARS = Math.ceil((FILE_IPC_MAX_BYTES_PER_ENTRY * 4) / 3) + 64
+export function decodedBase64DataUrlBytes(dataUrl: string): number {
+  const comma = dataUrl.indexOf(',')
+  const payload = comma === -1 ? dataUrl : dataUrl.slice(comma + 1)
+  let padding = 0
+  if (payload.endsWith('==')) padding = 2
+  else if (payload.endsWith('=')) padding = 1
+  return Math.floor((payload.length * 3) / 4) - padding
+}
 
 /**
  * Single binary payload guard — mirrors the `entityImage.ts`
@@ -48,13 +58,6 @@ const ipcBytesSchema = uint8ArraySchema.refine(
   (data) => data.byteLength <= FILE_IPC_MAX_BYTES_PER_ENTRY,
   'bytes exceed max size'
 )
-
-/** Approximate decoded byte size of a `data:<mime>;base64,…` URL. */
-function decodedBase64Bytes(dataUrl: string): number {
-  const comma = dataUrl.indexOf(',')
-  const payloadChars = comma === -1 ? dataUrl.length : dataUrl.length - comma - 1
-  return Math.floor((payloadChars * 3) / 4)
-}
 
 const fileEntryIdsInputSchema = z.strictObject({
   ids: z.array(FileEntryIdSchema).max(FILE_IPC_MAX_BATCH_IDS)
@@ -105,12 +108,27 @@ const binaryReadResultSchema = z.strictObject({
   contentHash: ContentHashSchema.optional()
 })
 
-const writeIfUnchangedInputSchema = z.strictObject({
-  handle: FileHandleSchema,
-  data: ipcBytesSchema,
-  expectedVersion: FileVersionSchema,
-  expectedContentHash: ContentHashSchema.optional()
-})
+const writeIfUnchangedInputSchema = z
+  .strictObject({
+    handle: FileHandleSchema,
+    data: uint8ArraySchema,
+    expectedVersion: FileVersionSchema,
+    expectedContentHash: ContentHashSchema.optional()
+  })
+  // Entry writes create internal attachments (chat paste, notes images) and
+  // must stay capped. Path writes target user documents — Notes imports and
+  // folder-mode Export repairs legitimately exceed 50 MiB (image-heavy
+  // Markdown saved via the export dialog) — so only entry handles are capped
+  // here; the renderer still pre-checks clipboard sizes before the clone.
+  .superRefine((value, ctx) => {
+    if (value.handle.kind === 'entry' && value.data.byteLength > FILE_IPC_MAX_BYTES_PER_ENTRY) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'bytes exceed max size',
+        path: ['data']
+      })
+    }
+  })
 
 // Fields common to every create-entry source. `cleanupPolicy` is required at
 // all creation surfaces (file-entry-cleanup.md §4.1) — written once here, not
@@ -130,7 +148,7 @@ export const createInternalEntryInputSchema = z.discriminatedUnion('source', [
   createInternalEntryBaseSchema.extend({
     source: z.literal('base64'),
     data: Base64StringSchema.refine(
-      (data) => data.length <= MAX_BASE64_DATA_URL_CHARS,
+      (data) => decodedBase64DataUrlBytes(data) <= FILE_IPC_MAX_BYTES_PER_ENTRY,
       'base64 payload exceeds max size'
     ),
     name: SafeNameSchema.optional()
@@ -162,7 +180,7 @@ const batchCreateInternalEntriesInputSchema = z
     let totalBytes = 0
     for (const item of value.items) {
       if (item.source === 'bytes') totalBytes += item.data.byteLength
-      else if (item.source === 'base64') totalBytes += decodedBase64Bytes(item.data)
+      else if (item.source === 'base64') totalBytes += decodedBase64DataUrlBytes(item.data)
     }
     if (totalBytes > FILE_IPC_MAX_BATCH_BYTES_TOTAL) {
       ctx.addIssue({
