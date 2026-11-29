@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "a23db64a-ce85-49a6-b4ee-3852196c36c5",
+  "id": "4d88b156-e4bf-47b3-894f-cc3662d4128a",
   "prevId": "f60834a2-ff4a-49c4-9be0-c2647b1da2f7",
   "tables": {
     "agent": {
@@ -7316,6 +7316,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "reported_reasoning": {
+          "name": "reported_reasoning",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "parameters": {
           "name": "parameters",
           "type": "text",
@@ -7380,13 +7387,6 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "reported_reasoning": {
-          "name": "reported_reasoning",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         }
       },
