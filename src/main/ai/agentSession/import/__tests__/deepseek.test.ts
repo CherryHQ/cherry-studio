@@ -10,11 +10,11 @@ describe('DeepSeek v3 message trees', () => {
     input.messages.reverse()
     const parsed = parseDeepseekConversation(input)
     expect(parsed.messages.map((item) => [item.id, item.parent_id])).toEqual([
-      [1, null],
-      [3, 1],
-      [2, 1]
+      ['1', null],
+      ['3', '1'],
+      ['2', '1']
     ])
-    expect(parsed.current_message_id).toBe(2)
+    expect(parsed.current_message_id).toBe('2')
     expect(parsed.messages[0].fragments).toEqual([{ type: 'REQUEST', content: 'Remember the word mango' }])
   })
   it.each([
@@ -42,13 +42,48 @@ describe('DeepSeek v3 message trees', () => {
       parseDeepseekConversation({ ...conversation(), title: null, messages: [], current_message_id: null })
     ).toMatchObject({ title: null, messages: [] })
   })
-  it('rejects unknown fragment types and an unavailable selected message', () => {
-    expect(() => parseDeepseekConversation({ ...conversation(), current_message_id: 99 })).toThrow()
+  it('rejects an unavailable selected message but keeps unknown fragments as inert history', () => {
+    expect(() => parseDeepseekConversation({ ...conversation(), current_message_id: '99' })).toThrow()
     expect(() =>
-      parseDeepseekConversation({
-        ...conversation(),
-        messages: [{ ...message(2, null, 'USER', ''), fragments: [{ type: 'FUTURE' }] }]
-      })
+      parseDeepseekConversation({ ...conversation(), current_message_id: 99 as unknown as string })
     ).toThrow()
+    const parsed = parseDeepseekConversation({
+      ...conversation(),
+      messages: [{ ...message(2, null, 'USER', ''), fragments: [{ type: 'FUTURE' }] }]
+    })
+    expect(parsed.messages[0].fragments).toEqual([{ type: 'FUTURE' }])
+  })
+  it('coerces string ids, lowercase roles, numeric timestamps and tolerant fields', () => {
+    const parsed = parseDeepseekConversation({
+      id: 'sample',
+      title: undefined,
+      current_message_id: 2,
+      inserted_at: 1767225600000,
+      updated_at: '2026-01-02T00:00:00Z',
+      messages: [
+        {
+          id: 1,
+          parent_id: null,
+          role: 'user',
+          status: 'finished',
+          inserted_at: 1767225600,
+          fragments: [{ type: 'REQUEST', content: 'hi' }]
+        },
+        {
+          id: '2',
+          parent_id: '1',
+          role: 'ASSISTANT',
+          status: 'TIMEOUT',
+          inserted_at: '2026-01-01T00:00:01Z',
+          fragments: [{ type: 'THINK', content: 'hmm' }]
+        }
+      ]
+    })
+    expect(parsed.messages.map((item) => [item.id, item.parent_id])).toEqual([
+      ['1', null],
+      ['2', '1']
+    ])
+    expect(parsed.current_message_id).toBe('2')
+    expect(parsed.messages[0].role).toBe('USER')
   })
 })
