@@ -1007,6 +1007,43 @@ describe('exportMessageAsMarkdown image pipeline', () => {
     expect(toast.warning).toHaveBeenCalled()
   })
 
+  it('repairs a large saved document (>50 MiB) without dropping the version check (folder)', async () => {
+    // Folder-mode exports via the save dialog legitimately exceed 50 MiB
+    // (image-heavy Markdown). The dangling-link repair targets a path handle,
+    // which is exempt from the entry cap, so the conditional rewrite must
+    // still fire with version + contentHash intact.
+    chooseImageMode.mockResolvedValue('folder')
+    fileApi.save.mockResolvedValue('/tmp/x/large.md')
+    fileApi.write.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('disk full'))
+    mockRepairRoutes()
+    const padding = 'x'.repeat(52 * 1024 * 1024)
+    const message = view([
+      { type: 'text', text: padding },
+      imageFilePart(PNG_1PX, 'entry-a', 'ok.png'),
+      imageFilePart(GIF_1PX, 'entry-b', 'bad.gif', 'image/gif')
+    ])
+
+    await exportMessageAsMarkdown(message, false, undefined, chooseImageMode)
+
+    const savedMarkdown = fileApi.save.mock.calls[0][1] as string
+    expect(savedMarkdown.length).toBeGreaterThan(50 * 1024 * 1024)
+    const rewrite = ipcApiRequest.mock.calls.find((call) => call[0] === 'file.write_if_unchanged')
+    expect(rewrite).toBeDefined()
+    const input = rewrite![1] as {
+      handle: unknown
+      data: Uint8Array
+      expectedVersion: unknown
+      expectedContentHash: unknown
+    }
+    expect(input.handle).toEqual({ kind: 'path', path: '/tmp/x/large.md' })
+    expect(input.expectedVersion).toEqual({ mtime: 1000, size: 100 })
+    expect(input.expectedContentHash).toBe('xxh3-64:00000000deadbeef')
+    const repaired = new TextDecoder().decode(input.data)
+    expect(repaired.length).toBeGreaterThan(50 * 1024 * 1024)
+    expect(repaired).not.toContain('bad.gif')
+    expect(toast.warning).toHaveBeenCalled()
+  })
+
   it('strips every occurrence of a deduped failed image (folder)', async () => {
     chooseImageMode.mockResolvedValue('folder')
     fileApi.save.mockResolvedValue('/tmp/x/a.md')

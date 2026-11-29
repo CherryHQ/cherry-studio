@@ -72,6 +72,14 @@ export async function buildFilePartsForAttachments(attachments: ComposerAttachme
         `Cannot send attachment "${attachment.origin_name || attachment.name}": it has no file path or image data`
       )
     }
+    // Size preflight before the first IPC: `createInternalEntry` copies bytes
+    // and inserts a row that no sweep reclaims, so an over-cap blob rejected
+    // mid-batch would otherwise strand the sibling path entries it raced.
+    if (attachment.blob && attachment.blob.size > FILE_IPC_MAX_BYTES_PER_ENTRY) {
+      throw new Error(
+        `Cannot send attachment "${attachment.origin_name || attachment.name}": it exceeds the ${FILE_IPC_MAX_BYTES_PER_ENTRY / (1024 * 1024)} MiB size limit`
+      )
+    }
     return attachment.path
   })
   return Promise.all(
