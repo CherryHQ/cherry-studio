@@ -604,4 +604,24 @@ describe('UserAccountPanel', () => {
 
     expect(await screen.findByRole('menuitem', { name: /去订阅/ })).toBeInTheDocument()
   })
+
+  it('closes the menu when the header Retry recovers to signed-in, so focus does not drop with the removed item', async () => {
+    let attempts = 0
+    request.mockImplementation(async (route) => {
+      if (route === 'cherry_cloud.status.get' || route === 'cherry_cloud.account.get') {
+        return ++attempts === 1
+          ? { ok: false, error: { code: 'INTERNAL', message: 'failed' } }
+          : { ok: true, data: receiptFor(session, plans) }
+      }
+      return { ok: true, data: undefined }
+    })
+    const user = userEvent.setup()
+    const onRequestClose = vi.fn()
+
+    renderAccount(<UserAccountPanel onRequestClose={onRequestClose} />)
+    const retries = await screen.findAllByRole('menuitem', { name: /重试/ })
+    await user.click(retries[retries.length - 1])
+
+    await waitFor(() => expect(onRequestClose).toHaveBeenCalledOnce())
+  })
 })

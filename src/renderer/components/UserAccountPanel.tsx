@@ -1,5 +1,5 @@
 import { ChevronRight, CreditCard, Gauge, LogIn, RotateCcw, Settings } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -125,6 +125,16 @@ export function UserAccountPanel({
       }
     }
   }
+  // Retry recovering to a signed-in status removes the focused Retry item. Radix does not move focus to a
+  // replacement, so close the menu instead: focus returns to its trigger.
+  const retryActivatedRef = useRef(false)
+  const cloudHeaderActionRemoved = isCloudSignedIn
+  useEffect(() => {
+    if (cloudHeaderActionRemoved && retryActivatedRef.current) {
+      retryActivatedRef.current = false
+      onRequestClose?.()
+    }
+  }, [cloudHeaderActionRemoved, onRequestClose])
   const cloudHeaderAction: {
     label: string
     loading: boolean
@@ -143,7 +153,10 @@ export function UserAccountPanel({
         ? {
             label: t('common.retry'),
             loading: false,
-            onClick: loadCloudStatus,
+            onClick: async () => {
+              retryActivatedRef.current = true
+              await loadCloudStatus()
+            },
             icon: <RotateCcw className="!text-muted-foreground size-4" aria-hidden />
           }
         : !isGlobalEdition

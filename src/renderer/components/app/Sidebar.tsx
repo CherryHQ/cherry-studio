@@ -88,6 +88,7 @@ export default function Sidebar({
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const openingNotificationsRef = useRef(false)
+  const feedbackReturnFocusRef = useRef<HTMLElement | null>(null)
   const pendingMenuActionRef = useRef<(() => void | Promise<void>) | null>(null)
   const [hoverVisible, setHoverVisible] = useState(false)
   const activeSidebarWidth = previewSidebarWidth ?? sidebarWidth
@@ -116,16 +117,28 @@ export default function Sidebar({
 
   const avatar = useAvatar()
   const showSubscribeDot = useCherryCloudSubscribeReminder()
+  const runPendingMenuAction = useCallback(() => {
+    const action = pendingMenuActionRef.current
+    if (!action) return
+    pendingMenuActionRef.current = null
+    window.setTimeout(() => {
+      void Promise.resolve()
+        .then(action)
+        .catch((error) => logger.error('Failed to run help menu action', error as Error))
+    }, 0)
+  }, [])
   const handleUserMenuOpenChange = useCallback(
     (open: boolean) => {
       if (open) {
         openingNotificationsRef.current = false
-        pendingMenuActionRef.current = null
+        // Reopening inside the exit animation can keep the old content mounted so onCloseAutoFocus never
+        // fires. A committed action still runs exactly once.
+        runPendingMenuAction()
       }
       setUserMenuOpen(open)
       if (!open && layout === 'hidden') setHoverVisible(false)
     },
-    [layout]
+    [layout, runPendingMenuAction]
   )
   useEffect(() => {
     if (!userMenuOpen) return
@@ -182,14 +195,9 @@ export default function Sidebar({
         }
         // Help actions open popups: run them only now, after the exit animation and focus restore, so the
         // popup does not capture a closing menu item as its previously focused element.
-        const action = pendingMenuActionRef.current
-        if (action) {
-          pendingMenuActionRef.current = null
-          event.preventDefault()
-          void Promise.resolve()
-            .then(action)
-            .catch((error) => logger.error('Failed to run help menu action', error as Error))
-        }
+        // Radix restores focus to the trigger right after this callback; the action is queued behind it so
+        // the popup captures the trigger, not a closing menu item, as the element to return focus to.
+        runPendingMenuAction()
       }}
       onClick={(event) => event.stopPropagation()}>
       <UserAccountPanel
@@ -296,6 +304,7 @@ export default function Sidebar({
   )
 
   const handleOpenFeedback = useCallback(() => {
+    feedbackReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setFeedbackDialogMounted(true)
     setFeedbackOpen(true)
   }, [])
@@ -362,7 +371,22 @@ export default function Sidebar({
       )}
       {feedbackDialogMounted ? (
         <Suspense fallback={null}>
-          <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} />
+          <FeedbackDialog
+            open={feedbackOpen}
+            onOpenChange={(next) => {
+              setFeedbackOpen(next)
+              if (!next) {
+                const target = feedbackReturnFocusRef.current
+                feedbackReturnFocusRef.current = null
+                // After the dialog's own focus restore, make sure focus is back on the avatar, not on body.
+                window.setTimeout(() => {
+                  if (target?.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+                    target.focus()
+                  }
+                }, 0)
+              }
+            }}
+          />
         </Suspense>
       ) : null}
     </div>
