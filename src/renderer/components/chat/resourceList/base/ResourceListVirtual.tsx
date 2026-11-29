@@ -115,7 +115,10 @@ function isSectionVirtualGroup(group: ResourceListVirtualGroupData) {
 
 function getListViewportClassName() {
   return cn(
-    '[contain:layout_paint]',
+    // The active option shows focus for the listbox.
+    'outline-none [contain:layout_paint]',
+    // Sortable row shells take focus, so their halo follows the row radius.
+    '[&_[aria-roledescription=draggable]]:rounded-lg',
     '[&>div>div>[data-index]]:transition-transform [&>div>div>[data-index]]:duration-200 [&>div>div>[data-index]]:ease-out',
     'motion-reduce:[&>div>div>[data-index]]:transition-none [&[data-virtual-scrolling=true]>div>div>[data-index]]:transition-none',
     '[&:has([data-dragging=true])>div>div>[data-index]]:transition-none',
@@ -526,13 +529,14 @@ export function VirtualItems<T extends ResourceListItemBase>({
         role="listbox"
         groups={groups}
         className={getListViewportClassName()}
-        contentProps={{ className: cn('pt-0.5 pr-2 pb-1.5', className) }}
+        // The cancelled 3px left padding keeps row focus halos inside the viewport clip.
+        contentProps={{ className: cn('pt-0.5 pr-2 pb-1.5 pl-[3px]', className) }}
         scrollerProps={{
           'aria-label': ariaLabel,
           onKeyDown: handleListboxKeyDown,
           tabIndex: 0
         }}
-        scrollAreaClassName="-mr-2 min-h-0 flex-1"
+        scrollAreaClassName="-mr-2 -ml-[3px] min-h-0 flex-1"
         autoHideScrollbar
         scrollHideDelay={1200}
         getItemKey={getVirtualRowKey}
@@ -778,13 +782,14 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
         role="listbox"
         groups={groups}
         className={getListViewportClassName()}
-        contentProps={{ className: cn('pt-0.5 pr-2 pb-1.5', className) }}
+        // The cancelled 3px left padding keeps row focus halos inside the viewport clip.
+        contentProps={{ className: cn('pt-0.5 pr-2 pb-1.5 pl-[3px]', className) }}
         scrollerProps={{
           'aria-label': ariaLabel,
           onKeyDown: handleListboxKeyDown,
           tabIndex: 0
         }}
-        scrollAreaClassName="-mr-2 min-h-0 flex-1"
+        scrollAreaClassName="-mr-2 -ml-[3px] min-h-0 flex-1"
         autoHideScrollbar
         scrollHideDelay={1200}
         getItemKey={getVirtualRowKey}
