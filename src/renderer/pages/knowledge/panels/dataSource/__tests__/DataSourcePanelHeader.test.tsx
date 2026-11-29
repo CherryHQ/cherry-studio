@@ -90,6 +90,7 @@ describe('DataSourcePanelHeader', () => {
     await user.click(trigger)
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
     const menu = await screen.findByRole('menu')
+    expect(document.getElementById(trigger.getAttribute('aria-controls') as string)).toBe(menu)
     const items = screen.getAllByRole('menuitem')
     expect(items).toHaveLength(4)
     await waitFor(() => expect(items[0]).toHaveFocus())
