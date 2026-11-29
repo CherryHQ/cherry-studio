@@ -33,20 +33,26 @@ export const ActionMenu: FC<ActionMenuProps> = ({ show, position, items, onClose
         onClose()
       }
     }
+    // Capture phase, so Escape and Tab are handled here before an enclosing Dialog or find bar sees them.
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
         if (onEscape) {
           onEscape()
         } else {
           onClose()
         }
+      } else if (e.key === 'Tab') {
+        // The menu is portaled to the body, so Tab would leave it open behind the focus move.
+        onClose()
       }
     }
     document.addEventListener('mousedown', onDocMouseDown)
-    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('keydown', onKeyDown, true)
     return () => {
       document.removeEventListener('mousedown', onDocMouseDown)
-      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('keydown', onKeyDown, true)
     }
   }, [show, onClose, onEscape])
 

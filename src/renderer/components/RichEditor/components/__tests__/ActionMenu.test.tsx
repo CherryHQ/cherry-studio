@@ -29,6 +29,31 @@ describe('ActionMenu', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
+  it('closes on Tab so the portaled menu is not left open behind the focus move', async () => {
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    render(<ActionMenu show position={{ x: 10, y: 10 }} items={items} onClose={onClose} />)
+    await user.keyboard('{Tab}')
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not let Escape reach an enclosing dialog or find bar', async () => {
+    const user = userEvent.setup()
+    const outer = vi.fn()
+    const onClose = vi.fn()
+    render(
+      <div onKeyDown={outer}>
+        <ActionMenu show position={{ x: 10, y: 10 }} items={items} onClose={onClose} />
+      </div>
+    )
+    const outerListener = vi.fn()
+    document.addEventListener('keydown', outerListener)
+    await user.keyboard('{Escape}')
+    document.removeEventListener('keydown', outerListener)
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(outerListener).not.toHaveBeenCalled()
+  })
+
   it('calls onEscape instead of onClose on Escape when provided', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()

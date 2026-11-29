@@ -9,11 +9,13 @@ import {
   ColFlex,
   EmojiAvatar,
   Input,
-  MenuItem,
-  MenuList,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   Popover,
+  PopoverAnchor,
   PopoverContent,
-  PopoverTrigger,
   RowFlex,
   Tooltip
 } from '@cherrystudio/ui'
@@ -27,8 +29,6 @@ import { isEmoji } from '@renderer/utils/naming'
 
 import { EmojiPicker } from './EmojiPicker'
 
-type AvatarPopoverView = 'menu' | 'emoji'
-
 const PROFILE_AVATAR_SIZE = 80
 
 export function UserProfileEditor() {
@@ -36,9 +36,13 @@ export function UserProfileEditor() {
   const [isEditingUserName, setIsEditingUserName] = useState(false)
   const [isSavingUserName, setIsSavingUserName] = useState(false)
   const [userNameDraft, setUserNameDraft] = useState(userName)
-  const [avatarPopoverOpen, setAvatarPopoverOpen] = useState(false)
-  const [avatarPopoverView, setAvatarPopoverView] = useState<AvatarPopoverView>('menu')
+  // The avatar button opens an action menu (menu semantics). Choosing "emoji" opens the picker as its
+  // own dialog popover anchored to the same button, so the two never share one popup.
+  const [avatarMenuOpen, setAvatarMenuOpen] = useState(false)
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const avatarButtonRef = useRef<HTMLButtonElement>(null)
+  const emojiPickerPendingRef = useRef(false)
   const { t } = useTranslation()
   const avatar = useAvatar()
 
@@ -69,8 +73,7 @@ export function UserProfileEditor() {
   const handleEmojiClick = async (emoji: string) => {
     try {
       await ipcApi.request('profile.set_avatar', { kind: 'emoji', emoji })
-      setAvatarPopoverOpen(false)
-      setAvatarPopoverView('menu')
+      setEmojiPickerOpen(false)
     } catch (error: any) {
       toast.error(error.message)
     }
@@ -79,8 +82,7 @@ export function UserProfileEditor() {
   const handleReset = async () => {
     try {
       await ipcApi.request('profile.set_avatar', { kind: 'default' })
-      setAvatarPopoverOpen(false)
-      setAvatarPopoverView('menu')
+      setEmojiPickerOpen(false)
     } catch (error: any) {
       toast.error(error.message)
     }
@@ -99,8 +101,7 @@ export function UserProfileEditor() {
     try {
       const data = await prepareEntityImageBytes(file, area)
       await ipcApi.request('profile.set_avatar', { kind: 'image', data })
-      setAvatarPopoverOpen(false)
-      setAvatarPopoverView('menu')
+      setEmojiPickerOpen(false)
     } catch (error: any) {
       toast.error(error.message)
     }
@@ -108,67 +109,82 @@ export function UserProfileEditor() {
 
   return (
     <ColFlex className="items-center gap-3 py-4">
-      <Popover
-        open={avatarPopoverOpen}
-        onOpenChange={(visible) => {
-          setAvatarPopoverOpen(visible)
-          if (!visible) setAvatarPopoverView('menu')
-        }}>
-        <PopoverTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            aria-label={t('common.avatar')}
-            className="group relative size-20 min-h-20 shrink-0 rounded-full p-0 text-foreground shadow-none hover:bg-transparent hover:text-foreground focus-visible:bg-transparent">
-            {isEmoji(avatar) ? (
-              <EmojiAvatar size={PROFILE_AVATAR_SIZE} fontSize={40} className="rounded-full">
-                {avatar}
-              </EmojiAvatar>
-            ) : (
-              <Avatar className="size-20 rounded-full">
-                <AvatarImage src={avatar} className="object-cover" />
-              </Avatar>
-            )}
-            <span className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-full bg-background/70 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-              <Camera className="size-5" aria-hidden />
-            </span>
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent className="w-auto p-2" align="center" sideOffset={6}>
-          {avatarPopoverView === 'emoji' ? (
-            <EmojiPicker onEmojiClick={handleEmojiClick} />
-          ) : (
-            <div className="w-40">
-              <input
-                ref={fileInputRef}
-                className="hidden"
-                type="file"
-                accept="image/png, image/jpeg, image/gif, image/webp"
-                onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  event.target.value = ''
-                  if (file) void handleUploadAvatar(file)
-                }}
-              />
-              <MenuList menu>
-                <MenuItem
-                  icon={<ImageUp aria-hidden />}
-                  label={t('settings.general.image_upload')}
-                  onClick={() => fileInputRef.current?.click()}
-                />
-                <MenuItem
-                  icon={<Smile aria-hidden />}
-                  label={t('settings.general.emoji_picker')}
-                  onClick={() => setAvatarPopoverView('emoji')}
-                />
-                <MenuItem
-                  icon={<RotateCcw aria-hidden />}
-                  label={t('settings.general.avatar.reset')}
-                  onClick={() => void handleReset()}
-                />
-              </MenuList>
-            </div>
-          )}
+      <input
+        ref={fileInputRef}
+        className="hidden"
+        type="file"
+        accept="image/png, image/jpeg, image/gif, image/webp"
+        onChange={(event) => {
+          const file = event.target.files?.[0]
+          event.target.value = ''
+          if (file) void handleUploadAvatar(file)
+        }}
+      />
+      <Popover open={emojiPickerOpen} onOpenChange={setEmojiPickerOpen}>
+        <PopoverAnchor asChild>
+          <div className="relative size-20 shrink-0">
+            <DropdownMenu open={avatarMenuOpen} onOpenChange={setAvatarMenuOpen}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  ref={avatarButtonRef}
+                  type="button"
+                  variant="ghost"
+                  aria-label={t('common.avatar')}
+                  className="group relative size-20 min-h-20 shrink-0 rounded-full p-0 text-foreground shadow-none hover:bg-transparent hover:text-foreground focus-visible:bg-transparent">
+                  {isEmoji(avatar) ? (
+                    <EmojiAvatar size={PROFILE_AVATAR_SIZE} fontSize={40} className="rounded-full">
+                      {avatar}
+                    </EmojiAvatar>
+                  ) : (
+                    <Avatar className="size-20 rounded-full">
+                      <AvatarImage src={avatar} className="object-cover" />
+                    </Avatar>
+                  )}
+                  <span className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-full bg-background/70 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                    <Camera className="size-5" aria-hidden />
+                  </span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="center"
+                sideOffset={6}
+                className="w-40"
+                onCloseAutoFocus={(event) => {
+                  // The picker takes focus when it opens; do not pull it back to the avatar button first.
+                  if (emojiPickerPendingRef.current) {
+                    emojiPickerPendingRef.current = false
+                    event.preventDefault()
+                  }
+                }}>
+                <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
+                  <ImageUp aria-hidden />
+                  {t('settings.general.image_upload')}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    emojiPickerPendingRef.current = true
+                    setEmojiPickerOpen(true)
+                  }}>
+                  <Smile aria-hidden />
+                  {t('settings.general.emoji_picker')}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void handleReset()}>
+                  <RotateCcw aria-hidden />
+                  {t('settings.general.avatar.reset')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </PopoverAnchor>
+        <PopoverContent
+          className="w-auto p-2"
+          align="center"
+          sideOffset={6}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            avatarButtonRef.current?.focus()
+          }}>
+          <EmojiPicker onEmojiClick={handleEmojiClick} />
         </PopoverContent>
       </Popover>
       {isEditingUserName ? (

@@ -709,9 +709,14 @@ vi.mock('@cherrystudio/ui', async () => {
       }
       return React.createElement('div', triggerProps, children)
     },
-    PopoverContent: ({ children, align, onEscapeKeyDown: _onEscapeKeyDown, side, sideOffset, ...props }) => {
+    PopoverContent: ({ children, align, asChild, onEscapeKeyDown: _onEscapeKeyDown, side, sideOffset, ...props }) => {
       const context = React.useContext(PopoverContext)
-      return context.open ? React.createElement('div', { ...props, 'data-testid': 'popover-content' }, children) : null
+      if (!context.open) return null
+      // Like Radix `asChild`: the child element is the popup, so its own props win.
+      if (asChild && React.isValidElement(children)) {
+        return React.cloneElement(children, { ...props, 'data-testid': 'popover-content', ...children.props })
+      }
+      return React.createElement('div', { ...props, 'data-testid': 'popover-content' }, children)
     },
     MenuList: ({ children, menu, ...props }) =>
       React.createElement(
@@ -1088,7 +1093,15 @@ vi.mock('@cherrystudio/ui', async () => {
     Popover: ({ children, ...props }) => React.createElement('div', { ...props, 'data-testid': 'popover' }, children),
     PopoverTrigger: ({ children, ...props }) =>
       React.createElement('div', { ...props, 'data-testid': 'popover-trigger' }, children),
-    PopoverContent: ({ align, children, onEscapeKeyDown: _onEscapeKeyDown, side, sideOffset, ...props }) =>
+    PopoverContent: ({
+      align,
+      asChild: _asChild,
+      children,
+      onEscapeKeyDown: _onEscapeKeyDown,
+      side,
+      sideOffset,
+      ...props
+    }) =>
       React.createElement(
         'div',
         {

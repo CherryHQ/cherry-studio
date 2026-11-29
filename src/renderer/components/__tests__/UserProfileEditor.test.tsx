@@ -1,8 +1,6 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type ReactType from 'react'
-import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as ImageUtils from '@renderer/utils/image'
@@ -11,90 +9,8 @@ const mocks = vi.hoisted(() => ({
   ipcRequest: vi.fn(async (): Promise<unknown> => undefined)
 }))
 
-type PopoverContextValue = {
-  open: boolean
-  onOpenChange?: (open: boolean) => void
-}
-
-vi.mock('@cherrystudio/ui', () => {
-  const React = require('react') as typeof ReactType
-  const PopoverContext = React.createContext<PopoverContextValue>({ open: false })
-
-  return {
-    Avatar: ({ children, ...props }: { children?: ReactNode; [key: string]: unknown }) => (
-      <div data-testid="avatar" {...props}>
-        {children}
-      </div>
-    ),
-    AvatarImage: ({ src, ...props }: { src?: string; [key: string]: unknown }) => (
-      <img data-testid="avatar-image" src={src} alt="" {...props} />
-    ),
-    Button: ({ children, loading, ...props }: { children?: ReactNode; loading?: boolean; [key: string]: unknown }) => (
-      <button type="button" aria-busy={loading || undefined} disabled={loading || undefined} {...props}>
-        {children}
-      </button>
-    ),
-    ColFlex: ({ children, ...props }: { children?: ReactNode; [key: string]: unknown }) => (
-      <div data-testid="col-flex" {...props}>
-        {children}
-      </div>
-    ),
-    EmojiAvatar: ({ children, ...props }: { children?: ReactNode; [key: string]: unknown }) => (
-      <div data-testid="emoji-avatar" {...props}>
-        {children}
-      </div>
-    ),
-    Input: (props: { [key: string]: unknown }) => <input {...props} />,
-    MenuList: ({ children, menu, ...props }: { children?: ReactNode; menu?: boolean; [key: string]: unknown }) => (
-      <div role={menu ? 'menu' : undefined} {...props}>
-        {children}
-      </div>
-    ),
-    MenuItem: ({
-      icon,
-      label,
-      onClick,
-      ...props
-    }: {
-      icon?: ReactNode
-      label?: ReactNode
-      onClick?: () => void
-      [key: string]: unknown
-    }) => (
-      <button type="button" role="menuitem" onClick={onClick} {...props}>
-        {icon}
-        <span>{label}</span>
-      </button>
-    ),
-    Popover: ({
-      children,
-      onOpenChange,
-      open
-    }: {
-      children?: ReactNode
-      onOpenChange?: (open: boolean) => void
-      open?: boolean
-    }) => <PopoverContext value={{ open: Boolean(open), onOpenChange }}>{children}</PopoverContext>,
-    PopoverContent: ({ children }: { children?: ReactNode }) => {
-      const context = React.use(PopoverContext)
-      return context.open ? <div data-testid="popover-content">{children}</div> : null
-    },
-    PopoverTrigger: ({ children }: { children: ReactNode }) => {
-      const context = React.use(PopoverContext)
-      return (
-        <div data-testid="popover-trigger" onClick={() => context.onOpenChange?.(true)}>
-          {children}
-        </div>
-      )
-    },
-    RowFlex: ({ children, ...props }: { children?: ReactNode; [key: string]: unknown }) => (
-      <div data-testid="row-flex" {...props}>
-        {children}
-      </div>
-    ),
-    Tooltip: ({ children }: { children?: ReactNode }) => children
-  }
-})
+// Real @cherrystudio/ui: the menu, focus and Escape behavior under test live in the primitives.
+vi.unmock('@cherrystudio/ui')
 
 vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: mocks.ipcRequest }
@@ -183,12 +99,12 @@ describe('UserProfileEditor', () => {
   it('accepts and uploads a WebP avatar as raw bytes via profile.set_avatar', async () => {
     render(<UserProfileEditor />)
 
-    fireEvent.click(screen.getByTestId('popover-trigger'))
+    await userEvent.click(screen.getByRole('button', { name: 'common.avatar' }))
 
     const file = Object.assign(new File(['webp'], 'a.webp', { type: 'image/webp' }), {
       arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer
     })
-    const input = screen.getByTestId('popover-content').querySelector('input[type="file"]') as HTMLInputElement
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
     expect(input.accept.split(/,\s*/)).toContain('image/webp')
     fireEvent.change(input, { target: { files: [file] } })
 
@@ -203,9 +119,9 @@ describe('UserProfileEditor', () => {
   it('frames the user avatar in a round crop and saves nothing when it is cancelled', async () => {
     cropAvatar.mockResolvedValue(null)
     render(<UserProfileEditor />)
-    fireEvent.click(screen.getByTestId('popover-trigger'))
+    await userEvent.click(screen.getByRole('button', { name: 'common.avatar' }))
     const file = new File(['webp'], 'a.webp', { type: 'image/webp' })
-    const input = screen.getByTestId('popover-content').querySelector('input[type="file"]') as HTMLInputElement
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [file] } })
 
     await waitFor(() => expect(cropAvatar).toHaveBeenCalledWith({ file, shape: 'round' }))
@@ -215,13 +131,13 @@ describe('UserProfileEditor', () => {
   it('rejects an oversize avatar at pick time without calling profile.set_avatar', async () => {
     render(<UserProfileEditor />)
 
-    fireEvent.click(screen.getByTestId('popover-trigger'))
+    await userEvent.click(screen.getByRole('button', { name: 'common.avatar' }))
 
     const file = Object.assign(new File(['png'], 'a.png', { type: 'image/png' }), {
       arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer
     })
     Object.defineProperty(file, 'size', { value: 11 * 1024 * 1024 })
-    const input = screen.getByTestId('popover-content').querySelector('input[type="file"]') as HTMLInputElement
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [file] } })
 
     await waitFor(() => {
@@ -236,5 +152,44 @@ describe('UserProfileEditor', () => {
     render(<UserProfileEditor />)
     expect(screen.getByRole('button', { name: 'common.avatar' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'settings.general.user_name.label' })).toBeInTheDocument()
+  })
+  it('makes the avatar button a menu trigger that controls a role="menu" element', async () => {
+    const user = userEvent.setup()
+    render(<UserProfileEditor />)
+    const trigger = screen.getByRole('button', { name: 'common.avatar' })
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
+
+    await user.click(trigger)
+    const menu = await screen.findByRole('menu')
+    expect(document.getElementById(trigger.getAttribute('aria-controls') as string)).toBe(menu)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('opens the emoji picker as its own dialog and returns focus to the avatar button on Escape', async () => {
+    const user = userEvent.setup()
+    render(<UserProfileEditor />)
+    const trigger = screen.getByRole('button', { name: 'common.avatar' })
+    await user.click(trigger)
+    await user.click(await screen.findByRole('menuitem', { name: 'settings.general.emoji_picker' }))
+
+    expect(await screen.findByTestId('emoji-picker')).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toContainElement(screen.getByTestId('emoji-picker'))
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('emoji-picker')).not.toBeInTheDocument())
+    await waitFor(() => expect(trigger).toHaveFocus())
+  })
+
+  it('keeps the file input mounted after the menu closes so a picked file is still handled', async () => {
+    const user = userEvent.setup()
+    render(<UserProfileEditor />)
+    await user.click(screen.getByRole('button', { name: 'common.avatar' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'settings.general.image_upload' }))
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+
+    const file = new File(['webp'], 'a.webp', { type: 'image/webp' })
+    fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, { target: { files: [file] } })
+    await waitFor(() => expect(cropAvatar).toHaveBeenCalledWith({ file, shape: 'round' }))
   })
 })
