@@ -246,6 +246,9 @@ export function buildKiloConfig(
   const model = { ...v2Provider.models[resolved.model] }
   delete model.modelID
   if (model.settings) {
+    // Kilo V1 reads this capability flag and Cherry uses it to restore the toggle.
+    // OpenCode V2 must continue omitting it, so add it only during V1 conversion.
+    model.reasoning = true
     model.options = model.settings
     delete model.settings
   }
