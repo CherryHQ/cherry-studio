@@ -67,14 +67,14 @@ describe('LanguagePicker', () => {
 
   it('renders selected language emoji and label in trigger', () => {
     render(<LanguagePicker value="en-us" onChange={vi.fn()} />)
-    const trigger = screen.getByRole('button', { expanded: false })
+    const trigger = screen.getByRole('combobox', { expanded: false })
     expect(trigger.textContent).toContain('English')
     expect(trigger.textContent).toContain('🇬🇧')
   })
 
   it('opens listbox on trigger click and excludes UNKNOWN', () => {
     render(<LanguagePicker value="en-us" onChange={vi.fn()} />)
-    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    fireEvent.click(screen.getByRole('combobox', { expanded: false }))
 
     const listbox = screen.getByRole('listbox')
     const options = screen.getAllByRole('option')
@@ -86,7 +86,7 @@ describe('LanguagePicker', () => {
   it('calls onChange with selected langCode and closes dropdown', () => {
     const onChange = vi.fn()
     render(<LanguagePicker value="en-us" onChange={onChange} />)
-    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    fireEvent.click(screen.getByRole('combobox', { expanded: false }))
 
     const chineseOption = screen.getAllByRole('option').find((o) => o.textContent?.includes('Chinese'))
     fireEvent.click(chineseOption!)
@@ -97,7 +97,7 @@ describe('LanguagePicker', () => {
 
   it('marks currently selected option with aria-selected', () => {
     render(<LanguagePicker value="zh-cn" onChange={vi.fn()} />)
-    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    fireEvent.click(screen.getByRole('combobox', { expanded: false }))
 
     const options = screen.getAllByRole('option')
     const selected = options.find((o) => o.getAttribute('aria-selected') === 'true')
@@ -107,14 +107,50 @@ describe('LanguagePicker', () => {
     expect(unselected).toHaveLength(2)
   })
 
+  it('supports arrow keys, Home/End and Enter selection via activedescendant', () => {
+    const onChange = vi.fn()
+    render(<LanguagePicker value="en-us" onChange={onChange} />)
+    fireEvent.click(screen.getByRole('combobox', { expanded: false }))
+
+    const listbox = screen.getByRole('listbox')
+    const options = screen.getAllByRole('option')
+    // selected option (English, index 0) is active on open
+    expect(listbox).toHaveAttribute('aria-activedescendant', options[0].id)
+
+    fireEvent.keyDown(listbox, { key: 'ArrowDown' })
+    expect(listbox).toHaveAttribute('aria-activedescendant', options[1].id)
+    fireEvent.keyDown(listbox, { key: 'End' })
+    expect(listbox).toHaveAttribute('aria-activedescendant', options[2].id)
+    fireEvent.keyDown(listbox, { key: 'ArrowDown' })
+    // wraps to the first option
+    expect(listbox).toHaveAttribute('aria-activedescendant', options[0].id)
+    fireEvent.keyDown(listbox, { key: 'Home' })
+    expect(listbox).toHaveAttribute('aria-activedescendant', options[0].id)
+    fireEvent.keyDown(listbox, { key: 'ArrowDown' })
+    fireEvent.keyDown(listbox, { key: 'Enter' })
+
+    expect(onChange).toHaveBeenCalledWith('zh-cn')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  })
+
+  it('supports typeahead over language labels', () => {
+    render(<LanguagePicker value="en-us" onChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('combobox', { expanded: false }))
+
+    const listbox = screen.getByRole('listbox')
+    const options = screen.getAllByRole('option')
+    fireEvent.keyDown(listbox, { key: 'j' })
+    expect(listbox).toHaveAttribute('aria-activedescendant', options[2].id)
+  })
+
   it('disables trigger when disabled prop is set', () => {
     render(<LanguagePicker value="en-us" onChange={vi.fn()} disabled />)
-    expect(screen.getByRole('button', { expanded: false })).toBeDisabled()
+    expect(screen.getByRole('combobox', { expanded: false })).toBeDisabled()
   })
 
   it('falls back to UNKNOWN display when value is not in the language list', () => {
     render(<LanguagePicker value={'xx-xx'} onChange={vi.fn()} />)
-    const trigger = screen.getByRole('button', { expanded: false })
+    const trigger = screen.getByRole('combobox', { expanded: false })
     expect(trigger.textContent).toContain('Unknown')
     expect(trigger.textContent).toContain('🏳️')
   })

@@ -1,5 +1,5 @@
 import { ChevronDown, FolderOpen, X } from 'lucide-react'
-import { type FC, useId, useState } from 'react'
+import { type FC, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -49,10 +49,64 @@ export const TerminalConfigPanel: FC<TerminalConfigPanelProps> = ({
 }) => {
   const { t } = useTranslation()
   const [historyOpen, setHistoryOpen] = useState(false)
+  const historyListboxId = useId()
+  const historyListboxRef = useRef<HTMLDivElement | null>(null)
+  const [activeHistoryIndex, setActiveHistoryIndex] = useState(-1)
+  const historyOptionRefs = useRef(new Map<number, HTMLDivElement>())
   const directoryId = useId()
   const terminalId = useId()
   const showTerminals = (isMac || isWin) && terminals.length > 0
   const effectiveTerminal = selectedTerminal ?? ''
+
+  const historyOptionId = (index: number) => `${historyListboxId}-option-${index}`
+
+  // Opening the history listbox marks the current (else first) directory
+  // active, per the listbox pattern; closing resets the keyboard state.
+  useEffect(() => {
+    if (!historyOpen) {
+      setActiveHistoryIndex(-1)
+      return
+    }
+    const selectedIndex = directoryHistory.findIndex((path) => path === directory)
+    setActiveHistoryIndex(selectedIndex >= 0 ? selectedIndex : directoryHistory.length > 0 ? 0 : -1)
+  }, [historyOpen, directoryHistory, directory])
+
+  useEffect(() => {
+    if (activeHistoryIndex < 0) return
+    historyOptionRefs.current.get(activeHistoryIndex)?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeHistoryIndex])
+
+  const handleHistoryKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (directoryHistory.length === 0) return
+    const move = (next: number) => {
+      event.preventDefault()
+      setActiveHistoryIndex(next)
+    }
+    switch (event.key) {
+      case 'ArrowDown':
+        move((activeHistoryIndex + 1) % directoryHistory.length)
+        return
+      case 'ArrowUp':
+        move((activeHistoryIndex - 1 + directoryHistory.length) % directoryHistory.length)
+        return
+      case 'Home':
+        move(0)
+        return
+      case 'End':
+        move(directoryHistory.length - 1)
+        return
+      case 'Enter':
+      case ' ':
+        event.preventDefault()
+        if (activeHistoryIndex >= 0 && directoryHistory[activeHistoryIndex]) {
+          onSelectDirectory?.(directoryHistory[activeHistoryIndex])
+          setHistoryOpen(false)
+        }
+        return
+      default:
+        break
+    }
+  }
 
   return (
     <div className="space-y-3">
@@ -75,7 +129,13 @@ export const TerminalConfigPanel: FC<TerminalConfigPanelProps> = ({
                   <InputGroupAddon align="inline-end">
                     <Tooltip content={t('code.directory_history')}>
                       <PopoverTrigger asChild>
-                        <InputGroupButton size="icon-xs" aria-label={t('code.directory_history')} disabled={disabled}>
+                        <InputGroupButton
+                          size="icon-xs"
+                          aria-label={t('code.directory_history')}
+                          aria-haspopup="listbox"
+                          aria-expanded={historyOpen}
+                          aria-controls={historyListboxId}
+                          disabled={disabled}>
                           <ChevronDown size={16} />
                         </InputGroupButton>
                       </PopoverTrigger>
@@ -84,10 +144,41 @@ export const TerminalConfigPanel: FC<TerminalConfigPanelProps> = ({
                 )}
               </InputGroup>
             </PopoverAnchor>
-            <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-1">
-              <ScrollArea className="max-h-60" aria-label={t('code.directory_history')}>
-                {directoryHistory.map((path) => (
-                  <div key={path} className="flex min-w-0 items-center gap-1">
+            <PopoverContent
+              align="start"
+              className="w-(--radix-popover-trigger-width) p-1"
+              onOpenAutoFocus={(event) => {
+                event.preventDefault()
+                historyListboxRef.current?.focus()
+              }}>
+              <ScrollArea
+                className="max-h-60"
+                aria-label={t('code.directory_history')}
+                viewportProps={{
+                  ref: historyListboxRef,
+                  id: historyListboxId,
+                  role: 'listbox',
+                  tabIndex: -1,
+                  'aria-activedescendant': activeHistoryIndex >= 0 ? historyOptionId(activeHistoryIndex) : undefined,
+                  onKeyDown: handleHistoryKeyDown
+                }}>
+                {directoryHistory.map((path, index) => (
+                  <div
+                    key={path}
+                    id={historyOptionId(index)}
+                    ref={(el) => {
+                      if (el) {
+                        historyOptionRefs.current.set(index, el)
+                      } else {
+                        historyOptionRefs.current.delete(index)
+                      }
+                    }}
+                    role="option"
+                    aria-selected={directory === path}
+                    tabIndex={-1}
+                    className={
+                      'flex min-w-0 items-center gap-1' + (index === activeHistoryIndex ? ' rounded-md bg-muted' : '')
+                    }>
                     <Button
                       variant="ghost"
                       className="min-w-0 flex-1 justify-start font-normal"

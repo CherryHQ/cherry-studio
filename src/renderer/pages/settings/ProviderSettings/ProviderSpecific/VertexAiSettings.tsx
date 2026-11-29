@@ -1,6 +1,6 @@
 import { ChevronDown, Eye, EyeOff, Info } from 'lucide-react'
-import type { FC } from 'react'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import type { FC, KeyboardEvent } from 'react'
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Input, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, Textarea, HelpTooltip } from '@cherrystudio/ui'
@@ -40,6 +40,10 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
 
   // 地区下拉框展开状态
   const [dropdownOpen, setDropdownOpen] = useState(false)
+  const locationListboxId = useId()
+  const locationListboxRef = useRef<HTMLDivElement | null>(null)
+  const [activeLocationIndex, setActiveLocationIndex] = useState(-1)
+  const locationOptionRefs = useRef(new Map<number, HTMLButtonElement>())
 
   const isDraftDirtyRef = useRef(false)
   const activeSaveRequestsRef = useRef(0)
@@ -203,6 +207,56 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
       setServiceAccountJsonError(true)
     } finally {
       activeSaveRequestsRef.current--
+    }
+  }
+
+  // Opening the location listbox marks the current (else first) location
+  // active, per the listbox pattern; closing resets the keyboard state.
+  useEffect(() => {
+    if (!dropdownOpen) {
+      setActiveLocationIndex(-1)
+      return
+    }
+    const selectedIndex = DEFAULT_VERTEX_AI_LOCATIONS.findIndex((loc) => loc.value === localLocation)
+    setActiveLocationIndex(selectedIndex >= 0 ? selectedIndex : 0)
+  }, [dropdownOpen, localLocation])
+
+  useEffect(() => {
+    if (activeLocationIndex < 0) return
+    locationOptionRefs.current.get(activeLocationIndex)?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeLocationIndex])
+
+  const locationOptionId = (index: number) => `${locationListboxId}-option-${index}`
+
+  const handleLocationListboxKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const count = DEFAULT_VERTEX_AI_LOCATIONS.length
+    if (count === 0) return
+    const move = (next: number) => {
+      event.preventDefault()
+      setActiveLocationIndex(next)
+    }
+    switch (event.key) {
+      case 'ArrowDown':
+        move((activeLocationIndex + 1) % count)
+        return
+      case 'ArrowUp':
+        move((activeLocationIndex - 1 + count) % count)
+        return
+      case 'Home':
+        move(0)
+        return
+      case 'End':
+        move(count - 1)
+        return
+      case 'Enter':
+      case ' ':
+        event.preventDefault()
+        if (activeLocationIndex >= 0 && DEFAULT_VERTEX_AI_LOCATIONS[activeLocationIndex]) {
+          handleLocationSelect(DEFAULT_VERTEX_AI_LOCATIONS[activeLocationIndex].value)
+        }
+        return
+      default:
+        break
     }
   }
 
@@ -390,22 +444,46 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
                   onMouseDown={(e) => e.preventDefault()}
                   className="absolute top-1/2 right-3 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                   aria-label={t('settings.provider.vertex_ai.select_location')}
-                  aria-haspopup="listbox">
+                  aria-haspopup="listbox"
+                  aria-expanded={dropdownOpen}
+                  aria-controls={locationListboxId}>
                   <ChevronDown className="size-4" />
                 </button>
               </PopoverTrigger>
             </div>
           </PopoverAnchor>
-          <PopoverContent className="max-h-60 w-[var(--radix-popover-trigger-width)] overflow-y-auto p-1" align="start">
-            <div role="listbox" aria-label={t('settings.provider.vertex_ai.location')}>
-              {DEFAULT_VERTEX_AI_LOCATIONS.map((loc) => {
+          <PopoverContent
+            className="max-h-60 w-[var(--radix-popover-trigger-width)] overflow-y-auto p-1"
+            align="start"
+            onOpenAutoFocus={(event) => {
+              event.preventDefault()
+              locationListboxRef.current?.focus()
+            }}>
+            <div
+              ref={locationListboxRef}
+              role="listbox"
+              id={locationListboxId}
+              tabIndex={-1}
+              aria-label={t('settings.provider.vertex_ai.location')}
+              aria-activedescendant={activeLocationIndex >= 0 ? locationOptionId(activeLocationIndex) : undefined}
+              onKeyDown={handleLocationListboxKeyDown}>
+              {DEFAULT_VERTEX_AI_LOCATIONS.map((loc, index) => {
                 const isSelected = localLocation === loc.value
                 return (
                   <button
                     key={loc.value}
+                    id={locationOptionId(index)}
+                    ref={(el) => {
+                      if (el) {
+                        locationOptionRefs.current.set(index, el)
+                      } else {
+                        locationOptionRefs.current.delete(index)
+                      }
+                    }}
                     type="button"
                     role="option"
                     aria-selected={isSelected}
+                    tabIndex={-1}
                     onMouseDown={() => {
                       isSelectingLocationRef.current = true
                     }}
