@@ -137,10 +137,16 @@ describe('Selector', () => {
     // The selection update must not reset the active row back to English.
     expect(combobox).toHaveAttribute('aria-activedescendant', options[1].id)
 
-    // Clicking an option must not move DOM focus off the trigger or reset active.
-    await user.click(screen.getByRole('option', { name: /Deutsch/ }))
+    // Clicking an option keeps DOM focus on the trigger and makes the clicked row active, so the next
+    // keyboard action targets it, not the row keyboard navigation left behind.
+    const deutsch = screen.getByRole('option', { name: /Deutsch/ })
+    await user.click(deutsch)
     expect(combobox).toHaveFocus()
-    expect(combobox).toHaveAttribute('aria-activedescendant', options[1].id)
+    expect(combobox).toHaveAttribute('aria-activedescendant', deutsch.id)
+    const before = deutsch.getAttribute('aria-selected')
+    await user.keyboard(' ')
+    expect(screen.getByRole('option', { name: /Deutsch/ }).getAttribute('aria-selected')).not.toBe(before)
+    expect(screen.getByRole('option', { name: /Fran/ })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('matches typeahead against option text without a decorative flag prefix', async () => {

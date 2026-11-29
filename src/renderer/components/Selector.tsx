@@ -282,7 +282,12 @@ const Selector = <V extends string | number>({
             'disabled:pointer-events-none disabled:opacity-50',
             level > 0 && 'pl-4'
           )}
-          onClick={() => handleOptionSelect(option)}>
+          onClick={() => {
+            // The clicked row becomes active, so the next Enter/Space acts on it rather than on the row
+            // keyboard navigation left active.
+            if (optionIndex >= 0) setActiveIndex(optionIndex)
+            handleOptionSelect(option)
+          }}>
           <span className="min-w-0 flex-1 truncate">{option.label}</span>
           <span className="flex w-5 shrink-0 items-center justify-end">{isSelected && <Check size={14} />}</span>
         </button>
