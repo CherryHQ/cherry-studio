@@ -1108,7 +1108,7 @@ describe('writeCliConfigDraft', () => {
         })
         await writeCliConfigDraft({ cliTool: CodeCli.OPEN_CODE, modelId: 'deepseek::deepseek-chat' })
         const parsed = JSON.parse(opencodeWrite().content)
-        expect(parsed.provider['cherry-DeepSeek'].models['deepseek-chat']).not.toHaveProperty('limit')
+        expect(parsed.providers['cherry-DeepSeek'].models['deepseek-chat']).not.toHaveProperty('limit')
         expect(parsed.model).toBe('cherry-DeepSeek/deepseek-chat')
       }
     )

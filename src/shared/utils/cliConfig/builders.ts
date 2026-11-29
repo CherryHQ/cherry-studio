@@ -231,6 +231,44 @@ export function buildOpenCodeConfig(
   return merged
 }
 
+// Kilo 7.x still loads the V1 AI SDK schema. Keep its persisted config distinct
+// from OpenCode V2, including config-only edits and reasoning provider options.
+export function buildKiloConfig(
+  existing: Record<string, any>,
+  provider: OpenCodeProviderIdentity,
+  npmInfo: OpenCodeNpmInfo,
+  resolved: { apiKey: string; baseUrl: string; model: string; modelLabel?: string },
+  options: Record<string, any>
+): Record<string, any> {
+  const generated = buildOpenCodeConfig(existing, provider, npmInfo, resolved, options)
+  const providerKey = `${CHERRY_PROVIDER_PREFIX}${cliProviderKeyName(provider)}`
+  const v2Provider = generated.providers[providerKey]
+  const model = { ...v2Provider.models[resolved.model] }
+  delete model.modelID
+  if (model.settings) {
+    model.options = model.settings
+    delete model.settings
+  }
+  const npm = `@ai-sdk/${npmInfo.providerType}`
+  const legacy: Record<string, any> = {
+    ...generated,
+    $schema: existing.$schema ?? 'https://app.kilo.ai/config.json',
+    provider: {
+      ...omitKeysByPrefix(asRecord(existing.provider), CHERRY_PROVIDER_PREFIX),
+      [providerKey]: {
+        npm,
+        name: providerKey,
+        options: v2Provider.settings,
+        models: { [resolved.model]: model }
+      }
+    }
+  }
+  const preservedProviders = omitKeysByPrefix(asRecord(existing.providers), CHERRY_PROVIDER_PREFIX)
+  if (Object.keys(preservedProviders).length > 0) legacy.providers = preservedProviders
+  else delete legacy.providers
+  return legacy
+}
+
 export function buildQwenConfig(
   existing: Record<string, any>,
   resolved: { apiKey: string; baseUrl: string; model: string; modelLabel: string },

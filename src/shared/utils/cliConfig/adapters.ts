@@ -11,6 +11,7 @@ import {
   buildCodexConfig,
   buildHermesEnvConfig,
   buildKimiConfig,
+  buildKiloConfig,
   buildOpenCodeConfig,
   buildPiModelsConfig,
   buildPiSettingsConfig,
@@ -522,6 +523,7 @@ function openCodeConnectionProviders(config: Record<string, any>): Record<string
 
 function createOpenCodeAdapter(tool: CodeCli.OPEN_CODE | 'kilo'): CliConfigAdapter {
   const target: CliConfigTarget = tool === 'kilo' ? 'kilo-config' : 'opencode-config'
+  const buildConfig = tool === 'kilo' ? buildKiloConfig : buildOpenCodeConfig
   return {
     targets: getCliConfigTargets(tool),
     providerBaseUrls: (provider) =>
@@ -546,7 +548,7 @@ function createOpenCodeAdapter(tool: CodeCli.OPEN_CODE | 'kilo'): CliConfigAdapt
         makeDraftFile(
           target,
           renderJsonFile(
-            buildOpenCodeConfig(
+            buildConfig(
               existing,
               provider,
               npmInfo,
@@ -583,7 +585,7 @@ function createOpenCodeAdapter(tool: CodeCli.OPEN_CODE | 'kilo'): CliConfigAdapt
       const providerName = providerNameFromKey(providerKey, 'OpenCode provider')
       const env = asRecord(configBlob.env)
       const model = requireDraftValue(connection.model, 'OpenCode model')
-      const nextConfig = buildOpenCodeConfig(
+      const nextConfig = buildConfig(
         existing,
         { id: providerName, name: providerName },
         openCodeNpmInfoFromPackage(
