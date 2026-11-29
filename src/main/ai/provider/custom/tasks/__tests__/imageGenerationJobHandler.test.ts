@@ -167,7 +167,6 @@ describe('imageGenerationJobHandler.execute', () => {
     )
     expect(ctx.reportProgress).toHaveBeenCalledWith(50, { stage: 'polling' })
     expect(ctx.reportProgress).toHaveBeenCalledWith(100, { stage: 'done' })
-    expect(downloadMock).toHaveBeenCalledWith('https://cdn.example.com/a.png')
     expect(recordRequestMock).toHaveBeenCalledWith({
       requestId: 'custom-image:img-job-1',
       context: expect.objectContaining({
@@ -346,6 +345,19 @@ describe('imageGenerationJobHandler.execute', () => {
     expect(pollMock).not.toHaveBeenCalled()
   })
 
+  it('does not persist a result that arrives after stopping during download', async () => {
+    const controller = new AbortController()
+    submitMock.mockResolvedValue({ imageUrls: ['https://cdn.example.com/result.png'] })
+    downloadMock.mockImplementationOnce(async (_url, { signal }: { signal: AbortSignal }) => {
+      controller.abort()
+      expect(signal.aborted).toBe(true)
+      return { data: 'AAAA', media_type: 'image/png' }
+    })
+
+    await expect(imageGenerationJobHandler.execute(createCtx({ signal: controller.signal }))).rejects.toThrow(/abort/i)
+    expect(createInternalEntryMock).not.toHaveBeenCalled()
+  })
+
   it('reads input images by FileEntry id for image-edit submit', async () => {
     readMock.mockResolvedValue({ content: 'BBBB', mime: 'image/jpeg' })
     submitMock.mockResolvedValue({ imageUrls: ['https://cdn.example.com/edit.png'] })
@@ -426,7 +438,7 @@ describe('imageGenerationJobHandler.execute', () => {
     const result = (await imageGenerationJobHandler.execute(createCtx())) as { files: Array<{ id: string }> }
     expect(result.files).toEqual([{ id: 'file-inline' }, { id: 'file-b' }])
     expect(downloadMock).toHaveBeenCalledTimes(1)
-    expect(downloadMock).toHaveBeenCalledWith('https://cdn.example.com/b.png')
+    expect(downloadMock.mock.calls.map(([url]) => url)).toEqual(['https://cdn.example.com/b.png'])
     expect(createInternalEntryMock).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({ source: 'base64', data: inline })

@@ -9,7 +9,14 @@ import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '
 import { defaultServiceInstances } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
-import { generateImage, generateText, modelMessageSchema, NoImageGeneratedError, streamText } from 'ai'
+import {
+  generateImage,
+  generateText,
+  modelMessageSchema,
+  NoImageGeneratedError,
+  readUIMessageStream,
+  streamText
+} from 'ai'
 import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 
@@ -637,6 +644,105 @@ describe('AiService', () => {
     expect(mockApplicationGet).not.toHaveBeenCalled()
   })
 
+  describe('persistent chat image turns', () => {
+    const id = createUniqueModelId('test-provider', 'image-model')
+    const fileId = 'generated-image'
+    const fileUrl = 'file:///managed/generated.png'
+    const referenceUrl = 'data:image/png;base64,iVBORw0KGgo='
+
+    function openTurn(service: InstanceType<typeof AiService>, options: Partial<AiStreamRequest> = {}) {
+      return service.streamText({
+        conversation: { id: 'topic', topicId: 'topic' },
+        trigger: 'submit-message',
+        uniqueModelId: id,
+        messageId: 'reply',
+        imageTurn: true,
+        messages: [{ id: 'prompt', role: 'user', parts: [{ type: 'text', text: 'Draw a fox' }] }],
+        requestOptions: { signal: new AbortController().signal },
+        ...options
+      })
+    }
+
+    function createImageTurnService() {
+      const service = createService()
+      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+        sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'image-model' }
+      })
+      return service
+    }
+
+    beforeEach(() => {
+      mockGenerateImage.mockReset()
+      mockModelGetByKey.mockReturnValue(
+        makeModel({
+          id,
+          capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]
+        })
+      )
+      mockGetImageGenerationSupport.mockReturnValue(null)
+      mockApplicationGet.mockImplementation((name: string) =>
+        name === 'FileManager'
+          ? { getUrl: () => fileUrl, createInternalEntry: async () => ({ id: fileId, ext: 'png', name: 'generated' }) }
+          : undefined
+      )
+    })
+
+    it('accumulates a managed image into the same file part the chat persistence consumes', async () => {
+      mockGenerateImage.mockResolvedValueOnce({ images: [{ base64: 'iVBORw0KGgo=', mediaType: 'image/png' }] })
+      const source = await openTurn(createImageTurnService())
+      if (source.kind !== 'chunks') throw new Error('Expected a chat chunk stream')
+      let last
+      for await (const message of readUIMessageStream({ stream: source.stream, terminateOnError: true })) last = message
+      expect(last).toMatchObject({
+        id: 'reply',
+        parts: [
+          { type: 'file', url: fileUrl, mediaType: 'image/png', providerMetadata: { cherry: { fileEntryId: fileId } } }
+        ]
+      })
+    })
+
+    it('rejects a generate-mode reference before the compatible SDK can send it to /images/edits', async () => {
+      mockModelGetByKey.mockReturnValue(
+        makeModel({
+          id,
+          capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+          imageGeneration: { modes: { generate: { maxInputImages: 1, supports: {} } } }
+        })
+      )
+      const source = await openTurn(createImageTurnService(), {
+        messages: [
+          {
+            id: 'prompt',
+            role: 'user',
+            parts: [
+              { type: 'text', text: 'Match this palette' },
+              { type: 'file', mediaType: 'image/png', url: referenceUrl }
+            ]
+          }
+        ]
+      })
+      if (source.kind !== 'chunks') throw new Error('Expected a chat chunk stream')
+      await expect(Array.fromAsync(source.stream)).rejects.toThrow('cannot send reference images')
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+    })
+
+    it('fails the chat stream when the image provider independently aborts', async () => {
+      mockGenerateImage.mockRejectedValueOnce(new DOMException('Image job cancelled', 'AbortError'))
+      const source = await openTurn(createImageTurnService())
+      if (source.kind !== 'chunks') throw new Error('Expected a chat chunk stream')
+      await expect(Array.fromAsync(source.stream)).rejects.toThrow('Image job cancelled')
+    })
+
+    it('fails a result with no images', async () => {
+      mockGenerateImage.mockResolvedValueOnce({ images: [] })
+      const source = await openTurn(createImageTurnService())
+      if (source.kind !== 'chunks') throw new Error('Expected a chat chunk stream')
+      await expect(Array.fromAsync(source.stream)).rejects.toMatchObject({ i18nKey: 'image_result_empty' })
+    })
+  })
+
   it('detects only native attachment shapes that the primary model preserves', () => {
     const primarySupport = { image: true, pdf: true, audio: false, video: true }
     const messages = [
@@ -847,7 +953,6 @@ describe('AiService', () => {
       }
     ])
 
-    expect(mockDownloadImageAsBase64).toHaveBeenCalledWith('https://example.com/image.png')
     expect(downloaded).toEqual([
       {
         data: Buffer.from('url-base64', 'base64'),

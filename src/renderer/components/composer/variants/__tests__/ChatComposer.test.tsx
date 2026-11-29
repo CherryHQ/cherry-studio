@@ -624,15 +624,12 @@ vi.mock('@renderer/hooks/useTopicStreamStatus', () => ({
 vi.mock('@shared/utils/model', async (importOriginal) => {
   const actual = await importOriginal<typeof SharedModelUtils>()
   return {
-    isAudioModel: actual.isAudioModel,
+    ...actual,
     isFunctionCallingModel: (currentModel?: Model) =>
       currentModel?.capabilities.includes(MODEL_CAPABILITY.FUNCTION_CALL) ?? false,
-    isGPT5SeriesReasoningModel: actual.isGPT5SeriesReasoningModel,
     isNonChatModel: (currentModel?: Model) => currentModel?.capabilities.includes(MODEL_CAPABILITY.RERANK) ?? false,
     isReasoningModel: (currentModel?: Model) =>
       currentModel?.capabilities.includes(MODEL_CAPABILITY.REASONING) ?? false,
-    isVideoModel: actual.isVideoModel,
-    isVisionModel: actual.isVisionModel,
     isWebSearchModel: () => false
   }
 })

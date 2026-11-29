@@ -564,7 +564,8 @@ const source = await aiService.streamText({
 })
 ```
 
-`streamText` returns an `AiStreamSource`. `chunks` supplies an SDK chunk stream.
+`streamText` returns an `AiStreamSource`. `chunks` carries SDK text streams and
+managed image results from dedicated image models in persistent chat.
 `messages` supplies an Agent control stream, a content callback, and a reader for
 accepted parts. `signal` comes from `StreamExecution.abortController`.
 

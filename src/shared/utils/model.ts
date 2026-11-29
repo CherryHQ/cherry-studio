@@ -14,7 +14,7 @@
 import { endpointImpliedCapability, MODALITY, VENDOR_PATTERNS } from '@cherrystudio/provider-registry'
 import { CHERRYAI_PROVIDER_ID, isManagedCherryAiDefaultModel } from '@shared/data/presets/cherryai'
 import type { Model, ParameterSupport, RuntimeParameterSupport } from '@shared/data/types/model'
-import { MODEL_CAPABILITY, parseUniqueModelId } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY, parseUniqueModelId } from '@shared/data/types/model'
 
 /** Check if model has reasoning capability */
 export const isReasoningModel = (model: Model): boolean =>
@@ -36,6 +36,23 @@ export const isEmbeddingModel = (model: Model): boolean => model.capabilities.in
 /** Check if model is a reranking model */
 export const isRerankModel = (model: { capabilities?: readonly unknown[] | null }): boolean =>
   model.capabilities?.includes(MODEL_CAPABILITY.RERANK) ?? false
+
+/** Select only models whose declared API is an image API, or whose output is image-only. */
+export function isDedicatedImageModel(model: Model): boolean {
+  if (!isGenerateImageModel(model)) return false
+  const endpoints = model.endpointTypes
+  return endpoints?.length
+    ? endpoints.every((endpoint) => endpointImpliedCapability(endpoint) === MODEL_CAPABILITY.IMAGE_GENERATION)
+    : !model.outputModalities?.includes(MODALITY.TEXT)
+}
+
+export function supportsChatImageInput(model: Model): boolean {
+  if (!isDedicatedImageModel(model)) return isVisionModel(model)
+  const modes = model.imageGeneration?.modes
+  return modes
+    ? !!modes.edit || (!!modes.generate && ((modes.generate.maxInputImages ?? 0) > 0 || isVisionModel(model)))
+    : !!model.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_IMAGE_EDIT) || isVisionModel(model)
+}
 
 /** Check if model supports function calling / tool use */
 export const isFunctionCallingModel = (model: Model): boolean =>

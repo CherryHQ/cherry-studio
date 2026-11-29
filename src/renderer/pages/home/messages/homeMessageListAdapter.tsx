@@ -57,7 +57,7 @@ import type { TranslateLangCode } from '@shared/data/preference/preferenceTypes'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { createUniqueModelId, type Model as SharedModel, type UniqueModelId } from '@shared/data/types/model'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
-import { isNonChatModel, isVisionModel } from '@shared/utils/model'
+import { isDedicatedImageModel, isNonChatModel, supportsChatImageInput } from '@shared/utils/model'
 
 import {
   consumePendingTopicImageActions,
@@ -760,7 +760,7 @@ export function useHomeMessageListProviderValue({
   )
 
   const renderRegenerateModelPicker = useCallback<NonNullable<MessageListActions['renderRegenerateModelPicker']>>(
-    ({ message, messageParts, trigger, onOpenChange }) => {
+    ({ message, trigger, onOpenChange }) => {
       const messageModel = getMessageListItemModel(message)
       const currentMentionModel = messageModel
         ? ({
@@ -771,12 +771,10 @@ export function useHomeMessageListProviderValue({
           } as SharedModel)
         : undefined
 
-      const mentionModelFilter: ModelSelectorFilter = (model) => {
-        if (isNonChatModel(model)) return false
-        const needsVision = messageParts.some((part) => part.type === 'file' && part.mediaType?.startsWith('image/'))
-        if (needsVision && !isVisionModel(model)) return false
-        return true
-      }
+      const promptParts = message.parentId ? messagePartsAt(partsByMessageIdRef.current, message.parentId) : undefined
+      const hasImage = promptParts?.some((part) => part.type === 'file' && part.mediaType?.startsWith('image/'))
+      const mentionModelFilter: ModelSelectorFilter = (model) =>
+        (!isNonChatModel(model) || isDedicatedImageModel(model)) && (!hasImage || supportsChatImageInput(model))
 
       const onSelectMentionModel = async (selected: SharedModel | undefined) => {
         if (!selected) return
@@ -793,10 +791,7 @@ export function useHomeMessageListProviderValue({
           multiple={false}
           value={currentMentionModel}
           filter={mentionModelFilter}
-          offerFilter={(offer) =>
-            !messageParts.some((part) => part.type === 'file' && part.mediaType?.startsWith('image/')) ||
-            Boolean(offer.capabilities?.includes('image-recognition'))
-          }
+          offerFilter={(offer) => !hasImage || Boolean(offer.capabilities?.includes('image-recognition'))}
           onSelect={onSelectMentionModel}
           trigger={trigger}
           onOpenChange={onOpenChange}

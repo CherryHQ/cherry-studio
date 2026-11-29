@@ -14,9 +14,11 @@ import { topicService } from '@data/services/TopicService'
 import { generateOrderKeySequence } from '@data/services/utils/orderKey'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import type { FileEntryId } from '@shared/data/types/file'
-import { createUniqueModelId } from '@shared/data/types/model'
+import { createUniqueModelId, ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
 
+import { makeModel } from '../../../__tests__/fixtures/model'
+import { collectImageTurnInput } from '../../../imageTurn/imageTurn'
 import { startAiChildTurnSpan } from '../../../observability'
 import { AiStreamAdmissionError } from '../../admission'
 import { PersistenceListener } from '../../listeners/PersistenceListener'
@@ -44,7 +46,7 @@ vi.mock('@application', async () => {
 
 vi.mock('../modelResolution', () => ({
   resolveAssistantModelId: vi.fn(() => ({ assistantId: undefined, defaultModelId: MODEL_ID })),
-  resolveModels: vi.fn(() => [{ id: MODEL_ID, name: 'GPT-4o', providerId: 'openai', apiModelId: 'gpt-4o' }]),
+  resolveModels: vi.fn(() => [makeModel({ id: MODEL_ID, name: 'GPT-4o', providerId: 'openai', apiModelId: 'gpt-4o' })]),
   resolvePersistentSiblingsGroupId: vi.fn(() => 1)
 }))
 
@@ -146,6 +148,71 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
       { role: 'assistant', text: PARTIAL },
       { role: 'user', text: 'actually, change direction' }
     ])
+  })
+
+  it('dispatches both image models and keeps reference history on the chosen branch', async () => {
+    const imageModels = ['image-a', 'image-b'].map((apiModelId) =>
+      makeModel({
+        id: createUniqueModelId('openai', apiModelId),
+        providerId: 'openai',
+        apiModelId,
+        name: apiModelId,
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]
+      })
+    )
+    const orderKeys = generateOrderKeySequence(4)
+    await dbh.db.insert(userModelTable).values(
+      imageModels.map((model, index) => ({
+        id: model.id,
+        providerId: model.providerId,
+        modelId: model.apiModelId!,
+        presetModelId: model.apiModelId!,
+        name: model.name,
+        orderKey: orderKeys[index + 2]
+      }))
+    )
+    vi.mocked(resolveModels).mockReturnValueOnce(imageModels)
+    const prepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        trigger: 'submit-message',
+        topicId: 'topic-1',
+        parentAnchorId: 'a1',
+        userMessageParts: [{ type: 'text', text: 'Draw a fox' }],
+        mentionedModelIds: imageModels.map((model) => model.id)
+      },
+      { hasLiveStream: false }
+    )
+    expect(prepared.models.map(({ modelId, request }) => [modelId, request.imageTurn])).toEqual(
+      imageModels.map(({ id }) => [id, true])
+    )
+
+    const replyIds = prepared.models.map(({ request }) => request.messageId!)
+    const urls = ['data:image/png;base64,AAAA', 'data:image/png;base64,BBBB']
+    for (const [index, replyId] of replyIds.entries()) {
+      messageService.finalizeAssistantMessage(replyId, {
+        data: { parts: [{ type: 'file', mediaType: 'image/png', url: urls[index] }] },
+        status: 'success'
+      })
+    }
+    for (const [index, replyId] of replyIds.entries()) {
+      vi.mocked(resolveModels).mockReturnValueOnce([imageModels[index]])
+      const next = await provider.prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'submit-message',
+          topicId: 'topic-1',
+          parentAnchorId: replyId,
+          userMessageParts: [{ type: 'text', text: 'Make it warmer' }],
+          mentionedModelIds: [imageModels[index].id]
+        },
+        { hasLiveStream: false }
+      )
+      expect(
+        collectImageTurnInput(next.models[0].request.messages, { modes: { edit: { supports: {} } } })
+      ).toMatchObject({ mode: 'edit', imageReferences: [urls[index]] })
+    }
   })
 
   it('rejects duplicate mentioned models before reserving any rows', async () => {
@@ -494,13 +561,13 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
     })
     vi.mocked(resolveAssistantModelId).mockClear()
     vi.mocked(resolveModels).mockReturnValueOnce([
-      {
+      makeModel({
         id: selectedModelId,
         name: 'Claude Sonnet 4.5',
         providerId: 'anthropic',
         apiModelId: 'claude-sonnet-4-5'
-      }
-    ] as ReturnType<typeof resolveModels>)
+      })
+    ])
 
     const prepared = await provider.prepareDispatch(
       makeSubscriber(),
@@ -626,9 +693,14 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
       orderKey: bModelKey
     })
     vi.mocked(resolveModels).mockReturnValueOnce([
-      { id: MODEL_A, name: 'GPT-4o', providerId: 'openai', apiModelId: 'gpt-4o' },
-      { id: MODEL_B, name: 'Claude Sonnet 4.5', providerId: 'anthropic', apiModelId: 'claude-sonnet-4-5' }
-    ] as ReturnType<typeof resolveModels>)
+      makeModel({ id: MODEL_A, name: 'GPT-4o', providerId: 'openai', apiModelId: 'gpt-4o' }),
+      makeModel({
+        id: MODEL_B,
+        name: 'Claude Sonnet 4.5',
+        providerId: 'anthropic',
+        apiModelId: 'claude-sonnet-4-5'
+      })
+    ])
     vi.mocked(resolvePersistentSiblingsGroupId).mockReturnValueOnce(42)
     // Distinct span per call so index alignment is observable.
     const spanA = { end: vi.fn() }
@@ -721,13 +793,13 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
       }
     ])
     vi.mocked(resolveModels).mockReturnValueOnce([
-      {
+      makeModel({
         id: appendedModelId,
         name: 'Claude Sonnet 4.5',
         providerId: 'anthropic',
         apiModelId: 'claude-sonnet-4-5'
-      }
-    ] as ReturnType<typeof resolveModels>)
+      })
+    ])
     vi.mocked(resolvePersistentSiblingsGroupId).mockReturnValueOnce(1)
     await dbh.db.insert(messageTable).values({
       id: 'a2',
@@ -1015,8 +1087,8 @@ describe('PersistentChatContextProvider — prepareContinueDispatch (resume-afte
   it("reuses the anchor's model and re-anchors history on the assistant row (no new placeholder)", async () => {
     const beforeCount = messageService.getPathToNode('a1').length
     vi.mocked(resolveModels).mockReturnValueOnce([
-      { id: ANCHOR_MODEL_ID, name: 'GPT-4o mini', providerId: 'openai', apiModelId: 'gpt-4o-mini' }
-    ] as ReturnType<typeof resolveModels>)
+      makeModel({ id: ANCHOR_MODEL_ID, name: 'GPT-4o mini', providerId: 'openai', apiModelId: 'gpt-4o-mini' })
+    ])
 
     const prepared = await provider.prepareDispatch(
       makeSubscriber(),

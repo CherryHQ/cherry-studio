@@ -73,7 +73,7 @@ import type { Provider } from '@shared/data/types/provider'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { imageExts } from '@shared/utils/file'
-import { isGPT5SeriesReasoningModel, isVisionModel } from '@shared/utils/model'
+import { isDedicatedImageModel, isGPT5SeriesReasoningModel, supportsChatImageInput } from '@shared/utils/model'
 
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
 import { createComposerUserMessageParts, trimComposerDraftBoundaryBlankLines } from '../composerDraft'
@@ -614,7 +614,7 @@ const ChatComposerInner = ({
 
   const handleModelSelect = useCallback(
     (nextModel: Model | undefined) => {
-      if (!nextModel) return
+      if (!nextModel || isDedicatedImageModel(nextModel)) return
       if (!assistant) return
 
       const nextReasoningEffort = resolveReasoningEffortForModel(nextModel, reasoningEffort)
@@ -790,7 +790,8 @@ const ChatComposerInner = ({
           : runtimeModel
             ? [runtimeModel]
             : EMPTY_MODELS
-  const supportsImageInput = effectiveSubmittedModels.length > 0 && effectiveSubmittedModels.every(isVisionModel)
+  const supportsImageInput =
+    effectiveSubmittedModels.length > 0 && effectiveSubmittedModels.every(supportsChatImageInput)
   const supportsImageInputRef = useLatest(supportsImageInput)
   const effectiveSubmittedModel = effectiveSubmittedModels.length === 1 ? effectiveSubmittedModels[0] : undefined
   // Persisted assistant refreshes may clear transient mentions; submit the visible selector

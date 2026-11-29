@@ -247,14 +247,6 @@ vi.mock('@renderer/utils/message/composerTokens', () => ({
   getComposerTextFromParts: vi.fn(() => '')
 }))
 
-vi.mock('@shared/utils/model', () => ({
-  isNonChatModel: vi.fn(
-    (model: { capabilities?: readonly unknown[] }) =>
-      model.capabilities?.some((capability) => capability === 'embedding' || capability === 'rerank') ?? false
-  ),
-  isVisionModel: vi.fn(() => false)
-}))
-
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn()
 }))

@@ -45,7 +45,7 @@ import type { Model } from '@shared/data/types/model'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts, hasClearContextPart } from '@shared/data/types/uiParts'
 import { applyMaxMessagesWindow, resolveMaxMessages } from '@shared/utils/contextSettings'
-import { isFunctionCallingModel } from '@shared/utils/model'
+import { isDedicatedImageModel, isFunctionCallingModel } from '@shared/utils/model'
 
 import { resolveMinContextWindow } from '../../contextBuild/resolveContextWindow'
 import { resolveInputRoom } from '../../contextBuild/resolveInputRoom'
@@ -475,14 +475,20 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       listeners.push(new TraceFlushListener(req.topicId))
 
       // 7. Build per-model requests. The dispatcher runs `manager.send` itself.
-      const { messages: history, retainedContext } = await this.resolveCompactedHistory(
+      const {
+        messages: history,
+        imageMessages,
+        retainedContext
+      } = await this.resolveCompactedHistory(
         userMessage.id,
         req.topicId,
         assistantPlaceholders.map((p) => p.model),
         assistantId,
         contextSettingsOverride,
         toCompactionSink(
-          assistantPlaceholders.map(({ placeholder }) => placeholder.id),
+          assistantPlaceholders
+            .filter(({ model }) => !isDedicatedImageModel(model))
+            .map(({ placeholder }) => placeholder.id),
           subscriber
         )
       )
@@ -492,8 +498,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         request: this.buildStreamRequest(
           req.topicId,
           assistantId,
-          model.id,
-          history,
+          model,
+          isDedicatedImageModel(model) ? (imageMessages ?? history) : history,
           placeholder.id,
           knowledgeBaseIds,
           turnOptions.reasoningEffort,
@@ -582,7 +588,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       const request = this.buildStreamRequest(
         req.topicId,
         assistantId,
-        model.id,
+        model,
         history,
         target.id,
         getKnowledgeBaseIdsFromParts(parent.data.parts ?? []),
@@ -734,7 +740,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
             request: this.buildStreamRequest(
               req.topicId,
               assistantId,
-              model.id,
+              model,
               history,
               anchor.id,
               knowledgeBaseIds,
@@ -826,7 +832,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         contextSettingsOverride,
         toCompactionSink([placeholder.id], subscriber)
       )
-      const history = withSteerReminder(compactedHistory)
+      const history = isDedicatedImageModel(model) ? compactedHistory : withSteerReminder(compactedHistory)
       return {
         topicId: req.topicId,
         models: [
@@ -835,7 +841,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
             request: this.buildStreamRequest(
               req.topicId,
               assistantId,
-              model.id,
+              model,
               history,
               placeholder.id,
               getKnowledgeBaseIdsFromParts(userMessage.data.parts ?? []),
@@ -994,7 +1000,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     assistantContextOverride?: ContextSettingsOverride | null,
     /** Reports the turn-start fold to the UI; absent when there is no subscriber. */
     compactionSink?: CompactionSink
-  ): Promise<{ messages: CherryUIMessage[]; retainedContext: RetainedContext }> {
+  ): Promise<{ messages: CherryUIMessage[]; imageMessages?: CherryUIMessage[]; retainedContext: RetainedContext }> {
     // Raw path from root → anchor, preserving all Message fields (including compactionSummary).
     // getPathToNode is synchronous (better-sqlite3, main #16626) — no await.
     const messagePath = messageService.getPathToNode(anchorMessageId)
@@ -1008,40 +1014,43 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       return collectRetainedContext(rawUI.filter((_, i) => servedIds.has(rawMsgs[i].id)))
     }
 
+    const textModels = models.filter((model) => !isDedicatedImageModel(model))
     const { contextSettings, compressionModel } = await resolveRequestContextSettings(
-      models[0],
+      textModels[0] ?? models[0],
       { id: topicId, topicId },
       assistantContextOverride
     )
-    const on = contextSettings.enabled && contextSettings.compress.enabled && Boolean(compressionModel)
-    const serve = (rows_: typeof effective) => ({ messages: rows_.map((r) => this.toServed(r)), retainedContext })
-    // NOT gated on `contextSettings.enabled`: that switch owns the overflow
-    // policy, while this decides how much history is sent at all.
+    // Explicit message windows apply to both text history and image references.
     if (contextSettings.maxMessages != null) {
-      // RAW rows, no compaction state: a summary covers everything up to its
-      // boundary, so serving one would carry pre-window content back in.
       const windowed = applyMaxMessagesWindow(rows, contextSettings.maxMessages)
       return { messages: windowed.map((r) => this.toServed(r)), retainedContext: retainedForWindow(windowed) }
     }
-    if (!on) return serve(effective)
-    if (!compressionModel) return serve(effective)
+    if (!textModels.length) return { messages: rows.map((row) => this.toServed(row)), retainedContext }
+    // Image turns need the branch's files even when a summary folded them out of the text history.
+    const imageMessages = textModels.length < models.length ? rows.map((row) => this.toServed(row)) : undefined
+    const serve = (served: CompactionRow[]) => ({
+      messages: served.map((row) => this.toServed(row)),
+      imageMessages,
+      retainedContext
+    })
+    if (!contextSettings.enabled || !contextSettings.compress.enabled || !compressionModel) return serve(effective)
 
     // `contextWindow` is optional on `Model` (custom / v1-imported / CherryAI
     // rows can omit it). Without one there is no budget to compact against —
     // and an `as number` cast here made every derived budget `NaN`, which
     // silently disabled compaction instead of triggering it. Serve as-is; the
     // persist lane still bounds tool outputs by the character setting.
-    const minContextWindow = resolveMinContextWindow(models.map((m) => m.contextWindow))
+    const minContextWindow = resolveMinContextWindow(textModels.map((m) => m.contextWindow))
     if (minContextWindow === null) {
       logger.warn('no model declares a contextWindow — skipping durable compaction for this request', { topicId })
       return serve(effective)
     }
     // Against the room the PROMPT actually has: whatever this request declares
     // as max_tokens is billed alongside the input, so it is not history's to use.
-    const inputRoom = resolveInputRoom(minContextWindow, resolveOutputReservation(assistantId, models))
+    const inputRoom = resolveInputRoom(minContextWindow, resolveOutputReservation(assistantId, textModels))
     const trigger = Math.floor((inputRoom * contextSettings.compress.thresholdPercent) / 100)
     const assistant = assistantId ? assistantDataService.getById(assistantId) : undefined
-    const before = await this.estimateReplay(effective, models[0], assistant).catch((error) => {
+    const before = await this.estimateReplay(effective, textModels[0], assistant).catch((error) => {
       logger.warn('could not price durable compaction replay', { topicId, error })
       return null
     })
@@ -1128,7 +1137,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         summaryRow(boundary.id, summary, manifestHandles(d + keepIdx), manifestPaths(d + keepIdx)),
         ...recent.slice(keepIdx)
       ]
-      const after = await this.estimateReplay(served, models[0], assistant)
+      const after = await this.estimateReplay(served, textModels[0], assistant)
       if (!after) {
         skip()
         return serve(effective)
@@ -1152,7 +1161,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
   private buildStreamRequest(
     topicId: string,
     assistantId: string | undefined,
-    uniqueModelId: UniqueModelId,
+    model: Model,
     history: CherryUIMessage[],
     messageId: string,
     knowledgeBaseIds: string[] | undefined,
@@ -1165,7 +1174,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       conversation: { id: topicId, topicId },
       trigger: 'submit-message',
       assistantId,
-      uniqueModelId,
+      uniqueModelId: model.id,
+      ...(isDedicatedImageModel(model) && { imageTurn: true as const }),
       messages: history,
       messageId,
       knowledgeBaseIds,

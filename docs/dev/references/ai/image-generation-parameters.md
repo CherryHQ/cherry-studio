@@ -22,6 +22,10 @@ change. A new param that several models share is a one-row catalog addition that
 flows to the form, the validation, the wire body, and the static types at once.
 Vendor wire-format quirks live in exactly one declarative place each.
 
+In persistent chat, dedicated image models use the selected generation or edit
+mode’s registry defaults as `paramValues`. The same image service routes and
+converts those values for the provider.
+
 ---
 
 ## The data chain at a glance

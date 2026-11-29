@@ -8,7 +8,8 @@ import {
   isToolUIPart,
   type LanguageModelUsage,
   type ModelMessage,
-  NoImageGeneratedError
+  NoImageGeneratedError,
+  type UIMessageChunk
 } from 'ai'
 
 import { application } from '@application'
@@ -55,7 +56,7 @@ import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { type Assistant } from '@shared/data/types/assistant'
 import type { CleanupPolicy, FileEntry } from '@shared/data/types/file'
 import type { ImageGenerationMode, ListedModels } from '@shared/data/types/model'
-import { type Model, type UniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type Model, type UniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { Base64String, CreateInternalEntryIpcParams, UrlString } from '@shared/types/file'
 import {
@@ -63,6 +64,7 @@ import {
   isFunctionCallingModel,
   isGenerateImageModel,
   isNonChatModel,
+  supportsChatImageInput,
   isRerankModel
 } from '@shared/utils/model'
 import { isExternalCliProvider, isOllamaProvider } from '@shared/utils/provider'
@@ -70,6 +72,7 @@ import { getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults
 
 import { createAnalyticsHook } from './hooks/analyticsHook'
 import { createAiUsagePlugin } from './hooks/billingHook'
+import { collectImageTurnInput, getImageGenerationDefaults, imageTurnFileParts } from './imageTurn/imageTurn'
 import { resolveAttachmentBudget } from './messages/attachmentBudget'
 import { prepareChatMessages } from './messages/attachmentRouting'
 import { resolveMediaCapabilities, resolveToolResultMediaCapabilities } from './messages/messageCapabilities'
@@ -300,6 +303,10 @@ export type AsInProcess<T extends AiRequest> = Omit<T, 'requestOptions'> & {
   /** Trusted in-process classification for remote token analytics. */
   tokenUsageSource?: TokenUsageSource
   resolvedModel?: { readonly provider: Provider; readonly model: Model; readonly replayRouteId?: string }
+}
+
+type InProcessImageRequest = AsInProcess<AiImageRequest> & {
+  attribution?: { source: SourceSnapshot | null; messageRef: MessageRef | null }
 }
 
 /** Chat requests additionally carry the turn's correlation and the stream manager's sinks. */
@@ -649,6 +656,8 @@ export class AiService extends BaseService {
     if (isAgentSessionTopic(request.conversation.topicId)) {
       throw new Error(`Agent session stream ${request.conversation.topicId} requires an agent-session runtime request`)
     }
+
+    if (request.imageTurn) return this.openImageTurnStream(request, signal)
 
     const onFailure = request.requestOptions?.onModelTransportFailure
     const reportTransportFailure =
@@ -1143,6 +1152,79 @@ export class AiService extends BaseService {
     }
   }
 
+  private openImageTurnStream(request: AsInProcessChat<AiStreamRequest>, signal: AbortSignal): AiStreamSource {
+    const { provider, model, assistant } = this.getProviderAndModel(request)
+    const support =
+      model.imageGeneration ??
+      providerRegistryService.getImageGenerationSupport(
+        provider.id,
+        model.apiModelId ?? parseUniqueModelId(model.id).modelId
+      )
+    const endpoints = model.endpointTypes ?? []
+    const generate = endpoints.includes(ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION)
+    const edit = endpoints.includes(ENDPOINT_TYPE.OPENAI_IMAGE_EDIT)
+    const declaredSupport =
+      generate || edit
+        ? { modes: { ...(generate && { generate: { supports: {} } }), ...(edit && { edit: { supports: {} } }) } }
+        : undefined
+    const input = collectImageTurnInput(request.messages, support ?? declaredSupport)
+    if (input.imageReferences.length && !supportsChatImageInput({ ...model, imageGeneration: support ?? undefined })) {
+      throw Object.assign(new Error('This image model does not accept reference images.'), {
+        i18nKey: 'image_edit_unsupported'
+      })
+    }
+    let cancelled = false
+    return {
+      kind: 'chunks',
+      stream: new ReadableStream<UIMessageChunk>({
+        start: async (controller) => {
+          controller.enqueue({ type: 'start', messageId: request.messageId })
+          try {
+            const fileManager = application.get('FileManager')
+            const inputImages = await Promise.all(
+              input.imageReferences.map(async (reference) => {
+                if (reference.startsWith('data:')) return reference
+                signal.throwIfAborted()
+                const { content, mime } = await fileManager.read(reference, { encoding: 'base64' })
+                if (!mime.startsWith('image/')) throw new Error('The reference file is not an image.')
+                return `data:${mime};base64,${content}`
+              })
+            )
+            signal.throwIfAborted()
+            const result = await this.generateImage({
+              uniqueModelId: model.id,
+              resolvedModel: { provider, model },
+              attribution: {
+                source: request.source ?? sourceSnapshotForAssistant(assistant) ?? null,
+                messageRef: request.messageId ? { kind: 'chat', id: request.messageId } : null
+              },
+              prompt: input.prompt,
+              mode: input.mode,
+              ...(inputImages.length && { inputImages }),
+              paramValues: getImageGenerationDefaults(input.mode, support),
+              cleanupPolicy: 'delete_when_unreferenced',
+              requestOptions: request.requestOptions
+            })
+            if (cancelled) return
+            signal.throwIfAborted()
+            if (!result.files.length) {
+              throw Object.assign(new Error('Image generation returned no images.'), { i18nKey: 'image_result_empty' })
+            }
+            for (const part of imageTurnFileParts(result.files, (id) => fileManager.getUrl(id)))
+              controller.enqueue(part)
+            controller.enqueue({ type: 'finish', finishReason: 'stop' })
+            controller.close()
+          } catch (error) {
+            if (!cancelled) controller.error(error)
+          }
+        },
+        cancel: () => {
+          cancelled = true
+        }
+      })
+    }
+  }
+
   // ── Image generation ──
 
   /**
@@ -1181,19 +1263,15 @@ export class AiService extends BaseService {
     return params
   }
 
-  async generateImage(request: AsInProcess<AiImageRequest>): Promise<AiImageResult> {
+  async generateImage(request: InProcessImageRequest): Promise<AiImageResult> {
     logger.info('generateImage started', { assistantId: request.assistantId, uniqueModelId: request.uniqueModelId })
     const signal = request.requestOptions?.signal
 
     const { provider, model, assistant } = this.getProviderAndModel(request)
-    const source = sourceSnapshotForAssistant(assistant)
+    const source = request.attribution ? request.attribution.source : sourceSnapshotForAssistant(assistant)
 
-    // `request.paramValues` is already a strict, coerced `ParamValues` — the
-    // `ai.image.generate` IPC validated it via the catalog `imageParamsSchema` at
-    // the boundary (no main-side re-parse / cast). Split it into the structured
-    // fields the AI SDK call consumes (n/size/seed/aspectRatio → imageParams
-    // below) vs the leftover vendor bag (cfg, the diffusion/openai knobs, …) the
-    // WireProfile engine forwards.
+    // Image IPC validates parameters and chat supplies catalog defaults.
+    // Separate the SDK options from the vendor parameters forwarded by WireProfile.
     const params = this.#applySeedream5xGate(request.paramValues, model, provider)
     const { structured, vendorBag } = splitParamValues(params)
     const inputImages = request.inputImages ? await normalizeImageEditInputs(request.inputImages, signal) : undefined
@@ -1222,7 +1300,29 @@ export class AiService extends BaseService {
       )
     }
 
-    const { sdkConfig, credentialReceipt } = await this.resolveTransportFor(request)
+    const imageEndpoint =
+      request.mode === 'generate'
+        ? ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION
+        : request.mode === 'edit'
+          ? ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+          : undefined
+    const { sdkConfig, credentialReceipt } = await this.resolveTransportFor(
+      { ...request, resolvedModel: { provider, model } },
+      imageEndpoint
+    )
+    // These adapters derive the REST path from the presence of uploaded files.
+    if (
+      request.attribution &&
+      request.mode === 'generate' &&
+      inputImages?.length &&
+      (sdkConfig.providerId === 'openai-compatible' ||
+        (sdkConfig.providerId === 'newapi' && sdkConfig.providerOptionsKey !== 'google') ||
+        sdkConfig.providerId === 'openai')
+    ) {
+      throw Object.assign(new Error('This provider adapter cannot send reference images to the generation endpoint.'), {
+        i18nKey: 'image_edit_unsupported'
+      })
+    }
     const imageDownloadSettings =
       sdkConfig.providerId === 'openai-compatible'
         ? (sdkConfig.providerSettings as AppProviderSettingsMap['openai-compatible'])
@@ -1279,7 +1379,7 @@ export class AiService extends BaseService {
                         imageDownloadErrorDetails = `${host}, HTTP ${status}`
                       }
                     })
-                  : await downloadImageAsBase64(url.href)
+                  : await downloadImageAsBase64(url.href, signal ? { signal } : undefined)
             if (signal?.aborted) return null
             if (!downloaded) {
               imageDownloadFailed = true
@@ -1301,7 +1401,7 @@ export class AiService extends BaseService {
       sdkModelId: sdkConfig.modelId,
       credentialReceipt,
       source,
-      messageRef: null
+      messageRef: request.attribution?.messageRef ?? null
     })
     return this.withRuntimeActivity('ai:generate-image', async () => {
       const result = await aiCoreGenerateImage<AppProviderSettingsMap>(
@@ -1345,6 +1445,7 @@ export class AiService extends BaseService {
           filteredCount
         })
       }
+      signal?.throwIfAborted()
       const fileManager = application.get('FileManager')
       const files = await Promise.all(
         dataUrls.map((data) =>
@@ -1369,11 +1470,11 @@ export class AiService extends BaseService {
    * what it would take to make results restart-durable.
    */
   private async generateImageViaJob(
-    request: AsInProcess<AiImageRequest>,
+    request: InProcessImageRequest,
     structured: SplitImageParams['structured'],
     providerParams: Record<string, unknown>,
     signal: AbortSignal | undefined,
-    source: SourceSnapshot | undefined
+    source: SourceSnapshot | null | undefined
   ): Promise<AiImageResult> {
     const uniqueModelId = request.uniqueModelId
     if (!uniqueModelId) throw new Error('generateImageViaJob requires a uniqueModelId')
@@ -1422,6 +1523,7 @@ export class AiService extends BaseService {
         ...(modelDescriptor && { modelDescriptor }),
         ...(request.requestTimeoutMs && { requestTimeoutMs: request.requestTimeoutMs }),
         ...(source && { source }),
+        ...(request.attribution?.messageRef && { messageRef: request.attribution.messageRef }),
         providerParams,
         cleanupPolicy: request.cleanupPolicy
       }
@@ -1698,13 +1800,7 @@ export class AiService extends BaseService {
         const probeMode: ImageGenerationMode = editOnly
           ? (EDIT_ONLY_PROBE_FALLBACK_MODES.find((mode) => mode in imageSupport.modes) ?? 'edit')
           : 'generate'
-        const probeSupports = imageSupport?.modes?.[probeMode]?.supports
-        const probeParams: ParamValues = {}
-        for (const [key, spec] of Object.entries(probeSupports ?? {})) {
-          if (spec && typeof spec === 'object' && 'default' in spec && spec.default !== undefined) {
-            probeParams[key] = spec.default
-          }
-        }
+        const probeParams = getImageGenerationDefaults(probeMode, imageSupport)
         const gatedProbeParams = this.#applySeedream5xGate(probeParams, model, provider)
         const transportProviderId = provider.presetProviderId ?? provider.id
         if (request.uniqueModelId && hasImageTransport(transportProviderId, model.apiModelId ?? model.id)) {
@@ -1786,12 +1882,15 @@ export class AiService extends BaseService {
   // ── Shared agent parameter resolution ──
 
   /** Transport resolution shared by every modality: provider, model, credential, wire model id. */
-  private async resolveTransportFor(request: AsInProcess<AiRequest>) {
+  private async resolveTransportFor(
+    request: AsInProcess<AiRequest>,
+    preferredEndpoint?: typeof ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION | typeof ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+  ) {
     const { provider, model, assistant } = this.getProviderAndModel(request)
     const { sdkConfig, credentialReceipt } = await resolveSdkConfig(
       provider,
       model,
-      resolveEffectiveEndpoint(provider, model),
+      resolveEffectiveEndpoint(provider, model, preferredEndpoint),
       request.apiKeyOverride
     )
     applyHttpTrace(sdkConfig.providerSettings, { modelName: model.name ?? model.id })

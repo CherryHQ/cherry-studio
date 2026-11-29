@@ -134,7 +134,9 @@ src/main/ai/
    signal)` to open the AI SDK stream and yield `UIMessageChunk`s.
    Agent-session runtime requests are the exception: `AiService.streamText`
    routes them to `AgentSessionRuntimeService.openTurnStream()` so the
-   registered driver can own the concrete agent runtime.
+   registered driver can own the concrete agent runtime. Dedicated image models
+   selected in persistent chat use the image-generation service and emit standard
+   file chunks.
 6. Each execution selects one content source. `chunks` uses `pipeStreamLoop` and
    `readUIMessageStream`; Pi, Pi Durable, and Claude use `messages` and `pipeMessageStream` over native
    projection views. Both publish the same `CherryUIMessage` model through the

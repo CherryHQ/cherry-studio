@@ -99,7 +99,7 @@ export const imageGenerationJobHandler: JobHandler<ImageGenerationJobPayload> = 
       reportedCostCurrency: provider.reportedCostCurrency,
       credentialReceipt,
       source: input.source ?? null,
-      messageRef: null
+      messageRef: input.messageRef ?? null
     })
     const usageStartedAt = Date.now()
     const submit = await transport.submit(submitInput)
@@ -210,9 +210,9 @@ async function pollUntilDone(
 
 /** Resolve a transport result to a base64 data URL: inline `data:` results (from
  *  `b64_json`-style responses) are used as-is; anything else is downloaded. */
-async function resolveImageDataUrl(url: string): Promise<Base64String | null> {
+async function resolveImageDataUrl(url: string, signal: AbortSignal): Promise<Base64String | null> {
   if (url.startsWith('data:')) return url as Base64String
-  const downloaded = await downloadImageAsBase64(url)
+  const downloaded = await downloadImageAsBase64(url, { signal })
   if (!downloaded) return null
   return `data:${downloaded.media_type || 'image/png'};base64,${downloaded.data}`
 }
@@ -227,7 +227,8 @@ async function downloadAndPersistImageUrls(
   const files: FileEntry[] = []
   for (const url of urls) {
     if (signal.aborted) throw createAbortError('Image generation aborted')
-    const data = await resolveImageDataUrl(url)
+    const data = await resolveImageDataUrl(url, signal)
+    if (signal.aborted) throw createAbortError('Image generation aborted')
     if (!data) continue
     files.push(await fileManager.createInternalEntry({ source: 'base64', data, cleanupPolicy }))
   }
