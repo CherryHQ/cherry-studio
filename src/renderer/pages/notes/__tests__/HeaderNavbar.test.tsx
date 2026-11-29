@@ -197,6 +197,29 @@ describe('HeaderNavbar menu keyboard exits', () => {
   })
 })
 
+describe('HeaderNavbar pointer-opened font submenu', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    notesQueryMock.activeNode = undefined
+  })
+
+  it('closes both menus with one Escape while focus is still on the Font settings row', async () => {
+    const user = userEvent.setup()
+    render(<HeaderNavbar notesTree={[]} />)
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    const font = screen.getByRole('menuitem', { name: 'Font settings' })
+    await user.click(font)
+    expect(await screen.findByRole('menuitemradio', { name: 'Default font' })).toBeInTheDocument()
+    act(() => font.focus())
+    expect(font).toHaveFocus()
+
+    await user.keyboard('{Escape}')
+
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'More' })).toHaveFocus()
+  })
+})
+
 describe('HeaderNavbar print shortcut in a keyboard layer', () => {
   it('prints exactly once from More without allowing unrelated commands', async () => {
     const user = userEvent.setup()

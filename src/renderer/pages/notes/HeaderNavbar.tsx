@@ -293,8 +293,13 @@ const HeaderNavbar = ({
           <DropdownMenuPortal>
             <DropdownMenuSubContent
               data-notes-menu
+              data-notes-submenu
               onKeyDownCapture={handleMenuTab}
               onEscapeKeyDown={(event) => {
+                // Radix routes Escape to the top layer even when focus is still on the root menu's
+                // submenu trigger. Only take over when focus is inside the submenu itself, so one Escape
+                // from the root menu closes both menus and returns focus to More.
+                if (!(event.target instanceof Element) || !event.target.closest('[data-notes-submenu]')) return
                 event.preventDefault()
                 setOpenSubmenu(null)
                 submenuTriggerRefs.current.get(item.key)?.focus()
