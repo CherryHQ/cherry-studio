@@ -18,7 +18,7 @@ function UserMessageTokens({ label, onLocate }: { label: string; onLocate: () =>
   return (
     <button
       type="button"
-      className="message-tokens cursor-pointer select-text text-right text-muted-foreground text-xs tabular-nums leading-5 transition-colors duration-150 hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
+      className="message-tokens cursor-pointer select-text rounded-sm text-right text-muted-foreground text-xs tabular-nums leading-5 transition-colors duration-150 hover:text-foreground focus-visible:text-foreground focus-visible:underline"
       onClick={onLocate}>
       {label}
     </button>
@@ -106,7 +106,7 @@ function AssistantMessageTokens({
         <button
           type="button"
           aria-describedby={isDetailsVisible ? contentId : undefined}
-          className="message-tokens cursor-pointer select-text text-right text-muted-foreground text-xs tabular-nums leading-5 transition-colors duration-150 hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
+          className="message-tokens cursor-pointer select-text rounded-sm text-right text-muted-foreground text-xs tabular-nums leading-5 transition-colors duration-150 hover:text-foreground focus-visible:text-foreground focus-visible:underline"
           onBlur={handleBlur}
           onMouseDown={handleMouseDown}
           onMouseEnter={handleMouseBoundary}
