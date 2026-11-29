@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Command } from 'cmdk'
 import { useState } from 'react'
@@ -321,6 +321,34 @@ describe('MenuList as the Popover content element', () => {
     await user.keyboard('{ArrowDown}')
     expect(screen.getByRole('menuitem', { name: 'Alpha' })).toHaveFocus()
   })
+
+  it.each([
+    ['Tab', false, 'Beta'],
+    ['Shift+Tab', true, 'Alpha']
+  ])(
+    'moves focus from the menu padding to an item on %s instead of stalling',
+    async (_name, shiftKey, expectedItem) => {
+      const user = userEvent.setup()
+      render(
+        <Popover defaultOpen>
+          <PopoverTrigger aria-haspopup="menu">Open</PopoverTrigger>
+          <PopoverContent asChild>
+            <MenuList menu>
+              <MenuItem label="Alpha" />
+              <MenuItem label="Beta" />
+            </MenuList>
+          </PopoverContent>
+        </Popover>
+      )
+      const menu = screen.getByRole('menu')
+      await user.click(menu)
+      expect(menu).toHaveFocus()
+
+      fireEvent.keyDown(menu, { key: 'Tab', shiftKey })
+
+      expect(screen.getByRole('menuitem', { name: expectedItem })).toHaveFocus()
+    }
+  )
 
   it('keeps the documented menu-list data-slot when a wrapper such as PopoverContent asChild passes its own', () => {
     render(

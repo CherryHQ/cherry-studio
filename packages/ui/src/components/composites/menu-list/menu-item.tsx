@@ -179,7 +179,19 @@ function MenuList({ className, menu = false, role, onKeyDown, ref, ...props }: M
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     onKeyDown?.(event)
-    if (!menu || event.defaultPrevented) return
+    if (!menu) return
+    // After a click on the menu padding the shell itself holds focus. Every item has tabIndex -1, so
+    // Tab would find nothing to move to and stall there. Move focus to the edge item (last for Tab, first
+    // for Shift+Tab), so the next Tab leaves the menu exactly as it does from any item.
+    // Radix may already have cancelled this Tab (its focus scope does when the shell holds focus), so this
+    // runs before the defaultPrevented check.
+    if (event.key === 'Tab' && event.target === event.currentTarget) {
+      const items = menuItems()
+      const edge = event.shiftKey ? items[0] : items.at(-1)
+      edge?.focus({ preventScroll: true })
+      return
+    }
+    if (event.defaultPrevented) return
     // Never steal keys from an editable element embedded in the menu (for
     // example a search field in a filter menu).
     const target = event.target as HTMLElement | null
