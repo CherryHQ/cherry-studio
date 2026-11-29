@@ -52,23 +52,55 @@ with write access, politely ask the contributor to use one of the public templat
 offer to help them file it there — their report is welcome, just not under this template. Do not
 quietly switch templates while keeping the Engineering Task labels or issue type.
 
-### Step 2: Read the Selected Template
+### Step 2: Search for Existing Reports
+
+The public templates ask the reporter to confirm they searched pinned, open, and closed issues and discussions. That checkbox is a claim made in the user's name, so search before collecting information, for every template:
+
+```bash
+repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
+gh api graphql -F owner="${repo%/*}" -F name="${repo#*/}" -f query='
+  query($owner: String!, $name: String!) {
+    repository(owner: $owner, name: $name) {
+      pinnedIssues(first: 10) { nodes { issue { number title url } } }
+    }
+  }'
+gh issue list --state all --search "<keywords>" --limit 10 --json number,title,state,stateReason,url
+gh discussion list --state all --search "<keywords>" --limit 10 --json number,title,closed,url
+```
+
+The search is done once 3–5 keyword sets, drawn from the symptom or the request and the affected feature, have each been run and their results read. All words in one query must match, so split a query that finds nothing into single terms before concluding there is no match.
+
+When a result covers the same thing:
+- **Open issue or discussion**: show it to the user and recommend commenting there. File only if the user decides the new report is distinct, and link the existing one in the body.
+- **Closed issue**: its `stateReason` decides how the new issue reads. `COMPLETED` means it was fixed, so a recurrence is a regression: reference it and give the version where the problem returned. `NOT_PLANNED` means the direction was declined: tell the user, and file only if they have a new argument, which the body must address.
+
+Tick each template checklist item only after doing what it states. Leave any you could not verify unticked and name them in the Step 5 preview.
+
+### Step 3: Read the Selected Template
 
 1. Read the corresponding template file from `.github/ISSUE_TEMPLATE/` directory.
 2. Identify required fields (`validations.required: true`), title prefix (`title`), labels (`labels`, if present), and issue type (`type`, if present).
 
 For Engineering Task, read [references/engineering-task.md](references/engineering-task.md) instead — it lives outside `.github/ISSUE_TEMPLATE/` on purpose and carries its own title prefix, labels, issue type, and body structure.
 
-### Step 3: Collect Information
+### Step 4: Collect Information
 
 Based on the selected template, ask the user for required information only. Follow the template's required fields and option constraints (for example, Platform and Priority choices).
 
-If the issue should carry images or videos (screenshots the user gave you, or ones you captured while reproducing), read [references/attachments.md](references/attachments.md) before Step 4.
+If the issue should carry images or videos (screenshots the user gave you, or ones you captured while reproducing), read [references/attachments.md](references/attachments.md) before Step 5.
 
-### Step 4: Build and Preview Issue Content
+### Step 5: Build and Preview Issue Content
 
-Create a temp file and write the issue content:
-- Use `issue_body_file="$(mktemp /tmp/gh-issue-body-XXXXXX).md"`
+Write the issue body to a unique temp file. Keep the `X`s at the end of the template: macOS `mktemp` leaves them unfilled when a suffix such as `.md` follows.
+
+```bash
+issue_body_file="$(mktemp /tmp/gh-issue-body-XXXXXX)"
+cat > "$issue_body_file" <<'EOF'
+...issue body built from selected template...
+EOF
+```
+
+Build it from the selected template:
 - Use the exact title prefix from the selected template.
 - Fill content following the template body structure and section order.
 - Apply labels exactly as defined by the template.
@@ -76,22 +108,11 @@ Create a temp file and write the issue content:
 - If template has no labels, do not add custom labels.
 - Apply the issue type exactly as defined by the template's `type` field.
 
-Preview the temp file content. **Show the file path** (e.g., `/tmp/gh-issue-body-XXXXXX.md`) and ask for confirmation before creating. **Skip this step if the user explicitly indicates no preview/confirmation is needed** (for example, automation workflows).
+Preview the temp file content. **Show the file path** (e.g., `/tmp/gh-issue-body-XXXXXX`) and ask for confirmation before creating. **Skip this step if the user explicitly indicates no preview/confirmation is needed** (for example, automation workflows).
 
-### Step 5: Create Issue
+### Step 6: Create Issue
 
-Use `gh issue create` command to create the issue.
-
-Use a unique temp file for the body:
-
-```bash
-issue_body_file="$(mktemp /tmp/gh-issue-body-XXXXXX).md"
-cat > "$issue_body_file" <<'EOF'
-...issue body built from selected template...
-EOF
-```
-
-Create the issue using values from the selected template:
+Create the issue with `gh issue create`, using values from the selected template:
 
 ```bash
 gh issue create --title "<title_with_template_prefix>" --body-file "$issue_body_file"

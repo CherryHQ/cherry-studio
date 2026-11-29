@@ -12,7 +12,7 @@ and ask the user to confirm what each video shows. Look for local context: user 
 conversation or topic titles, browser tabs, other windows, API keys, email addresses. Crop or
 recapture a file that shows any of it, or ask the user.
 
-In the Step 4 preview, list each attachment's path with one line on what it shows.
+In the Step 5 preview, list each attachment's path with one line on what it shows.
 
 ## Place Files in the Body
 
