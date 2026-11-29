@@ -715,6 +715,11 @@ const RichEditor = ({
         position={tableActionMenu.position}
         items={tableActionMenu.items}
         onClose={closeTableActionMenu}
+        onEscape={() => {
+          closeTableActionMenu()
+          // The table handle keeps editor focus, so Escape must hand it back before typing resumes.
+          editor?.commands.focus()
+        }}
       />
       <LinkEditor
         visible={linkEditor.show}

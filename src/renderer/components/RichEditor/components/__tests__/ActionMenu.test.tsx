@@ -29,6 +29,17 @@ describe('ActionMenu', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
+  it('calls onEscape instead of onClose on Escape when provided', async () => {
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    const onEscape = vi.fn()
+    render(<ActionMenu show position={{ x: 10, y: 10 }} items={items} onClose={onClose} onEscape={onEscape} />)
+    await user.keyboard('{Escape}')
+    // the caller restores focus (e.g. to the editor) and closes the menu itself
+    expect(onEscape).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
   it('runs the item action and closes on click', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()

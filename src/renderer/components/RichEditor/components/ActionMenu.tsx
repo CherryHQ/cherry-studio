@@ -18,10 +18,12 @@ export interface ActionMenuProps {
   position: { x: number; y: number }
   items: ActionMenuItem[]
   onClose: () => void
+  /** Called instead of onClose on Escape, so callers can restore focus (e.g. to the editor). */
+  onEscape?: () => void
   minWidth?: number
 }
 
-export const ActionMenu: FC<ActionMenuProps> = ({ show, position, items, onClose, minWidth = 168 }) => {
+export const ActionMenu: FC<ActionMenuProps> = ({ show, position, items, onClose, onEscape, minWidth = 168 }) => {
   const ref = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -32,7 +34,13 @@ export const ActionMenu: FC<ActionMenuProps> = ({ show, position, items, onClose
       }
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') {
+        if (onEscape) {
+          onEscape()
+        } else {
+          onClose()
+        }
+      }
     }
     document.addEventListener('mousedown', onDocMouseDown)
     document.addEventListener('keydown', onKeyDown)
@@ -40,7 +48,7 @@ export const ActionMenu: FC<ActionMenuProps> = ({ show, position, items, onClose
       document.removeEventListener('mousedown', onDocMouseDown)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [show, onClose])
+  }, [show, onClose, onEscape])
 
   const menuItems = useMemo(() => items.map((it) => ({ ...it })), [items])
 
