@@ -116,6 +116,11 @@ import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import { prepareAgentConfigApproval } from '../agents/agentConfigTool'
 import { applyTurnInputAttributes, deriveRootSpanId, startAiChildTurnSpan } from '../observability'
+import {
+  beginProviderExchangeAttempt,
+  findProviderExchangeAttempt,
+  finishProviderExchangeAttempt
+} from '../observability'
 import { LocalAgentSessionRestoreError } from '../runtime/LocalAgentSessionRestoreError'
 import { recoverDurableReplies } from '../runtime/piDurable/recoverDurableReplies'
 import { normalizePromptSuggestion } from '../runtime/promptSuggestion'
@@ -1099,7 +1104,16 @@ export class AgentSessionRuntimeService extends BaseService {
     return {
       agentSessionId: sessionId,
       traceContext: this.sessionTraceContext(entry, turn?.modelId),
-      ...(turn ? { assistantMessageId: turn.runId } : {}),
+      ...(turn
+        ? {
+            assistantMessageId: turn.runId,
+            providerExchangeAttempt: beginProviderExchangeAttempt(
+              buildAgentSessionTopicId(sessionId),
+              turn.runId,
+              turn.turnId
+            )
+          }
+        : {}),
       source:
         sourceSnapshotFromMessageSnapshot(turn?.messageSnapshot ?? entry.messageSnapshot) ??
         (entry.messageSnapshot ? null : this.captureUsageSource(entry.agentId)),
@@ -1746,6 +1760,10 @@ export class AgentSessionRuntimeService extends BaseService {
     const isRowRoll =
       entry.runtimeState.execution.kind === 'run-handoff' && entry.runtimeState.execution.source.turn === completedTurn
     this.applyRuntimeStateEvent(entry, { type: 'turn-terminal', turn: completedTurn, status })
+    const exchangeAttempt = findProviderExchangeAttempt(buildAgentSessionTopicId(sessionId), completedTurn.runId)
+    if (exchangeAttempt?.executionId === completedTurn.turnId) {
+      finishProviderExchangeAttempt(exchangeAttempt, status === 'error')
+    }
     if (status === 'success' && !isRowRoll) this.startPromptPrediction(entry)
     const terminal: AgentSessionTurnTerminalEvent = {
       sessionId,
@@ -4461,6 +4479,10 @@ export class AgentSessionRuntimeService extends BaseService {
         entry.usageAttribution?.flush(replyId)
       }
     }).persistAssistant({ finalMessage: projection.prepare(message, status), status })
+    finishProviderExchangeAttempt(
+      findProviderExchangeAttempt(buildAgentSessionTopicId(entry.sessionId), replyId),
+      status === 'error'
+    )
     this._onTurnTerminal.fire({ sessionId: entry.sessionId, assistantMessageId: replyId, status, boundary: 'turn' })
   }
 

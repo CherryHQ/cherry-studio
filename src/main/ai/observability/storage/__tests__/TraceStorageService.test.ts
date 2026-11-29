@@ -129,6 +129,26 @@ describe('TraceStorageService', () => {
     ])
   })
 
+  it('persists selected Trace metadata with developer mode off and omits bodies and event payloads', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.developer_mode.enabled', false)
+    await service._doInit()
+    service.saveEntity(
+      span({
+        id: 'request',
+        name: 'http.request',
+        traceId: 'trace-a',
+        topicId: 'topic-a',
+        attributes: { 'http.status': 400, inputs: 'private request', outputs: 'private response' },
+        events: [timedEvent('private message')]
+      })
+    )
+    await service.saveSpans('topic-a')
+
+    const [persisted] = await service.getSpans('topic-a', 'trace-a')
+    expect(persisted?.attributes).toEqual({ 'http.status': 400 })
+    expect(persisted?.events).toBeUndefined()
+  })
+
   it('returns one full snapshot followed by live deltas without rereading unchanged history', async () => {
     await service._doInit()
 

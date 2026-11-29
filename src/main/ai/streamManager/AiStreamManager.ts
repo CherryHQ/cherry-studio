@@ -55,6 +55,11 @@ import { KeyedMutex } from '@shared/utils/async'
 
 import type { AiRequestOptions, AsInProcess } from '../AiService'
 import { applyTurnOutputAttributes } from '../observability'
+import {
+  beginProviderExchangeAttempt,
+  finishProviderExchangeAttempt,
+  withProviderExchangeAttempt
+} from '../observability'
 import type {
   AiStreamRequest,
   ApprovalRequestedEvent,
@@ -1794,6 +1799,7 @@ export class AiStreamManager extends BaseService {
 
     exec.status = 'error'
     exec.error = error
+    finishProviderExchangeAttempt(exec.providerExchangeAttempt, true)
     endRootSpan(exec, 'error', error)
 
     // Mirror of onExecutionPaused: clear the set so the status anchor drops;
@@ -2284,12 +2290,18 @@ export class AiStreamManager extends BaseService {
       : () => this.runExecutionLoop(topicId, modelId, request, exec)
 
     const activity = application.get('RuntimeActivityService').begin(`ai:stream:${topicId}:${modelId}`)
-    exec.loopPromise = launchLoop()
+    if (request.messageId && request.runtime?.kind !== 'agent-session' && !request.utilityTask) {
+      exec.providerExchangeAttempt = beginProviderExchangeAttempt(topicId, request.messageId, exec.attemptId)
+    }
+    exec.loopPromise = withProviderExchangeAttempt(exec.providerExchangeAttempt, launchLoop)
       .catch((err) => {
         // Defensive funnel for sync throws (e.g. `streamText` rejects before returning a stream).
         return this.onExecutionError(topicId, modelId, serializeError(err), exec, err)
       })
-      .finally(() => activity.dispose())
+      .finally(() => {
+        finishProviderExchangeAttempt(exec.providerExchangeAttempt, false)
+        activity.dispose()
+      })
 
     return exec
   }

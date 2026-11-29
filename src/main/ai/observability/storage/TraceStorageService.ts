@@ -14,6 +14,7 @@ import type { TraceDataCursor, TraceDataResult } from '@shared/data/types/trace'
 import { IpcChannel } from '@shared/IpcChannel'
 
 import { convertSpanToSpanEntity } from '../core/spanConvert'
+import { clearHttpTracePayloads, readFailedHttpTrace as readHttpTracePayloads } from '../httpTracePayloads'
 import { estimateTraceValueBytes } from './traceSize'
 import { TraceSpanStore } from './TraceSpanStore'
 import type { TraceStore } from './TraceStore'
@@ -38,6 +39,25 @@ const MAX_PENDING_EVENT_BYTES = 16 * 1024 * 1024
 // oldest spans first. Soft cap: the spans a flush is currently writing are always kept, so a file
 // can exceed the budget by one flush and is trimmed back on the next.
 const MAX_TRACE_FILE_BYTES = 8 * 1024 * 1024
+
+function metadataOnly(span: SpanEntity): SpanEntity {
+  const attributes: Attributes = {}
+  for (const key of [
+    'http.method',
+    'http.status',
+    'gen_ai.operation.name',
+    'gen_ai.provider.name',
+    'gen_ai.request.model',
+    'gen_ai.response.model',
+    'cs.tool_calls',
+    'cs.agent_turn_id',
+    'cs.trace.dropped_spans'
+  ]) {
+    const value = span.attributes?.[key]
+    if (typeof value === 'string' || typeof value === 'number') attributes[key] = value
+  }
+  return { ...span, attributes, events: undefined, links: undefined }
+}
 
 // Byte proxy for a buffered event. `.length` counts UTF-16 units, not exact bytes, but it tracks
 // event size closely enough to bound the buffer; must be deterministic so add/remove accounting stays
@@ -139,31 +159,16 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
     this.registerIpcHandlers()
   }
 
-  /**
-   * Activate only when developer_mode is enabled at startup.
-   * Runtime preference changes take effect after restart — no runtime activate/deactivate.
-   */
   protected async onReady() {
-    const enabled = application.get('PreferenceService').get('app.developer_mode.enabled')
-    logger.info(
-      `Developer mode is ${enabled ? 'enabled' : 'disabled'}, trace storage ${enabled ? 'activated' : 'skipped'}`
-    )
-    if (enabled) {
-      await this.activate()
-    }
+    await this.activate()
   }
 
   async onActivate() {
     // Keep activation cheap. Trace directories are created lazily on first file write.
   }
 
-  /**
-   * Only called during app shutdown (auto-deactivation in _doStop).
-   * Runtime deactivation is not supported — developer_mode changes require restart.
-   */
   async onDeactivate() {
-    this.store.clear()
-    this.clearPendingEvents()
+    this.clear()
   }
 
   private registerIpcHandlers() {
@@ -212,11 +217,11 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
   clear: () => void = () => {
     this.store.clear()
     this.clearPendingEvents()
+    clearHttpTracePayloads()
   }
 
   async cleanLocalData() {
-    this.store.clear()
-    this.clearPendingEvents()
+    this.clear()
     try {
       await fs.rm(this.traceRootDir(), { recursive: true, force: true })
     } catch (err) {
@@ -372,6 +377,26 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
     // Return OTel-faithful spans merged across history + live; display-only re-parenting of warm
     // claude_code spans under their owning ai.turn is done in the renderer trace viewer.
     return mergeSpansById(history, live)
+  }
+
+  async readFailedHttpTrace(topicId: string, messageId: string) {
+    const captured = readHttpTracePayloads(topicId, messageId)
+    if (!captured) return undefined
+
+    const traceIds = new Set(captured.spans.map((span) => span.traceId))
+    const metadata = new Map<string, SpanEntity>()
+    for (const traceId of traceIds) {
+      for (const span of await this.getSpans(topicId, traceId).catch(() => [])) {
+        metadata.set(`${span.traceId}:${span.id}`, span)
+      }
+    }
+    return {
+      ...captured,
+      spans: captured.spans.map((payload) => {
+        const span = metadata.get(`${payload.traceId}:${payload.id}`)
+        return span ? { ...metadataOnly(span), ...payload } : payload
+      })
+    }
   }
 
   /**
@@ -532,6 +557,7 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
   }
 
   private async writeTraceFile(spans: SpanEntity[], topicId: string, traceId: string) {
+    const developerMode = application.get('PreferenceService').get('app.developer_mode.enabled')
     const dirPath = this.traceTopicDir(topicId)
     // Owner-only perms: trace JSONL holds raw prompts/API bodies (dev-gated
     // plaintext by design) and userData can be world-readable on Linux (0755).
@@ -540,7 +566,7 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
     const replacements = new Map(
       spans
         .filter((span) => span.topicId === topicId && span.traceId === traceId)
-        .map((span) => [span.id, span] as const)
+        .map((span) => [span.id, developerMode ? span : metadataOnly(span)] as const)
     )
     // Pre-encoding history was written to the raw path; carry it forward so the upgrade keeps it.
     const legacyPath = this.legacyTraceFilePath(topicId, traceId)

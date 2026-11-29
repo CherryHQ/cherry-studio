@@ -11,6 +11,7 @@ import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import type { DiagnosticUploadFailureReason } from '@shared/ipc/schemas/diagnostics'
 import type { OutputFor } from '@shared/ipc/types'
+import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
 import {
   DIAGNOSTIC_DESCRIPTION_MAX_BYTES,
   DIAGNOSTIC_FEEDBACK_FORM_URL,
@@ -30,7 +31,7 @@ function discardRetainedUpload(bundleId: string) {
 }
 
 interface DiagnosticUploadPanelProps {
-  readonly chatTopicId?: string
+  readonly incident?: DoctorAgentIncident
   readonly description: string
   readonly onBusyChange?: (busy: boolean) => void
   readonly onClose: () => void
@@ -43,7 +44,7 @@ export interface DiagnosticUploadPanelHandle {
 
 export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
   ref,
-  chatTopicId,
+  incident,
   description,
   onBusyChange,
   onClose,
@@ -52,7 +53,7 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
   const { t } = useTranslation()
   const uploadFormId = useId()
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false)
-  const [includeChatRecords, setIncludeChatRecords] = useState(false)
+  const [includeIncidentContext, setIncludeIncidentContext] = useState(false)
   const [acknowledged, setAcknowledged] = useState(true)
   const [operationStatus, setOperationStatus] = useState<OperationStatus>('idle')
   const [result, setResult] = useState<UploadResult | null>(null)
@@ -180,9 +181,9 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
     try {
       const uploadResult = await ipcApi.request('diagnostics.bundle.upload', {
         description: normalizedDescription,
-        ...(includeChatRecords && chatTopicId ? { chatTopicId } : {}),
+        ...(incident ? { incident, includeIncidentContext } : {}),
         includeLogs: true,
-        includeTraces: true,
+        includeTraces: !incident,
         range: '24h'
       })
       acceptSubmissionResult(uploadResult)
@@ -282,15 +283,15 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
               <span>{t('settings.about.diagnostics.report.acknowledgement')}</span>
             </label>
 
-            {chatTopicId ? (
-              <label className="flex cursor-pointer items-start gap-3 text-sm" htmlFor="diagnostic-chat-history">
+            {incident ? (
+              <label className="flex cursor-pointer items-start gap-3 text-sm" htmlFor="diagnostic-incident-context">
                 <Checkbox
-                  id="diagnostic-chat-history"
-                  checked={includeChatRecords}
+                  id="diagnostic-incident-context"
+                  checked={includeIncidentContext}
                   disabled={isBusy}
-                  onCheckedChange={(checked) => setIncludeChatRecords(checked === true)}
+                  onCheckedChange={(checked) => setIncludeIncidentContext(checked === true)}
                 />
-                <span>{t('settings.about.diagnostics.report.include_chat_history')}</span>
+                <span>{t('settings.about.diagnostics.report.include_incident_context')}</span>
               </label>
             ) : null}
           </form>
