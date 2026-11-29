@@ -73,7 +73,7 @@ export function HelpMenu({
           </DropdownMenuItem>
           <DropdownMenuItem
             className={itemClassName}
-            onSelect={() => runAfterClose(() => DoctorPopup.show({ initialPanel: 'report' }))}>
+            onSelect={() => runAfterClose(() => void DoctorPopup.show({ initialPanel: 'report' }))}>
             <FileArchive size={16} aria-hidden />
             <span>{t('settings.about.feedback.diagnostics.title')}</span>
           </DropdownMenuItem>
@@ -83,7 +83,7 @@ export function HelpMenu({
           </DropdownMenuItem>
           <DropdownMenuItem
             className={itemClassName}
-            onSelect={() => runAfterClose(() => DoctorPopup.show({ initialPanel: 'checks' }))}>
+            onSelect={() => runAfterClose(() => void DoctorPopup.show({ initialPanel: 'checks' }))}>
             <Stethoscope size={16} aria-hidden />
             <span>{t('settings.doctor.entry.title')}</span>
           </DropdownMenuItem>
