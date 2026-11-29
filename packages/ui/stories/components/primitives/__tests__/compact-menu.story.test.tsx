@@ -20,7 +20,7 @@ afterEach(() => {
 const renderStory = async () => {
   const renderFn = CompactMenu.render
   if (!renderFn) throw new Error('CompactMenu story has no render function')
-  const utils = render(<>{renderFn({} as never, {} as never)}</>)
+  const utils = render(<>{renderFn({}, {})}</>)
   // the first popover renders defaultOpen; Radix mounts its content async
   await waitFor(() => expect(screen.getAllByRole('menu')).toHaveLength(1))
   return utils
