@@ -52,8 +52,9 @@ Status: proposed
 - AC5 — 通用选择器无 Cloud 策略导入；销售项是独立动作行，不参与模型选择和置顶，并保留键盘/过滤行为。(verification: dependency and selector consumer checks; owner: renderer selector)
 - AC6 — 排队的 Chat 提交保留捕获目标，Agent 启动保留其配置生命周期，队列交付不依赖客户端额度快照。未被接收的草稿留在队列，执行错误停止自动推进，仅恢复额度不会重新提交输入。(verification: queue, submission-controller and affected composer tests; owner: conversation runtimes)
 - AC7 — 可信 quota、限流、认证和权益失败保持区分；原生 live 与冷恢复暴露等价且已验证的拒绝事实。(verification: error contract and actual SDK/local-endpoint tests; owner: runtime adapters/product decoration)
-- AC8 — 保留的安全和 HTTP 合同通过聚焦前后检查；每项验证属性都能捕捉故意破坏的真实代码。记录边界和后端限制。(verification: focused test files and recorded baseline/mutation evidence; owner: implementation coordinator)
-- AC9 — 删除本次迁移的旧协调路径及孤立 API，受影响调用者编译通过，双语文档符合最终实现。(verification: explicit scope, dependency scan, focused tests, type checks and documentation gates; owner: implementation coordinator)
+- AC8 — 桌面端 PostHog 要求已退役。桌面构建不再打包 PostHog，也不再向其上报订阅或 AMD 产品分析事件。(verification: 中国版和海外版桌面构建的源码与产物扫描; owner: analytics/Cloud)
+- AC9 — 保留的安全和 HTTP 合同通过聚焦前后检查；每项验证属性都能捕捉故意破坏的真实代码。记录边界和后端限制。(verification: focused test files and recorded baseline/mutation evidence; owner: implementation coordinator)
+- AC10 — 删除本次迁移的旧协调路径及孤立 API，受影响调用者编译通过，双语文档符合最终实现。(verification: explicit scope, dependency scan, focused tests, type checks and documentation gates; owner: implementation coordinator)
 
 ## 风险
 
