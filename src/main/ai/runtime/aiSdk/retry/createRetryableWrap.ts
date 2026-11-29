@@ -397,7 +397,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
             // can hand one model's partial answer to another with different options. Until a continuation
             // can be bound to the model, credential and options that produced the visible text, a chain
             // with model fallbacks surfaces the interruption instead of resuming.
-            if (options.streamContinuation === false || options.fallbacks.length > 0) {
+            if (!options.retryPolicy.enabled || options.streamContinuation === false || options.fallbacks.length > 0) {
               return scopedModel.doStream(callOptions)
             }
             // With an API-key pool the resumed request is pinned to the key that produced the visible text:

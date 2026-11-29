@@ -1263,3 +1263,39 @@ it('counts a throttled buffered delta as activity before the idle window closes'
     vi.useRealTimers()
   }
 })
+
+it.each(['part', 'throw'] as const)('keeps interrupted text terminal with retry disabled (%s)', async (failureMode) => {
+  vi.useFakeTimers()
+  try {
+    const interrupted = new Error('connection reset')
+    const doStream = vi.fn(async () => ({
+      stream: new ReadableStream({
+        start(controller) {
+          controller.enqueue({ type: 'text-start', id: 'partial' })
+          controller.enqueue({ type: 'text-delta', id: 'partial', delta: 'visible partial answer' })
+          if (failureMode === 'part') {
+            controller.enqueue({ type: 'error', error: interrupted })
+            controller.close()
+          } else {
+            // Queue the error after readers have received the visible text.
+            setTimeout(() => controller.error(interrupted), 1)
+          }
+        }
+      })
+    }))
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    expect(wrap).toBeDefined()
+    const result = await wrap(makeFakeLanguageModel('primary', vi.fn(), doStream)).doStream({ prompt: [] })
+    const collecting = collectStream(result.stream).catch((error: unknown) => error)
+    await vi.runAllTimersAsync()
+    const output = await collecting
+    expect(output).toContainEqual({ type: 'error', error: interrupted })
+    expect(doStream).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+  }
+})
