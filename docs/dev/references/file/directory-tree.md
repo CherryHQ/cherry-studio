@@ -97,9 +97,17 @@ the baseline. Changes during scan enumeration are reconciled before the initial 
 | `withStats` | `false` | Adds `mtime` and `birthtime` to scanned/watched child nodes; file `change` then emits `updated` |
 | `maxDepth` | unlimited | Limits initial scan and watcher recursion |
 | `watchMissingRoot` | `false` | Represents an absent root as empty and watches its nearest existing ancestor for creation |
+| `followSymlinks` | `true` | Follows symbolic links and Windows junctions/NTFS reparse points in the initial scan and live watcher; link-to-directory entries appear as directories and their content is traversed |
 
 Notes passes `.md`, `respectGitignore: false`, and `withStats: true`. Agent workspace consumers use
 `watchMissingRoot` where their app-owned directory may be created lazily.
+
+When `followSymlinks` is enabled, `rg --files` runs with `--follow` and the
+directory walk resolves symlink targets via `stat`. Traversal is cycle-safe:
+resolved targets are tracked on the current ancestry stack (plus `maxDepth`),
+so a link loop such as `sub/loop -> ..` is listed but never recursed into,
+and diamond links to the same target each show their content. Broken symlinks
+are dropped. Set `followSymlinks: false` to skip symlink entries entirely.
 
 ### 3.2 Dispose Grace Window
 

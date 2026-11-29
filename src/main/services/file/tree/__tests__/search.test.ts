@@ -1,7 +1,7 @@
 import type * as NodeChildProcess from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import type * as NodeFs from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -202,6 +202,47 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (list mode, no searchPattern)'
     const basenames = results.map((p) => path.basename(p))
     expect(basenames).toContain('top.md')
     expect(basenames).not.toContain('nested.md')
+  })
+
+  it('follows symlink-to-directory entries and their content by default', async () => {
+    await writeFile(path.join(tmp, 'root.md'), 'root')
+    const target = path.join(tmp, 'real')
+    await mkdir(target)
+    await writeFile(path.join(target, 'inner.md'), 'inner')
+    // `junction` works on Windows without elevated privileges and behaves
+    // like a directory symlink on POSIX for this test.
+    await symlink(target, path.join(tmp, 'linked'), 'junction')
+
+    const results = await listDirectory(tmp)
+    const normalized = results.map((p) => p.replace(/\\/g, '/'))
+    expect(normalized).toContain(path.join(tmp, 'linked').replace(/\\/g, '/'))
+    expect(normalized).toContain(path.join(tmp, 'linked', 'inner.md').replace(/\\/g, '/'))
+  })
+
+  it('skips symlink entries when followSymlinks=false', async () => {
+    const target = path.join(tmp, 'real')
+    await mkdir(target)
+    await writeFile(path.join(target, 'inner.md'), 'inner')
+    await symlink(target, path.join(tmp, 'linked'), 'junction')
+
+    const results = await listDirectory(tmp, { followSymlinks: false })
+    const normalized = results.map((p) => p.replace(/\\/g, '/'))
+    expect(normalized).not.toContain(path.join(tmp, 'linked').replace(/\\/g, '/'))
+    expect(normalized).not.toContain(path.join(tmp, 'linked', 'inner.md').replace(/\\/g, '/'))
+  })
+
+  it('terminates on link cycles without hanging', async () => {
+    const sub = path.join(tmp, 'sub')
+    await mkdir(sub)
+    await writeFile(path.join(sub, 'inner.md'), 'inner')
+    await symlink(tmp, path.join(sub, 'loop'), 'junction')
+
+    const results = await listDirectory(tmp, { maxDepth: 10 })
+    const normalized = results.map((p) => p.replace(/\\/g, '/'))
+    // The cycle link itself is listed, but recursion stops — no infinite
+    // `sub/loop/sub/loop/...` expansion.
+    expect(normalized).toContain(path.join(sub, 'loop').replace(/\\/g, '/'))
+    expect(normalized.filter((p) => p.includes('loop/sub'))).toEqual([])
   })
 })
 
