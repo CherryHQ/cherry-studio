@@ -13,7 +13,7 @@ such as the notes directory and agent workspaces, that point the new instance at
    ```bash
    dev_db="<dev_user_data>/Data/cherrystudio.sqlite"   # macOS: ~/Library/Application Support/CherryStudioDev
    new_db="<isolated_user_data>/Data/cherrystudio.sqlite"
-   sqlite3 "$new_db" <<SQL
+   sqlite3 -bail "$new_db" <<SQL
    ATTACH 'file:$dev_db?mode=ro' AS dev;
    BEGIN;
    INSERT OR REPLACE INTO main.user_provider SELECT * FROM dev.user_provider;
@@ -25,8 +25,9 @@ such as the notes directory and agent workspaces, that point the new instance at
    SQL
    ```
 
-   An error about a column count means the two checkouts are at different migrations; launch
-   without seeding and report it.
+   `-bail` stops at the first error, before `COMMIT`, so a failed import leaves nothing behind. An
+   error about a column count means the two checkouts are at different migrations; launch without
+   seeding and report it.
 3. Launch the instance again and confirm it opens past onboarding.
 4. When the task ends, stop the instance and delete the isolated profile's `userData` directory,
    unlike an unseeded profile: it holds a copy of real API keys.
