@@ -328,6 +328,7 @@
     "@plantuml/mcp-js": "0.2.4",
     "@playwright/test": "^1.62.1",
     "@radix-ui/react-context-menu": "^2.3.3",
+    "@radix-ui/react-roving-focus": "^1.1.15",
     "@radix-ui/react-slot": "^1.2.4",
     "@radix-ui/react-switch": "^1.2.6",
     "@react-aria/live-announcer": "3.4.4",
