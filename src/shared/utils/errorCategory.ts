@@ -379,6 +379,14 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('stream closed') ||
     msg.includes('stream aborted') ||
     msg.includes('stream ended unexpectedly') ||
+    msg.includes('upstream http/2 stream failed') ||
+    msg.includes('http/2 stream') ||
+    msg.includes('http2 stream') ||
+    msg.includes('rst_stream') ||
+    msg.includes('goaway') ||
+    msg.includes('nghttp2') ||
+    msg.includes('err_http2_') ||
+    msg.includes('http2_protocol_error') ||
     msg.includes('premature close')
   ) {
     return 'stream'

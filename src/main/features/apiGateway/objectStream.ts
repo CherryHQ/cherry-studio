@@ -5,7 +5,9 @@ import type { ObjectTransportResponse, ObjectTransports } from '@earendil-works/
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { recoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import type { StreamListener } from '@main/ai/streamManager'
+import { getTerminalModelError } from '@main/ai/utils/retryError'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { RetryPartDataSchema } from '@shared/data/types/uiParts'
 
@@ -198,131 +200,162 @@ async function openObjectMessage<T>(
   const adapter = createAdapter(request.adapterOptions)
   const usageContext = config.agentContext?.resolveUsage(adapter.getMessageId())
   const manager = application.get('AiStreamManager')
-  const streamId = `gateway-object-${randomUUID()}`
-  let controller!: ReadableStreamDefaultController<ObjectItem<T>>
-  let closed = false
-  let started = false
-  let retryActive = false
-  const settleRetry = () => {
-    if (!retryActive) return
-    retryActive = false
-    config.agentContext?.onRetryEvent?.({ state: 'settled' })
-  }
-  let resolveStart!: () => void
-  let rejectStart!: (error: unknown) => void
-  const startup = new Promise<void>((resolve, reject) => {
-    resolveStart = resolve
-    rejectStart = reject
-  })
-  const commit = () => {
-    if (!started) {
-      started = true
-      resolveStart()
+
+  // Upstream HTTP/2 transport failures abort the turn with no response.
+  // Retry once before the first semantic output so the retry cannot
+  // duplicate partial content; partial output already committed stays in
+  // the projection and the session remains usable for the next turn.
+  let lastStartupError: unknown
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) {
+      config.signal?.throwIfAborted()
+      config.agentContext?.onRetryEvent?.({ state: 'retrying' })
+    }
+    const streamId = `gateway-object-${randomUUID()}`
+    let controller!: ReadableStreamDefaultController<ObjectItem<T>>
+    let closed = false
+    let started = false
+    let retryActive = false
+    const settleRetry = () => {
+      if (!retryActive) return
+      retryActive = false
+      config.agentContext?.onRetryEvent?.({ state: 'settled' })
+    }
+    let resolveStart!: () => void
+    let rejectStart!: (error: unknown) => void
+    const startup = new Promise<void>((resolve, reject) => {
+      resolveStart = resolve
+      rejectStart = reject
+    })
+    const commit = () => {
+      if (!started) {
+        started = true
+        resolveStart()
+      }
+    }
+    const close = () => {
+      if (closed) return
+      closed = true
+      settleRetry()
+      config.signal?.removeEventListener('abort', abort)
+      controller.close()
+    }
+    const fail = (error: unknown) => {
+      if (closed) return
+      if (!config.signal?.aborted || config.signal.reason?.name === 'TimeoutError') {
+        logger.warn('Gateway object stream failed', { ...request.logContext, streamId, error, attempt })
+      }
+      if (!started) rejectStart(error)
+      else controller.enqueue({ kind: 'error', error })
+      close()
+    }
+    const abort = () => {
+      fail(config.signal?.reason ?? new DOMException('Model call aborted', 'AbortError'))
+      manager.abort(streamId, 'object model call aborted')
+    }
+    const write = (events: T[]) => {
+      for (const event of events) controller.enqueue({ kind: 'event', event })
+    }
+    const cancel = (closeStream: boolean) => {
+      if (closed) return
+      closed = true
+      settleRetry()
+      config.signal?.removeEventListener('abort', abort)
+      if (closeStream) controller.close()
+      manager.abort(streamId, 'object model consumer closed')
+    }
+    const stream = new ReadableStream<ObjectItem<T>>({
+      start(value) {
+        controller = value
+      },
+      cancel: () => cancel(false)
+    })
+    const listener: StreamListener = {
+      id: streamId,
+      onChunk: (chunk) => {
+        if (closed) return
+        try {
+          if (chunk.type === 'data-retry') {
+            const event = RetryPartDataSchema.parse(chunk.data)
+            retryActive = event.state === 'retrying'
+            config.agentContext?.onRetryEvent?.(event)
+            return
+          }
+          if (!started && requiresSemanticFrames(chunk)) {
+            const { opening, events } = adapter.transformChunkWithOpening(chunk)
+            write(opening)
+            write(events)
+            if (events.length > 0) commit()
+          } else {
+            write(adapter.transformChunk(chunk))
+            if (isStartupCommitChunk(chunk)) commit()
+          }
+        } catch (error) {
+          fail(error)
+          manager.abort(streamId, 'object model adapter failed')
+        }
+      },
+      onDone: () => {
+        if (closed) return
+        try {
+          write(adapter.finalizeEvents())
+          commit()
+          close()
+        } catch (error) {
+          fail(error)
+        }
+      },
+      onError: (result, error) => fail(objectGatewayError(error, result.error, request.outputFormat)),
+      onPaused: () => fail(streamInterruptedError()),
+      isAlive: () => !closed
+    }
+    config.signal?.addEventListener('abort', abort, { once: true })
+    try {
+      manager.streamPrompt({
+        ...gatewayPromptOptions(request, usageContext, config.timeoutMs),
+        maxRetries: 3,
+        onModelTransportFailure: config.agentContext?.onModelTransportFailure,
+        streamId,
+        listener
+      })
+    } catch (error) {
+      fail(error)
+    }
+    try {
+      await startup
+    } catch (error) {
+      await stream.cancel().catch(() => {})
+      config.signal?.removeEventListener('abort', abort)
+      lastStartupError = error
+      // Only retry here when no transport-aware caller will retry via the
+      // WeakMap/Harness path (durable Pi). Durable passes
+      // `onModelTransportFailure`, populates `transportFailures`, and retries
+      // with backoff in the Harness; retrying here as well would double the
+      // attempts (3 → 6). Callers without transport handling (non-durable Pi,
+      // direct object calls) get one immediate retry before any content.
+      const delegated = config.agentContext?.onModelTransportFailure !== undefined
+      const recoverable =
+        !delegated &&
+        !config.signal?.aborted &&
+        recoverableModelTransportFailure(getTerminalModelError(error)) !== undefined
+      if (recoverable && attempt === 0) {
+        manager.abort(streamId, 'object model transport retry')
+        continue
+      }
+      throw error
+    }
+    if (attempt > 0) config.agentContext?.onRetryEvent?.({ state: 'settled' })
+    return {
+      status: 200,
+      headers: new Headers(),
+      cancel: () => cancel(true),
+      events: mapEvents(stream, (item) => {
+        if (item.kind === 'error') throw item.error
+        return item.event
+      })
     }
   }
-  const close = () => {
-    if (closed) return
-    closed = true
-    settleRetry()
-    config.signal?.removeEventListener('abort', abort)
-    controller.close()
-  }
-  const fail = (error: unknown) => {
-    if (closed) return
-    if (!config.signal?.aborted || config.signal.reason?.name === 'TimeoutError') {
-      logger.warn('Gateway object stream failed', { ...request.logContext, streamId, error })
-    }
-    if (!started) rejectStart(error)
-    else controller.enqueue({ kind: 'error', error })
-    close()
-  }
-  const abort = () => {
-    fail(config.signal?.reason ?? new DOMException('Model call aborted', 'AbortError'))
-    manager.abort(streamId, 'object model call aborted')
-  }
-  const write = (events: T[]) => {
-    for (const event of events) controller.enqueue({ kind: 'event', event })
-  }
-  const cancel = (closeStream: boolean) => {
-    if (closed) return
-    closed = true
-    settleRetry()
-    config.signal?.removeEventListener('abort', abort)
-    if (closeStream) controller.close()
-    manager.abort(streamId, 'object model consumer closed')
-  }
-  const stream = new ReadableStream<ObjectItem<T>>({
-    start(value) {
-      controller = value
-    },
-    cancel: () => cancel(false)
-  })
-  const listener: StreamListener = {
-    id: streamId,
-    onChunk: (chunk) => {
-      if (closed) return
-      try {
-        if (chunk.type === 'data-retry') {
-          const event = RetryPartDataSchema.parse(chunk.data)
-          retryActive = event.state === 'retrying'
-          config.agentContext?.onRetryEvent?.(event)
-          return
-        }
-        if (!started && requiresSemanticFrames(chunk)) {
-          const { opening, events } = adapter.transformChunkWithOpening(chunk)
-          write(opening)
-          write(events)
-          if (events.length > 0) commit()
-        } else {
-          write(adapter.transformChunk(chunk))
-          if (isStartupCommitChunk(chunk)) commit()
-        }
-      } catch (error) {
-        fail(error)
-        manager.abort(streamId, 'object model adapter failed')
-      }
-    },
-    onDone: () => {
-      if (closed) return
-      try {
-        write(adapter.finalizeEvents())
-        commit()
-        close()
-      } catch (error) {
-        fail(error)
-      }
-    },
-    onError: (result, error) => fail(objectGatewayError(error, result.error, request.outputFormat)),
-    onPaused: () => fail(streamInterruptedError()),
-    isAlive: () => !closed
-  }
-  config.signal?.addEventListener('abort', abort, { once: true })
-  try {
-    manager.streamPrompt({
-      ...gatewayPromptOptions(request, usageContext, config.timeoutMs),
-      maxRetries: 3,
-      onModelTransportFailure: config.agentContext?.onModelTransportFailure,
-      streamId,
-      listener
-    })
-  } catch (error) {
-    fail(error)
-  }
-  try {
-    await startup
-  } catch (error) {
-    await stream.cancel()
-    throw error
-  }
-  return {
-    status: 200,
-    headers: new Headers(),
-    cancel: () => cancel(true),
-    events: mapEvents(stream, (item) => {
-      if (item.kind === 'error') throw item.error
-      return item.event
-    })
-  }
+  throw lastStartupError
 }
 
 function mapEvents<T, U>(events: AsyncIterable<T>, map: (event: T) => U): AsyncIterable<U> {
