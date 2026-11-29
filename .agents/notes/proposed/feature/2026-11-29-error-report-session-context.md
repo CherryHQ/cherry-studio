@@ -14,15 +14,15 @@ Keep the [existing opt-in](../../implemented/bug-fix/2026-11-20-problem-report-c
 
 Use Cherry's saved message history along the branch ending at the selected error. Include history older than 24 hours when it fits the bundle budget. Exclude sibling branches and messages added after the error. Reserve space for the failed exchange and the newest messages when the bundle reaches its limit, and record omissions in the manifest.
 
-Capture bounded request and response bodies at the Cherry-owned provider transport, after outgoing provider transforms and before response parsing. Associate calls with the execution attempt as they happen, including retries and tool continuations. Keep only failed attempts in a size-bounded memory cache with a 24-hour expiry. A restart clears the cache. Reuse the existing HTTP capture primitives where appropriate. Discard successful attempts and report absent, partial, or truncated bodies explicitly. Capture must work with developer mode off and preserve streaming delivery and cancellation.
+Collect the standard Trace in the main process by default. Developer mode controls the visibility of that Trace in the frontend. Associate provider HTTP spans with the owning topic, source message and execution attempt, including retries and tool continuations. Reuse the existing provider transport instrumentation after outgoing transforms and before response parsing. Keep bounded body previews on the matching Trace spans in memory, release them after a successful attempt, and expire failed previews after 24 hours or an application restart. Persist only trace metadata suitable for default collection. Report unavailable, partial or truncated bodies explicitly, and preserve streaming and cancellation.
 
 Cover built-in AI SDK calls and native Agent calls that use Cherry's internal gateway, including Pi, Pi Durable, and Claude Code in gateway mode. Route gateway calls using trusted session and turn metadata. For a native runtime that calls a provider outside Cherry's transport, retain its Cherry-visible history and mark the HTTP bodies unavailable until its runtime exposes an appropriate capture interface.
 
-For message error reports, include provider bodies only through the explicitly selected attachment. Exclude the broad persisted trace export on this path, since it can contain raw bodies from other turns and sessions. The attachment excludes headers and credential-bearing fields and never goes through application logs or automatic telemetry. A failed upload retries the same archive under the existing report lifecycle.
+For message error reports, DiagnosticBundleService reads the matched failed execution spans after opt-in and sends them with the conversation history. Include provider bodies only through this explicitly selected attachment. Exclude the broad persisted trace export on this path, since it can contain raw bodies from other turns and sessions. The attachment excludes headers and credential-bearing fields and never goes through application logs or automatic telemetry. A failed upload retries the same archive under the existing report lifecycle.
 
 ## Alternatives considered
 
-- Filtering existing persisted traces by topic would still mix attempts within the same conversation and miss data when developer mode is off.
+- A parallel capture and retention pipeline would duplicate the Trace transport and execution correlation.
 - Enabling verbose third-party SDK tracing for all users would persist prompts, tool content, and raw HTTP data outside the report's capture boundary.
 - Exporting native history files would couple the bundle to each runtime's storage format and may include unrelated branches or local tool data beyond the selected conversation.
 
@@ -33,6 +33,7 @@ For message error reports, include provider bodies only through the explicitly s
 - AC3 — With developer mode off, a simulated provider error produces an archive with the final outgoing request body and the received response body for the selected failed attempt. Retries, parallel turns, and reporting an older error preserve the association. (verification: Electron and unit, owner: provider transport implementation)
 - AC4 — A truncated stream, a missing response, an evicted capture, or a provider call outside Cherry's transport has an explicit attachment status. The report remains submittable and retries reuse its archive. (verification: unit, owner: diagnostics implementation)
 - AC5 — Diagnostic capture obeys its byte and retention bounds, excludes credential fields from the attachment, and leaves stream delivery and cancellation behavior intact. (verification: unit, owner: provider transport implementation)
+- AC6 — With developer mode off, normal execution produces a Trace without exposing the frontend viewer. Default trace files exclude raw payloads, and the diagnostic attachment includes only spans for the identified failed execution. (verification: Electron and unit, owner: observability implementation)
 
 ## Risks
 
