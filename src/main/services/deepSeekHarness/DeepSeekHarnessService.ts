@@ -404,19 +404,19 @@ export class DeepSeekHarnessService extends BaseService {
     const appStatus = snapshot.application?.status
     // A verified peer loss with no fallback must still surface the actionable
     // repair instead of collapsing to "not installed" (Dependencies has no DSH
-    // card; Retry lives under Code → DeepSeek Harness). A missing shim alone
+    // card; Install lives under Code → DeepSeek Harness). A missing shim alone
     // shares the same `broken` + `none` snapshot before the peer is checked, so
     // only name the peer after BinaryManager verifies it — otherwise keep the
-    // generic runnable failure with the same Retry guidance.
+    // generic runnable failure with the same Install guidance.
     if (availability.source === 'none') {
       if (appStatus === 'broken') {
         if (await this.isManagedPeerMissing()) {
           throw new Error(
-            `Managed DeepSeek Harness installation is incomplete: missing '@deepseek-ai/dsh-scope' required by '@deepseek-ai/dsh-agent-loop'. Reinstall from Code → DeepSeek Harness → Retry, then launch again.`
+            `Managed DeepSeek Harness installation is incomplete: missing '@deepseek-ai/dsh-scope' required by '@deepseek-ai/dsh-agent-loop'. Reinstall from Code → DeepSeek Harness → Install, then launch again.`
           )
         }
         throw new Error(
-          'Managed DeepSeek Harness installation is not runnable. Reinstall from Code → DeepSeek Harness → Retry, then launch again.'
+          'Managed DeepSeek Harness installation is not runnable. Reinstall from Code → DeepSeek Harness → Install, then launch again.'
         )
       }
       if (appStatus === 'unknown') {
@@ -446,11 +446,11 @@ export class DeepSeekHarnessService extends BaseService {
     if (appStatus === 'broken') {
       if (await this.isManagedPeerMissing()) {
         throw new Error(
-          `Managed DeepSeek Harness installation is incomplete: missing '@deepseek-ai/dsh-scope' required by '@deepseek-ai/dsh-agent-loop'. Reinstall from Code → DeepSeek Harness → Retry, then launch again.`
+          `Managed DeepSeek Harness installation is incomplete: missing '@deepseek-ai/dsh-scope' required by '@deepseek-ai/dsh-agent-loop'. Reinstall from Code → DeepSeek Harness → Install, then launch again.`
         )
       }
       throw new Error(
-        'Managed DeepSeek Harness installation is not runnable. Reinstall from Code → DeepSeek Harness → Retry, then launch again.'
+        'Managed DeepSeek Harness installation is not runnable. Reinstall from Code → DeepSeek Harness → Install, then launch again.'
       )
     }
     if (appStatus === 'unknown') {

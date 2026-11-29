@@ -697,6 +697,98 @@ describe('BinaryManager', () => {
       })
     })
 
+    it('marks a partial peer with a manifest but no runtime entry as broken', async () => {
+      // Truncation can leave `@deepseek-ai/dsh-scope/package.json` while
+      // omitting its exported `lib/index.js`. A manifest-only probe would
+      // report healthy and spawn DSH, which then fails before readiness when
+      // `dsh-agent-loop` imports the peer. The peer directory must also expose
+      // its runtime entry, checked with the same filesystem-only probe so a
+      // same-process reinstall is observed immediately (#19313).
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      const prefix = '/mock/mise/installs/npm-deepseek-ai-dsh/0.1.1-rc.2'
+      const launcher = `${prefix}/dsh`
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') {
+          return {
+            stdout: JSON.stringify({
+              'npm:@deepseek-ai/dsh': [{ version: '0.1.1-rc.2', active: true, install_path: prefix }]
+            }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'which') {
+          return { stdout: `${launcher}\n`, stderr: '' }
+        }
+        return { stdout: '', stderr: '' }
+      })
+      ;(mockFs.existsSync as any).mockImplementation((candidate: string) => {
+        const normalized = String(candidate)
+        if (normalized.endsWith(path.join('@deepseek-ai', 'dsh', 'package.json'))) return true
+        if (normalized.endsWith(path.join('@deepseek-ai', 'dsh-agent-loop', 'package.json'))) return true
+        if (normalized.endsWith(path.join('@deepseek-ai', 'dsh-scope', 'package.json'))) return true
+        return false
+      })
+      ;(mockFs.readFileSync as any).mockImplementation((candidate: string) => {
+        if (String(candidate).endsWith(path.join('@deepseek-ai', 'dsh-scope', 'package.json'))) {
+          return JSON.stringify({ name: '@deepseek-ai/dsh-scope', version: '0.1.1-rc.2', main: 'lib/index.js' })
+        }
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      })
+
+      await expect(service.getToolSnapshots(['dsh'])).resolves.toMatchObject({
+        dsh: {
+          availability: { source: 'none' },
+          application: { status: 'broken', version: '0.1.1-rc.2' }
+        }
+      })
+    })
+
+    it('stays applied when the required peer exposes its runtime entry', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      const prefix = '/mock/mise/installs/npm-deepseek-ai-dsh/0.1.1-rc.2'
+      const launcher = `${prefix}/dsh`
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') {
+          return {
+            stdout: JSON.stringify({
+              'npm:@deepseek-ai/dsh': [{ version: '0.1.1-rc.2', active: true, install_path: prefix }]
+            }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'which') {
+          return { stdout: `${launcher}\n`, stderr: '' }
+        }
+        return { stdout: '', stderr: '' }
+      })
+      ;(mockFs.existsSync as any).mockImplementation((candidate: string) => {
+        const normalized = String(candidate)
+        if (normalized.endsWith(path.join('@deepseek-ai', 'dsh', 'package.json'))) return true
+        if (normalized.endsWith(path.join('@deepseek-ai', 'dsh-agent-loop', 'package.json'))) return true
+        if (normalized.endsWith(path.join('@deepseek-ai', 'dsh-scope', 'package.json'))) return true
+        if (normalized.endsWith(path.join('@deepseek-ai', 'dsh-scope', 'lib', 'index.js'))) return true
+        return false
+      })
+      ;(mockFs.readFileSync as any).mockImplementation((candidate: string) => {
+        if (String(candidate).endsWith(path.join('@deepseek-ai', 'dsh-scope', 'package.json'))) {
+          return JSON.stringify({ name: '@deepseek-ai/dsh-scope', version: '0.1.1-rc.2', main: 'lib/index.js' })
+        }
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      })
+      // Shim + host + peer entry present: the managed tree is healthy. The
+      // exact availability shape depends on shim plumbing, so assert only the
+      // application fact here.
+      await expect(service.getToolSnapshots(['dsh'])).resolves.toMatchObject({
+        dsh: {
+          application: { status: 'applied', version: '0.1.1-rc.2' }
+        }
+      })
+    })
+
     it('stays applied when the recipe restructured away the package that hosts its required peer', async () => {
       // A renamed/absorbed host says the package graph moved on, not that this
       // install is incomplete — failing closed would strand the tool at broken
@@ -2946,8 +3038,11 @@ describe('BinaryManager', () => {
       expect(miseArgs()).not.toContainEqual(['use', '-g', 'core:node@20.0.0', 'npm:mytool@latest'])
     })
 
-    it('refuses managed installation of Code Mate CLIs', async () => {
-      await expect(makeService().installByName({ name: 'dsh' })).rejects.toThrow('system installer')
+    it('refuses managed installation of Code Mate CLIs except DSH repair', async () => {
+      // DSH is the managed-repair exception: the Code page Install button for
+      // deepseek-harness delegates to this managed path (#19313). Other Code
+      // Mate CLIs must still use the system installer.
+      await expect(makeService().installByName({ name: 'codex' })).rejects.toThrow('system installer')
       expect(miseArgs()).toEqual([])
     })
 
