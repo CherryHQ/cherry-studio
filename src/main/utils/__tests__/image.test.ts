@@ -116,7 +116,18 @@ describe('clampImageForModel', () => {
     const big = await sharp({ create: { width: 3000, height: 3000, channels: 3, background: '#ff0000' } })
       .png()
       .toBuffer()
-    const bytes = injectActlChunk(big, 8)
+    const bytes = makeRepeatedFrameApng(big, 8)
+
+    await expect(clampImageForModel(bytes)).rejects.toThrow(ImageDecodeBudgetError)
+  })
+
+  it('counts actual frame records when acTL understates the frame count', async () => {
+    // 2001×100×320 frames is just over budget while the declared single frame is far
+    // below it, so trusting acTL would let the expansion through.
+    const wide = await sharp({ create: { width: 2001, height: 100, channels: 3, background: '#ff0000' } })
+      .png()
+      .toBuffer()
+    const bytes = makeRepeatedFrameApng(wide, 320, 1)
 
     await expect(clampImageForModel(bytes)).rejects.toThrow(ImageDecodeBudgetError)
   })
@@ -133,19 +144,81 @@ function crc32(buffer: Buffer): number {
   return (crc ^ 0xffffffff) >>> 0
 }
 
-/** Insert an animation control chunk after the IHDR, declaring the given frame count. */
-function injectActlChunk(png: Buffer, frameCount: number): Buffer {
-  const ihdrEnd = 8 + 4 + 4 + 13 + 4
-  const actl = Buffer.alloc(4 + 4 + 8 + 4)
-  actl.writeUInt32BE(8, 0)
-  actl.write('acTL', 4, 'ascii')
-  actl.writeUInt32BE(frameCount, 8)
-  actl.writeUInt32BE(0, 12)
-  actl.writeUInt32BE(crc32(actl.subarray(4, 16)), 16)
-  return Buffer.concat([png.subarray(0, ihdrEnd), actl, png.subarray(ihdrEnd)])
+function pngChunk(type: string, data: Buffer): Buffer {
+  const chunk = Buffer.alloc(4 + 4 + data.length + 4)
+  chunk.writeUInt32BE(data.length, 0)
+  chunk.write(type, 4, 'ascii')
+  data.copy(chunk, 8)
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, 8 + data.length)), 8 + data.length)
+  return chunk
+}
+
+function fctlChunk(sequenceNumber: number, width: number, height: number): Buffer {
+  const data = Buffer.alloc(26)
+  data.writeUInt32BE(sequenceNumber, 0)
+  data.writeUInt32BE(width, 4)
+  data.writeUInt32BE(height, 8)
+  data.writeUInt16BE(100, 20)
+  data.writeUInt16BE(1000, 22)
+  return pngChunk('fcTL', data)
+}
+
+/** Build a valid APNG by repeating the source PNG's compressed image data, with a mutable declared count. */
+function makeRepeatedFrameApng(png: Buffer, frameCount: number, declaredFrameCount = frameCount): Buffer {
+  const width = png.readUInt32BE(16)
+  const height = png.readUInt32BE(20)
+  let offset = 8
+  let firstIdat = -1
+  let iend = -1
+  const idatPayloads: Buffer[] = []
+  while (offset < png.length) {
+    const length = png.readUInt32BE(offset)
+    const type = png.toString('ascii', offset + 4, offset + 8)
+    if (type === 'IDAT') {
+      if (firstIdat < 0) firstIdat = offset
+      idatPayloads.push(png.subarray(offset + 8, offset + 8 + length))
+    }
+    if (type === 'IEND') {
+      iend = offset
+      break
+    }
+    offset += length + 12
+  }
+  if (firstIdat < 0 || iend < 0) throw new Error('fixture PNG is missing image data')
+
+  const actlData = Buffer.alloc(8)
+  actlData.writeUInt32BE(declaredFrameCount, 0)
+  const imageData = Buffer.concat(idatPayloads)
+  const parts = [
+    png.subarray(0, firstIdat),
+    pngChunk('acTL', actlData),
+    fctlChunk(0, width, height),
+    png.subarray(firstIdat, iend)
+  ]
+  let sequenceNumber = 1
+  for (let frame = 1; frame < frameCount; frame++) {
+    parts.push(fctlChunk(sequenceNumber++, width, height))
+    const frameData = Buffer.alloc(4 + imageData.length)
+    frameData.writeUInt32BE(sequenceNumber++, 0)
+    imageData.copy(frameData, 4)
+    parts.push(pngChunk('fdAT', frameData))
+  }
+  parts.push(png.subarray(iend))
+  return Buffer.concat(parts)
 }
 
 describe('padApng', () => {
+  it('refuses output whose padded frames exceed the decode budget before decoding', async () => {
+    // Source and padded output are each under budget (12M and 60M pixels), but
+    // both frame sets coexist during padding and their 72M-pixel total is not.
+    const narrow = await sharp({ create: { width: 2000, height: 3, channels: 3, background: '#ff0000' } })
+      .png()
+      .toBuffer()
+    const bytes = makeRepeatedFrameApng(narrow, 2000)
+
+    await expect(padApng(bytes, 2000, 3, 2000, 15)).rejects.toThrow(ImageDecodeBudgetError)
+  })
+
   const frame = (red: number, width: number, height: number) => {
     const rgba = new Uint8Array(width * height * 4)
     for (let index = 0; index < rgba.length; index += 4) {

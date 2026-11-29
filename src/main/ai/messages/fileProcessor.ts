@@ -22,7 +22,7 @@ import mime from 'mime'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { read as fsRead } from '@main/utils/file'
-import { clampImageForModel, ImageDecodeBudgetError, isApng, padApng } from '@main/utils/image'
+import { clampImageForModel, ImageDecodeError, isApng, padApng } from '@main/utils/image'
 import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -197,7 +197,7 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
       return { ...normalized, url: `data:${normalized.mediaType};base64,${Buffer.from(padded).toString('base64')}` }
     } catch (error) {
       // An over-budget APNG must not reach the model at all; surface the per-file failure note.
-      if (error instanceof ImageDecodeBudgetError) throw error
+      if (error instanceof ImageDecodeError) throw error
       logger.warn('Failed to pad image attachment', {
         filename: normalized.filename,
         reason: error instanceof Error ? error.message : String(error)
