@@ -1,6 +1,7 @@
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { MockUseCache } from '@test-mocks/renderer/useCache'
 import { act, render, renderHook, screen } from '@testing-library/react'
+import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import MessageHeader from '@renderer/components/chat/messages/frame/MessageHeader'
@@ -1444,6 +1445,54 @@ describe('useAgentMessageListProviderValue', () => {
       } finally {
         release()
       }
+    })
+  })
+  it('resolves split display ids and bracket filenames against refreshed historical workspace events', async () => {
+    const events = [
+      { createdAt: Date.parse('2026-01-01T00:00:02Z'), previousWorkspacePath: '/A', newWorkspacePath: '/B' }
+    ]
+    ipcApiRequest.mockImplementation(async (method) =>
+      method === 'ai.agent.session.list_workspace_events' ? events : { kind: 'file' }
+    )
+    const message = {
+      id: 'reply',
+      role: 'assistant',
+      parts: [
+        { type: 'text', text: 'first' },
+        { type: 'text', text: 'later' }
+      ],
+      partIds: ['p1', 'p2'],
+      partPositions: [1, 3],
+      metadata: { createdAt: '2026-01-01T00:00:01Z' }
+    } as CherryUIMessage
+    const user = {
+      id: 'steer',
+      role: 'user',
+      parts: [{ type: 'text', text: 'followup' }],
+      timeline: { pos: 2, replyId: 'reply' }
+    } as CherryUIMessage
+    const { result } = renderHook(
+      () =>
+        useAgentMessageListProviderValue({
+          topic: { id: 'agent-session:session-1', assistantId: 'agent-1' } as Topic,
+          messages: [message, user],
+          partsByMessageId: { reply: message.parts, steer: user.parts },
+          isLoading: false,
+          messageNavigation: 'anchor',
+          workspacePath: '/B'
+        }),
+      { wrapper: ({ children }) => <SWRConfig value={{ provider: () => new Map() }}>{children}</SWRConfig> }
+    )
+    await vi.waitFor(() =>
+      expect(result.current.actions.resolvePath?.('dist/report.md', 'reply')).toBe('/A/dist/report.md')
+    )
+    expect(result.current.actions.resolvePath?.('/tmp/report(final)[v2]', 'reply')).toBe('/tmp/report(final)[v2]')
+    expect(result.current.actions.resolvePath?.('dist/report.md', 'reply:part:p2')).toBe('/A/dist/report.md')
+    await result.current.actions.openPath?.('dist/report.md', 'reply:part:p2')
+    expect(ipcApiRequest).toHaveBeenLastCalledWith('ai.agent.session.open_path', {
+      sessionId: 'session-1',
+      path: 'dist/report.md',
+      messageId: 'reply'
     })
   })
 })

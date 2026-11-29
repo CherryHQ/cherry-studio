@@ -7,6 +7,7 @@ import {
   mockUseQuery
 } from '@test-mocks/renderer/useDataApi'
 import { act, renderHook } from '@testing-library/react'
+import type * as SWR from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from '@renderer/services/toast'
@@ -26,6 +27,11 @@ import {
 const mockCloseConversationTabs = vi.hoisted(() => vi.fn())
 const mockUseIpcOn = vi.hoisted(() => vi.fn())
 const mockIpcRequest = vi.hoisted(() => vi.fn())
+const mockWorkspaceMutate = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+vi.mock('swr', async (original) => ({
+  ...(await original<typeof SWR>()),
+  useSWRConfig: () => ({ mutate: mockWorkspaceMutate })
+}))
 const mockT = vi.hoisted(() => (key: string) => key)
 
 vi.mock('@renderer/hooks/tab', () => ({
@@ -803,6 +809,7 @@ describe('useUpdateSession', () => {
       body: { type: 'user', workspaceId: 'workspace-1' }
     })
     expect(updated).toBe(mockResult)
+    expect(mockWorkspaceMutate).toHaveBeenCalledWith(['agent-session-workspace-events', 'session-1'])
 
     const workspaceMutationCall = mockUseMutation.mock.calls.find(
       ([method, path]) => method === 'PUT' && path === '/agent-sessions/:sessionId/workspace'

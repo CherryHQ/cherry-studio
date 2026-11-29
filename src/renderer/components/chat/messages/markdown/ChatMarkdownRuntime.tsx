@@ -15,6 +15,7 @@ import { isWin } from '@renderer/utils/platform'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { toFileUrl } from '@shared/utils/file'
 
+import { useMessagePartsScopeId } from '../blocks/MessagePartsContext'
 import type { ChatMarkdownProps } from './ChatMarkdown'
 import { ChatMarkdownRenderProvider } from './ChatMarkdownRenderContext'
 import { CHAT_MARKDOWN_COMPONENTS } from './ChatMarkdownRenderers'
@@ -37,6 +38,7 @@ const ChatMarkdownRuntime: FC<ChatMarkdownProps> = ({
   const { t } = useTranslation()
   const { mathEnableSingleDollar } = useOptionalMessageRenderConfig()
   const actions = useOptionalMessageListActions()
+  const scopeMessageId = useMessagePartsScopeId()
   const isStreaming = block.status === 'streaming'
   const content =
     block.status === 'paused' && isEmpty(block.content) ? t('message.chat.completion.paused') : block.content
@@ -69,15 +71,29 @@ const ChatMarkdownRuntime: FC<ChatMarkdownProps> = ({
             openFileTarget(
               path,
               {
-                openArtifactFile: actions.openArtifactFile,
-                openPath: actions.openPath,
-                isDirectory: actions.isDirectory,
+                openArtifactFile: actions.openArtifactFile
+                  ? (rawPath, targetLocation) =>
+                      targetLocation
+                        ? actions.openArtifactFile!(
+                            actions.resolvePath?.(rawPath, scopeMessageId) ?? rawPath,
+                            targetLocation
+                          )
+                        : actions.openArtifactFile!(actions.resolvePath?.(rawPath, scopeMessageId) ?? rawPath)
+                  : undefined,
+                openPath: actions.openPath
+                  ? (rawPath) =>
+                      scopeMessageId ? actions.openPath!(rawPath, scopeMessageId) : actions.openPath!(rawPath)
+                  : undefined,
+                isDirectory: actions.isDirectory
+                  ? (rawPath) =>
+                      scopeMessageId ? actions.isDirectory!(rawPath, scopeMessageId) : actions.isDirectory!(rawPath)
+                  : undefined,
                 onError: () => actions.notifyError?.(t('chat.input.tools.open_file_error', { path }))
               },
               location
             )
         : undefined,
-    [actions, t]
+    [actions, scopeMessageId, t]
   )
 
   const resolveImageSrc = useMemo(() => {

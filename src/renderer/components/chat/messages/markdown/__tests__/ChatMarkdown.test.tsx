@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 
+import { MessagePartsScopeProvider } from '../../blocks/MessagePartsContext'
 import ChatMarkdown from '../ChatMarkdownRuntime'
 
 const mocks = vi.hoisted(() => ({
@@ -169,4 +170,23 @@ describe('ChatMarkdown adapter', () => {
       expect(container.querySelector('img[alt="escape"]')).toBeNull()
     }
   )
+  it('routes Markdown anchors through the message-era workspace for preview, directory and shell', async () => {
+    const openArtifactFile = vi.fn()
+    const openPath = vi.fn()
+    const isDirectory = vi.fn().mockResolvedValue(false)
+    const resolvePath = vi.fn((path: string) => `/A/${path}`)
+    mocks.actions = { openArtifactFile, openPath, isDirectory, resolvePath }
+    render(
+      <MessagePartsScopeProvider messageId="reply:part:p2" parts={[]}>
+        <ChatMarkdown block={{ id: 'path', content: '[Report](dist/report.md)', status: 'success' }} />
+      </MessagePartsScopeProvider>
+    )
+    await userEvent.click(await screen.findByRole('link', { name: 'Report' }))
+    expect(isDirectory).toHaveBeenCalledWith('dist/report.md', 'reply:part:p2')
+    expect(resolvePath).toHaveBeenCalledWith('dist/report.md', 'reply:part:p2')
+    expect(openArtifactFile).toHaveBeenCalledWith('/A/dist/report.md')
+    isDirectory.mockResolvedValue(true)
+    await userEvent.click(screen.getByRole('link', { name: 'Report' }))
+    expect(openPath).toHaveBeenCalledWith('dist/report.md', 'reply:part:p2')
+  })
 })
