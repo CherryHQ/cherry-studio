@@ -205,7 +205,7 @@ it.each([
     },
     reader
   )
-  const edited = adapter.updateDraftConfig!(draft, adapter.extractConnection(draft)!, {
+  const edited = adapter.updateDraftConfig(draft, adapter.extractConnection(draft)!, {
     env: { OPENCODE_REASONING: 'true' }
   })
   const config = json(edited, 'kilo-config')
