@@ -1174,7 +1174,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
           onSelectedChange={handleSelectedChange}
           showSearch
           searchClassName="px-3.5"
-          contentProps={{ className: 'px-1.5 pb-[var(--chat-composer-inset,0px)]' }}
+          contentProps={{ className: 'px-1.5 pb-[max(3px,var(--chat-composer-inset,0px))]' }}
           searchKeyword={searchKeyword}
           onSearchKeywordChange={onSearchKeywordChange}
           searchPlaceholder={t('agent.preview_pane.search_placeholder')}
