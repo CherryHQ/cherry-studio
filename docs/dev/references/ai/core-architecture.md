@@ -63,7 +63,9 @@ Model requests: existing provider registry / gateway / AI SDK paths remain uncha
    can own the concrete agent runtime. Model requests sent through the gateway
    use `contextOwner: 'caller'` and a single AI SDK invocation. The runtime
    owns tool execution and continuation; SDK message rules, provider adapters,
-   middleware, tracing, and usage capture remain shared.
+   middleware, tracing, and usage capture remain shared. Dedicated image models
+   selected in persistent chat call the image-generation service and emit file
+   chunks through the same persistence path.
 8. The returned `AiStreamSource` selects one consumer. `chunks` uses `pipeStreamLoop`
    and `readUIMessageStream`; `messages` uses `pipeMessageStream` to relay changes accepted
    by the Agent owner. Message readers and terminal persistence can materialize a view of its

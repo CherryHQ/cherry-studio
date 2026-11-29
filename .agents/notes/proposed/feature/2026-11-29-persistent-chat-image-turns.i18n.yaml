@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-11-29-persistent-chat-image-turns.md
+2026-11-29-persistent-chat-image-turns.md: a366f6fe05bc3109197d8e603c32961f6b2d6566
+2026-11-29-persistent-chat-image-turns.zh.md: c62e568da074b76ba8159e61622f170c11c3050c

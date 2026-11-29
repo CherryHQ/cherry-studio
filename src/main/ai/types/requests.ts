@@ -151,6 +151,8 @@ export interface AiStreamRequest extends AiChatRequest {
    */
   retainedContext?: RetainedContext
   runtime?: { kind: 'agent-session'; sessionId: string; turnId: string }
+  /** Prepared by the persistent chat dispatcher for a dedicated image model. */
+  imageTurn?: true
   /**
    * Attribution for callers with no assistant to derive it from. Neutral on purpose:
    * `usageContext` identifies a trusted agent turn; reusing it for source
