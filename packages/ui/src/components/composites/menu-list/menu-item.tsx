@@ -94,7 +94,8 @@ function MenuItem({
     <Comp
       ref={ref}
       type={asChild ? undefined : 'button'}
-      role={inMenu ? 'menuitem' : undefined}
+      role={inMenu ? (active !== undefined ? 'menuitemradio' : 'menuitem') : undefined}
+      aria-checked={inMenu && active !== undefined ? active : undefined}
       tabIndex={tabIndex ?? (inMenu ? -1 : undefined)}
       data-active={active || undefined}
       data-slot="menu-item"

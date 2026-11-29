@@ -1,5 +1,5 @@
 import { t } from 'i18next'
-import { Check, ChevronRight, MoreHorizontal, PanelLeftClose, PanelRightClose, Star } from 'lucide-react'
+import { ChevronRight, MoreHorizontal, PanelLeftClose, PanelRightClose, Star } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 
 import {
@@ -8,12 +8,19 @@ import {
   BreadcrumbList,
   BreadcrumbSeparator,
   Input,
-  MenuDivider,
-  MenuItem,
-  MenuList,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
   RowFlex,
   Tooltip
 } from '@cherrystudio/ui'
@@ -212,7 +219,7 @@ const HeaderNavbar = ({
 
   const renderMenuItem = (item: NotesMenuItem) => {
     if (item.type === 'divider') {
-      return <MenuDivider key={item.key} />
+      return <DropdownMenuSeparator key={item.key} />
     }
 
     if (item.type === 'component') {
@@ -222,49 +229,90 @@ const HeaderNavbar = ({
     const IconComponent = item.icon
 
     if (item.children) {
+      // Single-choice option groups become a submenu of radio groups; dividers
+      // in the config split contiguous children into one radio group each.
+      const groups: NotesMenuItem[][] = [[]]
+      for (const child of item.children) {
+        if (child.type === 'divider') groups.push([])
+        else groups[groups.length - 1].push(child)
+      }
       return (
-        <div key={item.key} className="space-y-1">
-          <div className="flex items-center gap-2.5 px-2.5 py-1 text-xs font-medium text-muted-foreground">
+        <DropdownMenuSub key={item.key}>
+          <DropdownMenuSubTrigger>
             {IconComponent && <IconComponent size={14} />}
             <span>{t(item.labelKey)}</span>
-          </div>
-          <div className="pl-3">{item.children.map(renderMenuItem)}</div>
-        </div>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuPortal>
+            <DropdownMenuSubContent>
+              {groups
+                .filter((group) => group.length > 0)
+                .map((group, groupIndex) => {
+                  const activeKey = group.find((child) => child.isActive?.(settings))?.key
+                  return (
+                    <Fragment key={groupIndex}>
+                      {groupIndex > 0 && <DropdownMenuSeparator />}
+                      <DropdownMenuRadioGroup
+                        value={activeKey}
+                        onValueChange={(key) => {
+                          group.find((child) => child.key === key)?.action?.(settings, updateSettings)
+                        }}>
+                        {group.map((child) => (
+                          <DropdownMenuRadioItem key={child.key} value={child.key}>
+                            {t(child.labelKey)}
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </Fragment>
+                  )
+                })}
+            </DropdownMenuSubContent>
+          </DropdownMenuPortal>
+        </DropdownMenuSub>
       )
     }
 
     const isActive = item.isActive?.(settings)
     const suffix =
       item.printAction && printCommand.shortcutLabel ? (
-        <span className="text-xs text-muted-foreground">{printCommand.shortcutLabel}</span>
-      ) : isActive ? (
-        <Check size={14} />
+        <DropdownMenuShortcut>{printCommand.shortcutLabel}</DropdownMenuShortcut>
       ) : undefined
 
+    const handleSelect = () => {
+      if (item.copyAction) {
+        void handleCopyContent()
+      } else if (item.exportToWordAction) {
+        void handleExportToWord()
+      } else if (item.exportToPdfAction) {
+        void handleExportToPdf()
+      } else if (item.printAction) {
+        void handlePrint()
+      } else if (item.showSettingsPopup) {
+        void handleShowSettings()
+      }
+    }
+
+    // Toggles (isActive defined) are checkbox items and keep the menu open so
+    // several options can be flipped in a row; actions close it (default).
+    if (item.action && item.isActive) {
+      return (
+        <DropdownMenuCheckboxItem
+          key={item.key}
+          checked={isActive === true}
+          onCheckedChange={() => item.action?.(settings, updateSettings)}
+          onSelect={(event) => event.preventDefault()}>
+          {IconComponent && <IconComponent size={14} />}
+          <span>{t(item.labelKey)}</span>
+          {suffix}
+        </DropdownMenuCheckboxItem>
+      )
+    }
+
     return (
-      <MenuItem
-        key={item.key}
-        label={t(item.labelKey)}
-        icon={IconComponent ? <IconComponent size={16} /> : undefined}
-        active={isActive}
-        suffix={suffix}
-        onClick={() => {
-          if (item.copyAction) {
-            void handleCopyContent()
-          } else if (item.exportToWordAction) {
-            void handleExportToWord()
-          } else if (item.exportToPdfAction) {
-            void handleExportToPdf()
-          } else if (item.printAction) {
-            void handlePrint()
-          } else if (item.showSettingsPopup) {
-            void handleShowSettings()
-          } else if (item.action) {
-            item.action(settings, updateSettings)
-          }
-          setMenuOpen(false)
-        }}
-      />
+      <DropdownMenuItem key={item.key} onSelect={handleSelect}>
+        {IconComponent && <IconComponent size={14} />}
+        <span>{t(item.labelKey)}</span>
+        {suffix}
+      </DropdownMenuItem>
     )
   }
 
@@ -381,18 +429,18 @@ const HeaderNavbar = ({
             </BaseNavbarIcon>
           </Tooltip>
         )}
-        <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+        <DropdownMenu modal={false} open={menuOpen} onOpenChange={setMenuOpen}>
           <Tooltip title={t('common.more')} delay={800}>
-            <PopoverTrigger asChild>
+            <DropdownMenuTrigger asChild>
               <BaseNavbarIcon className="[&_svg]:size-4.5" aria-label={t('common.more')}>
                 <MoreHorizontal size={18} />
               </BaseNavbarIcon>
-            </PopoverTrigger>
+            </DropdownMenuTrigger>
           </Tooltip>
-          <PopoverContent align="end" className="w-64 p-1.5">
-            <MenuList>{menuItems.map(renderMenuItem)}</MenuList>
-          </PopoverContent>
-        </Popover>
+          <DropdownMenuContent align="end" className="w-64">
+            {menuItems.map(renderMenuItem)}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </NavbarRight>
     </NavbarHeader>
   )

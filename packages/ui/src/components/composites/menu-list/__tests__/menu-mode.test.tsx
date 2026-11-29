@@ -148,6 +148,21 @@ describe('MenuList menu mode', () => {
     expect(screen.getByRole('menuitem', { name: 'Sync' })).toHaveFocus()
   })
 
+  it('announces single-choice items as menuitemradio with aria-checked', () => {
+    render(
+      <MenuList menu>
+        <MenuItem label="All" active={true} />
+        <MenuItem label="Installed" active={false} />
+        <MenuItem label="Plain action" />
+      </MenuList>
+    )
+    const radios = screen.getAllByRole('menuitemradio')
+    expect(radios).toHaveLength(2)
+    expect(screen.getByRole('menuitemradio', { name: 'All', checked: true })).toBeInTheDocument()
+    expect(screen.getByRole('menuitemradio', { name: 'Installed', checked: false })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Plain action' })).toBeInTheDocument()
+  })
+
   it('keeps caller key handlers working alongside menu navigation', async () => {
     const user = userEvent.setup()
     const onKeyDown: Array<string> = []

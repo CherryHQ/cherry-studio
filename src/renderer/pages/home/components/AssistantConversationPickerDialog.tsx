@@ -186,7 +186,13 @@ export function AssistantConversationPickerDialog({
               key={option.value ?? 'all'}
               label={option.label}
               className="h-8 rounded-lg px-2.5 text-sm"
-              icon={<Check className={cn('size-3.5', activeTab === option.value ? 'opacity-100' : 'opacity-0')} />}
+              active={activeTab === option.value}
+              icon={
+                <Check
+                  className={cn('size-3.5', activeTab === option.value ? 'opacity-100' : 'opacity-0')}
+                  aria-hidden
+                />
+              }
               onClick={() => {
                 setActiveTab(option.value)
                 setFilterOpen(false)

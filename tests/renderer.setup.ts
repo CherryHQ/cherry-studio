@@ -739,7 +739,8 @@ vi.mock('@cherrystudio/ui', async () => {
         {
           ...props,
           type: 'button',
-          role: inMenu ? 'menuitem' : undefined,
+          role: inMenu ? (active !== undefined ? 'menuitemradio' : 'menuitem') : undefined,
+          'aria-checked': inMenu && active !== undefined ? active : undefined,
           tabIndex: tabIndex ?? (inMenu ? -1 : undefined),
           onClick,
           'data-active': active ? 'true' : undefined,
