@@ -76,6 +76,15 @@ export const DirectoryTreeOptionsSchema = z.strictObject({
   maxDepth: z.int().nonnegative().optional(),
 
   /**
+   * Follow symbolic links (and Windows junctions/NTFS reparse points)
+   * during the initial scan and live watching. Default `true` so linked
+   * directories appear in the tree. Traversal is cycle-safe: a visited
+   * resolved-target set plus `maxDepth` bounds link loops (e.g. `a -> ..`).
+   * Set to `false` to skip symlink entries entirely.
+   */
+  followSymlinks: z.boolean().optional(),
+
+  /**
    * Treat an absent root as an empty tree while continuing to watch for it.
    * Intended for app-owned directories that are created lazily.
    */
