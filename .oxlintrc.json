@@ -485,6 +485,7 @@
         "packages/file-preview/src/plugins/spreadsheet/__tests__/parser.parseWorkbook.test.ts",
         "packages/file-preview/src/plugins/spreadsheet/__tests__/formula.evaluator.test.ts"
       ],
+      "plugins": ["vitest"],
       "rules": {
         "vitest/valid-expect": "error",
         "vitest/no-conditional-expect": "error",

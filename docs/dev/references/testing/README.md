@@ -90,3 +90,26 @@ the tests and lint or docs checks run.
 Persistence, permission, and race scenarios are high risk: their fault evidence needs independent
 verification. A second reviewer or agent responding "looks covered" without re-running the fault or
 inspecting the distinguishing assertion is not sufficient evidence.
+
+Decision record: [business-test fault evidence](../../../../.agents/notes/implemented/testing/2026-11-29-business-test-fault-evidence.md).
+
+## Optional scroll-sync mutation pilot
+
+After installing the repository's pinned dependencies, run from the repository root:
+
+```sh
+npm exec --yes --package=@stryker-mutator/core@10.1.1 --package=@stryker-mutator/vitest-runner@10.1.1 -- stryker run stryker.conf.mjs --reporters clear-text,json
+```
+
+This supplies both pinned Stryker packages without adding them to the manifest or lockfile. The
+command and runner compatibility were verified on a disposable copy of the actual production,
+selected test and pilot configuration files. It does not validate the full application workspace.
+The JSON report is written to `reports/mutation/mutation.json`; inspect each surviving or uncovered
+mutant rather than treating the aggregate score as a verdict.
+
+The bounded pilot produced 42 mutants: 29 killed, zero survived, 13 uncovered, zero errors. The
+uncovered mutants are in `createInputScrollHandler`, which the selected suite does not call. The
+Vitest runner collects per-test coverage even when Stryker's `coverageAnalysis` is set to `off`,
+so that setting has been removed. Uncovered mutants are not executed against the suite. These
+results establish 100% of covered mutants killed, not complete coverage of `scrollSync.ts`.
+The pilot remains opt-in, with no CI job or repository-wide score target.

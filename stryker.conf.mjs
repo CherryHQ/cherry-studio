@@ -8,7 +8,6 @@ export default {
   vitest: {
     configFile: 'vitest.stryker.config.mts'
   },
-  coverageAnalysis: 'off',
   reporters: ['clear-text'],
   concurrency: 2,
   timeoutMS: 90000,
