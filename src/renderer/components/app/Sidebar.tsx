@@ -304,7 +304,12 @@ export default function Sidebar({
   )
 
   const handleOpenFeedback = useCallback(() => {
-    feedbackReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    // A reopen inside the menu's exit animation runs this while focus is still on a closing menu item.
+    // Return focus to the account trigger instead of an element that is about to unmount.
+    feedbackReturnFocusRef.current = active?.closest('[role="menu"]')
+      ? document.querySelector<HTMLElement>('#app-sidebar [data-notification-anchor="left"]')
+      : active
     setFeedbackDialogMounted(true)
     setFeedbackOpen(true)
   }, [])
@@ -373,17 +378,15 @@ export default function Sidebar({
         <Suspense fallback={null}>
           <FeedbackDialog
             open={feedbackOpen}
-            onOpenChange={(next) => {
-              setFeedbackOpen(next)
-              if (!next) {
-                const target = feedbackReturnFocusRef.current
-                feedbackReturnFocusRef.current = null
-                // After the dialog's own focus restore, make sure focus is back on the avatar, not on body.
-                window.setTimeout(() => {
-                  if (target?.isConnected && (!document.activeElement || document.activeElement === document.body)) {
-                    target.focus()
-                  }
-                }, 0)
+            onOpenChange={setFeedbackOpen}
+            onCloseAutoFocus={(event) => {
+              // Radix would focus nothing here (no DialogTrigger), so focus would fall to body once the
+              // dialog's exit animation removes the focused control. Restore the saved element instead.
+              const target = feedbackReturnFocusRef.current
+              feedbackReturnFocusRef.current = null
+              if (target?.isConnected) {
+                event.preventDefault()
+                target.focus()
               }
             }}
           />

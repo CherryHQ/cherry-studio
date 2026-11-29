@@ -34,6 +34,8 @@ export function getFeedbackAgentRoute(sessionId: string): string {
 interface FeedbackDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** Runs after the dialog's exit animation, when focus would otherwise be dropped. */
+  onCloseAutoFocus?: (event: Event) => void
 }
 
 interface FeedbackOptionProps {
@@ -64,7 +66,7 @@ function FeedbackOption({ description, icon, title, onSelect }: FeedbackOptionPr
   )
 }
 
-export function FeedbackDialog({ open, onOpenChange }: FeedbackDialogProps) {
+export function FeedbackDialog({ open, onOpenChange, onCloseAutoFocus }: FeedbackDialogProps) {
   const { t } = useTranslation()
 
   const selectOption = (action: () => void | Promise<void>) => {
@@ -107,6 +109,7 @@ export function FeedbackDialog({ open, onOpenChange }: FeedbackDialogProps) {
       <DialogContent
         size="lg"
         aria-describedby={undefined}
+        onCloseAutoFocus={onCloseAutoFocus}
         className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)]">
         <DialogHeader>
           <DialogTitle>{t('settings.about.feedback.dialog.title')}</DialogTitle>
