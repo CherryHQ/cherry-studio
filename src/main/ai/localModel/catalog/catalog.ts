@@ -68,6 +68,7 @@ export const SHARED_ARTIFACTS = {
   'onnxruntime-node': {
     id: 'onnxruntime-node',
     version: '1.25.1',
+    minimumMacOS: '14.0',
     minimumWindows: '10.0',
     installDirKey: 'feature.onnxruntime.binary',
     // No darwin-x64: onnxruntime-node ships no binding for it, so both bundles read
@@ -112,6 +113,19 @@ export const SHARED_ARTIFACTS = {
         installSubdir: 'napi-v6/win32/arm64',
         entryFile: 'onnxruntime_binding.node',
         supportFiles: ['onnxruntime.dll', 'DirectML.dll', 'dxil.dll', 'dxcompiler.dll']
+      }
+    },
+    platformVariants: {
+      'win32-x64:win7': {
+        packageName: 'cherry-onnxruntime-node-win7-x64',
+        tarballUrls: [
+          'https://github.com/CherryHQ/sherpa-onnx/releases/download/win7-runtime-v1.28.2-sherpa-2.0.3-r1/onnxruntime-node-1.25.1-win7-x64.tgz'
+        ],
+        tarballSha256: '77eedcb59257f7374bbb2174ad40c938507d28148fba91cf25c73c6bbd429350',
+        tarballPrefix: 'runtime/',
+        installSubdir: 'napi-v6/win32/x64-win7',
+        entryFile: 'onnxruntime_binding.node',
+        supportFiles: ['onnxruntime.dll']
       }
     }
   },
@@ -193,6 +207,19 @@ export const SHARED_ARTIFACTS = {
           'LICENSE',
           'build-info.json'
         ]
+      }
+    },
+    platformVariants: {
+      'win32-x64:win7': {
+        packageName: 'cherry-sherpa-onnx-win7-x64',
+        tarballUrls: [
+          'https://github.com/CherryHQ/sherpa-onnx/releases/download/win7-runtime-v1.28.2-sherpa-2.0.3-r1/sherpa-onnx-2.0.3-win7-x64.tgz'
+        ],
+        tarballSha256: '95847b27470fabd0da5ad7b5921d5088311e0586bb09d2bc036219c6b5759ba4',
+        tarballPrefix: 'runtime/',
+        installSubdir: '2.0.3/win32/x64-win7',
+        entryFile: 'sherpa-onnx.node',
+        supportFiles: ['onnxruntime_providers_shared.dll', 'onnxruntime.dll', 'sherpa-onnx-c-api.dll']
       }
     }
   }

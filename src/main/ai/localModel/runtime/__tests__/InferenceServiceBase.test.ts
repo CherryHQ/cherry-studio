@@ -120,6 +120,9 @@ async function createService(handlers: Partial<UtilityProcessHandlers<EchoContra
 }
 
 beforeEach(() => {
+  if (process.platform === 'darwin' && !process.getSystemVersion) {
+    vi.stubGlobal('process', { ...process, getSystemVersion: () => '15.0' })
+  }
   BaseService.resetInstances()
   MockMainPreferenceServiceUtils.resetMocks()
   MockMainPreferenceServiceUtils.setPreferenceValue(HARDWARE_KEY, false)
@@ -131,6 +134,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   utilityProcessManager.current = null
 })
 

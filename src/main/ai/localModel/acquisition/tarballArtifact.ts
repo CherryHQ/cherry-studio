@@ -6,7 +6,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 
 import type { ArtifactPlatformFiles, SharedArtifact } from '../catalog/types'
-import { currentPlatformKey } from '../catalog/types'
+import { currentPlatformKey, currentPlatformVariantKey } from '../catalog/types'
 import { streamToFileVerified, withMirrorFallback } from './downloadEngine'
 import { type DownloadSourcePreference, orderDownloadUrls } from './modelSource'
 
@@ -33,10 +33,10 @@ export function artifactRegistryOrder(
   return preference === 'china-first' ? ['npmmirror', 'npmjs'] : ['npmjs', 'npmmirror']
 }
 
-/** The platform's files, or undefined where the artifact ships none (see
- * {@link SharedArtifact.platforms}). */
+/** The platform's files, preferring any explicit OS target variant over the default entry. */
 export function artifactPlatformFiles(artifact: SharedArtifact): ArtifactPlatformFiles | undefined {
-  return artifact.platforms[currentPlatformKey()]
+  const variantKey = currentPlatformVariantKey()
+  return (variantKey && artifact.platformVariants?.[variantKey]) ?? artifact.platforms[currentPlatformKey()]
 }
 
 function meetsMinimumVersion(actualVersion: string | undefined, requiredVersion: string): boolean {
@@ -51,8 +51,14 @@ function meetsMinimumVersion(actualVersion: string | undefined, requiredVersion:
 }
 
 export function isArtifactSupported(artifact: SharedArtifact): boolean {
-  if (!artifactPlatformFiles(artifact)) return false
-  if (artifact.minimumMacOS && !meetsMinimumVersion(process.getSystemVersion?.(), artifact.minimumMacOS)) {
+  const variantKey = currentPlatformVariantKey()
+  if (variantKey && artifact.platformVariants?.[variantKey]) return true
+  if (!artifact.platforms[currentPlatformKey()]) return false
+  if (
+    artifact.minimumMacOS &&
+    process.platform === 'darwin' &&
+    !meetsMinimumVersion(process.getSystemVersion?.(), artifact.minimumMacOS)
+  ) {
     return false
   }
   if (artifact.minimumWindows && process.platform === 'win32') {
