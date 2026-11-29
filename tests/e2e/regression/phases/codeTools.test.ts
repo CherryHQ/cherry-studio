@@ -136,6 +136,7 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
   const launchAlert = page.getByRole('region', { name: 'notifications', exact: true }).getByRole('alert').last()
   const redact = createRedactor(getSensitiveConfigValues())
   let lastAlert: string | undefined
+  let fixtureAgentId: string | undefined
   try {
     await page.evaluate((port) => window.api.preference.set('feature.openclaw.gateway_port', port), port)
     const providerId = await ensureCustomChatProvider(app, page)
@@ -169,9 +170,23 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
         { providerId, uniqueModelId, port }
       )
       const enable = codeView.getByRole('switch', { name: 'Enable this agent', exact: true })
-      if (!(await enable.isChecked())) await enable.click()
-      // Enabling probes ACP, which can wait up to 60 seconds for a cold gateway.
-      await expect(enable).toBeChecked({ timeout: 90_000 })
+      if (!(await enable.isChecked())) {
+        // The WebUI scenario needs an enabled agent without opening an ACP session.
+        const created = (await page.evaluate(() =>
+          window.api.ipcApi.request('ai.agent.create', {
+            type: 'local',
+            name: 'OpenClaw',
+            model: null,
+            localRuntime: { presetId: 'openclaw', enabled: true, args: [], env: {} }
+          })
+        )) as IpcResult<OutputFor<'ai.agent.create'>>
+        if (!created.ok) throw new Error(created.error.message)
+        fixtureAgentId = created.data.id
+        await closeSettings(page)
+        await page.reload()
+        await openCodeTool(page, 'OpenClaw')
+      }
+      await expect(enable).toBeChecked()
     } else {
       await configureTool(page, app.config.customProvider.chatModel, CUSTOM_CHAT_PROVIDER)
     }
@@ -234,6 +249,13 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
       expect(stopped.ok && stopped.data.success, 'Owned OpenClaw gateway must stop').toBe(true)
       if (await dashboardTab.isVisible())
         await dashboardTab.getByRole('button', { name: 'Close Tab', exact: true }).click()
+      if (fixtureAgentId) {
+        const result = (await page.evaluate(
+          (agentId) => window.api.ipcApi.request('ai.agent.delete', { agentId }),
+          fixtureAgentId
+        )) as IpcResult<OutputFor<'ai.agent.delete'>>
+        if (!result.ok) throw new Error(result.error.message)
+      }
     } finally {
       await page.evaluate(
         ({ port, configs }) =>
