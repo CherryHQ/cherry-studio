@@ -89,6 +89,30 @@ function senderWebContents(senderId: WindowId | null): Electron.WebContents | un
   return application.get('WindowManager').getWindow(senderId)?.webContents
 }
 
+const followupEditors = new WeakMap<Electron.WebContents, { id?: string }>()
+const liveFollowupEditors = new Set<string>()
+
+function followupEditOwner(sender: Electron.WebContents) {
+  let editor = followupEditors.get(sender)
+  if (!editor) {
+    const windowEditor: { id?: string } = {}
+    const invalidate = () => {
+      if (windowEditor.id) liveFollowupEditors.delete(windowEditor.id)
+      windowEditor.id = undefined
+    }
+    sender.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) invalidate()
+    })
+    sender.on('render-process-gone', invalidate)
+    sender.once('destroyed', invalidate)
+    followupEditors.set(sender, windowEditor)
+    editor = windowEditor
+  }
+  const id = (editor.id ??= randomUUID())
+  liveFollowupEditors.add(id)
+  return { id, isLive: (owner: string) => liveFollowupEditors.has(owner) }
+}
+
 /**
  * Domain → transport translation for `ai.agent.task.*` commands. The internal
  * `JOB_SCHEDULE_TRIGGER_INVALID` (a user input error the form must branch on)
@@ -117,6 +141,12 @@ async function restoreAgentSession(sessionId: string) {
   } catch (e) {
     if (isDataApiError(e) && e.code === ErrorCode.NOT_FOUND) {
       throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, e.message)
+    }
+    // A restore that timed out behind an in-flight workspace archive is
+    // retryable: expose it as a typed conflict instead of INTERNAL (issue
+    // #21645).
+    if (isDataApiError(e) && e.code === ErrorCode.CONFLICT) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_RESTORE_CONFLICT, e.message)
     }
     throw e
   }
@@ -320,6 +350,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
         throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, error.message)
       }
+      // Same retryable conflict as the Session restore route (issue #21645).
+      if (isDataApiError(error) && error.code === ErrorCode.CONFLICT) {
+        throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_RESTORE_CONFLICT, error.message)
+      }
       throw error
     }
   },
@@ -349,20 +383,26 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     }
   },
   'ai.agent.skill_session.create': async ({ skillId }) => ({ sessionId: createBuiltinSkillSession(skillId).id }),
-  'ai.agent.session.commands': async ({ sessionId }) => {
-    await application.get('AgentSessionRuntimeService').listSessionCommands(sessionId)
+  'ai.agent.session.commands': async ({ sessionId, refresh }) => {
+    if (refresh) await application.get('AgentSessionRuntimeService').refreshSessionCommands(sessionId)
   },
-  'ai.agent.session.delete': ({ sessionIds, permanent }) =>
-    exposeAgentSessionArchiveError(() =>
+  'ai.agent.session.delete': async ({ sessionIds, permanent }) => {
+    // Project the public shape: workspace cleanup details travel with the main-process
+    // result for Empty Archive, but the strict output schema publishes deletedIds only.
+    const result = await exposeAgentSessionArchiveError(() =>
       permanent
         ? application.get('AgentLifecycleService').purgeSessions(sessionIds)
         : application.get('AgentLifecycleService').archiveSessions(sessionIds)
-    ),
+    )
+    return { deletedIds: result.deletedIds }
+  },
   'ai.agent.session.restore': ({ sessionId }) => restoreAgentSession(sessionId),
-  'ai.agent.session.delete_permanently': ({ sessionIds }) =>
-    exposeAgentSessionArchiveError(() =>
+  'ai.agent.session.delete_permanently': async ({ sessionIds }) => {
+    const result = await exposeAgentSessionArchiveError(() =>
       application.get('AgentLifecycleService').deleteActiveSessionsPermanently(sessionIds)
-    ),
+    )
+    return { deletedIds: result.deletedIds }
+  },
   'ai.agent.session.reuse_or_create': (input) => application.get('AgentLifecycleService').reuseOrCreateSession(input),
   'ai.agent.session.fork': async ({ sourceSessionId, messageId }) => {
     try {
@@ -387,8 +427,12 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.agent.session.edit_target': ({ sessionId, messageId }) =>
     exposeAiStreamAdmission(() => application.get('AgentSessionRuntimeService').getEditTarget(sessionId, messageId)),
   'ai.agent.session.change_followups': async ({ topicId, change }, { senderId }) => {
-    if (!senderWebContents(senderId)) return false
-    return application.get('AgentSessionRuntimeService').changeFollowups(topicId, change)
+    const sender = senderWebContents(senderId)
+    if (!sender || sender.isDestroyed()) return false
+    const editor = 'token' in change ? followupEditOwner(sender) : undefined
+    return exposeAiStreamAdmission(() =>
+      application.get('AgentSessionRuntimeService').changeFollowups(topicId, change, editor)
+    )
   },
   'ai.agent.session.set_pending_input_count': async ({ sessionId, count }, { senderId }) => {
     const wc = senderWebContents(senderId)
@@ -422,6 +466,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   // ── Agent session runtime queries & commands. ──
   'ai.agent.session.compact': ({ sessionId, generation, instructions }) =>
     application.get('AgentSessionRuntimeService').compactSession(sessionId, generation, instructions),
+  'ai.agent.session.run_slash_command': ({ sessionId, text, generation, commandName }, { senderId }) =>
+    application
+      .get('AgentSessionRuntimeService')
+      .runSlashCommand(sessionId, text, generation, senderId ?? undefined, commandName),
   'ai.agent.session.refresh_context_usage': async ({ sessionId }) => {
     application.get('AgentSessionRuntimeService').refreshContextUsageOnDemand(sessionId)
   },
