@@ -1629,7 +1629,7 @@ it('completes a cold rebind successor turn and reopens the successor context', a
   await test.wait('turn-complete')
   await original.close()
   const originalContext = contexts.context(original.contextId!)
-  const cwd = path.join(test.options.cwd!, 'rebound')
+  const cwd = path.join(test.options.cwd, 'rebound')
   await mkdir(cwd, { recursive: true })
   const workspaceId = randomUUID()
   dbh.db
