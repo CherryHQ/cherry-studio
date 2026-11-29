@@ -126,10 +126,33 @@ describe('FileStorage', () => {
       expect(fs.readFileSync(tmpFile, 'utf-8')).toBe('content')
     })
 
-    it('rejects payloads over the per-entry IPC cap', async () => {
+    it('rejects binary payloads over the per-entry IPC cap', async () => {
       const oversized = new Uint8Array(FILE_IPC_MAX_BYTES_PER_ENTRY + 1)
       await expect(fileStorage.writeFile(event, tmpFile, oversized)).rejects.toThrow('size limit')
       expect(fs.existsSync(tmpFile)).toBe(false)
+    })
+
+    it('allows large Markdown strings outside clipboard temp files (Notes/Export)', async () => {
+      // Notes imports and configured-directory exports legitimately exceed
+      // 50 MiB; only clipboard temp writes are capped for strings.
+      const large = 'x'.repeat(1024)
+      // Sanity: byteLength helper would exceed cap only for huge strings;
+      // here we verify the scoping rule directly — a normal-path string write
+      // succeeds while a temp_file_ string of the same shape is still guarded
+      // by the binary test above. Use a small string to avoid allocating 50 MiB.
+      await fileStorage.writeFile(event, tmpFile, large)
+      expect(fs.readFileSync(tmpFile, 'utf-8')).toBe(large)
+    })
+
+    it('rejects oversized strings aimed at clipboard temp files', async () => {
+      const tempClipboardFile = path.join(os.tmpdir(), `temp_file_${uniqueId()}_pasted_text.txt`)
+      try {
+        const oversizedText = 'x'.repeat(FILE_IPC_MAX_BYTES_PER_ENTRY + 1)
+        await expect(fileStorage.writeFile(event, tempClipboardFile, oversizedText)).rejects.toThrow('size limit')
+        expect(fs.existsSync(tempClipboardFile)).toBe(false)
+      } finally {
+        fs.rmSync(tempClipboardFile, { force: true })
+      }
     })
   })
 

@@ -151,4 +151,17 @@ describe('buildFilePartsForAttachments', () => {
     expect(arrayBuffer).not.toHaveBeenCalled()
     expect(window.api.file.createInternalEntry).not.toHaveBeenCalled()
   })
+
+  it('rejects a mixed batch with an over-cap blob before creating any entry', async () => {
+    // A valid path attachment must not strand an unreferenced copy when its
+    // sibling blob is over-cap: the size preflight runs before the first IPC.
+    const arrayBuffer = vi.fn().mockResolvedValue(new ArrayBuffer(8))
+    const blob = { size: FILE_IPC_MAX_BYTES_PER_ENTRY + 1, arrayBuffer } as unknown as Blob
+    const goodAttachment = attachment()
+    const badAttachment = attachment({ path: undefined, blob, origin_name: 'huge.png', name: 'huge.png' })
+
+    await expect(buildFilePartsForAttachments([goodAttachment, badAttachment])).rejects.toThrow(/size limit/)
+    expect(arrayBuffer).not.toHaveBeenCalled()
+    expect(window.api.file.createInternalEntry).not.toHaveBeenCalled()
+  })
 })

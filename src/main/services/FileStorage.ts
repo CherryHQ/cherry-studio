@@ -334,11 +334,18 @@ class FileStorage {
   ): Promise<void> => {
     await assertOutsideManagedStorageMutation(filePath)
     // The clipboard-paste path (`createTempFile` + `write`) carries whole
-    // file bytes over IPC with no schema validation on this legacy channel,
-    // so guard here. Renderer callers pre-check `file.size` to avoid the
-    // structured-clone peak entirely; this is the backstop.
+    // file bytes over IPC with no schema validation on this legacy channel.
+    // Binary payloads (pasted images, translated images, asset bytes) are
+    // always capped. String payloads are user documents — Notes imports and
+    // configured-directory Export writes legitimately exceed 50 MiB
+    // (image-heavy Markdown saved via the export dialog) — so only strings
+    // aimed at clipboard temp files (`temp_file_*`) are capped here;
+    // renderer callers pre-check `file.size` / UTF-8 bytes to avoid the
+    // structured-clone peak entirely and this is the backstop.
+    const isClipboardTempFile = path.basename(filePath).startsWith('temp_file_')
     const byteLength = typeof data === 'string' ? Buffer.byteLength(data) : data.byteLength
-    if (byteLength > FILE_IPC_MAX_BYTES_PER_ENTRY) {
+    const shouldCap = typeof data !== 'string' || isClipboardTempFile
+    if (shouldCap && byteLength > FILE_IPC_MAX_BYTES_PER_ENTRY) {
       throw new Error(
         `File write exceeds the ${toMiB(FILE_IPC_MAX_BYTES_PER_ENTRY)} MiB size limit (${byteLength} bytes)`
       )
