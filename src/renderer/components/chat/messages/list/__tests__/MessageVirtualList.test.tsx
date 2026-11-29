@@ -3,7 +3,7 @@ import type * as LucideReact from 'lucide-react'
 import { Activity, type ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { MessageVirtualList } from '../MessageVirtualList'
+import { MESSAGE_VIRTUAL_LIST_DEFAULT_BUFFER_SIZE_PX, MessageVirtualList } from '../MessageVirtualList'
 import { useScrollRuntimeBoundary } from '../ScrollOwnershipContext'
 
 const runtimeMockState = vi.hoisted(() => ({
@@ -24,7 +24,8 @@ const runtimeMockState = vi.hoisted(() => ({
 }))
 
 const virtuaMockState = vi.hoisted(() => ({
-  scrollRefReadyAtMount: [] as boolean[]
+  scrollRefReadyAtMount: [] as boolean[],
+  bufferSizes: [] as unknown[]
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
@@ -59,8 +60,9 @@ vi.mock('react-i18next', () => {
 
 vi.mock('virtua', () => {
   return {
-    Virtualizer: ({ ref, scrollRef, children, data, shift, startMargin }: any) => {
+    Virtualizer: ({ ref, scrollRef, children, data, shift, startMargin, bufferSize }: any) => {
       virtuaMockState.scrollRefReadyAtMount.push(Boolean(scrollRef.current))
+      virtuaMockState.bufferSizes.push(bufferSize)
       return (
         <div ref={ref} data-shift={String(shift)} data-start-margin={startMargin} data-testid="virtualizer">
           {data.map((item: unknown, index: number) => (
@@ -141,6 +143,7 @@ describe('MessageVirtualList', () => {
     runtimeMockState.shift = false
     runtimeMockState.scrollerRef.current = null
     virtuaMockState.scrollRefReadyAtMount.length = 0
+    virtuaMockState.bufferSizes.length = 0
   })
 
   it('mounts virtua only after the external scroller ref is ready', () => {
@@ -642,5 +645,38 @@ describe('MessageVirtualList', () => {
     fireEvent.click(button)
 
     expect(runtimeMockState.scrollToBottom).toHaveBeenCalledWith()
+  })
+
+  it('uses a small default buffer so long topics do not mount extra heavy groups', () => {
+    render(
+      <MessageVirtualList
+        items={['message-1']}
+        getItemKey={(item) => item}
+        renderItem={(item) => <span>{item}</span>}
+        estimateSize={400}
+        overscan={6}
+      />
+    )
+
+    // Regression guard for #18356: the buffer must stay decoupled from
+    // `overscan * estimateSize` (which rendered 2400px and kept several
+    // offscreen message groups mounted on long topics).
+    expect(virtuaMockState.bufferSizes.at(-1)).toBe(MESSAGE_VIRTUAL_LIST_DEFAULT_BUFFER_SIZE_PX)
+    expect(virtuaMockState.bufferSizes.at(-1)).toBeLessThanOrEqual(800)
+  })
+
+  it('passes an explicit bufferSize through to virtua', () => {
+    render(
+      <MessageVirtualList
+        items={['message-1']}
+        getItemKey={(item) => item}
+        renderItem={(item) => <span>{item}</span>}
+        estimateSize={400}
+        overscan={6}
+        bufferSize={600}
+      />
+    )
+
+    expect(virtuaMockState.bufferSizes.at(-1)).toBe(600)
   })
 })
