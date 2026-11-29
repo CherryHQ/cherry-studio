@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
+import { composeStories } from '@storybook/react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import { CompactMenu } from '../popover.stories'
+import * as stories from '../popover.stories'
+
+const { CompactMenu } = composeStories(stories)
 
 beforeAll(() => {
   globalThis.ResizeObserver = class {
@@ -18,9 +21,7 @@ afterEach(() => {
 })
 
 const renderStory = async () => {
-  const renderFn = CompactMenu.render
-  if (!renderFn) throw new Error('CompactMenu story has no render function')
-  const utils = render(<>{renderFn({}, {})}</>)
+  const utils = render(<CompactMenu />)
   // the first popover renders defaultOpen; Radix mounts its content async
   await waitFor(() => expect(screen.getAllByRole('menu')).toHaveLength(1))
   return utils
