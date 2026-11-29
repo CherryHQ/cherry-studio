@@ -1136,7 +1136,18 @@ export class AgentService {
     if (!current) throw DataApiErrorFactory.notFound('Agent', id)
     if (current.type === 'local')
       throw DataApiErrorFactory.invalidOperation('update agent', 'Local agents own their model and resources')
-    const session = agentSessionService.getConversationById(sessionId)
+    const session = tx
+      .select({ agentId: agentSessionTable.agentId })
+      .from(agentSessionTable)
+      .where(
+        and(
+          eq(agentSessionTable.id, sessionId),
+          eq(agentSessionTable.type, 'conversation'),
+          isNull(agentSessionTable.deletedAt)
+        )
+      )
+      .get()
+    if (!session) throw DataApiErrorFactory.notFound('Session', sessionId)
     if (session.agentId !== id)
       throw DataApiErrorFactory.invalidOperation('update agent', 'Conversation belongs to another agent')
     const configuration = removeUntrustedSupportRole(current.id, current.configuration)
