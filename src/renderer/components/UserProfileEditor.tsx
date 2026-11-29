@@ -42,6 +42,7 @@ export function UserProfileEditor() {
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const avatarButtonRef = useRef<HTMLButtonElement>(null)
+  const closedByOutsideRef = useRef(false)
   const emojiPickerPendingRef = useRef(false)
   const { t } = useTranslation()
   const avatar = useAvatar()
@@ -180,9 +181,16 @@ export function UserProfileEditor() {
           className="w-auto p-2"
           align="center"
           sideOffset={6}
+          onInteractOutside={() => {
+            closedByOutsideRef.current = true
+          }}
           onCloseAutoFocus={(event) => {
             event.preventDefault()
-            avatarButtonRef.current?.focus()
+            // Outside interactions keep their own focus target (for example an autofocused search input).
+            // Escape and a completed selection return focus to the avatar.
+            const closedByOutside = closedByOutsideRef.current
+            closedByOutsideRef.current = false
+            if (!closedByOutside) avatarButtonRef.current?.focus()
           }}>
           <EmojiPicker onEmojiClick={handleEmojiClick} />
         </PopoverContent>

@@ -181,6 +181,26 @@ describe('UserProfileEditor', () => {
     await waitFor(() => expect(trigger).toHaveFocus())
   })
 
+  it('leaves focus on an outside control when an outside click dismisses the emoji picker', async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <input aria-label="outside" />
+        <UserProfileEditor />
+      </>
+    )
+    const trigger = screen.getByRole('button', { name: 'common.avatar' })
+    await user.click(trigger)
+    await user.click(await screen.findByRole('menuitem', { name: 'settings.general.emoji_picker' }))
+    expect(await screen.findByTestId('emoji-picker')).toBeInTheDocument()
+
+    const outside = screen.getByLabelText('outside')
+    await user.click(outside)
+    await waitFor(() => expect(screen.queryByTestId('emoji-picker')).not.toBeInTheDocument())
+    expect(outside).toHaveFocus()
+    expect(trigger).not.toHaveFocus()
+  })
+
   it('keeps the file input mounted after the menu closes so a picked file is still handled', async () => {
     const user = userEvent.setup()
     render(<UserProfileEditor />)
