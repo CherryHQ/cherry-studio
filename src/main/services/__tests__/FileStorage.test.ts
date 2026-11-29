@@ -21,9 +21,8 @@ vi.mock('word-extractor', () => ({
   }
 }))
 
-import { FILE_IPC_MAX_BYTES_PER_ENTRY } from '@shared/ipc/limits'
-
 import { application } from '@application'
+import { FILE_IPC_MAX_BYTES_PER_ENTRY } from '@shared/ipc/limits'
 
 import { fileStorage } from '../FileStorage'
 
