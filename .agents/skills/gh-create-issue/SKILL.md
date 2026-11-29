@@ -71,7 +71,7 @@ gh discussion list --state all --search "<keywords>" --limit 10 --json number,ti
 The search is done once 3–5 keyword sets, drawn from the symptom or the request and the affected feature, have each been run and their results read. All words in one query must match, so split a query that finds nothing into single terms before concluding there is no match.
 
 When a result covers the same thing:
-- **Open issue or discussion**: show it to the user and recommend commenting there. File only if the user decides the new report is distinct, and link the existing one in the body.
+- **Open issue or discussion**: show it to the user and recommend a comment there that adds only what it lacks. File only if the user decides the new report is distinct, and link the existing one in the body.
 - **Closed issue**: its `stateReason` decides how the new issue reads. `COMPLETED` means it was fixed, so a recurrence is a regression: reference it and give the version where the problem returned. `NOT_PLANNED` means the direction was declined: tell the user, and file only if they have a new argument, which the body must address.
 
 Tick each template checklist item only after doing what it states. Leave any you could not verify unticked and name them in the Step 5 preview.
@@ -87,7 +87,14 @@ For Engineering Task, read [references/engineering-task.md](references/engineeri
 
 Based on the selected template, ask the user for required information only. Follow the template's required fields and option constraints (for example, Platform and Priority choices).
 
-If the issue should carry images or videos (screenshots the user gave you, or ones you captured while reproducing), read [references/attachments.md](references/attachments.md) before Step 5.
+A bug or request visible in the UI needs evidence a reader believes at a glance. Decide on it yourself rather than asking the user: use screenshots or recordings the user supplied; otherwise reproduce it in a dev instance and capture it with the `capture-ui` skill. When it cannot be reproduced locally (it needs credentials, another platform, or the user's data), describe it in text instead. For a capture:
+- Reach the problem in the fewest steps, in the scene where it stands out most: a gap missing under a button with a strong border reads at once, under a pale card it barely does. Adjust the scene (window size, data) rather than open more UI.
+- Frame the region where the problem shows, plus whatever it is measured against (both edges of a missing gap), not the whole window.
+- Record only a problem seen in motion: an animation, flicker, timing, or the order in which things happen. A state that steps end in is a still, however many steps reach it: capture that end state with what proves it in frame, such as the scrollbar thumb at the end of its track.
+- When the problem is not visible on screen (keyboard focus without a focus ring, the keys pressed), mark it with an annotation and say in the body that it was added for the capture.
+- Look at each capture at about 900 px wide, the width an issue body shows it, and recapture when the problem does not show at a glance.
+
+With files to attach, follow the `gh-attach` skill from Step 5 on.
 
 ### Step 5: Build and Preview Issue Content
 
@@ -158,4 +165,3 @@ rm -f "$issue_body_file"
 - Treat template files as the only source of truth. Do not hardcode title prefixes, labels, or issue types in this skill.
 - Title must be clear and concise, avoid vague terms like "a suggestion" or "stuck".
 - Provide as much detail as possible to help developers understand and resolve the issue.
-- If user doesn't specify a template type, ask them to choose one first.
