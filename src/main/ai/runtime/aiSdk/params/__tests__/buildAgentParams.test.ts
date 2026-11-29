@@ -237,15 +237,15 @@ describe('buildAgentParams provider resolution', () => {
       repaired: true
     },
     {
-      scenario: 'valid after retrying invalid output',
+      scenario: 'does not retry schema-invalid output even when a second response would be valid',
       content: ['{"query":17}', '{"query":"fixed"}'],
-      attempts: 2,
-      repaired: true
+      attempts: 1,
+      repaired: false
     },
     {
-      scenario: 'invalid after exhausting the retry',
+      scenario: 'does not retry invalid output',
       content: ['{"query":17}', '{"query":17}'],
-      attempts: 2,
+      attempts: 1,
       repaired: false
     },
     {
