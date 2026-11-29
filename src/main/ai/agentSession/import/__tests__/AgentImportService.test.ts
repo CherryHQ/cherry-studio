@@ -219,7 +219,7 @@ describe('Agent import publication', () => {
     'keeps consecutive users before the answer across pages when its timestamp is %s',
     async (answerTime) => {
       const source = conversation()
-      source.current_message_id = 3
+      source.current_message_id = '3'
       source.messages = [message(1, null, 'USER', 'u1'), message(2, 1, 'USER', 'u2'), message(3, 2, 'ASSISTANT', 'a1')]
       source.messages[2].inserted_at = answerTime
       const service = new AgentImportService()
