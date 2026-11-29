@@ -134,7 +134,7 @@ describe('LanguagePicker', () => {
   })
 
   it('opens the closed combobox with ArrowDown or ArrowUp and names the listbox', () => {
-    render(<LanguagePicker value={'en-us' as never} onChange={vi.fn()} label="Source language" />)
+    render(<LanguagePicker value="en-us" onChange={vi.fn()} label="Source language" />)
     const trigger = screen.getByRole('combobox')
     fireEvent.keyDown(trigger, { key: 'ArrowDown' })
     expect(screen.getByRole('listbox', { name: 'Source language' })).toBeInTheDocument()
