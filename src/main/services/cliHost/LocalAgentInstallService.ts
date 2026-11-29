@@ -605,29 +605,56 @@ export class LocalAgentInstallService extends BaseService {
     // A truncated managed DSH install (missing dsh-scope) reports an active
     // version, so a plain system reinstall cannot see it and the Code page
     // Install button would never execute the managed repair it promises.
-    // Delegate the Code-owned Install action to BinaryManager's managed path
-    // (30-min budget, deterministic peer resolution, peer-gated clean
-    // reinstall) so the action users can take actually repairs the tree.
-    // System-only requests keep the legacy system path with the extended DSH
-    // budget below (#19313).
-    if (isDshTarget(preset) && !systemOnly) {
-      try {
-        this.abort.signal.throwIfAborted()
-        await refreshShellEnv()
-        const existing = await this.detect(preset, { systemOnly, includeIncompatible: !!targetVersion })
-        if (existing.source !== 'none' && !targetVersion) {
-          const env = await getRawShellEnv(this.abort.signal)
-          const failure = await this.ensureModelDependencies(preset, existing.path, env)
-          if (failure) return failure
-          application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
-          return { ok: true, reused: true, path: existing.path }
+    // Delegate ONLY when snapshots prove a broken managed install exists:
+    // first-time installs (absent, not broken) stay on the Code CLI
+    // system-install contract so `dsh` lands on the user's shell PATH, and
+    // upgrades of an npm-owned system copy stay on the ownership-checked
+    // system npm path instead of shadowing/rejecting via BinaryManager
+    // (#19313).
+    if (isDshTarget(preset) && !systemOnly && (await this.isBrokenManagedDsh())) {
+      this.abort.signal.throwIfAborted()
+      await refreshShellEnv()
+      const existing = await this.detect(preset, { systemOnly, includeIncompatible: !!targetVersion })
+      if (!targetVersion) {
+        // Repair path: only a broken tree with nothing usable repairs via
+        // managed. Anything already runnable reuses through the system flow
+        // below (system preferred, healthy managed reused).
+        if (existing.source === 'none') {
+          try {
+            this.abort.signal.throwIfAborted()
+            return await this.performManagedDshInstall(preset, targetVersion)
+          } catch (error) {
+            if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
+            const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
+            logger.warn('Managed DSH installation failed', { presetId, detail })
+            return { ok: false, reason: 'failed', detail }
+          }
         }
-        return await this.performManagedDshInstall(preset, targetVersion)
-      } catch (error) {
-        if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
-        const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
-        logger.warn('Managed DSH installation failed', { presetId, detail })
-        return { ok: false, reason: 'failed', detail }
+      } else {
+        // Upgrade path: an npm-owned system copy upgrades via system npm.
+        // Only a non-system-owned target (broken managed, no usable system)
+        // repairs/upgrades via managed.
+        let systemOwnsUpgrade = false
+        if (existing.source === 'system') {
+          try {
+            const upgradeRecipe = await this.recipe(preset, targetVersion)
+            systemOwnsUpgrade =
+              !!upgradeRecipe && (await this.canUpgradeInstallation(upgradeRecipe, preset.executable, existing.path))
+          } catch {
+            systemOwnsUpgrade = false
+          }
+        }
+        if (!systemOwnsUpgrade) {
+          try {
+            this.abort.signal.throwIfAborted()
+            return await this.performManagedDshInstall(preset, targetVersion)
+          } catch (error) {
+            if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
+            const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
+            logger.warn('Managed DSH installation failed', { presetId, detail })
+            return { ok: false, reason: 'failed', detail }
+          }
+        }
       }
     }
     try {
@@ -790,28 +817,69 @@ export class LocalAgentInstallService extends BaseService {
       return false
     }
   /**
+   * Whether BinaryManager proves a broken managed DSH install exists. Only a
+   * `broken` application fact authorizes the managed repair path: first-time
+   * installs (`absent`, source `none`) stay on the system installer so `dsh`
+   * lands on the user's shell PATH (#19313). Snapshot failures fail closed to
+   * the system path.
+   */
+  private async isBrokenManagedDsh(): Promise<boolean> {
+    try {
+      const snapshot = (await application.get('BinaryManager').getToolSnapshots(['dsh']))['dsh']
+      return snapshot?.application?.status === 'broken'
+    } catch {
+      return false
+    }
+  }
+
+  /**
    * Repair a truncated managed DSH install through BinaryManager. The Code page
-   * Install button owns this action, so it must execute the managed repair
-   * (30-min budget, peer-gated clean reinstall) rather than a system npm
-   * install that cannot see the managed tree (#19313).
+   * Install button owns this action only when a broken managed tree exists, so
+   * it must execute the managed repair (30-min budget, peer-gated clean
+   * reinstall) rather than a system npm install that cannot see the managed
+   * tree (#19313). The delegated repair races the service abort so quitting
+   * during a 30-min reinstall settles within the 5s stop budget instead of
+   * blocking shutdown; the BinaryManager mutation continues in the background
+   * but no longer holds this service's stop hook.
    */
   private async performManagedDshInstall(
     preset: InstallTarget,
     targetVersion: string | undefined
   ): Promise<LocalAgentInstallResult> {
     this.abort.signal.throwIfAborted()
+    const abortSignal = this.abort.signal
+    const installPromise = application
+      .get('BinaryManager')
+      .installByName({ name: 'dsh', ...(targetVersion ? { targetVersion } : {}) })
+    // Avoid an unhandled rejection when the abort race wins but mise later
+    // fails in the background.
+    void installPromise.catch(() => undefined)
     try {
-      await application.get('BinaryManager').installByName({ name: 'dsh', ...(targetVersion ? { targetVersion } : {}) })
+      if (abortSignal.aborted) throw abortSignal.reason ?? new Error('Aborted')
+      await Promise.race([
+        installPromise,
+        new Promise<never>((_, reject) => {
+          if (abortSignal.aborted) {
+            reject(abortSignal.reason ?? new Error('Aborted'))
+            return
+          }
+          abortSignal.addEventListener('abort', () => reject(abortSignal.reason ?? new Error('Aborted')), {
+            once: true
+          })
+        })
+      ])
     } catch (error) {
+      if (abortSignal.aborted) return { ok: false, reason: 'stopping' }
       const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
       logger.warn('Managed DSH repair failed', { presetId: preset.id, detail })
       return { ok: false, reason: 'failed', detail }
     }
+    abortSignal.throwIfAborted()
     await refreshShellEnv()
     const detected = await this.detect(preset, {})
     application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
     if (detected.source === 'none') return { ok: false, reason: 'not_detected', manager: 'npm' }
-    const env = await getRawShellEnv(this.abort.signal)
+    const env = await getRawShellEnv(abortSignal)
     const dependencyFailure = await this.ensureModelDependencies(preset, detected.path, env)
     if (dependencyFailure) return dependencyFailure
     return { ok: true, reused: false, path: detected.path }
