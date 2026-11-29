@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import type { SandboxSettings, Settings } from '@anthropic-ai/claude-agent-sdk'
@@ -33,6 +33,43 @@ export function toClaudeCodeSandboxSettings(policy: SandboxPolicy): SandboxSetti
       deniedDomains: [...policy.deniedDomains]
     },
     filesystem: { allowWrite: [...policy.writablePaths] }
+  }
+}
+
+/**
+ * Keeps only the `PATH` entries a session cannot plant a binary in. On Linux the CLI looks up
+ * `bwrap` and `socat` through `PATH`, so a sandboxed session's CLI and its availability probe get
+ * this value: empty and relative entries (which resolve against a working directory) and entries
+ * inside `untrustedRoots`, such as the workspace, are dropped.
+ */
+export async function trustedSandboxPath(
+  value: string | undefined,
+  untrustedRoots: readonly string[]
+): Promise<string> {
+  const roots = await Promise.all(untrustedRoots.map(canonicalPath))
+  const kept = await Promise.all(
+    (value ?? '').split(path.delimiter).map(async (entry) => {
+      if (!path.isAbsolute(entry)) return undefined
+      const resolved = await canonicalPath(entry)
+      return roots.some(
+        (root) => resolved === root || resolved.startsWith(root.endsWith(path.sep) ? root : root + path.sep)
+      )
+        ? undefined
+        : entry
+    })
+  )
+  return kept.filter((entry): entry is string => entry !== undefined).join(path.delimiter)
+}
+
+// Resolves symlinks through the deepest existing ancestor, so a missing entry under a linked
+// directory still maps to where a later write would land.
+async function canonicalPath(target: string): Promise<string> {
+  const absolute = path.resolve(target)
+  try {
+    return await realpath(absolute)
+  } catch {
+    const parent = path.dirname(absolute)
+    return parent === absolute ? absolute : path.join(await canonicalPath(parent), path.basename(absolute))
   }
 }
 

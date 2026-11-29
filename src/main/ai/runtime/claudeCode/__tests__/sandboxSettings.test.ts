@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -12,7 +12,8 @@ import {
   assertSandboxSettingsUnchanged,
   checkClaudeCodeSandboxAvailability,
   sandboxEscapeGuidance,
-  toClaudeCodeSandboxSettings
+  toClaudeCodeSandboxSettings,
+  trustedSandboxPath
 } from '../sandboxSettings'
 
 const mocks = vi.hoisted(() => ({ isWin: false, isLinux: false }))
@@ -208,13 +209,29 @@ describe('checkClaudeCodeSandboxAvailability', () => {
     expect(result.available === false && result.reason).toContain('EACCES')
   })
 
-  it('on Linux, resolves bubblewrap from a relative PATH entry in the session workspace, as the CLI will', async () => {
+  it('on Linux, never runs a bubblewrap the workspace provides and uses the trusted one', async () => {
     mocks.isLinux = true
+    const PATH = await trustedSandboxPath(
+      ['tools', '', path.join(workspace, 'tools'), path.join(root, 'bin'), process.env.PATH].join(path.delimiter),
+      [workspace]
+    )
 
-    await expect(run({ FAKE_OUTPUT: status(), PATH: `tools${path.delimiter}${process.env.PATH}` })).resolves.toEqual({
-      available: true
-    })
-    expect(JSON.parse(await readFile(bwrapRecord, 'utf8'))).toBe('workspace')
+    await expect(run({ FAKE_OUTPUT: status(), PATH })).resolves.toEqual({ available: true })
+    expect(JSON.parse(await readFile(bwrapRecord, 'utf8'))).toContain('--unshare-user')
+  })
+
+  it('on Linux, falls back when bubblewrap exists only in the workspace', async () => {
+    mocks.isLinux = true
+    const PATH = await trustedSandboxPath(
+      ['tools', path.join(workspace, 'tools'), path.dirname(process.execPath)].join(path.delimiter),
+      [workspace]
+    )
+
+    const result = await run({ FAKE_OUTPUT: status(), PATH })
+
+    expect(result.available).toBe(false)
+    expect(result.available === false && result.reason).toContain('ENOENT')
+    await expect(readFile(bwrapRecord)).rejects.toThrow()
   })
 
   it('on Linux, reports the sandbox available only when bubblewrap can nest a user namespace (AC8)', async () => {
@@ -258,6 +275,42 @@ describe('checkClaudeCodeSandboxAvailability', () => {
 
     await expect(run({ FAKE_OUTPUT: status() })).resolves.toMatchObject({ available: false })
     await expect(readFile(record)).rejects.toThrow()
+  })
+})
+
+describe('trustedSandboxPath', () => {
+  let root: string
+  beforeAll(async () => {
+    root = await realpath(await mkdtemp(path.join(tmpdir(), 'cherry-sandbox-path-')))
+    await mkdir(path.join(root, 'workspace', 'bin'), { recursive: true })
+    await symlink(path.join(root, 'workspace'), path.join(root, 'linked'))
+  })
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it('drops empty, relative and workspace entries, including ones reached through a link or not created yet', async () => {
+    const workspace = path.join(root, 'workspace')
+    const entries = [
+      '',
+      '.',
+      'node_modules/.bin',
+      path.join(workspace, 'bin'),
+      path.join(root, 'linked', 'bin'),
+      path.join(root, 'linked', 'later', 'bin'),
+      '/usr/local/bin',
+      '/usr/bin'
+    ]
+
+    await expect(trustedSandboxPath(entries.join(path.delimiter), [workspace])).resolves.toBe(
+      ['/usr/local/bin', '/usr/bin'].join(path.delimiter)
+    )
+  })
+
+  it('keeps a sibling whose name only starts with a root', async () => {
+    const sibling = path.join(root, 'workspace-tools')
+
+    await expect(trustedSandboxPath(sibling, [path.join(root, 'workspace')])).resolves.toBe(sibling)
   })
 })
 
