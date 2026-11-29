@@ -93,6 +93,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   disabledCommands = []
 }) => {
   const { t } = useTranslation()
+  // WAI-ARIA toolbar pattern: the toolbar is a single Tab stop and Arrow/Home/End keys
+  // move between buttons with a roving tabindex. Disabled buttons are skipped.
+  const [rovingItemId, setRovingItemId] = useState<string | null>(null)
+  const buttonRefs = useRef(new Map<string, HTMLButtonElement>())
   const [showImageUploader, setShowImageUploader] = useState(false)
   const [showMathInput, setShowMathInput] = useState(false)
   const [placeholderCallbacks, setPlaceholderCallbacks] = useState<{
@@ -160,11 +164,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   }
 
   const toolbarItems = getToolbarItems(enableImageInsertion, disabledCommands)
-
-  // WAI-ARIA toolbar pattern: the toolbar is a single Tab stop and Arrow/Home/End keys
-  // move between buttons with a roving tabindex. Disabled buttons are skipped.
-  const [rovingItemId, setRovingItemId] = useState<string | null>(null)
-  const buttonRefs = useRef(new Map<string, HTMLButtonElement>())
 
   const focusableItems = toolbarItems.filter(
     (item) => item.type !== 'divider' && item.icon && item.command && !getDisabledState(formattingState, item.command)
