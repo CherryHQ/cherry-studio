@@ -284,9 +284,13 @@ export async function resolveProviderAiSdkConfig(
     },
     // Zhipu chat is OpenAI-compatible, but BigModel's built-in web search rides the
     // tools array, which providerOptions cannot reach — the body transform moves the
-    // web_search marker into `tools` (see zhipuWebSearch.ts).
+    // web_search marker into `tools` (see zhipuWebSearch.ts). Z.AI global (zai)
+    // shares the same tool shape with its own `search_pro_jina` engine
+    // (see getWebSearchParams), so it rides the same transform via its
+    // `presetProviderId: zhipu` link — the explicit zai match keeps delivery
+    // if that grouping ever changes.
     {
-      match: (p, id) => id === 'openai-compatible' && matchesPreset(p, 'zhipu'),
+      match: (p, id) => id === 'openai-compatible' && (matchesPreset(p, 'zhipu') || matchesPreset(p, 'zai')),
       build: withSelectedApiKey((ctx) => {
         const config = buildOpenAICompatibleConfig(ctx)
         config.providerSettings.transformRequestBody = transformZhipuRequestBody

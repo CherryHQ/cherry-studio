@@ -240,29 +240,53 @@ describe('web search capability state (#19633)', () => {
     }
   }
 
-  function makeGlmFlashModel(): Model {
+  function makeGlmModel(apiModelId: string, name: string): Model {
     return makeModel({
-      id: 'zhipu::glm-5-3-flash',
+      id: `zhipu::${apiModelId}`,
       providerId: 'zhipu',
-      apiModelId: 'glm-5-3-flash',
-      name: 'GLM-5.3-Flash',
+      apiModelId,
+      name,
       capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
     })
   }
 
-  it.each(['zhipu', 'zai'])('renders native built-in search for GLM-5.3 Flash on %s', (providerId) => {
+  it.each(['zhipu', 'zai'])('renders native built-in search for GLM-5.3 text on %s', (providerId) => {
     const host = makeNativeProvider(providerId, providerId === 'zai' ? 'zhipu' : undefined)
-    const model = makeGlmFlashModel()
+    const model = makeGlmModel('glm-5-3', 'GLM-5.3')
 
     render(
       <ModelSelectorDetailCard item={{ ...makeItem(model), provider: host }} provider={host}>
-        <button type="button">GLM-5.3-Flash</button>
+        <button type="button">GLM-5.3</button>
       </ModelSelectorDetailCard>
     )
 
     expect(screen.getByText('models.detail.web_search')).toBeInTheDocument()
     expect(screen.getByText('models.detail.web_search_native')).toBeInTheDocument()
     expect(screen.queryByText('models.detail.web_search_open_settings')).not.toBeInTheDocument()
+  })
+
+  it('keeps Flash native on zhipu but external on zai (vision-only, function tools only)', () => {
+    const zhipu = makeNativeProvider('zhipu')
+    const zai = makeNativeProvider('zai', 'zhipu')
+    const flash = makeGlmModel('glm-5-3-flash', 'GLM-5.3-Flash')
+
+    const { unmount } = render(
+      <ModelSelectorDetailCard item={{ ...makeItem(flash), provider: zhipu }} provider={zhipu}>
+        <button type="button">GLM-5.3-Flash</button>
+      </ModelSelectorDetailCard>
+    )
+    expect(screen.getByText('models.detail.web_search_native')).toBeInTheDocument()
+    unmount()
+
+    render(
+      <ModelSelectorDetailCard item={{ ...makeItem(flash), provider: zai }} provider={zai}>
+        <button type="button">GLM-5.3-Flash</button>
+      </ModelSelectorDetailCard>
+    )
+    // Z.AI lists Flash/FlashX under ChatCompletionVisionRequest whose tools
+    // accept only function tools — the picker must not claim built-in search.
+    expect(screen.getByText('models.detail.web_search_external')).toBeInTheDocument()
+    expect(screen.getByText('models.detail.web_search_open_settings')).toBeInTheDocument()
   })
 
   it('renders the external-provider path with a settings link when no native tool is declared', async () => {
@@ -313,5 +337,29 @@ describe('web search capability state (#19633)', () => {
     )
 
     expect(screen.queryByText('models.detail.web_search')).not.toBeInTheDocument()
+  })
+})
+
+describe('resolveWebSearchCapabilityState (picker-local presentation)', () => {
+  // Lives beside the picker (see webSearchCapability.ts) — shared layer only
+  // provides isBuiltinWebSearchAvailable / isFunctionCallingModel primitives.
+  it('reports external when the provider declares no native tool but the model can call tools', async () => {
+    const { resolveWebSearchCapabilityState } = await import('../webSearchCapability')
+    const glmFlash = makeModel({
+      id: 'custom::glm-5-3-flash',
+      apiModelId: 'glm-5-3-flash',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    })
+    const custom = { ...provider, id: 'custom', serverTools: [] }
+    expect(resolveWebSearchCapabilityState(glmFlash, custom)).toBe('external')
+    expect(resolveWebSearchCapabilityState(glmFlash, undefined)).toBe('external')
+  })
+
+  it('reports unsupported when the model can neither use native search nor call tools', async () => {
+    const { resolveWebSearchCapabilityState } = await import('../webSearchCapability')
+    const withoutTools = makeModel({ id: 'custom::glm-5-3-flash', apiModelId: 'glm-5-3-flash' })
+    const custom = { ...provider, id: 'custom', serverTools: [] }
+    expect(resolveWebSearchCapabilityState(withoutTools, custom)).toBe('unsupported')
+    expect(resolveWebSearchCapabilityState(makeModel(), custom)).toBe('unsupported')
   })
 })

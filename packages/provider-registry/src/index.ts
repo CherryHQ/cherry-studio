@@ -159,4 +159,4 @@ export {
   inferReasoningOwnedBy
 } from './patterns/reasoning-heuristics'
 export { isWebSearchEffortUnsupported, supportsServerToolFunctionMixing } from './patterns/serverToolConstraints'
-export { isServerToolModelEligible } from './patterns/serverToolModelEligibility'
+export { hasServerToolDeclarations, isServerToolModelEligible } from './patterns/serverToolModelEligibility'
