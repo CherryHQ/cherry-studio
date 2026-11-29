@@ -2,7 +2,10 @@
 import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { Command } from 'cmdk'
+import { useState } from 'react'
+import { createPortal } from 'react-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { MenuItem, MenuList } from '../menu-item'
 
@@ -121,5 +124,126 @@ describe('MenuList menu mode', () => {
     await user.keyboard('{ArrowDown}')
     expect(onKeyDown).toEqual(['ArrowDown'])
     expect(screen.getByRole('menuitem', { name: 'Alpha' })).toHaveFocus()
+  })
+})
+
+describe('MenuList keyboard and ref boundaries', () => {
+  const scrollDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    if (scrollDescriptor) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollDescriptor)
+    else delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView
+  })
+  it('activates a portaled menu option without selecting the enclosing Command row', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    )
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
+    const onFilter = vi.fn()
+    const onSelect = vi.fn()
+    render(
+      <Command>
+        <Command.List>
+          <Command.Item onSelect={onSelect}>New assistant</Command.Item>
+        </Command.List>
+        {createPortal(
+          <MenuList menu>
+            <MenuItem label="All" />
+            <MenuItem label="Mine" onClick={onFilter} />
+          </MenuList>,
+          document.body
+        )}
+      </Command>
+    )
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(onFilter).toHaveBeenCalledTimes(1)
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('cycles repeated-letter typeahead through every matching transport', async () => {
+    const user = userEvent.setup()
+    render(
+      <MenuList menu>
+        <MenuItem label="All" />
+        <MenuItem label="STDIO" />
+        <MenuItem label="SSE" />
+        <MenuItem label="Streamable HTTP" />
+      </MenuList>
+    )
+    await user.keyboard('s')
+    expect(screen.getByRole('menuitem', { name: 'STDIO' })).toHaveFocus()
+    await user.keyboard('s')
+    expect(screen.getByRole('menuitem', { name: 'SSE' })).toHaveFocus()
+    await user.keyboard('s')
+    expect(screen.getByRole('menuitem', { name: 'Streamable HTTP' })).toHaveFocus()
+  })
+
+  it.each([false, true])('runs callback-ref disposal on detach (menu=%s)', (menu) => {
+    const dispose = vi.fn()
+    const ref = vi.fn(() => dispose)
+    const view = render(
+      <MenuList menu={menu} ref={ref}>
+        <MenuItem label="Alpha" />
+      </MenuList>
+    )
+    view.unmount()
+    expect(dispose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('MenuList preserved behavior', () => {
+  it('keeps multi-character prefix search', async () => {
+    const user = userEvent.setup()
+    render(
+      <MenuList menu>
+        <MenuItem label="All" />
+        <MenuItem label="Beta" />
+        <MenuItem label="Bravo" />
+      </MenuList>
+    )
+    await user.keyboard('br')
+    expect(screen.getByRole('menuitem', { name: 'Bravo' })).toHaveFocus()
+  })
+
+  it('preserves object refs and clears them on detach', () => {
+    const ref = { current: null as HTMLDivElement | null }
+    const view = render(
+      <MenuList menu ref={ref}>
+        <MenuItem label="Alpha" />
+      </MenuList>
+    )
+    expect(ref.current).toBe(screen.getByRole('menu'))
+    view.unmount()
+    expect(ref.current).toBeNull()
+  })
+
+  it('does not detach a stable callback ref on ordinary rerender', async () => {
+    const user = userEvent.setup()
+    const dispose = vi.fn()
+    const ref = vi.fn(() => dispose)
+    function Fixture() {
+      const [count, setCount] = useState(0)
+      return (
+        <>
+          <button onClick={() => setCount(count + 1)}>Rerender {count}</button>
+          <MenuList menu ref={ref}>
+            <MenuItem label="Alpha" />
+          </MenuList>
+        </>
+      )
+    }
+    const view = render(<Fixture />)
+    await user.click(screen.getByRole('button', { name: 'Rerender 0' }))
+    expect(dispose).not.toHaveBeenCalled()
+    expect(ref).toHaveBeenCalledTimes(1)
+    view.unmount()
+    expect(dispose).toHaveBeenCalledTimes(1)
   })
 })

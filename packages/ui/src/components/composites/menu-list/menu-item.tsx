@@ -145,11 +145,20 @@ function MenuList({ className, menu = false, autoFocusItem = true, onKeyDown, re
   const listRef = React.useRef<HTMLDivElement | null>(null)
   const typeaheadRef = React.useRef({ chars: '', lastAt: 0 })
 
-  const setRefs = (node: HTMLDivElement | null) => {
-    listRef.current = node
-    if (typeof ref === 'function') ref(node)
-    else if (ref) ref.current = node
-  }
+  const setRefs = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      listRef.current = node
+      const dispose = typeof ref === 'function' ? ref(node) : undefined
+      if (ref && typeof ref !== 'function') ref.current = node
+      return () => {
+        listRef.current = null
+        if (typeof dispose === 'function') dispose()
+        else if (typeof ref === 'function') ref(null)
+        else if (ref) ref.current = null
+      }
+    },
+    [ref]
+  )
 
   const menuItems = React.useCallback(
     () => Array.from(listRef.current?.querySelectorAll<HTMLElement>('[data-slot="menu-item"]:not([disabled])') ?? []),
@@ -173,6 +182,12 @@ function MenuList({ className, menu = false, autoFocusItem = true, onKeyDown, re
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     onKeyDown?.(event)
     if (!menu || event.defaultPrevented) return
+    // A portaled menu still bubbles through its React owners (for example
+    // cmdk). Keep native button activation, but do not activate an owner row.
+    if (event.key === 'Enter' || event.key === ' ') {
+      if ((event.target as HTMLElement | null)?.closest('[data-slot="menu-item"]')) event.stopPropagation()
+      return
+    }
     switch (event.key) {
       case 'ArrowDown':
         event.preventDefault()
@@ -202,6 +217,11 @@ function MenuList({ className, menu = false, autoFocusItem = true, onKeyDown, re
     const state = typeaheadRef.current
     state.chars = now - state.lastAt > TYPEAHEAD_RESET_MS ? event.key : state.chars + event.key
     state.lastAt = now
+    // Repeated letters cycle single-character matches instead of building
+    // an ever-longer prefix such as s/ss/sss.
+    if (Array.from(state.chars.toLowerCase()).every((char) => char === event.key.toLowerCase())) {
+      state.chars = event.key
+    }
     const query = state.chars.toLowerCase()
     const items = menuItems()
     const start = Math.max(items.indexOf(document.activeElement as HTMLElement), 0)
@@ -220,7 +240,7 @@ function MenuList({ className, menu = false, autoFocusItem = true, onKeyDown, re
   return (
     <MenuListMenuContext.Provider value={menu}>
       <div
-        ref={setRefs}
+        ref={menu ? setRefs : ref}
         role={menu ? 'menu' : undefined}
         data-slot="menu-list"
         className={cn('flex flex-col gap-1', className)}
