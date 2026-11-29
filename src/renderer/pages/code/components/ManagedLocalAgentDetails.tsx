@@ -4,17 +4,21 @@ import { AgentWebUiControl } from '@renderer/components/localAgent/AgentWebUiCon
 import { CodeCli } from '@shared/types/codeCli'
 
 import { useManagedLocalAgentDetails } from '../hooks/useManagedLocalAgentDetails'
+import type { OpenClawStartupErrorState } from '../hooks/useOpenClawGatewayController'
 import { CodeCliDialogs } from './CodeCliDialogs'
 import { LocalAgentDetails } from './LocalAgentDirectory'
 import { OpenClawStartupErrorAlert } from './OpenClawStartupErrorAlert'
 
 export function ManagedLocalAgentDetails({
   tool,
+  openClawStartupErrorState,
   ...props
 }: ComponentProps<typeof LocalAgentDetails> & {
   tool: CodeCli.DEEPSEEK_HARNESS | CodeCli.OPENCLAW
+  /** Owned by the page so the error survives the details remount on agent-row selection. */
+  openClawStartupErrorState?: OpenClawStartupErrorState
 }) {
-  const { modelList, webUi, dialogs } = useManagedLocalAgentDetails(tool)
+  const { modelList, webUi, dialogs } = useManagedLocalAgentDetails(tool, openClawStartupErrorState)
   return (
     <LocalAgentDetails
       {...props}

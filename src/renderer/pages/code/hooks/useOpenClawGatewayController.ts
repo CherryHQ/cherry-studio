@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type Dispatch, type SetStateAction } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useSharedCacheValue } from '@data/hooks/useCache'
@@ -18,8 +18,16 @@ import { useManagedToolStatus } from './useManagedToolStatus'
 
 const logger = loggerService.withContext('useOpenClawGatewayController')
 
+export type OpenClawStartupError = { operation: StartupOperation; message: string }
+export type OpenClawStartupErrorState = readonly [
+  OpenClawStartupError | null,
+  Dispatch<SetStateAction<OpenClawStartupError | null>>
+]
+
 interface UseOpenClawGatewayControllerOptions {
   selectedCliTool: CodeCli
+  /** Page-scoped owner for the retained startup error; falls back to local state when omitted. */
+  startupErrorState?: OpenClawStartupErrorState
   openClawVersion?: string
   enabledProvider?: Provider
   currentProviderConfig?: CliProviderConfig | null
@@ -30,7 +38,7 @@ interface UseOpenClawGatewayControllerOptions {
   setCurrentProvider: (providerId: string | null) => Promise<void>
 }
 
-type StartupOperation = 'Sync OpenClaw configuration' | 'Start OpenClaw gateway' | 'Open OpenClaw dashboard'
+export type StartupOperation = 'Sync OpenClaw configuration' | 'Start OpenClaw gateway' | 'Open OpenClaw dashboard'
 
 interface OpenClawGatewayController {
   canStop: boolean
@@ -40,7 +48,7 @@ interface OpenClawGatewayController {
   stopping: boolean
   onLaunch: () => Promise<void>
   onStop: () => Promise<void>
-  startupError: { operation: StartupOperation; message: string } | null
+  startupError: OpenClawStartupError | null
   onOpenDashboard: () => Promise<void>
   onCopyStartupError: () => Promise<void>
   onDismissStartupError: () => void
@@ -49,6 +57,7 @@ interface OpenClawGatewayController {
 export function useOpenClawGatewayController({
   selectedCliTool,
   openClawVersion,
+  startupErrorState,
   enabledProvider,
   currentProviderConfig,
   upsertProviderConfig,
@@ -64,7 +73,8 @@ export function useOpenClawGatewayController({
   const owned = useSharedCacheValue('feature.openclaw.gateway_owned')
   const [launching, setLaunching] = useState(false)
   const [stopping, setStopping] = useState(false)
-  const [startupError, setStartupError] = useState<OpenClawGatewayController['startupError']>(null)
+  const localStartupErrorState = useState<OpenClawStartupError | null>(null)
+  const [startupError, setStartupError] = startupErrorState ?? localStartupErrorState
 
   const openDashboard = useCallback(async () => {
     const dashboardUrl = await ipcApi.request('openclaw.get_dashboard_url')

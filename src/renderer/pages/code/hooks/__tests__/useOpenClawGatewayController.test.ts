@@ -1,9 +1,12 @@
 import { act, renderHook } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
 import type { Provider } from '@shared/data/types/provider'
 import { CodeCli } from '@shared/types/codeCli'
+
+import type { OpenClawStartupError } from '../useOpenClawGatewayController'
 
 const mocks = vi.hoisted(() => ({
   gatewayPort: undefined as number | undefined,
@@ -342,7 +345,8 @@ describe('useOpenClawGatewayController', () => {
       })
     )
     await act(async () => {
-      await result.current.onLaunch()
+      if (failedRoute === 'openclaw.get_dashboard_url') await result.current.onOpenDashboard()
+      else await result.current.onLaunch()
     })
     expect(result.current.launching).toBe(false)
     expect(result.current.startupError).toEqual({ operation, message: 'api_key = "<redacted>"' })
@@ -354,6 +358,47 @@ describe('useOpenClawGatewayController', () => {
     if (failedRoute !== 'openclaw.get_dashboard_url') {
       expect(mocks.requestMock).not.toHaveBeenCalledWith('openclaw.get_dashboard_url')
     }
+  })
+
+  it('keeps the retained error in a page-scoped owner across a details remount until dismissed', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }))
+    const previousRequest = mocks.requestMock.getMockImplementation()!
+    mocks.requestMock.mockImplementation((route: string) =>
+      route === 'openclaw.start_gateway'
+        ? Promise.resolve({ success: false, message: 'Gateway startup timed out' })
+        : previousRequest(route)
+    )
+    const owner = renderHook(() => useState<OpenClawStartupError | null>(null))
+    const options = () => ({
+      selectedCliTool: CodeCli.OPENCLAW,
+      startupErrorState: owner.result.current,
+      enabledProvider,
+      currentProviderConfig: { modelId: 'anthropic::claude-sonnet-4-5' },
+      upsertProviderConfig: vi.fn(),
+      setCurrentProvider: vi.fn()
+    })
+    const first = renderHook(() => useOpenClawGatewayController(options()))
+    await act(async () => {
+      await first.result.current.onLaunch()
+    })
+    // Selecting another agent row unmounts the details; returning mounts a fresh controller.
+    first.unmount()
+    owner.rerender()
+    const second = renderHook(() => useOpenClawGatewayController(options()))
+    expect(second.result.current.startupError).toEqual({
+      operation: 'Start OpenClaw gateway',
+      message: 'Gateway startup timed out'
+    })
+    await act(async () => {
+      await second.result.current.onCopyStartupError()
+    })
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('Gateway startup timed out'))
+    act(() => second.result.current.onDismissStartupError())
+    owner.rerender()
+    second.rerender()
+    expect(second.result.current.startupError).toBeNull()
+    expect(owner.result.current[0]).toBeNull()
   })
 
   it('keeps the retained error when copying fails and reports failure instead of success', async () => {
