@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "166e4ee9-1507-4f8c-8b8f-77e1af3a8ea6",
+  "id": "e103b200-2194-4929-9874-ef00e9383fc0",
   "prevId": "f60834a2-ff4a-49c4-9be0-c2647b1da2f7",
   "tables": {
     "agent": {
@@ -6931,6 +6931,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "group_id": {
+          "name": "group_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "active_node_id": {
           "name": "active_node_id",
           "type": "text",
@@ -6976,13 +6983,6 @@
         "deleted_at": {
           "name": "deleted_at",
           "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "group_id": {
-          "name": "group_id",
-          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
