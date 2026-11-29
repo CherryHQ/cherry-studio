@@ -411,6 +411,7 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
                   extraItems={buildPropertyMenuItems(property)}
                   align="end"
                   side="bottom"
+                  deferActionsUntilClosed
                   contentClassName="w-52">
                   <button
                     type="button"
