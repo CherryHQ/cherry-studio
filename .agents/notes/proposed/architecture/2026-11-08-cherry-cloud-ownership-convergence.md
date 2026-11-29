@@ -8,7 +8,7 @@ English | [中文](2026-11-08-cherry-cloud-ownership-convergence.zh.md)
 
 The subscription stack has merged at `b22aae1dd46d2cacae5c35dba95412a4420e42ab`. Authentication, subscription clicks, refreshes, selector offers, queued submission and native error replay have overlapping coordination paths. Delayed callbacks can finish one login twice, an older click can replace a newer click, and a queued Chat item can be judged against the editor's current model.
 
-The user authorized implementation of the previously discussed architecture and selected business-contract and external-protocol preservation, allowing confirmed defect fixes. This note records that scope; its proposed status does not claim a GitHub Spec approval or completed acceptance.
+The user authorized implementation of the previously discussed architecture and selected business-contract and external-protocol preservation, allowing confirmed defect fixes. This note records that scope; its proposed status does not claim a GitHub Spec approval or completed acceptance. The later removal of desktop product analytics ends the attribution guarantees below, including AC8. The subscription command still uses the first admitted sender and checks the signed-in scope before opening the portal.
 
 ## Proposal
 
