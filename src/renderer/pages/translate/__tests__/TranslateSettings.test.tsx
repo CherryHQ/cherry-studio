@@ -116,7 +116,13 @@ vi.mock('@cherrystudio/ui', () => ({
     </section>
   ),
   Popover: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  PopoverContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  PopoverContent: ({
+    children,
+    onKeyDown
+  }: {
+    children: React.ReactNode
+    onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>
+  }) => <div onKeyDown={onKeyDown}>{children}</div>,
   PopoverTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   SegmentedControl: <TValue extends string>({
     options,
@@ -393,6 +399,48 @@ describe('TranslateSettingsPanelContent', () => {
     // Focus never implies selection: the value cell keeps aria-selected.
     expect(cells[1]).toHaveAttribute('aria-selected', 'false')
     expect(cells[0]).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('custom language emoji grid keeps vertical and Home/End moves inside row and column bounds', () => {
+    render(<TranslateSettingsPanelContent />)
+    openAddLanguageForm()
+    const grid = screen.getByRole('grid', { name: 'settings.general.emoji_picker' })
+    const cells = within(grid).getAllByRole('gridcell')
+
+    cells[0].focus()
+    fireEvent.keyDown(grid, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(cells[1])
+    // Up from the second cell of the first row does not slide left.
+    fireEvent.keyDown(grid, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(cells[1])
+    // Down from the first cell of the last row does not slide right.
+    act(() => cells[8].focus())
+    fireEvent.keyDown(grid, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(cells[8])
+    // Home/End stay in the current row.
+    fireEvent.keyDown(grid, { key: 'End' })
+    expect(document.activeElement).toBe(cells[11])
+    fireEvent.keyDown(grid, { key: 'Home' })
+    expect(document.activeElement).toBe(cells[8])
+  })
+
+  it('Enter and Escape inside the emoji picker do not submit or cancel the custom language form', () => {
+    render(<TranslateSettingsPanelContent />)
+    openAddLanguageForm()
+    fireEvent.change(screen.getByPlaceholderText('settings.translate.custom.value.placeholder'), {
+      target: { value: 'Klingon' }
+    })
+    fireEvent.change(screen.getByPlaceholderText('settings.translate.custom.langCode.placeholder'), {
+      target: { value: 'xk-la' }
+    })
+    const grid = screen.getByRole('grid', { name: 'settings.general.emoji_picker' })
+    const cells = within(grid).getAllByRole('gridcell')
+    cells[1].focus()
+    fireEvent.keyDown(cells[1], { key: 'Enter' })
+    fireEvent.keyDown(cells[1], { key: 'Escape' })
+    // The form is still open with its typed value and nothing was added.
+    expect(screen.getByPlaceholderText('settings.translate.custom.value.placeholder')).toHaveValue('Klingon')
+    expect(translateLanguageMutationsMock.add).not.toHaveBeenCalled()
   })
 
   it('shows validation error and skips add when custom language name is empty', () => {

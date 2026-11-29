@@ -1,78 +1,60 @@
 import { useEffect, useRef } from 'react'
 
 const EMOJI_LIST_SELECTOR = '.epr-emoji-list'
-const CATEGORY_SELECTOR = '.epr-emoji-category'
 const CATEGORY_CONTENT_SELECTOR = '.epr-emoji-category-content'
-const EMOJI_BUTTON_SELECTOR = '.epr-emoji'
+// Only buttons inside a category are cells. emoji-picker-react also renders an
+// invisible measurement button outside the categories.
+const EMOJI_CELL_SELECTOR = `${CATEGORY_CONTENT_SELECTOR} .epr-emoji`
+
+const normalizeEmoji = (value: string | undefined) => value?.replace(/\uFE0F/g, '').trim() ?? ''
+
+const getCells = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLButtonElement>(EMOJI_CELL_SELECTOR))
 
 /**
- * Stamps grid semantics onto the emoji-picker-react DOM. The library renders
- * a flat flex-wrap button container per category and already implements
- * two-dimensional arrow navigation; it does not expose roles.
- *
- * Category contents are flat, so visual rows are measured from layout and
- * exposed through aria-rowindex / aria-colindex: a single synthetic row per
- * category would misreport the position of every cell below the first row.
- * Selection comes only from the real selected value, never from focus, and
- * the grid keeps one sequential Tab stop (roving tabindex).
+ * Splits the visible cells into visual rows by measured offsetTop. Category
+ * contents wrap, so the row of a cell is only known from layout.
  */
-const stampGridRoles = (root: HTMLElement, selectedEmoji: string | undefined, tabbable: HTMLButtonElement | null) => {
-  const list = root.querySelector(EMOJI_LIST_SELECTOR)
-  if (!list) return null
-  list.setAttribute('role', 'grid')
-
-  root.querySelectorAll(CATEGORY_SELECTOR).forEach((category) => {
-    category.setAttribute('role', 'rowgroup')
-  })
-
-  let rowOffset = 0
-  let maxColumns = 0
-  root.querySelectorAll(CATEGORY_CONTENT_SELECTOR).forEach((content) => {
-    // Not one ARIA row: the container wraps into several visual rows.
-    content.removeAttribute('role')
-    let rowIndex = 0
-    let columnIndex = 0
-    let columns = 0
-    let previousTop: number | null = null
-    content.querySelectorAll(EMOJI_BUTTON_SELECTOR).forEach((button) => {
-      const top = (button as HTMLElement).offsetTop
-      if (previousTop !== null && top !== previousTop) {
-        rowIndex += 1
-        columnIndex = 0
-      }
-      previousTop = top
-      columnIndex += 1
-      columns = Math.max(columns, columnIndex)
-      button.setAttribute('role', 'gridcell')
-      button.setAttribute('aria-rowindex', String(rowOffset + rowIndex + 1))
-      button.setAttribute('aria-colindex', String(columnIndex))
-      button.setAttribute(
-        'aria-selected',
-        selectedEmoji && button.textContent?.trim() === selectedEmoji ? 'true' : 'false'
-      )
-    })
-    rowOffset += rowIndex + 1
-    maxColumns = Math.max(maxColumns, columns)
-  })
-  list.setAttribute('aria-rowcount', String(rowOffset))
-  list.setAttribute('aria-colcount', String(Math.max(maxColumns, 1)))
-
-  // One sequential Tab stop for the whole grid; arrow keys (handled by the
-  // library) move between the remaining buttons.
-  const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>(EMOJI_BUTTON_SELECTOR))
-  const nextTabbable = tabbable && buttons.includes(tabbable) ? tabbable : (buttons[0] ?? null)
-  buttons.forEach((button) => {
-    button.tabIndex = button === nextTabbable ? 0 : -1
-  })
-  return nextTabbable
+const measureRows = (cells: HTMLButtonElement[]) => {
+  const rows: HTMLButtonElement[][] = []
+  let previousTop: number | null = null
+  let previousCategory: Element | null = null
+  for (const cell of cells) {
+    const category = cell.closest(CATEGORY_CONTENT_SELECTOR)
+    if (previousTop === null || cell.offsetTop !== previousTop || category !== previousCategory) {
+      rows.push([])
+    }
+    rows[rows.length - 1].push(cell)
+    previousTop = cell.offsetTop
+    previousCategory = category
+  }
+  return rows
 }
 
 /**
- * Accessibility overlay for the third-party emoji grid: adds grid roles,
- * two-dimensional position semantics, a roving Tab stop, and selection state
- * for the real selected value. Categories virtualize on scroll, so a
- * MutationObserver re-stamps newly mounted subtrees.
+ * Accessibility overlay for the third-party emoji picker. The library renders
+ * flat wrapping buttons per category and exposes no roles. This hook does not
+ * invent grid roles (the DOM cannot own real rows); it keeps native button
+ * semantics and adds:
+ * - aria-pressed for the real selected value (U+FE0F-insensitive), never from focus
+ * - one sequential Tab stop among the visible category cells (roving tabindex)
+ * - row-and-column aware vertical keys, with Home/End confined to the current row
  */
+const stamp = (root: HTMLElement, selectedEmoji: string | undefined, tabbable: HTMLButtonElement | null) => {
+  const cells = getCells(root)
+  const selected = normalizeEmoji(selectedEmoji)
+  cells.forEach((cell) => {
+    cell.setAttribute(
+      'aria-pressed',
+      selected && normalizeEmoji(cell.textContent ?? '') === selected ? 'true' : 'false'
+    )
+  })
+  const next = tabbable && cells.includes(tabbable) ? tabbable : (cells[0] ?? null)
+  root.querySelectorAll<HTMLButtonElement>('.epr-emoji').forEach((button) => {
+    button.tabIndex = button === next ? 0 : -1
+  })
+  return next
+}
+
 export const useEmojiGridA11y = (selectedEmoji?: string) => {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const tabbableRef = useRef<HTMLButtonElement | null>(null)
@@ -84,38 +66,64 @@ export const useEmojiGridA11y = (selectedEmoji?: string) => {
     if (!container) return
 
     const restamp = () => {
-      tabbableRef.current = stampGridRoles(container, selectedRef.current, tabbableRef.current)
+      tabbableRef.current = stamp(container, selectedRef.current, tabbableRef.current)
     }
     restamp()
 
     const handleFocusIn = (event: FocusEvent) => {
-      const emoji = event.target instanceof Element ? event.target.closest(EMOJI_BUTTON_SELECTOR) : null
+      const emoji =
+        event.target instanceof Element ? event.target.closest<HTMLButtonElement>(EMOJI_CELL_SELECTOR) : null
       if (emoji && container.contains(emoji)) {
-        // Roving tabindex: focus moves the single Tab stop. Selection is not
-        // implied by focus; aria-selected follows only the real value.
-        container.querySelectorAll(EMOJI_BUTTON_SELECTOR).forEach((button) => {
-          ;(button as HTMLButtonElement).tabIndex = -1
+        getCells(container).forEach((button) => {
+          button.tabIndex = -1
         })
-        ;(emoji as HTMLButtonElement).tabIndex = 0
-        tabbableRef.current = emoji as HTMLButtonElement
+        emoji.tabIndex = 0
+        tabbableRef.current = emoji
       }
     }
-    container.addEventListener('focusin', handleFocusIn)
 
+    const handleKeyDownCapture = (event: KeyboardEvent) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+      const current =
+        event.target instanceof Element ? event.target.closest<HTMLButtonElement>(EMOJI_CELL_SELECTOR) : null
+      if (!current || !container.contains(current)) return
+
+      const rows = measureRows(getCells(container))
+      const rowIndex = rows.findIndex((row) => row.includes(current))
+      if (rowIndex < 0) return
+      const row = rows[rowIndex]
+      const column = row.indexOf(current)
+
+      let target: HTMLButtonElement | undefined
+      if (event.key === 'Home') target = row[0]
+      else if (event.key === 'End') target = row[row.length - 1]
+      else {
+        const nextRow = rows[rowIndex + (event.key === 'ArrowDown' ? 1 : -1)]
+        // At the first/last row the key does nothing: never fall back to a horizontal move.
+        target = nextRow ? nextRow[Math.min(column, nextRow.length - 1)] : current
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      target?.focus()
+    }
+
+    container.addEventListener('focusin', handleFocusIn)
+    container.addEventListener('keydown', handleKeyDownCapture, true)
     const observer = new MutationObserver(restamp)
     observer.observe(container, { childList: true, subtree: true })
 
     return () => {
       observer.disconnect()
       container.removeEventListener('focusin', handleFocusIn)
+      container.removeEventListener('keydown', handleKeyDownCapture, true)
     }
   }, [])
 
-  // Re-stamp when the selected value changes.
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
-    tabbableRef.current = stampGridRoles(container, selectedEmoji, tabbableRef.current)
+    tabbableRef.current = stamp(container, selectedEmoji, tabbableRef.current)
   }, [selectedEmoji])
 
   return containerRef

@@ -576,6 +576,8 @@ const AddCustomLanguageForm: FC<{ languages: TranslateLanguage[]; onAdded?: () =
   }
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    // Keys bubbling through the React tree from the EmojiPicker portal belong to the picker.
+    if (event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return
     if (event.key === 'Enter') {
       event.preventDefault()
       void handleAdd()
@@ -680,6 +682,8 @@ const CustomLanguageRow: FC<{ language: TranslateLanguage }> = ({ language }) =>
   }
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    // Keys bubbling through the React tree from the EmojiPicker portal belong to the picker.
+    if (event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return
     if (event.key === 'Enter') {
       event.preventDefault()
       void handleSave()
@@ -792,13 +796,20 @@ const EmojiPicker: FC<{ value: string; onChange: (value: string) => void }> = ({
 
   const handleGridKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const last = EMOJI_OPTIONS.length - 1
+    const row = Math.floor(activeIndex / EMOJI_GRID_COLUMNS)
+    const column = activeIndex % EMOJI_GRID_COLUMNS
+    const rowStart = row * EMOJI_GRID_COLUMNS
+    const rowEnd = Math.min(rowStart + EMOJI_GRID_COLUMNS - 1, last)
     let next: number | null = null
-    if (event.key === 'ArrowRight') next = Math.min(activeIndex + 1, last)
-    else if (event.key === 'ArrowLeft') next = Math.max(activeIndex - 1, 0)
-    else if (event.key === 'ArrowDown') next = Math.min(activeIndex + EMOJI_GRID_COLUMNS, last)
-    else if (event.key === 'ArrowUp') next = Math.max(activeIndex - EMOJI_GRID_COLUMNS, 0)
-    else if (event.key === 'Home') next = 0
-    else if (event.key === 'End') next = last
+    if (event.key === 'ArrowRight') next = Math.min(activeIndex + 1, rowEnd)
+    else if (event.key === 'ArrowLeft') next = Math.max(activeIndex - 1, rowStart)
+    // Vertical moves use row and column bounds: at the first/last row they stay put
+    // instead of sliding horizontally, and a short last row clamps to its last cell.
+    else if (event.key === 'ArrowDown')
+      next = rowStart + EMOJI_GRID_COLUMNS > last ? activeIndex : Math.min(activeIndex + EMOJI_GRID_COLUMNS, last)
+    else if (event.key === 'ArrowUp') next = row === 0 ? activeIndex : rowStart - EMOJI_GRID_COLUMNS + column
+    else if (event.key === 'Home') next = rowStart
+    else if (event.key === 'End') next = rowEnd
     if (next !== null) {
       event.preventDefault()
       setActiveIndex(next)
@@ -829,6 +840,10 @@ const EmojiPicker: FC<{ value: string; onChange: (value: string) => void }> = ({
           event.preventDefault()
           cellRefs.current.get(Math.max(0, EMOJI_OPTIONS.indexOf(value)))?.focus()
         }}
+        onKeyDown={(event) => {
+          // Enter selects a cell and Escape closes the popover; neither may reach the parent form.
+          if (event.key === 'Enter' || event.key === 'Escape') event.stopPropagation()
+        }}
         className="w-36 rounded-md border border-border bg-popover p-1 shadow-xl">
         <div
           role="grid"
@@ -854,6 +869,7 @@ const EmojiPicker: FC<{ value: string; onChange: (value: string) => void }> = ({
                     role="gridcell"
                     aria-selected={emoji === value}
                     tabIndex={index === activeIndex ? 0 : -1}
+                    onFocus={() => setActiveIndex(index)}
                     onClick={() => {
                       onChange(emoji)
                       setOpen(false)
