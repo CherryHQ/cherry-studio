@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import type { HTMLAttributes } from 'react'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as CommandHooks from '@renderer/hooks/command'
 import type { NotesTreeNode } from '@renderer/types/note'
 
 const workspaceMock = vi.hoisted(() => ({
@@ -19,7 +20,7 @@ vi.mock('@renderer/components/Navbar', () => ({
 }))
 vi.mock('@renderer/components/popups/ContentPopup', () => ({ default: { show: vi.fn() } }))
 vi.mock('@renderer/hooks/command', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@renderer/hooks/command')>()),
+  ...(await importOriginal<typeof CommandHooks>()),
   useResolvedCommand: () => ({ shortcutLabel: 'Ctrl+P' })
 }))
 vi.mock('@renderer/hooks/tab', () => ({ useIsActiveTab: () => true }))
