@@ -23,32 +23,41 @@ attachment's path with one line on what it shows.
 
 ## Place Files in the Body
 
-Embed each image where it belongs in the body, and pass the same file with `--attach`:
+Keep the files inside the repository, such as under `.context/capture-ui/`, copying in any file from
+elsewhere, and run gh from the repository root. Embed each image where it belongs in the body, and
+pass the same file with `--attach`:
 
 ```markdown
-![Settings page after saving an empty API key](<absolute_path>/settings-error.png)
+![Settings page after saving an empty API key](.context/capture-ui/<task>/settings-error.png)
 ```
 
 ```bash
 gh issue create --title "<title>" --body-file "<body_file>" \
-  --attach "<absolute_path>/settings-error.png"
+  --attach ".context/capture-ui/<task>/settings-error.png"
 ```
 
-Write the same absolute path in both places. gh pairs a reference with its file by absolute path,
-resolving a relative path against the directory gh runs in, not the body file's directory. A
-reference that does not pair stays a broken local path, and its file is appended to the end of the
-body instead.
+Write the same relative path in both places. gh pairs a reference with its file by resolving both
+against the directory gh runs in, not the body file's directory. A reference that does not pair
+stays a broken local path, and its file is appended to the end of the body instead. A reference
+whose upload fails is posted exactly as written, so the path itself must show nothing private, such
+as a user name in a home directory.
+
+A video plays only when its reference stands alone in a paragraph. Anywhere else, such as in a table
+cell, gh turns it into a link.
 
 ## Read the Outcome
 
 Whether a URL reached stdout decides the next step:
 
-- **Non-zero exit, no URL**: nothing was posted, so retrying is safe.
+- **Non-zero exit, no URL, and one of these errors**: nothing was posted, so retrying is safe.
   `unknown flag: --attach` means gh is older than 2.99: ask the user to upgrade gh, or go on
   without attachments. `attaching files requires write access to the repository` means the account
   lacks `WRITE`, `MAINTAIN`, or `ADMIN` permission: go on without attachments. To go on without
   them, remove the image references from the body, post without `--attach`, and tell the user to
   drag the files into the issue, pull request, or comment on GitHub.
+- **Non-zero exit, no URL, any other error**: the item may exist. `gh issue create`, for one,
+  creates the issue before it sets the issue type, and prints the URL only after that. Look the
+  item up by its title before posting again.
 - **Non-zero exit, URL printed**: the issue, pull request, or comment exists, but uploads stopped
   at the first failure and the remaining references are still local paths. Repair what was posted
   instead of posting again, which would leave a duplicate. Pass every file again, since the body
