@@ -116,7 +116,7 @@ export const CompactMenu: Story = {
     docs: {
       description: {
         story:
-          'Compact action menu pattern. Width follows content via `w-fit` with a 128px floor (`min-w-32`) — short labels stay tight, long labels grow naturally. Compose with `MenuList` + `MenuItem` in menu mode (`menu` prop): the list announces menu/menuitem roles and supports Arrow keys, Home/End and typeahead, and the trigger sets `aria-haspopup="menu"` so it advertises a menu instead of the default Popover dialog semantics.'
+          'Compact action menu pattern. Width follows content via `w-fit` with a 128px floor (`min-w-32`) — short labels stay tight, long labels grow naturally. Compose with `MenuList` + `MenuItem` in menu mode (`menu` prop): the popup element itself is the menu list (via `PopoverContent asChild`), so the `aria-controls` of the trigger points at the menu, and the list announces menu/menuitem roles and supports Arrow keys, Home/End and typeahead, and the trigger sets `aria-haspopup="menu"` so it advertises a menu instead of the default Popover dialog semantics.'
       }
     }
   },
@@ -128,27 +128,31 @@ export const CompactMenu: Story = {
             Filter
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-fit min-w-32 rounded-xl p-1.5">
+        <PopoverContent asChild align="start" className="w-fit min-w-32 rounded-xl p-1.5">
           <MenuList menu className="gap-1">
             <MenuItem
               label="Only enabled"
+              active={true}
               className="h-8 rounded-lg px-2.5 text-sm"
-              icon={<Check className="size-3.5" />}
+              icon={<Check aria-hidden className="size-3.5" />}
             />
             <MenuItem
               label="Only disabled"
+              active={false}
               className="h-8 rounded-lg px-2.5 text-sm"
-              icon={<Check className="size-3.5 opacity-0" />}
+              icon={<Check aria-hidden className="size-3.5 opacity-0" />}
             />
             <MenuItem
               label="All providers"
+              active={false}
               className="h-8 rounded-lg px-2.5 text-sm"
-              icon={<Check className="size-3.5 opacity-0" />}
+              icon={<Check aria-hidden className="size-3.5 opacity-0" />}
             />
             <MenuItem
               label="Agent-capable"
+              active={false}
               className="h-8 rounded-lg px-2.5 text-sm"
-              icon={<Check className="size-3.5 opacity-0" />}
+              icon={<Check aria-hidden className="size-3.5 opacity-0" />}
             />
           </MenuList>
         </PopoverContent>
@@ -160,7 +164,7 @@ export const CompactMenu: Story = {
             More actions
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-fit min-w-32 rounded-xl p-1.5">
+        <PopoverContent asChild align="start" className="w-fit min-w-32 rounded-xl p-1.5">
           <MenuList menu className="gap-1">
             <MenuItem label="Edit" className="h-8 rounded-lg px-2.5 text-sm" icon={<Edit size={14} />} />
             <MenuItem label="Duplicate" className="h-8 rounded-lg px-2.5 text-sm" icon={<CopyPlus size={14} />} />

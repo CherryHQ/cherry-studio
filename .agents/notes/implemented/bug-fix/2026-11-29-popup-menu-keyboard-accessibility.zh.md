@@ -1,6 +1,6 @@
 # Agent Note:弹出菜单与弹出选择的键盘可访问性
 
-Status: proposed
+Status: implemented
 
 [English](2026-11-29-popup-menu-keyboard-accessibility.md) | 中文
 
@@ -8,7 +8,7 @@ Status: proposed
 
 由 `Popover` + `MenuList` 构建的弹出菜单在 v2 UI 迁移中丢失了键盘行为([#25724](https://github.com/CherryHQ/cherry-studio/issues/25724))。`MenuList` 只是一个带样式的 `div`,`MenuItem` 只是普通 `button`:没有 `menu`/`menuitem` 角色,没有方向键、Home/End 或首字符定位导航,也没有漫游焦点。只能用 Tab 在条目间移动。其中一些菜单在迁移前通过 antd `Dropdown`/`Menu` 是可以用键盘操作的(rc-menu 提供角色与导航),所以这部分属于回归(#15186、#14940、#14567)。该 issue 列举了当前 main 上的受影响位置:十二个 `PopoverContent` 内的 `MenuList` 菜单、三个使用普通按钮的 `PopoverContent` 菜单、一个手工渲染的浮动菜单,以及在列表框(listbox)模式下存在同样键盘缺陷的六个弹出选择器。`DataSourcePanelHeader.tsx` 比缺失更糟:它手工设置了 `aria-haspopup="menu"` 和菜单角色,辅助技术会播报一个键盘行为并不存在的菜单,同时它还取消了 Popover 的自动焦点处理。`CompactMenu` story 把无语义的 `Popover` + `MenuList` 组合作为推荐写法展示,这正是该模式不断扩散的原因。
 
-## 方案
+## 决定
 
 先修基础组件,再迁移例外。菜单和选择器是不同的模式,保持分开:菜单采用 WAI-ARIA 菜单模式,选择器采用列表框模式。
 
@@ -27,18 +27,18 @@ Status: proposed
 - 保留仅 Tab 的导航并写进文档:否决。这相对 antd 行为属于回归,而且 `DataSourcePanelHeader` 已经向辅助技术承诺了菜单语义。
 - 无条件地为 `MenuList` 添加菜单行为:否决。页内列表必须保持普通列表语义;无条件加角色会把设置侧边栏错误播报成菜单。
 
-## 验收标准
+## 验证
 
-- AC1 — `MenuList`/`MenuItem` 的菜单模式提供 `menu`/`menuitem` 角色、漫游 tabindex、ArrowUp/ArrowDown、Home/End 与首字符定位,并有单元测试;默认页内渲染不变(验证:单元)
-- AC2 — issue 列出的每个 `Popover` + `MenuList` 弹出菜单都开启菜单模式,其触发器声明 `aria-haspopup="menu"`,且任何 `aria-controls` 指向具有 `role="menu"` 的元素而不是对话框包装层(捕获菜单、会话过滤、添加来源、服务器过滤、添加端点、CherryIn 设置;代码工具栏、打开方式与笔记侧栏排序菜单已使用 `DropdownMenu`,无需迁移)(验证:单元、渲染层)
-- AC3 — 其余两个普通按钮弹出菜单(头像操作、YAML 前置元数据)与 `ActionMenu` 使用修复后的基础组件,头像触发器声明并控制该菜单,表情选择器保持自己的对话框语义;`YamlFrontMatterNodeView` 与右键菜单共享 `buildPropertyMenuItems`(验证:单元、渲染层)
-- AC4 — 账户菜单的根与各行是 `DropdownMenu`,`AppearanceMenu`/`HelpMenu` 是其 `DropdownMenuSub`;`HeaderNavbar` 嵌套条目使用 `DropdownMenuSub`;单选菜单以单选菜单项播报并行为一致(验证:单元、渲染层)
-- AC5 — `DataSourcePanelHeader` 的键盘行为与其播报的角色一致(验证:单元、渲染层)
-- AC6 — `Selector` 与 `SelectDropdown` 实现列表框模式(角色、aria-selected/activedescendant、方向键、Home/End、首字符定位);其调用点(包括基于 `SelectDropdown` 的 `EnvironmentDependencies.tsx` 之 `UrlPresetField`)无需改动(验证:单元)
-- AC7 — `LanguagePicker`、`VertexAiSettings`、`TerminalConfigPanel` 历史与 `EmojiPicker` 网格支持方向键导航并具有正确角色(验证:单元、渲染层)
-- AC8 — `CompactMenu` story 展示带角色与键盘支持的菜单模式,并适用 AC2 的触发器与控制目标检查:触发器声明 `aria-haspopup="menu"`,其 `aria-controls` 指向带有 `role="menu"` 的元素,而非对话框包装层(验证:单元)
+- AC1 — `MenuList`/`MenuItem` 的菜单模式提供 `menu`/`menuitem` 角色、漫游 tabindex、ArrowUp/ArrowDown、Home/End 与首字符定位,并有单元测试;默认页内渲染不变(验证:单元) (验证证据: `packages/ui/src/components/composites/menu-list/__tests__`: roles, roving tabindex, arrows, Home/End, typeahead, editable guard, and the real-Popover `aria-controls` pairing; default rendering unchanged)
+- AC2 — issue 列出的每个 `Popover` + `MenuList` 弹出菜单都开启菜单模式,其触发器声明 `aria-haspopup="menu"`,且任何 `aria-controls` 指向具有 `role="menu"` 的元素而不是对话框包装层(捕获菜单、会话过滤、添加来源、服务器过滤、添加端点、CherryIn 设置;代码工具栏、打开方式与笔记侧栏排序菜单已使用 `DropdownMenu`,无需迁移)(验证:单元、渲染层) (验证证据: `HtmlArtifacts` real-Popover test asserts `aria-controls` resolves to the `role=menu` element; the five call sites use `PopoverContent asChild`)
+- AC3 — 其余两个普通按钮弹出菜单(头像操作、YAML 前置元数据)与 `ActionMenu` 使用修复后的基础组件,头像触发器声明并控制该菜单,表情选择器保持自己的对话框语义;`YamlFrontMatterNodeView` 与右键菜单共享 `buildPropertyMenuItems`(验证:单元、渲染层) (验证证据: `UserProfileEditor` real-UI test (avatar menu plus separate emoji dialog), `ActionMenu` Escape/Tab tests)
+- AC4 — 账户菜单的根与各行是 `DropdownMenu`,`AppearanceMenu`/`HelpMenu` 是其 `DropdownMenuSub`;`HeaderNavbar` 嵌套条目使用 `DropdownMenuSub`;单选菜单以单选菜单项播报并行为一致(验证:单元、渲染层) (验证证据: account-menu, `HelpMenu` and `NotificationCenter` tests; Sidebar tests cannot load in the sandbox (missing `og-crd`) and run in CI only)
+- AC5 — `DataSourcePanelHeader` 的键盘行为与其播报的角色一致(验证:单元、渲染层) (验证证据: `DataSourcePanelHeader` tests assert menu roles, auto-focus and `aria-controls`)
+- AC6 — `Selector` 与 `SelectDropdown` 实现列表框模式(角色、aria-selected/activedescendant、方向键、Home/End、首字符定位);其调用点(包括基于 `SelectDropdown` 的 `EnvironmentDependencies.tsx` 之 `UrlPresetField`)无需改动(验证:单元) (验证证据: `Selector` and `SelectDropdown` listbox tests: Delete/Backspace removes the active row; the Remove button is aria-hidden and unfocusable)
+- AC7 — `LanguagePicker`、`VertexAiSettings`、`TerminalConfigPanel` 历史与 `EmojiPicker` 网格支持方向键导航并具有正确角色(验证:单元、渲染层) (验证证据: `LanguagePicker`, `VertexAiSettings` (combobox), `TerminalConfigPanel`, `TranslateSettings` grid boundaries and `useEmojiGridA11y` tests. The shared emoji-picker-react grid keeps native buttons with `aria-pressed`, a single visible Tab stop and bounded row/column keys instead of grid roles it cannot own)
+- AC8 — `CompactMenu` story 展示带角色与键盘支持的菜单模式,并适用 AC2 的触发器与控制目标检查:触发器声明 `aria-haspopup="menu"`,其 `aria-controls` 指向带有 `role="menu"` 的元素,而非对话框包装层(验证:单元) (验证证据: `packages/ui/stories/components/primitives/__tests__/compact-menu.story.test.tsx`: `aria-controls` resolves to the menu element, radio semantics for the Filter example)
 
-## 风险
+## 后果
 
 - 焦点回归:Popover 的打开/关闭自动焦点会与漫游 tabindex 相互影响。菜单模式不得与 Radix 的焦点返回冲突;AC2 的渲染层检查覆盖打开、导航、选择、Escape。
 - 首字符定位与搜索输入冲突:内嵌搜索框的过滤菜单(如服务器过滤)不得被可打印字符定位抢走输入。焦点位于可编辑元素时,菜单模式跳过首字符定位。

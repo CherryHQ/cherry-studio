@@ -30,7 +30,7 @@ const renderStory = async () => {
 describe('CompactMenu story', () => {
   it('presents the Popover + MenuList pairing in menu mode with menu semantics', async () => {
     await renderStory()
-    const firstMenuItems = screen.getAllByRole('menuitem')
+    const firstMenuItems = screen.getAllByRole('menuitemradio')
     expect(firstMenuItems.length).toBeGreaterThanOrEqual(4)
     // menu mode roves focus: items are reachable by keyboard, not by Tab
     firstMenuItems.forEach((item) => expect(item).toHaveAttribute('tabindex', '-1'))
@@ -49,10 +49,16 @@ describe('CompactMenu story', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
     const controlled = trigger.getAttribute('aria-controls')
     expect(controlled).toBeTruthy()
-    if (controlled) {
-      const menu = screen.getAllByRole('menu')[0]
-      expect(document.getElementById(controlled)).toContainElement(menu)
-    }
+    // aria-controls must reference the role=menu element itself, not a wrapper around it.
+    expect(document.getElementById(controlled as string)).toBe(screen.getAllByRole('menu')[0])
+  })
+
+  it('presents the Filter choices as a radio group with one checked item and a hidden decorative check', async () => {
+    await renderStory()
+    const radios = screen.getAllByRole('menuitemradio')
+    expect(radios).toHaveLength(4)
+    expect(radios.map((item) => item.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'false'])
+    radios.forEach((item) => expect(item.querySelector('svg')).toHaveAttribute('aria-hidden', 'true'))
   })
 
   it('moves focus between items with the arrow keys and Home/End', async () => {
