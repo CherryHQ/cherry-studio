@@ -29,7 +29,6 @@ function buildSyntheticPe64({
   const peOffset = 0x80
   const coffSize = 24
   const optSize = 240
-  const secSize = 40
   const rawOffset = 0x200
   const rdataRva = 0x2000
 
