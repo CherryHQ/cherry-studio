@@ -111,7 +111,7 @@ describe('Selector', () => {
           multiple
           aria-label="Spell check"
           value={value}
-          onChange={(next) => setValue(next as string[])}
+          onChange={setValue}
           options={[
             { label: 'English', value: 'en-US' },
             { label: 'Français', value: 'fr-FR' },
