@@ -110,3 +110,39 @@ it('reuses the original backend after replacing the first reply', () => {
     anchorMessageId: edited.id
   })
 })
+
+it('selects a successor before binding its first completed turn and cold reopens that identity', () => {
+  const original = prepareClaudeBranch(sessionId, '/test/claude')
+  contexts.bindContext(original.id, original.nativeThreadId!)
+  const successorId = randomUUID()
+  const successor = contexts.reserveSuccessor(contexts.context(original.id), successorId)
+  expect(successor.id).not.toBe(original.id)
+  expect(successor).toMatchObject({
+    nativeThreadId: successorId,
+    bindingState: 'pending',
+    checkpointMapping: { referenceHistory: true }
+  })
+  expect(contexts.context(original.id)).toMatchObject({
+    nativeThreadId: original.nativeThreadId,
+    bindingState: 'bound',
+    anchorMessageId: null
+  })
+  expect(prepareClaudeBranch(sessionId, '/test/claude').id).toBe(successor.id)
+  contexts.bindContext(successor.id, successorId)
+  const input = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Continue in B' }] } }
+  })
+  dbh.db.transaction((tx) => messages.bindInputContextTx(tx, sessionId, input.id, successor.id))
+  messages.saveMessage({
+    sessionId,
+    runtimeResumeToken: successorId,
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Completed in B' }] } }
+  })
+  expect(prepareClaudeBranch(sessionId, '/test/claude', successorId, undefined, true)).toMatchObject({
+    id: successor.id,
+    nativeThreadId: successorId,
+    bindingState: 'bound'
+  })
+  expect(messages.inputBinding(sessionId, input.id)?.contextId).toBe(successor.id)
+})
