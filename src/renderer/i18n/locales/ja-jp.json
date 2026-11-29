@@ -4141,6 +4141,7 @@
   "richEditor.toolbar.image": "写真",
   "richEditor.toolbar.inlineMath": "業界の数式",
   "richEditor.toolbar.italic": "イタリック",
+  "richEditor.toolbar.label": "テキストの書式",
   "richEditor.toolbar.link": "リンク",
   "richEditor.toolbar.orderedList": "注文リスト",
   "richEditor.toolbar.paragraph": "文章",

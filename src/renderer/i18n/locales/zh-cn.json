@@ -4141,6 +4141,7 @@
   "richEditor.toolbar.image": "图片",
   "richEditor.toolbar.inlineMath": "行内数学公式",
   "richEditor.toolbar.italic": "斜体",
+  "richEditor.toolbar.label": "文本格式",
   "richEditor.toolbar.link": "链接",
   "richEditor.toolbar.orderedList": "有序列表",
   "richEditor.toolbar.paragraph": "正文",

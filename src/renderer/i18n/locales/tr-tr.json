@@ -4141,6 +4141,7 @@
   "richEditor.toolbar.image": "Görsel",
   "richEditor.toolbar.inlineMath": "Satır İçi Denklem",
   "richEditor.toolbar.italic": "İtalik",
+  "richEditor.toolbar.label": "Metin biçimlendirme",
   "richEditor.toolbar.link": "Bağlantı",
   "richEditor.toolbar.orderedList": "Numaralı Liste",
   "richEditor.toolbar.paragraph": "Paragraf",

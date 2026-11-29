@@ -4185,6 +4185,7 @@
   "richEditor.toolbar.image": "картина",
   "richEditor.toolbar.inlineMath": "Математические формулы в отрасли",
   "richEditor.toolbar.italic": "Курсив",
+  "richEditor.toolbar.label": "Форматирование текста",
   "richEditor.toolbar.link": "Связь",
   "richEditor.toolbar.orderedList": "Заказанный список",
   "richEditor.toolbar.paragraph": "текст",
