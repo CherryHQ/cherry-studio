@@ -22,11 +22,16 @@ vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({})
 })
+const openExternalMock = vi.hoisted(() => vi.fn().mockResolvedValue(''))
+
 vi.mock('electron', () => ({
   safeStorage: {
     isEncryptionAvailable: () => true,
     encryptString: (value: string) => Buffer.from(value),
     decryptString: (value: Buffer) => value.toString()
+  },
+  shell: {
+    openExternal: openExternalMock
   }
 }))
 
@@ -421,5 +426,16 @@ describe('upgrade from credentials saved before issuer stamping', () => {
     expect(redirect).not.toHaveBeenCalled()
     expect(tokenRequests.map((params) => params.get('client_id'))).toEqual(['old-client'])
     await expect(provider.tokens({ issuer: base })).resolves.toMatchObject({ access_token: 'new-access', issuer: base })
+  })
+
+  it('opens authorization URLs via Electron shell.openExternal', async () => {
+    openExternalMock.mockClear()
+    const provider = new McpOAuthClientProvider({ serverUrlHash: 'open-external', configDir })
+    provider.prepareAuthorization = vi.fn().mockResolvedValue(undefined)
+
+    await provider.redirectToAuthorization(new URL('https://auth.example.com/authorize?state=abc'))
+
+    expect(provider.prepareAuthorization).toHaveBeenCalledTimes(1)
+    expect(openExternalMock).toHaveBeenCalledWith('https://auth.example.com/authorize?state=abc')
   })
 })

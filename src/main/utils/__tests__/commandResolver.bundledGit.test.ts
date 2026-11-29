@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import which from 'which'
 
 import { getBundledGitPath } from '../bundledGit'
-import { findExecutableInEnv } from '../commandResolver'
+import { findExecutableInEnv, findWindowsPosixShell } from '../commandResolver'
 import { getShellEnv } from '../shellEnv'
 
 vi.mock('child_process')
@@ -61,6 +61,7 @@ describe('findExecutableInEnv – bundled MinGit resolver ordering', () => {
 
     // No git at the common install roots and no PATH hits by default.
     vi.mocked(fs.existsSync).mockReturnValue(false)
+    vi.mocked(fs.statSync).mockReturnValue({ isFile: () => false } as fs.Stats)
     vi.mocked(execFileSync).mockImplementation(() => {
       throw new Error('not found')
     })
@@ -130,5 +131,15 @@ describe('findExecutableInEnv – bundled MinGit resolver ordering', () => {
     mockWhichCandidates([])
 
     await expect(findExecutableInEnv('git')).resolves.toBeNull()
+  })
+
+  it('falls back to bundled MinGit usr/bin/sh.exe in findWindowsPosixShell when bash.exe is absent', () => {
+    const minGitSh = 'C:\\Cherry\\resources\\binaries\\win32-x64\\git\\usr\\bin\\sh.exe'
+    vi.mocked(getBundledGitPath).mockReturnValue(BUNDLED_GIT)
+    mockWhichCandidates([])
+    vi.mocked(fs.existsSync).mockImplementation((p) => p === minGitSh)
+    vi.mocked(fs.statSync).mockImplementation((p) => ({ isFile: () => p === minGitSh }) as fs.Stats)
+
+    expect(findWindowsPosixShell()).toBe(minGitSh)
   })
 })

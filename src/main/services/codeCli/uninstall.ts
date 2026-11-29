@@ -7,6 +7,7 @@ import { parse as parseToml } from 'smol-toml'
 
 import { application } from '@application'
 import { systemAgentEntry, systemAgentWrapper } from '@main/ai/runtime/cli/installedCli'
+import { resolveOsCapabilities } from '@main/core/osCapabilities'
 import { isOutsidePath } from '@main/utils/file'
 import { executeCommand } from '@main/utils/processRunner'
 
@@ -18,9 +19,11 @@ function samePath(left: string, right: string): boolean {
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 }
 
-async function stopWindowsBundleProcesses(bundle: string): Promise<void> {
+export async function stopWindowsBundleProcesses(bundle: string): Promise<void> {
   if (process.platform !== 'win32') return
   const prefix = `${(await fs.realpath(bundle).catch(() => path.resolve(bundle))).replace(/[\\/]+$/, '')}\\`
+  // Win7 ships PowerShell 2.0 without Get-CimInstance; fall back to Get-WmiObject there.
+  const cmdlet = resolveOsCapabilities().modernPowershell.supported ? 'Get-CimInstance' : 'Get-WmiObject'
   // Detached CLI daemons (e.g. opencode serve) hold an open image lock that causes Windows unlink EPERM.
   await executeCommand(
     'powershell.exe',
@@ -28,7 +31,7 @@ async function stopWindowsBundleProcesses(bundle: string): Promise<void> {
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      '$p = $env:CHERRY_UNINSTALL_BUNDLE_ROOT; if ($p) { Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($p, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }'
+      `$p = $env:CHERRY_UNINSTALL_BUNDLE_ROOT; if ($p) { ${cmdlet} Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($p, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }`
     ],
     { env: { ...process.env, CHERRY_UNINSTALL_BUNDLE_ROOT: prefix }, timeout: 10_000, maxOutputBytes: 4096 }
   ).catch(() => undefined)

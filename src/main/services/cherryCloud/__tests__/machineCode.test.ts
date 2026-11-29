@@ -1,10 +1,19 @@
+import { enumerateValuesSafe } from 'registry-js'
 import { uuid } from 'systeminformation'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { getMachineCode } from '../machineCode'
 
 vi.mock('systeminformation', () => ({ uuid: vi.fn() }))
-afterEach(() => vi.resetAllMocks())
+vi.mock('registry-js', () => ({
+  HKEY: { HKEY_LOCAL_MACHINE: 'HKEY_LOCAL_MACHINE' },
+  RegistryValueType: { REG_SZ: 'REG_SZ' },
+  enumerateValuesSafe: vi.fn(() => [])
+}))
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.resetAllMocks()
+})
 
 function systemIdentity(os: string) {
   return { os, hardware: 'unused-serial', macs: ['00:11:22:33:44:55'] }
@@ -32,3 +41,20 @@ it.each(['', 'unknown', 'hostname', '0'.repeat(32), 'f'.repeat(32), '00000000-00
     await expect(getMachineCode()).rejects.toThrow('valid system machine ID is required')
   }
 )
+
+it('prefers Windows Registry MachineGuid on win32 without calling systeminformation.uuid()', async () => {
+  const guid = 'ABCDEF12-1234-5678-9ABC-1234567890AB'
+  vi.stubGlobal('process', { ...process, platform: 'win32' })
+  vi.mocked(enumerateValuesSafe).mockReturnValue([
+    { name: 'MachineGuid', type: 'REG_SZ', data: guid }
+  ] as unknown as ReturnType<typeof enumerateValuesSafe>)
+
+  const fromRegistry = await getMachineCode()
+  expect(uuid).not.toHaveBeenCalled()
+
+  vi.mocked(enumerateValuesSafe).mockReturnValue([])
+  vi.mocked(uuid).mockResolvedValueOnce(systemIdentity(guid))
+  const fromUuid = await getMachineCode()
+  expect(fromRegistry).toBe(fromUuid)
+  expect(uuid).toHaveBeenCalledTimes(1)
+})
