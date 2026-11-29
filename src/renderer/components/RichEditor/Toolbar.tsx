@@ -180,6 +180,12 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
   const handleToolbarKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (focusableItems.length === 0) return
+    // React bubbles events from portaled children (math dialog, popovers) and from
+    // editable fields rendered inside the toolbar wrapper. Only keys pressed on a
+    // registered formatting button belong to the roving handler.
+    const target = event.target instanceof HTMLElement ? event.target : null
+    if (!target || !Array.from(buttonRefs.current.values()).includes(target as HTMLButtonElement)) return
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     const currentIndex = focusableItems.findIndex((item) => item.id === tabStopItemId)
     let nextIndex: number | null = null
     switch (event.key) {

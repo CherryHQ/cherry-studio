@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@renderer/hooks/useCodeStyle', () => ({
@@ -34,6 +34,12 @@ const toolbarButtons = () => {
   return Array.from(toolbar.querySelectorAll<HTMLButtonElement>('button'))
 }
 
+const pressOnFocused = (init: KeyboardEventInit) => {
+  const target = document.activeElement
+  if (!target) throw new Error('no focused element')
+  return fireEvent.keyDown(target, init)
+}
+
 const enabledToolbarButtons = () => toolbarButtons().filter((button) => !button.disabled)
 
 describe('RichEditor toolbar keyboard interaction', () => {
@@ -57,19 +63,19 @@ describe('RichEditor toolbar keyboard interaction', () => {
     const enabled = enabledToolbarButtons()
 
     enabled[0].focus()
-    fireEvent.keyDown(toolbar, { key: 'ArrowRight' })
+    pressOnFocused({ key: 'ArrowRight' })
     expect(document.activeElement).toBe(enabled[1])
     expect(enabled[0]).toHaveAttribute('tabindex', '-1')
     expect(enabled[1]).toHaveAttribute('tabindex', '0')
 
-    fireEvent.keyDown(toolbar, { key: 'ArrowLeft' })
+    pressOnFocused({ key: 'ArrowLeft' })
     expect(document.activeElement).toBe(enabled[0])
 
-    fireEvent.keyDown(toolbar, { key: 'ArrowLeft' })
+    pressOnFocused({ key: 'ArrowLeft' })
     // wraps to the last enabled button
     expect(document.activeElement).toBe(enabled[enabled.length - 1])
 
-    fireEvent.keyDown(toolbar, { key: 'ArrowRight' })
+    pressOnFocused({ key: 'ArrowRight' })
     // wraps back to the first enabled button
     expect(document.activeElement).toBe(enabled[0])
   })
@@ -85,11 +91,11 @@ describe('RichEditor toolbar keyboard interaction', () => {
     disabled.forEach((button) => expect(button).toHaveAttribute('tabindex', '-1'))
 
     enabled[0].focus()
-    fireEvent.keyDown(toolbar, { key: 'End' })
+    pressOnFocused({ key: 'End' })
     expect(document.activeElement).toBe(enabled[enabled.length - 1])
     expect(enabled[enabled.length - 1].disabled).toBe(false)
 
-    fireEvent.keyDown(toolbar, { key: 'Home' })
+    pressOnFocused({ key: 'Home' })
     expect(document.activeElement).toBe(enabled[0])
   })
 
@@ -103,5 +109,31 @@ describe('RichEditor toolbar keyboard interaction', () => {
 
     expect(target).toHaveAttribute('tabindex', '0')
     enabled.filter((button) => button !== target).forEach((button) => expect(button).toHaveAttribute('tabindex', '-1'))
+  })
+
+  it('leaves arrow keys alone when they come from the math formula textarea', async () => {
+    await renderEditor()
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('openMathDialog', {
+          detail: { defaultValue: 'x^2', position: { x: 0, y: 0, top: 0 }, onSubmit: vi.fn(), onCancel: vi.fn() }
+        })
+      )
+    })
+    const textarea = await waitFor(() => {
+      const el = document.querySelector('textarea')
+      expect(el).not.toBeNull()
+      return el as HTMLTextAreaElement
+    })
+    textarea.focus()
+    const enabled = enabledToolbarButtons()
+
+    for (const key of ['ArrowLeft', 'ArrowRight', 'Home', 'End']) {
+      const notCanceled = fireEvent.keyDown(textarea, { key })
+      // the event stays uncanceled so the caret moves, and focus stays in the textarea
+      expect(notCanceled).toBe(true)
+      expect(document.activeElement).toBe(textarea)
+    }
+    expect(enabled[0]).toHaveAttribute('tabindex', '0')
   })
 })
