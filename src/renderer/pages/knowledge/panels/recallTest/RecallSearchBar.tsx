@@ -47,6 +47,10 @@ const RecallSearchBar = () => {
           onFocus={() => setHistoryOpen(hasHistory)}
           onBlur={closeHistoryOnInputBlur}
           onKeyDown={(event) => {
+            // Some browsers only identify IME keydowns by key code 229.
+            // oxlint-disable-next-line no-deprecated
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return
+
             if (event.key === 'Enter' && canSearch) {
               runSearch()
               setHistoryOpen(false)
