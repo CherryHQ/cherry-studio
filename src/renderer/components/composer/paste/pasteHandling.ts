@@ -4,7 +4,7 @@ import { toast } from '@renderer/services/toast'
 import { COMPOSER_FILE_KIND, type PastedTextFileMetadata } from '@renderer/types/file'
 import { getFileExtension, getFileMetadataByPath, isSupportedExtension, isSupportedFile } from '@renderer/utils/file'
 import { type ComposerAttachment, toComposerAttachment } from '@renderer/utils/message/composerAttachment'
-import { FILE_IPC_MAX_BYTES_PER_ENTRY, toMiB } from '@shared/ipc/limits'
+import { FILE_IPC_MAX_BYTES_PER_ENTRY, exceedsUtf8ByteLimit, toMiB } from '@shared/ipc/limits'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
@@ -88,7 +88,9 @@ export const handlePaste = async (
         // Pre-check UTF-8 bytes before IPC: the whole string crosses via
         // `File_Write` (structured clone). Over-cap text stays in the editor
         // path with an explicit toast instead of failing post-transfer.
-        if (new TextEncoder().encode(clipboardText).byteLength > FILE_IPC_MAX_BYTES_PER_ENTRY) {
+        // Counts without allocating: `TextEncoder.encode` on a 100 MB paste
+        // would double peak memory just to reject it.
+        if (exceedsUtf8ByteLimit(clipboardText, FILE_IPC_MAX_BYTES_PER_ENTRY)) {
           logger.warn('Skipping oversized pasted text', { chars: clipboardText.length })
           if (t) {
             toast.info(t('chat.input.file_too_large', { limit: toMiB(FILE_IPC_MAX_BYTES_PER_ENTRY) }))

@@ -23,6 +23,8 @@ vi.mock('word-extractor', () => ({
 
 import { FILE_IPC_MAX_BYTES_PER_ENTRY } from '@shared/ipc/limits'
 
+import { application } from '@application'
+
 import { fileStorage } from '../FileStorage'
 
 const event = {} as Electron.IpcMainInvokeEvent
@@ -111,14 +113,26 @@ describe('FileStorage', () => {
   })
 
   describe('writeFile', () => {
+    let clipboardTempDir: string
+    let notesDir: string
     let tmpFile: string
 
     beforeEach(() => {
-      tmpFile = path.join(os.tmpdir(), `filestorage-test-${uniqueId()}.txt`)
+      clipboardTempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clipboard-temp-'))
+      notesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-'))
+      tmpFile = path.join(notesDir, `filestorage-test-${uniqueId()}.txt`)
+      vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+        if (key === 'app.temp') return filename ? path.join(clipboardTempDir, filename) : clipboardTempDir
+        // Keep managed storage outside os.tmpdir() so test files pass the
+        // outside-managed-storage guard (mirrors the global mock).
+        return filename ? path.join('/mock', key, filename) : path.join('/mock', key)
+      })
     })
 
     afterEach(() => {
-      fs.rmSync(tmpFile, { force: true })
+      vi.restoreAllMocks()
+      fs.rmSync(clipboardTempDir, { recursive: true, force: true })
+      fs.rmSync(notesDir, { recursive: true, force: true })
     })
 
     it('writes the given content', async () => {
@@ -144,8 +158,22 @@ describe('FileStorage', () => {
       expect(fs.readFileSync(tmpFile, 'utf-8')).toBe(large)
     })
 
+    it('allows an oversized Notes file whose basename starts with temp_file_', async () => {
+      // Regression: a valid Markdown import named `temp_file_archive.md` must
+      // not be mistaken for a clipboard temp write — only destinations inside
+      // the temp dir are capped for strings.
+      const notesPrefixed = path.join(notesDir, `temp_file_${uniqueId()}_archive.md`)
+      try {
+        const oversizedText = 'x'.repeat(FILE_IPC_MAX_BYTES_PER_ENTRY + 1)
+        await fileStorage.writeFile(event, notesPrefixed, oversizedText)
+        expect(fs.readFileSync(notesPrefixed, 'utf-8')).toBe(oversizedText)
+      } finally {
+        fs.rmSync(notesPrefixed, { force: true })
+      }
+    })
+
     it('rejects oversized strings aimed at clipboard temp files', async () => {
-      const tempClipboardFile = path.join(os.tmpdir(), `temp_file_${uniqueId()}_pasted_text.txt`)
+      const tempClipboardFile = path.join(clipboardTempDir, `temp_file_${uniqueId()}_pasted_text.txt`)
       try {
         const oversizedText = 'x'.repeat(FILE_IPC_MAX_BYTES_PER_ENTRY + 1)
         await expect(fileStorage.writeFile(event, tempClipboardFile, oversizedText)).rejects.toThrow('size limit')
