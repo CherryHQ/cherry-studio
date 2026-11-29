@@ -4,8 +4,8 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-11-14T13:47:05.564Z
- * Total icons: 175
+ * Generated at: 2026-11-29T09:04:59.000Z
+ * Total icons: 176
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -20,6 +20,7 @@ import { AlayanewIcon } from './alayanew'
 import { AllenaiIcon } from './allenai'
 import { AntAfuIcon } from './ant-afu/ant-afu'
 import { AnthropicIcon } from './anthropic'
+import { AtlaraIcon } from './atlara'
 import { ApplicationIcon } from './application'
 import { ArceeAiIcon } from './arcee-ai'
 import { AwsBedrockIcon } from './aws-bedrock'
@@ -198,6 +199,7 @@ export const PROVIDER_ICON_CATALOG = {
   allenai: AllenaiIcon,
   'ant-afu': AntAfuIcon,
   anthropic: AnthropicIcon,
+  atlara: AtlaraIcon,
   application: ApplicationIcon,
   'arcee-ai': ArceeAiIcon,
   'aws-bedrock': AwsBedrockIcon,
