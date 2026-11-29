@@ -3,13 +3,13 @@
 // The engine asks `PLANTUML_STDLIB_LOADER` for `<name>.min.js` when a diagram uses
 // `!include <name/...>` and then reads the lines from `PLANTUML_STDLIB[name][file]`
 // (file names lowercased, no extension). Only the C4 set is bundled.
-import c4 from './plantuml-stdlib-c4/C4.puml?raw'
-import c4Component from './plantuml-stdlib-c4/C4_Component.puml?raw'
-import c4Container from './plantuml-stdlib-c4/C4_Container.puml?raw'
-import c4Context from './plantuml-stdlib-c4/C4_Context.puml?raw'
-import c4Deployment from './plantuml-stdlib-c4/C4_Deployment.puml?raw'
-import c4Dynamic from './plantuml-stdlib-c4/C4_Dynamic.puml?raw'
-import c4Sequence from './plantuml-stdlib-c4/C4_Sequence.puml?raw'
+import c4 from './plantumlStdlibC4/C4.puml?raw'
+import c4Component from './plantumlStdlibC4/C4_Component.puml?raw'
+import c4Container from './plantumlStdlibC4/C4_Container.puml?raw'
+import c4Context from './plantumlStdlibC4/C4_Context.puml?raw'
+import c4Deployment from './plantumlStdlibC4/C4_Deployment.puml?raw'
+import c4Dynamic from './plantumlStdlibC4/C4_Dynamic.puml?raw'
+import c4Sequence from './plantumlStdlibC4/C4_Sequence.puml?raw'
 
 // Upstream picks a sibling file with `!if %variable_exists("RELATIVE_INCLUDE") ... !else <https URL> !endif`.
 // The engine cannot resolve either branch from inside a stdlib bundle, so point it at the bundled copy.
