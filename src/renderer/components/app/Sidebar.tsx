@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next'
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, Tooltip } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
+import { loggerService } from '@logger'
 import useAvatar from '@renderer/hooks/useAvatar'
 import { useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
@@ -46,6 +47,8 @@ import {
   useSidebarShortcutActivation,
   useSidebarShortcutRegistry
 } from './sidebarShortcuts'
+
+const logger = loggerService.withContext('Sidebar')
 
 const FeedbackDialog = lazy(() => import('../feedback/FeedbackDialog'))
 
@@ -85,6 +88,7 @@ export default function Sidebar({
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const openingNotificationsRef = useRef(false)
+  const pendingMenuActionRef = useRef<(() => void | Promise<void>) | null>(null)
   const [hoverVisible, setHoverVisible] = useState(false)
   const activeSidebarWidth = previewSidebarWidth ?? sidebarWidth
   const layout = getSidebarLayout(activeSidebarWidth)
@@ -114,6 +118,10 @@ export default function Sidebar({
   const showSubscribeDot = useCherryCloudSubscribeReminder()
   const handleUserMenuOpenChange = useCallback(
     (open: boolean) => {
+      if (open) {
+        openingNotificationsRef.current = false
+        pendingMenuActionRef.current = null
+      }
       setUserMenuOpen(open)
       if (!open && layout === 'hidden') setHoverVisible(false)
     },
@@ -161,6 +169,8 @@ export default function Sidebar({
   const renderUserMenu = () => (
     <DropdownMenuContent
       aria-label={t('sidebar.account_menu')}
+      // Radix names the menu after its trigger; without this the label above would be shadowed.
+      aria-labelledby={undefined}
       align="start"
       side={showUserInFooter ? 'top' : 'bottom'}
       sideOffset={8}
@@ -170,6 +180,16 @@ export default function Sidebar({
           event.preventDefault()
           openingNotificationsRef.current = false
         }
+        // Help actions open popups: run them only now, after the exit animation and focus restore, so the
+        // popup does not capture a closing menu item as its previously focused element.
+        const action = pendingMenuActionRef.current
+        if (action) {
+          pendingMenuActionRef.current = null
+          event.preventDefault()
+          void Promise.resolve()
+            .then(action)
+            .catch((error) => logger.error('Failed to run help menu action', error as Error))
+        }
       }}
       onClick={(event) => event.stopPropagation()}>
       <UserAccountPanel
@@ -177,7 +197,13 @@ export default function Sidebar({
         onNotificationsOpen={() => {
           openingNotificationsRef.current = true
         }}>
-        <HelpMenu onFeedbackClick={handleOpenFeedback} onRequestClose={() => handleUserMenuOpenChange(false)} />
+        <HelpMenu
+          onFeedbackClick={handleOpenFeedback}
+          scheduleAfterClose={(action) => {
+            pendingMenuActionRef.current = action
+            handleUserMenuOpenChange(false)
+          }}
+        />
       </UserAccountPanel>
     </DropdownMenuContent>
   )

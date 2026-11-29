@@ -106,12 +106,15 @@ export function UserAccountPanel({
   ) : (
     <span className="text-link">{t('settings.subscription.go_to_subscribe')}</span>
   )
-  const handleSubscriptionClick = () => {
+  const handleSubscriptionClick = (event: Event) => {
     if (cloudStatusLoadState === 'error') {
+      // Retry in place: keep the menu open like the header retry action.
+      event.preventDefault()
       void loadCloudStatus()
     } else if (!isCloudSignedIn) {
       void startCherryCloudSubscription()
     } else if (!isPlansReady && !paidPlanName) {
+      event.preventDefault()
       void reloadPlans().catch(() => {})
     } else if (plans) {
       onRequestClose?.()

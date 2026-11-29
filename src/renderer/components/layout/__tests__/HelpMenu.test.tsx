@@ -116,6 +116,29 @@ describe('HelpMenu', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 
+  it('hands the action to scheduleAfterClose instead of running it itself', async () => {
+    const scheduleAfterClose = vi.fn()
+    render(
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger>Open account menu</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <HelpMenu onFeedbackClick={mocks.openFeedback} scheduleAfterClose={scheduleAfterClose} />
+        </DropdownMenuContent>
+      </DropdownMenu>
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Open account menu' }))
+    const helpTrigger = await screen.findByRole('menuitem', { name: 'help.title' })
+    helpTrigger.focus()
+    await user.keyboard('{ArrowRight}')
+    await screen.findByRole('menuitem', { name: 'help.whats_new' })
+    await user.keyboard('{Enter}')
+    expect(scheduleAfterClose).toHaveBeenCalledOnce()
+    expect(mocks.openReleaseNotes).not.toHaveBeenCalled()
+    await scheduleAfterClose.mock.calls[0][0]()
+    expect(mocks.openReleaseNotes).toHaveBeenCalledOnce()
+  })
+
   it('closes the help menu before opening the report panel', async () => {
     let reportEntryWasVisible = true
     mocks.showDoctor.mockImplementationOnce(() => {

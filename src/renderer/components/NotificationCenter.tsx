@@ -318,8 +318,7 @@ export function NotificationCenterButton({
       className="gap-2"
       aria-label={t('settings.notification.title')}
       aria-describedby={center.hasUnread ? unreadDescriptionId : undefined}
-      aria-expanded={center.open}
-      aria-controls="notification-center"
+      aria-haspopup="dialog"
       onSelect={() => {
         center.toggle(drawerSide)
         onRequestClose?.()

@@ -23,16 +23,26 @@ const logger = loggerService.withContext('HelpMenu')
  */
 export function HelpMenu({
   onFeedbackClick,
-  onRequestClose
+  onRequestClose,
+  scheduleAfterClose
 }: {
   onFeedbackClick: () => void
   onRequestClose?: () => void
+  /**
+   * Hands the action to the owner of the menu, which runs it from the menu content's onCloseAutoFocus,
+   * after the exit animation and focus restore. Without it the action runs on the next tick.
+   */
+  scheduleAfterClose?: (action: () => void | Promise<void>) => void
 }) {
   const { t, i18n } = useTranslation()
   const { openSmartMiniApp } = useMiniAppPopup()
   const openReleaseNotes = useOpenReleaseNotes()
 
   const runAfterClose = (action: () => void | Promise<void>) => {
+    if (scheduleAfterClose) {
+      scheduleAfterClose(action)
+      return
+    }
     onRequestClose?.()
     setTimeout(() => {
       void Promise.resolve()

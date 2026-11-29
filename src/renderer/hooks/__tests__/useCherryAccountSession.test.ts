@@ -110,7 +110,7 @@ describe('useCherryAccountSession receipt projection', () => {
       ).toBe(false)
     }
   )
-  it('does not report an abandoned component action failure', async () => {
+  it('still reports a login failure after the owner unmounts, as when the account menu closes on window blur', async () => {
     const pending = Promise.withResolvers<never>()
     const hook = renderHook(() => useCherryAccountSession(), { wrapper: wrapper() })
     await waitFor(() => expect(hook.result.current.loadState).toBe('ready'))
@@ -119,6 +119,22 @@ describe('useCherryAccountSession receipt projection', () => {
     hook.unmount()
     await act(async () => {
       pending.reject(new Error('late'))
+      await login
+    })
+    expect(toast.error).toHaveBeenCalledOnce()
+  })
+  it('does not report a failure that a newer action has superseded', async () => {
+    const { result } = renderHook(() => useCherryAccountSession(), { wrapper: wrapper() })
+    await waitFor(() => expect(result.current.loadState).toBe('ready'))
+    const first = Promise.withResolvers<never>()
+    request.mockReturnValueOnce(first.promise)
+    let login!: Promise<void>
+    act(() => {
+      login = result.current.login()
+    })
+    await act(() => result.current.cancelLogin())
+    await act(async () => {
+      first.reject(new Error('cancelled'))
       await login
     })
     expect(toast.error).not.toHaveBeenCalled()

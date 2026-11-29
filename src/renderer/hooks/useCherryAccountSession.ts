@@ -18,6 +18,17 @@ export function useCherryAccountSession(enabled = true) {
   const loadState: CherryCloudStatusLoadState = status ? 'ready' : error ? 'error' : 'loading'
   const [pendingAction, setPendingAction] = useState<CherryCloudSessionAction | null>(null)
   const requestRef = useRef(0)
+  // Counts only user-started actions. An unmount (for example the account menu closing when the window
+  // blurs while the browser opens for sign-in) must not drop the outcome of the latest action.
+  const actionSeqRef = useRef(0)
+  const unmountedRef = useRef(false)
+
+  useEffect(() => {
+    unmountedRef.current = false
+    return () => {
+      unmountedRef.current = true
+    }
+  }, [])
 
   const reload = useCallback(async () => {
     await reloadReceipt().catch(() => {})
@@ -32,13 +43,15 @@ export function useCherryAccountSession(enabled = true) {
   const runAction = useCallback(
     async (action: CherryCloudSessionAction) => {
       const requestId = ++requestRef.current
+      const actionSeq = ++actionSeqRef.current
       setPendingAction(action)
       try {
         if (action === 'login') await ipcApi.request('cherry_cloud.login.start')
         else await ipcApi.request(action === 'cancel' ? 'cherry_cloud.login.cancel' : 'cherry_cloud.session.revoke')
         if (requestId === requestRef.current) await reloadReceipt()
       } catch (error) {
-        if (requestId !== requestRef.current) return
+        // Only a newer action supersedes this one's error. Unmounting does not.
+        if (actionSeq !== actionSeqRef.current || (requestId !== requestRef.current && !unmountedRef.current)) return
         toast.error(
           action === 'login'
             ? getCherryCloudSignInErrorMessage(error, t)
