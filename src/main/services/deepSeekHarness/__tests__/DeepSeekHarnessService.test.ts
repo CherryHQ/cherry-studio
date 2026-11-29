@@ -691,7 +691,7 @@ describe('DeepSeekHarnessService', () => {
     if (!result.success) {
       expect(result.message).toContain('@deepseek-ai/dsh-scope')
       expect(result.message).toContain('@deepseek-ai/dsh-agent-loop')
-      expect(result.message).toContain('Retry')
+      expect(result.message).toContain('Code → DeepSeek Harness → Install')
     }
     expect(mocks.spawn).not.toHaveBeenCalled()
     expect(mocks.writeConfig).not.toHaveBeenCalled()
@@ -827,7 +827,7 @@ describe('DeepSeekHarnessService', () => {
     if (!result.success) {
       expect(result.message).toContain('@deepseek-ai/dsh-scope')
       expect(result.message).toContain('@deepseek-ai/dsh-agent-loop')
-      expect(result.message).toContain('Code → DeepSeek Harness → Retry')
+      expect(result.message).toContain('Code → DeepSeek Harness → Install')
     }
     expect(mocks.spawn).not.toHaveBeenCalled()
     expect(mocks.writeConfig).not.toHaveBeenCalled()
@@ -836,7 +836,7 @@ describe('DeepSeekHarnessService', () => {
   it('reports a generic runnable error for a shim-only broken install without naming the peer (#19313)', async () => {
     // An intact tree with a missing shim shares the same `broken` + `none`
     // snapshot as a verified peer loss. Only a verified peer may name
-    // `dsh-scope`; otherwise keep the Retry guidance with a generic message.
+    // `dsh-scope`; otherwise keep the Install guidance with a generic message.
     mocks.appGet.mockImplementation((name: string) => {
       if (name === 'BinaryManager') {
         return {
@@ -864,7 +864,7 @@ describe('DeepSeekHarnessService', () => {
 
     expect(result.success).toBe(false)
     if (!result.success) {
-      expect(result.message).toContain('Retry')
+      expect(result.message).toContain('Code → DeepSeek Harness → Install')
       expect(result.message).not.toContain('dsh-scope')
     }
     expect(mocks.spawn).not.toHaveBeenCalled()
@@ -899,7 +899,7 @@ describe('DeepSeekHarnessService', () => {
 
     expect(result.success).toBe(false)
     if (!result.success) {
-      expect(result.message).toContain('Retry')
+      expect(result.message).toContain('Code → DeepSeek Harness → Install')
       expect(result.message).not.toContain('dsh-scope')
     }
     expect(mocks.spawn).not.toHaveBeenCalled()
