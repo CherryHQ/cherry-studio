@@ -201,7 +201,11 @@ Keyboard focus uses two channels, both colored by `--ring`:
   a preview frame inside a card button, that element draws the border and halo, and the focused element opts out.
 - Text fields that are the only control of a transient surface (a popup search, a find overlay, the quick assistant
   input) or that edit in place (inline rename, property editors) opt out with `outline-none`; the caret marks focus.
-  Editor canvases such as the composer and CodeMirror opt out the same way.
+  Editor canvases such as the composer and CodeMirror opt out the same way. The caret stays visible in forced colors
+  mode.
+- Any other control that hides the halo while focused uses `focus-visible:outline-hidden`, which forced colors mode
+  turns into a visible outline. Never write `outline-hidden` without a state variant: forced colors mode then draws
+  it permanently.
 - Popup containers that receive focus programmatically (menus, popovers, dialogs, sheets, drawers, select content)
   opt out with `outline-none` in their primitive. Popup list items (menu items, select options, command items) use
   the `accent` highlight instead of the halo, and a checked option shows only its check mark.
