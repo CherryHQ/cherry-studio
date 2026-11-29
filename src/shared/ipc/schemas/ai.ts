@@ -8,6 +8,7 @@ import { AgentConfigChangePreviewSchema } from '@shared/ai/agentConfigToolOutput
 import { agentImportSnapshotSchema, type AgentImportSnapshot } from '@shared/ai/agentImport'
 import type { AgentDelegationSnapshot } from '@shared/ai/agentSessionDelivery'
 import type { ClaudeCodeBinaryStatus } from '@shared/ai/claudeCodeBinary'
+import type { ComposerFollowupDraft, ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
 import {
   LocalAgentAccountSchema,
   LocalAgentConfigurationSchema,
@@ -31,6 +32,7 @@ import type {
   AiToolApprovalRespondResponse,
   AiToolResultRequest,
   AiToolResultResponse,
+  ComposerQueuedMessagePayload,
   StreamChunkPayload,
   StreamDonePayload,
   StreamErrorPayload
@@ -256,6 +258,18 @@ const predictionRequest = z.strictObject({
   requestId: z.uuid()
 })
 
+const composerFollowupItemInput = z.strictObject({
+  topicId: z.string().min(1),
+  id: z.uuid()
+})
+const composerFollowupDraftSchema = z.custom<ComposerFollowupDraft>()
+const composerFollowupPayloadSchema = z.custom<ComposerQueuedMessagePayload>()
+const composerFollowupEditOutgoingSchema = z.strictObject({
+  id: z.uuid(),
+  draft: composerFollowupDraftSchema,
+  payload: composerFollowupPayloadSchema
+})
+
 export const aiRequestSchemas = {
   'ai.agent.delegation.read': defineRoute({
     input: z.strictObject({ originSessionId: z.string().min(1), requestId: z.string().min(1) }),
@@ -452,6 +466,36 @@ export const aiRequestSchemas = {
     input: z.strictObject({ topicId: z.string().min(1) }),
     output: z.void()
   }),
+
+  // ── Composer follow-up queue (main-process memory) ──
+  'ai.followups.enqueue': defineRoute({
+    input: z.strictObject({
+      topicId: z.string().min(1),
+      statusTopicId: z.string().min(1).optional(),
+      draft: composerFollowupDraftSchema,
+      payload: composerFollowupPayloadSchema
+    }),
+    output: z.custom<ComposerFollowupQueueItem>()
+  }),
+  'ai.followups.remove': defineRoute({ input: composerFollowupItemInput, output: z.boolean() }),
+  'ai.followups.reorder': defineRoute({
+    input: z.strictObject({
+      topicId: z.string().min(1),
+      before: z.array(z.uuid()),
+      after: z.array(z.uuid())
+    }),
+    output: z.boolean()
+  }),
+  'ai.followups.set_paused': defineRoute({
+    input: z.strictObject({ topicId: z.string().min(1), paused: z.boolean() }),
+    output: z.boolean()
+  }),
+  'ai.followups.send': defineRoute({ input: composerFollowupItemInput, output: z.boolean() }),
+  'ai.followups.begin_edit': defineRoute({
+    input: composerFollowupItemInput.extend({ outgoing: composerFollowupEditOutgoingSchema.optional() }),
+    output: z.custom<ComposerFollowupQueueItem>().nullable()
+  }),
+  'ai.followups.release_edit': defineRoute({ input: composerFollowupItemInput, output: z.boolean() }),
 
   // ── Tool calls: deferred results + approval decisions. Spans two owners
   // (AiStreamManager holds the live output, AiService applies the decision) —
@@ -739,10 +783,6 @@ export const aiRequestSchemas = {
       ])
     }),
     output: z.boolean()
-  }),
-  'ai.agent.session.set_pending_input_count': defineRoute({
-    input: z.strictObject({ sessionId: z.uuid(), count: z.number().int().nonnegative() }),
-    output: z.void()
   }),
   'ai.agent.session.edit_resend': defineRoute({
     input: z.strictObject({
