@@ -549,7 +549,7 @@ function RenameField<T extends ResourceListItemBase>({
         // selecting the row, while selected rows still carry the paired product foreground.
         // `md:text-sm` on the shared Input wins over a plain `text-[13px]`, so the responsive variant
         // has to be restated — otherwise the title grows a size the moment editing starts.
-        'h-6 flex-1 border-none bg-transparent px-0 text-inherit shadow-none focus-visible:ring-0 md:text-[13px]',
+        'h-6 flex-1 border-none bg-transparent px-0 text-inherit shadow-none focus-visible:ring-0 focus-visible:outline-none md:text-[13px]',
         RESOURCE_LIST_LABEL_CLASS,
         'font-medium',
         className
