@@ -636,6 +636,8 @@ describe('translate model parameters', () => {
     mockTranslateModel = reasoningModel
     render(<TranslateSettingsPanelContent />)
 
+    fireEvent.click(screen.getByRole('button', { name: 'agent.speed.title' }))
+
     // The effort slider commits on change, unlike the sampling sliders below it.
     fireEvent.click(within(screen.getByRole('slider', { name: 'agent.speed.effort' })).getByTestId('slider-drag'))
 
