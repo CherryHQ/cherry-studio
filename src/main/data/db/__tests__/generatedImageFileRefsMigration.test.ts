@@ -46,7 +46,11 @@ describe('generated image reference migrate-forward', () => {
     expect(() => insert(tables[0], 'ag', 'agent-message', 'generated')).toThrow()
     expect(() => insert(tables[1], 'cg', 'chat-message', 'generated')).toThrow()
 
+    const previousMigration = dbh.sqlite.prepare('SELECT MAX(created_at) AS timestamp FROM __drizzle_migrations').get()
     applyMigrations(dbh.db, resolve('migrations/sqlite-drizzle'))
+    expect(dbh.sqlite.prepare('SELECT MAX(created_at) AS timestamp FROM __drizzle_migrations').get()).not.toEqual(
+      previousMigration
+    )
     expect(tables.map((table) => dbh.sqlite.prepare(`SELECT * FROM ${table} ORDER BY id`).all())).toEqual(before)
     expect(
       ['agent_session_message', 'message'].map((table) =>
