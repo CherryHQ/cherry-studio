@@ -1,0 +1,33 @@
+# Agent Note: Agent 会话在网关输入安检拒绝后可恢复
+
+Status: implemented
+
+[English](2026-11-29-agent-poisoned-history-recovery.md) | 中文
+
+## 问题
+
+一个 Agent 会话（Claude Code 运行时，经 `api.commandcode.ai` 调用第三方 `Qwen/Qwen3.8-Flash`）在一次服务商拒绝后永久卡死（#20174）：权限分类器把约 1100 字符的防御性安全文本写入历史，下一轮服务商调用返回 `400 {"error":{"message":"<400> InternalError.AlgoInspectionFailed: Input text data may contain inappropriate content.","type":"data_inspection_failed"}}`。之后每次重试都重发同一份历史并以相同方式失败；切换模型也不能清除已污染的历史。
+
+两个产品缺口叠加：`src/shared/utils/errorCategory.ts` 中的 `classifyErrorCategory` 没有 `data_inspection` / `datainspection` / `algo_inspection` / `algoinspection` / `inappropriate content` 信号，该 400 落入 `bad_request`/`unknown`，只展示原始 JSON 而没有恢复提示。而 Agent 消息列表禁止删除 assistant 消息（`src/renderer/pages/agents/messages/agentMessageListAdapter.tsx` 中的 `message.role !== 'assistant'`），被污染的工具回合无法删除；即使直接放开，时间线分段行（`<id>:part:<partId>`）也会因未映射到持久消息 id 而 404。
+
+## 决策
+
+把网关输入安检拒绝归为 `content`，并让单条消息删除成为 Agent 会话可用的恢复路径：`src/shared/utils/errorCategory.ts` 匹配 `data_inspection`、`datainspection`、`algo_inspection`、`algoinspection`、`inappropriate content` 与 `inappropriate_content`；`src/renderer/utils/errorDiagnosis.ts` 匹配相同信号，其 AI 提示要求 Agent 用户先删除/编辑被污染消息或从其之前 fork，再重试。`canDeleteMessage` 改为允许 `user` 与 `assistant` 行，继续拦截 `system` 与时间线 `marker`/`interrupted` 占位行；适配器在调用 DataApi DELETE 前把任意分段 id 映射回 `sourceMessageId`；当会话没有删除能力时包装器保持 `undefined`，以保留无删除态。
+
+## 备选方案
+
+- 只精确匹配 `data_inspection_failed` 字符串：不采用，因为上游措辞分散在 message、`type`、code 字段（`AlgoInspectionFailed`、`DataInspectionFailed`、`inappropriate content`），分类器刻意按信号而非原文匹配。
+- 放开包括 `system` 在内的所有角色删除：不采用，因为 setup/system 行没有面向用户的持久恢复语义，marker/interrupted 行本身不拥有消息。
+- 同一 PR 内做工具文本 PATCH 编辑：暂缓，因为删除加已有的从早前 fork 已足以解卡，而 `edit_resend` 受 checkpoint 约束且仅面向 user 消息。
+- 新增专用错误分类：不采用，因为 `content` 已存在且 `navTarget` 为空是正确的；为一种服务商措辞新增分类会分叉 i18n、诊断与 doctor 检查。
+
+## 后果
+
+被污染的历史消息现在展示为"内容被安全系统拦截"而非原始 400，Agent 用户可删除单条被污染的 user/assistant 消息（单选或多选）或从其之前 fork，再从修复后的 DB 头部重试。`deleteSessionMessageTx` 保留既有保护（root、飞行中投递、原生输入绑定）与 fork 前缀失效，因此修复路径不绕过 Main 侧安全。真正的请求失败与其他 content 信号不受影响。
+
+## 验证
+
+- 回归 — `pnpm vitest run src/shared/utils/__tests__/errorCategory.test.ts src/shared/ai/__tests__/providerError.test.ts src/renderer/utils/__tests__/errorClassifier.test.ts`：518 项测试通过。
+- 回归 — `pnpm vitest run src/renderer/pages/agents/messages/__tests__/agentMessageListAdapter.test.tsx src/renderer/pages/agents/messages/__tests__/agentMessageEditing.test.tsx`：39 项测试通过。
+- 回归 — 对全部七个改动源码/测试文件执行 `pnpm exec oxlint`：干净。
+- 回归 — `git diff --check`：干净。

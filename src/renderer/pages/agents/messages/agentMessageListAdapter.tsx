@@ -72,7 +72,14 @@ const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
 const workBuddyReminder =
   /^(?:\s*(?:<system-reminder data-role="user-context">\s*<craft_mode>[^<]*<\/craft_mode>|<system-reminder data-role="additional-data">\s*<current_time>[^<]*<\/current_time>)\s*<\/system-reminder>)+\s*$/
 
-const canDeleteMessage = (message: MessageListItem): boolean => message.role !== 'assistant'
+// Agent recovery (#20174): user AND assistant rows are deletable so a single
+// poisoned tool result can be removed and the session retried. System/setup
+// rows stay protected, as do timeline marker/interrupted placeholders which
+// have no durable message of their own.
+const canDeleteMessage = (message: MessageListItem): boolean => {
+  if (message.presentation === 'marker' || message.presentation === 'interrupted') return false
+  return message.role === 'user' || message.role === 'assistant'
+}
 
 const legacySetupHeaders = new Map([
   ['claude-code', /^\[Historical local command(?: output)?\]\r?\n/],
@@ -630,6 +637,16 @@ export function useAgentMessageListProviderValue({
     [partsByMessageId, topic.id]
   )
 
+  // Timeline splits one durable assistant message into several rows
+  // (`<id>:part:<partId>`). Deletion owns the durable message, so map any
+  // segment back to its source before hitting the DataApi endpoint (#20174).
+  // Stays undefined when the session provides no delete capability so the
+  // "no delete" test and capture mode keep hiding the affordance.
+  const deleteAgentMessage = useMemo<MessageListActions['deleteMessage']>(() => {
+    if (!deleteMessage) return undefined
+    return (id, options) => deleteMessage(sourceIds.get(id) ?? id, options)
+  }, [deleteMessage, sourceIds])
+
   const actions = useMemo<MessageListActions>(
     () => ({
       setActiveBranch: normalInteractionsEnabled ? setActiveBranch : undefined,
@@ -640,7 +657,7 @@ export function useAgentMessageListProviderValue({
         normalInteractionsEnabled &&
         !!startEditing &&
         !editBusy &&
-        historyActions?.[message.id]?.edit === null &&
+        historyActions?.[message.sourceMessageId ?? message.id]?.edit === null &&
         message.role === 'user' &&
         !message.delivery,
       startEditing: startEditing
@@ -659,7 +676,7 @@ export function useAgentMessageListProviderValue({
         : undefined,
       loadOlder,
       bindRuntime,
-      deleteMessage,
+      deleteMessage: normalInteractionsEnabled ? deleteAgentMessage : undefined,
       canDeleteMessage,
       ...exportActions,
       ...errorActions,
@@ -711,7 +728,7 @@ export function useAgentMessageListProviderValue({
       bindRuntime,
       bindMessageGroupRuntime,
       bindMessageRuntime,
-      deleteMessage,
+      deleteAgentMessage,
       errorActions,
       navigateErrorTarget,
       providerErrorSettingsPath,

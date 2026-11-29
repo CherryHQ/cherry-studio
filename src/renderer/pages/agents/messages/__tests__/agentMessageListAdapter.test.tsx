@@ -1147,19 +1147,19 @@ describe('useAgentMessageListProviderValue', () => {
       expect(result.current.actions.canDeleteMessage?.(user)).toBe(true)
     })
 
-    it('denies deletion presentation for the returned assistant item', () => {
+    it('allows deletion presentation for the returned assistant item for poisoned-history recovery', () => {
       const { result } = renderPolicyAdapter()
       const assistant = result.current.state.messages.find((message) => message.role === 'assistant')!
-      expect(result.current.actions.canDeleteMessage?.(assistant)).toBe(false)
+      expect(result.current.actions.canDeleteMessage?.(assistant)).toBe(true)
       expect(result.current.actions.deleteMessage).toBeDefined()
     })
 
-    it('hides selected delete for an assistant through the real capabilities and controller chain', () => {
+    it('offers selected delete for an assistant through the real capabilities and controller chain', () => {
       const { result, rerender } = renderPolicyAdapter()
       act(() => result.current.actions.selectMessage?.('assistant-1', true))
       rerender()
       expect(result.current.state.selection?.selectedMessageIds).toEqual(['assistant-1'])
-      expect(result.current.actions.deleteSelectedMessages).toBeUndefined()
+      expect(result.current.actions.deleteSelectedMessages).toBeDefined()
       expect(result.current.actions.copySelectedMessages).toBeDefined()
     })
 
@@ -1174,6 +1174,36 @@ describe('useAgentMessageListProviderValue', () => {
       rerender()
       expect(result.current.state.selection?.selectedMessageIds).toEqual(['user-1'])
       expect(result.current.actions.deleteSelectedMessages).toBeDefined()
+    })
+
+    it('denies deletion for system and timeline placeholder rows', () => {
+      const { result } = renderPolicyAdapter()
+      const system = {
+        id: 'system-1',
+        role: 'system',
+        topicId: 'agent-session:policy',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        status: 'success'
+      } as Parameters<NonNullable<typeof result.current.actions.canDeleteMessage>>[0]
+      expect(result.current.actions.canDeleteMessage?.(system)).toBe(false)
+      const marker = {
+        id: 'assistant-1:marker:p1',
+        role: 'assistant',
+        presentation: 'marker',
+        topicId: 'agent-session:policy',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        status: 'success'
+      } as Parameters<NonNullable<typeof result.current.actions.canDeleteMessage>>[0]
+      expect(result.current.actions.canDeleteMessage?.(marker)).toBe(false)
+      const interrupted = {
+        id: 'assistant-1:interrupted',
+        role: 'assistant',
+        presentation: 'interrupted',
+        topicId: 'agent-session:policy',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        status: 'success'
+      } as Parameters<NonNullable<typeof result.current.actions.canDeleteMessage>>[0]
+      expect(result.current.actions.canDeleteMessage?.(interrupted)).toBe(false)
     })
   })
 
