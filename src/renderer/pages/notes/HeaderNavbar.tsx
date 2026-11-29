@@ -68,6 +68,42 @@ const HeaderNavbar = ({
   >([])
   const [titleValue, setTitleValue] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
+  const [openSubmenu, setOpenSubmenu] = useState<string | null>(null)
+  const menuTriggerRef = useRef<HTMLButtonElement>(null)
+  const submenuTriggerRefs = useRef(new Map<string, HTMLDivElement>())
+  const tabExitRef = useRef<HTMLElement | null>(null)
+
+  const handleMenuTab = (event: React.KeyboardEvent) => {
+    if (event.key !== 'Tab') return
+    event.preventDefault()
+    event.stopPropagation()
+    const trigger = menuTriggerRef.current
+    if (!trigger) return
+    const candidates = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        'a[href], button, input, select, textarea, [tabindex], [contenteditable="true"]'
+      )
+    )
+      .filter(
+        (element) =>
+          element.tabIndex >= 0 &&
+          !element.matches(':disabled') &&
+          !element.closest('[inert], [hidden], [role="menu"]') &&
+          (() => {
+            for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+              const style = getComputedStyle(node)
+              if (style.display === 'none' || style.visibility === 'hidden') return false
+            }
+            return true
+          })()
+      )
+      .sort((a, b) => (a.tabIndex || Infinity) - (b.tabIndex || Infinity))
+    const index = candidates.indexOf(trigger)
+    tabExitRef.current =
+      candidates[(index + (event.shiftKey ? -1 : 1) + candidates.length) % candidates.length] ?? trigger
+    setOpenSubmenu(null)
+    setMenuOpen(false)
+  }
   const titleInputRef = useRef<HTMLInputElement>(null)
   const { settings, updateSettings } = useNotesSettings()
   const isActiveTab = useIsActiveTab()
@@ -162,7 +198,12 @@ const HeaderNavbar = ({
     }
   }, [getPrintableDocumentPayload])
 
-  useCommandHandler('app.print', handlePrint, { enabled: isActiveTab && activeNode?.type === 'file' })
+  useCommandHandler('app.print', handlePrint, {
+    enabled: isActiveTab && activeNode?.type === 'file',
+    allowInKeyboardLayer: menuOpen,
+    shouldHandleKeyEvent: (event) =>
+      !menuOpen || Boolean((event.target as HTMLElement | null)?.closest('[data-notes-menu]'))
+  })
 
   const handleShowSettings = useCallback(async () => {
     try {
@@ -237,13 +278,27 @@ const HeaderNavbar = ({
         else groups[groups.length - 1].push(child)
       }
       return (
-        <DropdownMenuSub key={item.key}>
-          <DropdownMenuSubTrigger>
+        <DropdownMenuSub
+          key={item.key}
+          open={openSubmenu === item.key}
+          onOpenChange={(open) => setOpenSubmenu(open ? item.key : null)}>
+          <DropdownMenuSubTrigger
+            ref={(node) => {
+              if (node) submenuTriggerRefs.current.set(item.key, node)
+              else submenuTriggerRefs.current.delete(item.key)
+            }}>
             {IconComponent && <IconComponent size={14} />}
             <span>{t(item.labelKey)}</span>
           </DropdownMenuSubTrigger>
           <DropdownMenuPortal>
-            <DropdownMenuSubContent>
+            <DropdownMenuSubContent
+              data-notes-menu
+              onKeyDownCapture={handleMenuTab}
+              onEscapeKeyDown={(event) => {
+                event.preventDefault()
+                setOpenSubmenu(null)
+                submenuTriggerRefs.current.get(item.key)?.focus()
+              }}>
               {groups
                 .filter((group) => group.length > 0)
                 .map((group, groupIndex) => {
@@ -432,12 +487,22 @@ const HeaderNavbar = ({
         <DropdownMenu modal={false} open={menuOpen} onOpenChange={setMenuOpen}>
           <Tooltip title={t('common.more')} delay={800}>
             <DropdownMenuTrigger asChild>
-              <BaseNavbarIcon className="[&_svg]:size-4.5" aria-label={t('common.more')}>
+              <BaseNavbarIcon ref={menuTriggerRef} className="[&_svg]:size-4.5" aria-label={t('common.more')}>
                 <MoreHorizontal size={18} />
               </BaseNavbarIcon>
             </DropdownMenuTrigger>
           </Tooltip>
-          <DropdownMenuContent align="end" className="w-64">
+          <DropdownMenuContent
+            align="end"
+            className="w-64"
+            data-notes-menu
+            onKeyDownCapture={handleMenuTab}
+            onCloseAutoFocus={(event) => {
+              if (!tabExitRef.current) return
+              event.preventDefault()
+              tabExitRef.current.focus()
+              tabExitRef.current = null
+            }}>
             {menuItems.map(renderMenuItem)}
           </DropdownMenuContent>
         </DropdownMenu>

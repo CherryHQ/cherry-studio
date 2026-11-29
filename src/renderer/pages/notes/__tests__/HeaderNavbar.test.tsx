@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { HTMLAttributes } from 'react'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -18,8 +18,8 @@ vi.mock('@renderer/components/Navbar', () => ({
   NavbarRight: (props: HTMLAttributes<HTMLDivElement>) => <div {...props} />
 }))
 vi.mock('@renderer/components/popups/ContentPopup', () => ({ default: { show: vi.fn() } }))
-vi.mock('@renderer/hooks/command', () => ({
-  useCommandHandler: vi.fn(),
+vi.mock('@renderer/hooks/command', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@renderer/hooks/command')>()),
   useResolvedCommand: () => ({ shortcutLabel: 'Ctrl+P' })
 }))
 vi.mock('@renderer/hooks/tab', () => ({ useIsActiveTab: () => true }))
@@ -34,7 +34,11 @@ vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() } }))
 vi.mock('@renderer/services/toast', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
 vi.mock('../NotesSettings', () => ({ default: () => null }))
 
+import { CommandContextKeyProvider } from '@renderer/components/command/CommandContextKeyProvider'
+import { CommandProvider } from '@renderer/components/command/CommandProvider'
+import { useCommandHandler } from '@renderer/hooks/command'
 import i18n from '@renderer/i18n/resolver'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { NoteRenameResult } from '@renderer/types/note'
 
@@ -144,5 +148,90 @@ describe('HeaderNavbar accessibility', () => {
     })
     expect(toast.success).not.toHaveBeenCalled()
     expect(toast.error).not.toHaveBeenCalled()
+  })
+})
+
+describe('HeaderNavbar menu keyboard exits', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    notesQueryMock.activeNode = undefined
+  })
+
+  async function openFonts(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    const font = screen.getByRole('menuitem', { name: 'Font settings' })
+    act(() => font.focus())
+    await user.keyboard('{ArrowRight}')
+    expect(await screen.findByRole('menuitemradio', { name: 'Default font' })).toHaveFocus()
+    return font
+  }
+
+  it.each([false, true])('dismisses both levels on Tab with directional focus (reverse=%s)', async (reverse) => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <HeaderNavbar notesTree={[]} />
+        <div style={{ display: 'none' }}>
+          <button>Hidden after</button>
+        </div>
+        <button>After notes</button>
+      </>
+    )
+    await openFonts(user)
+    await user.keyboard(reverse ? '{Shift>}{Tab}{/Shift}' : '{Tab}')
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: reverse ? 'Show Sidebar' : 'After notes' })).toHaveFocus()
+  })
+
+  it('closes only the font submenu on Escape and returns focus to its trigger', async () => {
+    const user = userEvent.setup()
+    render(<HeaderNavbar notesTree={[]} />)
+    const font = await openFonts(user)
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('menuitemradio', { name: 'Default font' })).not.toBeInTheDocument())
+    expect(font).toHaveFocus()
+    expect(screen.getByRole('menuitem', { name: 'Copy Content' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('button', { name: 'More' })).toHaveFocus()
+  })
+})
+
+describe('HeaderNavbar print shortcut in a keyboard layer', () => {
+  it('prints exactly once from More without allowing unrelated commands', async () => {
+    const user = userEvent.setup()
+    notesQueryMock.activeNode = {
+      id: 'note-1',
+      name: 'note.md',
+      type: 'file',
+      treePath: '/note.md',
+      externalPath: '/notes/note.md',
+      createdAt: '',
+      updatedAt: ''
+    }
+    vi.mocked(ipcApi.request).mockClear()
+    const unrelated = vi.fn()
+    function UnrelatedCommand() {
+      useCommandHandler('topic.create', unrelated)
+      return null
+    }
+    render(
+      <CommandContextKeyProvider>
+        <CommandProvider>
+          <UnrelatedCommand />
+          <HeaderNavbar notesTree={[]} getCurrentNoteContent={() => 'Note content'} />
+        </CommandProvider>
+      </CommandContextKeyProvider>
+    )
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    const copy = screen.getByRole('menuitem', { name: 'Copy Content' })
+    act(() => copy.focus())
+    await user.keyboard('{Control>}p{/Control}')
+    await user.keyboard('{Control>}n{/Control}')
+    expect(unrelated).not.toHaveBeenCalled()
+    expect(ipcApi.request).toHaveBeenCalledExactlyOnceWith('print.print', {
+      title: 'note',
+      markdown: 'Note content',
+      sourcePath: '/notes/note.md'
+    })
   })
 })
