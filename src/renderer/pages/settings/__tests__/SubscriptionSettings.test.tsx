@@ -331,9 +331,9 @@ describe('SubscriptionSettings', () => {
             window_type: 'subscription_month',
             duration_seconds: 2_678_400,
             limit_units: 100,
-            used_units: 25,
+            used_units: 43,
             active_reserved_units: 0,
-            remaining_units: 75,
+            remaining_units: 57,
             period_start: '2026-10-28T07:25:26Z',
             period_end: '2026-11-28T07:25:26Z'
           }
@@ -346,7 +346,8 @@ describe('SubscriptionSettings', () => {
 
     expect(
       await screen.findByRole('progressbar', { name: 'settings.subscription.limit_subscription_month' })
-    ).toHaveAttribute('aria-valuenow', '75')
+    ).toHaveAttribute('aria-valuenow', '57')
+    expect(screen.getByText('57.00% remaining')).toBeInTheDocument()
     expect(screen.getByText('settings.subscription.subscription_month_ends')).toBeInTheDocument()
     expect(screen.queryByText('settings.subscription.next_recovery')).not.toBeInTheDocument()
   })
