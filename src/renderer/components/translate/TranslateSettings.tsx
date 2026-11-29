@@ -196,6 +196,7 @@ const TranslateSettings: FC<Props> = ({ visible, onClose }) => {
               <div className="flex items-center gap-2">
                 <div className="flex-1">
                   <LanguagePicker
+                    label={t('translate.history.source')}
                     value={bidirectionalPair[0]}
                     onChange={(value) => updateBidirectionalPair([value, bidirectionalPair[1]])}
                   />
@@ -203,6 +204,7 @@ const TranslateSettings: FC<Props> = ({ visible, onClose }) => {
                 <ArrowLeftRight size={12} className="shrink-0 text-foreground-tertiary" />
                 <div className="flex-1">
                   <LanguagePicker
+                    label={t('translate.history.target')}
                     value={bidirectionalPair[1]}
                     onChange={(value) => updateBidirectionalPair([bidirectionalPair[0], value])}
                   />

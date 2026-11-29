@@ -7,6 +7,7 @@ import { Input, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, Textarea
 import { loggerService } from '@logger'
 import { useProvider, useProviderAuthConfig, useProviderMutations } from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
+import { cn } from '@renderer/utils/style'
 import { DEFAULT_VERTEX_AI_LOCATIONS, parseVertexAIServiceAccountJson } from '@renderer/utils/vertexAi'
 
 import { ProviderHelpLink, ProviderSettingsSubtitle } from '../primitives/ProviderSettingsPrimitives'
@@ -488,7 +489,12 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
                       isSelectingLocationRef.current = true
                     }}
                     onClick={() => handleLocationSelect(loc.value)}
-                    className="w-full cursor-pointer rounded px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground aria-selected:bg-accent aria-selected:text-accent-foreground">
+                    className={cn(
+                      'w-full cursor-pointer rounded px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground aria-selected:bg-accent aria-selected:text-accent-foreground',
+                      // The aria-activedescendant row must be visible too; it is
+                      // distinct from the selected (aria-selected) row.
+                      index === activeLocationIndex && 'bg-primary/10 text-primary'
+                    )}>
                     {loc.label}
                   </button>
                 )

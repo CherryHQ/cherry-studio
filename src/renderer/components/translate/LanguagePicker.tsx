@@ -13,11 +13,13 @@ type Props = {
   onChange: (value: TranslateLangCode) => void
   disabled?: boolean
   className?: string
+  /** Accessible field name for the combobox, independent of the selected language. */
+  label?: string
 }
 
 const UNKNOWN_EMOJI = '🏳️'
 
-const LanguagePicker: FC<Props> = ({ value, onChange, disabled, className }) => {
+const LanguagePicker: FC<Props> = ({ value, onChange, disabled, className, label }) => {
   const { languages, getLabel, getLanguage } = useLanguages()
   const [open, setOpen] = useState(false)
   const listboxId = useId()
@@ -110,6 +112,7 @@ const LanguagePicker: FC<Props> = ({ value, onChange, disabled, className }) => 
           aria-haspopup="listbox"
           aria-expanded={open}
           aria-controls={listboxId}
+          aria-label={label}
           className={cn(
             'flex h-8 w-full items-center justify-between gap-2 rounded-md border border-border-subtle bg-transparent px-2.5 text-sm transition-colors hover:bg-muted/30 disabled:cursor-not-allowed disabled:opacity-60',
             open && 'border-primary/40 ring-1 ring-primary/15',

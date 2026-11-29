@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -95,6 +95,20 @@ describe('TerminalConfigPanel directory history', () => {
     fireEvent.click(screen.getByRole('button', { name: 'code.directory_history' }))
     fireEvent.click(screen.getByRole('button', { name: 'code.directory_history.remove /work/other' }))
     expect(onRemoveDirectory).toHaveBeenCalledWith('/work/other')
+  })
+
+  it('exposes remove as an action outside the option semantics and names the listbox', () => {
+    const { onSelectDirectory } = renderPanel()
+    fireEvent.click(screen.getByRole('button', { name: 'code.directory_history' }))
+    const listbox = screen.getByRole('listbox', { name: 'code.directory_history' })
+    // Options carry no interactive descendants; removal is a sibling action.
+    for (const option of screen.getAllByRole('option')) {
+      expect(option.querySelector('button')).toBeNull()
+    }
+    expect(within(listbox).getAllByRole('button', { name: /code.directory_history.remove/ })).toHaveLength(3)
+    // The option itself is the select target.
+    fireEvent.click(screen.getByRole('option', { name: '/work/other' }))
+    expect(onSelectDirectory).toHaveBeenCalledWith('/work/other')
   })
 
   it('removes a directory by keyboard without changing the selection', async () => {

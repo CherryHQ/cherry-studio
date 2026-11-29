@@ -156,44 +156,45 @@ export const TerminalConfigPanel: FC<TerminalConfigPanelProps> = ({
               }}>
               <ScrollArea
                 className="max-h-60"
-                aria-label={t('code.directory_history')}
                 viewportProps={{
                   ref: historyListboxRef,
                   id: historyListboxId,
                   role: 'listbox',
+                  'aria-label': t('code.directory_history'),
                   tabIndex: -1,
                   'aria-activedescendant': activeHistoryIndex >= 0 ? historyOptionId(activeHistoryIndex) : undefined,
                   onKeyDown: handleHistoryKeyDown
                 }}>
                 {directoryHistory.map((path, index) => (
-                  <div
-                    key={path}
-                    id={historyOptionId(index)}
-                    ref={(el) => {
-                      if (el) {
-                        historyOptionRefs.current.set(index, el)
-                      } else {
-                        historyOptionRefs.current.delete(index)
-                      }
-                    }}
-                    role="option"
-                    aria-selected={directory === path}
-                    tabIndex={-1}
-                    className={
-                      'flex min-w-0 items-center gap-1' + (index === activeHistoryIndex ? ' rounded-md bg-muted' : '')
-                    }>
-                    <Button
-                      variant="ghost"
-                      className="min-w-0 flex-1 justify-start font-normal"
-                      aria-pressed={directory === path}
+                  // The Remove button is a sibling of the option, never a
+                  // descendant: option children are presentational to
+                  // assistive technology, so a nested button would not be an
+                  // independently discoverable action.
+                  <div key={path} className="flex min-w-0 items-center gap-1">
+                    <div
+                      id={historyOptionId(index)}
+                      ref={(el) => {
+                        if (el) {
+                          historyOptionRefs.current.set(index, el)
+                        } else {
+                          historyOptionRefs.current.delete(index)
+                        }
+                      }}
+                      role="option"
+                      aria-selected={directory === path}
+                      tabIndex={-1}
                       onClick={() => {
                         onSelectDirectory?.(path)
                         setHistoryOpen(false)
-                      }}>
+                      }}
+                      className={
+                        'flex min-w-0 flex-1 cursor-pointer items-center rounded-md px-2 py-1.5 text-sm hover:bg-muted' +
+                        (index === activeHistoryIndex ? ' bg-muted' : '')
+                      }>
                       <Tooltip content={path} asChild>
                         <span className="min-w-0 flex-1 truncate text-left">{path}</span>
                       </Tooltip>
-                    </Button>
+                    </div>
                     <Tooltip content={t('code.directory_history.remove')}>
                       <Button
                         variant="ghost"
