@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-29-zai-native-web-search.md
+2026-11-29-zai-native-web-search.md: d0cc1efd010443746dd49b0a26c4293e6bfd1255
+2026-11-29-zai-native-web-search.zh.md: 03da4efbeb524e022668d4c20c702174f95324d9

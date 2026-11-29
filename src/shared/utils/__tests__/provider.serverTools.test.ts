@@ -7,6 +7,7 @@ import {
   isBuiltinWebFetchAvailable,
   isBuiltinWebSearchAvailable,
   isServerToolModelEligible,
+  resolveWebSearchCapabilityState,
   resolveWebToolRoutes
 } from '@shared/utils/provider'
 
@@ -753,4 +754,35 @@ describe('DashScope hosted search endpoint contract', () => {
       }
     }
   )
+})
+
+describe('zai/zhipu GLM native web search (#19633)', () => {
+  const glmFlash = (apiModelId = 'glm-5-3-flash'): Model =>
+    model(apiModelId, { capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+
+  it.each(['zhipu', 'zai'])('serves native web search for GLM-5.3 Flash on %s', (providerId) => {
+    const host = bundledProviders.providers.find((p) => p.id === providerId)! as unknown as Provider
+    expect(host.serverTools?.some((tool) => tool.id === SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isServerToolModelEligible(glmFlash(), host, SERVER_TOOL.WEB_SEARCH)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(glmFlash(), host)).toBe(true)
+    expect(resolveWebSearchCapabilityState(glmFlash(), host)).toBe('native')
+  })
+
+  it('reports external when the provider declares no native tool but the model can call tools', () => {
+    const custom = { id: 'custom', serverTools: [] } as unknown as Provider
+    expect(resolveWebSearchCapabilityState(glmFlash(), custom)).toBe('external')
+    expect(resolveWebSearchCapabilityState(glmFlash(), undefined)).toBe('external')
+  })
+
+  it('reports unsupported when the model can neither use native search nor call tools', () => {
+    const custom = { id: 'custom', serverTools: [] } as unknown as Provider
+    const withoutTools = model('glm-5-3-flash')
+    expect(resolveWebSearchCapabilityState(withoutTools, custom)).toBe('unsupported')
+    // Native search needs no function-call capability: the same model on
+    // zhipu still resolves to native.
+    const zhipu = bundledProviders.providers.find((p) => p.id === 'zhipu')! as unknown as Provider
+    expect(resolveWebSearchCapabilityState(withoutTools, zhipu)).toBe('native')
+    // A non-GLM model on zhipu has neither side.
+    expect(resolveWebSearchCapabilityState(model('gpt-4o'), zhipu)).toBe('unsupported')
+  })
 })

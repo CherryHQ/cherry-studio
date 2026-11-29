@@ -2940,7 +2940,14 @@
         }
       },
       "name": "zai",
-      "presetProviderId": "zhipu"
+      "presetProviderId": "zhipu",
+      "serverTools": [
+        {
+          "id": "web-search",
+          "modelScope": "model-dependent",
+          "vendors": ["zhipu"]
+        }
+      ]
     },
     {
       "availableInEditions": ["global"],
@@ -2969,5 +2976,5 @@
       "presetProviderId": "minimax"
     }
   ],
-  "version": "5179a16fddc562d9"
+  "version": "12e33a6e59ee3f06"
 }

@@ -207,6 +207,7 @@ function ModelRow({
   isPinActionDisabled,
   isSelected,
   detailPortalContainer,
+  onNavigateToWebSearchSettings,
   t
 }: {
   item: ModelSelectorModelItem
@@ -223,6 +224,7 @@ function ModelRow({
   isPinActionDisabled: boolean
   isSelected: boolean
   detailPortalContainer?: SelectorShellLayout['portalContainer']
+  onNavigateToWebSearchSettings?: () => void
   t: (key: string) => string
 }) {
   const icon = useIcon(getModelLogoRef(item.model, item.provider.id))
@@ -303,7 +305,8 @@ function ModelRow({
       provider={item.provider}
       portalContainer={detailPortalContainer}
       description={description}
-      tags={tags}>
+      tags={tags}
+      onNavigateToWebSearchSettings={onNavigateToWebSearchSettings}>
       <ModelSelectorRow
         disabled={disabled}
         selected={isSelected}
@@ -777,6 +780,10 @@ export function ModelSelector(props: ModelSelectorProps) {
     closeBeforeSettingsNavigation('/settings/provider')
   }, [closeBeforeSettingsNavigation])
 
+  const handleNavigateToWebSearchSettings = useCallback(() => {
+    closeBeforeSettingsNavigation('/settings/websearch')
+  }, [closeBeforeSettingsNavigation])
+
   const handleSelectNone = useCallback(() => {
     emitSelection([])
     setOpen(false)
@@ -1014,6 +1021,7 @@ export function ModelSelector(props: ModelSelectorProps) {
             showCheckbox={multiple && multiSelectMode}
             showPinActions={showPinActions}
             detailPortalContainer={detailPortalContainer}
+            onNavigateToWebSearchSettings={handleNavigateToWebSearchSettings}
             t={t}
           />
         </div>
@@ -1022,6 +1030,7 @@ export function ModelSelector(props: ModelSelectorProps) {
     [
       focusedItemKey,
       handleNavigateToProviderSettings,
+      handleNavigateToWebSearchSettings,
       handleSelectItem,
       handleTogglePin,
       getModelPresentation,

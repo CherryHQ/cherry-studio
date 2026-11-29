@@ -1,12 +1,13 @@
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ReactNode, Ref } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as I18nLabelModule from '@renderer/i18n/label'
-import type { Model } from '@shared/data/types/model'
+import { MODEL_CAPABILITY, SERVER_TOOL, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
-import { ModelSelectorDetailCard } from '../ModelSelectorDetailCard'
+import { ModelSelectorDetailCard, ModelSelectorDetailCardContent } from '../ModelSelectorDetailCard'
 import type { ModelSelectorModelItem } from '../types'
 
 const { mockHoverCardContentProps, mockHoverCardProps, mockHoverCardOpenChange } = vi.hoisted(() => ({
@@ -50,6 +51,10 @@ vi.mock('react-i18next', () => ({
       return labels[key] ?? key
     }
   })
+}))
+
+vi.mock('@renderer/services/mainWindowNavigation', () => ({
+  openSettingsTab: vi.fn()
 }))
 
 vi.mock('@renderer/components/tags/Model', () => ({
@@ -222,5 +227,91 @@ describe('ModelSelectorDetailCard', () => {
     )
 
     expect(screen.getByText('Ultra')).toBeInTheDocument()
+  })
+})
+
+describe('web search capability state (#19633)', () => {
+  function makeNativeProvider(id: string, presetProviderId?: string): Provider {
+    return {
+      ...provider,
+      id,
+      ...(presetProviderId ? { presetProviderId } : {}),
+      serverTools: [{ id: SERVER_TOOL.WEB_SEARCH, modelScope: 'model-dependent', vendors: ['zhipu'] }]
+    }
+  }
+
+  function makeGlmFlashModel(): Model {
+    return makeModel({
+      id: 'zhipu::glm-5-3-flash',
+      providerId: 'zhipu',
+      apiModelId: 'glm-5-3-flash',
+      name: 'GLM-5.3-Flash',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    })
+  }
+
+  it.each(['zhipu', 'zai'])('renders native built-in search for GLM-5.3 Flash on %s', (providerId) => {
+    const host = makeNativeProvider(providerId, providerId === 'zai' ? 'zhipu' : undefined)
+    const model = makeGlmFlashModel()
+
+    render(
+      <ModelSelectorDetailCard item={{ ...makeItem(model), provider: host }} provider={host}>
+        <button type="button">GLM-5.3-Flash</button>
+      </ModelSelectorDetailCard>
+    )
+
+    expect(screen.getByText('models.detail.web_search')).toBeInTheDocument()
+    expect(screen.getByText('models.detail.web_search_native')).toBeInTheDocument()
+    expect(screen.queryByText('models.detail.web_search_open_settings')).not.toBeInTheDocument()
+  })
+
+  it('renders the external-provider path with a settings link when no native tool is declared', async () => {
+    const user = userEvent.setup()
+    const onNavigateToWebSearchSettings = vi.fn()
+    const model = makeModel({ capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+
+    render(
+      <ModelSelectorDetailCardContent
+        name={model.name}
+        modelIdentifier="gpt-4o-mini"
+        providerName="OpenAI"
+        tags={[]}
+        model={model}
+        webSearchState="external"
+        onNavigateToWebSearchSettings={onNavigateToWebSearchSettings}
+      />
+    )
+
+    expect(screen.getByText('models.detail.web_search_external')).toBeInTheDocument()
+    expect(screen.getByText('models.detail.web_search_external_hint')).toBeInTheDocument()
+    await user.click(screen.getByText('models.detail.web_search_open_settings'))
+    expect(onNavigateToWebSearchSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders an unsupported reason instead of silently omitting web search', () => {
+    const model = makeModel()
+
+    render(
+      <ModelSelectorDetailCard item={makeItem(model)} provider={provider}>
+        <button type="button">GPT-4o mini</button>
+      </ModelSelectorDetailCard>
+    )
+
+    expect(screen.getByText('models.detail.web_search_unsupported')).toBeInTheDocument()
+    expect(screen.queryByText('models.detail.web_search_open_settings')).not.toBeInTheDocument()
+  })
+
+  it('omits the web search section when capability state is unknown', () => {
+    render(
+      <ModelSelectorDetailCardContent
+        name="offer"
+        modelIdentifier="offer-1"
+        providerName="CherryAI"
+        tags={[]}
+        description="row"
+      />
+    )
+
+    expect(screen.queryByText('models.detail.web_search')).not.toBeInTheDocument()
   })
 })
