@@ -91,14 +91,14 @@ const CATEGORY_ICONS: Record<(typeof CATEGORY_ORDER)[number], ReactNode> = {
   [Categories.FLAGS]: <Flag className={CATEGORY_ICON_CLASS} />
 }
 
-const EmojiPickerContent: FC<EmojiPickerProps> = ({ onEmojiClick }) => {
+const EmojiPickerContent: FC<EmojiPickerProps> = ({ selectedEmoji, onEmojiClick }) => {
   const { t, i18n } = useTranslation()
   const locale = i18n.language as LanguageVarious
   const [emojiData, setEmojiData] = useState<EmojiData | undefined>()
   const [emojiVersion, setEmojiVersion] = useState<string | undefined>()
   const [hiddenEmojis, setHiddenEmojis] = useState<string[]>([])
   const { recent, pushRecent } = useRecentEmojis()
-  const gridContainerRef = useEmojiGridA11y()
+  const gridContainerRef = useEmojiGridA11y(selectedEmoji)
 
   useEffect(() => {
     let cancelled = false

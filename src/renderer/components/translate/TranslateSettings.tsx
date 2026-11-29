@@ -767,17 +767,56 @@ const CustomLanguageRow: FC<{ language: TranslateLanguage }> = ({ language }) =>
   )
 }
 
+const EMOJI_GRID_COLUMNS = 4
+
 const EmojiPicker: FC<{ value: string; onChange: (value: string) => void }> = ({ value, onChange }) => {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
+  const gridId = useId()
+  const [activeIndex, setActiveIndex] = useState(0)
+  const cellRefs = useRef(new Map<number, HTMLButtonElement>())
+
+  // Rows match the 4-column visual layout exactly.
+  const rows = useMemo(() => {
+    const chunked: string[][] = []
+    for (let index = 0; index < EMOJI_OPTIONS.length; index += EMOJI_GRID_COLUMNS) {
+      chunked.push(EMOJI_OPTIONS.slice(index, index + EMOJI_GRID_COLUMNS))
+    }
+    return chunked
+  }, [])
+
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next)
+    if (next) setActiveIndex(Math.max(0, EMOJI_OPTIONS.indexOf(value)))
+  }
+
+  const handleGridKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const last = EMOJI_OPTIONS.length - 1
+    let next: number | null = null
+    if (event.key === 'ArrowRight') next = Math.min(activeIndex + 1, last)
+    else if (event.key === 'ArrowLeft') next = Math.max(activeIndex - 1, 0)
+    else if (event.key === 'ArrowDown') next = Math.min(activeIndex + EMOJI_GRID_COLUMNS, last)
+    else if (event.key === 'ArrowUp') next = Math.max(activeIndex - EMOJI_GRID_COLUMNS, 0)
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = last
+    if (next !== null) {
+      event.preventDefault()
+      setActiveIndex(next)
+      cellRefs.current.get(next)?.focus()
+    }
+  }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <InputGroupButton
           type="button"
           variant="ghost"
           size="xs"
           aria-label={value}
+          aria-haspopup="grid"
+          aria-expanded={open}
+          aria-controls={open ? gridId : undefined}
           className={cn('h-6 gap-1 rounded-md px-1.5 text-xs', open && 'bg-accent text-accent-foreground')}>
           <span className="leading-none">{value}</span>
           <ChevronDown className={cn('size-2.5 text-muted-foreground transition-transform', open && 'rotate-180')} />
@@ -786,22 +825,48 @@ const EmojiPicker: FC<{ value: string; onChange: (value: string) => void }> = ({
       <PopoverContent
         align="start"
         sideOffset={4}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          cellRefs.current.get(Math.max(0, EMOJI_OPTIONS.indexOf(value)))?.focus()
+        }}
         className="w-36 rounded-md border border-border bg-popover p-1 shadow-xl">
-        <div className="grid grid-cols-4 gap-1">
-          {EMOJI_OPTIONS.map((emoji) => (
-            <button
-              key={emoji}
-              type="button"
-              onClick={() => {
-                onChange(emoji)
-                setOpen(false)
-              }}
-              className={cn(
-                'flex h-7 items-center justify-center rounded-md text-sm transition-colors hover:bg-accent',
-                emoji === value && 'bg-accent'
-              )}>
-              {emoji}
-            </button>
+        <div
+          role="grid"
+          id={gridId}
+          aria-label={t('settings.general.emoji_picker')}
+          aria-rowcount={rows.length}
+          aria-colcount={EMOJI_GRID_COLUMNS}
+          onKeyDown={handleGridKeyDown}
+          className="flex flex-col gap-1">
+          {rows.map((rowEmojis, rowIndex) => (
+            <div role="row" key={rowIndex} className="grid grid-cols-4 gap-1">
+              {rowEmojis.map((emoji, columnIndex) => {
+                const index = rowIndex * EMOJI_GRID_COLUMNS + columnIndex
+                return (
+                  <button
+                    key={emoji}
+                    id={`${gridId}-cell-${index}`}
+                    ref={(element) => {
+                      if (element) cellRefs.current.set(index, element)
+                      else cellRefs.current.delete(index)
+                    }}
+                    type="button"
+                    role="gridcell"
+                    aria-selected={emoji === value}
+                    tabIndex={index === activeIndex ? 0 : -1}
+                    onClick={() => {
+                      onChange(emoji)
+                      setOpen(false)
+                    }}
+                    className={cn(
+                      'flex h-7 items-center justify-center rounded-md text-sm transition-colors hover:bg-accent',
+                      emoji === value && 'bg-accent'
+                    )}>
+                    {emoji}
+                  </button>
+                )
+              })}
+            </div>
           ))}
         </div>
       </PopoverContent>

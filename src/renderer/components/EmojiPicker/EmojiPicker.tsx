@@ -5,6 +5,8 @@ const EmojiPickerContent = lazy(() => import('./EmojiPickerContent'))
 
 export interface EmojiPickerProps {
   onEmojiClick: (emoji: string) => void
+  /** The currently selected emoji glyph, exposed as aria-selected in the grid. */
+  selectedEmoji?: string
 }
 
 const PICKER_FRAME_CLASS =

@@ -361,6 +361,40 @@ describe('TranslateSettingsPanelContent', () => {
     expect(setPersisted).toHaveBeenCalledWith('pending value')
   })
 
+  it('custom language emoji picker is a keyboard-navigable grid that exposes the selected value', () => {
+    render(<TranslateSettingsPanelContent />)
+    openAddLanguageForm()
+
+    const grid = screen.getByRole('grid', { name: 'settings.general.emoji_picker' })
+    const cells = within(grid).getAllByRole('gridcell')
+    expect(cells).toHaveLength(12)
+    // Rows match the 4-column visual layout.
+    expect(within(grid).getAllByRole('row')).toHaveLength(3)
+
+    // The current value is selected and is the grid's only Tab stop.
+    expect(cells[0]).toHaveAttribute('aria-selected', 'true')
+    expect(cells[0]).toHaveAttribute('tabindex', '0')
+    cells.slice(1).forEach((cell) => {
+      expect(cell).toHaveAttribute('tabindex', '-1')
+      expect(cell).toHaveAttribute('aria-selected', 'false')
+    })
+
+    // Arrow keys move focus between cells, two-dimensionally.
+    cells[0].focus()
+    fireEvent.keyDown(grid, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(cells[4])
+    expect(cells[4]).toHaveAttribute('tabindex', '0')
+    expect(cells[0]).toHaveAttribute('tabindex', '-1')
+    fireEvent.keyDown(grid, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(cells[5])
+    fireEvent.keyDown(grid, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(cells[1])
+
+    // Focus never implies selection: the value cell keeps aria-selected.
+    expect(cells[1]).toHaveAttribute('aria-selected', 'false')
+    expect(cells[0]).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('shows validation error and skips add when custom language name is empty', () => {
     render(<TranslateSettingsPanelContent />)
 
