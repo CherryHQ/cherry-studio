@@ -2967,7 +2967,31 @@
       },
       "name": "minimax-global",
       "presetProviderId": "minimax"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Atlara - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.atlara.ai",
+          "reasoningFormat": {
+            "type": "openai-chat"
+          }
+        }
+      },
+      "id": "atlara",
+      "metadata": {
+        "website": {
+          "apiKey": "https://cloud.atlara.ai",
+          "docs": "https://cloud.atlara.ai/docs",
+          "models": "https://api.atlara.ai/v1/model-catalogue",
+          "official": "https://atlara.ai"
+        }
+      },
+      "name": "Atlara"
     }
   ],
-  "version": "5179a16fddc562d9"
+  "version": "1d865063925d1e4a"
 }
