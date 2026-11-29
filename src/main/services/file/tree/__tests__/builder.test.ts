@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -144,6 +144,41 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — initial scan', () =>
       }
     }
   )
+
+  it('includes symlink-to-directory entries and their content (issue #23903)', async () => {
+
+  it('includes symlink-to-directory entries and their content (issue #23903)', async () => {
+    await writeFile(path.join(tmp, 'README.md'), 'readme')
+    const target = path.join(tmp, 'real-target')
+    await mkdir(target)
+    await writeFile(path.join(target, 'inner.md'), 'inner')
+    await symlink(target, path.join(tmp, 'agent-data'), 'junction')
+
+    const builder = await createDirectoryTree(tmp)
+    try {
+      const link = builder.root.children['agent-data']
+      expect(link?.isTreeDir()).toBe(true)
+      expect(link?.isTreeDir() && link.hasChild('inner.md')).toBe(true)
+      expect(builder.getNode(path.join(tmp, 'agent-data', 'inner.md'))?.isTreeFile()).toBe(true)
+    } finally {
+      await builder.disposeAsync()
+    }
+  })
+
+  it('omits symlink entries when followSymlinks=false', async () => {
+    const target = path.join(tmp, 'real-target')
+    await mkdir(target)
+    await writeFile(path.join(target, 'inner.md'), 'inner')
+    await symlink(target, path.join(tmp, 'agent-data'), 'junction')
+
+    const builder = await createDirectoryTree(tmp, { followSymlinks: false })
+    try {
+      expect(builder.root.hasChild('agent-data')).toBe(false)
+      expect(builder.getNode(path.join(tmp, 'agent-data', 'inner.md'))).toBeNull()
+    } finally {
+      await builder.disposeAsync()
+    }
+  })
 })
 
 describe.skipIf(!ripgrepAvailable)('createDirectoryTree — watcher mutations', () => {

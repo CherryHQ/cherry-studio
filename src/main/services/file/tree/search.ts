@@ -49,7 +49,8 @@ const DEFAULT_DIRECTORY_LIST_OPTIONS: ResolvedOptions = {
   // `maxEntries` explicitly.
   maxEntries: Number.MAX_SAFE_INTEGER,
   searchPattern: '.',
-  fuzzy: true
+  fuzzy: true,
+  followSymlinks: true
 }
 
 // ─── Scoring constants ─────────────────────────────────────────────────────
@@ -164,6 +165,14 @@ function buildRipgrepBaseArgs(options: ResolvedOptions, filenamePattern?: string
 
   if (!options.respectGitignore) args.push('--no-ignore')
 
+  if (options.followSymlinks) {
+    // Without `--follow`, `rg --files` never descends into symlinked
+    // directories (including NTFS junctions), so linked content is missing
+    // from the initial scan. Cycle safety comes from `maxDepth` plus the
+    // visited-target set in `searchDirectories` / post-scan classification.
+    args.push('--follow')
+  }
+
   if (options.includeHidden) {
     // ripgrep skips dotfiles by default; opt-in to surface them.
     args.push('--hidden')
@@ -190,11 +199,27 @@ function buildRipgrepBaseArgs(options: ResolvedOptions, filenamePattern?: string
 async function searchDirectories(
   resolvedPath: string,
   options: ResolvedOptions,
-  currentDepth: number = 0
+  currentDepth: number = 0,
+  visited?: Set<string>
 ): Promise<string[]> {
   if (!options.includeDirectories) return []
   if (!options.recursive && currentDepth > 0) return []
   if (options.maxDepth > 0 && currentDepth >= options.maxDepth) return []
+
+  // Lazily resolve the visited-target set so concurrent top-level callers
+  // (fuzzy files + directories run in `Promise.all`) don't share state.
+  // Entries are resolved (`realpath`) targets — lexical paths can alias the
+  // same target through different links, which is exactly the cycle vector
+  // (`sub/loop -> ..`, `C:\` loops, cross-mount repeats).
+  let seen = visited
+  if (!seen) {
+    seen = new Set<string>()
+    try {
+      seen.add(await fs.promises.realpath(resolvedPath))
+    } catch {
+      seen.add(resolvedPath)
+    }
+  }
 
   const directories: string[] = []
 
@@ -203,19 +228,62 @@ async function searchDirectories(
     const searchPatternLower = options.searchPattern.toLowerCase()
 
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue
       if (!options.includeHidden && entry.name.startsWith('.')) continue
       if (EXCLUDED_DIRS.has(entry.name)) continue
 
       const fullPath = path.join(resolvedPath, entry.name).replace(/\\/g, '/')
+
+      // `Dirent.isDirectory()` is false for a symlink-to-directory (and
+      // platform-dependent for NTFS junctions), so resolve link entries via
+      // `stat` when following is enabled. When disabled, skip links outright.
+      let isDir = entry.isDirectory()
+      if (!isDir) {
+        if (!entry.isSymbolicLink()) continue
+        if (!options.followSymlinks) continue
+        try {
+          const targetStat = await fs.promises.stat(fullPath)
+          if (!targetStat.isDirectory()) continue
+          isDir = true
+        } catch {
+          // Broken symlink — nothing to traverse or classify.
+          continue
+        }
+      } else if (!options.followSymlinks) {
+        // `isDirectory() === true` still needs a link check for the opt-out
+        // path: NTFS junctions may report as directories. A cheap `lstat`
+        // filters genuine links without paying for a full `realpath`.
+        try {
+          if ((await fs.promises.lstat(fullPath)).isSymbolicLink()) continue
+        } catch {
+          continue
+        }
+      }
+      if (!isDir) continue
 
       if (options.searchPattern === '.' || entry.name.toLowerCase().includes(searchPatternLower)) {
         directories.push(fullPath)
       }
 
       if (options.recursive && (options.maxDepth <= 0 || currentDepth < options.maxDepth)) {
-        const subDirs = await searchDirectories(fullPath, options, currentDepth + 1)
-        directories.push(...subDirs)
+        // Cycle guard: resolve the link target; already-seen *ancestors* are
+        // listed (above) but never recursed into. The set tracks the current
+        // ancestry stack (added before descent, removed after) so diamond
+        // links to the same target each show content while true cycles
+        // (`sub/loop -> ..`) terminate.
+        let targetKey = fullPath
+        try {
+          targetKey = await fs.promises.realpath(fullPath)
+        } catch {
+          continue
+        }
+        if (seen.has(targetKey)) continue
+        seen.add(targetKey)
+        try {
+          const subDirs = await searchDirectories(fullPath, options, currentDepth + 1, seen)
+          directories.push(...subDirs)
+        } finally {
+          seen.delete(targetKey)
+        }
       }
     }
   } catch (error) {
@@ -231,7 +299,7 @@ async function searchByFilename(resolvedPath: string, options: ResolvedOptions):
   const directories: string[] = []
 
   if (options.includeFiles) {
-    const args = buildRipgrepBaseArgs(options, options.searchPattern)
+<    const args = buildRipgrepBaseArgs(options, options.searchPattern)
     const output = getUsableRipgrepOutput(await executeRipgrep(args, resolvedPath))
 
     files.push(...parseRipgrepPaths(output, resolvedPath))

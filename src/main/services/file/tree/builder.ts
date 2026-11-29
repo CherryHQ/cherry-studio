@@ -32,6 +32,7 @@ interface ResolvedTreeOptions {
   readonly withStats: boolean
   readonly maxDepth: number
   readonly watchMissingRoot: boolean
+  readonly followSymlinks: boolean
 }
 
 function resolveOptions(options: DirectoryTreeOptions | undefined): ResolvedTreeOptions {
@@ -42,7 +43,8 @@ function resolveOptions(options: DirectoryTreeOptions | undefined): ResolvedTree
     includeHidden: options?.includeHidden ?? false,
     withStats: options?.withStats ?? false,
     maxDepth: options?.maxDepth ?? Number.MAX_SAFE_INTEGER,
-    watchMissingRoot: options?.watchMissingRoot ?? false
+    watchMissingRoot: options?.watchMissingRoot ?? false,
+    followSymlinks: options?.followSymlinks ?? true
   }
 }
 
@@ -236,7 +238,8 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
         respectGitignore: this.options.respectGitignore,
         includeFiles: true,
         includeDirectories: true,
-        maxEntries: Number.MAX_SAFE_INTEGER
+        maxEntries: Number.MAX_SAFE_INTEGER,
+        followSymlinks: this.options.followSymlinks
       })
     } catch (error) {
       if (this.options.watchMissingRoot && (error as NodeJS.ErrnoException).code === 'ENOENT') return
@@ -294,6 +297,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
 
     const watchOptions = {
       recursive: true,
+      followSymlinks: this.options.followSymlinks,
       maxDepth: watcherMaxDepth,
       stabilityThresholdMs: 200,
       // A missing root can appear with children before chokidar attaches to
