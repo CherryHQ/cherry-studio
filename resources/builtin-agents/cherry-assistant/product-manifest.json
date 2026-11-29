@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "package": {
     "name": "CherryStudio",
-    "version": "2.2.4",
+    "version": "2.2.5",
     "description": "A powerful AI assistant for producer.",
     "homepage": "https://github.com/CherryHQ/cherry-studio"
   },
@@ -51,12 +51,17 @@
       {
         "id": "notes",
         "path": "/app/notes"
+      },
+      {
+        "id": "api_gateway",
+        "path": "/app/api-gateway"
       }
     ],
     "all": [
       "/app",
       "/settings",
       "/app/agents",
+      "/app/api-gateway",
       "/app/browser",
       "/app/chat",
       "/app/code",
@@ -892,7 +897,7 @@
     }
   ],
   "providers": {
-    "version": "045ed6d049172fdf",
+    "version": "838dd44dfad6e333",
     "count": 69,
     "entries": [
       {
@@ -1168,8 +1173,8 @@
         "name": "minimax-global"
       },
       {
-        "id": "acedatacloud",
-        "name": "Ace Data Cloud"
+        "id": "commandcode",
+        "name": "Command Code"
       }
     ]
   },

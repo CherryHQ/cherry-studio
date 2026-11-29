@@ -4,15 +4,13 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-11-15T17:13:06.191Z
+ * Generated at: 2026-11-28T21:51:04.000Z
  * Total icons: 176
  */
 import { type CompoundIcon } from '../types'
-import { type ProviderIconKey } from './meta-catalog'
-import { Ai302Icon } from './302ai'
 import { MinTop3Icon } from './3min-top'
+import { Ai302Icon } from './302ai'
 import { AbacusIcon } from './abacus'
-import { AcedatacloudIcon } from './acedatacloud/acedatacloud'
 import { AiOnlyIcon } from './ai-only'
 import { AiStudioIcon } from './ai-studio'
 import { Ai21Icon } from './ai21'
@@ -44,6 +42,7 @@ import { ClaudeCodeIcon } from './claude-code'
 import { CloudflareIcon } from './cloudflare'
 import { CohereIcon } from './cohere'
 import { ComfyuiIcon } from './comfyui/comfyui'
+import { CommandcodeIcon } from './commandcode/commandcode'
 import { ComposioIcon } from './composio'
 import { CozeIcon } from './coze'
 import { DangbeiIcon } from './dangbei'
@@ -104,6 +103,7 @@ import { MacosIcon } from './macos'
 import { McpIcon } from './mcp'
 import { McpsoIcon } from './mcpso'
 import { MetaIcon } from './meta'
+import { type ProviderIconKey } from './meta-catalog'
 import { MetasoIcon } from './metaso'
 import { MiaodaIcon } from './miaoda/miaoda'
 import { MineruIcon } from './mineru'
@@ -190,7 +190,6 @@ export const PROVIDER_ICON_CATALOG = {
   '302ai': Ai302Icon,
   '3min-top': MinTop3Icon,
   abacus: AbacusIcon,
-  acedatacloud: AcedatacloudIcon,
   'ai-only': AiOnlyIcon,
   'ai-studio': AiStudioIcon,
   ai21: Ai21Icon,
@@ -222,6 +221,7 @@ export const PROVIDER_ICON_CATALOG = {
   cloudflare: CloudflareIcon,
   cohere: CohereIcon,
   comfyui: ComfyuiIcon,
+  commandcode: CommandcodeIcon,
   composio: ComposioIcon,
   coze: CozeIcon,
   dangbei: DangbeiIcon,

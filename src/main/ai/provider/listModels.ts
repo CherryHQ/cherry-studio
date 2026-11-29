@@ -63,9 +63,9 @@ import {
   isSupportedVertexPublisherModel
 } from './listModels/vertex'
 import {
-  AceDataCloudModelsResponseSchema,
   AIHubMixModelsResponseSchema,
   AnthropicModelsResponseSchema,
+  CommandCodeModelsResponseSchema,
   CopilotModelsResponseSchema,
   GeminiModelsResponseSchema,
   LMStudioModelsResponseSchema,
@@ -1029,6 +1029,73 @@ function resolvePoeChatEndpointTypes(
   return preferred?.length ? [...new Set(preferred)] : declared
 }
 
+function resolveCommandCodeChatEndpointTypes(
+  supportedEndpoints: readonly string[] | undefined,
+  registryEndpointTypes?: readonly EndpointType[]
+): EndpointType[] | undefined {
+  if (!supportedEndpoints?.length) {
+    return registryEndpointTypes?.length ? [...registryEndpointTypes] : [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+  }
+
+  const routeToEndpointType = (route: string): EndpointType | undefined => {
+    // Live catalog advertises short routes (`/messages`, `/chat/completions`,
+    // `/responses`); accept the `/v1`-prefixed and bare forms too so a
+    // catalog or proxy variant cannot silently fall back to chat.
+    const normalized = route.trim().toLowerCase().replace(/\/+$/, '')
+    if (normalized === '/messages' || normalized === '/v1/messages' || normalized === 'messages') {
+      return ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    }
+    if (normalized === '/responses' || normalized === '/v1/responses' || normalized === 'responses') {
+      return ENDPOINT_TYPE.OPENAI_RESPONSES
+    }
+    if (
+      normalized === '/chat/completions' ||
+      normalized === '/v1/chat/completions' ||
+      normalized === 'chat/completions'
+    ) {
+      return ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    }
+    return undefined
+  }
+
+  // Preserve the catalog's advertised order (chat first for multi-endpoint
+  // models) so only Messages-only models move off the provider default.
+  const declared = dedup(
+    supportedEndpoints.map(routeToEndpointType).filter((endpoint): endpoint is EndpointType => Boolean(endpoint)),
+    (endpoint) => endpoint
+  )
+  if (!declared.length) return undefined
+
+  const preferred = registryEndpointTypes?.filter((endpoint) => declared.includes(endpoint))
+  return preferred?.length ? [...new Set(preferred)] : declared
+}
+
+const commandCodeFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.commandcode),
+  fetch: async (provider, signal) => {
+    const modelsUrl =
+      provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ??
+      `${formatApiHost(getBaseUrl(provider))}/models`
+    const response = await getFromApi({
+      url: modelsUrl,
+      headers: defaultHeaders(provider),
+      responseSchema: CommandCodeModelsResponseSchema,
+      abortSignal: signal
+    })
+    return listing(
+      dedup(response.data, (m) => m.id).map((m) => {
+        const { registryOverride } = providerRegistryService.resolveModel(provider, m.id)
+        return toModel(m.id, provider, {
+          name: m.name || m.id,
+          ownedBy: m.owned_by,
+          ...(m.context_length ? { contextWindow: m.context_length } : {}),
+          endpointTypes: resolveCommandCodeChatEndpointTypes(m.supported_endpoints, registryOverride?.endpointTypes)
+        })
+      })
+    )
+  }
+}
+
 const poeFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.poe),
   fetch: async (provider, signal) => {
@@ -1047,63 +1114,6 @@ const poeFetcher: ModelFetcher = {
           ownedBy: m.owned_by,
           endpointTypes: resolvePoeChatEndpointTypes(m.supported_endpoints, registryOverride?.endpointTypes)
         })
-      })
-    )
-  }
-}
-
-const aceDataCloudFetcher: ModelFetcher = {
-  match: (provider) =>
-    matchesPreset(provider, SystemProviderIds.acedatacloud) &&
-    formatApiHost(getBaseUrl(provider)) === 'https://api.acedata.cloud/v1',
-  fetch: async (provider, signal) => {
-    const headers = { ...defaultHeaders(provider) }
-    for (const key of Object.keys(headers)) if (key.toLowerCase() === 'x-api-key') delete headers[key]
-    const [catalog, available] = await Promise.all([
-      getFromApi({
-        url: 'https://platform.acedata.cloud/api/v1/models/?type=chat',
-        responseSchema: AceDataCloudModelsResponseSchema,
-        abortSignal: signal
-      }),
-      getFromApi({
-        url: 'https://api.acedata.cloud/v1/models',
-        headers,
-        responseSchema: OpenAIModelsResponseSchema,
-        abortSignal: signal
-      })
-    ])
-    const ids = new Set(available.data.map((model) => model.id))
-    const protocols = [
-      ['chat_completions', '/v1/chat/completions', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
-      ['responses', '/v1/responses', ENDPOINT_TYPE.OPENAI_RESPONSES],
-      ['messages', '/v1/messages', ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
-    ] as const
-    return listing(
-      dedup(catalog.data, (model) => model.id).flatMap((model) => {
-        if (model.type !== 'chat' || !ids.has(model.id)) return []
-        const endpointTypes = protocols
-          .filter(([protocol, path]) =>
-            model.endpoints.some(
-              (endpoint) =>
-                endpoint.protocol === protocol &&
-                endpoint.path === path &&
-                endpoint.auth === 'bearer' &&
-                endpoint.base_url ===
-                  (protocol === 'messages' ? 'https://api.acedata.cloud' : 'https://api.acedata.cloud/v1')
-            )
-          )
-          .map(([, , endpoint]) => endpoint)
-        if (!endpointTypes.length) return []
-        return [
-          toModel(model.id, provider, {
-            endpointTypes,
-            inputModalities: model.capabilities.includes('vision') ? [MODALITY.TEXT, MODALITY.IMAGE] : [MODALITY.TEXT],
-            capabilities: [
-              ...(model.capabilities.includes('reasoning') ? [MODEL_CAPABILITY.REASONING] : []),
-              ...(model.capabilities.includes('vision') ? [MODEL_CAPABILITY.IMAGE_RECOGNITION] : [])
-            ]
-          })
-        ]
       })
     )
   }
@@ -1299,7 +1309,7 @@ const fetchers: ModelFetcher[] = [
   huggingFaceFetcher,
   openAIFetcher,
   poeFetcher,
-  aceDataCloudFetcher,
+  commandCodeFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 
