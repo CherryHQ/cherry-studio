@@ -481,7 +481,7 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
                 <span>{t('settings.provider.more_endpoints.add')}</span>
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="start" className="w-56 p-1.5">
+            <PopoverContent asChild align="start" className="w-56 p-1.5">
               <MenuList menu>
                 {addableEndpointTypes.map((type) => (
                   <MenuItem

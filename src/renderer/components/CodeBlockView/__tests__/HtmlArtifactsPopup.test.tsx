@@ -95,7 +95,7 @@ describe('HtmlArtifactsPopup', () => {
     const menu = screen.getByRole('menu')
     const controlled = trigger.getAttribute('aria-controls')
     expect(controlled).toBeTruthy()
-    expect(document.getElementById(controlled as string)).toContainElement(menu)
+    expect(document.getElementById(controlled as string)).toBe(menu)
   })
 
   it('renders a script-less frame and keeps capture available for an inert fragment', () => {

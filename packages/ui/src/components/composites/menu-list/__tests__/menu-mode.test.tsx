@@ -7,6 +7,7 @@ import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { Popover, PopoverContent, PopoverTrigger } from '../../../primitives/popover'
 import { MenuItem, MenuList } from '../menu-item'
 
 describe('MenuList menu mode', () => {
@@ -96,21 +97,55 @@ describe('MenuList menu mode', () => {
     expect(screen.getByRole('menuitem', { name: 'Gamma' })).toHaveFocus()
   })
 
-  it('does not intercept typing inside an embedded search input', async () => {
+  it('does not intercept typing, Home or End inside an input embedded in the menu', async () => {
     const user = userEvent.setup()
     render(
-      <div>
+      <MenuList menu>
         <input aria-label="Filter" />
-        <MenuList menu autoFocusItem={false}>
-          <MenuItem label="Beta" />
-        </MenuList>
-      </div>
+        <MenuItem label="Beta" />
+      </MenuList>
     )
     const input = screen.getByLabelText('Filter')
     await user.click(input)
-    await user.keyboard('b')
+    await user.keyboard('b{Home}{End}{ArrowDown}')
     expect(input).toHaveValue('b')
-    expect(screen.getByRole('menuitem', { name: 'Beta' })).not.toHaveFocus()
+    expect(input).toHaveFocus()
+  })
+
+  it.each(['', 'true', 'plaintext-only'])(
+    'does not intercept typing inside a contenteditable="%s" element in the menu',
+    async (value) => {
+      const user = userEvent.setup()
+      render(
+        <MenuList menu>
+          <div aria-label="Editor" contentEditable={(value || 'true') as 'true'} data-value={value} />
+          <MenuItem label="Beta" />
+        </MenuList>
+      )
+      const editor = screen.getByLabelText('Editor') as HTMLElement
+      // jsdom does not compute isContentEditable, so mirror what a browser reports.
+      Object.defineProperty(editor, 'isContentEditable', { value: true })
+      editor.focus()
+      await user.keyboard('b')
+      expect(screen.getByRole('menuitem', { name: 'Beta' })).not.toHaveFocus()
+    }
+  )
+
+  it('lets typeahead match the first item when no item is focused', async () => {
+    const user = userEvent.setup()
+    render(
+      <div>
+        <button type="button">outside</button>
+        <MenuList menu tabIndex={-1}>
+          <MenuItem label="Sync" />
+          <MenuItem label="Save" />
+        </MenuList>
+      </div>
+    )
+    // The list only sees keys that bubble from inside it, so focus the menu element itself.
+    screen.getByRole('menu').focus()
+    await user.keyboard('s')
+    expect(screen.getByRole('menuitem', { name: 'Sync' })).toHaveFocus()
   })
 
   it('keeps caller key handlers working alongside menu navigation', async () => {
@@ -245,5 +280,45 @@ describe('MenuList preserved behavior', () => {
     expect(ref).toHaveBeenCalledTimes(1)
     view.unmount()
     expect(dispose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('MenuList as the Popover content element', () => {
+  it('makes the trigger control the element that has role="menu"', async () => {
+    const user = userEvent.setup()
+    render(
+      <Popover>
+        <PopoverTrigger aria-haspopup="menu">Open</PopoverTrigger>
+        <PopoverContent asChild>
+          <MenuList menu>
+            <MenuItem label="Alpha" />
+          </MenuList>
+        </PopoverContent>
+      </Popover>
+    )
+    const trigger = screen.getByRole('button', { name: 'Open' })
+    await user.click(trigger)
+    const menu = screen.getByRole('menu')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(document.getElementById(trigger.getAttribute('aria-controls') as string)).toBe(menu)
+  })
+
+  it('keeps arrow keys working after a click on the menu padding', async () => {
+    const user = userEvent.setup()
+    render(
+      <Popover defaultOpen>
+        <PopoverTrigger aria-haspopup="menu">Open</PopoverTrigger>
+        <PopoverContent asChild>
+          <MenuList menu>
+            <MenuItem label="Alpha" />
+            <MenuItem label="Beta" />
+          </MenuList>
+        </PopoverContent>
+      </Popover>
+    )
+    const menu = screen.getByRole('menu')
+    await user.click(menu)
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('menuitem', { name: 'Alpha' })).toHaveFocus()
   })
 })

@@ -78,6 +78,7 @@ const CherryInSettings: FC<CherryInSettingsProps> = ({ providerId }) => {
         />
       </PopoverTrigger>
       <PopoverContent
+        asChild
         align="start"
         sideOffset={4}
         className="w-(--radix-popover-trigger-width) rounded-lg border-[0.5px] border-border bg-popover p-1.5 text-popover-foreground shadow-lg">

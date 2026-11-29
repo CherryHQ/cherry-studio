@@ -289,7 +289,7 @@ const McpServersList: FC = () => {
                     />
                   </button>
                 </PopoverTrigger>
-                <PopoverContent align="start" side="bottom" className="w-auto min-w-36 p-1">
+                <PopoverContent asChild align="start" side="bottom" className="w-auto min-w-36 p-1">
                   <MenuList menu className="gap-1">
                     {FILTER_OPTIONS.map((option) => (
                       <MenuItem

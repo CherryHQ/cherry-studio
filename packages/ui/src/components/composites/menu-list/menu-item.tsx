@@ -135,13 +135,11 @@ type MenuListProps = React.ComponentProps<'div'> & {
    * the surrounding Popover (Refs #25724).
    */
   menu?: boolean
-  /** Focus the first enabled item on mount. Defaults to true in menu mode. */
-  autoFocusItem?: boolean
 }
 
 const TYPEAHEAD_RESET_MS = 500
 
-function MenuList({ className, menu = false, autoFocusItem = true, onKeyDown, ref, ...props }: MenuListProps) {
+function MenuList({ className, menu = false, role, onKeyDown, ref, ...props }: MenuListProps) {
   const listRef = React.useRef<HTMLDivElement | null>(null)
   const typeaheadRef = React.useRef({ chars: '', lastAt: 0 })
 
@@ -182,6 +180,10 @@ function MenuList({ className, menu = false, autoFocusItem = true, onKeyDown, re
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     onKeyDown?.(event)
     if (!menu || event.defaultPrevented) return
+    // Never steal keys from an editable element embedded in the menu (for
+    // example a search field in a filter menu).
+    const target = event.target as HTMLElement | null
+    if (target?.isContentEditable || target?.closest('input, textarea')) return
     // A portaled menu still bubbles through its React owners (for example
     // cmdk). Keep native button activation, but do not activate an owner row.
     if (event.key === 'Enter' || event.key === ' ') {
@@ -208,11 +210,8 @@ function MenuList({ className, menu = false, autoFocusItem = true, onKeyDown, re
       default:
         break
     }
-    // Single-character typeahead. Never steal input from an editable element
-    // (for example a search field embedded in a filter menu).
+    // Single-character typeahead.
     if (event.key.length !== 1 || event.metaKey || event.ctrlKey || event.altKey) return
-    const target = event.target as HTMLElement | null
-    if (target?.closest('input, textarea, [contenteditable="true"]')) return
     const now = Date.now()
     const state = typeaheadRef.current
     state.chars = now - state.lastAt > TYPEAHEAD_RESET_MS ? event.key : state.chars + event.key
@@ -224,8 +223,10 @@ function MenuList({ className, menu = false, autoFocusItem = true, onKeyDown, re
     }
     const query = state.chars.toLowerCase()
     const items = menuItems()
-    const start = Math.max(items.indexOf(document.activeElement as HTMLElement), 0)
-    const ordered = [...items.slice(start + (state.chars.length > 1 ? 0 : 1)), ...items.slice(0, start + 1)]
+    const activeIndex = items.indexOf(document.activeElement as HTMLElement)
+    // With no focused item the search starts at the first one, so items[0] can match.
+    const start = activeIndex === -1 ? 0 : activeIndex + (state.chars.length > 1 ? 0 : 1)
+    const ordered = [...items.slice(start), ...items.slice(0, start)]
     const match = ordered.find((item) => item.textContent?.trim().toLowerCase().startsWith(query))
     if (match) {
       event.preventDefault()
@@ -234,18 +235,20 @@ function MenuList({ className, menu = false, autoFocusItem = true, onKeyDown, re
   }
 
   React.useEffect(() => {
-    if (menu && autoFocusItem) menuItems()[0]?.focus({ preventScroll: true })
-  }, [menu, autoFocusItem, menuItems])
+    if (menu) menuItems()[0]?.focus({ preventScroll: true })
+  }, [menu, menuItems])
 
   return (
     <MenuListMenuContext.Provider value={menu}>
       <div
         ref={menu ? setRefs : ref}
-        role={menu ? 'menu' : undefined}
         data-slot="menu-list"
         className={cn('flex flex-col gap-1', className)}
         onKeyDown={handleKeyDown}
         {...props}
+        // After the spread, so a wrapper that merges its own role into this element (for
+        // example Radix `PopoverContent asChild`, which sets role="dialog") cannot override it.
+        role={menu ? 'menu' : role}
       />
     </MenuListMenuContext.Provider>
   )
