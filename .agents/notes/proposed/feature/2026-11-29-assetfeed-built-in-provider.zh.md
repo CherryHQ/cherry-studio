@@ -23,7 +23,7 @@ AssetFeed 通过兼容 OpenAI 的 API 提供一个嵌入模型和一个重排序
 - 元数据：`website.apiKey` (https://assetfeed.com/api-keys), `website.docs` (https://assetfeed.com/models/embeddings), `website.models` (https://assetfeed.com/models), `website.official` (https://assetfeed.com), 以及 AssetFeed 徽标。
 - 注册：提供商和创建者必须添加到两个静态目录索引中，即 `packages/provider-registry/src/creators/index.ts`（导入并添加条目，与 `voyage` 相同）和 `packages/provider-registry/src/providers/index.ts`（导入并添加条目，与 `p_voyageai` 相同）。Agent Note 目录没有需要更新的索引文件；本说明按现状即可通过文档索引和配对检查。
 - 不在范围内：OCR（`assetfeed/assetfeed-ocr-v1`，带图片内容的 `POST /chat/completions`）。Cherry Studio 没有可放置聊天式 OCR 模型的位置：图片转文字由 `src/main/features/fileProcessing/processors/registry.ts` 中固定的处理器完成。新增此类入口需另立 Spec。AssetFeed 的其他服务（AI 检测器、分类器、MCP 服务器）同样不在范围内。
-- 不提议新增运行时、适配器族、端点类型、存储结构或目录生成器改动。文件范围与 AC4 至 AC7 一致：`packages/provider-registry/src/creators/assetfeed.ts`、`src/providers/assetfeed.ts` 以及两个索引文件 `src/creators/index.ts` 和 `src/providers/index.ts` (AC1、AC7)；`src/main/ai/AiService.ts`（`AiEmbedRequest` 上可选的 `inputType`，以及适用 64 个输入上限的嵌入路径，AC4 和 AC5）；`src/main/ai/provider/config.ts`（AssetFeed 提供商设置，包含写入 `input_type` 的 `fetch` 包装和单次调用上限，AC4 和 AC5）；`src/main/features/knowledge/pipeline/indexing/embed.ts`（`embedKnowledgeQuery` 设置 `query`，AC5）；`src/main/features/knowledge/pipeline/indexing/rerank.ts`（100 个候选的上限，AC6）；渲染进程中现有提供商图标位置里的 AssetFeed 徽标 (AC7)；以及每个被改动文件旁的测试。`data/*.json` 通过重新生成得到，不手工编辑。
+- 不提议新增运行时、适配器族、端点类型、存储结构或目录生成器改动。文件范围与 AC4 至 AC7 一致：`packages/provider-registry/src/creators/assetfeed.ts`、`src/providers/assetfeed.ts` 以及两个索引文件 `src/creators/index.ts` 和 `src/providers/index.ts` (AC1、AC7)；`src/main/ai/AiService.ts`（`AiEmbedRequest` 上可选的 `inputType`，以及 `embedMany` 中 AssetFeed 专用的包装，把输入按每批 64 个拆分，AC4 和 AC5）；`src/main/ai/provider/config.ts`（AssetFeed 提供商设置，包含写入 `input_type` 的 `fetch` 包装，AC5）；`src/main/features/knowledge/pipeline/indexing/embed.ts`（`embedKnowledgeQuery` 设置 `query`，AC5）；`src/main/features/knowledge/pipeline/indexing/rerank.ts`（100 个候选的上限，AC6）；渲染进程中现有提供商图标位置里的 AssetFeed 徽标 (AC7)；以及每个被改动文件旁的测试。`data/*.json` 通过重新生成得到，不手工编辑。
 
 来源：[嵌入模型](https://assetfeed.com/models/embeddings), [重排序模型](https://assetfeed.com/models/reranker)。实施时应重新核实这些外部事实。
 
@@ -36,7 +36,7 @@ AssetFeed 通过兼容 OpenAI 的 API 提供一个嵌入模型和一个重排序
 - AC1 — 全球版列出 AssetFeed，基础 URL 为 `https://api.assetfeed.com/api/v1/models`，包含上述 API 密钥、文档和模型链接，且恰好有这两个模型；其他版本和提供商保持不变 (verification: unit)
 - AC2 — `assetfeed/assetfeed-embed-v1` 解析为 `embedding` 能力，`assetfeed/assetfeed-rerank-v1` 解析为 `rerank` 能力，请求 ID 准确，且均不带聊天能力 (verification: unit)
 - AC3 — 使用该嵌入模型创建的知识库会记录探测到的维度 (verification: unit)
-- AC4 — AssetFeed 的每条嵌入路径（索引、查询、维度探测、健康检查）都按每次请求最多 64 个输入拆分：150 个值产生三次请求，分别为 64、64 和 22 个 (verification: unit)
+- AC4 — AssetFeed 的每条嵌入路径（索引、查询、维度探测、健康检查）都由 `AiService.embedMany` 中 AssetFeed 专用的包装按每次请求最多 64 个输入拆分，因为固定版本的 `@ai-sdk/openai-compatible@2.0.72` 工厂不会把提供商设置中的 `maxEmbeddingsPerCall` 传给模型：请求边界上的测试看到 150 个值被分成三次请求，分别为 64、64 和 22 个 (verification: unit)
 - AC5 — 知识库搜索以 `input_type: "query"` 嵌入查询，索引发送 `input_type: "document"` 或省略该字段；其他提供商的嵌入请求不变 (verification: unit)
 - AC6 — 使用该重排序模型的知识库搜索会向 `/rerank` 发送 `{model, query, documents, top_n}`，即使向量搜索返回更多结果也最多发送 100 个文档，并按 `relevance_score` 对结果排序 (verification: unit)
 - AC7 — 提供商设置和模型选择器中，AssetFeed 的徽标、显示名称及生成的目录消费端保持一致，且提供商和创建者出现在两个目录索引中 (verification: renderer)
