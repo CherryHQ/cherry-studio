@@ -34,7 +34,7 @@ describe('ActionMenu', () => {
     const onClose = vi.fn()
     render(<ActionMenu show position={{ x: 10, y: 10 }} items={items} onClose={onClose} />)
     await user.click(screen.getByRole('menuitem', { name: 'Delete row' }))
-    expect(items[2]!.onClick).toHaveBeenCalledTimes(1)
+    expect(items[2].onClick).toHaveBeenCalledTimes(1)
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
