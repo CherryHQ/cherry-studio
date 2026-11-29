@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { SelectDropdown } from '../index'
 
@@ -178,14 +178,17 @@ describe('SelectDropdown', () => {
 })
 
 describe('SelectDropdown removable rows', () => {
-  it('exposes Remove as an independently named action outside the option semantics', () => {
+  it('keeps the listbox children valid: Remove is a mouse-only affordance hidden from assistive technology', () => {
     const onRemove = vi.fn()
     render(<SelectDropdown {...defaultProps} selectedId="1" onRemove={onRemove} removeLabel="Remove" />)
     fireEvent.click(screen.getByRole('combobox'))
 
-    const removeButtons = screen.getAllByRole('button', { name: 'Remove' })
+    expect(screen.queryAllByRole('button', { name: 'Remove' })).toHaveLength(0)
+    const removeButtons = screen.getAllByLabelText('Remove')
     expect(removeButtons).toHaveLength(items.length)
     for (const button of removeButtons) {
+      expect(button).toHaveAttribute('aria-hidden', 'true')
+      expect(button).toHaveAttribute('tabindex', '-1')
       expect(button.closest('[role="option"]')).toBeNull()
     }
     fireEvent.click(removeButtons[0])
@@ -193,6 +196,52 @@ describe('SelectDropdown removable rows', () => {
     // The option itself still selects on click.
     fireEvent.click(screen.getByRole('option', { name: 'Beta' }))
     expect(defaultProps.onSelect).toHaveBeenCalledWith('2')
+  })
+
+  it('does not take focus from the combobox when Remove is pressed with the mouse', () => {
+    render(<SelectDropdown {...defaultProps} onRemove={vi.fn()} removeLabel="Remove" />)
+    const trigger = screen.getByRole('combobox')
+    fireEvent.click(trigger)
+    trigger.focus()
+    const notPrevented = fireEvent.mouseDown(screen.getAllByLabelText('Remove')[0])
+    expect(notPrevented).toBe(false)
+    expect(trigger).toHaveFocus()
+  })
+
+  it('removes the active option with Delete or Backspace from the combobox', () => {
+    const onRemove = vi.fn()
+    render(<SelectDropdown {...defaultProps} onRemove={onRemove} removeLabel="Remove" />)
+    const trigger = screen.getByRole('combobox')
+    fireEvent.click(trigger)
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    fireEvent.keyDown(trigger, { key: 'Delete' })
+    expect(onRemove).toHaveBeenLastCalledWith('2')
+    fireEvent.keyDown(trigger, { key: 'Backspace' })
+    expect(onRemove).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not treat Delete as typeahead or removal when onRemove is absent', () => {
+    render(<SelectDropdown {...defaultProps} />)
+    const trigger = screen.getByRole('combobox')
+    fireEvent.click(trigger)
+    const before = trigger.getAttribute('aria-activedescendant')
+    fireEvent.keyDown(trigger, { key: 'Delete' })
+    expect(trigger.getAttribute('aria-activedescendant')).toBe(before)
+  })
+
+  it('keeps the active option when the items array changes while open, and clamps it after a removal', () => {
+    const { rerender } = render(<SelectDropdown {...defaultProps} selectedId="1" onRemove={vi.fn()} />)
+    const trigger = screen.getByRole('combobox')
+    fireEvent.click(trigger)
+    fireEvent.keyDown(trigger, { key: 'End' })
+    const lastId = screen.getAllByRole('option')[2].id
+    expect(trigger).toHaveAttribute('aria-activedescendant', lastId)
+
+    rerender(<SelectDropdown {...defaultProps} items={[...items]} selectedId="1" onRemove={vi.fn()} />)
+    expect(trigger).toHaveAttribute('aria-activedescendant', lastId)
+
+    rerender(<SelectDropdown {...defaultProps} items={items.slice(0, 2)} selectedId="1" onRemove={vi.fn()} />)
+    expect(trigger).toHaveAttribute('aria-activedescendant', screen.getAllByRole('option')[1].id)
   })
 })
 
@@ -202,7 +251,7 @@ describe('SelectDropdown virtualization', () => {
   beforeAll(() => {
     sizeSpy = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(280)
   })
-  afterEach(() => {
+  afterAll(() => {
     sizeSpy.mockRestore()
   })
 

@@ -167,12 +167,21 @@ export function SelectDropdown<T extends { id: string }>({
 
   const optionId = (index: number) => `${listboxId}-option-${index}`
 
+  // Initialize the active row once per open. A new `items` reference while open (for example after a
+  // removal) must not jump the highlight back to the selected row.
+  const openInitializedRef = useRef(false)
   useEffect(() => {
     if (!open) {
+      openInitializedRef.current = false
       setActiveIndex(-1)
       typeaheadRef.current = { text: '', at: 0 }
       return
     }
+    if (openInitializedRef.current) {
+      setActiveIndex((current) => Math.min(current, items.length - 1))
+      return
+    }
+    openInitializedRef.current = true
     const selectedIndex = items.findIndex((item) => item.id === selectedId)
     setActiveIndex(selectedIndex >= 0 ? selectedIndex : items.length > 0 ? 0 : -1)
   }, [open, items, selectedId])
@@ -209,6 +218,15 @@ export function SelectDropdown<T extends { id: string }>({
         return
       case 'End':
         move(items.length - 1)
+        return
+      case 'Delete':
+      case 'Backspace':
+        // Keyboard path for the row's Remove affordance, which is mouse-only (the listbox can only
+        // contain options).
+        if (onRemove && activeIndex >= 0 && items[activeIndex]) {
+          event.preventDefault()
+          onRemove(items[activeIndex].id)
+        }
         return
       case 'Enter':
       case ' ':
@@ -259,9 +277,10 @@ export function SelectDropdown<T extends { id: string }>({
       }
     }
     if (onRemove) {
-      // The Remove button is a sibling of the option, never a descendant:
-      // option children are presentational to assistive technology, so a
-      // nested button would not be an independently discoverable action.
+      // The Remove button is a sibling of the option, never a descendant, and is hidden from assistive
+      // technology: a listbox may only contain options. Keyboard users remove the active option with
+      // Delete or Backspace. The button keeps focus on the combobox when clicked, so removing a row never
+      // drops focus to the body.
       return (
         <div className="flex items-center gap-1 rounded-md pr-1">
           <div
@@ -280,6 +299,9 @@ export function SelectDropdown<T extends { id: string }>({
           <button
             type="button"
             aria-label={removeLabel}
+            aria-hidden="true"
+            tabIndex={-1}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => onRemove(item.id)}
             className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
             <X size={10} />

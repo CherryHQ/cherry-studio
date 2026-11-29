@@ -76,8 +76,6 @@ const Selector = <V extends string | number>({
   const { t } = useTranslation()
   const popoverPlacement = placementMap[placement]
   const listboxId = useId()
-  const listboxRef = useRef<HTMLDivElement | null>(null)
-  const triggerRef = useRef<HTMLButtonElement | null>(null)
   const optionElementsRef = useRef(new Map<number, HTMLElement>())
   const typeaheadRef = useRef({ text: '', at: 0 })
 
@@ -298,7 +296,6 @@ const Selector = <V extends string | number>({
     <Popover open={open && !disabled} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <Button
-          ref={triggerRef}
           variant="secondary"
           size="sm"
           role="combobox"
@@ -331,7 +328,6 @@ const Selector = <V extends string | number>({
           type="auto"
           className="max-h-[min(20rem,calc(var(--radix-popover-content-available-height)-0.5rem))]"
           viewportProps={{
-            ref: listboxRef,
             id: listboxId,
             role: 'listbox',
             tabIndex: -1,
