@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next'
 import type { LucideProps } from 'lucide-react'
 import type { ForwardRefExoticComponent, RefAttributes } from 'react'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
@@ -161,8 +161,54 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
   const toolbarItems = getToolbarItems(enableImageInsertion, disabledCommands)
 
+  // WAI-ARIA toolbar pattern: the toolbar is a single Tab stop and Arrow/Home/End keys
+  // move between buttons with a roving tabindex. Disabled buttons are skipped.
+  const [rovingItemId, setRovingItemId] = useState<string | null>(null)
+  const buttonRefs = useRef(new Map<string, HTMLButtonElement>())
+
+  const focusableItems = toolbarItems.filter(
+    (item) => item.type !== 'divider' && item.icon && item.command && !getDisabledState(formattingState, item.command)
+  )
+  const tabStopItemId = focusableItems.some((item) => item.id === rovingItemId)
+    ? rovingItemId
+    : (focusableItems[0]?.id ?? null)
+
+  const moveFocusTo = (itemId: string | null) => {
+    if (!itemId) return
+    setRovingItemId(itemId)
+    buttonRefs.current.get(itemId)?.focus()
+  }
+
+  const handleToolbarKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (focusableItems.length === 0) return
+    const currentIndex = focusableItems.findIndex((item) => item.id === tabStopItemId)
+    let nextIndex: number | null = null
+    switch (event.key) {
+      case 'ArrowRight':
+        nextIndex = (currentIndex + 1) % focusableItems.length
+        break
+      case 'ArrowLeft':
+        nextIndex = (currentIndex - 1 + focusableItems.length) % focusableItems.length
+        break
+      case 'Home':
+        nextIndex = 0
+        break
+      case 'End':
+        nextIndex = focusableItems.length - 1
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+    moveFocusTo(focusableItems[nextIndex].id)
+  }
+
   return (
-    <ToolbarWrapper data-testid="rich-editor-toolbar">
+    <ToolbarWrapper
+      data-testid="rich-editor-toolbar"
+      role="toolbar"
+      aria-label={t('richEditor.toolbar.label')}
+      onKeyDown={handleToolbarKeyDown}>
       {toolbarItems.map((item) => {
         if (item.type === 'divider') {
           return <ToolbarDivider key={item.id} />
@@ -182,11 +228,22 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         // The update guard reads DOM focus, so toolbar presses must not blur the editor before commands run.
         const buttonElement = (
           <ToolbarButton
+            ref={(element: HTMLButtonElement | null) => {
+              if (element) {
+                buttonRefs.current.set(item.id, element)
+              } else {
+                buttonRefs.current.delete(item.id)
+              }
+            }}
             $active={isActive}
             data-active={isActive}
             disabled={isDisabled}
+            tabIndex={item.id === tabStopItemId ? 0 : -1}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => handleCommand(command)}
+            onClick={() => {
+              setRovingItemId(item.id)
+              handleCommand(command)
+            }}
             data-testid={`toolbar-${command}`}
             aria-label={tooltipText}
             aria-pressed={isActive}>

@@ -4141,6 +4141,7 @@
   "richEditor.toolbar.image": "이미지",
   "richEditor.toolbar.inlineMath": "인라인 수식",
   "richEditor.toolbar.italic": "기울임꼴",
+  "richEditor.toolbar.label": "서식 도구 모음",
   "richEditor.toolbar.link": "링크",
   "richEditor.toolbar.orderedList": "번호 목록",
   "richEditor.toolbar.paragraph": "문단",

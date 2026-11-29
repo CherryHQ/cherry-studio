@@ -4141,6 +4141,7 @@
   "richEditor.toolbar.image": "รูปภาพ",
   "richEditor.toolbar.inlineMath": "สมการในบรรทัด",
   "richEditor.toolbar.italic": "ตัวเอียง",
+  "richEditor.toolbar.label": "แถบเครื่องมือจัดรูปแบบ",
   "richEditor.toolbar.link": "ลิงก์",
   "richEditor.toolbar.orderedList": "รายการเรียงลำดับ",
   "richEditor.toolbar.paragraph": "ย่อหน้า",

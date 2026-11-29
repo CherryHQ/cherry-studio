@@ -4145,6 +4145,7 @@
   "richEditor.toolbar.image": "Obrázek",
   "richEditor.toolbar.inlineMath": "Řádková rovnice",
   "richEditor.toolbar.italic": "Kurzíva",
+  "richEditor.toolbar.label": "Panel nástrojů formátování",
   "richEditor.toolbar.link": "Odkaz",
   "richEditor.toolbar.orderedList": "Číslovaný seznam",
   "richEditor.toolbar.paragraph": "Odstavec",

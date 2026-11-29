@@ -4141,6 +4141,7 @@
   "richEditor.toolbar.image": "Bild",
   "richEditor.toolbar.inlineMath": "Inline-Mathematikformel",
   "richEditor.toolbar.italic": "Kursiv",
+  "richEditor.toolbar.label": "Formatierungs-Symbolleiste",
   "richEditor.toolbar.link": "Link",
   "richEditor.toolbar.orderedList": "Geordnete Liste",
   "richEditor.toolbar.paragraph": "Fließtext",

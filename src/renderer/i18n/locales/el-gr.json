@@ -4141,6 +4141,7 @@
   "richEditor.toolbar.image": "εικόνα",
   "richEditor.toolbar.inlineMath": "εντός γραμμής μαθηματικοί τύποι",
   "richEditor.toolbar.italic": "πλάγια",
+  "richEditor.toolbar.label": "Γραμμή εργαλείων μορφοποίησης",
   "richEditor.toolbar.link": "σύνδεσμος",
   "richEditor.toolbar.orderedList": "διατεταγμένη λίστα",
   "richEditor.toolbar.paragraph": "Παράγραφος",
