@@ -405,8 +405,9 @@ describe('clearCliConfig', () => {
     existing[ompAgentConfigPath] = [
       '# config comment',
       'theme: dark',
-      'defaultProvider: cherry-deepseek',
-      'defaultModel: deepseek-chat',
+      'modelRoles:',
+      '  default: cherry-deepseek/deepseek-chat',
+      '  smol: user-relay/small',
       ''
     ].join('\n')
 
@@ -415,7 +416,11 @@ describe('clearCliConfig', () => {
     expect(parseYaml(writes[ompModelsPath])).toEqual({
       providers: { 'user-relay': { baseUrl: 'https://relay.example.com' } }
     })
-    expect(parseYaml(writes[ompAgentConfigPath])).toEqual({ theme: 'dark' })
+    expect(writes[ompModelsPath]).toContain('# user-owned comment')
+    expect(parseYaml(writes[ompAgentConfigPath])).toEqual({
+      theme: 'dark',
+      modelRoles: { smol: 'user-relay/small' }
+    })
     expect(writes[ompAgentConfigPath]).toContain('# config comment')
   })
 
@@ -430,7 +435,7 @@ describe('clearCliConfig', () => {
       '      - id: deepseek-chat',
       ''
     ].join('\n')
-    existing[ompAgentConfigPath] = ['defaultProvider: cherry-deepseek', 'defaultModel: deepseek-chat', ''].join('\n')
+    existing[ompAgentConfigPath] = ['modelRoles:', '  default: cherry-deepseek/deepseek-chat', ''].join('\n')
 
     await clearCliConfig({ cliTool: CodeCli.OMP })
 

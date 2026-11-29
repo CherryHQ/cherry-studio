@@ -432,13 +432,12 @@ describe('writeCliConfigDraft', () => {
             baseUrl: 'https://api.deepseek.com/v1',
             api: 'openai-completions',
             apiKey: 'sk-secret',
-            models: [{ id: 'deepseek-chat', name: 'deepseek-chat', input: ['text'] }]
+            models: [{ id: 'deepseek-chat', name: 'deepseek-chat', reasoning: false, input: ['text'] }]
           }
         }
       })
       expect(parseYaml(getWritten('omp-settings'))).toEqual({
-        defaultProvider: 'cherry-DeepSeek',
-        defaultModel: 'deepseek-chat'
+        modelRoles: { default: 'cherry-DeepSeek/deepseek-chat' }
       })
     })
 
@@ -456,8 +455,7 @@ describe('writeCliConfigDraft', () => {
       if (!modelsContent || typeof modelsContent.content !== 'string') throw new Error('Expected OMP models file')
       expect(parseYaml(modelsContent.content).providers['cherry-Anthropic'].api).toBe('anthropic-messages')
       const settings = parseYaml(getWritten('omp-settings'))
-      expect(settings.defaultProvider).toBe('cherry-Anthropic')
-      expect(settings.defaultModel).toBe('claude-4')
+      expect(settings.modelRoles.default).toBe('cherry-Anthropic/claude-4')
     })
 
     it('preserves user-owned YAML presentation and replaces a stale Cherry provider and default', async () => {
@@ -471,8 +469,9 @@ describe('writeCliConfigDraft', () => {
       existing[ompAgentConfigPath] = [
         '# config comment',
         'theme: dark',
-        'defaultProvider: cherry-old',
-        'defaultModel: old-model',
+        'modelRoles:',
+        '  default: cherry-old/old-model',
+        '  smol: user-relay/small-model',
         ''
       ].join('\n')
       mockGet({
@@ -484,6 +483,7 @@ describe('writeCliConfigDraft', () => {
       await writeCliConfigDraft({ cliTool: CodeCli.OMP, modelId: 'deepseek::deepseek-chat' })
 
       const modelsContent = getWritten('omp-models')
+      expect(modelsContent).toContain('# user-owned comment')
       const parsedModels = parseYaml(modelsContent)
       expect(parsedModels.providers['cherry-old']).toBeUndefined()
       expect(parsedModels.providers['cherry-DeepSeek'].baseUrl).toBe('https://api.deepseek.com/v1')
@@ -492,8 +492,27 @@ describe('writeCliConfigDraft', () => {
       expect(configContent).toContain('# config comment')
       const parsedConfig = parseYaml(configContent)
       expect(parsedConfig.theme).toBe('dark')
-      expect(parsedConfig.defaultProvider).toBe('cherry-DeepSeek')
-      expect(parsedConfig.defaultModel).toBe('deepseek-chat')
+      expect(parsedConfig.modelRoles.default).toBe('cherry-DeepSeek/deepseek-chat')
+      expect(parsedConfig.modelRoles.smol).toBe('user-relay/small-model')
+    })
+
+    it('forwards provider headers to the OMP provider entry', async () => {
+      const providerWithHeaders = {
+        ...openaiCompatProvider,
+        settings: { extraHeaders: { 'X-Title': 'Cherry Studio', 'HTTP-Referer': 'https://cherry-ai.com' } }
+      } as unknown as Provider
+      mockGet({
+        '/providers/deepseek': () => providerWithHeaders,
+        '/providers/deepseek/api-keys': () => ({ keys: [enabledKey] }),
+        '/models/': () => null
+      })
+
+      await writeCliConfigDraft({ cliTool: CodeCli.OMP, modelId: 'deepseek::deepseek-chat' })
+
+      expect(parseYaml(getWritten('omp-models')).providers['cherry-DeepSeek'].headers).toEqual({
+        'X-Title': 'Cherry Studio',
+        'HTTP-Referer': 'https://cherry-ai.com'
+      })
     })
 
     it('round-trips the connection through extract and update without drift', async () => {
@@ -547,7 +566,7 @@ describe('writeCliConfigDraft', () => {
       expect(parseYaml(updatedConfig.content)).toEqual(parseYaml(draftConfig.content))
     })
 
-    it('reads the model from config.yml defaultModel when it points at the cherry provider', async () => {
+    it('reads the model from config.yml modelRoles.default when it points at the cherry provider', async () => {
       mockGet({
         '/providers/deepseek': () => openaiCompatProvider,
         '/providers/deepseek/api-keys': () => ({ keys: [enabledKey] }),
@@ -572,10 +591,41 @@ describe('writeCliConfigDraft', () => {
           label: 'Oh My Pi config.yml',
           path: ompAgentConfigPath,
           language: 'yaml',
-          content: 'defaultProvider: cherry-DeepSeek\ndefaultModel: deepseek-chat\n'
+          content: 'modelRoles:\n  default: cherry-DeepSeek/deepseek-chat\n'
         } as const
       ]
       expect(extractConnectionFromCliConfigDraft(CodeCli.OMP, [...draft])?.model).toBe('deepseek-chat')
+    })
+
+    it('prefers modelRoles.default over the first models.yml entry when they differ', async () => {
+      mockGet({
+        '/providers/deepseek': () => openaiCompatProvider,
+        '/providers/deepseek/api-keys': () => ({ keys: [enabledKey] }),
+        '/models/': () => null
+      })
+
+      await writeCliConfigDraft({ cliTool: CodeCli.OMP, modelId: 'deepseek::deepseek-chat' })
+
+      const files = vi.mocked(mocks.request).mock.calls.at(-1)?.[1].files as CliConfigWriteFile[]
+      const modelsFile = files.find((file) => file.target === 'omp-models')
+      if (!modelsFile || typeof modelsFile.content !== 'string') throw new Error('Expected OMP models file')
+      const draft = [
+        {
+          target: 'omp-models',
+          label: 'Oh My Pi models.yml',
+          path: ompModelsPath,
+          language: 'yaml',
+          content: modelsFile.content
+        } as const,
+        {
+          target: 'omp-settings',
+          label: 'Oh My Pi config.yml',
+          path: ompAgentConfigPath,
+          language: 'yaml',
+          content: 'modelRoles:\n  default: cherry-DeepSeek/other-model\n  smol: user/other\n'
+        } as const
+      ]
+      expect(extractConnectionFromCliConfigDraft(CodeCli.OMP, [...draft])?.model).toBe('other-model')
     })
 
     it('preserves the draft content on update when no config changes are supplied', async () => {
@@ -633,7 +683,7 @@ describe('writeCliConfigDraft', () => {
     })
 
     it('rejects the draft when the on-disk agent config cannot be parsed', async () => {
-      existing[ompAgentConfigPath] = 'defaultProvider: [unclosed\n'
+      existing[ompAgentConfigPath] = 'modelRoles: [unclosed\n'
       mockGet({
         '/providers/deepseek': () => openaiCompatProvider,
         '/providers/deepseek/api-keys': () => ({ keys: [enabledKey] }),
