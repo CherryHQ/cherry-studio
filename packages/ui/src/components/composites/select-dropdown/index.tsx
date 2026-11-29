@@ -168,7 +168,15 @@ export function SelectDropdown<T extends { id: string }>({
     activeElement?.scrollIntoView?.({ block: 'nearest' })
   }, [activeIndex])
 
-  const handleListboxKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+  const handleTriggerKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (!open) {
+      // Combobox pattern: ArrowDown/ArrowUp on the closed trigger open the popup.
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        setOpen(true)
+      }
+      return
+    }
     if (items.length === 0) return
     const move = (next: number) => {
       event.preventDefault()
@@ -284,6 +292,8 @@ export function SelectDropdown<T extends { id: string }>({
           aria-haspopup="listbox"
           aria-expanded={open}
           aria-controls={listboxId}
+          aria-activedescendant={open && activeIndex >= 0 ? optionId(activeIndex) : undefined}
+          onKeyDown={handleTriggerKeyDown}
           className={cn(
             'flex h-9 w-full items-center justify-between rounded-md border bg-transparent px-3 text-sm transition-colors hover:bg-muted/30',
             open ? 'border-primary/40 ring-1 ring-primary/15' : 'border-border-subtle',
@@ -309,8 +319,8 @@ export function SelectDropdown<T extends { id: string }>({
         role="listbox"
         id={listboxId}
         tabIndex={-1}
-        aria-activedescendant={activeIndex >= 0 ? optionId(activeIndex) : undefined}
-        onKeyDown={handleListboxKeyDown}
+        // DOM focus stays on the combobox trigger; the listbox is driven via aria-activedescendant.
+        onOpenAutoFocus={(event) => event.preventDefault()}
         style={{ width: 'var(--radix-popover-trigger-width)' }}
         className="rounded-md border border-border-subtle bg-popover p-1 shadow-lg">
         {items.length === 0 && emptyText ? (

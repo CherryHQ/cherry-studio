@@ -115,15 +115,6 @@ const Selector = <V extends string | number>({
     setOpen(nextOpen)
   }
 
-  const handleTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (disabled) return
-
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault()
-      setOpen((currentOpen) => !currentOpen)
-    }
-  }
-
   // Flattened selectable options in render order (group headers are not options).
   const flatOptions = useMemo(() => {
     const flat: SelectorOption<V>[] = []
@@ -158,8 +149,8 @@ const Selector = <V extends string | number>({
 
   const [activeIndex, setActiveIndex] = useState(-1)
 
-  // Opening the listbox moves focus into it and marks the selected (else first
-  // enabled) option active, per the listbox pattern.
+  // Opening the popup marks the selected (else first enabled) option active.
+  // DOM focus stays on the combobox trigger, which drives the listbox via aria-activedescendant.
   useEffect(() => {
     if (!open) {
       setActiveIndex(-1)
@@ -171,7 +162,6 @@ const Selector = <V extends string | number>({
     )
     const initialIndex = selectedIndex >= 0 && isEnabledIndex(selectedIndex) ? selectedIndex : findEnabledIndex(-1, 1)
     setActiveIndex(initialIndex)
-    listboxRef.current?.focus({ preventScroll: true })
   }, [open, flatOptions, selectedValues, isEnabledIndex, findEnabledIndex])
 
   useEffect(() => {
@@ -179,7 +169,16 @@ const Selector = <V extends string | number>({
     optionElementsRef.current.get(activeIndex)?.scrollIntoView?.({ block: 'nearest' })
   }, [activeIndex])
 
-  const handleListboxKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const handleTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (disabled) return
+    if (!open) {
+      // Combobox pattern: ArrowDown/ArrowUp (or Enter/Space) on the closed trigger open the popup.
+      if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        setOpen(true)
+      }
+      return
+    }
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       setActiveIndex((current) => findEnabledIndex(current, 1))
@@ -200,7 +199,6 @@ const Selector = <V extends string | number>({
     } else if (event.key === 'Escape') {
       event.preventDefault()
       setOpen(false)
-      triggerRef.current?.focus()
     } else if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
       const now = Date.now()
       const buffer = now - typeaheadRef.current.at < 1000 ? typeaheadRef.current.text + event.key : event.key
@@ -291,6 +289,7 @@ const Selector = <V extends string | number>({
           aria-controls={listboxId}
           aria-label={ariaLabel || accessibleLabel || undefined}
           aria-expanded={open && !disabled}
+          aria-activedescendant={open && !disabled && activeIndex >= 0 ? optionId(activeIndex) : undefined}
           aria-disabled={disabled || undefined}
           tabIndex={disabled ? -1 : 0}
           className={cn(
@@ -308,10 +307,8 @@ const Selector = <V extends string | number>({
       <PopoverContent
         align={popoverPlacement.align}
         side={popoverPlacement.side}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault()
-          listboxRef.current?.focus()
-        }}
+        // DOM focus stays on the combobox trigger.
+        onOpenAutoFocus={(event) => event.preventDefault()}
         className="w-auto min-w-(--radix-popover-trigger-width) p-1">
         <ScrollArea
           type="auto"
@@ -321,9 +318,7 @@ const Selector = <V extends string | number>({
             id: listboxId,
             role: 'listbox',
             tabIndex: -1,
-            'aria-multiselectable': multiple || undefined,
-            'aria-activedescendant': activeIndex >= 0 ? optionId(activeIndex) : undefined,
-            onKeyDown: handleListboxKeyDown
+            'aria-multiselectable': multiple || undefined
           }}>
           {renderOptions(options)}
         </ScrollArea>

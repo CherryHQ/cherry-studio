@@ -148,7 +148,33 @@ describe('Selector', () => {
     expect(screen.getByRole('combobox', { name: /system/i })).toBeInTheDocument()
   })
 
-  it('drives the listbox with arrows, Home/End and Enter, with focus inside the listbox', async () => {
+  it('opens the closed combobox with ArrowDown and keeps DOM focus on the trigger', async () => {
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <Selector
+        aria-label="Backup"
+        value={1}
+        onChange={onChange}
+        options={[
+          { label: 'Off', value: 0 },
+          { label: 'Every minute', value: 1 },
+          { label: 'Hourly', value: 2, disabled: true },
+          { label: 'Daily', value: 3 }
+        ]}
+      />
+    )
+
+    const combobox = screen.getByRole('combobox', { name: 'Backup' })
+    combobox.focus()
+    // ArrowDown on the closed trigger opens the popup; focus stays on the combobox.
+    await user.keyboard('{ArrowDown}')
+    await screen.findByRole('listbox')
+    expect(combobox).toHaveFocus()
+    expect(combobox).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('drives the listbox with arrows, Home/End and Enter, with focus on the combobox', async () => {
     const onChange = vi.fn()
     const user = userEvent.setup()
     render(
@@ -168,22 +194,22 @@ describe('Selector', () => {
     const combobox = screen.getByRole('combobox', { name: 'Backup' })
     await user.click(combobox)
 
-    // Focus moves into the listbox; the selected option is the active descendant.
-    const listbox = await screen.findByRole('listbox')
-    await waitFor(() => expect(listbox).toHaveFocus())
+    // Focus stays on the combobox; the selected option is the active descendant.
+    await screen.findByRole('listbox')
+    expect(combobox).toHaveFocus()
     const options = screen.getAllByRole('option')
-    expect(listbox).toHaveAttribute('aria-activedescendant', options[1].id)
+    expect(combobox).toHaveAttribute('aria-activedescendant', options[1].id)
     expect(options[1]).toHaveAttribute('data-active', 'true')
 
     // ArrowDown wraps around the disabled option; Home/End jump to the ends.
     await user.keyboard('{ArrowDown}')
-    expect(listbox).toHaveAttribute('aria-activedescendant', options[3].id)
+    expect(combobox).toHaveAttribute('aria-activedescendant', options[3].id)
     await user.keyboard('{ArrowDown}')
-    expect(listbox).toHaveAttribute('aria-activedescendant', options[0].id)
+    expect(combobox).toHaveAttribute('aria-activedescendant', options[0].id)
     await user.keyboard('{End}')
-    expect(listbox).toHaveAttribute('aria-activedescendant', options[3].id)
+    expect(combobox).toHaveAttribute('aria-activedescendant', options[3].id)
     await user.keyboard('{Home}')
-    expect(listbox).toHaveAttribute('aria-activedescendant', options[0].id)
+    expect(combobox).toHaveAttribute('aria-activedescendant', options[0].id)
 
     await user.keyboard('{ArrowDown}{Enter}')
     expect(onChange).toHaveBeenCalledWith(1)
@@ -208,20 +234,21 @@ describe('Selector', () => {
 
     const combobox = screen.getByRole('combobox', { name: 'Language' })
     await user.click(combobox)
-    const listbox = await screen.findByRole('listbox')
+    await screen.findByRole('listbox')
     const options = screen.getAllByRole('option')
 
+    expect(combobox).toHaveFocus()
     await user.keyboard('f')
-    expect(listbox).toHaveAttribute('aria-activedescendant', options[2].id)
+    expect(combobox).toHaveAttribute('aria-activedescendant', options[2].id)
 
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
 
     await user.click(combobox)
-    const reopened = await screen.findByRole('listbox')
+    await screen.findByRole('listbox')
     const reopenedOptions = screen.getAllByRole('option')
     await user.keyboard('c')
-    expect(reopened).toHaveAttribute('aria-activedescendant', reopenedOptions[1].id)
+    expect(combobox).toHaveAttribute('aria-activedescendant', reopenedOptions[1].id)
 
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
