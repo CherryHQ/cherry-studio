@@ -1983,3 +1983,37 @@ it('publishes an accepted autonomous reply when exit is recorded before its star
     g.wire.exit()
   }
 })
+
+it('terminates a placed model-backed slash reply exactly once when the process exits before its result', async () => {
+  const g = await gateWire()
+  g.wire.send(successResult(g.context.nativeThreadId!, g.wire.inputs[0].uuid!))
+  await g.test.wait('turn-complete')
+  g.test.events.length = 0
+  const requestId = randomUUID()
+  const command = (
+    g.connection as unknown as {
+      runSlashCommand(name: string, args: string, requestId: string, branchHead: string): Promise<unknown>
+    }
+  ).runSlashCommand('review', '', requestId, g.context.anchorMessageId!)
+  const commandResult = command.catch((error) => error)
+  await expect.poll(() => g.wire.inputs.length).toBe(2)
+  g.wire.send({
+    type: 'system',
+    subtype: 'status',
+    status: 'requesting',
+    session_id: g.context.nativeThreadId!,
+    uuid: randomUUID(),
+    user_message_uuid: requestId
+  } as never)
+  await g.test.wait('autonomous-turn-state', (event) => event.state === 'started')
+  g.fail()
+  g.wire.exit()
+  await expect.poll(() => g.test.events.filter((event) => event.type === 'error').length).toBe(1)
+  expect(g.test.events.find((event) => event.type === 'error')).toMatchObject({
+    type: 'error',
+    error: { name: 'ClaudeCodeProcessExitError', processExitCode: 7 }
+  })
+  expect(await commandResult).toBeInstanceOf(Error)
+  await gateDelay(350)
+  expect(g.test.events.filter((event) => event.type === 'error' || event.type === 'turn-complete')).toHaveLength(1)
+}, 10000)

@@ -677,6 +677,7 @@ export abstract class ClaudeSdkConnection<
       }
       if (event.input.facts.includes('placed') && !event.input.facts.includes('locally-handled')) {
         command.opened = true
+        this.processFailure?.beginAcceptedTurn()
         this.eventQueue.push({
           type: 'autonomous-turn-state',
           state: 'started',
