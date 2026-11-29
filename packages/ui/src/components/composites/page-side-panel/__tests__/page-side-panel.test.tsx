@@ -65,6 +65,17 @@ describe('PageSidePanel', () => {
       expect(content).toHaveClass('py-4')
     })
 
+    it('lets bounded-layout consumers keep a fixed-height body so inner lists scroll on their own', () => {
+      render(
+        <PageSidePanel open title="History" onClose={vi.fn()} bodyClassName="flex h-full min-h-0 flex-col">
+          <div>virtual list</div>
+        </PageSidePanel>
+      )
+      const content = document.querySelector('[data-slot="page-side-panel-body"]')!.firstElementChild!
+      expect(content).toHaveClass('h-full', 'min-h-0')
+      expect(content).not.toHaveClass('min-h-full')
+    })
+
     it('keeps the consumer bodyClassName override', () => {
       render(
         <PageSidePanel open title="Settings" onClose={vi.fn()} bodyClassName="pb-6">

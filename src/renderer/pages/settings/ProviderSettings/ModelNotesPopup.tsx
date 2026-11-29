@@ -65,7 +65,7 @@ const PopupContainer: FC<Props> = ({ providerId, open, resolve }) => {
       open={open}
       onClose={onCancel}
       footer={footer}
-      bodyClassName="flex min-h-0 flex-1 flex-col px-5 py-4">
+      bodyClassName="flex h-full min-h-0 flex-1 flex-col px-5 py-4">
       <div className="min-h-0 flex-1">
         <MarkdownEditor
           value={notes}
