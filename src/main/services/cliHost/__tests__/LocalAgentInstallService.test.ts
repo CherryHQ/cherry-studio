@@ -1183,5 +1183,38 @@ else process.exit(1);
       detail: state.env.VENDOR_NOTICE
     })
     expect(await readFile(existingPath, 'utf8')).toBe('broken placeholder')
+  it('repairs truncated managed DSH through BinaryManager on Code Install (#19313)', async () => {
+    // The Code page Install action for deepseek-harness owns recovery of a
+    // truncated managed install (missing dsh-scope). It must delegate to the
+    // managed path with its 30-min budget and peer-gated clean reinstall,
+    // not a system npm install that cannot see the managed tree.
+    const binaryManager = application.get('BinaryManager') as any
+    const installByName = vi.fn(async ({ name }: { name: string }) => {
+      expect(name).toBe('dsh')
+      state.managed.dsh = '/managed/dsh'
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, installByName })
+    const result = await new LocalAgentInstallService().install('deepseek-harness')
+    expect(installByName).toHaveBeenCalledWith({ name: 'dsh' })
+    expect(result).toMatchObject({ ok: true, reused: false, path: '/managed/dsh' })
+    expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+  })
+
+  it('uses the extended system budget with deterministic peer resolution for DSH fallback (#19313)', async () => {
+    // System-only DSH fallback (or BinaryManager-unavailable) still carries the
+    // 30-min budget and legacy-peer-deps opt-out so it does not truncate the
+    // same 455-package graph the managed path protects.
+    state.name = 'dsh'
+    const binaryManager = application.get('BinaryManager') as any
+    MockApplicationUtils.setService('BinaryManager', {
+      ...binaryManager,
+      installByName: vi.fn(async () => {
+        throw new Error('managed repair unavailable for system-only')
+      })
+    })
+    const result = await new LocalAgentInstallService().install('deepseek-harness', undefined, true)
+    expect(result).toMatchObject({ ok: true, reused: false })
+    const calls = await installCalls()
+    expect(calls).toEqual([['install', '--global', '@deepseek-ai/dsh']])
   })
 })

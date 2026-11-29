@@ -144,6 +144,14 @@ export function formatInstallErrorDetail(raw: string): string {
   return filtered.join('\n').trim().slice(-2000)
 }
 
+// DSH's 455-package graph needs ~12 min for resolution alone; the shared 15-min
+// system budget truncates downloads on Windows + AV and drops dsh-scope.
+// Managed repair uses BinaryManager's 30-minute budget, so system fallback for
+// DSH also gets the extended budget (#19313).
+const DSH_SYSTEM_INSTALL_TIMEOUT_MS = 30 * 60_000
+const isDshTarget = (preset: Pick<InstallTarget, 'id' | 'executable'>) =>
+  preset.id === 'deepseek-harness' || preset.executable === 'dsh'
+
 @Injectable('LocalAgentInstallService')
 @ServicePhase(Phase.Background)
 @DependsOn(['BinaryManager'])
@@ -594,6 +602,34 @@ export class LocalAgentInstallService extends BaseService {
   ): Promise<LocalAgentInstallResult> {
     const presetId = preset.id
     if (targetVersion && cliInstallers.has(preset.executable)) return { ok: false, reason: 'unsupported' }
+    // A truncated managed DSH install (missing dsh-scope) reports an active
+    // version, so a plain system reinstall cannot see it and the Code page
+    // Install button would never execute the managed repair it promises.
+    // Delegate the Code-owned Install action to BinaryManager's managed path
+    // (30-min budget, deterministic peer resolution, peer-gated clean
+    // reinstall) so the action users can take actually repairs the tree.
+    // System-only requests keep the legacy system path with the extended DSH
+    // budget below (#19313).
+    if (isDshTarget(preset) && !systemOnly) {
+      try {
+        this.abort.signal.throwIfAborted()
+        await refreshShellEnv()
+        const existing = await this.detect(preset, { systemOnly, includeIncompatible: !!targetVersion })
+        if (existing.source !== 'none' && !targetVersion) {
+          const env = await getRawShellEnv(this.abort.signal)
+          const failure = await this.ensureModelDependencies(preset, existing.path, env)
+          if (failure) return failure
+          application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
+          return { ok: true, reused: true, path: existing.path }
+        }
+        return await this.performManagedDshInstall(preset, targetVersion)
+      } catch (error) {
+        if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
+        const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
+        logger.warn('Managed DSH installation failed', { presetId, detail })
+        return { ok: false, reason: 'failed', detail }
+      }
+    }
     try {
       this.abort.signal.throwIfAborted()
       await refreshShellEnv()
@@ -753,6 +789,32 @@ export class LocalAgentInstallService extends BaseService {
     } catch {
       return false
     }
+  /**
+   * Repair a truncated managed DSH install through BinaryManager. The Code page
+   * Install button owns this action, so it must execute the managed repair
+   * (30-min budget, peer-gated clean reinstall) rather than a system npm
+   * install that cannot see the managed tree (#19313).
+   */
+  private async performManagedDshInstall(
+    preset: InstallTarget,
+    targetVersion: string | undefined
+  ): Promise<LocalAgentInstallResult> {
+    this.abort.signal.throwIfAborted()
+    try {
+      await application.get('BinaryManager').installByName({ name: 'dsh', ...(targetVersion ? { targetVersion } : {}) })
+    } catch (error) {
+      const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
+      logger.warn('Managed DSH repair failed', { presetId: preset.id, detail })
+      return { ok: false, reason: 'failed', detail }
+    }
+    await refreshShellEnv()
+    const detected = await this.detect(preset, {})
+    application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
+    if (detected.source === 'none') return { ok: false, reason: 'not_detected', manager: 'npm' }
+    const env = await getRawShellEnv(this.abort.signal)
+    const dependencyFailure = await this.ensureModelDependencies(preset, detected.path, env)
+    if (dependencyFailure) return dependencyFailure
+    return { ok: true, reused: false, path: detected.path }
   }
 
   private async ensureModelDependencies(preset: InstallTarget, executable: string, env: Record<string, string>) {
@@ -801,10 +863,27 @@ export class LocalAgentInstallService extends BaseService {
       manager: recipe.manager,
       package: recipe.package
     })
+    // DSH resolves ~455 packages (~12 min for resolution alone); a 15-min budget
+    // truncates downloads on Windows + AV and drops dsh-scope. The system
+    // fallback carries the same 30-min budget as the managed path, with
+    // deterministic peer resolution (the isolated HOME already blocks user
+    // .npmrc, but an explicit opt-out keeps future npm config from reintroducing
+    // legacy peer semantics) (#19313).
+    const isDsh = recipe.package.includes('@deepseek-ai/dsh')
+    const primaryTimeoutMs = isDsh ? DSH_SYSTEM_INSTALL_TIMEOUT_MS : 15 * 60_000
     const environments = await this.installEnvironments(recipe.manager, command, env)
     for (const [index, installEnv] of environments.entries()) {
       try {
-        await this.run(command, recipe.args, installEnv, installEnv === env ? 15 * 60_000 : 3 * 60_000)
+        const dshEnv =
+          isDsh && recipe.manager === 'npm'
+            ? {
+                ...installEnv,
+                NPM_CONFIG_LEGACY_PEER_DEPS: 'false',
+                NPM_CONFIG_FUND: 'false',
+                NPM_CONFIG_AUDIT: 'false'
+              }
+            : installEnv
+        await this.run(command, recipe.args, dshEnv, installEnv === env ? primaryTimeoutMs : 3 * 60_000)
         break
       } catch (error) {
         this.abort.signal.throwIfAborted()

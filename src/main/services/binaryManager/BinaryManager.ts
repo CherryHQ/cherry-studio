@@ -1473,6 +1473,13 @@ export class BinaryManager extends BaseService {
    * under the top package's own `node_modules`. The walk starts from the
    * launcher and from the top package's own entry so a nested host still
    * resolves and a missing peer still fails closed (#19313).
+   *
+   * A manifest alone is not proof: truncation can leave
+   * `@deepseek-ai/dsh-scope/package.json` while omitting its exported
+   * `lib/index.js`, which still throws `MODULE_NOT_FOUND` when
+   * `dsh-agent-loop` imports it. The peer directory must also expose a runtime
+   * entry, checked with the same filesystem-only probe so a same-process
+   * reinstall is observed immediately.
    */
   private hasRequiredRuntimeDependencies(tool: string, entryPath: string, installPath?: string): boolean {
     const required = MISE_REQUIRED_PEERS.get(tool)
@@ -1497,12 +1504,78 @@ export class BinaryManager extends BaseService {
     const peerDir =
       this.resolvePackageDirViaFilesystem(path.join(hostDir, 'package.json'), required.peer) ??
       this.resolvePackageDirFromTop(entryPath, installPath, topPackage, required.peer, hostDir)
-    if (peerDir) return true
-    logger.warn('Managed tool dependency tree is incomplete', {
-      tool,
-      ...required,
-      hostDir
-    })
+    if (!peerDir) {
+      logger.warn('Managed tool dependency tree is incomplete', {
+        tool,
+        ...required,
+        hostDir
+      })
+      return false
+    }
+    if (!this.hasPeerRuntimeEntry(peerDir)) {
+      logger.warn('Managed tool dependency tree is incomplete: peer entry missing', {
+        tool,
+        ...required,
+        hostDir,
+        peerDir
+      })
+      return false
+    }
+    return true
+  }
+
+  /**
+   * Whether a resolved peer directory still exposes the runtime entry its host
+   * imports. Filesystem-only (`readFileSync` + `existsSync`, never
+   * `createRequire`) so a same-process reinstall that restores the entry is
+   * observed without restarting the app (#19313).
+   */
+  private hasPeerRuntimeEntry(peerDir: string): boolean {
+    let manifest: { main?: unknown; exports?: unknown }
+    try {
+      manifest = JSON.parse(fs.readFileSync(path.join(peerDir, 'package.json'), 'utf-8')) as {
+        main?: unknown
+        exports?: unknown
+      }
+    } catch {
+      return false
+    }
+    const candidates: string[] = []
+    if (manifest && typeof manifest === 'object') {
+      if (typeof manifest.main === 'string' && manifest.main) candidates.push(manifest.main)
+      const exp = manifest.exports
+      if (typeof exp === 'string') candidates.push(exp)
+      else if (exp && typeof exp === 'object' && !Array.isArray(exp)) {
+        const dot = (exp as Record<string, unknown>)['.']
+        if (typeof dot === 'string') candidates.push(dot)
+        else if (dot && typeof dot === 'object' && !Array.isArray(dot)) {
+          for (const key of ['import', 'require', 'default']) {
+            const value = (dot as Record<string, unknown>)[key]
+            if (typeof value === 'string' && value) candidates.push(value)
+          }
+        }
+      }
+    }
+    // Conventional entries cover dsh-scope's `lib/index.js` plus generic
+    // layouts when the manifest omits an explicit entry.
+    candidates.push(
+      'lib/index.js',
+      'dist/index.js',
+      'index.js',
+      'lib/index.cjs',
+      'dist/index.cjs',
+      'lib/index.mjs',
+      'dist/index.mjs'
+    )
+    for (const entry of candidates) {
+      try {
+        const normalized = entry.replace(/^\.\//, '')
+        if (!normalized || normalized.includes('\0')) continue
+        if (fs.existsSync(path.join(peerDir, normalized))) return true
+      } catch {
+        continue
+      }
+    }
     return false
   }
 
@@ -2334,7 +2407,13 @@ export class BinaryManager extends BaseService {
    */
   installByName(request: BinaryInstallByNameRequest): Promise<void> {
     const { name, targetVersion } = request
-    if (CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[name]) {
+    // Code CLIs install through the Code page's system installer — except DSH.
+    // A truncated managed DSH install (missing dsh-scope) is repaired through
+    // this managed path with a 30-minute budget and peer-gated clean reinstall;
+    // the Code page Install button for deepseek-harness delegates here (#19313).
+    // Dependencies still hides Code CLIs, so this exception only serves that
+    // delegation and direct callers that target the managed DSH recipe.
+    if (CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[name] && name !== 'dsh') {
       return Promise.reject(new Error('Code Mate CLIs must use the system installer'))
     }
     if (targetVersion && !TOOL_KEY_RE.test(targetVersion)) {
