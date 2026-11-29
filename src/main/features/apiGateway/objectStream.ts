@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { ObjectTransportResponse, ObjectTransports } from '@earendil-works/pi-ai'
+import { APICallError } from 'ai'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -209,7 +210,19 @@ async function openObjectMessage<T>(
   for (let attempt = 0; attempt < 2; attempt++) {
     if (attempt > 0) {
       config.signal?.throwIfAborted()
-      config.agentContext?.onRetryEvent?.({ state: 'retrying' })
+      const terminal = getTerminalModelError(lastStartupError)
+      const reason =
+        APICallError.isInstance(terminal) && terminal.statusCode !== undefined
+          ? `http ${terminal.statusCode}: ${terminal.message}`
+          : terminal instanceof Error
+            ? `${terminal.name}: ${terminal.message}`
+            : 'unknown'
+      config.agentContext?.onRetryEvent?.({
+        state: 'retrying',
+        modelId: request.modelId ?? request.modelAddress ?? request.uniqueModelId,
+        attempt: attempt + 1,
+        reason
+      })
     }
     const streamId = `gateway-object-${randomUUID()}`
     let controller!: ReadableStreamDefaultController<ObjectItem<T>>

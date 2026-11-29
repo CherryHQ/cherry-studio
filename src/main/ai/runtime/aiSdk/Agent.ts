@@ -3,6 +3,7 @@
  */
 
 import {
+  APICallError,
   type FinishReason,
   InvalidResponseDataError,
   type LanguageModelUsage,
@@ -504,12 +505,23 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
           if (recoverable && attempt === 0 && !signal.aborted && !wroteContent) {
             attempt += 1
             didRetry = true
+            const reason =
+              APICallError.isInstance(terminal) && terminal.statusCode !== undefined
+                ? `http ${terminal.statusCode}: ${terminal.message}`
+                : terminal instanceof Error
+                  ? `${terminal.name}: ${terminal.message}`
+                  : 'unknown'
             try {
               await writer.write({
                 type: 'data-retry',
                 id: 'retry',
-                data: { state: 'retrying' }
-              } as unknown as UIMessageChunk)
+                data: {
+                  state: 'retrying',
+                  modelId: params.errorContext?.modelId ?? params.modelId,
+                  attempt: attempt + 1,
+                  reason
+                }
+              })
             } catch {
               // Writer already closing from a peer cancel — fall through to error path.
             }
