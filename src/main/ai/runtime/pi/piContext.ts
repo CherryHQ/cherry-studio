@@ -7,9 +7,21 @@ import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { retargetRuntimeBranchTx } from '@main/ai/agentSession/runtimeBranchTakeover'
 
-export function reservePiBranchTx(tx: DbOrTx, sessionId: string, anchorMessageId: string, nativeId: string) {
+export function reservePiBranchTx(
+  tx: DbOrTx,
+  sessionId: string,
+  anchorMessageId: string,
+  nativeId: string,
+  referenceHistory = false
+) {
   const backend = contexts.ensureBackendTx(tx, { version: 1, kind: 'pi' }, 'bound')
-  return contexts.reserveBranchTx(tx, { sessionId, backendId: backend.id, anchorMessageId, nativeThreadId: nativeId })
+  return contexts.reserveBranchTx(tx, {
+    sessionId,
+    backendId: backend.id,
+    anchorMessageId,
+    nativeThreadId: nativeId,
+    ...(referenceHistory && { checkpointMapping: { referenceHistory: true as const } })
+  })
 }
 
 export function preparePiBranch(sessionId: string, messageId?: string, nativeId?: string, opening = false) {
@@ -42,7 +54,13 @@ export function preparePiBranch(sessionId: string, messageId?: string, nativeId?
       }
     }
     if (!opening || nativeId)
-      return reservePiBranchTx(tx, sessionId, anchorMessageId, foreignBranch ? uuid() : (nativeId ?? uuid()))
+      return reservePiBranchTx(
+        tx,
+        sessionId,
+        anchorMessageId,
+        foreignBranch ? uuid() : (nativeId ?? uuid()),
+        foreignBranch
+      )
     const backend = contexts.ensureBackendTx(tx, { version: 1, kind: 'pi' }, 'bound')
     return contexts.reserveBranchTx(tx, {
       sessionId,

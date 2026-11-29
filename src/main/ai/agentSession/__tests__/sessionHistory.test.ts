@@ -373,6 +373,43 @@ it('supplies reference history when prior native metadata belongs to a foreign r
   expect(buildAgentUserContent(current, history)).toContain('Mango recorded')
 })
 
+it.each(['pi', 'claude-code'] as const)(
+  'supplies reference history when a retained Durable conversation switches to %s beneath its binding',
+  async (runtime) => {
+    const durable = prepareDurableBranch('session', head)
+    contexts.bindContext(durable.id, '7')
+    const historical = dbh.db
+      .select()
+      .from(agentSessionMessageTable)
+      .where(eq(agentSessionMessageTable.id, head))
+      .get()!
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({
+        runtimeResumeToken: '7',
+        data: {
+          ...historical.data,
+          runtimeAnchor: {
+            checkpoint: { runtime: 'pi-durable', backendId: durable.backendId, conversationId: '7' }
+          }
+        }
+      })
+      .where(eq(agentSessionMessageTable.id, head))
+      .run()
+    const current = save('user', [{ type: 'text', text: 'Continue' }])
+
+    const fresh =
+      runtime === 'pi'
+        ? preparePiBranch('session', current.id, '7')
+        : prepareClaudeBranch('session', '/test/claude', '7', current.id)
+
+    expect(fresh.nativeThreadId).not.toBe('7')
+    expect(fresh.checkpointMapping?.referenceHistory).toBe(true)
+    const history = await readSessionHistory('session', current.id, fresh.id)
+    expect(buildAgentUserContent(current, history)).toContain('Mango recorded')
+  }
+)
+
 it('withholds reference history when prior native metadata belongs to the destination runtime', async () => {
   const destination = prepareDurableBranch('session', head)
   contexts.bindContext(destination.id, '7')

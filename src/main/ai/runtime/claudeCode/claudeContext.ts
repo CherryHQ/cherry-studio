@@ -62,7 +62,7 @@ export function prepareClaudeBranch(
       nativeThreadId: foreignBranch ? uuid() : (nativeId ?? uuid()),
       anchorMessageId: anchor,
       ...(db && nativeId && { bindingState: 'bound' as const }),
-      checkpointMapping: opening && !nativeId ? { referenceHistory: true } : undefined
+      ...((foreignBranch || (opening && !nativeId)) && { checkpointMapping: { referenceHistory: true as const } })
     })
   }
   return db ? reserve(db) : application.get('DbService').withWriteTx(reserve)
