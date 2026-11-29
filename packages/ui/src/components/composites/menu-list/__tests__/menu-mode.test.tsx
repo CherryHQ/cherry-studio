@@ -122,7 +122,7 @@ describe('MenuList menu mode', () => {
           <MenuItem label="Beta" />
         </MenuList>
       )
-      const editor = screen.getByLabelText('Editor') as HTMLElement
+      const editor = screen.getByLabelText<HTMLElement>('Editor')
       // jsdom does not compute isContentEditable, so mirror what a browser reports.
       Object.defineProperty(editor, 'isContentEditable', { value: true })
       editor.focus()
