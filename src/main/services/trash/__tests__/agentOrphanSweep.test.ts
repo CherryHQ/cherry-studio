@@ -10,6 +10,8 @@ import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { PiRuntimeDriver } from '@main/ai/runtime/pi/PiRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentSessionRuntimeDriver } from '@main/ai/runtime/types'
@@ -150,6 +152,36 @@ describe('sweepAgentOrphans', () => {
 
     expect(removed).toEqual([])
     expect(existsSync(racing)).toBe(true)
+  })
+
+  it('retains historical managed files after rebind until the owning session is purged', async () => {
+    await seedAgent(AGENT_LIVE)
+    const session = agentSessionService.create({
+      agentId: AGENT_LIVE,
+      name: 'Managed history',
+      workspace: { type: 'system' }
+    })
+    const original = session.workspace.path
+    mkdirSync(original, { recursive: true })
+    writeFileSync(path.join(original, 'keep.txt'), 'original work')
+    const target = dbh.db.transaction((tx) =>
+      agentWorkspaceService.findOrCreateByPathTx(tx, path.join(root, 'user-folder'))
+    )
+    agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: target.id })
+    // Rebind deliberately removes the old row, so retention must use the event path.
+    expect(
+      dbh.db.select().from(agentWorkspaceTable).where(eq(agentWorkspaceTable.id, session.workspaceId)).get()
+    ).toBeUndefined()
+    makeStale(original)
+    expect((await sweepAgentOrphans()).removed).not.toContain(original)
+    expect(existsSync(path.join(original, 'keep.txt'))).toBe(true)
+    dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, session.id)).run()
+    expect((await sweepAgentOrphans()).removed).not.toContain(original)
+    expect(existsSync(path.join(original, 'keep.txt'))).toBe(true)
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+    makeStale(original)
+    expect((await sweepAgentOrphans()).removed).toContain(original)
+    expect(existsSync(original)).toBe(false)
   })
 
   it('keeps a warm session workspace dir whose agent_workspace row has not committed yet', async () => {
