@@ -97,6 +97,9 @@ export const TerminalConfigPanel: FC<TerminalConfigPanelProps> = ({
         return
       case 'Enter':
       case ' ':
+        // Enter/Space on an inner control (the select or remove button) activates
+        // that control natively; only the listbox viewport turns them into a selection.
+        if (event.target !== event.currentTarget) return
         event.preventDefault()
         if (activeHistoryIndex >= 0 && directoryHistory[activeHistoryIndex]) {
           onSelectDirectory?.(directoryHistory[activeHistoryIndex])

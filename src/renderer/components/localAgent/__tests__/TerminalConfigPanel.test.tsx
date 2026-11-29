@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { TerminalConfigPanel } from '../TerminalConfigPanel'
@@ -94,5 +95,20 @@ describe('TerminalConfigPanel directory history', () => {
     fireEvent.click(screen.getByRole('button', { name: 'code.directory_history' }))
     fireEvent.click(screen.getByRole('button', { name: 'code.directory_history.remove /work/other' }))
     expect(onRemoveDirectory).toHaveBeenCalledWith('/work/other')
+  })
+
+  it('removes a directory by keyboard without changing the selection', async () => {
+    const user = userEvent.setup()
+    const { onSelectDirectory, onRemoveDirectory } = renderPanel()
+    fireEvent.click(screen.getByRole('button', { name: 'code.directory_history' }))
+    const removeButton = screen.getByRole('button', { name: 'code.directory_history.remove /work/other' })
+    removeButton.focus()
+    await user.keyboard('{Enter}')
+    // Enter activates the focused remove control itself; it does not bubble into a selection
+    expect(onRemoveDirectory).toHaveBeenCalledWith('/work/other')
+    expect(onSelectDirectory).not.toHaveBeenCalled()
+    const options = screen.getAllByRole('option')
+    expect(options[0]).toHaveAttribute('aria-selected', 'true')
+    expect(options[1]).toHaveAttribute('aria-selected', 'false')
   })
 })
