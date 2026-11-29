@@ -35,7 +35,8 @@ import {
   isOllamaProvider,
   isVertexProvider,
   matchesPreset,
-  resolveEndpointDialect
+  resolveEndpointDialect,
+  usesAceDataCloudBearerAuth
 } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
@@ -887,17 +888,10 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
   }
 }
 
-function usesAceBearerAuth(ctx: BuilderContext): boolean {
-  return (
-    matchesPreset(ctx.actualProvider, SystemProviderIds.acedatacloud) &&
-    ctx.baseConfig.baseURL.startsWith('https://api.acedata.cloud/')
-  )
-}
-
 function buildGenericProviderConfig(ctx: BuilderContext): ProviderConfig {
   const commonOptions = buildCommonOptions(ctx)
 
-  if (ctx.aiSdkProviderId === 'anthropic' && usesAceBearerAuth(ctx)) {
+  if (ctx.aiSdkProviderId === 'anthropic' && usesAceDataCloudBearerAuth(ctx.actualProvider, ctx.baseConfig.baseURL)) {
     return {
       providerId: 'anthropic',
       endpoint: ctx.endpoint,
@@ -930,7 +924,9 @@ function buildOpenResponsesConfig(ctx: BuilderContext): ProviderConfig<'open-res
         ...getProviderAppHeaders(ctx.actualProvider),
         ...getExtraHeaders(ctx.actualProvider),
         // Parity with buildCommonOptions' 'openai' branch — these providers received it before.
-        ...(usesAceBearerAuth(ctx) ? {} : { 'X-Api-Key': ctx.baseConfig.apiKey })
+        ...(usesAceDataCloudBearerAuth(ctx.actualProvider, ctx.baseConfig.baseURL)
+          ? {}
+          : { 'X-Api-Key': ctx.baseConfig.apiKey })
       }
     }
   }
