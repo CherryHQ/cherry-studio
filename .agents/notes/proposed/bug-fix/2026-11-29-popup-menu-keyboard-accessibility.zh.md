@@ -13,8 +13,8 @@ Status: proposed
 先修基础组件,再迁移例外。菜单和选择器是不同的模式,保持分开:菜单采用 WAI-ARIA 菜单模式,选择器采用列表框模式。
 
 1. 为 `MenuList`/`MenuItem`(`packages/ui/src/components/composites/menu-list/`)增加可选的菜单模式。菜单模式下,列表渲染 `role="menu"` 与 `menuitem` 子项,管理漫游 tabindex,并处理 ArrowUp/ArrowDown、Home/End 与单字符定位。默认渲染保持普通的页内列表:设置侧边栏、DataSettings、ChannelsSettings 和 FileSidebar 把 `MenuList` 用作页内列表,绝不能获得菜单语义。弹出调用点显式开启。Escape、点击外部关闭以及焦点返回触发器仍由 Popover(Radix)负责,这些本来就能用。仅此一处修改即可同时修复所有 `Popover` + `MenuList` 弹出菜单,包括回归位置。
-2. 把三个普通按钮的 `PopoverContent` 菜单迁移到修复后的基础组件:`UserAccountPanel.tsx` 与 `UserProfileEditor.tsx` 使用菜单模式的 `MenuList`;`YamlFrontMatterNodeView.tsx` 改为通过 `CommandPopupMenu` 复用 `buildPropertyMenuItems`,不再保留第二份手写拷贝,使点击菜单与右键菜单共用一个模型。`EnvironmentDependencies.tsx`(`UrlPresetField`)已基于 `SelectDropdown` 构建,改由第 5 步的列表框工作覆盖,不在本步处理。手工渲染的 `ActionMenu.tsx`(指针锚定)在其现有 portal 内改用菜单模式的 `MenuList`。
-3. 从另一个菜单内部打开的菜单迁移到 `DropdownMenu`(`packages/ui/src/components/primitives/dropdown-menu.tsx`,Radix Menu):`AppearanceMenu` 和 `HelpMenu` 成为 `UserAccountPanel` 菜单的 `DropdownMenuSub`,`HeaderNavbar.tsx` 的嵌套条目映射为 `DropdownMenuSub`。嵌套焦点与首字符定位由 Radix 提供。单选的过滤与排序菜单(NotesSidebarHeader、McpServersList 过滤)使用 `DropdownMenuRadioGroup`/`DropdownMenuRadioItem`,或使用带 `menuitemradio` 的菜单模式 `MenuList`,与控件所播报的语义保持一致。
+2. 把三个普通按钮的 `PopoverContent` 菜单迁移到修复后的基础组件:`UserProfileEditor.tsx` 的头像操作菜单使用菜单模式的 `MenuList`,表情选择器作为独立的对话框界面(`UserAccountPanel.tsx` 在第 3 步迁移到 `DropdownMenu`);`YamlFrontMatterNodeView.tsx` 改为通过 `CommandPopupMenu` 复用 `buildPropertyMenuItems`,不再保留第二份手写拷贝,使点击菜单与右键菜单共用一个模型。`EnvironmentDependencies.tsx`(`UrlPresetField`)已基于 `SelectDropdown` 构建,改由第 5 步的列表框工作覆盖,不在本步处理。手工渲染的 `ActionMenu.tsx`(指针锚定)在其现有 portal 内改用菜单模式的 `MenuList`。
+3. 从另一个菜单内部打开的菜单迁移到 `DropdownMenu`(`packages/ui/src/components/primitives/dropdown-menu.tsx`,Radix Menu):`UserAccountPanel` 账户菜单改为 `DropdownMenu`(根与各行),`AppearanceMenu` 和 `HelpMenu` 成为其 `DropdownMenuSub`,`HeaderNavbar.tsx` 的嵌套条目映射为 `DropdownMenuSub`。嵌套焦点与首字符定位由 Radix 提供。单选的过滤与排序菜单(NotesSidebarHeader、McpServersList 过滤)使用 `DropdownMenuRadioGroup`/`DropdownMenuRadioItem`,或使用带 `menuitemradio` 的菜单模式 `MenuList`,与控件所播报的语义保持一致。
 4. 修复 `DataSourcePanelHeader.tsx`,使其行为与播报一致:采用菜单模式行为并停止取消 Popover 的自动焦点,或者去掉手工设置的角色。本 Spec 选择前者,即采用该行为。
 5. 弹出选择器按控件逐一采用列表框模式:`Selector.tsx`(combobox + listbox + option,配合 aria-activedescendant、ArrowUp/Down、Home/End、首字符定位;一次修复全部 15 个调用点)、`SelectDropdown`(列表框角色、aria-selected、方向键)、`LanguagePicker.tsx` 与 `VertexAiSettings.tsx`(在现有列表框标记上接入方向键)、`TerminalConfigPanel.tsx` 历史行(列表框角色加方向键导航),以及 `TranslateSettings.tsx` 中的 `EmojiPicker` 网格(`role="grid"`,二维方向键导航,当前表情加 `aria-selected`)。
 6. 更新 `CompactMenu` story,展示带语义的菜单模式组合,使被复制的写法就是可访问的写法。
@@ -30,9 +30,9 @@ Status: proposed
 ## 验收标准
 
 - AC1 — `MenuList`/`MenuItem` 的菜单模式提供 `menu`/`menuitem` 角色、漫游 tabindex、ArrowUp/ArrowDown、Home/End 与首字符定位,并有单元测试;默认页内渲染不变(验证:单元)
-- AC2 — issue 列出的每个 `Popover` + `MenuList` 弹出菜单都开启菜单模式(捕获菜单、第 3 步迁移后的外观/帮助菜单、会话过滤、添加来源、服务器过滤、添加端点、CherryIn 设置;代码工具栏、打开方式与笔记侧栏排序菜单已使用 `DropdownMenu`,无需迁移)(验证:单元、渲染层)
-- AC3 — 三个普通按钮弹出菜单与 `ActionMenu` 使用修复后的基础组件;`YamlFrontMatterNodeView` 与右键菜单共享 `buildPropertyMenuItems`(验证:单元、渲染层)
-- AC4 — `AppearanceMenu`/`HelpMenu` 是账户菜单的 `DropdownMenuSub`;`HeaderNavbar` 嵌套条目使用 `DropdownMenuSub`;单选菜单以单选菜单项播报并行为一致(验证:单元、渲染层)
+- AC2 — issue 列出的每个 `Popover` + `MenuList` 弹出菜单都开启菜单模式,其触发器声明 `aria-haspopup="menu"`,且任何 `aria-controls` 指向具有 `role="menu"` 的元素而不是对话框包装层(捕获菜单、会话过滤、添加来源、服务器过滤、添加端点、CherryIn 设置;代码工具栏、打开方式与笔记侧栏排序菜单已使用 `DropdownMenu`,无需迁移)(验证:单元、渲染层)
+- AC3 — 其余两个普通按钮弹出菜单(头像操作、YAML 前置元数据)与 `ActionMenu` 使用修复后的基础组件,头像触发器声明并控制该菜单,表情选择器保持自己的对话框语义;`YamlFrontMatterNodeView` 与右键菜单共享 `buildPropertyMenuItems`(验证:单元、渲染层)
+- AC4 — 账户菜单的根与各行是 `DropdownMenu`,`AppearanceMenu`/`HelpMenu` 是其 `DropdownMenuSub`;`HeaderNavbar` 嵌套条目使用 `DropdownMenuSub`;单选菜单以单选菜单项播报并行为一致(验证:单元、渲染层)
 - AC5 — `DataSourcePanelHeader` 的键盘行为与其播报的角色一致(验证:单元、渲染层)
 - AC6 — `Selector` 与 `SelectDropdown` 实现列表框模式(角色、aria-selected/activedescendant、方向键、Home/End、首字符定位);其调用点(包括基于 `SelectDropdown` 的 `EnvironmentDependencies.tsx` 之 `UrlPresetField`)无需改动(验证:单元)
 - AC7 — `LanguagePicker`、`VertexAiSettings`、`TerminalConfigPanel` 历史与 `EmojiPicker` 网格支持方向键导航并具有正确角色(验证:单元、渲染层)
