@@ -2,6 +2,7 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { assistantDataService } from '@data/services/AssistantService'
 import { fileEntryService } from '@data/services/FileEntryService'
+import { jobService } from '@data/services/JobService'
 import { paintingService } from '@data/services/PaintingService'
 import { promptService } from '@data/services/PromptService'
 import { topicService } from '@data/services/TopicService'
@@ -136,14 +137,12 @@ export const trashPurgeJobHandler: JobHandlerFor<'trash.purge'> = {
     const retentionDisabled = !emptyAll && retentionDays === 0
     if (retentionDisabled) logger.info('Trash auto-purge disabled (retention_days = 0) — sweeping residue only')
 
-    // A manual empty-all carries its confirmation time as `cutoffMs`: the purge
-    // deletes only what was in the Bin when the user confirmed, so a retry of an
-    // interrupted request (recovery 'retry') cannot delete rows trashed after
-    // relaunch without a fresh confirmation. Rows enqueued before cutoff support
-    // fall back to the legacy unbounded scope. Scheduled purges derive the cutoff
-    // from the retention window at execution time. MAX_SAFE_INTEGER + strict
-    // `deletedAt < cutoff` captures rows moved to the Recycle Bin "now".
-    const cutoffMs = ctx.input?.cutoffMs ?? (emptyAll ? Number.MAX_SAFE_INTEGER : Date.now() - retentionDays * DAY_MS)
+    // Legacy manual jobs predate cutoffMs; their persisted creation time still bounds consent.
+    const savedCreatedAt =
+      emptyAll && ctx.input?.cutoffMs === undefined ? jobService.getById(ctx.jobId)?.createdAt : undefined
+    const manualCutoffMs = ctx.input?.cutoffMs ?? (savedCreatedAt ? Date.parse(savedCreatedAt) : undefined)
+    if (emptyAll && !Number.isFinite(manualCutoffMs)) throw new Error('Empty Archive job has no persisted cutoff')
+    const cutoffMs = manualCutoffMs ?? Date.now() - retentionDays * DAY_MS
     const totalSteps = PURGE_DOMAINS.length + 3 // + task schedule, file, and agent-dir sweeps
     const purged: Record<string, number> = {}
 

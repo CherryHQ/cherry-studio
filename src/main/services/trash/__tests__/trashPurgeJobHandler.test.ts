@@ -82,7 +82,7 @@ function makeCtx(
 ): JobContext<{ emptyAll?: boolean; cutoffMs?: number }> {
   return {
     jobId: 'job-trash-test',
-    input,
+    input: input.emptyAll ? { cutoffMs: Date.now(), ...input } : input,
     attempt: 1,
     parentId: null,
     signal: new AbortController().signal,
@@ -585,6 +585,15 @@ describe('trashPurgeJobHandler', () => {
     expect(result).toMatchObject({ skipped: false, purged: expect.objectContaining({ topic: 1 }) })
     expect(allIds(dbh.db.select({ id: topicTable.id }).from(topicTable).all())).toEqual(['topic-active'])
     expect(fileManagerMock.runSweep).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses an unbounded manual purge when its saved job cannot be found', async () => {
+    await dbh.db.insert(topicTable).values({ id: 'keep-trash', name: 'keep', orderKey: 'a0', deletedAt: OLD })
+    const ctx = makeCtx({ emptyAll: true })
+    ctx.input = { emptyAll: true }
+
+    await expect(trashPurgeJobHandler.execute(ctx)).rejects.toThrow('no persisted cutoff')
+    expect(allIds(dbh.db.select({ id: topicTable.id }).from(topicTable).all())).toEqual(['keep-trash'])
   })
 
   it('emptyAll with a persisted cutoff spares rows trashed after the confirmation', async () => {
