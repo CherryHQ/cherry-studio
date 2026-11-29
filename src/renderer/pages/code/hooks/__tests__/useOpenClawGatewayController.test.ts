@@ -370,7 +370,7 @@ describe('useOpenClawGatewayController', () => {
         : previousRequest(route)
     )
     const owner = renderHook(() => useState<OpenClawStartupError | null>(null))
-    const options = () => ({
+    const options = (): Parameters<typeof useOpenClawGatewayController>[0] => ({
       selectedCliTool: CodeCli.OPENCLAW,
       startupErrorState: owner.result.current,
       enabledProvider,
