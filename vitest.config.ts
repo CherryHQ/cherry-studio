@@ -25,6 +25,7 @@ const rendererConfig = (electronViteConfig as any).renderer
 
 export default defineConfig({
   test: {
+    tags: [{ name: 'native/windows' }, { name: 'native/macos' }],
     projects: [
       // 主进程单元测试配置
       {

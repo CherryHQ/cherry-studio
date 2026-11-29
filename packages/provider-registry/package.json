@@ -140,7 +140,7 @@
     "@types/node": "^24.10.2",
     "tsdown": "^0.22.14",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "vitest": "^5.0.1",
+    "vitest": "^5.1.2",
     "zod": "4.6.6"
   },
   "peerDependencies": {

@@ -32,7 +32,6 @@ import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
-import type { AgentChildUpdate } from '@shared/ai/agentChildProjection'
 import { ModelSchema, type UniqueModelId } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
 import type { RetryPartData } from '@shared/data/types/uiParts'
@@ -117,7 +116,7 @@ beforeAll(() => checkCommand({ command: 'true', dialect: 'bash', permissionMode:
 
 // Real Runtime, native Pi and SQLite; only provider/environment configuration is substituted.
 describe('desktop Pi root connection', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ wal: true })
   let directory: string
   let input: AgentRuntimeConnectInput & { modelId: UniqueModelId }
   let snapshot: PiConnectionSnapshot
@@ -749,6 +748,7 @@ describe('desktop Pi root connection', () => {
     let child = ''
     let childRuns = 0
     script = respondingModel((call) => {
+      root ||= call.sessionId!
       if (call.sessionId !== root) {
         child = call.sessionId!
         childRuns++
@@ -768,11 +768,6 @@ describe('desktop Pi root connection', () => {
       return assistantReply('parent finished')
     }, 1)
     const { connection, events } = await connect()
-    await connection.send({ message: message('initialize') })
-    await done(events)
-    root = script.calls[0].sessionId!
-    childRuns = 0
-    events.length = 0
     await connection.send({ message: message('delegate now') })
     await done(events, 15_000)
     const firstChild = child
@@ -856,16 +851,13 @@ describe('desktop Pi root connection', () => {
   it('keeps a reopened parent usable and its child archive readable when child configuration fails', async () => {
     let root = ''
     script = respondingModel((call) => {
+      root ||= call.sessionId!
       if (call.sessionId !== root) return assistantReply('saved child answer')
       if (JSON.stringify(call.messages.at(-1)).includes('delegate now'))
         return assistantReply([subagentCall('spawn', { description: 'scan', prompt: 'scan files' })], 'toolUse')
       return assistantReply('parent answer')
     })
     const first = await connect()
-    await first.connection.send({ message: message('initialize') })
-    await done(first.events)
-    root = script.calls[0].sessionId!
-    first.events.length = 0
     await first.connection.send({ message: message('delegate now') })
     await done(first.events)
     const child = childTimeline(input.sessionId, 'spawn')
@@ -961,14 +953,14 @@ describe('desktop Pi root connection', () => {
       }
     })
     let root = ''
-    const answer = 'Incremental child output. '.repeat(8)
+    const answer = 'Incremental child output.'
     script = respondingModel((call) => {
       root ||= call.sessionId!
       if (call.sessionId !== root) return answering.wait(assistantReply(answer))
       if (JSON.stringify(call.messages.at(-1)).includes('delegate now'))
         return assistantReply([subagentCall('spawn', { description: 'stream', prompt: 'write text' })], 'toolUse')
       return assistantReply('done')
-    }, 20)
+    }, 1)
     const { connection, events } = await connect()
     try {
       await connection.send({ message: message('delegate now') })
@@ -976,27 +968,24 @@ describe('desktop Pi root connection', () => {
       expect(childTimelines.source(input.sessionId, 'spawn').snapshot()).toBeNull()
       configuring.open()
       await expect.poll(() => !!childTimeline(input.sessionId, 'spawn')).toBe(true)
-      const access = childTimeline(input.sessionId, 'spawn')
-      const updates: AgentChildUpdate[] = []
-      access!.subscribe((update) => updates.push(update))
+      const access = childTimeline(input.sessionId, 'spawn')!
+      let partial: ReturnType<typeof access.snapshot> | undefined
+      let frozen: typeof partial
+      access.subscribe((update) => {
+        if (partial || update.type !== 'parts' || !update.patches.some((patch) => patch.type === 'part-append')) return
+        const snapshot = access.snapshot()
+        if (!snapshot.active) return
+        partial = snapshot
+        // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
+        frozen = structuredClone(snapshot)
+      })
       answering.open()
-      await expect
-        .poll(
-          () =>
-            access!.snapshot().active &&
-            updates.some(
-              (update) => update.type === 'parts' && update.patches.some((patch) => patch.type === 'part-append')
-            )
-        )
-        .toBe(true)
-      const partial = access!.snapshot()
-      // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
-      const frozen = structuredClone(partial)
       await expect.poll(() => events.some((event) => event.type === 'turn-complete'), { timeout: 15_000 }).toBe(true)
-      await expect.poll(() => access!.snapshot().active).toBe(false)
+      await expect.poll(() => access.snapshot().active).toBe(false)
+      expect(partial).toBeDefined()
       expect(partial).toEqual(frozen)
       expect(
-        access!
+        access
           .snapshot()
           .messages.flatMap((entry) => entry.parts)
           .filter((part) => part.type === 'text')
