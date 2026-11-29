@@ -71,6 +71,7 @@ import type { StreamLifecycle } from './lifecycle/StreamLifecycle'
 import { TerminalPersistenceError } from './listeners/PersistenceListener'
 import { isRendererListener, WebContentsListener } from './listeners/WebContentsListener'
 import { MessageRuntimeTimingCollector } from './MessageRuntimeTimingCollector'
+import { emptyAnswerError, isReasoningWithoutAnswer } from './persistence/PersistenceBackend'
 import { materializeAgentMessage, pipeMessageStream } from './pipeMessageStream'
 import { pipeStreamLoop } from './pipeStreamLoop'
 import { projectStreamChunkPayloadForRenderer, projectStreamMessageForRenderer } from './rendererPayload'
@@ -298,6 +299,18 @@ function errorFromStreamChunk(errorText: string): SerializedError {
     stack: null,
     streamStage: 'response-stream'
   }
+}
+
+/**
+ * Terminal guard for #19314: reasoning finished but no final answer was
+ * streamed. Persisting this as `success` leaves a silent blank bubble with
+ * no actionable error. Surface it as a retryable stream error instead so the
+ * UI renders the error block and regenerate can retry in place.
+ * Shared factory lives in PersistenceBackend (`emptyAnswerError`) so the
+ * persistence fallback uses the identical error shape.
+ */
+function errorFromEmptyAnswer(hasReasoning: boolean): SerializedError {
+  return emptyAnswerError(hasReasoning)
 }
 
 function findBufferedToolInput(exec: StreamExecution, toolCallId: string): UIMessageChunk | undefined {
@@ -2524,6 +2537,31 @@ export class AiStreamManager extends BaseService {
       error.executionFailure = toExecutionFailure(error, modelId, 'host')
       await this.onExecutionError(topicId, modelId, error, exec)
     } else {
+      // #19314: a clean stream end with reasoning but no final answer must not
+      // persist as a silent blank `success`. Tool-only turns (agent), file
+      // attachments and completely empty turns (agent control flows) stay on
+      // the `done` path — only reasoning-without-answer fails here.
+      const terminalParts = (result.finalMessage?.parts ?? exec.finalMessage?.parts ?? []) as CherryMessagePart[]
+      if (isReasoningWithoutAnswer(terminalParts)) {
+        const emptyError = errorFromEmptyAnswer(true)
+        logAiFailure(
+          logger,
+          'AI stream error',
+          emptyError,
+          'chat.stream.consume',
+          { source: 'application', kind: 'defect', reason: 'empty_answer_after_reasoning', outcome: 'failed' },
+          {
+            topicId,
+            modelId,
+            attemptId: exec.attemptId,
+            stage: 'response-stream',
+            origin: 'empty-answer-guard',
+            hasReasoning: true
+          }
+        )
+        await this.onExecutionError(topicId, modelId, emptyError, exec)
+        return
+      }
       await this.onExecutionDone(topicId, modelId, exec)
     }
   }

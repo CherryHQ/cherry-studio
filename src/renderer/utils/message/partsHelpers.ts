@@ -51,6 +51,21 @@ export function hasTextParts(parts: CherryMessagePart[]): boolean {
 }
 
 /**
+ * Whether parts carry a user-visible answer (#19314). Mirrors the main-side
+ * `hasRenderableAnswer`: non-empty text or any non-reasoning tool/file/data
+ * part counts; reasoning alone does not.
+ */
+export function hasRenderableAnswerParts(parts: CherryMessagePart[] | undefined): boolean {
+  if (!parts) return false
+  return parts.some((part) => {
+    if (part.type === 'text') return (part.text ?? '').trim().length > 0
+    if (part.type === 'reasoning') return false
+    if (part.type === 'data-retry') return false
+    return true
+  })
+}
+
+/**
  * Check if parts contain any translation data parts.
  * DataUIPart for translation has type: 'data-translation'.
  */

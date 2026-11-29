@@ -33,6 +33,13 @@ describe('classifyNetworkError', () => {
     expect(classifyNetworkError(new Error('net::ERR_SSL_PROTOCOL_ERROR'))).toMatchObject({ kind: 'tls_cert' })
   })
 
+  it('maps ERR_CERT_DATABASE_CHANGED to tls_cert without falling through to network (#19314)', () => {
+    expect(classifyNetworkError(new Error('net::ERR_CERT_DATABASE_CHANGED'))).toEqual({
+      kind: 'tls_cert',
+      code: 'ERR_CERT_DATABASE_CHANGED'
+    })
+  })
+
   it('classifies HTTP statuses: 407 is proxy auth, 5xx is the server, other 4xx reached the server', () => {
     expect(classifyNetworkError(undefined, 407)).toEqual({ kind: 'proxy_auth', code: 'HTTP 407' })
     expect(classifyNetworkError(undefined, 503)).toEqual({ kind: 'http_server', code: 'HTTP 503' })
