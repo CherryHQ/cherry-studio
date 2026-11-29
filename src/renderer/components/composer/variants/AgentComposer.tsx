@@ -64,7 +64,6 @@ import { useLatest } from '@renderer/hooks/useLatest'
 import { useMcpSkills } from '@renderer/hooks/useMcpSkills'
 import { useAvailableSkills } from '@renderer/hooks/useSkills'
 import { useTimer } from '@renderer/hooks/useTimer'
-import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { ipcApi } from '@renderer/ipc'
 import { subscribeAgentDraftHandoff, takeAgentDraftHandoffs } from '@renderer/services/agentDraftHandoff'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
@@ -1560,7 +1559,7 @@ const AgentComposerInner = ({
     async (payload: ComposerQueuedMessagePayload, followUp = false, resendUnsentMessageId?: string) => {
       if (sendDisabled) return false
       try {
-        const attachments = (payload.attachments as ComposerAttachment[] | undefined) ?? []
+        const attachments = payload.attachments ?? []
         const originals = launchOptions?.initialParts?.filter((part): part is FileUIPart => part.type === 'file') ?? []
         const retainedParts = attachments.map((attachment) => {
           const index = initialDraft.files.findIndex((file) => file.fileTokenSourceId === attachment.fileTokenSourceId)
@@ -1656,7 +1655,6 @@ const AgentComposerInner = ({
 
   // Queue mode (same as chat): while the session streams, follow-ups queue here and auto-drain on idle.
   const runtimeTopicId = useAgentSessionStreamTopic(sessionId)
-  const { status: sessionStatus, lastCompletedAt } = useTopicStreamStatus(runtimeTopicId)
   const {
     items: queuedFollowups,
     enqueue: enqueueFollowup,
@@ -1669,9 +1667,7 @@ const AgentComposerInner = ({
     setPaused: setFollowupPaused
   } = useFollowupQueue({
     scopeKey: launchOptions?.editing ? `${sessionTopicId}:edit:${launchOptions.editing.messageId}` : sessionTopicId,
-    status: sendDisabled || launchOptions?.editing ? undefined : sessionStatus,
-    lastCompletedAt,
-    onDrain: sendQueuedPayload
+    statusTopicId: sendDisabled || launchOptions?.editing ? undefined : runtimeTopicId
   })
   releaseFollowupEditRef.current = releaseEdit
   const promptSuggestion = useAgentPromptSuggestion({
@@ -1694,13 +1690,6 @@ const AgentComposerInner = ({
       queuedFollowups.length > 0
   })
 
-  useEffect(() => {
-    if (launchOptions?.editing) return
-    void ipcApi
-      .request('ai.agent.session.set_pending_input_count', { sessionId, count: queuedFollowups.length })
-      .catch((error) => logger.warn('Failed to publish pending input count', { error }))
-  }, [launchOptions?.editing, queuedFollowups.length, sessionId])
-
   // After editItem hands over the queued item, keep live tokens and managed selections aligned
   // with the restored draft so subsequent edits retain its tools.
   const restoreFollowupDraft = useCallback(
@@ -1712,7 +1701,7 @@ const AgentComposerInner = ({
       setDraftTokens(nextDraftTokens)
       draftTokensRef.current = nextDraftTokens
       setText(item.draft.text)
-      setFiles((item.payload.attachments as ComposerAttachment[] | undefined) ?? [])
+      setFiles(item.payload.attachments ?? [])
       setSelectedSkills(getCachedSkillTokens(nextDraftTokens).map(getSkillFromCachedToken))
       restoreKnowledgeBaseSelection(getKnowledgeBaseIdsFromParts(item.payload.userMessageParts) ?? [])
       handleReasoningEffortChange(item.payload.reasoningEffort ?? 'default')
@@ -1755,7 +1744,7 @@ const AgentComposerInner = ({
         payload: {
           text: edited.text,
           userMessageParts: data.parts,
-          attachments: edited.files as unknown as Array<Record<string, unknown>>
+          attachments: edited.files
         }
       })
       actionsRef.current.focus('end')
@@ -1820,8 +1809,8 @@ const AgentComposerInner = ({
       // A runtime with a durable native queue receives the follow-up at once so it survives a crash.
       const followUp = isStreaming && !options?.steer && !steerWhileBusy
       if (followUp && !hasDurableFollowUp) {
-        enqueueFollowup(draft, payload)
-        clearCurrentDraft()
+        const queued = await enqueueFollowup(draft, payload)
+        if (queued) clearCurrentDraft()
         return
       }
 
@@ -2123,7 +2112,7 @@ const AgentComposerInner = ({
                   onSteer={sendFollowup}
                   onEdit={(id) => {
                     if (directSendInFlightRef.current) return
-                    editFollowup(id, {
+                    void editFollowup(id, {
                       editingMessage: Boolean(launchOptions?.editing),
                       getDraft: () => actionsRef.current.getDraft(),
                       buildPayload: buildQueuedPayload,
