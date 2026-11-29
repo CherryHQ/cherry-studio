@@ -59,7 +59,7 @@ const composerChipClassName = cn(
   'group/composer-token mx-0.5 inline-flex max-w-[calc(100%_-_0.25rem)] items-baseline gap-1',
   'rounded-xs bg-muted px-1.5',
   'font-medium text-foreground transition-colors select-none',
-  'group-focus-visible:ring-1 group-focus-visible:ring-ring group-focus-visible:ring-inset'
+  'group-focus-visible:outline-3'
 )
 
 // `translate-y` (/not `vertical-align`) nudges the glyph optically below the baseline: inside the
@@ -188,7 +188,6 @@ function InlineTokenRemoveButton({
       className={cn(
         'pointer-events-none absolute inset-0 size-auto min-h-0 border-0 bg-transparent p-0 text-[length:inherit] leading-none text-current opacity-0 transition-opacity dark:text-current',
         'hover:bg-transparent hover:text-current focus-visible:bg-transparent focus-visible:text-current',
-        'focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
         'hover:opacity-100',
         'focus-visible:pointer-events-auto focus-visible:opacity-100',
         'group-focus-within/composer-token:pointer-events-auto group-focus-within/composer-token:opacity-100 group-hover/composer-token:pointer-events-auto group-hover/composer-token:opacity-100',
@@ -266,7 +265,7 @@ function renderActiveComposerTokenElement({
         'group/composer-token mx-0.5 inline-flex items-baseline gap-1 align-baseline leading-[inherit] select-none',
         maxWidthClassName,
         colorClassName,
-        readOnly && 'focus-visible:underline focus-visible:underline-offset-2 focus-visible:outline-none',
+        readOnly && 'rounded-sm focus-visible:underline focus-visible:underline-offset-2',
         selected && 'text-primary underline decoration-primary/40 underline-offset-2',
         className
       )}
@@ -336,7 +335,7 @@ export function LinkComposerToken(props: ComposerTokenProps) {
     ...props,
     colorClassName: 'text-link',
     className: cn(
-      'cursor-pointer rounded-[4px] focus-visible:bg-accent focus-visible:outline-none',
+      'cursor-pointer rounded-[4px] focus-visible:bg-accent',
       props.readOnly && 'inline select-text',
       props.className
     ),
@@ -828,7 +827,7 @@ const ComposerTokenActivationTrigger = function ComposerTokenActivationTrigger({
     <span
       {...triggerProps}
       ref={ref}
-      className={cn('inline align-baseline outline-none', triggerProps.className)}
+      className={cn('group inline align-baseline outline-none', triggerProps.className)}
       role="button"
       tabIndex={0}
       aria-label={ariaLabel}
@@ -938,8 +937,6 @@ export function FileComposerToken(props: FileComposerTokenProps) {
       className={cn(
         composerChipClassName,
         'rounded-md font-normal',
-        (readOnly || canOpenFilePreview) &&
-          'focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
         (canOpenFilePreview || readOnlyFilePreviewActivation) && 'cursor-pointer',
         props.selected && 'ring-1 ring-border-selected ring-inset',
         props.className
@@ -1038,13 +1035,7 @@ export function FolderComposerToken(props: ComposerTokenProps) {
 
   const chipElement = (
     <span
-      className={cn(
-        composerChipClassName,
-        props.readOnly &&
-          'focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
-        props.selected && 'ring-1 ring-border-selected ring-inset',
-        props.className
-      )}
+      className={cn(composerChipClassName, props.selected && 'ring-1 ring-border-selected ring-inset', props.className)}
       title={path ? undefined : title}
       data-composer-token-kind={props.token.kind}
       onMouseDown={props.onMouseDown}>
