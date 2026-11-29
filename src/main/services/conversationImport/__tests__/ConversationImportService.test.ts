@@ -682,7 +682,7 @@ describe('local history atomic import', () => {
     const directory = path.join(root, 'feature.agents.pi.sessions')
     const file = path.join(directory, (await readdir(directory))[0])
     await rm(file)
-    await expect(ensureImportedSessionHistory(sessionId)).rejects.toBeUndefined()
+    await expect(ensureImportedSessionHistory(sessionId)).resolves.toBeUndefined()
     // The handoff stays in product history; the rebuilt native file holds only imported entries.
     expect(agentSessionMessageService.listSessionMessages(sessionId).items).toHaveLength(3)
     expect(SessionManager.open(file, directory).getEntries()).toHaveLength(2)

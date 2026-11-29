@@ -1120,6 +1120,13 @@ export class AgentSessionService {
         throw DataApiErrorFactory.invalidOperation('model handoff', 'Session changed; generate the handoff again')
       const text = input.text
       if (!text.trim()) throw DataApiErrorFactory.invalidOperation('model handoff', 'Handoff must not be empty')
+      if (input.updateAgentDefault)
+        getDataService('AgentService').updateModelForSessionTx(
+          tx,
+          input.updateAgentDefault.agentId,
+          id,
+          input.nextModel
+        )
       const result = this.updateTx(tx, id, { model: input.nextModel })
       if (!result.row) throw DataApiErrorFactory.notFound('Session', id)
       return getDataService('AgentSessionMessageService').saveMessagesTx(tx, {
@@ -1142,6 +1149,8 @@ export class AgentSessionService {
         ]
       })
     })
+    if (input.updateAgentDefault)
+      getDataService('AgentService').notifyModelUpdated(input.updateAgentDefault.agentId, input.nextModel)
     getDataService('AgentSessionMessageService').publishDispatchChanges(id, saved)
     this.notifyReadModelChange([id], 'projection')
     this.sessionUpdated.fire({ sessionId: id })

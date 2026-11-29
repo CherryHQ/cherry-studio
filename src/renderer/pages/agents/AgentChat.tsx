@@ -652,14 +652,14 @@ const AgentChat = ({
             return
           }
           const updatedSession = handoff
-            ? await switchModelWithHandoff(sessionSnapshot.id, { ...handoff, nextModel: modelSwitchTarget.model.id })
+            ? await switchModelWithHandoff(sessionSnapshot.id, {
+                ...handoff,
+                nextModel: modelSwitchTarget.model.id,
+                ...(modelSwitchTarget.updateAgentDefault
+                  ? { updateAgentDefault: { agentId: modelSwitchTarget.agentId } }
+                  : {})
+              })
             : await applyModelSwitch(modelSwitchTarget)
-          if (updatedSession && handoff && modelSwitchTarget.updateAgentDefault) {
-            await updateAgent(
-              { id: modelSwitchTarget.agentId, model: modelSwitchTarget.model.id, modelSessionId: sessionSnapshot.id },
-              { showSuccessToast: false }
-            )
-          }
           if (updatedSession && skipModelSwitchConfirmation) {
             setSkipModelSwitchConfirmationsForAppRun(true)
           }

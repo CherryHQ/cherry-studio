@@ -7,6 +7,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionMessagePartTable, agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { resolveAgentSessionRunHistory } from '@data/services/agentSessionRunHistory'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -128,6 +129,78 @@ describe('model-switch handoff persistence and generation', () => {
     expect(agentSessionService.getModelSwitchHandoff(sessionId, input.sourceHead)).toBeUndefined()
     expect(agentSessionService.getModelSwitchHandoff(sessionId, null)).toBeUndefined()
     expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBe('native-original')
+  })
+
+  it('commits the Agent default, conversation and handoff together', () => {
+    const input = { ...draft(), updateAgentDefault: { agentId: 'handoff-agent' } }
+    expect(agentSessionService.switchModelWithHandoff(sessionId, input).model).toBe(nextModel)
+    expect(dbh.db.select().from(agentTable).where(eq(agentTable.id, 'handoff-agent')).get()?.model).toBe(nextModel)
+    expect(agentSessionService.getModelSwitchHandoff(sessionId)).toBe(input.text)
+  })
+
+  it('rolls back both models and history when the handoff write fails', () => {
+    const input = { ...draft(), updateAgentDefault: { agentId: 'handoff-agent' } },
+      before = rows()
+    vi.spyOn(agentSessionMessageService, 'saveMessagesTx').mockImplementationOnce(() => {
+      throw new Error('Handoff failed')
+    })
+    expect(() => agentSessionService.switchModelWithHandoff(sessionId, input)).toThrow('Handoff failed')
+    expect(dbh.db.select().from(agentTable).where(eq(agentTable.id, 'handoff-agent')).get()?.model).toBe(previousModel)
+    expect(agentSessionService.getById(sessionId).model).toBeNull()
+    expect(rows()).toEqual(before)
+  })
+
+  it('normalizes reasoning while preserving other Agent configuration on an atomic switch', () => {
+    dbh.db
+      .update(agentTable)
+      .set({ configuration: { avatar: 'kept', reasoning_effort: 'high' } })
+      .where(eq(agentTable.id, 'handoff-agent'))
+      .run()
+    const publish = vi.spyOn(agentService, 'notifyModelUpdated')
+    const input = { ...draft(), updateAgentDefault: { agentId: 'handoff-agent' } }
+    agentSessionService.switchModelWithHandoff(sessionId, input)
+    expect(
+      dbh.db.select().from(agentTable).where(eq(agentTable.id, 'handoff-agent')).get()?.configuration
+    ).toMatchObject({ avatar: 'kept', reasoning_effort: 'default' })
+    expect(publish).toHaveBeenCalledOnce()
+  })
+
+  it('rejects a different Agent owner before changing the session or history', () => {
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: 'other-agent',
+        type: 'claude-code',
+        name: 'Other',
+        instructions: 'Other',
+        model: previousModel,
+        orderKey: 'a1'
+      })
+      .run()
+    const input = { ...draft(), updateAgentDefault: { agentId: 'other-agent' } },
+      before = rows()
+    expect(() => agentSessionService.switchModelWithHandoff(sessionId, input)).toThrow(/another agent/)
+    expect(dbh.db.select().from(agentTable).where(eq(agentTable.id, 'other-agent')).get()?.model).toBe(previousModel)
+    expect(agentSessionService.getById(sessionId).model).toBeNull()
+    expect(rows()).toEqual(before)
+  })
+
+  it('rolls back before handoff persistence when the Agent default write fails', () => {
+    dbh.sqlite.exec(
+      "CREATE TRIGGER reject_default BEFORE UPDATE OF model ON agent BEGIN SELECT RAISE(ABORT, 'Default failed'); END"
+    )
+    try {
+      const input = { ...draft(), updateAgentDefault: { agentId: 'handoff-agent' } },
+        before = rows()
+      expect(() => agentSessionService.switchModelWithHandoff(sessionId, input)).toThrow('Default failed')
+      expect(agentSessionService.getById(sessionId).model).toBeNull()
+      expect(rows()).toEqual(before)
+      expect(dbh.db.select().from(agentTable).where(eq(agentTable.id, 'handoff-agent')).get()?.model).toBe(
+        previousModel
+      )
+    } finally {
+      dbh.sqlite.exec('DROP TRIGGER reject_default')
+    }
   })
 
   it('uses the completed native run before a placed steer and consecutive model handoffs', () => {

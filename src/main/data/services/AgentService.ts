@@ -23,7 +23,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService, HEARTBEAT_PROMPT_SENTINEL } from '@data/services/AgentTaskService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import type { BuiltinAgentDefaults } from '@data/services/builtinAgentDefaults'
-import { getDataService } from '@data/services/dataServiceRegistry'
+import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
 import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import { promptService } from '@data/services/PromptService'
@@ -1126,6 +1126,35 @@ export class AgentService {
     return updated
   }
 
+  /** Compose a handoff's default-model write with its conversation and message writes. */
+  updateModelForSessionTx(tx: DbOrTx, id: string, sessionId: string, model: UniqueModelId): void {
+    const current = tx
+      .select()
+      .from(agentsTable)
+      .where(and(eq(agentsTable.id, id), isNull(agentsTable.deletedAt)))
+      .get()
+    if (!current) throw DataApiErrorFactory.notFound('Agent', id)
+    if (current.type === 'local')
+      throw DataApiErrorFactory.invalidOperation('update agent', 'Local agents own their model and resources')
+    const session = agentSessionService.getConversationById(sessionId)
+    if (session.agentId !== id)
+      throw DataApiErrorFactory.invalidOperation('update agent', 'Conversation belongs to another agent')
+    const configuration = removeUntrustedSupportRole(current.id, current.configuration)
+    const nextModel = modelService.findByIdTx(tx, model)
+    if (nextModel) {
+      const effort = parseConfiguration(configuration, current.id)?.reasoning_effort ?? 'default'
+      configuration.reasoning_effort = resolveReasoningEffortForModel(nextModel, effort) ?? 'default'
+    }
+    this.updateAgentTx(tx, id, { model, configuration, updatedAt: Math.max(Date.now(), current.updatedAt + 1) })
+  }
+
+  notifyModelUpdated(id: string, model: UniqueModelId): void {
+    const agent = this.getAgent(id)
+    if (!agent) return
+    this.notifyReadModelChange([id], 'projection')
+    this._onAgentUpdated.fire({ agentId: id, updates: { model }, agent })
+  }
+
   updateAgentTx(tx: DbOrTx, id: string, updateData: Partial<AgentRow>): void {
     tx.update(agentsTable).set(updateData).where(eq(agentsTable.id, id)).run()
   }
@@ -1507,3 +1536,5 @@ export class AgentService {
 }
 
 export const agentService = new AgentService()
+
+registerDataService('AgentService', agentService)

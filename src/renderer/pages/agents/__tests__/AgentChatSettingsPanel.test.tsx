@@ -703,10 +703,12 @@ describe('AgentChat settings panel', () => {
         nextModel: 'provider::model-2',
         sourceHead: 'head',
         sourceVersion: 'version',
-        text: 'Edited pending export work'
+        text: 'Edited pending export work',
+        updateAgentDefault: { agentId: 'agent-1' }
       })
     )
     expect(updateSessionMock.updateSession).not.toHaveBeenCalled()
+    expect(updateAgentMock.updateAgent).not.toHaveBeenCalled()
   })
 
   it('asks the same confirmation when the profile pane switches the model of a session with messages', async () => {

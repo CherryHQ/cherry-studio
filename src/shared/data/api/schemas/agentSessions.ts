@@ -73,6 +73,7 @@ export const UpdateAgentSessionSchema = z.strictObject({
 export type UpdateAgentSessionDto = z.infer<typeof UpdateAgentSessionSchema>
 
 export const ModelSwitchHandoffSchema = z.strictObject({
+  updateAgentDefault: z.strictObject({ agentId: z.string().min(1) }).optional(),
   previousModel: UniqueModelIdSchema,
   nextModel: UniqueModelIdSchema,
   sourceHead: z.string().min(1),
@@ -84,7 +85,7 @@ export const ModelSwitchHandoffSchema = z.strictObject({
     .refine((text) => text.trim().length > 0)
 })
 export type ModelSwitchHandoff = z.infer<typeof ModelSwitchHandoffSchema>
-export type ModelSwitchHandoffDraft = Omit<ModelSwitchHandoff, 'nextModel'>
+export type ModelSwitchHandoffDraft = Omit<ModelSwitchHandoff, 'nextModel' | 'updateAgentDefault'>
 
 /**
  * Body for `PUT /agent-sessions/:sessionId/workspace`. Replacing a session's
