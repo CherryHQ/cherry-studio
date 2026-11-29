@@ -39,7 +39,7 @@ import { openRoute } from '@renderer/services/mainWindowNavigation'
 import type { ExportMessagesToObsidian } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
 import { formatErrorMessage } from '@renderer/utils/error'
-import { resolveInlineFilePath } from '@renderer/utils/filePath'
+import { expandHomeRelativePath } from '@renderer/utils/filePath'
 import { PartOverrides, type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import { extractAgentSessionId } from '@shared/ai/agentSessionTopic'
@@ -191,7 +191,8 @@ interface AgentMessageListParams {
  * https://github.com/CherryHQ/cherry-studio/issues/17431.
  */
 const resolveWorkspaceFilePath = (workspacePath: string | undefined, rawPath: string): AbsoluteFilePath | null => {
-  const normalizedPath = resolveInlineFilePath(rawPath, { preserveWrappingPunctuation: true })
+  // Callers already parsed link syntax; decoded filename suffixes are literal.
+  const normalizedPath = expandHomeRelativePath(rawPath)
   const isAlreadyAbsolute = AbsoluteFilePathSchema.safeParse(normalizedPath).success
 
   const candidate =

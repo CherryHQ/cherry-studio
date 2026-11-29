@@ -429,6 +429,7 @@ export interface MessageListActions {
   exportToSiyuan?: (message: MessageExportView) => void | Promise<void>
   openArtifactFile?: (path: string, location?: FileLocation) => void | Promise<void>
   openDiagnosticReport?: (description?: string) => void
+  /** Resolve a parsed filesystem path without interpreting filename punctuation or source locations. */
   resolvePath?: (path: string, messageId?: string) => string
   previewInputFile?: (input: MessageInputFilePreview) => void | Promise<void>
   isDirectory?: (path: string, messageId?: string) => Promise<boolean>

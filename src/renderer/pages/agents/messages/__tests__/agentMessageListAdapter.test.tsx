@@ -1,10 +1,13 @@
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { MockUseCache } from '@test-mocks/renderer/useCache'
 import { act, render, renderHook, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { MessagePartsScopeProvider } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
 import MessageHeader from '@renderer/components/chat/messages/frame/MessageHeader'
+import ChatMarkdown from '@renderer/components/chat/messages/markdown/ChatMarkdownRuntime'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
 import type {
   MessageListItem,
@@ -21,6 +24,8 @@ import type { CherryUIMessage } from '@shared/data/types/message'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { AbsoluteFilePath } from '@shared/types/file'
+
+vi.unmock('@cherrystudio/ui')
 
 const exportActionsMock = vi.hoisted(() => ({
   saveTextFile: vi.fn(),
@@ -1494,5 +1499,64 @@ describe('useAgentMessageListProviderValue', () => {
       path: 'dist/report.md',
       messageId: 'reply'
     })
+  })
+  it('keeps decoded Markdown filenames distinct from source locations in the message-era workspace', async () => {
+    const events = [
+      { createdAt: Date.parse('2026-01-01T00:00:02Z'), previousWorkspacePath: '/A', newWorkspacePath: '/B' }
+    ]
+    const files = new Map([
+      ['/A/dist/report', 'plain report'],
+      ['/A/dist/report#L42', 'literal hash report'],
+      ['/B/dist/report#L42', 'wrong workspace report']
+    ])
+    const inspectedPaths: string[] = []
+    ipcApiRequest.mockImplementation(async (method, input) => {
+      if (method === 'ai.agent.session.list_workspace_events') return events
+      if (method === 'file.get_metadata') {
+        inspectedPaths.push(input.path)
+        return files.has(input.path) ? { kind: 'file' } : undefined
+      }
+    })
+    const opened: Array<{ content: string | undefined; line?: number }> = []
+    const message = {
+      id: 'reply',
+      role: 'assistant',
+      parts: [],
+      metadata: { createdAt: '2026-01-01T00:00:01Z' }
+    } as CherryUIMessage
+    const { result } = renderHook(
+      () =>
+        useAgentMessageListProviderValue({
+          topic: { id: 'agent-session:session-1', assistantId: 'agent-1' } as Topic,
+          messages: [message],
+          partsByMessageId: {},
+          isLoading: false,
+          messageNavigation: 'anchor',
+          workspacePath: '/B',
+          openArtifactFile: (path, location) => {
+            opened.push({ content: files.get(path), ...location })
+          }
+        }),
+      { wrapper: ({ children }) => <SWRConfig value={{ provider: () => new Map() }}>{children}</SWRConfig> }
+    )
+    await vi.waitFor(() => expect(result.current.actions.resolvePath?.('dist/report', 'reply')).toBe('/A/dist/report'))
+    render(
+      <MessageListProvider value={result.current}>
+        <MessagePartsScopeProvider messageId="reply" parts={[]}>
+          <ChatMarkdown
+            block={{
+              id: 'report-links',
+              content: '[Literal](dist/report%23L42)\n\n[Located](dist/report#L42)',
+              status: 'success'
+            }}
+          />
+        </MessagePartsScopeProvider>
+      </MessageListProvider>
+    )
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('link', { name: 'Literal' }))
+    await user.click(screen.getByRole('link', { name: 'Located' }))
+    expect(inspectedPaths).toEqual(['/A/dist/report#L42', '/A/dist/report'])
+    expect(opened).toEqual([{ content: 'literal hash report' }, { content: 'plain report', line: 42 }])
   })
 })
