@@ -3,9 +3,10 @@ import * as z from 'zod'
 import { notificationRecordService } from '@data/services/NotificationRecordService'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import {
+  NotificationBatchIdsSchema,
+  type NotificationSchemas,
   ReadConversationNotificationsSchema,
-  ReadNotificationSchema,
-  type NotificationSchemas
+  ReadNotificationSchema
 } from '@shared/data/api/schemas/notifications'
 import type { HandlersFor } from '@shared/data/api/types'
 
@@ -13,6 +14,12 @@ export const notificationHandlers: HandlersFor<NotificationSchemas> = {
   '/notifications': { GET: async ({ query }) => notificationRecordService.list(query) },
   '/notifications/unread-count': { GET: async () => ({ count: notificationRecordService.unreadCount() }) },
   '/notifications/read-all': { POST: async () => notificationRecordService.markAllRead() },
+  '/notifications/read-batch': {
+    POST: async ({ body }) => notificationRecordService.markManyRead(NotificationBatchIdsSchema.parse(body).ids)
+  },
+  '/notifications/dismiss-batch': {
+    POST: async ({ body }) => notificationRecordService.dismissMany(NotificationBatchIdsSchema.parse(body).ids)
+  },
   '/notifications/read-conversation': {
     POST: async ({ body }) =>
       notificationRecordService.markConversationRead(ReadConversationNotificationsSchema.parse(body))

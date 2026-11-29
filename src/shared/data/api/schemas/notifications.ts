@@ -16,11 +16,17 @@ export const ReadConversationNotificationsSchema = z.strictObject({
   conversationType: z.enum(['assistant', 'agent']),
   conversationId: z.string().min(1)
 })
+export const NotificationBatchIdsSchema = z.strictObject({
+  ids: z.array(z.uuid()).min(1)
+})
+export type NotificationBatchIdsDto = z.infer<typeof NotificationBatchIdsSchema>
 
 export type NotificationSchemas = {
   '/notifications': { GET: { query: Partial<ListNotificationsQuery>; response: NotificationPage } }
   '/notifications/unread-count': { GET: { response: { count: number } } }
   '/notifications/read-all': { POST: { response: void } }
+  '/notifications/read-batch': { POST: { body: NotificationBatchIdsDto; response: void } }
+  '/notifications/dismiss-batch': { POST: { body: NotificationBatchIdsDto; response: void } }
   '/notifications/read-conversation': {
     POST: { body: z.infer<typeof ReadConversationNotificationsSchema>; response: void }
   }
