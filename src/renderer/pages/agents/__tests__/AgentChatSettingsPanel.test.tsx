@@ -6,6 +6,7 @@ import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
+import type * as TabHooks from '@renderer/hooks/tab'
 
 import AgentChat from '../AgentChat'
 
@@ -27,7 +28,7 @@ const activeModelMock = vi.hoisted(() => ({
   lookupId: undefined as string | null | undefined
 }))
 const updateAgentMock = vi.hoisted(() => ({
-  updateModel: vi.fn()
+  updateAgent: vi.fn()
 }))
 const updateSessionMock = vi.hoisted(() => ({
   updateSession: vi.fn()
@@ -51,6 +52,8 @@ const conversationShellPropsMock = vi.hoisted(() => ({
   last: undefined as any
 }))
 const toolApprovalRespondMock = vi.hoisted(() => vi.fn())
+const refreshCommandCatalogMock = vi.hoisted(() => vi.fn())
+const currentTab = vi.hoisted(() => ({ id: undefined as string | undefined, active: true }))
 const agentSessionRefreshMock = vi.hoisted(() => vi.fn())
 const citationsPanelModuleLoads = vi.hoisted(() => ({ value: 0 }))
 
@@ -59,13 +62,20 @@ vi.mock('@renderer/services/voice', () => ({ autoReadService: { sync: vi.fn(), s
 // Tool-approval responses now go through ipcApi.request('ai.tool.respond_approval', …).
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
-    request: (route: string, input: unknown) =>
-      route === 'ai.tool.respond_approval'
-        ? toolApprovalRespondMock(input)
-        : Promise.resolve(route === 'ai.agent.attachment_selections.list' ? [] : undefined),
+    request: (route: string, input: unknown) => {
+      if (route === 'ai.tool.respond_approval') return toolApprovalRespondMock(input)
+      if (route === 'ai.agent.session.commands') return refreshCommandCatalogMock(input)
+      return Promise.resolve(route === 'ai.agent.attachment_selections.list' ? [] : undefined)
+    },
     on: () => () => {}
   },
   useIpcOn: vi.fn()
+}))
+
+vi.mock('@renderer/hooks/tab', async (importOriginal) => ({
+  ...(await importOriginal<typeof TabHooks>()),
+  useCurrentTabId: () => currentTab.id,
+  useIsActiveTab: () => currentTab.active
 }))
 
 vi.mock('@renderer/components/chat/shell/ConversationCenterState', () => ({
@@ -400,14 +410,17 @@ describe('AgentChat settings panel', () => {
     agentComposerPropsMock.last = undefined
     agentConversationControlsPropsMock.last = undefined
     conversationShellPropsMock.last = undefined
-    updateAgentMock.updateModel.mockReset()
-    updateAgentMock.updateModel.mockResolvedValue({ id: 'agent-1' })
+    updateAgentMock.updateAgent.mockReset()
+    updateAgentMock.updateAgent.mockResolvedValue({ id: 'agent-1' })
     updateSessionMock.updateSession.mockReset()
     updateSessionMock.updateSession.mockResolvedValue({ id: 'session-1' } as any)
     agentRightPanePropsMock.openAgentToolFlow.mockReset()
     agentRightPanePropsMock.openArtifactFile.mockReset()
     toolApprovalRespondMock.mockReset()
     toolApprovalRespondMock.mockResolvedValue({ ok: true })
+    refreshCommandCatalogMock.mockReset().mockResolvedValue(undefined)
+    currentTab.id = undefined
+    currentTab.active = true
     agentSessionRefreshMock.mockReset()
     Object.defineProperty(window, 'api', {
       configurable: true,
@@ -419,6 +432,42 @@ describe('AgentChat settings panel', () => {
     renderAgentChat()
     expect(screen.getAllByTestId('agent-composer')).toHaveLength(1)
   })
+
+  it.each(['claude-code', 'claude', 'codex'] as const)(
+    'refreshes the %s command catalog when a writable conversation becomes active',
+    (runtime) => {
+      activeAgentMock.value = {
+        id: 'agent-1',
+        type: runtime === 'claude-code' ? 'claude-code' : 'local',
+        model: runtime === 'claude-code' ? 'provider::model-1' : null,
+        ...(runtime !== 'claude-code' && {
+          localRuntime: { providerId: 'local-provider', presetId: runtime, enabled: true, args: [], env: {} }
+        })
+      }
+      const conversationBootstrap = createConversationBootstrap({
+        ...defaultSession,
+        workspace: { id: 'workspace', type: 'user', path: '/workspace' }
+      })
+      currentTab.id = 'agent-tab'
+      currentTab.active = false
+      const view = renderAgentChat({ conversationBootstrap })
+      expect(refreshCommandCatalogMock).not.toHaveBeenCalled()
+
+      currentTab.active = true
+      view.rerender(<AgentChat conversationBootstrap={conversationBootstrap} />)
+      expect(refreshCommandCatalogMock).toHaveBeenCalledWith({ sessionId: 'session-1', refresh: true })
+
+      currentTab.active = false
+      view.rerender(<AgentChat conversationBootstrap={conversationBootstrap} />)
+      expect(refreshCommandCatalogMock).toHaveBeenCalledTimes(1)
+      currentTab.active = true
+      view.rerender(<AgentChat conversationBootstrap={conversationBootstrap} />)
+      expect(refreshCommandCatalogMock).toHaveBeenCalledTimes(2)
+
+      view.rerender(<AgentChat conversationBootstrap={conversationBootstrap} onStartNewTaskConversation={vi.fn()} />)
+      expect(refreshCommandCatalogMock).toHaveBeenCalledTimes(2)
+    }
+  )
 
   it.each([true, false])(
     'keeps ACP task history visible while checking whether it can be continued (%s)',
@@ -588,17 +637,14 @@ describe('AgentChat settings panel', () => {
     expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-can-change-workspace', 'false')
   })
 
-  it('switches the model directly when the session has no messages', async () => {
+  it('switches the session and default model directly when the session has no messages', async () => {
     renderAgentChat()
 
     fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
 
     await waitFor(() =>
-      expect(updateSessionMock.updateSession).toHaveBeenCalledWith(
-        {
-          id: 'session-1',
-          model: 'provider::model-2'
-        },
+      expect(updateAgentMock.updateAgent).toHaveBeenCalledWith(
+        { id: 'agent-1', modelSessionId: 'session-1', model: 'provider::model-2' },
         { showSuccessToast: false }
       )
     )
@@ -614,13 +660,13 @@ describe('AgentChat settings panel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
 
-    expect(screen.getByRole('dialog')).toHaveTextContent('agent.session.model_switch_confirm.description')
-    expect(updateSessionMock.updateSession).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toHaveTextContent('agent.session.model_switch_confirm.description_with_default')
+    expect(updateAgentMock.updateAgent).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'agent.session.model_switch_confirm.skip_for_app_run' }))
     fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(updateSessionMock.updateSession).not.toHaveBeenCalled()
+    expect(updateAgentMock.updateAgent).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
     expect(
@@ -629,11 +675,8 @@ describe('AgentChat settings panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'agent.session.model_switch_confirm.confirm' }))
 
     await waitFor(() =>
-      expect(updateSessionMock.updateSession).toHaveBeenCalledWith(
-        {
-          id: 'session-1',
-          model: 'provider::model-2'
-        },
+      expect(updateAgentMock.updateAgent).toHaveBeenCalledWith(
+        { id: 'agent-1', modelSessionId: 'session-1', model: 'provider::model-2' },
         { showSuccessToast: false }
       )
     )
@@ -658,6 +701,7 @@ describe('AgentChat settings panel', () => {
         { showSuccessToast: false }
       )
     )
+    expect(updateAgentMock.updateAgent).not.toHaveBeenCalled()
   })
 
   it('shares the model confirmation opt-out for the current app run when requested', async () => {
@@ -684,7 +728,7 @@ describe('AgentChat settings panel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'change topbar model' }))
 
-    await waitFor(() => expect(updateSessionMock.updateSession).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(updateAgentMock.updateAgent).toHaveBeenCalledTimes(1))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
