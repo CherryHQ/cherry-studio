@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import DataSourcePanelHeader from '../DataSourcePanelHeader'
@@ -9,22 +9,7 @@ vi.mock('@renderer/utils/time', () => ({
   formatRelativeTime: () => '刚刚'
 }))
 
-vi.mock('@cherrystudio/ui', () => ({
-  Button: ({ children, variant, ...props }: { children: ReactNode; variant?: string; [key: string]: unknown }) => (
-    <button type="button" data-variant={variant} {...props}>
-      {children}
-    </button>
-  ),
-  MenuItem: ({ label, ...props }: { label: string; [key: string]: unknown }) => (
-    <button type="button" {...props}>
-      {label}
-    </button>
-  ),
-  MenuList: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  Popover: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  PopoverContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  PopoverTrigger: ({ children }: { children: ReactNode }) => <>{children}</>
-}))
+vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof import('@cherrystudio/ui')>())
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -89,5 +74,51 @@ describe('DataSourcePanelHeader', () => {
 
     expect(onBulkReindex).toHaveBeenCalledTimes(1)
     expect(onBulkDelete).toHaveBeenCalledTimes(1)
+  })
+
+  it('add-source popup announces a menu and drives it with the keyboard', async () => {
+    const onAdd = vi.fn()
+    const user = userEvent.setup()
+    render(<DataSourcePanelHeader {...baseProps} onAdd={onAdd} />)
+
+    const trigger = screen.getByRole('button', { name: '添加' })
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    const menu = await screen.findByRole('menu')
+    const items = screen.getAllByRole('menuitem')
+    expect(items).toHaveLength(4)
+    await waitFor(() => expect(items[0]).toHaveFocus())
+    expect(menu).toContainElement(document.activeElement as HTMLElement)
+
+    await user.keyboard('{ArrowDown}')
+    expect(items[1]).toHaveFocus()
+    await user.keyboard('{End}')
+    expect(items[3]).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(items[0]).toHaveFocus()
+
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(onAdd).toHaveBeenCalledWith('note')
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).toHaveFocus()
+  })
+
+  it('closes the add-source menu with Escape and returns focus to the trigger', async () => {
+    const onAdd = vi.fn()
+    const user = userEvent.setup()
+    render(<DataSourcePanelHeader {...baseProps} onAdd={onAdd} />)
+
+    const trigger = screen.getByRole('button', { name: '添加' })
+    await user.click(trigger)
+    await screen.findByRole('menu')
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+    expect(onAdd).not.toHaveBeenCalled()
+    expect(trigger).toHaveFocus()
   })
 })
