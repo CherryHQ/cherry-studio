@@ -53,6 +53,16 @@ interface HeaderNavbarProps {
   onRenameNode?: RenameNote
 }
 
+/**
+ * The open More menu is a keyboard layer boundary that searches from the window root, so the tab-level
+ * Print registration is skipped while it is open. Registering inside the menu content puts the handler in
+ * the menu's own layer, where Cmd/Ctrl+P is eligible without allowing unrelated commands.
+ */
+const PrintShortcut = ({ enabled, onPrint }: { enabled: boolean; onPrint: () => void | Promise<void> }) => {
+  useCommandHandler('app.print', onPrint, { enabled })
+  return null
+}
+
 const HeaderNavbar = ({
   notesTree,
   activeFilePath,
@@ -198,12 +208,8 @@ const HeaderNavbar = ({
     }
   }, [getPrintableDocumentPayload])
 
-  useCommandHandler('app.print', handlePrint, {
-    enabled: isActiveTab && activeNode?.type === 'file',
-    allowInKeyboardLayer: menuOpen,
-    shouldHandleKeyEvent: (event) =>
-      !menuOpen || Boolean((event.target as HTMLElement | null)?.closest('[data-notes-menu]'))
-  })
+  const canPrint = isActiveTab && activeNode?.type === 'file'
+  useCommandHandler('app.print', handlePrint, { enabled: canPrint })
 
   const handleShowSettings = useCallback(async () => {
     try {
@@ -508,6 +514,7 @@ const HeaderNavbar = ({
               tabExitRef.current.focus()
               tabExitRef.current = null
             }}>
+            <PrintShortcut enabled={canPrint} onPrint={handlePrint} />
             {menuItems.map(renderMenuItem)}
           </DropdownMenuContent>
         </DropdownMenu>

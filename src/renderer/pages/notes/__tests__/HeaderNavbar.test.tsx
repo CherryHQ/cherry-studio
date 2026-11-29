@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { HTMLAttributes } from 'react'
+import { type HTMLAttributes, useRef } from 'react'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CommandHooks from '@renderer/hooks/command'
@@ -36,6 +36,7 @@ vi.mock('@renderer/services/toast', () => ({ toast: { error: vi.fn(), success: v
 vi.mock('../NotesSettings', () => ({ default: () => null }))
 
 import { CommandContextKeyProvider } from '@renderer/components/command/CommandContextKeyProvider'
+import { CommandFocusScope } from '@renderer/components/command/CommandFocusScope'
 import { CommandProvider } from '@renderer/components/command/CommandProvider'
 import { useCommandHandler } from '@renderer/hooks/command'
 import i18n from '@renderer/i18n/resolver'
@@ -249,6 +250,53 @@ describe('HeaderNavbar print shortcut in a keyboard layer', () => {
     await user.click(screen.getByRole('button', { name: 'More' }))
     const copy = screen.getByRole('menuitem', { name: 'Copy Content' })
     act(() => copy.focus())
+    await user.keyboard('{Control>}p{/Control}')
+    await user.keyboard('{Control>}n{/Control}')
+    expect(unrelated).not.toHaveBeenCalled()
+    expect(ipcApi.request).toHaveBeenCalledExactlyOnceWith('print.print', {
+      title: 'note',
+      markdown: 'Note content',
+      sourcePath: '/notes/note.md'
+    })
+  })
+
+  it('prints exactly once from More when the Notes tab is a CommandFocusScope', async () => {
+    const user = userEvent.setup()
+    notesQueryMock.activeNode = {
+      id: 'note-1',
+      name: 'note.md',
+      type: 'file',
+      treePath: '/note.md',
+      externalPath: '/notes/note.md',
+      createdAt: '',
+      updatedAt: ''
+    }
+    vi.mocked(ipcApi.request).mockClear()
+    const unrelated = vi.fn()
+    function UnrelatedCommand() {
+      useCommandHandler('topic.create', unrelated)
+      return null
+    }
+    function TabScope() {
+      const rootRef = useRef<HTMLDivElement>(null)
+      return (
+        <div ref={rootRef}>
+          <CommandFocusScope rootRef={rootRef}>
+            <UnrelatedCommand />
+            <HeaderNavbar notesTree={[]} getCurrentNoteContent={() => 'Note content'} />
+          </CommandFocusScope>
+        </div>
+      )
+    }
+    render(
+      <CommandContextKeyProvider>
+        <CommandProvider>
+          <TabScope />
+        </CommandProvider>
+      </CommandContextKeyProvider>
+    )
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    act(() => screen.getByRole('menuitem', { name: 'Copy Content' }).focus())
     await user.keyboard('{Control>}p{/Control}')
     await user.keyboard('{Control>}n{/Control}')
     expect(unrelated).not.toHaveBeenCalled()
