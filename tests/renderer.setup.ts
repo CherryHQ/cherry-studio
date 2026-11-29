@@ -178,6 +178,9 @@ vi.mock('@cherrystudio/ui', async () => {
   const { withManagerProbe } = await import('./__mocks__/dndDriver')
   const SelectContext = React.createContext({ value: undefined, onValueChange: undefined })
   const PopoverContext = React.createContext({ open: false, onOpenChange: undefined })
+  // Mirrors MenuList's opt-in menu mode: role/tabindex wiring only; keyboard
+  // behavior is unit-tested in packages/ui.
+  const MockMenuListMenuContext = React.createContext(false)
   const ContextMenuContext = React.createContext({ open: false, onOpenChange: undefined })
   const DropdownMenuOpenContext = React.createContext(null)
   const AccordionContext = React.createContext({
@@ -710,20 +713,27 @@ vi.mock('@cherrystudio/ui', async () => {
       const context = React.useContext(PopoverContext)
       return context.open ? React.createElement('div', { ...props, 'data-testid': 'popover-content' }, children) : null
     },
-    MenuList: ({ children, ...props }) =>
-      React.createElement('div', { ...props, 'data-testid': 'menu-list' }, children),
+    MenuList: ({ children, menu, ...props }) =>
+      React.createElement(
+        MockMenuListMenuContext.Provider,
+        { value: menu ?? false },
+        React.createElement('div', { ...props, role: menu ? 'menu' : undefined, 'data-testid': 'menu-list' }, children)
+      ),
     MenuDivider: (props) => React.createElement('div', { ...props, 'data-testid': 'menu-divider' }),
     Divider: (props) => React.createElement('div', { ...props, 'data-testid': 'divider' }),
     FieldGroup: ({ children, ...props }) =>
       React.createElement('div', { ...props, 'data-slot': 'field-group' }, children),
     Field: ({ children, ...props }) => React.createElement('div', { ...props, 'data-slot': 'field' }, children),
     FieldLabel: ({ children, ...props }) => React.createElement('label', { ...props }, children),
-    MenuItem: ({ active, children, icon, label, labelClassName, onClick, suffix, ...props }) =>
-      React.createElement(
+    MenuItem: ({ active, children, icon, label, labelClassName, onClick, suffix, tabIndex, ...props }) => {
+      const inMenu = React.useContext(MockMenuListMenuContext)
+      return React.createElement(
         'button',
         {
           ...props,
           type: 'button',
+          role: inMenu ? 'menuitem' : undefined,
+          tabIndex: tabIndex ?? (inMenu ? -1 : undefined),
           onClick,
           'data-active': active ? 'true' : undefined,
           'data-testid': 'menu-item'
@@ -732,7 +742,8 @@ vi.mock('@cherrystudio/ui', async () => {
         React.createElement('span', { className: labelClassName }, label),
         suffix,
         children
-      ),
+      )
+    },
     PageHeader: ({ action, bordered, title, ...props }) =>
       React.createElement(
         'div',

@@ -45,6 +45,27 @@ vi.mock('@cherrystudio/ui', () => {
       </div>
     ),
     Input: (props: { [key: string]: unknown }) => <input {...props} />,
+    MenuList: ({ children, menu, ...props }: { children?: ReactNode; menu?: boolean; [key: string]: unknown }) => (
+      <div role={menu ? 'menu' : undefined} {...props}>
+        {children}
+      </div>
+    ),
+    MenuItem: ({
+      icon,
+      label,
+      onClick,
+      ...props
+    }: {
+      icon?: ReactNode
+      label?: ReactNode
+      onClick?: () => void
+      [key: string]: unknown
+    }) => (
+      <button type="button" role="menuitem" onClick={onClick} {...props}>
+        {icon}
+        <span>{label}</span>
+      </button>
+    ),
     Popover: ({
       children,
       onOpenChange,

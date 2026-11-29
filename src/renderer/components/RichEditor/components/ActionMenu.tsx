@@ -2,7 +2,8 @@ import type { FC } from 'react'
 import React, { useCallback, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 
-import { MenuList } from '@cherrystudio/ui'
+import { MenuItem, MenuList } from '@cherrystudio/ui'
+import { cn } from '@cherrystudio/ui/lib/utils'
 
 export interface ActionMenuItem {
   key: string
@@ -69,18 +70,15 @@ export const ActionMenu: FC<ActionMenuProps> = ({ show, position, items, onClose
         overflow: 'hidden',
         minWidth
       }}>
-      <MenuList className="gap-0 p-1">
+      <MenuList menu className="gap-0 p-1">
         {menuItems.map((item) => (
-          <button
+          <MenuItem
             key={item.key}
-            type="button"
-            className={`flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-hidden transition-[color] hover:bg-accent focus:bg-accent ${
-              item.danger ? 'text-destructive' : 'text-foreground'
-            }`}
-            onClick={() => onMenuClick(item.key)}>
-            {item.icon ? <span className="flex shrink-0 items-center justify-center">{item.icon}</span> : null}
-            <span className="min-w-0 flex-1 truncate">{item.label}</span>
-          </button>
+            icon={item.icon}
+            label={item.label}
+            className={cn('rounded-sm px-2 py-1.5', item.danger && 'text-destructive')}
+            onClick={() => onMenuClick(item.key)}
+          />
         ))}
       </MenuList>
     </div>

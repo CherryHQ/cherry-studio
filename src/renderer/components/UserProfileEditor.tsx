@@ -9,6 +9,8 @@ import {
   ColFlex,
   EmojiAvatar,
   Input,
+  MenuItem,
+  MenuList,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -136,7 +138,7 @@ export function UserProfileEditor() {
           {avatarPopoverView === 'emoji' ? (
             <EmojiPicker onEmojiClick={handleEmojiClick} />
           ) : (
-            <ColFlex className="w-40 gap-1">
+            <div className="w-40">
               <input
                 ref={fileInputRef}
                 className="hidden"
@@ -148,19 +150,24 @@ export function UserProfileEditor() {
                   if (file) void handleUploadAvatar(file)
                 }}
               />
-              <Button variant="ghost" className="w-full justify-start" onClick={() => fileInputRef.current?.click()}>
-                <ImageUp aria-hidden />
-                {t('settings.general.image_upload')}
-              </Button>
-              <Button variant="ghost" className="w-full justify-start" onClick={() => setAvatarPopoverView('emoji')}>
-                <Smile aria-hidden />
-                {t('settings.general.emoji_picker')}
-              </Button>
-              <Button variant="ghost" className="w-full justify-start" onClick={() => void handleReset()}>
-                <RotateCcw aria-hidden />
-                {t('settings.general.avatar.reset')}
-              </Button>
-            </ColFlex>
+              <MenuList menu>
+                <MenuItem
+                  icon={<ImageUp aria-hidden />}
+                  label={t('settings.general.image_upload')}
+                  onClick={() => fileInputRef.current?.click()}
+                />
+                <MenuItem
+                  icon={<Smile aria-hidden />}
+                  label={t('settings.general.emoji_picker')}
+                  onClick={() => setAvatarPopoverView('emoji')}
+                />
+                <MenuItem
+                  icon={<RotateCcw aria-hidden />}
+                  label={t('settings.general.avatar.reset')}
+                  onClick={() => void handleReset()}
+                />
+              </MenuList>
+            </div>
           )}
         </PopoverContent>
       </Popover>
