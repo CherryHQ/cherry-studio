@@ -266,20 +266,22 @@ describe('app Sidebar', () => {
     expect(screen.queryByTestId('account-menu')).not.toBeInTheDocument()
   })
 
-  it('keeps pointer focus on the avatar and focuses the first account action for keyboard access', async () => {
+  it('moves focus into the account menu on open and returns it to the avatar on close', async () => {
     const user = userEvent.setup()
     render(<Sidebar />)
     const avatar = screen.getByRole('button', { name: 'User' })
 
     await user.click(avatar)
-    expect(screen.getByTestId('account-menu')).toBeVisible()
-    expect(avatar).toHaveFocus()
+    expect(await screen.findByTestId('account-menu')).toBeVisible()
+    expect(screen.getByLabelText('sidebar.account_menu')).toContainElement(document.activeElement as HTMLElement)
 
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByTestId('account-menu')).not.toBeInTheDocument())
-    await user.keyboard('{Enter}')
+    expect(avatar).toHaveFocus()
 
-    await waitFor(() => expect(screen.getByTestId('account-menu')).toHaveFocus())
+    await user.keyboard('{Enter}')
+    expect(await screen.findByTestId('account-menu')).toBeVisible()
+    expect(screen.getByLabelText('sidebar.account_menu')).toContainElement(document.activeElement as HTMLElement)
   })
 
   it('marks the account avatar until a Subscribe touchpoint has been used', async () => {
@@ -390,25 +392,34 @@ describe('app Sidebar', () => {
     if (width === 0) fireEvent.mouseEnter(screen.getByTestId('docked-sidebar'))
     const sidebar = screen.getByTestId(width === 0 ? 'floating-sidebar' : 'docked-sidebar')
 
-    expect(screen.queryByRole('button', { name: 'help.title' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'help.title' })).not.toBeInTheDocument()
 
+    // Radix submenu items do not respond to pointer events in jsdom; use the keyboard path.
     await user.click(within(sidebar).getByRole('button', { name: 'User' }))
-    const accountMenu = screen.getByLabelText('sidebar.account_menu')
-    await user.click(within(accountMenu).getByRole('button', { name: 'help.title' }))
+    const helpTrigger = await screen.findByRole('menuitem', { name: 'help.title' })
+    helpTrigger.focus()
+    await user.keyboard('{ArrowRight}')
 
-    expect(screen.getByRole('button', { name: 'help.whats_new' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'help.guide' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'settings.about.feedback.diagnostics.title' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'help.feedback' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'settings.doctor.entry.title' })).toBeVisible()
+    expect(await screen.findByRole('menuitem', { name: 'help.whats_new' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: 'help.guide' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: 'settings.about.feedback.diagnostics.title' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: 'help.feedback' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: 'settings.doctor.entry.title' })).toBeVisible()
 
+    // Escape closes the whole menu tree and returns focus to the avatar.
     await user.keyboard('{Escape}')
-    expect(screen.queryByRole('button', { name: 'help.whats_new' })).not.toBeInTheDocument()
-    expect(screen.getByLabelText('sidebar.account_menu')).toBeVisible()
-    expect(within(accountMenu).getByRole('button', { name: 'help.title' })).toHaveFocus()
+    await waitFor(() => expect(screen.queryByLabelText('sidebar.account_menu')).not.toBeInTheDocument())
 
-    await user.click(within(accountMenu).getByRole('button', { name: 'help.title' }))
-    await user.click(screen.getByRole('button', { name: 'help.whats_new' }))
+    // The floating sidebar unmounts when its menu closes; hover to reveal it again.
+    const sidebarAgain =
+      width === 0
+        ? (fireEvent.mouseEnter(screen.getByTestId('docked-sidebar')), screen.getByTestId('floating-sidebar'))
+        : sidebar
+    if (width !== 0) expect(within(sidebarAgain).getByRole('button', { name: 'User' })).toHaveFocus()
+    await user.click(within(sidebarAgain).getByRole('button', { name: 'User' }))
+    const helpTriggerAgain = await screen.findByRole('menuitem', { name: 'help.title' })
+    helpTriggerAgain.focus()
+    await user.keyboard('{ArrowRight}{Enter}')
     await waitFor(() => expect(screen.queryByLabelText('sidebar.account_menu')).not.toBeInTheDocument())
   })
 
@@ -417,8 +428,9 @@ describe('app Sidebar', () => {
     render(<Sidebar />)
 
     await user.click(screen.getByRole('button', { name: 'User' }))
-    await user.click(screen.getByRole('button', { name: 'help.title' }))
-    await user.click(screen.getByRole('button', { name: 'help.feedback' }))
+    const helpTrigger = await screen.findByRole('menuitem', { name: 'help.title' })
+    helpTrigger.focus()
+    await user.keyboard('{ArrowRight}{ArrowDown}{ArrowDown}{ArrowDown}{Enter}')
 
     const dialog = await screen.findByRole('dialog', { name: 'settings.about.feedback.dialog.title' })
     expect(screen.queryByLabelText('sidebar.account_menu')).not.toBeInTheDocument()

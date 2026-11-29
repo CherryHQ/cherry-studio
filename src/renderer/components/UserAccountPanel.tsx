@@ -7,6 +7,8 @@ import {
   AvatarImage,
   Button,
   ColFlex,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
   EmojiAvatar,
   HoverCard,
   HoverCardContent,
@@ -156,13 +158,7 @@ export function UserAccountPanel({
     void openCherryCloudAccountPortal()
   }
   const subscriptionRow = (
-    <Button
-      type="button"
-      className="h-8 min-h-8 w-full justify-start gap-2 rounded-md bg-transparent px-2 py-0 text-[13px] text-foreground leading-5"
-      disabled={subscriptionLoading}
-      onClick={handleSubscriptionClick}
-      size="sm"
-      variant="ghost">
+    <DropdownMenuItem className="gap-2" disabled={subscriptionLoading} onSelect={handleSubscriptionClick}>
       {paidPlanName ? (
         <Gauge className="!text-muted-foreground size-4 shrink-0" aria-hidden />
       ) : (
@@ -182,19 +178,16 @@ export function UserAccountPanel({
         )}
         <ChevronRight className="size-4 shrink-0" aria-hidden />
       </span>
-    </Button>
+    </DropdownMenuItem>
   )
 
   return (
-    <ColFlex className="w-56 p-1.5 [&_button]:transition-[color]">
-      <ColFlex className="pb-1">
-        <Button
-          type="button"
-          variant="ghost"
+    <div className="flex flex-col">
+      <div className="pb-1">
+        <DropdownMenuItem
           aria-label={t('settings.general.user_name.label')}
-          className="h-auto min-h-9 w-full items-center justify-start gap-2 px-2 py-1 text-left"
-          onClick={handleOpenAccountDetails}
-          size="sm">
+          className="h-auto min-h-9 items-center gap-2 px-2 py-1"
+          onSelect={handleOpenAccountDetails}>
           <span className="flex w-4 shrink-0 items-center justify-center">
             {isEmoji(avatar) ? (
               <EmojiAvatar size={20} fontSize={12} className="shrink-0">
@@ -216,9 +209,10 @@ export function UserAccountPanel({
               </span>
             ) : null}
           </ColFlex>
-        </Button>
-      </ColFlex>
-      <ColFlex className="border-border-subtle gap-0.5 border-t py-1">
+        </DropdownMenuItem>
+      </div>
+      <DropdownMenuSeparator />
+      <div className="flex flex-col gap-0.5 py-1">
         {activePaidPlan ? (
           <HoverCard openDelay={150} closeDelay={120}>
             <HoverCardTrigger asChild>{subscriptionRow}</HoverCardTrigger>
@@ -250,32 +244,26 @@ export function UserAccountPanel({
         <AppearanceMenu onRequestClose={onRequestClose} />
         {children}
         {cloudHeaderAction ? (
-          <Button
-            type="button"
-            className="h-8 min-h-8 w-full justify-start gap-2 rounded-md bg-transparent px-2 py-0 text-[13px] text-foreground leading-5"
-            loading={cloudHeaderAction.loading}
-            onClick={() => void cloudHeaderAction.onClick()}
-            size="sm"
-            variant="ghost">
+          <DropdownMenuItem
+            className="gap-2"
+            disabled={cloudHeaderAction.loading}
+            onSelect={() => void cloudHeaderAction.onClick()}>
             {!cloudHeaderAction.loading ? cloudHeaderAction.icon : null}
             {cloudHeaderAction.label}
-          </Button>
+          </DropdownMenuItem>
         ) : null}
-      </ColFlex>
-      <ColFlex className="border-border-subtle border-t pt-1">
-        <Button
-          className="h-8 min-h-8 w-full justify-start gap-2 rounded-md bg-transparent px-2 py-0 text-[13px] text-foreground leading-5"
-          onClick={handleOpenSettings}
-          size="sm"
-          variant="ghost">
+      </div>
+      <DropdownMenuSeparator />
+      <div className="pt-1">
+        <DropdownMenuItem className="gap-2" onSelect={handleOpenSettings}>
           <Settings className="!text-muted-foreground size-4" aria-hidden />
           <span className="min-w-0 flex-1 text-left">{t('common.settings')}</span>
           <CommandShortcut
             command="app.settings.open"
             className="ml-auto h-auto min-w-0 rounded-none bg-transparent p-0 text-[13px] shadow-none"
           />
-        </Button>
-      </ColFlex>
-    </ColFlex>
+        </DropdownMenuItem>
+      </div>
+    </div>
   )
 }

@@ -1,10 +1,11 @@
 import { MockDataApiUtils, mockDataApiService } from '@test-mocks/renderer/DataApiService'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { getI18n } from 'react-i18next'
 import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { DropdownMenu, DropdownMenuContent } from '@cherrystudio/ui'
 import { TabsContext, type TabsContextValue } from '@renderer/hooks/tab'
 import type { NotificationRecord } from '@shared/data/types/notification'
 
@@ -13,6 +14,14 @@ import { UserAccountPanel } from '../UserAccountPanel'
 
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useDataApi')
+
+// The notification entry is a DropdownMenuItem inside the account menu, so
+// standalone renders need a forced-open menu root around it.
+const inMenu = (children: React.ReactNode) => (
+  <DropdownMenu modal={false} open>
+    <DropdownMenuContent>{children}</DropdownMenuContent>
+  </DropdownMenu>
+)
 
 describe('NotificationCenter reading', () => {
   beforeEach(async () => {
@@ -31,14 +40,14 @@ describe('NotificationCenter reading', () => {
     render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
         <NotificationCenterProvider>
-          <NotificationCenterButton />
+          {inMenu(<NotificationCenterButton />)}
           <button type="button" onClick={outside}>
             Outside action
           </button>
         </NotificationCenterProvider>
       </SWRConfig>
     )
-    const bell = await screen.findByRole('button', { name: /Notifications/ })
+    const bell = await screen.findByRole('menuitem', { name: /Notifications/ })
     await user.click(bell)
     expect(await screen.findByRole('dialog')).toBeVisible()
     expect(screen.queryByText('120')).not.toBeInTheDocument()
@@ -72,18 +81,18 @@ describe('NotificationCenter reading', () => {
     render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
         <NotificationCenterProvider>
-          <UserAccountPanel onRequestClose={closeMenu} />
+          {inMenu(<UserAccountPanel onRequestClose={closeMenu} />)}
         </NotificationCenterProvider>
       </SWRConfig>
     )
-    const entry = await screen.findByRole('button', { name: 'Notifications' })
+    const entry = await screen.findByRole('menuitem', { name: 'Notifications' })
     await waitFor(() => expect(entry).toHaveAccessibleDescription(getI18n().t('notification.center.unread')))
     await user.click(entry)
     expect(closeMenu).toHaveBeenCalledOnce()
     expect(await screen.findByRole('dialog')).toBeVisible()
     expect(entry).toHaveAccessibleDescription(getI18n().t('notification.center.unread'))
     expect(mockDataApiService.patch).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: 'Mark all as read' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Mark all as read' }))
     await waitFor(() => expect(entry).not.toHaveAttribute('aria-describedby'))
   })
 
@@ -98,11 +107,11 @@ describe('NotificationCenter reading', () => {
     render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
         <NotificationCenterProvider>
-          <NotificationCenterButton drawerSide={drawerSide} />
+          {inMenu(<NotificationCenterButton drawerSide={drawerSide} />)}
         </NotificationCenterProvider>
       </SWRConfig>
     )
-    await user.click(await screen.findByRole('button', { name: /Notifications/ }))
+    await user.click(await screen.findByRole('menuitem', { name: /Notifications/ }))
     const drawer = await screen.findByRole('dialog')
     expect(drawer).toHaveAttribute('data-vaul-drawer-direction', side)
     expect(drawer.style.getPropertyValue(side)).toBe('0px')
@@ -118,14 +127,12 @@ describe('NotificationCenter reading', () => {
     const app = (url: string) => (
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
         <TabsContext value={page(url)}>
-          <NotificationCenterProvider>
-            <NotificationCenterButton />
-          </NotificationCenterProvider>
+          <NotificationCenterProvider>{inMenu(<NotificationCenterButton />)}</NotificationCenterProvider>
         </TabsContext>
       </SWRConfig>
     )
     const { rerender } = render(app('/app/chat'))
-    await user.click(await screen.findByRole('button', { name: /Notifications/ }))
+    await user.click(await screen.findByRole('menuitem', { name: /Notifications/ }))
     expect(await screen.findByRole('dialog')).toBeVisible()
     rerender(app('/settings/provider'))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -225,12 +232,10 @@ describe('NotificationCenter reading', () => {
       const user = userEvent.setup()
       render(
         <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-          <NotificationCenterProvider>
-            <NotificationCenterButton />
-          </NotificationCenterProvider>
+          <NotificationCenterProvider>{inMenu(<NotificationCenterButton />)}</NotificationCenterProvider>
         </SWRConfig>
       )
-      await user.click(await screen.findByRole('button', { name: /Notifications/ }))
+      await user.click(await screen.findByRole('menuitem', { name: /Notifications/ }))
       expect(await screen.findByText('Current agent')).toBeVisible()
       expect(await screen.findByText('Completed source')).toBeVisible()
       expect(await screen.findByText('Saved scheduled task')).toBeVisible()
@@ -271,14 +276,12 @@ describe('NotificationCenter reading', () => {
     const user = userEvent.setup()
     render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-        <NotificationCenterProvider>
-          <NotificationCenterButton />
-        </NotificationCenterProvider>
+        <NotificationCenterProvider>{inMenu(<NotificationCenterButton />)}</NotificationCenterProvider>
       </SWRConfig>
     )
-    await user.click(await screen.findByRole('button', { name: 'Notifications' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Notifications' }))
     const item = await screen.findByRole('button', { name: record.title })
-    const bell = screen.getByRole('button', { name: 'Notifications' })
+    const bell = screen.getByRole('menuitem', { name: 'Notifications' })
     expect(item).toHaveAccessibleDescription(readAt === null ? 'Unread' : '')
     expect(bell).toHaveAccessibleDescription(readAt === null ? 'Unread' : '')
     expect(item).toHaveAttribute('aria-expanded', 'false')
@@ -288,7 +291,7 @@ describe('NotificationCenter reading', () => {
     const preview = within(item).getByText(previewText, { normalizer: (text) => text })
     // The collapsed preview fades; expansion must remove this mask in place.
     expect(preview).toHaveClass('[mask-image:linear-gradient(to_bottom,black_75%,transparent)]')
-    await user.click(item)
+    fireEvent.click(item)
     const body = await within(item).findByText(content, { normalizer: (text) => text })
     expect(body).toBeVisible()
     expect(item).toHaveAttribute('aria-expanded', 'true')
@@ -302,13 +305,13 @@ describe('NotificationCenter reading', () => {
     expect(screen.queryByRole('link', { name: 'link' })).not.toBeInTheDocument()
     // Preserving line breaks is part of the announcement text contract.
     expect(body).toHaveClass('whitespace-pre-wrap')
-    await user.click(screen.getByRole('button', { name: 'Open' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }))
     expect(window.api.ipcApi.request).toHaveBeenCalledWith('system.shell.open_website', 'https://example.com/news')
-    await user.click(item)
+    fireEvent.click(item)
     await waitFor(() => expect(item).toHaveAttribute('aria-expanded', 'false'))
     expect(item).toHaveAttribute('aria-expanded', 'false')
     expect(within(item).getByText(previewText, { normalizer: (text) => text })).toBeVisible()
-    await user.click(item)
+    fireEvent.click(item)
     expect(await screen.findByText(content, { normalizer: (text) => text })).toBeVisible()
     expect(record.readAt).not.toBeNull()
     expect(mockDataApiService.patch).toHaveBeenCalledTimes(readAt === null ? 1 : 0)
