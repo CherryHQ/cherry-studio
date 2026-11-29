@@ -37,11 +37,13 @@ import { logAiFailure } from '@main/ai/errorReporting'
 import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '@main/ai/runtime/agentMcpServers'
 import { prepareAgentSessionWorkspaceDirectory } from '@main/ai/runtime/agentSessionWorkspace'
 import { buildAgentUserContent } from '@main/ai/runtime/agentUserContent'
+import { normalizeUpstreamTransportError, recoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { CHERRY_MCP_SERVER, listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
+import { getTerminalModelError } from '@main/ai/utils/retryError'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import type { AgentSessionCompactionTrigger } from '@shared/ai/agentSessionCompaction'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
@@ -442,7 +444,8 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
         try {
           const result = await this.handle.compact!(command.instructions || undefined)
           await this.observation?.drain()
-          if (result.status !== 'confirmed') this.failure ??= new Error(result.error.message)
+          if (result.status !== 'confirmed')
+            this.failure ??= normalizeUpstreamTransportError(new Error(result.error.message))
           this.finishTurn()
         } finally {
           this.manualCompactInFlight = undefined
@@ -453,9 +456,15 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
       await this.submit(input, input.systemReminder ? wrapSteerReminder(prompt) : prompt)
     } catch (error) {
       this.sending = false
-      this.failure = error
-      logAiFailure(logger, 'Pi input submission failed', error, 'agent.pi.prompt', classifyPiFailure(error))
-      throw error
+      this.failure = normalizeUpstreamTransportError(error)
+      logAiFailure(
+        logger,
+        'Pi input submission failed',
+        this.failure,
+        'agent.pi.prompt',
+        classifyPiFailure(this.failure)
+      )
+      throw this.failure
     }
   }
 
@@ -549,9 +558,14 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
     if (result.status === 'acknowledged') {
       if (result.facts.includes('locally-handled') && !this.active) this.finishTurn()
     } else {
-      this.failure ??= new Error(result.error.message)
+      const rawFailure = new Error(result.error.message)
+      this.failure ??= normalizeUpstreamTransportError(rawFailure)
       this.finishTurn()
-      if (result.status === 'unknown')
+      // A transport failure (e.g. upstream HTTP/2 stream cut) leaves partial
+      // output in the projection and the session usable for the next turn;
+      // only non-recoverable unknown results retire the native session.
+      const recoverable = recoverableModelTransportFailure(getTerminalModelError(this.failure)) !== undefined
+      if (result.status === 'unknown' && !recoverable)
         void this.close().catch((error) => logger.error('Pi submission shutdown failed', { error }))
     }
   }
@@ -615,7 +629,8 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
       }
       for (const input of batch.outcomes) {
         if (input.outcome !== 'completed' && !this.failure) {
-          const error = new Error(input.error?.message ?? input.outcome)
+          const raw = new Error(input.error?.message ?? input.outcome)
+          const error = normalizeUpstreamTransportError(raw) as Error
           logAiFailure(
             logger,
             'Pi input failed',
@@ -894,6 +909,10 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
     this.cancelQueuedInputs()
     this.sending = false
     if (this.failure) {
+      // Surface an actionable connectivity error instead of the raw upstream
+      // string (e.g. `Upstream HTTP/2 stream failed`); partial output already
+      // accepted by the projection is preserved and the session stays usable.
+      this.failure = normalizeUpstreamTransportError(this.failure)
       logAiFailure(logger, 'Pi prompt failed', this.failure, 'agent.pi.prompt', classifyPiFailure(this.failure))
       this.eventQueue.push({ type: 'error', error: this.failure })
     } else {

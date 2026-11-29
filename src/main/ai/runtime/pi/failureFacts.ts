@@ -1,4 +1,5 @@
 import { providerFailureFacts } from '@main/ai/errorReporting'
+import { isUpstreamHttp2StreamFailure } from '@main/ai/runtime/aiSdk'
 import type { FailureFacts } from '@shared/types/errorReporting'
 import { isCancellation } from '@shared/utils/errorReporting'
 
@@ -20,10 +21,19 @@ export function classifyPiFailure(
     return { ...facts, kind: 'defect', reason: 'runtime_exception' }
   }
   if (options.stopReason === 'length') return { ...facts, kind: 'expected', reason: 'output_limit' }
-  // Text classification is confined to SDK-returned failures, not arbitrary application exceptions.
-  const provider =
+  // Text classification is confined to SDK-returned failures, not arbitrary
+  // application exceptions. Upstream HTTP/2 transport failures
+  // (`Upstream HTTP/2 stream failed`) arrive as plain Errors with no statusCode
+  // through turn failures, so those specific texts are classified even without
+  // `returnedFailure`; other texts keep the original gating.
+  const gated =
     options.returnedFailure || (error && typeof error === 'object' && 'statusCode' in error)
       ? providerFailureFacts(error)
       : undefined
-  return { ...facts, ...provider }
+  if (gated) return { ...facts, ...gated }
+  if (isUpstreamHttp2StreamFailure(error)) {
+    const stream = providerFailureFacts(error)
+    if (stream?.reason === 'stream') return { ...facts, ...stream }
+  }
+  return facts
 }

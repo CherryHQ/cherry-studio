@@ -1,8 +1,11 @@
 export { Agent } from './Agent'
 export {
   classifyAiSdkFailure,
+  isUpstreamHttp2StreamFailure,
+  normalizeUpstreamTransportError,
   type RecoverableModelTransportFailure,
-  recoverableModelTransportFailure
+  recoverableModelTransportFailure,
+  UPSTREAM_STREAM_INTERRUPTED_MESSAGE
 } from './failureFacts'
 export { markTrustedLocalToolTerminalFailure } from './loop/localToolTerminalOutcome'
 export type { AgentLoopHooks } from './loop/types'
