@@ -45,6 +45,8 @@ async function describe(page) {
       const box = el.getBoundingClientRect()
       const role = el.getAttribute('role') || el.tagName.toLowerCase()
       if (skippedRoles.has(role) || box.width < 2 || box.height < 2) continue
+      // A `visibility: hidden` element keeps its box but never paints.
+      if (!el.checkVisibility({ visibilityProperty: true })) continue
       if (box.bottom < 0 || box.top > innerHeight || box.right < 0 || box.left > innerWidth) continue
       // An icon-only wrapper takes its name from the labelled control inside, as Playwright's locators do.
       const name = (ownName(el) || el.querySelector('[aria-label]')?.getAttribute('aria-label') || '')
@@ -92,9 +94,12 @@ function installOverlays() {
         padding: '6px 10px',
         borderRadius: '6px'
       })
+      // Clear the other corner's offsets, or the badge stretches between both.
       Object.assign(
         this.badgeEl.style,
-        at ? { left: `${at.left}px`, top: `${at.top}px` } : { right: '16px', bottom: '16px' }
+        at
+          ? { left: `${at.left}px`, top: `${at.top}px`, right: '', bottom: '' }
+          : { left: '', top: '', right: '16px', bottom: '16px' }
       )
       this.badgeEl.textContent = text
     },
