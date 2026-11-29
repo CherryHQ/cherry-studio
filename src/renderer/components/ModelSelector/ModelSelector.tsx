@@ -35,6 +35,7 @@ import { getOrderedThinkingOptions } from '@renderer/utils/reasoning'
 import { isUniqueModelId, type Model, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { SettingsPath } from '@shared/data/types/settingsPath'
+import { resolveWebSearchCapabilityState } from '@shared/utils/provider'
 
 import type { SelectorShellBottomAction } from '../SelectorShell'
 import { SelectorShell } from '../SelectorShell'
@@ -266,6 +267,7 @@ function ModelRow({
   showPinActions,
   isPinActionDisabled,
   isSelected,
+  onNavigateToWebSearchSettings,
   t
 }: {
   item: ModelSelectorModelItem
@@ -282,6 +284,7 @@ function ModelRow({
   showPinActions: boolean
   isPinActionDisabled: boolean
   isSelected: boolean
+  onNavigateToWebSearchSettings?: () => void
   t: TFunction
 }) {
   const icon = useIcon(getModelLogoRef(item.model, item.provider.id))
@@ -1062,6 +1065,10 @@ export function ModelSelector(props: ModelSelectorProps) {
     closeBeforeSettingsNavigation('/settings/provider')
   }, [closeBeforeSettingsNavigation])
 
+  const handleNavigateToWebSearchSettings = useCallback(() => {
+    closeBeforeSettingsNavigation('/settings/websearch')
+  }, [closeBeforeSettingsNavigation])
+
   const handleSelectNone = useCallback(() => {
     emitSelection([])
     setOpen(false)
@@ -1451,6 +1458,7 @@ export function ModelSelector(props: ModelSelectorProps) {
             onSelect={handleSelectItem}
             showCheckbox={multiple && multiSelectMode}
             showPinActions={showPinActions}
+            onNavigateToWebSearchSettings={handleNavigateToWebSearchSettings}
             t={t}
           />
         </div>
@@ -1460,6 +1468,7 @@ export function ModelSelector(props: ModelSelectorProps) {
       focusedItemKey,
       getModelPresentation,
       handleNavigateToProviderSettings,
+      handleNavigateToWebSearchSettings,
       handleRowPointerEnter,
       handleRowPointerLeave,
       handleSelectItem,
@@ -1685,6 +1694,7 @@ export function ModelSelector(props: ModelSelectorProps) {
               onSelect: (effort) => handleSelectModelWithReasoning(activeDetailItem.model, effort)
             }
           : undefined
+      const webSearchState = resolveWebSearchCapabilityState(activeDetailItem.model, activeDetailItem.provider)
 
       return (
         <ModelSelectorDetailSidePanel
@@ -1704,6 +1714,8 @@ export function ModelSelector(props: ModelSelectorProps) {
             model={activeDetailItem.model}
             description={presentation.description}
             reasoningSelection={reasoningSelection}
+            webSearchState={webSearchState}
+            onNavigateToWebSearchSettings={handleNavigateToWebSearchSettings}
           />
         </ModelSelectorDetailSidePanel>
       )
@@ -1712,6 +1724,7 @@ export function ModelSelector(props: ModelSelectorProps) {
       activeDetailItem,
       getModelPresentation,
       handleCloseDetailSidePanel,
+      handleNavigateToWebSearchSettings,
       handleSelectModelWithReasoning,
       handleSidePanelPointerEnter,
       hoveredDetail,
