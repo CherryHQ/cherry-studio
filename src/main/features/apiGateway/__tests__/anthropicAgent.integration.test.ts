@@ -440,6 +440,99 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     }
   )
 
+  it.each([
+    {
+      scenario: 'explicit role rejection',
+      message: "Unsupported value: 'developer'.",
+      param: 'input[0].role',
+      retry: true
+    },
+    {
+      scenario: 'repeated role rejection',
+      message: 'Developer role is not supported.',
+      retry: true,
+      rejectAgain: true
+    },
+    { scenario: 'unrelated validation error', message: 'Invalid model configuration.', retry: false },
+    { scenario: 'external request', message: 'Unsupported role: developer.', retry: false, external: true }
+  ])(
+    'handles a Responses developer-role repair for $scenario',
+    async ({ message, param, retry, rejectAgain, external }) => {
+      const model = 'o3'
+      addModel(model, ENDPOINT_TYPE.OPENAI_RESPONSES)
+      mocks.internal = !external
+      const sent: Array<{
+        body: { instructions?: string; input: Array<{ role?: string; type?: string; content?: unknown }> }
+        url: string
+        authorization: string | null
+      }> = []
+      mocks.transport.mockImplementation(async (input, init) => {
+        sent.push({
+          body: JSON.parse(String(init?.body)),
+          url: String(input),
+          authorization: new Headers(init?.headers).get('authorization')
+        })
+        if (sent.length === 1 || rejectAgain) {
+          return Response.json(
+            { error: { message, type: 'invalid_request_error', code: 'unsupported_value', param } },
+            { status: 400 }
+          )
+        }
+        const response = {
+          id: 'resp_retry',
+          object: 'response',
+          created_at: 1,
+          model,
+          status: 'completed',
+          output: [],
+          usage: { input_tokens: 10, output_tokens: 0 }
+        }
+        return new Response(`data: ${JSON.stringify({ type: 'response.completed', response })}\n\n`, {
+          headers: { 'content-type': 'text/event-stream' }
+        })
+      })
+      const output = processMessage({
+        params: {
+          model: `wire:${model}`,
+          max_tokens: 1024,
+          system: 'Agent instructions',
+          messages: [
+            { role: 'user', content: 'Use the tool.' },
+            { role: 'assistant', content: [{ type: 'tool_use', id: 'call_echo', name: 'echo', input: {} }] },
+            { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_echo', content: 'Done.' }] },
+            { role: 'system', content: 'MCP server fixture connected.' }
+          ],
+          tools: [{ name: 'echo', input_schema: { type: 'object' } }],
+          stream: true
+        },
+        inputFormat: 'anthropic',
+        outputFormat: 'anthropic',
+        requestHeaders: new Headers()
+      })
+
+      if (retry && !rejectAgain) {
+        const response = await output
+        expect(response.status).toBe(200)
+        await response.text()
+      } else {
+        await expect(output).rejects.toBeDefined()
+      }
+      expect(sent).toHaveLength(retry ? 2 : 1)
+      const [original, repaired] = sent
+      expect(original.body.input.at(-1)).toMatchObject({ role: 'developer', content: 'MCP server fixture connected.' })
+      if (!retry) return
+      expect(repaired.url).toBe(original.url)
+      expect(repaired.authorization).toBe(original.authorization)
+      expect(repaired.body.instructions).toBe('Agent instructions')
+      expect(repaired.body.input.slice(0, -1)).toEqual(original.body.input.slice(1, -1))
+      expect(repaired.body.input.at(-2)?.type).toBe('function_call_output')
+      expect(repaired.body.input.at(-1)).toMatchObject({
+        role: 'user',
+        content: [{ type: 'input_text', text: 'Context from Claude Code runtime:\nMCP server fixture connected.' }]
+      })
+    }
+  )
+
   it('restores a Gemini 4 tool signature after reopen, pins its continuation, and cleans completed foreign history', async () => {
     const gemini = 'gemini-4-flash'
     const other = 'gemini-4-pro'

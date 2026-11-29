@@ -1,3 +1,4 @@
+import { CLAUDE_CODE_RUNTIME_CONTEXT_PREFIX } from '@main/ai/steerReminder'
 import type { AppProviderId } from '@main/ai/types'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
@@ -110,7 +111,7 @@ export function positionInlineSystemMessages(
         ...message,
         role: 'user',
         parts: parts.map((part, index) =>
-          index === 0 ? { ...part, text: `Context from Claude Code runtime:\n${part.text}` } : part
+          index === 0 ? { ...part, text: CLAUDE_CODE_RUNTIME_CONTEXT_PREFIX + part.text } : part
         )
       }
     })
