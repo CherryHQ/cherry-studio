@@ -247,7 +247,12 @@ export function UserAccountPanel({
           <DropdownMenuItem
             className="gap-2"
             disabled={cloudHeaderAction.loading}
-            onSelect={() => void cloudHeaderAction.onClick()}>
+            onSelect={(event) => {
+              // Keep the menu mounted: closing it unmounts the session hook before a login timeout can
+              // report its error, and hides the pending Cancel control.
+              event.preventDefault()
+              void cloudHeaderAction.onClick()
+            }}>
             {!cloudHeaderAction.loading ? cloudHeaderAction.icon : null}
             {cloudHeaderAction.label}
           </DropdownMenuItem>

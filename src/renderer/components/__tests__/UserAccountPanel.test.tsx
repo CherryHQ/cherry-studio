@@ -6,8 +6,9 @@ import { type PropsWithChildren, type ReactElement, useState } from 'react'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@cherrystudio/ui'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
+import { toast } from '@renderer/services/toast'
 import type {
   CherryCloudAccountPlans,
   CherryCloudAccountReceipt,
@@ -58,10 +59,12 @@ function renderAccount(ui: ReactElement) {
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => {
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((done, fail) => {
     resolve = done
+    reject = fail
   })
-  return { promise, resolve }
+  return { promise, resolve, reject }
 }
 
 function paidPlans(name: string): CherryCloudAccountPlans {
@@ -245,6 +248,56 @@ describe('UserAccountPanel', () => {
     expect(await screen.findByRole('menuitem', { name: '取消' })).toBeEnabled()
     expect(request).toHaveBeenCalledWith('cherry_cloud.login.start', undefined)
     expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(false)
+  })
+
+  describe('with a menu that can close', () => {
+    function ClosableWrapper({ children }: PropsWithChildren) {
+      return (
+        <SWRConfig value={{ provider: () => swrCache, dedupingInterval: 0 }}>
+          <DropdownMenu modal={false} defaultOpen>
+            <DropdownMenuTrigger>Open account menu</DropdownMenuTrigger>
+            <DropdownMenuContent>{children}</DropdownMenuContent>
+          </DropdownMenu>
+        </SWRConfig>
+      )
+    }
+
+    it('keeps the menu open after choosing CN sign-in so Cancel stays available', async () => {
+      vi.stubGlobal('__APP_EDITION__', 'cn')
+      vi.stubEnv('DEV', false)
+      session = { phase: 'signed-out', accountId: null, displayName: null }
+      const user = userEvent.setup()
+      render(<UserAccountPanel />, { wrapper: ClosableWrapper })
+
+      const login = await screen.findByRole('menuitem', { name: '登录' })
+      await waitFor(() => expect(login).toBeEnabled())
+      await user.click(login)
+
+      expect(await screen.findByRole('menuitem', { name: '取消' })).toBeEnabled()
+      expect(screen.getByRole('menu')).toBeInTheDocument()
+    })
+
+    it('reports a sign-in failure to the user when the authorization request fails after selecting Login', async () => {
+      vi.stubGlobal('__APP_EDITION__', 'cn')
+      vi.stubEnv('DEV', false)
+      session = { phase: 'signed-out', accountId: null, displayName: null }
+      const failure = deferred<never>()
+      const baseline = request.getMockImplementation()!
+      request.mockImplementation(async (route, ...rest) => {
+        if (route === 'cherry_cloud.login.start') return failure.promise
+        return baseline(route, ...rest)
+      })
+      const errorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '')
+      const user = userEvent.setup()
+      render(<UserAccountPanel />, { wrapper: ClosableWrapper })
+
+      const login = await screen.findByRole('menuitem', { name: '登录' })
+      await waitFor(() => expect(login).toBeEnabled())
+      await user.click(login)
+      failure.reject(new Error('authorization timed out'))
+
+      await waitFor(() => expect(errorSpy).toHaveBeenCalledTimes(1))
+    })
   })
 
   it('restores CN sign-in after the account signs out', async () => {
