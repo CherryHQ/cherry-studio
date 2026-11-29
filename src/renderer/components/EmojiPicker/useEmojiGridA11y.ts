@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react'
 
-const EMOJI_LIST_SELECTOR = '.epr-emoji-list'
 const CATEGORY_CONTENT_SELECTOR = '.epr-emoji-category-content'
 // Only buttons inside a category are cells. emoji-picker-react also renders an
 // invisible measurement button outside the categories.
