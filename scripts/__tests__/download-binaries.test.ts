@@ -18,9 +18,12 @@ import {
   extract,
   extractZipArchive,
   materialize,
+  removeExcludedWin7Binaries,
+  resolveToolsForTarget,
   sweepUnreferencedVersions,
   TOOLS,
-  verifyBundledBinaries
+  verifyBundledBinaries,
+  WIN7_TOOL_OVERRIDES
 } from '../download-binaries'
 
 const FIXTURE_ZIP = path.join(__dirname, 'fixtures', 'mingit-tree.zip')
@@ -457,5 +460,50 @@ describe('sweepUnreferencedVersions – reclaiming the shared cache', () => {
 
     expect(sweepUnreferencedVersions(cache, AGE)).toBe(0)
     expect(fs.existsSync(dir)).toBe(true)
+  })
+})
+
+describe('Win7 target tool exclusion and cleanup', () => {
+  it('removes leftover Win10-only tools while preserving Win7 rg and mingit for verification', () => {
+    const resourcesDir = makeTmpDir('dl-win7-')
+    const winDir = path.join(resourcesDir, 'win32-x64')
+    fs.mkdirSync(path.join(winDir, 'git', 'cmd'), { recursive: true })
+
+    for (const leftover of [
+      'mise.exe',
+      'mise-shim.exe',
+      '.mise-version',
+      'bun.exe',
+      '.bun-version',
+      'uv.exe',
+      'uvx.exe',
+      '.uv-version'
+    ]) {
+      fs.writeFileSync(path.join(winDir, leftover), 'stale-win10-binary')
+    }
+
+    fs.writeFileSync(path.join(winDir, 'rg.exe'), 'win7-rg')
+    fs.writeFileSync(path.join(winDir, '.rg-version'), WIN7_TOOL_OVERRIDES.rg.version)
+    fs.writeFileSync(path.join(winDir, 'git', 'cmd', 'git.exe'), 'win7-git')
+    fs.writeFileSync(path.join(winDir, '.mingit-version'), WIN7_TOOL_OVERRIDES.mingit.version)
+
+    removeExcludedWin7Binaries('win32', 'x64', { resourcesDir })
+
+    for (const removed of [
+      'mise.exe',
+      'mise-shim.exe',
+      '.mise-version',
+      'bun.exe',
+      '.bun-version',
+      'uv.exe',
+      'uvx.exe',
+      '.uv-version'
+    ]) {
+      expect(fs.existsSync(path.join(winDir, removed))).toBe(false)
+    }
+
+    expect(() =>
+      verifyBundledBinaries('win32', 'x64', { tools: resolveToolsForTarget({ win7: true }), resourcesDir })
+    ).not.toThrow()
   })
 })

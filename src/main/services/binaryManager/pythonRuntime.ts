@@ -9,7 +9,7 @@ import { valid as semverValid } from 'semver'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { regionService } from '@main/services/RegionService'
-import { getBinaryName } from '@main/utils/binaryResolver'
+import { getBinaryName, isBundledBinarySupported } from '@main/utils/binaryResolver'
 import { isOutsidePath } from '@main/utils/file'
 
 import { sanitizedCommandError } from './commandError'
@@ -40,6 +40,9 @@ function installDir(): string {
 }
 
 export async function runUv(args: string[], env: Record<string, string>, timeoutMs: number): Promise<string> {
+  if (!isBundledBinarySupported('uv')) {
+    throw new Error('Bundled uv is not supported on Windows versions earlier than Windows 10')
+  }
   const uvBin = application.getPath('cherry.bin', getBinaryName('uv'))
   if (!fs.existsSync(uvBin)) throw new Error('Bundled uv is not available')
   const cwd = application.getPath('app.temp')

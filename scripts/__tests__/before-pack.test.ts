@@ -296,6 +296,7 @@ describe('legacy electron-builder configs and header resolution', () => {
     expect(defaultTools).toBe(TOOLS)
 
     const win7Tools = resolveToolsForTarget({ win7: true })
+    expect(win7Tools.map((t: { name: string }) => t.name)).toEqual(['rg', 'mingit'])
     const win7Rg = win7Tools.find((t: { name: string }) => t.name === 'rg')
     const win7Mingit = win7Tools.find((t: { name: string }) => t.name === 'mingit')
     expect(win7Rg.version).toBe(WIN7_TOOL_OVERRIDES.rg.version)

@@ -273,4 +273,11 @@ vi.mock('path', async () => {
   return { ...actual.posix, default: actual.posix }
 })
 
-vi.mock('@main/core/platform', () => ({ isWin: false, isLinux: true, isMac: false, isDev: false, isPortable: false }))
+vi.mock('@main/core/platform', () => ({
+  isWin: false,
+  isLinux: true,
+  isMac: false,
+  isDev: false,
+  isPortable: false,
+  isWindowsLegacy: () => false
+}))

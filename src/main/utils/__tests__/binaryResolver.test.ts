@@ -1,9 +1,9 @@
 import fs from 'fs'
 import path from 'path'
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getBinaryName, getBinaryPath } from '../binaryResolver'
+import { getBinaryName, getBinaryPath, isBinaryExists, isBundledBinarySupported } from '../binaryResolver'
 
 vi.mock('fs')
 
@@ -46,5 +46,35 @@ describe('getBinaryPath', () => {
     const result = await getBinaryPath('bun')
 
     expect(result).toBe(binaryName)
+  })
+
+  describe('legacy Windows CLI support gating', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    it('treats mise, bun, uv, and uvx as unsupported on Windows 7 while keeping rg enabled', async () => {
+      vi.stubGlobal(
+        'process',
+        Object.defineProperties(Object.create(process), {
+          platform: { value: 'win32' },
+          getSystemVersion: { value: () => '6.1.7601' }
+        })
+      )
+
+      expect(isBundledBinarySupported('mise')).toBe(false)
+      expect(isBundledBinarySupported('bun')).toBe(false)
+      expect(isBundledBinarySupported('uv')).toBe(false)
+      expect(isBundledBinarySupported('uvx')).toBe(false)
+      expect(isBundledBinarySupported('rg')).toBe(true)
+
+      vi.mocked(fs.existsSync).mockImplementation((candidate) => String(candidate).startsWith(binDir))
+
+      expect(await getBinaryPath('bun')).toBe(getBinaryName('bun'))
+      expect(await isBinaryExists('bun')).toBe(false)
+      expect(await isBinaryExists('uv')).toBe(false)
+      expect(await getBinaryPath('rg')).toBe(path.join(binDir, getBinaryName('rg')))
+      expect(await isBinaryExists('rg')).toBe(true)
+    })
   })
 })

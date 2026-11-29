@@ -471,6 +471,9 @@ const TOOLS = [
 const WIN7_RG_VERSION = '14.1.0'
 const WIN7_MINGIT_VERSION = '2.46.2'
 
+// Upstream mise, bun, and modern uv require Win10+ APIs and have no drop-in Win7 equivalents.
+const WIN7_EXCLUDED_TOOLS = new Set(['mise', 'bun', 'uv'])
+
 const WIN7_TOOL_OVERRIDES = {
   rg: {
     version: WIN7_RG_VERSION,
@@ -500,7 +503,7 @@ const WIN7_TOOL_OVERRIDES = {
 
 function resolveToolsForTarget({ win7 = false } = {}) {
   if (!win7) return TOOLS
-  return TOOLS.map((tool) => {
+  return TOOLS.filter((tool) => !WIN7_EXCLUDED_TOOLS.has(tool.name)).map((tool) => {
     const override = WIN7_TOOL_OVERRIDES[tool.name]
     if (!override) return tool
     return {
@@ -512,6 +515,23 @@ function resolveToolsForTarget({ win7 = false } = {}) {
       }
     }
   })
+}
+
+function removeExcludedWin7Binaries(platform, arch, { resourcesDir = BINARIES_ROOT } = {}) {
+  const platformKey = `${platform}-${arch}`
+  const outputDir = path.join(resourcesDir, platformKey)
+  for (const tool of TOOLS) {
+    if (!WIN7_EXCLUDED_TOOLS.has(tool.name)) continue
+    fs.rmSync(path.join(outputDir, tool.versionFile), { force: true })
+    const pkg = tool.packages[platformKey]
+    if (!pkg) continue
+    for (const binary of pkg.binaries) {
+      fs.rmSync(path.join(outputDir, binary), { force: true })
+    }
+    if (pkg.dir) {
+      fs.rmSync(path.join(outputDir, pkg.dir), { recursive: true, force: true })
+    }
+  }
 }
 
 // ── Core logic ───────────────────────────────────────────────────────
@@ -920,6 +940,7 @@ async function main() {
   const arch = positional[1] || process.arch
   const platformKey = `${platform}-${arch}`
 
+  if (win7) removeExcludedWin7Binaries(platform, arch)
   if (packaging) return prepareTools(platform, arch, { tools })
 
   console.log(`Downloading binaries for ${platformKey}...`)
@@ -1056,10 +1077,12 @@ module.exports = {
   extract,
   extractZipArchive,
   materialize,
+  removeExcludedWin7Binaries,
   resolveToolsForTarget,
   sweepUnreferencedVersions,
   verifyBundledBinaries,
   TOOLS,
+  WIN7_EXCLUDED_TOOLS,
   WIN7_TOOL_OVERRIDES,
   prepareTools,
   PACKAGING_DOWNLOAD_VERSION: 1
