@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { Checkbox, Tooltip } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
-import { useProvider } from '@renderer/hooks/useProvider'
+import { useProviderById } from '@renderer/hooks/useProvider'
 import { useTheme } from '@renderer/hooks/useTheme'
 import type { Model } from '@renderer/types/model'
 import { getModelLogoRef } from '@renderer/utils/model'
@@ -150,7 +150,7 @@ const MessageHeader: FC<Props> = memo(
     const showChromeTimestamp = isAssistantMessage
       ? renderConfig.showAssistantTimestamp
       : renderConfig.showUserTimestamp
-    const { provider: chromeProvider } = useProvider(
+    const { provider: chromeProvider } = useProviderById(
       isAssistantMessage && renderConfig.showProviderName ? (displayModel?.provider ?? undefined) : undefined
     )
     const providerLabel = renderConfig.showProviderName ? chromeProvider?.name?.trim() : undefined
