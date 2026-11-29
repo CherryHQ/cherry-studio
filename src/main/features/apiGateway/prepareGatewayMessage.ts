@@ -1,6 +1,8 @@
+import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 
 import { loggerService } from '@logger'
+import { resolveMediaCapabilities } from '@main/ai/messages/messageCapabilities'
 import { resolveAiSdkProviderId, resolveEndpointProviderOptionsKey } from '@main/ai/provider/endpoint'
 import { ToolContinuationRouteError } from '@main/ai/provider/replayRoute'
 import type { CallOverrides, InProcessUsageContext } from '@main/ai/types'
@@ -124,6 +126,26 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     : positionedMessages
   const tools = converter.toAiSdkTools?.(effectiveParams, endpoint.endpointType)
   const streamOptions = converter.extractStreamOptions(effectiveParams)
+  if (endpoint.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES && streamOptions.stopSequences?.length) {
+    throw new UnsupportedFunctionalityError({ functionality: 'Stop sequences on a Responses upstream' })
+  }
+  if (
+    streamOptions.output?.name === 'json' &&
+    resolveAiSdkProviderId(provider, endpoint.endpointType) === 'open-responses'
+  ) {
+    throw new UnsupportedFunctionalityError({
+      functionality: 'JSON object mode on a generic Responses upstream; supply a JSON schema'
+    })
+  }
+  if (
+    inputFormat === 'openai' &&
+    !resolveMediaCapabilities(model).audio &&
+    convertedMessages.some(({ parts }) =>
+      parts.some((part) => part.type === 'file' && part.mediaType.startsWith('audio/'))
+    )
+  ) {
+    throw new UnsupportedFunctionalityError({ functionality: 'Audio input for the selected model' })
+  }
   if (streamOptions.maxOutputTokens !== undefined && model.maxOutputTokens !== undefined) {
     streamOptions.maxOutputTokens = Math.min(streamOptions.maxOutputTokens, model.maxOutputTokens)
   }
@@ -154,6 +176,13 @@ export async function prepareGatewayMessage(config: MessageConfig) {
 
   const adapterOptions: StreamAdapterOptions = {
     model: `${provider.id}:${modelId}`,
+    includeUsage:
+      inputFormat === 'openai' &&
+      'stream_options' in params &&
+      !!params.stream_options &&
+      typeof params.stream_options === 'object' &&
+      'include_usage' in params.stream_options &&
+      params.stream_options.include_usage === true,
     ...(claudeCodeSession && {
       captureReplay: (blocks) => saveClaudeCodeReplay(claudeCodeSession, modelAddress, endpoint.endpointType, blocks)
     }),
