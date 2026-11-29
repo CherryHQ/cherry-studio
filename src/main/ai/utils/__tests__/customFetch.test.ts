@@ -62,13 +62,13 @@ describe('customFetch', () => {
     )
     expect(failedText).toContain('"marker":0')
     expect(successfulText).toContain('"marker":1')
-    expect(readFailedHttpTrace(topicId, 'failed')).toBeUndefined()
+    expect(readFailedHttpTrace(topicId, 'failed', failed.reference)).toBeUndefined()
     finishProviderExchangeAttempt(failed, true)
     finishProviderExchangeAttempt(successful, false)
 
-    expect(readFailedHttpTrace(topicId, 'successful')).toBeUndefined()
-    expect(readFailedHttpTrace('other-topic', 'failed')).toBeUndefined()
-    expect(readFailedHttpTrace(topicId, 'failed')).toEqual({
+    expect(readFailedHttpTrace(topicId, 'successful', successful.reference)).toBeUndefined()
+    expect(readFailedHttpTrace('other-topic', 'failed', failed.reference)).toBeUndefined()
+    expect(readFailedHttpTrace(topicId, 'failed', failed.reference)).toEqual({
       omittedExchanges: 0,
       spans: [
         {
@@ -107,7 +107,7 @@ describe('customFetch', () => {
     await reader.cancel()
     expect(cancelled).toBe(true)
     finishProviderExchangeAttempt(attempt, true)
-    expect(readFailedHttpTrace('partial-topic', 'failed')?.spans[0]?.response).toEqual({
+    expect(readFailedHttpTrace('partial-topic', 'failed', attempt.reference)?.spans[0]?.response).toEqual({
       status: 'partial',
       body: 'data: {"delta":"received"}\n\n'
     })
@@ -127,7 +127,7 @@ describe('customFetch', () => {
     expect(await response.text()).toBe(full)
     finishProviderExchangeAttempt(attempt, true)
 
-    const captured = readFailedHttpTrace('bounded-topic', 'failed')?.spans[0]
+    const captured = readFailedHttpTrace('bounded-topic', 'failed', attempt.reference)?.spans[0]
     expect(captured?.request).toEqual({ status: 'truncated', omittedBody: 'invalid_or_incomplete_json' })
     expect(captured?.response).toEqual({ status: 'truncated', body: full.slice(0, 64 * 1024) })
   })
@@ -136,9 +136,11 @@ describe('customFetch', () => {
     vi.useFakeTimers()
     try {
       const topicId = 'retention-topic'
+      const references = new Map<string, string>()
       for (const messageId of ['older', 'retried']) {
         vi.mocked(net.fetch).mockResolvedValue(new Response('{"error":"fixture"}', { status: 400 }))
         const attempt = beginProviderExchangeAttempt(topicId, messageId, 1)
+        references.set(messageId, attempt.reference)
         const settings = { fetch: customFetch }
         applyHttpTrace(settings, { topicId, attempt })
         await (await settings.fetch('https://api.test/v1/chat', { method: 'POST', body: '{}' })).text()
@@ -146,11 +148,11 @@ describe('customFetch', () => {
       }
 
       const retry = beginProviderExchangeAttempt(topicId, 'retried', 2)
-      expect(readFailedHttpTrace(topicId, 'retried')).toBeUndefined()
+      expect(readFailedHttpTrace(topicId, 'retried', references.get('retried')!)).toBeUndefined()
       finishProviderExchangeAttempt(retry, false)
-      expect(readFailedHttpTrace(topicId, 'older')?.spans[0]?.statusCode).toBe(400)
+      expect(readFailedHttpTrace(topicId, 'older', references.get('older')!)?.spans[0]?.statusCode).toBe(400)
       vi.advanceTimersByTime(24 * 60 * 60 * 1000)
-      expect(readFailedHttpTrace(topicId, 'older')).toBeUndefined()
+      expect(readFailedHttpTrace(topicId, 'older', references.get('older')!)).toBeUndefined()
     } finally {
       vi.useRealTimers()
     }

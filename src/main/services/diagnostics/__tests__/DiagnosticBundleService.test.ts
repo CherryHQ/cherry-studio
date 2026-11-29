@@ -16,6 +16,7 @@ import { topicService } from '@data/services/TopicService'
 import {
   applyHttpTrace,
   beginProviderExchangeAttempt,
+  createHttpTraceFetch,
   finishProviderExchangeAttempt,
   readFailedHttpTrace
 } from '@main/ai/observability'
@@ -745,8 +746,9 @@ describe('DiagnosticBundleService', () => {
     { optIn: true, sameTopic: true, agent: false },
     { optIn: true, sameTopic: true, agent: true },
     { optIn: false, sameTopic: true, agent: false },
-    { optIn: true, sameTopic: false, agent: false }
-  ])('packages only the opted-in error context (%o)', async ({ optIn, sameTopic, agent }) => {
+    { optIn: true, sameTopic: false, agent: false },
+    { optIn: true, sameTopic: true, agent: false, staleAttempt: true }
+  ])('packages only the opted-in error context (%o)', async ({ optIn, sameTopic, agent, staleAttempt }) => {
     const now = Date.now()
     const topicId = agent ? 'agent-session:session-1' : 'topic-1'
     const contextId = agent ? 'session-1' : topicId
@@ -816,6 +818,15 @@ describe('DiagnosticBundleService', () => {
     ).text()
     finishProviderExchangeAttempt(attempt, true)
 
+    if (staleAttempt) {
+      const newer = beginProviderExchangeAttempt(topicId, messageId, 'new-retry')
+      const fetch = createHttpTraceFetch(async () => new Response('retry B', { status: 400 }), {
+        topicId,
+        attempt: newer
+      })
+      await (await fetch('http://localhost', { method: 'POST', body: 'retry B input' })).text()
+      finishProviderExchangeAttempt(newer, true)
+    }
     const attach = optIn && sameTopic
     uploadMocks.upload.mockImplementationOnce(async ({ filePath }) => {
       const zip = await readZip(filePath)
@@ -833,11 +844,16 @@ describe('DiagnosticBundleService', () => {
           .split('\n')
           .map((line) => JSON.parse(line).id)
         expect(history).toEqual([messageId, old.id])
-        const payload = zip.contents['incident/trace.json'].toString()
-        expect(payload).toContain('provider failure')
-        expect(payload).toContain('<redacted>')
-        expect(payload).not.toContain('credential')
-        expect(manifest.incidentContext.providerExchanges.status).toBe('included')
+        if (staleAttempt) {
+          expect(zip.entries).not.toContain('incident/trace.json')
+          expect(manifest.incidentContext.providerExchanges.status).toBe('unavailable')
+        } else {
+          const payload = zip.contents['incident/trace.json'].toString()
+          expect(payload).toContain('provider failure')
+          expect(payload).toContain('<redacted>')
+          expect(payload).not.toContain('credential')
+          expect(manifest.incidentContext.providerExchanges.status).toBe('included')
+        }
       } else {
         expect(zip.entries.some((name) => /^(chats|incident)\//.test(name))).toBe(false)
         expect(manifest.incidentContext?.providerExchanges.status).toBe(optIn ? 'unavailable' : undefined)
@@ -850,7 +866,7 @@ describe('DiagnosticBundleService', () => {
         ...UPLOAD_INPUT,
         includeLogs: true,
         includeTraces: true,
-        incident: { topicId: sameTopic ? topicId : 'another-topic', messageId },
+        incident: { topicId: sameTopic ? topicId : 'another-topic', messageId, traceAttemptId: attempt.reference },
         includeIncidentContext: optIn
       })
     ).resolves.toEqual(uploadedResult(REPORT_ID))

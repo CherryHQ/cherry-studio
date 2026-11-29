@@ -18,6 +18,7 @@ export {
   beginProviderExchangeAttempt,
   findProviderExchangeAttempt,
   finishProviderExchangeAttempt,
+  parkProviderExchangeAttempt,
   type ProviderExchangeAttempt,
   readFailedHttpTrace,
   resolveHttpTraceAttempt,

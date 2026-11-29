@@ -606,8 +606,10 @@ export class DiagnosticBundleService {
         const incidentChat = incident ? collectIncidentChatRecords(incident) : undefined
         const chatCollection = incidentChat ?? emptyChatRecordCollection()
         const exchanges =
-          incident && incidentChat?.topicId
-            ? await application.get('TraceStorageService').readFailedHttpTrace(incidentChat.topicId, incident.messageId)
+          incident?.traceAttemptId && incidentChat?.topicId
+            ? await application
+                .get('TraceStorageService')
+                .readFailedHttpTrace(incidentChat.topicId, incident.messageId, incident.traceAttemptId)
             : undefined
         const incidentAttachment: IncidentAttachment | undefined = incident
           ? {

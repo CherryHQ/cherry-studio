@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline'
 
 import { SpanStatusCode } from '@opentelemetry/api'
 import type { ReadableSpan, TimedEvent } from '@opentelemetry/sdk-trace-base'
+import { LRUCache } from 'lru-cache'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -13,6 +14,7 @@ import type { Attributes, AttributeValue, SpanEntity } from '@shared/data/types/
 import type { TraceDataCursor, TraceDataResult } from '@shared/data/types/trace'
 import { IpcChannel } from '@shared/IpcChannel'
 
+import { HTTP_TRACE_PRIVATE_DETAILS } from '../constants'
 import { convertSpanToSpanEntity } from '../core/spanConvert'
 import { clearHttpTracePayloads, readFailedHttpTrace as readHttpTracePayloads } from '../httpTracePayloads'
 import { estimateTraceValueBytes } from './traceSize'
@@ -145,6 +147,11 @@ function encodeTraceSegment(value: string): string {
 @ServicePhase(Phase.WhenReady)
 export class TraceStorageService extends BaseService implements TraceStore, Activatable {
   private readonly store = new TraceSpanStore()
+  private readonly developerHttpDetails = new LRUCache<string, Attributes>({
+    max: 32,
+    ttl: 24 * 60 * 60 * 1000,
+    ttlAutopurge: true
+  })
   // Orphan OTLP log events keyed by the span id they reference, awaiting that span's arrival.
   private readonly pendingEvents = new Map<string, TimedEvent[]>()
   // Running estimate of bytes retained across all pendingEvents, kept in sync on buffer/evict/drain.
@@ -218,6 +225,7 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
     this.store.clear()
     this.clearPendingEvents()
     clearHttpTracePayloads()
+    this.developerHttpDetails.clear()
   }
 
   async cleanLocalData() {
@@ -379,8 +387,8 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
     return mergeSpansById(history, live)
   }
 
-  async readFailedHttpTrace(topicId: string, messageId: string) {
-    const captured = readHttpTracePayloads(topicId, messageId)
+  async readFailedHttpTrace(topicId: string, messageId: string, reference: string) {
+    const captured = readHttpTracePayloads(topicId, messageId, reference)
     if (!captured) return undefined
 
     const traceIds = new Set(captured.spans.map((span) => span.traceId))
@@ -414,7 +422,7 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
       return {
         cursor: { historyVersion, liveRevision: liveChanges.revision },
         reset: false,
-        spans: liveChanges.spans
+        spans: this.projectDeveloperHttpDetails(liveChanges.spans)
       }
     }
 
@@ -425,8 +433,17 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
     return {
       cursor: { historyVersion, liveRevision: liveSnapshot.revision },
       reset: true,
-      spans: mergeSpansById(history, liveSnapshot.spans)
+      spans: this.projectDeveloperHttpDetails(mergeSpansById(history, liveSnapshot.spans))
     }
+  }
+
+  private projectDeveloperHttpDetails(spans: SpanEntity[]): SpanEntity[] {
+    const enabled = application.get('PreferenceService').get('app.developer_mode.enabled')
+    return spans.map((span) => {
+      if (!enabled) return span.attributes?.[HTTP_TRACE_PRIVATE_DETAILS] ? metadataOnly(span) : span
+      const attributes = this.developerHttpDetails.get(span.id)
+      return attributes ? { ...span, attributes: { ...attributes, ...span.attributes } } : span
+    })
   }
 
   private addEntity(entity: SpanEntity): void {
@@ -550,6 +567,9 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
     const spans = this.store.getSpans({ topicId, traceId })
     if (spans.length === 0) return
     await this.writeTraceFile(spans, topicId, traceId)
+    for (const span of spans) {
+      if (span.attributes?.[HTTP_TRACE_PRIVATE_DETAILS]) this.developerHttpDetails.set(span.id, span.attributes)
+    }
     // Clear exactly what we wrote — not the whole traceId. Spans of this trace that have no
     // topicId yet (and were therefore filtered out of the file) survive in memory to be flushed
     // once their topicId is registered, instead of being destroyed unwritten.
@@ -566,7 +586,13 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
     const replacements = new Map(
       spans
         .filter((span) => span.topicId === topicId && span.traceId === traceId)
-        .map((span) => [span.id, developerMode ? span : metadataOnly(span)] as const)
+        .map(
+          (span) =>
+            [
+              span.id,
+              developerMode && !span.attributes?.[HTTP_TRACE_PRIVATE_DETAILS] ? span : metadataOnly(span)
+            ] as const
+        )
     )
     // Pre-encoding history was written to the raw path; carry it forward so the upgrade keeps it.
     const legacyPath = this.legacyTraceFilePath(topicId, traceId)

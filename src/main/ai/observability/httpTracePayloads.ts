@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomUUID } from 'node:crypto'
 
 import type { SpanContext } from '@opentelemetry/api'
 
@@ -26,9 +27,10 @@ export interface ProviderExchangeAttempt {
   topicId: string
   messageId: string
   executionId: string | number
+  reference: string
   exchanges: Exchange[]
   omittedExchanges: number
-  state: 'active' | 'failed' | 'released'
+  state: 'active' | 'parked' | 'failed' | 'released'
   expiry?: ReturnType<typeof setTimeout>
 }
 
@@ -48,23 +50,35 @@ function release(attempt: ProviderExchangeAttempt) {
   attempt.exchanges.length = 0
 }
 
-export function beginProviderExchangeAttempt(topicId: string, messageId: string, executionId: string | number) {
+export function beginProviderExchangeAttempt(
+  topicId: string,
+  messageId: string,
+  executionId: string | number,
+  resumeApproval = false
+) {
   const key = keyFor(topicId, messageId)
   const existing = attempts.get(key)
   if (existing?.executionId === executionId) return existing
+  const parked = resumeApproval && existing?.state === 'parked' ? existing : undefined
+  const exchanges = parked?.exchanges.splice(0) ?? []
   if (existing) release(existing)
   if (attempts.size >= MAX_ATTEMPTS) release(attempts.values().next().value!)
   const attempt: ProviderExchangeAttempt = {
     topicId,
     messageId,
     executionId,
-    exchanges: [],
-    omittedExchanges: 0,
+    reference: randomUUID(),
+    exchanges,
+    omittedExchanges: parked?.omittedExchanges ?? 0,
     state: 'active'
   }
   attempts.set(key, attempt)
   attempt.expiry = setTimeout(() => release(attempt), RETENTION_MS).unref()
   return attempt
+}
+
+export function parkProviderExchangeAttempt(attempt: ProviderExchangeAttempt | undefined) {
+  if (attempt?.state === 'active') attempt.state = 'parked'
 }
 
 export function finishProviderExchangeAttempt(attempt: ProviderExchangeAttempt | undefined, failed: boolean) {
@@ -123,6 +137,10 @@ export function beginHttpTracePayload(
   }
   attempt.exchanges.push(exchange)
   return exchange
+}
+
+export function getHttpTraceResponsePreview(exchange: Exchange) {
+  return exchange.response.bytes?.toString('utf8', 0, exchange.response.length)
 }
 
 export function captureHttpTraceResponse(
@@ -216,9 +234,9 @@ function serializeBody({ bytes, length, status }: BodyCapture) {
   return { status, body: text }
 }
 
-export function readFailedHttpTrace(topicId: string, messageId: string) {
+export function readFailedHttpTrace(topicId: string, messageId: string, reference: string) {
   const attempt = findProviderExchangeAttempt(topicId, messageId)
-  if (attempt?.state !== 'failed') return undefined
+  if (attempt?.state !== 'failed' || attempt.reference !== reference) return undefined
   return {
     omittedExchanges: attempt.omittedExchanges,
     spans: attempt.exchanges.map(({ span, request, response, statusCode }) => ({

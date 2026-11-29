@@ -32,7 +32,12 @@ import { topicNamingService } from '@main/services/TopicNamingService'
 import { isAbortError } from '@main/utils/error'
 import { projectAgentNonTextPart } from '@main/utils/messageOutputProjection'
 import { StreamIdleTimeoutError, withIdleTimeout } from '@main/utils/withIdleTimeout'
-import { extractAgentContextId, extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import {
+  buildAgentSessionTopicId,
+  extractAgentContextId,
+  extractAgentSessionId,
+  isAgentSessionTopic
+} from '@shared/ai/agentSessionTopic'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import type { ExecutionId } from '@shared/ai/executionIdentity'
 import type { MessageProjectionUpdate, MessageProjectionView } from '@shared/ai/messageProjection'
@@ -54,10 +59,12 @@ import type { SerializedError } from '@shared/types/error'
 import { KeyedMutex } from '@shared/utils/async'
 
 import type { AiRequestOptions, AsInProcess } from '../AiService'
-import { applyTurnOutputAttributes } from '../observability'
 import {
+  applyTurnOutputAttributes,
   beginProviderExchangeAttempt,
+  findProviderExchangeAttempt,
   finishProviderExchangeAttempt,
+  parkProviderExchangeAttempt,
   withProviderExchangeAttempt
 } from '../observability'
 import type {
@@ -194,6 +201,7 @@ type LiveExecutionChange =
 
 export interface SendInput {
   topicId: string
+  resumeApproval?: boolean
   /** `models.length > 1` → multi-model topic. */
   models: ReadonlyArray<SendModelSpec>
   /** Upserted by id. */
@@ -1024,7 +1032,8 @@ export class AiStreamManager extends BaseService {
         runtimeTimingSeed,
         seedFromEmpty,
         rootSpan,
-        abortController
+        abortController,
+        input.resumeApproval
       )
       executions.set(modelId, exec)
     }
@@ -1673,6 +1682,7 @@ export class AiStreamManager extends BaseService {
     if (!exec || (expectedExecution && exec !== expectedExecution) || exec.status !== 'streaming') return
 
     exec.status = 'done'
+    if (exec.pendingApprovalToolCallIds?.size) parkProviderExchangeAttempt(exec.providerExchangeAttempt)
     exec.runtimeTiming.closeOpenToolSpans()
     if ((exec.pendingApprovalToolCallIds?.size ?? 0) === 0) {
       exec.runtimeTiming.closeOpenSpans()
@@ -1797,6 +1807,14 @@ export class AiStreamManager extends BaseService {
     const exec = stream.executions.get(modelId)
     if (!exec || (expectedExecution && exec !== expectedExecution)) return
 
+    const nativeTraceAttempt =
+      exec.nativeTurnId && exec.anchorMessageId && isAgentSessionTopic(topicId)
+        ? findProviderExchangeAttempt(buildAgentSessionTopicId(extractAgentSessionId(topicId)), exec.anchorMessageId)
+        : undefined
+    const traceAttempt =
+      exec.providerExchangeAttempt ??
+      (nativeTraceAttempt?.executionId === exec.nativeTurnId ? nativeTraceAttempt : undefined)
+    if (traceAttempt) error = { ...error, traceAttemptId: traceAttempt.reference }
     exec.status = 'error'
     exec.error = error
     finishProviderExchangeAttempt(exec.providerExchangeAttempt, true)
@@ -2255,7 +2273,8 @@ export class AiStreamManager extends BaseService {
     runtimeTimingSeed?: MessageRuntimeTiming,
     seedFromEmpty?: boolean,
     rootSpan?: Span,
-    abortController?: AbortController
+    abortController?: AbortController,
+    resumeApproval = false
   ): StreamExecution {
     // `loopPromise` is overwritten right after launch; initialise to a resolved sentinel
     // so the `exec` object reference is stable inside the arrow function below.
@@ -2269,6 +2288,7 @@ export class AiStreamManager extends BaseService {
           : undefined,
       attemptId: ++this.nextExecutionAttemptSequence,
       anchorMessageId: request.messageId,
+      nativeTurnId: request.runtime?.kind === 'agent-session' ? request.runtime.turnId : undefined,
       seedFromEmpty,
       abortController: abortController ?? new AbortController(),
       status: 'streaming',
@@ -2291,7 +2311,12 @@ export class AiStreamManager extends BaseService {
 
     const activity = application.get('RuntimeActivityService').begin(`ai:stream:${topicId}:${modelId}`)
     if (request.messageId && request.runtime?.kind !== 'agent-session' && !request.utilityTask) {
-      exec.providerExchangeAttempt = beginProviderExchangeAttempt(topicId, request.messageId, exec.attemptId)
+      exec.providerExchangeAttempt = beginProviderExchangeAttempt(
+        topicId,
+        request.messageId,
+        exec.attemptId,
+        resumeApproval
+      )
     }
     exec.loopPromise = withProviderExchangeAttempt(exec.providerExchangeAttempt, launchLoop)
       .catch((err) => {

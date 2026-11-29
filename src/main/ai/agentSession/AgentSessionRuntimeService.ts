@@ -4452,7 +4452,9 @@ export class AgentSessionRuntimeService extends BaseService {
     const { status } = terminal
     const row = agentSessionMessageService.getSessionMessage(entry.sessionId, replyId)
     const parts = projection.parts(replyId) ?? row.data.parts ?? []
+    const traceAttempt = findProviderExchangeAttempt(buildAgentSessionTopicId(entry.sessionId), replyId)
     const error = terminal.status === 'error' ? serializeError(terminal.error) : undefined
+    if (error && traceAttempt) error.traceAttemptId = traceAttempt.reference
     const message: CherryUIMessage = {
       id: replyId,
       role: 'assistant',
@@ -4479,10 +4481,7 @@ export class AgentSessionRuntimeService extends BaseService {
         entry.usageAttribution?.flush(replyId)
       }
     }).persistAssistant({ finalMessage: projection.prepare(message, status), status })
-    finishProviderExchangeAttempt(
-      findProviderExchangeAttempt(buildAgentSessionTopicId(entry.sessionId), replyId),
-      status === 'error'
-    )
+    finishProviderExchangeAttempt(traceAttempt, status === 'error')
     this._onTurnTerminal.fire({ sessionId: entry.sessionId, assistantMessageId: replyId, status, boundary: 'turn' })
   }
 

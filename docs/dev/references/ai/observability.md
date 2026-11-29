@@ -159,7 +159,9 @@ guarantee is a deferred decision. Treat exported trace files as sensitive.
 The main process collects standard Trace spans by default.
 With developer mode off, the persisted Trace contains execution metadata.
 Developer mode exposes the renderer Trace viewer, which reads the main-process
-projection via `trace.getData`. The detailed Claude Code bridge described above
+projection via `trace.getData`. The viewer can display recent HTTP details
+from memory after a successful turn. Flushing the span writes its metadata only.
+The detailed Claude Code bridge described above
 continues to require developer mode.
 
 ## Message error reports
@@ -167,7 +169,9 @@ continues to require developer mode.
 The provider HTTP Trace keeps bounded body previews in memory for failed
 executions. The previews expire after 24 hours or on restart. After the user
 opts in, `DiagnosticBundleService` reads the failed message's HTTP Trace spans
-through `TraceStorageService` and attaches them alongside the saved conversation
+through `TraceStorageService` using an execution reference recorded on the error.
+This preserves approval continuations and prevents an older report from reading
+a newer retry’s payload. The bundle attaches the spans alongside the saved conversation
 branch. Native provider calls made outside Cherry's transport have no collected
 HTTP bodies. This report flow excludes broad persisted traces and verbose log
 levels.

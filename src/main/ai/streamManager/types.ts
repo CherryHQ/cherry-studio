@@ -160,6 +160,7 @@ export interface StreamListener {
 export interface StreamExecution {
   readMessage?: () => CherryUIMessage
   providerExchangeAttempt?: ProviderExchangeAttempt
+  nativeTurnId?: string
   /** Stable user-task identity across retries and tool-approval continuations. */
   taskIds?: readonly string[]
   /** Agent input identity survives a queued turn receiving a new execution attempt. */
