@@ -26,6 +26,11 @@ import {
 const mockCloseConversationTabs = vi.hoisted(() => vi.fn())
 const mockUseIpcOn = vi.hoisted(() => vi.fn())
 const mockIpcRequest = vi.hoisted(() => vi.fn())
+const mockWorkspaceMutate = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+vi.mock('swr', async (original) => ({
+  ...(await original<typeof import('swr')>()),
+  useSWRConfig: () => ({ mutate: mockWorkspaceMutate })
+}))
 const mockT = vi.hoisted(() => (key: string) => key)
 
 vi.mock('@renderer/hooks/tab', () => ({
@@ -803,6 +808,7 @@ describe('useUpdateSession', () => {
       body: { type: 'user', workspaceId: 'workspace-1' }
     })
     expect(updated).toBe(mockResult)
+    expect(mockWorkspaceMutate).toHaveBeenCalledWith(['agent-session-workspace-events', 'session-1'])
 
     const workspaceMutationCall = mockUseMutation.mock.calls.find(
       ([method, path]) => method === 'PUT' && path === '/agent-sessions/:sessionId/workspace'

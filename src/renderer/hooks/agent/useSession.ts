@@ -10,6 +10,7 @@
 import { isEqual } from 'es-toolkit/compat'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useSWRConfig } from 'swr'
 
 import { loggerService } from '@logger'
 import {
@@ -544,6 +545,7 @@ export const useSessions = (
  * is changed separately via {@link setSessionWorkspace}.
  */
 export const useUpdateSession = () => {
+  const { mutate } = useSWRConfig()
   const { t } = useTranslation()
   const { trigger: updateTrigger } = useMutation('PATCH', '/agent-sessions/:sessionId', {
     // `args.params.sessionId` is always supplied by `updateSession` below.
@@ -583,13 +585,15 @@ export const useUpdateSession = () => {
   const setSessionWorkspace = useCallback(
     async (id: string, workspace: SetAgentSessionWorkspaceDto): Promise<AgentSessionEntity | undefined> => {
       try {
-        return await setWorkspaceTrigger({ params: { sessionId: id }, body: workspace })
+        const result = await setWorkspaceTrigger({ params: { sessionId: id }, body: workspace })
+        await mutate(['agent-session-workspace-events', id])
+        return result
       } catch (error) {
         toast.error({ title: t('agent.session.update.error.failed'), description: getErrorMessage(error) })
         return undefined
       }
     },
-    [setWorkspaceTrigger, t]
+    [setWorkspaceTrigger, mutate, t]
   )
 
   return { updateSession, setSessionWorkspace }

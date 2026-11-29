@@ -25,6 +25,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { savedChildView } from '@main/ai/agentSession/childArchive'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
@@ -1616,3 +1617,53 @@ it.each(['unanswered', 'rejected'] as const)(
   },
   15000
 )
+
+it('completes a cold rebind successor turn and reopens the successor context', async () => {
+  const test = await desktop()
+  const first = test.input('Remember workspace A')
+  const original = await test.connect()
+  await original.send(first)
+  const firstRequest = await test.request()
+  firstRequest.reply.block({ type: 'text', text: 'A recorded' })
+  firstRequest.reply.finish()
+  await test.wait('turn-complete')
+  await original.close()
+  const originalContext = contexts.context(original.contextId!)
+  const cwd = path.join(test.options.cwd, 'rebound')
+  await mkdir(cwd, { recursive: true })
+  const workspaceId = randomUUID()
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: workspaceId, name: 'B', type: 'user', path: cwd, orderKey: 'b0' })
+    .run()
+  agentSessionService.setWorkspace(test.sessionId, { type: 'user', workspaceId })
+  const request = await ports.build()
+  ports.build.mockImplementation(async (_sessionId: string, resume?: string | null) => ({
+    ...request,
+    options: { ...request.options, cwd, resume: resume ?? originalContext.nativeThreadId }
+  }))
+  test.events.length = 0
+  const successor = await test.connect(originalContext.nativeThreadId!)
+  expect(successor.contextId).not.toBe(originalContext.id)
+  const next = test.input('Complete a turn in B')
+  await successor.send(next)
+  const secondRequest = await test.request()
+  secondRequest.reply.block({ type: 'text', text: 'Completed in B' })
+  secondRequest.reply.finish()
+  await test.wait('turn-complete')
+  const selected = contexts.context(successor.contextId!)
+  expect(selected.bindingState).toBe('bound')
+  expect(selected.nativeThreadId).not.toBe(originalContext.nativeThreadId)
+  expect(test.events).toContainEqual({ type: 'resume-token', token: selected.nativeThreadId })
+  expect(contexts.context(originalContext.id).nativeThreadId).toBe(originalContext.nativeThreadId)
+  await successor.close()
+  test.events.length = 0
+  const reopened = await test.connect(selected.nativeThreadId!)
+  expect(reopened.contextId).toBe(selected.id)
+  await reopened.send(test.input('Continue B after cold reopen'))
+  const thirdRequest = await test.request()
+  expect(JSON.stringify(thirdRequest.body.messages)).toContain('Completed in B')
+  thirdRequest.reply.block({ type: 'text', text: 'B resumed' })
+  thirdRequest.reply.finish()
+  await test.wait('turn-complete')
+}, 30000)
