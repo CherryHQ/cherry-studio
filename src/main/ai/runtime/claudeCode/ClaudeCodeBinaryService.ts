@@ -13,6 +13,7 @@ import { extract } from 'tar'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { resolveOsCapabilities } from '@main/core/osCapabilities'
 import { t } from '@main/i18n'
 import { regionService } from '@main/services/RegionService'
 import type { ClaudeCodeBinaryStatus } from '@shared/ai/claudeCodeBinary'
@@ -97,7 +98,7 @@ export class ClaudeCodeBinaryService extends BaseService {
       return status
     }
     if (status.phase === 'error' && !retry) return status
-    if (!manifest.packages[this.target]) {
+    if (!resolveOsCapabilities().claudeCodeBuiltin.supported || !manifest.packages[this.target]) {
       this.publish({ phase: 'error', error: 'unsupported', receivedBytes: 0 })
       return this.getStatus()
     }
@@ -254,6 +255,7 @@ export class ClaudeCodeBinaryService extends BaseService {
   }
 
   protected onAllReady(): void {
+    if (!resolveOsCapabilities().claudeCodeBuiltin.supported) return
     this.ensure()
   }
 

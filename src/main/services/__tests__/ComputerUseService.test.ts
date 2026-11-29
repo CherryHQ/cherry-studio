@@ -5,7 +5,18 @@ import { BaseService } from '@main/core/lifecycle'
 
 import { ComputerUseService } from '../ComputerUseService'
 
-vi.mock('@cherrystudio/computer-use', () => ({ ComputerUse: { start: vi.fn() } }))
+vi.mock('@cherrystudio/computer-use', () => ({
+  ComputerUse: { start: vi.fn() },
+  ComputerUseError: class ComputerUseError extends Error {
+    constructor(
+      public readonly code: string,
+      message: string
+    ) {
+      super(message)
+      this.name = 'ComputerUseError'
+    }
+  }
+}))
 
 class TestService extends ComputerUseService {
   stop() {
@@ -167,4 +178,18 @@ it('rejects invalid icon payloads', async () => {
   )
   const service = new TestService()
   await expect(service.getAppIcon('com.apple.finder')).rejects.toThrow()
+})
+
+it('rejects starting Computer Use on unsupported legacy OS versions before spawning the helper', async () => {
+  vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', getSystemVersion: () => '12.7.6' })
+  try {
+    const service = new TestService()
+    await expect(service.getPermissionStatus()).rejects.toMatchObject({
+      code: 'UNSUPPORTED_PLATFORM',
+      message: 'macOS 14 or later is required'
+    })
+    expect(ComputerUse.start).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

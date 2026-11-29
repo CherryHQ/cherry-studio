@@ -26,3 +26,10 @@ export function isWindowsLegacy(systemVersion?: string): boolean {
   const major = parseOsMajorVersion(systemVersion ?? (process.getSystemVersion?.() || os.release()))
   return major !== undefined && major < 10
 }
+
+/** True on macOS versions older than macOS 13 Ventura (e.g. macOS 12 Monterey). */
+export function isMacOSLegacy(systemVersion?: string): boolean {
+  if (process.platform !== 'darwin') return false
+  const major = parseOsMajorVersion(systemVersion ?? (process.getSystemVersion?.() || os.release()))
+  return major !== undefined && major < 13
+}

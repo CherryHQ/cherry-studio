@@ -45,10 +45,20 @@ export function getSystemInfo(): SystemInfo {
 
   switch (platform) {
     case 'win32': {
-      // Get Windows version
+      // Get Windows version (Win7 = 6.1, Win8 = 6.2, Win8.1 = 6.3, Win10/11 = 10.0.*)
       const parts = osRelease.split('.')
+      const major = parseInt(parts[0], 10)
+      const minor = parseInt(parts[1], 10)
       const buildNumber = parseInt(parts[2], 10)
-      osString = buildNumber >= 22000 ? 'Windows 11' : 'Windows 10'
+      if (major < 6 || (major === 6 && minor <= 1)) {
+        osString = 'Windows 7'
+      } else if (major === 6 && minor === 2) {
+        osString = 'Windows 8'
+      } else if (major === 6 && minor === 3) {
+        osString = 'Windows 8.1'
+      } else {
+        osString = buildNumber >= 22000 ? 'Windows 11' : 'Windows 10'
+      }
       break
     }
     case 'darwin': {

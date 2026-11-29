@@ -13,6 +13,7 @@ import {
 } from '@cherrystudio/computer-use'
 import { loggerService } from '@logger'
 import { BaseService, Emitter, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { resolveOsCapabilities } from '@main/core/osCapabilities'
 import { computerUseAppIconSchema, type ComputerUseControl, type ControlStatus } from '@shared/ipc/schemas/computerUse'
 
 import { ComputerUseApproval, type ComputerUseAuthorization } from './ComputerUseApproval'
@@ -477,6 +478,13 @@ export class ComputerUseService extends BaseService {
 
   private assertAvailable(task: ControlTask, appId?: string): void {
     this.shutdown.signal.throwIfAborted()
+    const computerUseSupport = resolveOsCapabilities().computerUse
+    if (!computerUseSupport.supported) {
+      throw new ComputerUseError(
+        'UNSUPPORTED_PLATFORM',
+        computerUseSupport.reason ?? 'Computer Use is not supported on this OS'
+      )
+    }
     if (!application.get('PreferenceService').get('app.computer_use.agent_control.enabled'))
       throw new ComputerUseControlError('CONTROL_DISABLED')
     const owner = this.owners.get(task.context.ownerId)
@@ -568,6 +576,13 @@ export class ComputerUseService extends BaseService {
   private withStandaloneClient<T>(run: (client: ComputerUseClient) => Promise<T>): Promise<T> {
     return this.permissionMutex.runExclusive(async () => {
       this.shutdown.signal.throwIfAborted()
+      const computerUseSupport = resolveOsCapabilities().computerUse
+      if (!computerUseSupport.supported) {
+        throw new ComputerUseError(
+          'UNSUPPORTED_PLATFORM',
+          computerUseSupport.reason ?? 'Computer Use is not supported on this OS'
+        )
+      }
       // Requests retain the helper until onboarding closes; later queries use fresh permission preflight.
       const client = await ComputerUse.start(
         { runtimePath: application.getPath('feature.computer_use.runtime') },
