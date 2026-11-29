@@ -33,3 +33,40 @@ export const FILE_IPC_MAX_BATCH_BYTES_TOTAL = 100 * 1024 * 1024
 
 /** Whole megabytes, for user-facing error messages (`{{limit}} MB`). */
 export const toMiB = (bytes: number): number => Math.floor(bytes / (1024 * 1024))
+
+/**
+ * Returns true when the UTF-8 encoding of `text` exceeds `limitBytes`.
+ *
+ * Counts bytes without materializing the full encoded buffer: `TextEncoder.encode`
+ * on a 100 MB paste would allocate a second 100 MB buffer in the renderer just
+ * to reject it. This walks UTF-16 code units (handling surrogate pairs and
+ * lone surrogates like `TextEncoder` does) with an early exit once the cap is
+ * exceeded, using only O(1) scratch space.
+ */
+export function exceedsUtf8ByteLimit(text: string, limitBytes: number): boolean {
+  let bytes = 0
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code < 0x80) {
+      bytes += 1
+    } else if (code < 0x800) {
+      bytes += 2
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(i + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4
+        i++
+      } else {
+        // Lone high surrogate: TextEncoder emits U+FFFD (3 bytes).
+        bytes += 3
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      // Lone low surrogate: TextEncoder emits U+FFFD (3 bytes).
+      bytes += 3
+    } else {
+      bytes += 3
+    }
+    if (bytes > limitBytes) return true
+  }
+  return false
+}
