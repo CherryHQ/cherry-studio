@@ -90,39 +90,63 @@ describe('TerminalConfigPanel directory history', () => {
     expect(onSelectDirectory).toHaveBeenCalledWith('/work/third')
   })
 
-  it('keeps the remove button clickable', () => {
+  it('keeps the mouse remove button working and keeps focus on the listbox when it is pressed', () => {
     const { onRemoveDirectory } = renderPanel()
     fireEvent.click(screen.getByRole('button', { name: 'code.directory_history' }))
-    fireEvent.click(screen.getByRole('button', { name: 'code.directory_history.remove /work/other' }))
+    const listbox = screen.getByRole('listbox')
+    listbox.focus()
+    const remove = screen.getByLabelText('code.directory_history.remove /work/other')
+    expect(fireEvent.mouseDown(remove)).toBe(false)
+    expect(listbox).toHaveFocus()
+    fireEvent.click(remove)
     expect(onRemoveDirectory).toHaveBeenCalledWith('/work/other')
   })
 
-  it('exposes remove as an action outside the option semantics and names the listbox', () => {
+  it('keeps the listbox children valid: remove buttons are hidden from assistive technology and unfocusable', () => {
     const { onSelectDirectory } = renderPanel()
     fireEvent.click(screen.getByRole('button', { name: 'code.directory_history' }))
     const listbox = screen.getByRole('listbox', { name: 'code.directory_history' })
-    // Options carry no interactive descendants; removal is a sibling action.
-    for (const option of screen.getAllByRole('option')) {
-      expect(option.querySelector('button')).toBeNull()
+    expect(within(listbox).queryAllByRole('button')).toHaveLength(0)
+    const removes = within(listbox).getAllByLabelText(/code.directory_history.remove/)
+    expect(removes).toHaveLength(3)
+    for (const button of removes) {
+      expect(button).toHaveAttribute('aria-hidden', 'true')
+      expect(button).toHaveAttribute('tabindex', '-1')
     }
-    expect(within(listbox).getAllByRole('button', { name: /code.directory_history.remove/ })).toHaveLength(3)
-    // The option itself is the select target.
     fireEvent.click(screen.getByRole('option', { name: '/work/other' }))
     expect(onSelectDirectory).toHaveBeenCalledWith('/work/other')
   })
 
-  it('removes a directory by keyboard without changing the selection', async () => {
+  it('removes the active directory with Delete or Backspace without changing the selection', async () => {
     const user = userEvent.setup()
     const { onSelectDirectory, onRemoveDirectory } = renderPanel()
     fireEvent.click(screen.getByRole('button', { name: 'code.directory_history' }))
-    const removeButton = screen.getByRole('button', { name: 'code.directory_history.remove /work/other' })
-    removeButton.focus()
-    await user.keyboard('{Enter}')
-    // Enter activates the focused remove control itself; it does not bubble into a selection
-    expect(onRemoveDirectory).toHaveBeenCalledWith('/work/other')
+    await user.keyboard('{ArrowDown}{Delete}')
+    expect(onRemoveDirectory).toHaveBeenLastCalledWith('/work/other')
+    await user.keyboard('{Backspace}')
+    expect(onRemoveDirectory).toHaveBeenCalledTimes(2)
     expect(onSelectDirectory).not.toHaveBeenCalled()
-    const options = screen.getAllByRole('option')
-    expect(options[0]).toHaveAttribute('aria-selected', 'true')
-    expect(options[1]).toHaveAttribute('aria-selected', 'false')
+    expect(screen.getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('keeps the active row when the history array changes while open', () => {
+    const history = ['/work/current', '/work/other', '/work/third']
+    const props = {
+      directory: '/work/current',
+      onSelectDirectory: vi.fn(),
+      onRemoveDirectory: vi.fn(),
+      terminals: [],
+      selectedTerminal: undefined,
+      onSelectFolder: vi.fn(),
+      onSelectTerminal: vi.fn()
+    }
+    const { rerender } = render(<TerminalConfigPanel {...props} directoryHistory={history} />)
+    fireEvent.click(screen.getByRole('button', { name: 'code.directory_history' }))
+    const listbox = screen.getByRole('listbox')
+    fireEvent.keyDown(listbox, { key: 'End' })
+    const last = screen.getAllByRole('option')[2].id
+    expect(listbox).toHaveAttribute('aria-activedescendant', last)
+    rerender(<TerminalConfigPanel {...props} directoryHistory={[...history]} />)
+    expect(listbox).toHaveAttribute('aria-activedescendant', last)
   })
 })

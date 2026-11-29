@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import VertexAiSettings from '../VertexAiSettings'
@@ -40,43 +41,69 @@ afterEach(() => {
   cleanup()
 })
 
-const openLocationListbox = () => {
-  fireEvent.click(screen.getByRole('button', { name: 'settings.provider.vertex_ai.select_location' }))
-  return screen.getByRole('listbox')
-}
+const locationInput = () => screen.getByRole('combobox')
 
-describe('VertexAiSettings location listbox', () => {
-  it('opens the location listbox with the current location active', () => {
+describe('VertexAiSettings location editable combobox', () => {
+  it('opens the suggestions on focus without taking focus from the input, so a custom location can be typed', async () => {
+    const user = userEvent.setup()
     render(<VertexAiSettings providerId="vertexai" />)
-    const listbox = openLocationListbox()
-    const options = screen.getAllByRole('option')
-    expect(options.length).toBeGreaterThan(3)
-    expect(options[1]).toHaveAttribute('aria-selected', 'true')
-    expect(listbox).toHaveAttribute('aria-activedescendant', options[1].id)
+    const input = locationInput()
+    await user.click(input)
+
+    const listbox = screen.getByRole('listbox')
+    expect(input).toHaveAttribute('aria-expanded', 'true')
+    expect(input).toHaveAttribute('aria-controls', listbox.id)
+    expect(input).toHaveFocus()
+
+    await user.clear(input)
+    await user.type(input, 'my-region-1')
+    expect(input).toHaveValue('my-region-1')
+    expect(input).toHaveFocus()
+    // Clicking the already focused input must not close and reopen the list in a loop.
+    await user.click(input)
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
   })
 
-  it('moves the active option with arrows and Home/End, selects with Enter', () => {
+  it('has no active option until an arrow key is pressed, and Enter then keeps its input meaning', async () => {
+    const user = userEvent.setup()
     render(<VertexAiSettings providerId="vertexai" />)
-    const listbox = openLocationListbox()
+    const input = locationInput()
+    await user.click(input)
+    expect(input).not.toHaveAttribute('aria-activedescendant')
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+    expect(input).toHaveValue('us-central1')
+  })
+
+  it('moves the active option with ArrowUp/ArrowDown from the input and selects with Enter', async () => {
+    const user = userEvent.setup()
+    render(<VertexAiSettings providerId="vertexai" />)
+    const input = locationInput()
+    await user.click(input)
     const options = screen.getAllByRole('option')
 
-    fireEvent.keyDown(listbox, { key: 'ArrowDown' })
-    expect(listbox).toHaveAttribute('aria-activedescendant', options[2].id)
-    fireEvent.keyDown(listbox, { key: 'ArrowUp' })
-    expect(listbox).toHaveAttribute('aria-activedescendant', options[1].id)
-    fireEvent.keyDown(listbox, { key: 'Home' })
-    expect(listbox).toHaveAttribute('aria-activedescendant', options[0].id)
-    fireEvent.keyDown(listbox, { key: 'ArrowUp' })
+    await user.keyboard('{ArrowDown}')
+    expect(input).toHaveAttribute('aria-activedescendant', options[0].id)
+    await user.keyboard('{ArrowDown}')
+    expect(input).toHaveAttribute('aria-activedescendant', options[1].id)
+    await user.keyboard('{ArrowUp}{ArrowUp}')
     // wraps to the last option
-    expect(listbox).toHaveAttribute('aria-activedescendant', options[options.length - 1].id)
-    fireEvent.keyDown(listbox, { key: 'End' })
-    expect(listbox).toHaveAttribute('aria-activedescendant', options[options.length - 1].id)
+    expect(input).toHaveAttribute('aria-activedescendant', options[options.length - 1].id)
 
-    fireEvent.keyDown(listbox, { key: 'Home' })
-    fireEvent.keyDown(listbox, { key: 'ArrowDown' })
-    fireEvent.keyDown(listbox, { key: 'Enter' })
-    // Home -> first option, ArrowDown -> us-central1, Enter selects it
+    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}')
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
-    expect(screen.getByDisplayValue('us-central1')).toBeInTheDocument()
+    expect(input).toHaveFocus()
+  })
+
+  it('opens with ArrowDown when closed and closes on Escape without leaving the field', async () => {
+    const user = userEvent.setup()
+    render(<VertexAiSettings providerId="vertexai" />)
+    const input = locationInput()
+    await user.click(input)
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(input).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
   })
 })

@@ -60,13 +60,21 @@ export const TerminalConfigPanel: FC<TerminalConfigPanelProps> = ({
 
   const historyOptionId = (index: number) => `${historyListboxId}-option-${index}`
 
-  // Opening the history listbox marks the current (else first) directory
-  // active, per the listbox pattern; closing resets the keyboard state.
+  // Opening the history listbox marks the current (else first) directory active, per the listbox pattern;
+  // closing resets the keyboard state. Initialize once per open: removing a row changes the history array
+  // and must keep the highlight near the removed row instead of jumping back to the selected one.
+  const historyInitializedRef = useRef(false)
   useEffect(() => {
     if (!historyOpen) {
+      historyInitializedRef.current = false
       setActiveHistoryIndex(-1)
       return
     }
+    if (historyInitializedRef.current) {
+      setActiveHistoryIndex((current) => Math.min(current, directoryHistory.length - 1))
+      return
+    }
+    historyInitializedRef.current = true
     const selectedIndex = directoryHistory.findIndex((path) => path === directory)
     setActiveHistoryIndex(selectedIndex >= 0 ? selectedIndex : directoryHistory.length > 0 ? 0 : -1)
   }, [historyOpen, directoryHistory, directory])
@@ -94,6 +102,14 @@ export const TerminalConfigPanel: FC<TerminalConfigPanelProps> = ({
         return
       case 'End':
         move(directoryHistory.length - 1)
+        return
+      case 'Delete':
+      case 'Backspace':
+        // Keyboard path for the row's Remove button, which is mouse-only and hidden from assistive technology.
+        if (activeHistoryIndex >= 0 && directoryHistory[activeHistoryIndex]) {
+          event.preventDefault()
+          onRemoveDirectory?.(directoryHistory[activeHistoryIndex])
+        }
         return
       case 'Enter':
       case ' ':
@@ -166,10 +182,9 @@ export const TerminalConfigPanel: FC<TerminalConfigPanelProps> = ({
                   onKeyDown: handleHistoryKeyDown
                 }}>
                 {directoryHistory.map((path, index) => (
-                  // The Remove button is a sibling of the option, never a
-                  // descendant: option children are presentational to
-                  // assistive technology, so a nested button would not be an
-                  // independently discoverable action.
+                  // A listbox may only contain options, so the Remove button is a mouse-only affordance hidden
+                  // from assistive technology; keyboard users press Delete or Backspace on the active option.
+                  // Pressing it keeps focus on the listbox, so removing a row never drops focus to the body.
                   <div key={path} className="flex min-w-0 items-center gap-1">
                     <div
                       id={historyOptionId(index)}
@@ -200,6 +215,9 @@ export const TerminalConfigPanel: FC<TerminalConfigPanelProps> = ({
                         variant="ghost"
                         size="icon-sm"
                         aria-label={`${t('code.directory_history.remove')} ${path}`}
+                        aria-hidden="true"
+                        tabIndex={-1}
+                        onMouseDown={(event) => event.preventDefault()}
                         onClick={() => onRemoveDirectory?.(path)}>
                         <X size={14} />
                       </Button>

@@ -133,6 +133,13 @@ describe('LanguagePicker', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
+  it('opens the closed combobox with ArrowDown or ArrowUp and names the listbox', () => {
+    render(<LanguagePicker value={'en-us' as never} onChange={vi.fn()} label="Source language" />)
+    const trigger = screen.getByRole('combobox')
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    expect(screen.getByRole('listbox', { name: 'Source language' })).toBeInTheDocument()
+  })
+
   it('supports typeahead over language labels', () => {
     render(<LanguagePicker value="en-us" onChange={vi.fn()} />)
     fireEvent.click(screen.getByRole('combobox', { expanded: false }))

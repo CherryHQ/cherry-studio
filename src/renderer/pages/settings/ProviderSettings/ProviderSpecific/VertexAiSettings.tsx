@@ -42,7 +42,7 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
   // 地区下拉框展开状态
   const [dropdownOpen, setDropdownOpen] = useState(false)
   const locationListboxId = useId()
-  const locationListboxRef = useRef<HTMLDivElement | null>(null)
+  const locationAnchorRef = useRef<HTMLDivElement | null>(null)
   const [activeLocationIndex, setActiveLocationIndex] = useState(-1)
   const locationOptionRefs = useRef(new Map<number, HTMLButtonElement>())
 
@@ -211,16 +211,12 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
     }
   }
 
-  // Opening the location listbox marks the current (else first) location
-  // active, per the listbox pattern; closing resets the keyboard state.
+  // The location field is an editable combobox: DOM focus stays in the input, and the suggestion list is
+  // driven with aria-activedescendant. No option is active until the user presses an arrow key, so Enter
+  // and typing never pick a suggestion by accident while a custom location is being entered.
   useEffect(() => {
-    if (!dropdownOpen) {
-      setActiveLocationIndex(-1)
-      return
-    }
-    const selectedIndex = DEFAULT_VERTEX_AI_LOCATIONS.findIndex((loc) => loc.value === localLocation)
-    setActiveLocationIndex(selectedIndex >= 0 ? selectedIndex : 0)
-  }, [dropdownOpen, localLocation])
+    if (!dropdownOpen) setActiveLocationIndex(-1)
+  }, [dropdownOpen])
 
   useEffect(() => {
     if (activeLocationIndex < 0) return
@@ -229,32 +225,36 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
 
   const locationOptionId = (index: number) => `${locationListboxId}-option-${index}`
 
-  const handleLocationListboxKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+  const handleLocationInputKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const count = DEFAULT_VERTEX_AI_LOCATIONS.length
-    if (count === 0) return
-    const move = (next: number) => {
-      event.preventDefault()
-      setActiveLocationIndex(next)
+    if (event.nativeEvent.isComposing || count === 0) return
+    if (!dropdownOpen) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        setDropdownOpen(true)
+      }
+      return
     }
     switch (event.key) {
       case 'ArrowDown':
-        move((activeLocationIndex + 1) % count)
+        event.preventDefault()
+        setActiveLocationIndex(activeLocationIndex < 0 ? 0 : (activeLocationIndex + 1) % count)
         return
       case 'ArrowUp':
-        move((activeLocationIndex - 1 + count) % count)
-        return
-      case 'Home':
-        move(0)
-        return
-      case 'End':
-        move(count - 1)
+        event.preventDefault()
+        setActiveLocationIndex(activeLocationIndex < 0 ? count - 1 : (activeLocationIndex - 1 + count) % count)
         return
       case 'Enter':
-      case ' ':
-        event.preventDefault()
+        // Only an option the user arrowed to is chosen; otherwise Enter keeps its normal input meaning.
         if (activeLocationIndex >= 0 && DEFAULT_VERTEX_AI_LOCATIONS[activeLocationIndex]) {
+          event.preventDefault()
           handleLocationSelect(DEFAULT_VERTEX_AI_LOCATIONS[activeLocationIndex].value)
         }
+        return
+      case 'Escape':
+        event.preventDefault()
+        event.stopPropagation()
+        setDropdownOpen(false)
         return
       default:
         break
@@ -421,8 +421,17 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
         </ProviderSettingsSubtitle>
         <Popover open={dropdownOpen} onOpenChange={setDropdownOpen}>
           <PopoverAnchor asChild>
-            <div className="relative mt-1.5 w-full">
+            <div ref={locationAnchorRef} className="relative mt-1.5 w-full">
               <Input
+                role="combobox"
+                aria-autocomplete="list"
+                aria-haspopup="listbox"
+                aria-expanded={dropdownOpen}
+                aria-controls={locationListboxId}
+                aria-activedescendant={
+                  dropdownOpen && activeLocationIndex >= 0 ? locationOptionId(activeLocationIndex) : undefined
+                }
+                onKeyDown={handleLocationInputKeyDown}
                 className="w-full pr-10"
                 aria-invalid={!localLocation.trim()}
                 value={localLocation}
@@ -445,6 +454,7 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
                   onMouseDown={(e) => e.preventDefault()}
                   className="absolute top-1/2 right-3 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                   aria-label={t('settings.provider.vertex_ai.select_location')}
+                  tabIndex={-1}
                   aria-haspopup="listbox"
                   aria-expanded={dropdownOpen}
                   aria-controls={locationListboxId}>
@@ -456,18 +466,24 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
           <PopoverContent
             className="max-h-60 w-[var(--radix-popover-trigger-width)] overflow-y-auto p-1"
             align="start"
-            onOpenAutoFocus={(event) => {
+            // Focus stays in the input so a custom location can be typed. Interacting with the input itself
+            // (click or focus) is not an outside interaction, or it would close and reopen the list.
+            onOpenAutoFocus={(event) => event.preventDefault()}
+            onCloseAutoFocus={(event) => {
+              // Return focus to the input, not the chevron trigger, unless the user already moved on.
               event.preventDefault()
-              locationListboxRef.current?.focus()
+              const active = document.activeElement
+              if (!active || active === document.body || locationAnchorRef.current?.contains(active)) {
+                locationAnchorRef.current?.querySelector('input')?.focus()
+              }
+            }}
+            onPointerDownOutside={(event) => {
+              if (locationAnchorRef.current?.contains(event.target as Node)) event.preventDefault()
+            }}
+            onFocusOutside={(event) => {
+              if (locationAnchorRef.current?.contains(event.target as Node)) event.preventDefault()
             }}>
-            <div
-              ref={locationListboxRef}
-              role="listbox"
-              id={locationListboxId}
-              tabIndex={-1}
-              aria-label={t('settings.provider.vertex_ai.location')}
-              aria-activedescendant={activeLocationIndex >= 0 ? locationOptionId(activeLocationIndex) : undefined}
-              onKeyDown={handleLocationListboxKeyDown}>
+            <div role="listbox" id={locationListboxId} aria-label={t('settings.provider.vertex_ai.location')}>
               {DEFAULT_VERTEX_AI_LOCATIONS.map((loc, index) => {
                 const isSelected = localLocation === loc.value
                 return (
@@ -485,7 +501,9 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
                     role="option"
                     aria-selected={isSelected}
                     tabIndex={-1}
-                    onMouseDown={() => {
+                    onMouseDown={(event) => {
+                      // Keep focus in the input while an option is pressed.
+                      event.preventDefault()
                       isSelectingLocationRef.current = true
                     }}
                     onClick={() => handleLocationSelect(loc.value)}
