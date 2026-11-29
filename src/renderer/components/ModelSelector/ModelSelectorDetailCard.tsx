@@ -5,9 +5,11 @@ import { useTranslation } from 'react-i18next'
 
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@cherrystudio/ui'
 import { getModelDisplayTags, ModelTag, type ModelDisplayTag } from '@renderer/components/tags/Model'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { deriveThinkingOptions } from '@shared/ai/reasoning'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import { resolveWebSearchCapabilityState, type WebSearchCapabilityState } from '@shared/utils/provider'
 
 import type { ModelSelectorModelItem } from './types'
 import { getProviderDisplayName } from './utils'
@@ -131,7 +133,9 @@ export function ModelSelectorDetailCardContent({
   providerName,
   tags,
   model,
-  description
+  description,
+  webSearchState,
+  onNavigateToWebSearchSettings
 }: {
   name: string
   modelIdentifier: string
@@ -139,6 +143,8 @@ export function ModelSelectorDetailCardContent({
   tags: readonly ModelDisplayTag[]
   model?: Model
   description?: ReactNode
+  webSearchState?: WebSearchCapabilityState
+  onNavigateToWebSearchSettings?: () => void
 }) {
   const { t } = useTranslation()
   const reasoningEfforts = formatReasoningEfforts(
@@ -150,6 +156,14 @@ export function ModelSelectorDetailCardContent({
     model && (model.contextWindow != null || model.maxInputTokens != null || model.maxOutputTokens != null)
   const hasCapabilityDetails = Boolean(reasoningEfforts || imageModes)
   const hasDescription = description != null && description !== '' && typeof description !== 'boolean'
+  const webSearchValue =
+    webSearchState === 'native'
+      ? t('models.detail.web_search_native')
+      : webSearchState === 'external'
+        ? t('models.detail.web_search_external')
+        : webSearchState === 'unsupported'
+          ? t('models.detail.web_search_unsupported')
+          : undefined
 
   return (
     <div className="max-h-[min(420px,70vh,var(--radix-hover-card-content-available-height,70vh))] overflow-auto p-3">
@@ -178,6 +192,28 @@ export function ModelSelectorDetailCardContent({
         </div>
       ) : null}
 
+      {webSearchValue ? (
+        <div className="mt-3 space-y-1 border-t border-border pt-3">
+          <dl className="space-y-1.5">
+            <DetailRow label={t('models.detail.web_search')} value={webSearchValue} />
+          </dl>
+          {webSearchState === 'external' ? (
+            <div className="space-y-1">
+              <p className="text-muted-foreground text-xs">{t('models.detail.web_search_external_hint')}</p>
+              <button
+                type="button"
+                className="text-primary text-xs hover:underline"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onNavigateToWebSearchSettings?.()
+                }}>
+                {t('models.detail.web_search_open_settings')}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       {model && hasTokenDetails ? (
         <dl className="mt-3 space-y-1.5 border-t border-border pt-3">
           <DetailRow label={t('models.detail.context_window')} value={formatNumber(model.contextWindow)} />
@@ -202,6 +238,7 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
   portalContainer,
   description,
   tags,
+  onNavigateToWebSearchSettings,
   children
 }: {
   item: ModelSelectorModelItem
@@ -209,11 +246,17 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
   portalContainer?: HoverCardPortalContainer | null
   description?: ReactNode
   tags?: readonly ModelDisplayTag[]
+  onNavigateToWebSearchSettings?: () => void
   children: ReactNode
 }) {
   const resolvedTags = useMemo(
     () => tags ?? getModelDisplayTags(item.model, undefined, provider),
     [item.model, provider, tags]
+  )
+  const webSearchState = useMemo(() => resolveWebSearchCapabilityState(item.model, provider), [item.model, provider])
+  const handleNavigateToWebSearchSettings = useMemo(
+    () => onNavigateToWebSearchSettings ?? (() => openSettingsTab('/settings/websearch')),
+    [onNavigateToWebSearchSettings]
   )
   return (
     <ModelSelectorHoverCard
@@ -226,6 +269,8 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
           tags={resolvedTags}
           model={item.model}
           description={description}
+          webSearchState={webSearchState}
+          onNavigateToWebSearchSettings={handleNavigateToWebSearchSettings}
         />
       }>
       {children}
