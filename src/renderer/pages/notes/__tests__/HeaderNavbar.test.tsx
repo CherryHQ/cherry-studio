@@ -185,6 +185,35 @@ describe('HeaderNavbar menu keyboard exits', () => {
     expect(screen.getByRole('button', { name: reverse ? 'Show Sidebar' : 'After notes' })).toHaveFocus()
   })
 
+  it('never lands on a Radix focus guard or the body when More is the last control and Tab is pressed', async () => {
+    const user = userEvent.setup()
+    render(<HeaderNavbar notesTree={[]} />)
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    expect(document.querySelector('[data-radix-focus-guard]')).not.toBeNull()
+    await user.keyboard('{Tab}')
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement?.hasAttribute('data-radix-focus-guard')).toBe(false)
+    expect(document.activeElement?.isConnected).toBe(true)
+  })
+
+  it('does not reuse a stale Tab exit target when the menu is reopened and dismissed with Escape', async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <HeaderNavbar notesTree={[]} />
+        <button>After notes</button>
+      </>
+    )
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    await user.keyboard('{Tab}')
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'More' })).toHaveFocus()
+  })
+
   it('closes only the font submenu on Escape and returns focus to its trigger', async () => {
     const user = userEvent.setup()
     render(<HeaderNavbar notesTree={[]} />)
@@ -253,6 +282,38 @@ describe('HeaderNavbar print shortcut in a keyboard layer', () => {
     await user.keyboard('{Control>}p{/Control}')
     await user.keyboard('{Control>}n{/Control}')
     expect(unrelated).not.toHaveBeenCalled()
+    expect(ipcApi.request).toHaveBeenCalledExactlyOnceWith('print.print', {
+      title: 'note',
+      markdown: 'Note content',
+      sourcePath: '/notes/note.md'
+    })
+  })
+
+  it('prints exactly once while the Font settings submenu is open', async () => {
+    const user = userEvent.setup()
+    notesQueryMock.activeNode = {
+      id: 'note-1',
+      name: 'note.md',
+      type: 'file',
+      treePath: '/note.md',
+      externalPath: '/notes/note.md',
+      createdAt: '',
+      updatedAt: ''
+    }
+    vi.mocked(ipcApi.request).mockClear()
+    render(
+      <CommandContextKeyProvider>
+        <CommandProvider>
+          <HeaderNavbar notesTree={[]} getCurrentNoteContent={() => 'Note content'} />
+        </CommandProvider>
+      </CommandContextKeyProvider>
+    )
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    const font = screen.getByRole('menuitem', { name: 'Font settings' })
+    act(() => font.focus())
+    await user.keyboard('{ArrowRight}')
+    expect(await screen.findByRole('menuitemradio', { name: 'Default font' })).toHaveFocus()
+    await user.keyboard('{Control>}p{/Control}')
     expect(ipcApi.request).toHaveBeenCalledExactlyOnceWith('print.print', {
       title: 'note',
       markdown: 'Note content',

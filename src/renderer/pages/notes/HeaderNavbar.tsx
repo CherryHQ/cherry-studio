@@ -98,7 +98,7 @@ const HeaderNavbar = ({
         (element) =>
           element.tabIndex >= 0 &&
           !element.matches(':disabled') &&
-          !element.closest('[inert], [hidden], [role="menu"]') &&
+          !element.closest('[inert], [hidden], [role="menu"], [aria-hidden="true"], [data-radix-focus-guard]') &&
           (() => {
             for (let node: HTMLElement | null = element; node; node = node.parentElement) {
               const style = getComputedStyle(node)
@@ -310,6 +310,7 @@ const HeaderNavbar = ({
                 setOpenSubmenu(null)
                 submenuTriggerRefs.current.get(item.key)?.focus()
               }}>
+              <PrintShortcut enabled={canPrint} onPrint={handlePrint} />
               {groups
                 .filter((group) => group.length > 0)
                 .map((group, groupIndex) => {
@@ -495,7 +496,14 @@ const HeaderNavbar = ({
             </BaseNavbarIcon>
           </Tooltip>
         )}
-        <DropdownMenu modal={false} open={menuOpen} onOpenChange={setMenuOpen}>
+        <DropdownMenu
+          modal={false}
+          open={menuOpen}
+          onOpenChange={(open) => {
+            // A quick reopen must not reuse an exit target left by the previous Tab.
+            if (open) tabExitRef.current = null
+            setMenuOpen(open)
+          }}>
           <Tooltip title={t('common.more')} delay={800}>
             <DropdownMenuTrigger asChild>
               <BaseNavbarIcon ref={menuTriggerRef} className="[&_svg]:size-4.5" aria-label={t('common.more')}>
@@ -509,10 +517,12 @@ const HeaderNavbar = ({
             data-notes-menu
             onKeyDownCapture={handleMenuTab}
             onCloseAutoFocus={(event) => {
-              if (!tabExitRef.current) return
-              event.preventDefault()
-              tabExitRef.current.focus()
+              const exit = tabExitRef.current
               tabExitRef.current = null
+              if (!exit) return
+              event.preventDefault()
+              // A node removed while the menu closed (for example a focus guard) cannot take focus.
+              ;(exit.isConnected ? exit : menuTriggerRef.current)?.focus()
             }}>
             <PrintShortcut enabled={canPrint} onPrint={handlePrint} />
             {menuItems.map(renderMenuItem)}
