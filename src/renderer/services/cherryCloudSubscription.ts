@@ -5,19 +5,11 @@ import { toast } from '@renderer/services/toast'
 import { getCherryCloudSignInErrorMessage } from '@renderer/utils/cherryCloudSignIn'
 import { cherryCloudErrorCodes } from '@shared/ipc/errors/cherryCloud'
 import { IpcError } from '@shared/ipc/errors/IpcError'
-import type { SubscriptionEntrySource, SubscriptionEntryVia } from '@shared/ipc/schemas/cherryCloud'
-
-import { recordSubscribeClick } from './cherryCloudSubscriptionAnalytics'
-
 /** Main coalesces subscription clicks across windows and signs in when required. */
-export async function startCherryCloudSubscription(
-  source: SubscriptionEntrySource,
-  details: { modelId?: string; via?: SubscriptionEntryVia } = {}
-): Promise<void> {
-  const flowId = recordSubscribeClick()
+export async function startCherryCloudSubscription(): Promise<void> {
   cacheService.setPersist('ui.cherry_cloud.subscribe_prompt_seen', true)
   try {
-    await ipcApi.request('cherry_cloud.subscription.start', { source, flowId, ...details })
+    await ipcApi.request('cherry_cloud.subscription.start')
   } catch (error) {
     toast.error({
       key: 'cherry-cloud-subscription',

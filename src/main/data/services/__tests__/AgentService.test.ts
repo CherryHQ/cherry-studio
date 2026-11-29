@@ -344,6 +344,37 @@ describe('AgentService', () => {
       ])
     })
 
+    it('sets the conversation override and Agent default together', async () => {
+      await seedModelRefs()
+      const initialModel = createUniqueModelId('anthropic', 'claude-sonnet-4-5')
+      const agent = createAgentForTest({ type: 'claude-code', name: 'Agent', model: initialModel })
+      const session = agentSessionService.create({ agentId: agent.id, name: 'Current', workspace: { type: 'system' } })
+      const sibling = agentSessionService.create({
+        agentId: agent.id,
+        name: 'Sibling',
+        model: initialModel,
+        workspace: { type: 'system' }
+      })
+
+      agentService.updateAgent(agent.id, { model: TEST_MODEL_ID, modelSessionId: session.id })
+
+      expect(agentService.getAgent(agent.id)?.model).toBe(TEST_MODEL_ID)
+      expect(agentSessionService.getById(session.id).model).toBe(TEST_MODEL_ID)
+      expect(agentSessionService.getById(sibling.id).model).toBe(initialModel)
+    })
+
+    it('rejects a stale model switch after the conversation moves to another Agent', async () => {
+      const agent = await insertAgent({ model: null })
+      const nextAgent = createAgentForTest({ type: 'claude-code', name: 'New Agent', model: TEST_MODEL_ID })
+      const session = agentSessionService.create({ agentId: agent.id, name: 'Current', workspace: { type: 'system' } })
+      agentSessionService.update(session.id, { agentId: nextAgent.id })
+
+      expect(() => agentService.updateAgent(agent.id, { model: TEST_MODEL_ID, modelSessionId: session.id })).toThrow()
+
+      expect(agentService.getAgent(agent.id)?.model).toBeNull()
+      expect(agentSessionService.getById(session.id).model).toBeNull()
+    })
+
     it('persists plan and small models when provided', async () => {
       const agent = createAgentForTest({
         type: 'claude-code',
