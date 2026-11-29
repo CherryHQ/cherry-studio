@@ -4,8 +4,8 @@ import path from 'node:path'
 import { application } from '@application'
 import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { loggerService } from '@logger'
 import { listEntries, reclaimStale } from '@main/ai/runtime/orphanSessionReclaim'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -70,13 +70,7 @@ export async function sweepAgentOrphans(signal?: AbortSignal): Promise<AgentSwee
       .all()
       .map((row) => row.id)
   )
-  const claimedWorkspaces = new Set(
-    db
-      .select({ path: agentWorkspaceTable.path })
-      .from(agentWorkspaceTable)
-      .all()
-      .map((row) => path.resolve(row.path))
-  )
+  const claimedWorkspaces = new Set(agentWorkspaceService.listStorageClaims().map((row) => path.resolve(row.path)))
 
   const removed: string[] = []
   let agentDirs = 0

@@ -216,8 +216,14 @@ export abstract class ClaudeSdkConnection<
           getWorkspaceEvents: (sessionId) => agentSessionService.getWorkspaceEvents(sessionId)
         })
         if (!successor) throw new LocalAgentSessionRestoreError(opened.error.message)
-        // The successor is a fresh engine session; the resume token keeps its constructor
-        // value until the new session's control message rebinds it (updateResumeToken).
+        // Select a fresh persisted owner before observeRoot captures its context id.
+        // The previous row keeps its native identity for historical messages.
+        try {
+          this.context = contexts.reserveSuccessor(this.context, successor.claude.sessionId)
+        } catch (error) {
+          await successor.release()
+          throw error
+        }
         this.handle = successor
       } else {
         throw new Error(opened.error.message)

@@ -374,6 +374,24 @@ class AgentSessionContextService {
     })
   }
 
+  reserveSuccessor(context: AgentSessionContextRow, nativeThreadId: string): AgentSessionContextRow {
+    return application.get('DbService').withWriteTx((tx) => {
+      const current = this.contextTx(tx, context.id)
+      if (!current.anchorMessageId) throw new Error('The branch no longer exists')
+      const anchorMessageId = current.anchorMessageId
+      // Historical messages and child archives still belong to the original native identity.
+      tx.update(contexts).set({ anchorMessageId: null, updatedAt: Date.now() }).where(eq(contexts.id, current.id)).run()
+      return this.reserveBranchTx(tx, {
+        sessionId: current.sessionId,
+        backendId: current.backendId,
+        anchorMessageId,
+        nativeThreadId,
+        localModel: current.localModel,
+        checkpointMapping: { referenceHistory: true }
+      })
+    })
+  }
+
   publishBranchTx(tx: DbOrTx, sessionId: string, nativeId: string, checkpointMapping: Record<string, unknown>): void {
     const context = this.branchTx(tx, sessionId, getAgentSessionHead(tx, sessionId)!)
     if (context?.nativeThreadId !== nativeId) throw new Error('Native edit identity does not match the selected branch')
