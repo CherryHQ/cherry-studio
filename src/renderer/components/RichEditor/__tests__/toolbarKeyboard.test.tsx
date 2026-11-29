@@ -59,7 +59,6 @@ describe('RichEditor toolbar keyboard interaction', () => {
 
   it('moves focus between buttons with the arrow keys and wraps at both ends', async () => {
     await renderEditor()
-    const toolbar = screen.getByRole('toolbar')
     const enabled = enabledToolbarButtons()
 
     enabled[0].focus()
@@ -82,7 +81,6 @@ describe('RichEditor toolbar keyboard interaction', () => {
 
   it('supports Home and End, and skips disabled buttons', async () => {
     await renderEditor()
-    const toolbar = screen.getByRole('toolbar')
     const all = toolbarButtons()
     const enabled = enabledToolbarButtons()
 
