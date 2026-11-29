@@ -242,13 +242,15 @@ function MenuList({ className, menu = false, role, onKeyDown, ref, ...props }: M
     <MenuListMenuContext.Provider value={menu}>
       <div
         ref={menu ? setRefs : ref}
-        data-slot="menu-list"
         className={cn('flex flex-col gap-1', className)}
         onKeyDown={handleKeyDown}
         {...props}
         // After the spread, so a wrapper that merges its own role into this element (for
         // example Radix `PopoverContent asChild`, which sets role="dialog") cannot override it.
         role={menu ? 'menu' : role}
+        // Also after the spread: `PopoverContent asChild` passes data-slot="popover-content", which would
+        // otherwise hide the documented `[data-slot="menu-list"]` selector on converted menus.
+        data-slot="menu-list"
       />
     </MenuListMenuContext.Provider>
   )

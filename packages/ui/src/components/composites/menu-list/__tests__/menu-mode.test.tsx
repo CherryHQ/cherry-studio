@@ -321,4 +321,13 @@ describe('MenuList as the Popover content element', () => {
     await user.keyboard('{ArrowDown}')
     expect(screen.getByRole('menuitem', { name: 'Alpha' })).toHaveFocus()
   })
+
+  it('keeps the documented menu-list data-slot when a wrapper such as PopoverContent asChild passes its own', () => {
+    render(
+      <MenuList menu data-slot="popover-content">
+        <MenuItem label="Alpha" />
+      </MenuList>
+    )
+    expect(screen.getByRole('menu')).toHaveAttribute('data-slot', 'menu-list')
+  })
 })
