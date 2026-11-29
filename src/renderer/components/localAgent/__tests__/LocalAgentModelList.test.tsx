@@ -304,7 +304,7 @@ describe('local agent model search', () => {
     await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
   })
 
-  it('filters official and provider models by the same capability', async () => {
+  it('filters official and provider models by the same capability using the keyboard', async () => {
     const user = userEvent.setup()
     render(
       <LocalAgentModelSelector
@@ -334,11 +334,16 @@ describe('local agent model search', () => {
     )
     await user.click(screen.getByRole('button', { name: 'Models' }))
     const filterBar = screen.getByTestId('model-selector-filter-tags')
-    await user.click(within(filterBar).getByText('视觉'))
+    const vision = within(filterBar).getByRole('button', { name: '视觉', pressed: false })
+    await user.tab()
+    expect(vision).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(vision).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('option', { name: 'Native model' })).toBeVisible()
     expect(screen.getByRole('option', { name: 'Kimi VL' })).toBeVisible()
     expect(screen.queryByRole('option', { name: 'DeepSeek R1' })).not.toBeInTheDocument()
-    await user.click(within(filterBar).getByText('视觉'))
+    await user.keyboard(' ')
+    expect(vision).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByRole('option', { name: 'DeepSeek R1' })).toBeVisible()
     expect(screen.getByRole('option', { name: 'Kimi VL' })).toBeVisible()
   })
