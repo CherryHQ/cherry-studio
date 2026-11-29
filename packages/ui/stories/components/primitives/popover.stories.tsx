@@ -116,7 +116,7 @@ export const CompactMenu: Story = {
     docs: {
       description: {
         story:
-          'Compact action menu pattern. Width follows content via `w-fit` with a 128px floor (`min-w-32`) — short labels stay tight, long labels grow naturally. Compose with `MenuList` + `MenuItem`.'
+          'Compact action menu pattern. Width follows content via `w-fit` with a 128px floor (`min-w-32`) — short labels stay tight, long labels grow naturally. Compose with `MenuList` + `MenuItem` in menu mode (`menu` prop): the list announces menu/menuitem roles and supports Arrow keys, Home/End and typeahead, so the copied pattern is keyboard-accessible.'
       }
     }
   },
@@ -129,7 +129,7 @@ export const CompactMenu: Story = {
           </Button>
         </PopoverTrigger>
         <PopoverContent align="start" className="w-fit min-w-32 rounded-xl p-1.5">
-          <MenuList className="gap-1">
+          <MenuList menu className="gap-1">
             <MenuItem
               label="Only enabled"
               className="h-8 rounded-lg px-2.5 text-sm"
@@ -154,14 +154,14 @@ export const CompactMenu: Story = {
         </PopoverContent>
       </Popover>
 
-      <Popover defaultOpen>
+      <Popover>
         <PopoverTrigger asChild>
           <Button variant="outline" size="sm">
             More actions
           </Button>
         </PopoverTrigger>
         <PopoverContent align="start" className="w-fit min-w-32 rounded-xl p-1.5">
-          <MenuList className="gap-1">
+          <MenuList menu className="gap-1">
             <MenuItem label="Edit" className="h-8 rounded-lg px-2.5 text-sm" icon={<Edit size={14} />} />
             <MenuItem label="Duplicate" className="h-8 rounded-lg px-2.5 text-sm" icon={<CopyPlus size={14} />} />
             <MenuItem label="Model notes" className="h-8 rounded-lg px-2.5 text-sm" icon={<UserPen size={14} />} />
