@@ -146,7 +146,7 @@ function RunTaskList({
               <Button
                 variant="ghost"
                 type="button"
-                className="-m-1 flex h-auto min-w-0 flex-1 whitespace-normal items-start gap-2 rounded-sm p-1 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                className="-m-1 flex h-auto min-w-0 flex-1 whitespace-normal items-start gap-2 rounded-sm p-1 text-left transition-colors hover:bg-accent focus-visible:bg-accent"
                 onClick={() => onOpenFlow?.({ toolCallId, title: task.title })}>
                 {content}
               </Button>
@@ -539,7 +539,10 @@ function DetailsSection({
           )}
         </span>
       </AccordionTrigger>
-      <AccordionContent className="pb-3">{children}</AccordionContent>
+      {/* The cancelled 3px side padding keeps control halos inside the content's overflow clip. */}
+      <AccordionContent className="pb-3" contentClassName="-mx-[3px] px-[3px]">
+        {children}
+      </AccordionContent>
     </AccordionItem>
   )
 }
