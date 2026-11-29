@@ -2127,8 +2127,8 @@ importers:
         specifier: workspace:*
         version: link:../agent-runtime-acp
       zod:
-        specifier: 4.4.3
-        version: 4.4.3
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@types/node':
         specifier: ^24.10.4
@@ -2298,8 +2298,8 @@ importers:
         specifier: workspace:*
         version: link:../agent-runtime-acp
       zod:
-        specifier: 4.4.3
-        version: 4.4.3
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@types/node':
         specifier: ^24.10.4
@@ -2355,7 +2355,7 @@ importers:
     dependencies:
       '@agentclientprotocol/sdk':
         specifier: 2.4.0
-        version: 2.4.0(@modelcontextprotocol/server@2.4.0)(zod@4.4.3)
+        version: 2.4.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.6)
       '@cherrystudio/agent-runtime':
         specifier: workspace:*
         version: link:../agent-runtime
@@ -2363,8 +2363,8 @@ importers:
         specifier: workspace:*
         version: link:../agent-runtime-acp
       zod:
-        specifier: 4.4.3
-        version: 4.4.3
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@types/node':
         specifier: ^24.10.4
