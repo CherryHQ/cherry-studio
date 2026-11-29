@@ -43,7 +43,7 @@ Stop if authentication, installation, or the final verification fails. Do not in
    - Keep the pair identical except for the change: window size, theme, data, and region. Frame the region where the change shows, plus whatever it is measured against.
    - When the change is seen only in motion (an animation, flicker, timing, or the order in which things happen), record the same steps for both. Capture a state that steps end in as a still, with what proves it in frame, such as the scrollbar thumb at the end of its track.
    - When the change is not visible on screen (keyboard focus without a focus ring, the keys pressed), mark it with an annotation in both and say in the body that it was added for the capture.
-   - Place the pair side by side in a two-column table, and look at each at about 450 px wide, the width a cell shows it.
+   - Place a still or GIF pair side by side in a two-column table, and look at each at about 450 px wide, the width a cell shows it. A video in a table cell turns into a link, so give each MP4 a paragraph of its own under a "Before" or "After" line.
 6. Check if the current branch has been pushed to remote. If not, push it first:
    - Default remote is `origin`, but ask the user if they want to use a different remote.
    ```bash
