@@ -41,6 +41,20 @@ describe('CompactMenu story', () => {
     screen.getAllByRole('menuitem').forEach((item) => expect(item).toHaveAttribute('tabindex', '-1'))
   })
 
+  it('advertises the trigger as a menu that controls the popup', async () => {
+    await renderStory()
+    const trigger = screen.getByRole('button', { name: 'Filter' })
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
+    // the first popover renders defaultOpen
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    const controlled = trigger.getAttribute('aria-controls')
+    expect(controlled).toBeTruthy()
+    if (controlled) {
+      const menu = screen.getAllByRole('menu')[0]
+      expect(document.getElementById(controlled)).toContainElement(menu)
+    }
+  })
+
   it('moves focus between items with the arrow keys and Home/End', async () => {
     await renderStory()
     const menu = screen.getAllByRole('menu')[0]

@@ -116,14 +116,14 @@ export const CompactMenu: Story = {
     docs: {
       description: {
         story:
-          'Compact action menu pattern. Width follows content via `w-fit` with a 128px floor (`min-w-32`) — short labels stay tight, long labels grow naturally. Compose with `MenuList` + `MenuItem` in menu mode (`menu` prop): the list announces menu/menuitem roles and supports Arrow keys, Home/End and typeahead, so the copied pattern is keyboard-accessible.'
+          'Compact action menu pattern. Width follows content via `w-fit` with a 128px floor (`min-w-32`) — short labels stay tight, long labels grow naturally. Compose with `MenuList` + `MenuItem` in menu mode (`menu` prop): the list announces menu/menuitem roles and supports Arrow keys, Home/End and typeahead, and the trigger sets `aria-haspopup="menu"` so it advertises a menu instead of the default Popover dialog semantics.'
       }
     }
   },
   render: () => (
     <div className="flex items-start gap-8">
       <Popover defaultOpen>
-        <PopoverTrigger asChild>
+        <PopoverTrigger asChild aria-haspopup="menu">
           <Button variant="outline" size="sm">
             Filter
           </Button>
@@ -155,7 +155,7 @@ export const CompactMenu: Story = {
       </Popover>
 
       <Popover>
-        <PopoverTrigger asChild>
+        <PopoverTrigger asChild aria-haspopup="menu">
           <Button variant="outline" size="sm">
             More actions
           </Button>
