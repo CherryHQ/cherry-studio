@@ -314,7 +314,7 @@ const ChatComposerRoot = ({
   )
 
   return (
-    <MessageEditingProvider>
+    <MessageEditingProvider scopeKey={resolvedScopeKey}>
       <ComposerToolRuntimeProvider
         initialState={initialState}
         actions={{

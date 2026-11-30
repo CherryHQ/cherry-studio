@@ -37,6 +37,7 @@ const IDLE_MESSAGE_EDITING_CONTEXT: MessageEditingContextType = {
 
 export function MessageEditingProvider({ children, scopeKey }: { children: ReactNode; scopeKey?: string }) {
   const parent = use(MessageEditingContext)
+  const [prevScopeKey, setPrevScopeKey] = useState(scopeKey)
   const [editingState, setEditingState] = useState<{
     scopeKey?: string
     snapshot: EditingMessageSnapshot
@@ -44,6 +45,12 @@ export function MessageEditingProvider({ children, scopeKey }: { children: React
   const editingSessionIdRef = useRef(0)
   const scopeKeyRef = useRef(scopeKey)
   scopeKeyRef.current = scopeKey
+  if (prevScopeKey !== scopeKey) {
+    setPrevScopeKey(scopeKey)
+    if (editingState !== null) {
+      setEditingState(null)
+    }
+  }
   const editingMessage = editingState && editingState.scopeKey === scopeKey ? editingState.snapshot : null
 
   const startEditing = useCallback(
