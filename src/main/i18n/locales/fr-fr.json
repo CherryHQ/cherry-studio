@@ -56,6 +56,7 @@
   "agent.session.workspace_status.inaccessible": "Le chemin de l'espace de travail n'est pas accessible : {{path}}",
   "agent.session.workspace_status.missing": "Le chemin de l'espace de travail n'existe pas : {{path}}",
   "agent.session.workspace_status.not_directory": "Le chemin de l’espace de travail n’est pas un répertoire : {{path}}",
+  "agent.session.workspace_system_prompt_unreadable": "Impossible de lire le fichier d’instructions system.md de l’espace de travail. Rétablissez-le sous forme de fichier Markdown ordinaire ou déplacez cet élément hors de l’espace de travail pour utiliser les instructions par défaut.",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown n’est pas pris en charge sur Windows ARM64, car le convertisseur de documents intégré ne dispose pas de version native pour cette plateforme. Réinstaller les dépendances ne résoudra pas cette limitation.",
   "apiGateway.docs.description": "API HTTP de Cherry Studio compatible OpenAI, Anthropic et Gemini, ainsi que les endpoints propres à Cherry (modèles, bases de connaissances)",
   "apiGateway.docs.language_switcher_label": "Langue de la documentation",

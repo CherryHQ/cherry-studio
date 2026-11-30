@@ -56,6 +56,7 @@
   "agent.session.workspace_status.inaccessible": "Çalışma alanı yoluna erişilemiyor: {{path}}",
   "agent.session.workspace_status.missing": "Çalışma alanı yolu mevcut değil: {{path}}",
   "agent.session.workspace_status.not_directory": "Çalışma alanı yolu bir dizin değil: {{path}}",
+  "agent.session.workspace_system_prompt_unreadable": "Çalışma alanındaki system.md istemi okunamadı. İstemi normal bir Markdown dosyası olarak geri yükleyin veya varsayılan istemi kullanmak için öğeyi çalışma alanının dışına taşıyın.",
   "agent.tools.to_markdown.unsupported_windows_arm64": "Birlikte gelen belge dönüştürücünün bu platform için yerel bir derlemesi olmadığından to_markdown, Windows ARM64 üzerinde desteklenmemektedir. Bağımlılıkları yeniden yüklemek bu sınırlamayı gidermez.",
   "apiGateway.docs.description": "Cherry Studio için OpenAI, Anthropic ve Gemini uyumlu HTTP API'nin yanı sıra Cherry'ye özel uç noktalar (modeller, bilgi tabanları)",
   "apiGateway.docs.language_switcher_label": "Belge dili",

@@ -4,6 +4,7 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { t } from '@main/i18n'
 import type { AgentConfiguration } from '@shared/data/types/agent'
 
 import { buildBootstrapInstructions, SOUL_CONTENT_THRESHOLD } from '../bootstrap'
@@ -141,13 +142,18 @@ export class PromptBuilder {
 
     // File presence is the explicit choice: even an empty system.md replaces only
     // the SDK base preset, while Cherry-owned context remains appended separately.
-    const systemPath =
-      resolveAgentCapabilities({ configuration: config }).environment === 'open'
-        ? await resolveFile(workspacePath, 'system.md', true)
-        : undefined
-    const base: AgentPromptBase = systemPath
-      ? { kind: 'custom', content: await this.readCachedFile(systemPath, path.dirname(systemPath), true) }
-      : { kind: 'native' }
+    let base: AgentPromptBase = { kind: 'native' }
+    if (resolveAgentCapabilities({ configuration: config }).environment === 'open') {
+      try {
+        const systemPath = await resolveFile(workspacePath, 'system.md', true)
+        if (systemPath) {
+          base = { kind: 'custom', content: await this.readCachedFile(systemPath, path.dirname(systemPath), true) }
+        }
+      } catch (cause) {
+        const message = t('agent.session.workspace_system_prompt_unreadable')
+        throw new Error(agentName ? `${agentName}: ${message}` : message, { cause })
+      }
+    }
 
     // Bootstrap detection: inject bootstrap instructions if not completed
     const needsBootstrap = await this.shouldRunBootstrap(agentDataPath, config)

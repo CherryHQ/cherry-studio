@@ -56,6 +56,7 @@
   "agent.session.workspace_status.inaccessible": "워크스페이스 경로에 접근할 수 없습니다: {{path}}",
   "agent.session.workspace_status.missing": "워크스페이스 경로가 존재하지 않습니다: {{path}}",
   "agent.session.workspace_status.not_directory": "워크스페이스 경로가 디렉터리가 아닙니다: {{path}}",
+  "agent.session.workspace_system_prompt_unreadable": "작업 공간의 system.md 프롬프트를 읽을 수 없습니다. 일반 Markdown 파일로 복원하거나, 항목을 작업 공간 밖으로 이동해 기본 프롬프트를 사용하세요.",
   "agent.tools.to_markdown.unsupported_windows_arm64": "내장 문서 변환기에 Windows ARM64용 네이티브 빌드가 없어 이 플랫폼에서는 to_markdown을 지원하지 않습니다. 의존성을 다시 설치해도 이 제한은 해결되지 않습니다.",
   "apiGateway.docs.description": "OpenAI, Anthropic 및 Gemini와 호환되는 Cherry Studio HTTP API와 Cherry 전용 엔드포인트(모델, 지식 베이스)",
   "apiGateway.docs.language_switcher_label": "문서 언어",

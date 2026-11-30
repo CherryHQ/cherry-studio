@@ -56,6 +56,7 @@
   "agent.session.workspace_status.inaccessible": "Путь к рабочей области недоступен: {{path}}",
   "agent.session.workspace_status.missing": "Путь к рабочей области не существует: {{path}}",
   "agent.session.workspace_status.not_directory": "Путь к рабочей области не является каталогом: {{path}}",
+  "agent.session.workspace_system_prompt_unreadable": "Не удалось прочитать системную инструкцию system.md в рабочей области. Восстановите её как обычный файл Markdown или переместите этот элемент за пределы рабочей области, чтобы использовать инструкцию по умолчанию.",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown не поддерживается в Windows ARM64, поскольку встроенный конвертер документов не имеет нативной сборки для этой платформы. Переустановка зависимостей не устранит это ограничение.",
   "apiGateway.docs.description": "HTTP API Cherry Studio, совместимый с OpenAI, Anthropic и Gemini, а также собственные эндпоинты Cherry (модели, базы знаний)",
   "apiGateway.docs.language_switcher_label": "Язык документации",
