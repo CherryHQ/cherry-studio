@@ -42,6 +42,7 @@ export interface ArtifactPlatformFiles {
   tarballUrls?: DownloadUrls
   /** sha256 of the whole npm tarball. */
   tarballSha256: string
+  downloadBytes?: number
   /** Tarball path prefix holding this platform's files, e.g. `package/bin/napi-v6/darwin/arm64/`.
    * Entries are flattened onto the install dir, so its depth is also the strip count. */
   tarballPrefix: string
@@ -148,7 +149,16 @@ export interface ChatModelRuntime {
   sampling: { temperature: number; topP: number; topK: number; presencePenalty: number }
   /** Memory the weights plus context need with {@link maxContextSize} and with an 8k context, as
    * node-llama-cpp's GgufInsights estimates for the pinned weights on Metal. Re-measure when they change. */
-  memoryBytes: { maxContext: number; minContext: number }
+  memoryBytes?: { maxContext: number; minContext: number }
+  /** Verified tool-loop evidence for this model revision, backend and full context. */
+  agentTrial?: {
+    cpu: string
+    memoryBytes: number
+    engineVersion: string
+    backend: 'metal'
+    medianFirstTokenMs?: number
+    medianTokensPerSecond?: number
+  }
 }
 
 /**

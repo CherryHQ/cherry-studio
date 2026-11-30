@@ -26,6 +26,7 @@ export type LocalModelStatusHintCode = (typeof LOCAL_MODEL_STATUS_HINT_CODES)[nu
 export interface LocalModelStatusSnapshot {
   status: LocalModelStatus
   percent: number
+  remainingDownloadBytes?: number
   errorCode?: LocalModelErrorCode
   hintCode?: LocalModelStatusHintCode
 }
@@ -42,7 +43,7 @@ export const LOCAL_MODEL_CAPABILITIES = ['embedding', 'ocr', 'asr', 'tts', 'llm'
 export type LocalModelCapability = (typeof LOCAL_MODEL_CAPABILITIES)[number]
 
 /** Whether a chat model's estimated memory need fits this machine. Says nothing about speed or answer quality. */
-export const LOCAL_CHAT_MODEL_FITS = ['recommended', 'runnable', 'not_recommended'] as const
+export const LOCAL_CHAT_MODEL_FITS = ['recommended', 'runnable', 'not_recommended', 'unverified'] as const
 export type LocalChatModelFit = (typeof LOCAL_CHAT_MODEL_FITS)[number]
 
 /**

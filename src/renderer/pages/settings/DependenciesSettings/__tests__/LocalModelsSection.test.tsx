@@ -359,11 +359,7 @@ describe('LocalModelsSection', () => {
       await screen.findByRole('heading', { name: 'settings.dependencies.localModels.group.embedding' })
     ).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'settings.dependencies.localModels.group.ocr' })).toBeInTheDocument()
-    await waitFor(() =>
-      expect(
-        screen.queryByRole('heading', { name: 'settings.dependencies.localModels.group.llm' })
-      ).not.toBeInTheDocument()
-    )
+    expect(await screen.findByText('settings.dependencies.localModels.fit.not_recommended')).toBeInTheDocument()
   })
 
   it.each([true, false])('opens the wizard for the selected model (already installed: %s)', async (installed) => {
@@ -402,7 +398,9 @@ describe('LocalModelsSection', () => {
 
     const [embedding, chatCard] = await screen.findAllByRole('listitem')
     expect(within(chatCard).getByText('settings.dependencies.localModels.fit.runnable')).toBeInTheDocument()
-    expect(within(chatCard).getByText('settings.dependencies.localModels.memory')).toBeInTheDocument()
+    expect(
+      within(chatCard).getByText('settings.dependencies.localModels.summary.qwen3.5-9b-q4_k_m')
+    ).toBeInTheDocument()
     expect(within(embedding).queryByText(/settings\.dependencies\.localModels\.fit\./)).not.toBeInTheDocument()
   })
 

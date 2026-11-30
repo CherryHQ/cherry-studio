@@ -11,9 +11,10 @@ import type {
 } from '@shared/data/presets/localModel'
 import { LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
 
+import { artifactPlatformFiles } from './acquisition/tarballArtifact'
 import { capabilityHooksFor } from './capabilities/capabilityHooks'
 import { chatModelMemoryFit } from './capabilities/llm/memoryFit'
-import { ALL_MODEL_BUNDLE_IDS, defaultBundleForCapability, getModelBundle } from './catalog/catalog'
+import { ALL_MODEL_BUNDLE_IDS, defaultBundleForCapability, getModelBundle, getSharedArtifact } from './catalog/catalog'
 import type { ModelBundle, SharedArtifactId } from './catalog/types'
 import { BundleInstaller, type ResolveDownloadSourcePreference } from './installation/BundleInstaller'
 import { localModelStorageService } from './installation/LocalModelStorageService'
@@ -85,7 +86,13 @@ export class LocalModelService extends BaseService {
   }
 
   listModels() {
-    const totalMemoryBytes = os.totalmem()
+    const host = {
+      availableBytes: process.availableMemory(),
+      totalBytes: os.totalmem(),
+      cpu: os.cpus()[0]?.model ?? '',
+      backend: (process.platform === 'darwin' ? 'metal' : 'cpu') as 'metal' | 'cpu',
+      engineVersion: getSharedArtifact('node-llama-cpp').version
+    }
     return ALL_MODEL_BUNDLE_IDS.map((id) => {
       const { capability, runtime } = getModelBundle(id)
       const chat = runtime?.chat
@@ -94,9 +101,9 @@ export class LocalModelService extends BaseService {
         id,
         capability,
         memory: {
-          bytes: chat.memoryBytes.maxContext,
+          bytes: chat.memoryBytes?.maxContext,
           contextSize: chat.maxContextSize,
-          fit: chatModelMemoryFit(chat, totalMemoryBytes)
+          fit: chatModelMemoryFit(chat, host)
         }
       }
     })
@@ -183,6 +190,17 @@ export class LocalModelService extends BaseService {
   private publishStatus(id: LocalModelBundleId, snapshot: LocalModelStatusSnapshot): void {
     const cacheService = application.get('CacheService')
     const snapshots = cacheService.getShared(LOCAL_MODEL_STATUS_CACHE_KEY) ?? {}
+    const bundle = getModelBundle(id)
+    if (bundle.runtime?.chat && snapshot.status !== 'downloading' && snapshot.status !== 'unsupported') {
+      const pending = localModelStorageService.pendingBundleFiles(bundle)
+      const runtimeSizes = bundle.requires
+        .filter((item) => !localModelStorageService.isArtifactReady(item))
+        .map((item) => artifactPlatformFiles(getSharedArtifact(item))?.downloadBytes)
+      const sizes = [...pending.map((file) => file.sizeBytes), ...runtimeSizes]
+      if (sizes.every((size): size is number => size !== undefined)) {
+        snapshot = { ...snapshot, remainingDownloadBytes: sizes.reduce((total, size) => total + size, 0) }
+      }
+    }
     cacheService.setShared(LOCAL_MODEL_STATUS_CACHE_KEY, { ...snapshots, [id]: snapshot })
   }
 
