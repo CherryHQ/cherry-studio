@@ -1,6 +1,6 @@
-import type { Virtualizer } from '@tanstack/react-virtual'
+import type { ScrollToOptions, Virtualizer } from '@tanstack/react-virtual'
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref, RefObject } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import {
   buildGroupedVirtualRows,
@@ -55,6 +55,8 @@ export type VirtualItemsProps<T extends ResourceListItemBase> = {
   ariaLabel?: string
   renderItem: (item: T, context: ResourceListContextValue<T>) => ReactNode
 }
+
+type ScrollToVirtualItem = (itemId: string | number, options?: ScrollToOptions) => void
 
 type ResourceListVirtualItem<T extends ResourceListItemBase> = {
   group: ResourceListGroup
@@ -252,12 +254,14 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
   getItemId,
   groups,
   listboxRef,
+  scrollToItemRef,
   virtualListRef,
   virtualRows
 }: {
   getItemId: (item: T) => string
   groups: ResourceListVirtualGroup<T>[]
   listboxRef: RefObject<HTMLDivElement | null>
+  scrollToItemRef?: RefObject<ScrollToVirtualItem | null>
   virtualListRef: RefObject<DynamicVirtualListRef | null>
   virtualRows: ResourceListVirtualRow<T>[]
 }) {
@@ -300,12 +304,16 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
 
   const scrollItemIntoView = useCallback(
     (itemId: string) => {
+      if (scrollToItemRef?.current) {
+        scrollToItemRef.current(itemId, { align: 'auto' })
+        return
+      }
       const rowIndex = getVirtualRowIndex(virtualRows, itemId, getItemId)
       if (rowIndex >= 0) {
         virtualListRef.current?.scrollToIndex(rowIndex, { align: 'auto' })
       }
     },
-    [getItemId, virtualListRef, virtualRows]
+    [getItemId, scrollToItemRef, virtualListRef, virtualRows]
   )
 
   const moveActiveItem = useCallback(
@@ -361,7 +369,8 @@ function useRevealRequestScroll<T extends ResourceListItemBase>(
   getItemId: (item: T) => string,
   groups: ResourceListVirtualGroup<T>[],
   revealRequest: ResourceListContextValue<T>['meta']['revealRequest'],
-  virtualListRef: RefObject<DynamicVirtualListRef | null>
+  virtualListRef: RefObject<DynamicVirtualListRef | null>,
+  scrollToItemRef?: RefObject<ScrollToVirtualItem | null>
 ) {
   const scrolledRequestRef = useRef<string | null>(null)
 
@@ -375,8 +384,9 @@ function useRevealRequestScroll<T extends ResourceListItemBase>(
     if (rowIndex < 0) return
 
     scrolledRequestRef.current = requestKey
-    virtualListRef.current?.scrollToIndex(rowIndex, { align: 'center' })
-  }, [getItemId, groups, revealRequest, virtualListRef])
+    if (scrollToItemRef?.current) scrollToItemRef.current(revealRequest.itemId, { align: 'center' })
+    else virtualListRef.current?.scrollToIndex(rowIndex, { align: 'center' })
+  }, [getItemId, groups, revealRequest, scrollToItemRef, virtualListRef])
 }
 
 function hasGroupHeaderIcon<T extends ResourceListItemBase>(
@@ -552,6 +562,7 @@ export function VirtualItems<T extends ResourceListItemBase>({
 
 export type VirtualDraggableItemsProps<T extends ResourceListItemBase> = {
   className?: string
+  scrollExpandedGroups?: boolean
   renderItem: (item: T, context: ResourceListContextValue<T>) => ReactNode
   ref?: Ref<HTMLDivElement>
   /** Accessible name for the listbox scroller (e.g. "Topics", "Sessions"). */
@@ -562,7 +573,8 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
   className,
   ref,
   ariaLabel,
-  renderItem
+  renderItem,
+  scrollExpandedGroups = false
 }: VirtualDraggableItemsProps<T>) {
   const actions = useResourceListActions()
   const meta = useResourceListMeta<T>()
@@ -586,11 +598,47 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
   const groups = useMemo(() => buildVirtualGroups(view, Boolean(meta.groupEmptyLabel)), [meta.groupEmptyLabel, view])
   const virtualRows = useMemo(() => buildGroupedVirtualRows(groups, true, true), [groups])
   const virtualListRef = useRef<DynamicVirtualListRef>(null)
+  const scrollToItemRef = useRef<ScrollToVirtualItem>(null)
   const listboxRef = useRef<HTMLDivElement>(null)
+  const [windowHeight, setWindowHeight] = useState(() => window.innerHeight)
+  const [outerHeight, setOuterHeight] = useState<number | undefined>()
+  useLayoutEffect(() => {
+    if (!scrollExpandedGroups) return
+    const updateHeight = () => setWindowHeight(window.innerHeight)
+    updateHeight()
+    window.addEventListener('resize', updateHeight)
+    const outer = listboxRef.current
+    const updateOuterHeight = () => setOuterHeight(outer?.clientHeight || undefined)
+    updateOuterHeight()
+    const observer = new ResizeObserver(updateOuterHeight)
+    if (outer) observer.observe(outer)
+    return () => {
+      window.removeEventListener('resize', updateHeight)
+      observer.disconnect()
+    }
+  }, [scrollExpandedGroups])
+  const expandedGroupIds = useMemo(
+    () =>
+      new Set(
+        view.groups.filter((group) => group.visibleCount > meta.defaultGroupVisibleCount).map((group) => group.group.id)
+      ),
+    [meta.defaultGroupVisibleCount, view.groups]
+  )
+  const getGroupViewport = useCallback(
+    (group: ResourceListVirtualGroupData) =>
+      expandedGroupIds.has(group.id)
+        ? {
+            label: group.label,
+            maxHeight: Math.min(RESOURCE_LIST_DEFAULT_ROW_LAYOUT.size * 10, windowHeight / 2, outerHeight ?? Infinity)
+          }
+        : undefined,
+    [expandedGroupIds, outerHeight, windowHeight]
+  )
   const { handleListboxKeyDown } = useResourceListListboxNavigation({
     getItemId,
     groups,
     listboxRef,
+    scrollToItemRef,
     virtualListRef,
     virtualRows
   })
@@ -768,7 +816,7 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
     },
     [ref]
   )
-  useRevealRequestScroll(getItemId, groups, revealRequest, virtualListRef)
+  useRevealRequestScroll(getItemId, groups, revealRequest, virtualListRef, scrollToItemRef)
 
   return (
     <ResourceListGroupHeaderContextMenuOwner>
@@ -793,6 +841,8 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
         overscan={6}
         getGroupId={getGroupId}
         getGroupBoundaryId={getGroupBoundaryId}
+        getGroupViewport={scrollExpandedGroups ? getGroupViewport : undefined}
+        scrollToItemRef={scrollToItemRef}
         getItemId={getVirtualItemId}
         dragCapabilities={dragCapabilities}
         estimateGroupHeaderSize={estimateResourceListChromeSize}

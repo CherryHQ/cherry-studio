@@ -75,6 +75,9 @@ export interface DynamicVirtualListProps<T> extends InheritedVirtualizerOptions 
   /** Item indexes that must remain mounted outside the visible range. */
   keepMountedIndexes?: readonly number[]
 
+  /** Position vertical rows with top instead of a transform. */
+  positionRowsWithTop?: boolean
+
   /**
    * Get the depth/level of an item for hierarchical sticky positioning
    * Used with isSticky to determine ancestor relationships
@@ -159,6 +162,7 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
     estimateSize,
     isSticky,
     keepMountedIndexes = [],
+    positionRowsWithTop = false,
     getItemDepth,
     rangeExtractor: customRangeExtractor,
     itemContainerStyle,
@@ -409,7 +413,7 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
           const style: React.CSSProperties = {
             ...itemContainerStyle,
             position: isItemClamped ? 'sticky' : 'absolute',
-            top: horizontal || !isItemClamped ? 0 : stickyOffset,
+            top: horizontal ? 0 : isItemClamped ? stickyOffset : positionRowsWithTop ? naturalOffset : 0,
             left: horizontal && isItemClamped ? stickyOffset : 0,
             ...(isItemClamped && { flexShrink: 0 }),
             zIndex: isItemSticky ? 1 + maxStickyDepth - depth : 0,
@@ -427,7 +431,7 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
                 }
               : {
                   ...(isItemClamped && { marginTop: flowGap }),
-                  transform: isItemClamped ? undefined : `translateY(${naturalOffset}px)`,
+                  transform: isItemClamped || positionRowsWithTop ? undefined : `translateY(${naturalOffset}px)`,
                   width: '100%'
                 })
           }

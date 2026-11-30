@@ -1,6 +1,6 @@
 import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { dragRow, dropRow, hoverRow, startRowDrag } from '@test-mocks/dndDriver'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useMemo, useState } from 'react'
 import type * as ReactI18next from 'react-i18next'
@@ -1705,6 +1705,148 @@ describe('ResourceList', () => {
     fireEvent.contextMenu(screen.getByRole('button', { name: 'topic' }))
     fireEvent.click(screen.getByRole('button', { name: 'Run topic' }))
     await waitFor(() => expect(onAction).toHaveBeenCalledWith('topic'))
+  })
+
+  it('keeps the collapse action outside an expanded group without expanding other groups', async () => {
+    const user = userEvent.setup()
+    const Provider = ResourceList.Provider<TestItem & { groupId: string }>
+    const items = ['Alpha', 'Beta'].flatMap((groupId) =>
+      Array.from({ length: 8 }, (_, index) => ({
+        id: `${groupId}-${index + 1}`,
+        name: `${groupId} ${index + 1}`,
+        kind: 'topic' as const,
+        updatedAt: index,
+        groupId
+      }))
+    )
+
+    render(
+      <Provider
+        items={items}
+        groupBy={(item) => ({ id: item.groupId, label: item.groupId })}
+        collapsedState={[]}
+        defaultGroupVisibleCount={5}
+        groupLoadStep={Number.POSITIVE_INFINITY}
+        groupShowMoreLabel="Show more"
+        groupCollapseLabel="Collapse">
+        <ResourceList.Frame>
+          <ResourceList.VirtualDraggableItems<TestItem & { groupId: string }>
+            scrollExpandedGroups
+            renderItem={(item) => (
+              <ResourceList.Item item={item}>
+                <span>{item.name}</span>
+              </ResourceList.Item>
+            )}
+          />
+        </ResourceList.Frame>
+      </Provider>
+    )
+
+    expect(screen.queryByText('Alpha 6')).not.toBeInTheDocument()
+    await user.click(screen.getAllByRole('button', { name: 'Show more' })[0])
+
+    const alphaGroup = screen.getByRole('group', { name: 'Alpha' })
+    expect(within(alphaGroup).getByText('Alpha 8')).toBeInTheDocument()
+    expect(within(alphaGroup).queryByRole('button', { name: 'Collapse' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Beta 6')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Collapse' }))
+    expect(screen.queryByRole('group', { name: 'Alpha' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Alpha 6')).not.toBeInTheDocument()
+    expect(screen.getByText('Beta 5')).toBeInTheDocument()
+  })
+
+  it('uses the current window height when group scrolling is re-enabled', () => {
+    const originalHeight = window.innerHeight
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
+    try {
+      const Provider = ResourceList.Provider<TestItem>
+      const items = Array.from({ length: 15 }, (_, index) => ({
+        id: `height-${index}`,
+        name: `Height ${index}`,
+        kind: 'topic' as const,
+        updatedAt: index
+      }))
+      const content = (enabled: boolean) => (
+        <Provider
+          items={items}
+          groupBy={() => ({ id: 'group', label: 'Group' })}
+          collapsedState={[]}
+          defaultGroupVisibleCount={5}
+          groupLoadStep={Number.POSITIVE_INFINITY}
+          groupShowMoreLabel="Show more"
+          groupCollapseLabel="Collapse">
+          <ResourceList.Frame>
+            <ResourceList.VirtualDraggableItems<TestItem>
+              scrollExpandedGroups={enabled}
+              renderItem={(item) => <ResourceList.Item item={item}>{item.name}</ResourceList.Item>}
+            />
+          </ResourceList.Frame>
+        </Provider>
+      )
+      const view = render(content(true))
+      fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+      expect(screen.getByRole('group', { name: 'Group' }).parentElement).toHaveStyle({ height: '360px' })
+
+      view.rerender(content(false))
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 300 })
+      fireEvent.resize(window)
+      view.rerender(content(true))
+      expect(screen.getByRole('group', { name: 'Group' }).parentElement).toHaveStyle({ height: '150px' })
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight })
+    }
+  })
+
+  it('preserves item positions when dragging between expanded groups', async () => {
+    const onReorder = vi.fn()
+    const Provider = ResourceList.Provider<TestItem & { groupId: string }>
+    const items = ['Alpha', 'Beta'].flatMap((groupId) =>
+      Array.from({ length: 7 }, (_, index) => ({
+        id: `${groupId}-${index + 1}`,
+        name: `${groupId} ${index + 1}`,
+        kind: 'topic' as const,
+        updatedAt: index,
+        groupId
+      }))
+    )
+
+    render(
+      <Provider
+        items={items}
+        groupBy={(item) => ({ id: item.groupId, label: item.groupId })}
+        collapsedState={[]}
+        defaultGroupVisibleCount={5}
+        groupLoadStep={Number.POSITIVE_INFINITY}
+        groupShowMoreLabel="Show more"
+        groupCollapseLabel="Collapse"
+        dragCapabilities={{ items: true, itemCrossGroup: true, itemSameGroup: true }}
+        onReorder={onReorder}>
+        <ResourceList.Frame>
+          <ResourceList.VirtualDraggableItems<TestItem & { groupId: string }>
+            scrollExpandedGroups
+            renderItem={(item) => <ResourceList.Item item={item}>{item.name}</ResourceList.Item>}
+          />
+        </ResourceList.Frame>
+      </Provider>
+    )
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show more' })[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    await dragRow({ source: 'item:Alpha-6', target: 'item:Beta-7', side: 'before' })
+
+    expect(onReorder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        activeId: 'Alpha-6',
+        overId: 'Beta-7',
+        position: 'before',
+        sourceGroupId: 'Alpha',
+        sourceIndex: 5,
+        targetGroupId: 'Beta',
+        targetIndex: 6,
+        type: 'item'
+      })
+    )
   })
 
   it('loads each group in configured increments and collapses it to the default count', () => {
