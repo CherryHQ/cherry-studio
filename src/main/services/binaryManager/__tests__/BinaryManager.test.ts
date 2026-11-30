@@ -2431,7 +2431,7 @@ describe('BinaryManager', () => {
 
       await expect(
         (service as any).applyDefinition({ name: 'rust', tool: 'core:rust' }, undefined, [])
-      ).rejects.toThrow('not runnable')
+      ).rejects.toThrow('Could not verify that the resolved executable belongs to the active mise installation')
     })
 
     it('rejects when mise reports the installed version but no active entry', async () => {
@@ -2445,7 +2445,7 @@ describe('BinaryManager', () => {
       })
 
       await expect((service as any).applyDefinition({ name: 'fd', tool: 'fd' }, undefined, [])).rejects.toThrow(
-        'not runnable'
+        'mise did not report an active installation'
       )
     })
 
@@ -2461,7 +2461,7 @@ describe('BinaryManager', () => {
       })
 
       await expect((service as any).applyDefinition({ name: 'fd', tool: 'fd' }, undefined, [])).rejects.toThrow(
-        'not runnable'
+        'No executable shim could be resolved to a runnable target'
       )
     })
 
