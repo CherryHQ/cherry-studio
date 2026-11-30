@@ -321,10 +321,16 @@ describe('TagService', () => {
   })
 
   describe('setEntities', () => {
-    it('should diff entity bindings and preserve createdAt for unchanged rows', async () => {
+    it('should replace over 1,000 bindings and preserve unchanged rows', async () => {
       await seedTags()
       await dbh.db.insert(entityTagTable).values([
-        { entityType: 'assistant', entityId: ASSISTANT_1, tagId: TAG_1, createdAt: 1000, updatedAt: 1000 },
+        ...Array.from({ length: 1000 }, (_, i) => ({
+          entityType: 'model',
+          entityId: `local::model-${i}`,
+          tagId: TAG_1
+        })),
+        { entityType: 'assistant', entityId: TOPIC_1, tagId: TAG_1 },
+        { entityType: 'assistant', entityId: TOPIC_1, tagId: TAG_2 },
         { entityType: 'topic', entityId: TOPIC_1, tagId: TAG_1, createdAt: 2000, updatedAt: 2000 }
       ])
 
@@ -335,16 +341,22 @@ describe('TagService', () => {
         ]
       })
 
-      const rows = (await dbh.db.select().from(entityTagTable)).filter((row) => row.tagId === TAG_1)
+      const rows = await dbh.db.select().from(entityTagTable)
 
-      expect(rows).toHaveLength(2)
+      expect(rows).toHaveLength(3)
       expect(rows).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ entityType: 'topic', entityId: TOPIC_1, createdAt: 2000 }),
-          expect.objectContaining({ entityType: 'assistant', entityId: ASSISTANT_2 })
+          expect.objectContaining({
+            entityType: 'topic',
+            entityId: TOPIC_1,
+            tagId: TAG_1,
+            createdAt: 2000,
+            updatedAt: 2000
+          }),
+          expect.objectContaining({ entityType: 'assistant', entityId: ASSISTANT_2, tagId: TAG_1 }),
+          expect.objectContaining({ entityType: 'assistant', entityId: TOPIC_1, tagId: TAG_2 })
         ])
       )
-      expect(rows.find((row) => row.entityId === ASSISTANT_1)).toBeUndefined()
     })
 
     it('should remove all bindings when the entity list is empty', async () => {

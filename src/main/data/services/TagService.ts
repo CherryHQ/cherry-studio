@@ -27,7 +27,7 @@
  * TODO(v2): Wire session cleanup through this helper once the session table is migrated into the v2 data layer.
  */
 
-import { and, asc, eq, inArray, or, type SQL } from 'drizzle-orm'
+import { and, asc, eq, inArray, not, or } from 'drizzle-orm'
 
 import { application } from '@application'
 import { entityTagTable, type TagRow, tagTable } from '@data/db/schemas/tagging'
@@ -60,18 +60,6 @@ function dedupeEntityBindings(entities: EntityBinding[]): EntityBinding[] {
   }
 
   return [...uniqueEntities.values()]
-}
-
-function buildEntityBindingCondition(entities: Array<{ entityType: string; entityId: string }>): SQL | undefined {
-  const conditions = entities.map((entity) =>
-    and(eq(entityTagTable.entityType, entity.entityType), eq(entityTagTable.entityId, entity.entityId))
-  )
-
-  if (conditions.length === 0) {
-    return undefined
-  }
-
-  return conditions.length === 1 ? conditions[0] : or(...conditions)
 }
 
 /**
@@ -419,28 +407,20 @@ export class TagService {
         throw DataApiErrorFactory.notFound('Tag', tagId)
       }
 
-      const existing = tx
-        .select({ entityType: entityTagTable.entityType, entityId: entityTagTable.entityId })
-        .from(entityTagTable)
-        .where(eq(entityTagTable.tagId, tagId))
-        .all()
+      // The request is bounded, but a tag may already be assigned to any number of entities.
+      const keep = or(
+        ...desiredEntities.map(({ entityType, entityId }) =>
+          and(eq(entityTagTable.entityType, entityType), eq(entityTagTable.entityId, entityId))
+        )
+      )
+      tx.delete(entityTagTable)
+        .where(and(eq(entityTagTable.tagId, tagId), keep && not(keep)))
+        .run()
 
-      const existingKeys = new Set(existing.map((entity) => entityBindingKey(entity)))
-      const desiredKeys = new Set(desiredEntities.map((entity) => entityBindingKey(entity)))
-
-      const toRemove = existing.filter((entity) => !desiredKeys.has(entityBindingKey(entity)))
-      const toAdd = desiredEntities.filter((entity) => !existingKeys.has(entityBindingKey(entity)))
-
-      const deleteCondition = buildEntityBindingCondition(toRemove)
-      if (deleteCondition) {
-        tx.delete(entityTagTable)
-          .where(and(eq(entityTagTable.tagId, tagId), deleteCondition))
-          .run()
-      }
-
-      if (toAdd.length > 0) {
+      if (desiredEntities.length > 0) {
         tx.insert(entityTagTable)
-          .values(toAdd.map((entity) => ({ ...entity, tagId })))
+          .values(desiredEntities.map((entity) => ({ ...entity, tagId })))
+          .onConflictDoNothing()
           .run()
       }
     })
