@@ -1,11 +1,84 @@
+import { stripDateSnapshot } from '@cherrystudio/provider-registry'
+import {
+  CHERRY_CLOUD_PROVIDER_ID,
+  isManagedCherryAiProviderId,
+  isManagedCherryCloudModel
+} from '@shared/data/presets/cherryai'
 import {
   type AiUsageCostBreakdown,
   type AiUsagePricingSnapshot,
-  AiUsagePricingSnapshotSchema
+  AiUsagePricingSnapshotSchema,
+  type AiUsageRecordEntry
 } from '@shared/data/types/aiUsageRecord'
-import type { RuntimeModelPricing } from '@shared/data/types/model'
+import { createUniqueModelId, type RuntimeModelPricing, type UniqueModelId } from '@shared/data/types/model'
 
 const PER_MILLION = 1_000_000
+const PROTECTED_FREE_COMPOUND_PREFIXES = ['non', 'no', 'pre', 'anti', 'post'] as const
+
+function extractRawModelId(modelId: string): string {
+  const separatorIndex = modelId.indexOf('::')
+  return separatorIndex >= 0 ? modelId.slice(separatorIndex + 2) : modelId
+}
+
+/**
+ * Matches only the registry's explicit free-channel variant markers (`:free`, `(free)`, `-free`),
+ * after stripping optional `providerId::` / `org/` namespaces and trailing release-date stamps.
+ */
+export function hasFreeVariantModelId(modelId: string | null | undefined): boolean {
+  if (!modelId) return false
+  const raw = extractRawModelId(modelId)
+  const slashIndex = raw.lastIndexOf('/')
+  const baseName = (slashIndex >= 0 ? raw.slice(slashIndex + 1) : raw).toLowerCase().trim()
+  if (!baseName) return false
+
+  const candidate = stripDateSnapshot(baseName)
+  if (candidate.endsWith(':free')) {
+    return candidate.length > ':free'.length
+  }
+  if (candidate.endsWith('(free)')) {
+    return candidate.slice(0, -'(free)'.length).trim().length > 0
+  }
+  if (candidate.endsWith('-free')) {
+    const remaining = candidate.slice(0, -'-free'.length)
+    return (
+      remaining.length > 0 &&
+      !PROTECTED_FREE_COMPOUND_PREFIXES.some((prefix) => remaining === prefix || remaining.endsWith(`-${prefix}`))
+    )
+  }
+  return false
+}
+
+/**
+ * Determines whether a usage record came from a free channel/quota so locally computed
+ * public-list estimates are never presented as an actual charge.
+ */
+export function isFreeUsageRecord(
+  entry: Pick<AiUsageRecordEntry, 'providerId' | 'modelId' | 'costSource' | 'pricingSnapshot'>,
+  options?: {
+    isCherryCloudModelFree?: (uniqueModelId: UniqueModelId) => boolean | undefined
+  }
+): boolean {
+  if (entry.costSource === 'provider') return false
+  if (entry.pricingSnapshot?.isFreeQuota !== undefined) return entry.pricingSnapshot.isFreeQuota
+  if (entry.providerId && isManagedCherryAiProviderId(entry.providerId)) return true
+
+  if (
+    entry.providerId &&
+    isManagedCherryCloudModel(entry.providerId) &&
+    entry.modelId &&
+    options?.isCherryCloudModelFree
+  ) {
+    try {
+      const uniqueModelId = createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, extractRawModelId(entry.modelId))
+      const liveDecision = options.isCherryCloudModelFree(uniqueModelId)
+      if (liveDecision !== undefined) return liveDecision
+    } catch {
+      // Malformed modelId cannot form a UniqueModelId; fall through to suffix check.
+    }
+  }
+
+  return hasFreeVariantModelId(entry.modelId)
+}
 
 function pricingCurrency(pricing: RuntimeModelPricing): AiUsagePricingSnapshot['currency'] | undefined {
   const tokenRates = [
