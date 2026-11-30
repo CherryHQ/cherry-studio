@@ -15,7 +15,8 @@ export function truncateFirstUserMessageTitleSource(text: string): string {
 }
 
 export function buildFirstUserMessageTitle(userText: string): string {
-  return sanitizeConversationTitle(truncateFirstUserMessageTitleSource(userText))
+  const title = sanitizeConversationTitle(truncateFirstUserMessageTitleSource(userText))
+  return title || truncateFirstUserMessageTitleSource(sanitizeConversationTitle(userText))
 }
 
 export function normalizeConversationTitle(title: string | null | undefined): string {
