@@ -40,8 +40,9 @@ stored API origin. A signed request stays bound to that session's origin.
 An older session without an origin requires sign-in. Signed-out startup
 and sign-out infer the region from current system settings. Each sign-in asks
 Config Service to resolve the region and uses system settings if the request
-fails. The result updates the running app and determines the origin for that
-authorization and exchange. The credential file stores the origin at sign-in.
+fails. The result determines the origin for that authorization and exchange.
+After sign-in succeeds, the credential file stores the session origin and the
+running app adopts its region.
 
 
 ## AMD entry

@@ -111,7 +111,7 @@ describe('DesktopRegionService', () => {
     await service._doStop()
   })
 
-  it('resolves each login automatically and applies the region in memory', async () => {
+  it('resolves each login without changing the running region', async () => {
     const fetch = vi.spyOn(net, 'fetch').mockResolvedValueOnce(resolvedRegion('CN'))
     fetch.mockResolvedValueOnce(resolvedRegion('GLOBAL'))
     const service = new DesktopRegionService()
@@ -120,7 +120,7 @@ describe('DesktopRegionService', () => {
 
     const signal = new AbortController().signal
     await expect(service.resolveLoginEdition(signal)).resolves.toBe('cn')
-    expect(getAppEdition()).toBe('cn')
+    expect(getAppEdition()).toBe('global')
     const [url, options] = fetch.mock.calls[0]
     expect(url).toBe(resolveUrl)
     expect(options?.method).toBe('POST')
@@ -141,16 +141,14 @@ describe('DesktopRegionService', () => {
     { status: 503, body: { error: { code: 'REGION_UNAVAILABLE' } } },
     { status: 200, body: { schema_version: 1, requires_region_selection: true, region: 'CN' } }
   ])('falls back to current system settings for an unusable response ($status)', async ({ status, body }) => {
-    const fetch = vi.spyOn(net, 'fetch').mockResolvedValueOnce(resolvedRegion('CN'))
-    fetch.mockResolvedValueOnce(Response.json(body, { status }))
+    vi.spyOn(net, 'fetch').mockResolvedValueOnce(Response.json(body, { status }))
     const service = new DesktopRegionService()
     await service._doInit()
 
     const signal = new AbortController().signal
-    await service.resolveLoginEdition(signal)
-    expect(getAppEdition()).toBe('cn')
+    service.setEdition('cn')
     await expect(service.resolveLoginEdition(signal)).resolves.toBe('global')
-    expect(getAppEdition()).toBe('global')
+    expect(getAppEdition()).toBe('cn')
     await service._doStop()
   })
 

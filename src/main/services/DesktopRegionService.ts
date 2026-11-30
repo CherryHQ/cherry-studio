@@ -79,9 +79,7 @@ export class DesktopRegionService extends BaseService {
   async resolveLoginEdition(signal: AbortSignal): Promise<AppEdition> {
     const edition = await this.resolve(signal)
     signal.throwIfAborted()
-    const loginEdition = edition ?? getSystemEdition()
-    this.setEdition(loginEdition)
-    return loginEdition
+    return edition ?? getSystemEdition()
   }
 
   setEdition(edition: AppEdition): void {
