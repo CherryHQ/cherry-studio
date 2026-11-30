@@ -47,17 +47,23 @@ const PlantUmlPreview = ({
           setError(result.line ? `${result.line}: ${result.error}` : result.error)
           setSvgs([])
         } else {
-          setSvgs(result.svgs)
-          setPage(0)
-          renderSvgInShadowHost(result.svgs[0], container, {
-            sanitize: {
-              USE_PROFILES: { svg: true, svgFilters: true },
-              FORBID_TAGS: ['style', 'image', 'feImage', 'use', 'animate', 'animateMotion', 'animateTransform', 'set']
-            }
-          })
-          const attached = Boolean(container.shadowRoot?.querySelector('svg'))
-          onImageReadyChange?.(attached)
-          if (!attached) setError(t('error.render.block'))
+          const firstSvg = result.svgs[0]
+          if (!firstSvg) {
+            setSvgs([])
+            setError(t('error.render.block'))
+          } else {
+            setSvgs(result.svgs)
+            setPage(0)
+            renderSvgInShadowHost(firstSvg, container, {
+              sanitize: {
+                USE_PROFILES: { svg: true, svgFilters: true },
+                FORBID_TAGS: ['style', 'image', 'feImage', 'use', 'animate', 'animateMotion', 'animateTransform', 'set']
+              }
+            })
+            const attached = Boolean(container.shadowRoot?.querySelector('svg'))
+            onImageReadyChange?.(attached)
+            if (!attached) setError(t('error.render.block'))
+          }
         }
       } catch (error) {
         if (signal.aborted) return
