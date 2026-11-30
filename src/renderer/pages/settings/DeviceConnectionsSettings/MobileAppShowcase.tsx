@@ -34,7 +34,7 @@ export function MobileAppShowcase() {
       onMouseLeave={() => setIsHovered(false)}
       onFocus={() => setIsFocused(true)}
       onBlur={() => setIsFocused(false)}
-      className="relative h-100 min-w-0 rounded-xl outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset @3xl:h-auto">
+      className="relative h-100 min-w-0 rounded-xl @3xl:h-auto">
       <div className="absolute inset-0" aria-live="off">
         {SLIDES.map((slide, index) => (
           <img
