@@ -164,8 +164,16 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
 }
 
 function TabsContent({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.Content>) {
-  // Radix makes every panel a Tab stop, so the radius shapes its focus halo.
-  return <TabsPrimitive.Content data-slot="tabs-content" className={cn('flex-1 rounded-lg', className)} {...props} />
+  // Without a tabindex the browser makes a panel a Tab stop only when it scrolls with nothing focusable
+  // inside, and a click no longer parks focus on a panel that cannot scroll; the radius shapes that halo.
+  return (
+    <TabsPrimitive.Content
+      data-slot="tabs-content"
+      tabIndex={undefined}
+      className={cn('flex-1 rounded-lg', className)}
+      {...props}
+    />
+  )
 }
 
 export { Tabs, TabsContent, TabsList, TabsTrigger }
