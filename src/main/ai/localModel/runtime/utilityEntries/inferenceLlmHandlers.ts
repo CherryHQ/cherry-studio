@@ -27,6 +27,7 @@ interface LoadedModel {
 let appPath: string
 let logger: UtilityProcessLogger
 let runtime: typeof NodeLlamaCpp | undefined
+let backend: LlmInitData['backend']
 let llama: Llama | undefined
 let loaded: LoadedModel | undefined
 // A cancelled generation settles at its next token; the next one must not share the sequence before that.
@@ -43,6 +44,7 @@ const FINISH_REASONS = {
 
 export function initializeLlm(data: LlmInitData, context: { logger: UtilityProcessLogger }): void {
   appPath = data.appPath
+  backend = data.backend
   logger = context.logger
   process.env.CHERRY_NODE_LLAMA_CPP_BINS_DIR = data.binsDir
 }
@@ -63,12 +65,21 @@ async function loadModel(modelPath: string, maxContextSize: number): Promise<Loa
   runtime ??= (await import(
     pathToFileURL(createRequire(`${appPath}/`).resolve('node-llama-cpp')).href
   )) as typeof NodeLlamaCpp
-  llama ??= await runtime.getLlama({
-    gpu: 'auto',
-    build: 'never',
-    logLevel: runtime.LlamaLogLevel.warn,
-    logger: (level, message) => logger[level === runtime!.LlamaLogLevel.warn ? 'warn' : 'error'](message)
-  })
+  if (!llama) {
+    const options: NodeLlamaCpp.LlamaOptions = {
+      gpu: backend,
+      build: 'never',
+      logLevel: runtime.LlamaLogLevel.warn,
+      logger: (level, message) => logger[level === runtime!.LlamaLogLevel.warn ? 'warn' : 'error'](message)
+    }
+    try {
+      llama = await runtime.getLlama(options)
+    } catch (error) {
+      if (backend !== 'cuda' && backend !== 'vulkan') throw error
+      logger.warn('GPU runtime failed to initialize; using CPU', { backend, error: String(error) })
+      llama = await runtime.getLlama({ ...options, gpu: false })
+    }
+  }
   const model = await llama.loadModel({ modelPath })
   // eslint-disable-next-line @eslint-react/naming-convention/context-name -- a llama.cpp context, not React
   const llamaContext = await model.createContext({ contextSize: { max: maxContextSize } })

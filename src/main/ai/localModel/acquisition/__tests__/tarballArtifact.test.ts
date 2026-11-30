@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CatalogModule from '../../catalog/catalog'
 
+vi.mock('../llamaAcceleration', () => ({ detectLlamaAcceleration: async () => 'cuda' }))
+
 const FAKE_PLATFORM = 'linux'
 const FAKE_ARCH = 'x64'
 // sha256 of FAKE_TARBALL_CONTENT (see FIXTURE_ARTIFACT below) — precomputed with:
@@ -119,14 +121,18 @@ describe('shared artifact acquisition', () => {
   })
 
   it('enforces the runtime minimum macOS version before offering installation', () => {
-    const artifact = { ...FIXTURE_ARTIFACT, minimumMacOS: '26.2' }
-    vi.stubGlobal('process', { ...process, getSystemVersion: () => '26.1' })
+    const artifact = {
+      ...FIXTURE_ARTIFACT,
+      platforms: { 'darwin-arm64': FIXTURE_ARTIFACT.platforms['linux-x64'] },
+      minimumMacOS: '26.2'
+    }
+    vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', getSystemVersion: () => '26.1' })
     expect(isArtifactSupported(artifact)).toBe(false)
-    vi.stubGlobal('process', { ...process, getSystemVersion: () => '26.2' })
+    vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', getSystemVersion: () => '26.2' })
     expect(isArtifactSupported(artifact)).toBe(true)
-    vi.stubGlobal('process', { ...process, getSystemVersion: () => '27.0' })
+    vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', getSystemVersion: () => '27.0' })
     expect(isArtifactSupported(artifact)).toBe(true)
-    vi.stubGlobal('process', { ...process, getSystemVersion: undefined })
+    vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', getSystemVersion: undefined })
     expect(isArtifactSupported(artifact)).toBe(false)
     vi.unstubAllGlobals()
   })
@@ -191,6 +197,22 @@ describe('shared artifact acquisition', () => {
       'https://registry.npmjs.org/@scope/runtime-linux-x64/-/runtime-linux-x64-1.25.1.tgz'
     )
     expect(fs.readFileSync(artifactEntryPath(artifact), 'utf8')).toBe('binding')
+  })
+
+  it('keeps a verified CPU binding when both GPU mirrors return corrupt bytes', async () => {
+    const base = FIXTURE_ARTIFACT.platforms['linux-x64']
+    const gpu = { ...base, packageName: 'gpu-backend', installSubdir: 'gpu' }
+    const artifact = { ...FIXTURE_ARTIFACT, platforms: { 'linux-x64': { ...base, accelerators: { cuda: [gpu] } } } }
+    vi.mocked(net.fetch).mockImplementation(
+      async (url) =>
+        tarballResponse(
+          String(url).includes('gpu-backend') ? Buffer.from('wrong bytes') : FAKE_TARBALL_CONTENT
+        ) as Response
+    )
+    await installArtifact(artifact, new AbortController().signal, undefined, ['npmjs', 'npmmirror'])
+    expect(isReady()).toBe(true)
+    expect(existsSync(path.join(toolchainDir, 'gpu', gpu.entryFile))).toBe(false)
+    expect(net.fetch).toHaveBeenCalledTimes(3)
   })
 
   it('maps source preference to registry order once', () => {

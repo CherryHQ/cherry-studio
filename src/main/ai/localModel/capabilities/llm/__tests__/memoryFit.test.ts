@@ -22,6 +22,15 @@ describe('chatModelMemoryFit', () => {
     expect(chatModelMemoryFit(runtime, { ...host, cpu: 'Apple M1' })).toBe('unverified')
   })
 
+  it('counts shared memory once and keeps unknown GPU capacity distinct from an empty budget', () => {
+    const desktop = { ...host, backend: 'vulkan' as const, availableBytes: 6e9 }
+    expect(chatModelMemoryFit(runtime, { ...desktop, gpuMemory: { kind: 'shared' } }, 7e9)).toBe('not_recommended')
+    expect(chatModelMemoryFit(runtime, { ...desktop, gpuMemory: { kind: 'dedicated', freeBytes: 3e9 } }, 7e9)).toBe(
+      'unverified'
+    )
+    expect(chatModelMemoryFit(runtime, desktop, 7e9)).toBe('unverified')
+  })
+
   it('requires matching interactive timings as well as a successful tool loop to recommend', () => {
     expect(chatModelMemoryFit(runtime, host)).toBe('runnable')
     const measured = {

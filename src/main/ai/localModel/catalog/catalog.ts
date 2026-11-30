@@ -2,6 +2,7 @@ import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY, type LocalModelBundleId } fro
 
 import kokoroRelease from './kokoro-v1.1.json'
 import mlxNodeRelease from './mlxNodeRelease.json'
+import nodeLlamaDesktopRelease from './nodeLlamaDesktopRelease.json'
 import qwen3AsrRelease from './qwen3AsrRelease.json'
 import sherpaRuntimeRelease from './sherpaRuntimeRelease.json'
 import type { ModelBundle, SharedArtifact, SharedArtifactId } from './types'
@@ -210,8 +211,8 @@ export const SHARED_ARTIFACTS = {
         revision: '0ad4a867b05f35def42ffc84d501e9a55077b531'
       }
     },
-    // macOS Apple Silicon only for now; Windows/Linux need their CUDA/Vulkan/CPU variant rules.
     platforms: {
+      ...nodeLlamaDesktopRelease,
       'darwin-arm64': {
         packageName: '@node-llama-cpp/mac-arm64-metal',
         downloadBytes: 4_943_227,

@@ -367,9 +367,13 @@ rather than on a user's machine.
 
 Chat models run in their own `inference.llm` utility process through node-llama-cpp. Its native
 binaries are the `node-llama-cpp` shared artifact (the npm `@node-llama-cpp/<platform>` package);
-the JS package is an app dependency patched to load them from the artifact directory. Only
-`darwin-arm64` (Metal) ships today, on macOS 14 or later (the minimum its binaries are linked
-for); other platforms need their CUDA/Vulkan/CPU variant rules first.
+the JS package is an app dependency patched to load them from the artifact directory.
+Apple Silicon uses Metal on macOS 14 and later. Windows and Linux x64 fetch the CPU archive.
+For NVIDIA devices the installer also tries the pinned CUDA archives. For AMD devices it tries
+the Vulkan archive. GPU archives go beside the CPU binary under the same versioned runtime
+directory. The worker checks for every required file before loading the chosen backend. If
+the GPU addon fails to initialize, the worker opens the CPU backend. Each platform requires
+packaged verification before its models can earn a hardware recommendation.
 
 The process differs from the other capabilities because a chat model is large and conversations
 are long:

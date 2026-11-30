@@ -11,6 +11,7 @@ import type {
 } from '@shared/data/presets/localModel'
 import { LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
 
+import { detectLlamaAcceleration, readLlamaGpuMemory, selectedLlamaAcceleration } from './acquisition/llamaAcceleration'
 import { artifactPlatformFiles } from './acquisition/tarballArtifact'
 import { capabilityHooksFor } from './capabilities/capabilityHooks'
 import { type ChatModelHost, chatModelMemoryFit } from './capabilities/llm/memoryFit'
@@ -85,16 +86,18 @@ export class LocalModelService extends BaseService {
     await Promise.all(ALL_MODEL_BUNDLE_IDS.map((id) => this.installerFor(id).settle()))
   }
 
-  listModels() {
+  async listModels() {
+    const acceleration = await detectLlamaAcceleration()
     const host: ChatModelHost = {
+      gpuMemory: await readLlamaGpuMemory(acceleration),
       availableBytes: process.availableMemory(),
       totalBytes: os.totalmem(),
       cpu: os.cpus()[0]?.model ?? '',
-      backend: process.platform === 'darwin' ? 'metal' : 'cpu',
+      backend: process.platform === 'darwin' ? 'metal' : (acceleration ?? 'cpu'),
       engineVersion: getSharedArtifact('node-llama-cpp').version
     }
     return ALL_MODEL_BUNDLE_IDS.map((id) => {
-      const { capability, runtime } = getModelBundle(id)
+      const { capability, runtime, files } = getModelBundle(id)
       const chat = runtime?.chat
       if (!chat) return { id, capability }
       return {
@@ -103,7 +106,11 @@ export class LocalModelService extends BaseService {
         memory: {
           bytes: chat.memoryBytes?.maxContext,
           contextSize: chat.maxContextSize,
-          fit: chatModelMemoryFit(chat, host)
+          fit: chatModelMemoryFit(
+            chat,
+            host,
+            files.reduce((sum, file) => sum + ('sizeBytes' in file ? file.sizeBytes : 0), 0)
+          )
         }
       }
     })
@@ -195,7 +202,12 @@ export class LocalModelService extends BaseService {
       const pending = localModelStorageService.pendingBundleFiles(bundle)
       const runtimeSizes = bundle.requires
         .filter((item) => !localModelStorageService.isArtifactReady(item))
-        .map((item) => artifactPlatformFiles(getSharedArtifact(item))?.downloadBytes)
+        .flatMap((item) => {
+          const platform = artifactPlatformFiles(getSharedArtifact(item))
+          const acceleration = selectedLlamaAcceleration()
+          const extra = acceleration ? (platform?.accelerators?.[acceleration] ?? []) : []
+          return [platform?.downloadBytes, ...extra.map((archive) => archive.downloadBytes)]
+        })
       const sizes = [...pending.map((file) => ('sizeBytes' in file ? file.sizeBytes : undefined)), ...runtimeSizes]
       if (sizes.every((size): size is number => size !== undefined)) {
         snapshot = { ...snapshot, remainingDownloadBytes: sizes.reduce((total, size) => total + size, 0) }
