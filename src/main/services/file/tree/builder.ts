@@ -1,6 +1,6 @@
 /** Directory membership projection maintained from a leased filesystem observation. */
 
-import { stat as nodeStat } from 'node:fs/promises'
+import { lstat as nodeLstat, stat as nodeStat } from 'node:fs/promises'
 import path from 'node:path'
 
 import { loggerService } from '@logger'
@@ -358,6 +358,19 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     if (ev.kind === 'add' || ev.kind === 'addDir') {
       const isDir = ev.kind === 'addDir'
       if (!isDir && !passesExtensionFilter(evPath, this.options)) return
+      // Chokidar's no-follow branch still emits `add` for the link itself
+      // (verified against locked Chokidar 6.0.0). The initial scan skips
+      // symlink entries entirely when `followSymlinks: false`, so filter
+      // live additions the same way to honor the skip contract. `lstat`
+      // (not `stat`) observes the link itself without following it.
+      if (!this.options.followSymlinks) {
+        try {
+          if ((await nodeLstat(evPath)).isSymbolicLink()) return
+        } catch {
+          // Path vanished between event and stat — nothing to insert.
+          return
+        }
+      }
       const pending = Symbol()
       this.pendingAdds.set(evPath, pending)
       const stats = this.options.withStats ? await statQuiet(evPath) : undefined
