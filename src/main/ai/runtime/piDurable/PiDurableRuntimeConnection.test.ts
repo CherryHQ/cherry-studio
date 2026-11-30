@@ -1879,6 +1879,42 @@ describe('desktop Pi Durable connection', () => {
     }
   )
 
+  it('reports unchanged history when standalone /compact has no summary to commit', async () => {
+    BaseService.resetInstances()
+    const service = new AgentSessionRuntimeService()
+    try {
+      await service._doInit()
+      sharedHosts()
+      const head = messages.captureHead(input.sessionId)
+
+      await expect(service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({
+        accepted: true,
+        notice: { severity: 'info', title: 'No summary was committed; the conversation is unchanged.' }
+      })
+      expect(messages.captureHead(input.sessionId)).toBe(head)
+      expect(service.isSessionBusy(input.sessionId)).toBe(false)
+      expect(script.calls).toHaveLength(0)
+    } finally {
+      await service._doDestroy()
+    }
+  })
+
+  it('confirms a written summary for standalone compaction of a longer conversation', async () => {
+    mocks.binding.mockImplementation(async () =>
+      createTestBinding({ model: { ...MODEL, contextWindow: 1_000_000 }, stream: script.model })
+    )
+    setScript([assistantReply('First answer'), assistantReply('Second answer'), assistantReply('Compacted history')])
+    const { connection, events } = await connect()
+    await connection.send({ message: message('Original objective') })
+    await done(events)
+    events.length = 0
+    await connection.send({ message: message('Recent context '.repeat(8000)) })
+    await done(events)
+
+    await expect(connection.compact!()).resolves.toEqual({ status: 'confirmed', value: { compacted: true } })
+    expect(script.calls).toHaveLength(3)
+  })
+
   it('shows an unchanged-history reply when manual compaction has no summary to commit', async () => {
     const { connection, events } = await connect()
     await connection.send({ message: message('/compact') })
