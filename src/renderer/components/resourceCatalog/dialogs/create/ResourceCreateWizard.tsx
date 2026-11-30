@@ -70,6 +70,7 @@ type ResourceCreateWizardProps = {
   isSubmitting?: boolean
   /** Seeds the name field when the caller already knows it (e.g. the picker's search query). */
   initialName?: string
+  initialModelId?: UniqueModelId
   initialValues?: Partial<Pick<ResourceCreateWizardFormValues, 'name' | 'description' | 'avatar' | 'prompt'>>
 }
 
@@ -291,6 +292,7 @@ export function ResourceCreateWizard({
   modelFilter,
   isSubmitting = false,
   initialName,
+  initialModelId,
   initialValues
 }: ResourceCreateWizardProps) {
   const { t } = useTranslation()
@@ -304,15 +306,16 @@ export function ResourceCreateWizard({
   const isModelSelectable = useIsCherryCloudModelSelectable({ includeAgentOnlyModels: kind === 'agent', enabled: open })
   const { models: availableModels } = useModels({ enabled: true }, { fetchEnabled: open })
   const { defaultModel, isDefaultModelLoading } = useDefaultModel({ enabled: open })
-  const { provider: defaultModelProvider } = useProviderById(open ? defaultModel?.providerId : undefined)
+  const preferredModel = initialModelId ? availableModels.find((model) => model.id === initialModelId) : defaultModel
+  const { provider: preferredProvider } = useProviderById(open ? preferredModel?.providerId : undefined)
   const selectableDefaultModelId =
     open &&
-    defaultModel?.isEnabled &&
-    availableModels.some((model) => model.id === defaultModel.id) &&
-    defaultModelProvider?.isEnabled &&
-    (!activeModelFilter || activeModelFilter(defaultModel, defaultModelProvider)) &&
-    isModelSelectable(defaultModel)
-      ? defaultModel.id
+    preferredModel?.isEnabled &&
+    availableModels.some((model) => model.id === preferredModel.id) &&
+    preferredProvider?.isEnabled &&
+    (!activeModelFilter || activeModelFilter(preferredModel, preferredProvider)) &&
+    isModelSelectable(preferredModel)
+      ? preferredModel.id
       : null
   const autoSelectedDefaultModelIdRef = useRef<UniqueModelId | null>(null)
   const [stepIndex, setStepIndex] = useState(0)
