@@ -7,6 +7,7 @@ import {
   type CommandAnalysis,
   type CommandDialect,
   type CommandRange,
+  type CommandRedirection,
   type ExecutableCommand,
   initializeCommandParser,
   MAX_COMMAND_NESTING,
@@ -103,6 +104,7 @@ function appendSource(
     return []
   }
   const parsed = parseCommandSyntax(text, dialect, source)
+  if (parsed.hasPowerShellAssignment) analysis.hasPowerShellAssignment = true
   analysis.redirections.push(...parsed.redirections)
   analysis.heredocs.push(...parsed.heredocs)
   analysis.diagnostics.push(...parsed.diagnostics)
@@ -312,6 +314,30 @@ function hidesSelectedSubcommand(command: CommandSemantics, rules: readonly Comm
     )
   )
   return command.args.some(({ value }) => value !== undefined && selected.has(value))
+}
+
+/**
+ * Every command an invocation runs, including wrapped, substituted and nested-shell commands.
+ * `complete` is false when any part could not be resolved, so a caller can fail closed.
+ */
+export async function resolveInvocationCommands(
+  command: string,
+  dialect: CommandDialect
+): Promise<{
+  commands: CommandSemantics[]
+  redirections: CommandRedirection[]
+  complete: boolean
+  hasPowerShellAssignment: boolean
+}> {
+  await initializeCommandParser()
+  const analysis: CommandAnalysis = { sources: [], commands: [], redirections: [], heredocs: [], diagnostics: [] }
+  const commands = appendSource(analysis, command, dialect, 0)
+  return {
+    commands,
+    redirections: analysis.redirections,
+    complete: analysis.diagnostics.length === 0,
+    hasPowerShellAssignment: !!analysis.hasPowerShellAssignment
+  }
 }
 
 /** Folds the whole invocation before callers may execute any constituent command. */

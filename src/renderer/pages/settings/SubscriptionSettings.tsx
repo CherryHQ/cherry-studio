@@ -1,13 +1,13 @@
 import { ExternalLink, RefreshCw } from 'lucide-react'
-import { useEffect, useMemo, useRef } from 'react'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Skeleton } from '@cherrystudio/ui'
 import { CherryCloudQuotaUsage } from '@renderer/components/CherryCloudQuotaUsage'
+import { SettingGroup } from '@renderer/components/SettingsPrimitives'
 import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
 import { openCherryCloudAccountPortal, openCherryCloudFaq } from '@renderer/services/cherryCloudAccountPortal'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
-import { trackSubscriptionEntryView, trackSubscriptionEvent } from '@renderer/services/cherryCloudSubscriptionAnalytics'
 
 export function SubscriptionSettings() {
   const { t } = useTranslation()
@@ -22,30 +22,13 @@ export function SubscriptionSettings() {
   const failed = Boolean(error) || (!loading && !isPlansReady)
 
   const availablePlan = useMemo(() => plans?.available_plans.find((item) => !item.is_free), [plans])
-  const plansLoaded = status?.phase === 'signed-in' && isPlansReady
-  const subscribed = Boolean(paidPlan)
-  const usageViewReported = useRef(false)
-  useEffect(() => {
-    if (!plansLoaded) return
-    if (!usageViewReported.current) {
-      usageViewReported.current = true
-      trackSubscriptionEvent({ event: 'subscription_usage_view', subscribed })
-    }
-    if (!subscribed) trackSubscriptionEntryView('settings')
-  }, [plansLoaded, subscribed])
-
   const header = (
     <div className="flex items-center justify-between gap-4">
       <h3 className="text-[15px] font-semibold">{t('settings.subscription.title')}</h3>
       <button
         type="button"
         className="cursor-pointer border-0 bg-transparent p-0 text-[13px] text-link hover:underline"
-        onClick={() => {
-          if (isPlansReady || status?.phase === 'signed-out') {
-            trackSubscriptionEvent({ event: 'subscription_faq_click', subscribed })
-          }
-          void openCherryCloudFaq()
-        }}>
+        onClick={() => void openCherryCloudFaq()}>
         {t('settings.subscription.faq')}
       </button>
     </div>
@@ -57,7 +40,7 @@ export function SubscriptionSettings() {
     return (
       <div className="space-y-6">
         {header}
-        <div className="rounded-xl border border-border bg-card p-4">
+        <SettingGroup className="mt-0">
           <div className="flex items-center justify-between gap-4">
             {statusPending ? (
               <>
@@ -90,16 +73,16 @@ export function SubscriptionSettings() {
               </>
             )}
           </div>
-        </div>
+        </SettingGroup>
         <div>
           <h3 className="mb-2 text-sm font-medium">{t('settings.subscription.usage')}</h3>
-          <div className="rounded-xl border border-border bg-card p-4">
+          <SettingGroup className="mt-0">
             <div className="flex items-center justify-center py-6">
               <div className="flex h-5 items-center text-sm text-muted-foreground">
                 {statusPending ? <Skeleton className="h-3 w-36" /> : t('settings.subscription.sign_in_usage')}
               </div>
             </div>
-          </div>
+          </SettingGroup>
         </div>
       </div>
     )
@@ -110,7 +93,7 @@ export function SubscriptionSettings() {
       {header}
       {/* Last-known paid plans remain manageable; only fresh facts can offer a subscription. */}
       {plans && (isPlansReady || paidPlan) && (
-        <div className="rounded-xl border border-border bg-card p-4">
+        <SettingGroup className="mt-0">
           <div className="flex items-center justify-between gap-4">
             <div className="min-w-0">
               <p className="text-sm font-medium">
@@ -127,21 +110,20 @@ export function SubscriptionSettings() {
               size="sm"
               onClick={() => {
                 if (!paidPlan) {
-                  if (isPlansReady) void startCherryCloudSubscription('settings')
+                  if (isPlansReady) void startCherryCloudSubscription()
                   return
                 }
-                trackSubscriptionEvent({ event: 'subscription_manage_click' })
-                void openCherryCloudAccountPortal({ entrySource: 'manage' })
+                void openCherryCloudAccountPortal()
               }}>
               {paidPlan ? t('settings.subscription.manage') : t('settings.subscription.subscribe')}
               <ExternalLink />
             </Button>
           </div>
-        </div>
+        </SettingGroup>
       )}
       <div>
         <h3 className="mb-2 text-sm font-medium">{t('settings.subscription.usage')}</h3>
-        <div className="rounded-xl border border-border bg-card p-4">
+        <SettingGroup className="mt-0">
           {loading ? (
             <p className="py-6 text-center text-sm text-muted-foreground">{t('settings.subscription.loading')}</p>
           ) : failed ? (
@@ -159,7 +141,7 @@ export function SubscriptionSettings() {
               {paidPlan ? t('settings.subscription.no_quota') : t('settings.subscription.subscribe_hint')}
             </p>
           )}
-        </div>
+        </SettingGroup>
       </div>
     </div>
   )

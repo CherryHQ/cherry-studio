@@ -1,3 +1,6 @@
+import type { RuntimeCommand } from '@cherrystudio/agent-runtime'
+import { claudeCommandCatalog } from '@cherrystudio/agent-runtime-claude-code/commands'
+import { piBuiltinCommands } from '@cherrystudio/agent-runtime-pi/commands'
 import { claudeUserFacingTools } from '@shared/ai/claudecode/toolRegistry'
 import { PI_BUILTIN_TOOLS, PI_TOOL_RECALL_TOOL_NAME } from '@shared/ai/piBuiltinTools'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
@@ -7,7 +10,7 @@ import type { AgentType } from '@shared/data/types/agent'
 import type { Model } from '@shared/data/types/model'
 import { parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { isGatewayRoutableModel } from '@shared/utils/model'
+import { isGatewayRoutableModel, isNonChatModel } from '@shared/utils/model'
 
 import type { SlashCommand } from './slashCommands'
 
@@ -15,6 +18,7 @@ export interface AgentRuntimeCapabilities {
   /** i18n key for runtime selector option. */
   labelKey: string
   labelFallback: string
+  /** Cherry permission modes. Native controls come from the connected CLI. */
   permissionModes: readonly AgentPermissionMode[]
   /** plan/small model fields. */
   modelTiers: boolean
@@ -28,9 +32,6 @@ export interface AgentRuntimeCapabilities {
    *  and are not access-controlled ClaudeToolDescriptors, so pi sets this false. */
   claudeRegistryTools: boolean
   slashCommands: readonly SlashCommand[]
-  /** Input sent while the agent works waits in the runtime's own durable queue, so the composer
-   *  sends it at once instead of holding it in the follow-up dock. */
-  nativeFollowUp: boolean
   createDefaults: { permissionMode: AgentPermissionMode }
   /** Extra restriction on top of the base agent-friendly filter; null = none. `provider` is
    *  undefined for orphan models — each runtime decides fail-open vs fail-closed there. */
@@ -56,20 +57,21 @@ const ALL_PERMISSION_MODES = [
   'bypassPermissions'
 ] as const satisfies readonly AgentPermissionMode[]
 
-// Fallback shown only until the runtime reports the session's real catalog via
-// `query.supportedCommands()`. Keep it to current Claude Code built-ins (see
-// https://code.claude.com/docs/en/commands).
-const CLAUDE_CODE_BUILTIN_COMMANDS = [
-  { command: '/clear', description: 'Start a new conversation with empty context' },
-  { command: '/compact', description: 'Free up context by summarizing the conversation so far' },
-  { command: '/context', description: 'Visualize current context usage as a colored grid' },
-  { command: '/usage', description: 'Show session cost, plan usage limits, and activity stats' }
-] as const satisfies readonly SlashCommand[]
+export const AGENT_RUNTIME_BUILTIN_COMMANDS = {
+  local: [],
+  'claude-code': claudeCommandCatalog.builtinCommands,
+  pi: piBuiltinCommands,
+  'pi-durable': piBuiltinCommands
+} satisfies Record<AgentType, readonly RuntimeCommand[]>
 
-const PI_BUILTIN_COMMANDS = [
-  { command: '/compact', description: 'Compact conversation with optional focus instructions' },
-  { command: '/goal', description: 'Set a goal to work toward until it is completed' }
-] as const satisfies readonly SlashCommand[]
+function toSlashCommands(commands: readonly RuntimeCommand[]): SlashCommand[] {
+  return commands.map(({ name, description, subcommands, goalStatus }) => ({
+    command: `/${name}`,
+    description,
+    ...(subcommands && { subcommands }),
+    ...(goalStatus && { goalStatus })
+  }))
+}
 
 const PI_CAPABILITIES = {
   labelKey: 'library.config.agent.field.runtime.option.pi',
@@ -84,8 +86,7 @@ const PI_CAPABILITIES = {
   mcp: true,
   skills: true,
   claudeRegistryTools: false,
-  slashCommands: PI_BUILTIN_COMMANDS,
-  nativeFollowUp: false,
+  slashCommands: toSlashCommands(piBuiltinCommands),
   createDefaults: { permissionMode: 'auto' },
   // Orphan models are rejected (pre-descriptor behavior): pi needs the provider's endpoint
   // config to resolve a wire protocol, so no provider ⇒ not drivable. The managed CherryAI
@@ -107,6 +108,22 @@ const PI_CAPABILITIES = {
 } as const satisfies AgentRuntimeCapabilities
 
 export const AGENT_RUNTIME_CAPABILITIES = {
+  local: {
+    labelKey: 'local_agents.title',
+    labelFallback: 'Local agents',
+    permissionModes: [],
+    modelTiers: false,
+    heartbeat: false,
+    knowledgeBases: false,
+    mcp: false,
+    skills: false,
+    claudeRegistryTools: false,
+    slashCommands: [],
+    createDefaults: { permissionMode: 'default' },
+    isModelCompatible: () => false,
+    transport: 'local-agent',
+    builtinTools: () => []
+  },
   'claude-code': {
     labelKey: 'library.config.agent.field.runtime.option.claude_code',
     labelFallback: 'Claude Agent',
@@ -117,8 +134,7 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     mcp: true,
     skills: true,
     claudeRegistryTools: true,
-    slashCommands: CLAUDE_CODE_BUILTIN_COMMANDS,
-    nativeFollowUp: false,
+    slashCommands: toSlashCommands(claudeCommandCatalog.builtinCommands),
     createDefaults: { permissionMode: 'auto' },
     // Claude Code reaches non-native providers through the local API Gateway, so its picker must use
     // the same routability rule as the gateway model catalog.
@@ -139,8 +155,12 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     ...PI_CAPABILITIES,
     labelKey: 'library.config.agent.field.runtime.option.pi_durable',
     labelFallback: 'Pi Durable',
-    nativeFollowUp: true,
     builtinTools: (platform?: string) =>
       PI_CAPABILITIES.builtinTools(platform).filter((tool) => tool.id !== PI_TOOL_RECALL_TOOL_NAME)
   }
 } as const satisfies Record<AgentType, AgentRuntimeCapabilities>
+
+export function isAgentModelSelectable(agentType: AgentType | undefined, model: Model, provider?: Provider): boolean {
+  const compatible = agentType ? AGENT_RUNTIME_CAPABILITIES[agentType].isModelCompatible : undefined
+  return !isNonChatModel(model) && (compatible?.(provider, model) ?? true)
+}
