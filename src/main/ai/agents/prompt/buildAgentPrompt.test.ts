@@ -60,6 +60,22 @@ describe('Agent prompt onboarding', () => {
     expect(append).toContain(path.join(agentDataPath, 'USER.md'))
   })
 
+  it('names the config tool in the form the runtime can call during bootstrap', async () => {
+    const id = randomUUID()
+    const agentDataPath = await createAgentDataDirectory(root, id)
+    agentService.createAgentWithId(id, { type: 'pi', name: 'New Agent', model, instructions: undefined })
+    const agent = agentService.getAgent(id)!
+    const { append } = await buildAgentPrompt({
+      workspacePath,
+      agentDataPath,
+      agent,
+      referenceTool: (server, tool) => `\`await tools.mcp__${server.replace(/-/g, '_')}__${tool}({ ... })\``
+    })
+
+    expect(append).toContain('mcp__cherry_tools__config')
+    expect(append).not.toContain('mcp__cherry-tools__config')
+  })
+
   it('personalizes a new Agent with a configured role without replacing that role', async () => {
     const id = randomUUID()
     const agentDataPath = await createAgentDataDirectory(root, id)
