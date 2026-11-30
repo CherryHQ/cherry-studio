@@ -15,6 +15,9 @@ import {
   Skeleton
 } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
+import { useCherryCloudModelAvailability } from '@renderer/hooks/useCherryCloudModelAvailability'
+import { useCherryCloudReceipt } from '@renderer/hooks/useCherryCloudReceipt'
+import { useCurrentDayStart } from '@renderer/hooks/useCurrentDayStart'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { formatCompactNumber } from '@renderer/utils/number'
 import { cn } from '@renderer/utils/style'
@@ -24,8 +27,10 @@ import type {
   AiUsageRecordListSortBy,
   AiUsageRecordStatsBucket
 } from '@shared/data/api/schemas/aiUsageRecords'
-import type { Currency } from '@shared/data/types/model'
+import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
+import type { Currency, UniqueModelId } from '@shared/data/types/model'
 
+import { LocalAgentUsage } from './LocalAgentUsage'
 import {
   type BoundedTimeRange,
   CHART_TYPE_KEYS,
@@ -34,7 +39,6 @@ import {
   getCacheUsageMetrics,
   getLongestStreak,
   getMetricValue,
-  getPreviousWindowRange,
   getRatioChange,
   getTimelineSeries,
   getWindowRange,
@@ -118,6 +122,34 @@ const UsageEntriesSection = memo(function UsageEntriesSection({
     sortOrder,
     groupFilter
   })
+  const hasUnresolvedCherryCloudEntries = useMemo(
+    () =>
+      entries.some(
+        (entry) =>
+          entry.costSource !== 'provider' &&
+          entry.pricingSnapshot?.isFreeQuota === undefined &&
+          entry.providerId !== null &&
+          isManagedCherryCloudModel(entry.providerId)
+      ),
+    [entries]
+  )
+  useCherryCloudModelAvailability(hasUnresolvedCherryCloudEntries)
+  const { receipt } = useCherryCloudReceipt(hasUnresolvedCherryCloudEntries)
+  const isCherryCloudModelFree = useCallback(
+    (uniqueModelId: UniqueModelId): boolean | undefined => {
+      const modelsFact = receipt?.models
+      if (!modelsFact || modelsFact.freshness === 'unknown') return undefined
+      if (modelsFact.value.freeModelIds.includes(uniqueModelId)) return true
+      if (
+        modelsFact.value.entitledModelIds.includes(uniqueModelId) ||
+        modelsFact.value.catalogModelIds?.includes(uniqueModelId)
+      ) {
+        return false
+      }
+      return undefined
+    },
+    [receipt?.models]
+  )
   const handleSort = (nextSortBy: AiUsageRecordListSortBy) => {
     setSortOrder((currentOrder) => (sortBy === nextSortBy && currentOrder === 'desc' ? 'asc' : 'desc'))
     setSortBy(nextSortBy)
@@ -140,6 +172,7 @@ const UsageEntriesSection = memo(function UsageEntriesSection({
       timeFormatter={timeFormatter}
       activeFilterLabel={activeFilterLabel}
       onClearFilter={onClearFilter}
+      isCherryCloudModelFree={isCherryCloudModelFree}
     />
   )
 })
@@ -159,8 +192,12 @@ function UsageSettings() {
   const chartType: UsageChartType =
     selectedChartType === 'pie' ? 'pie' : selectedChartType === 'line' && rollup !== 'total' ? 'line' : 'bar'
 
-  const windowRange = useMemo(() => getWindowRange(windowKey), [windowKey])
-  const previousWindowRange = useMemo(() => getPreviousWindowRange(windowKey), [windowKey])
+  const today = useCurrentDayStart()
+  const windowRange = useMemo(() => getWindowRange(windowKey, today), [windowKey, today])
+  const previousWindowRange = useMemo(
+    () => getWindowRange(windowKey, windowRange.from - 1),
+    [windowKey, windowRange.from]
+  )
 
   const { providers } = useProviders()
   const providerMap = useMemo(() => new Map(providers.map((provider) => [provider.id, provider])), [providers])
@@ -713,6 +750,7 @@ function UsageSettings() {
             />
           </div>
         </UsageSection>
+        <LocalAgentUsage range={windowRange} />
       </UsageResponsiveShell>
     </div>
   )

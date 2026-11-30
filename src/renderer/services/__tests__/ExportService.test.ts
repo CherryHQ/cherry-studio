@@ -3,7 +3,6 @@ import * as htmlToImage from 'html-to-image'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { preferenceService } from '@data/PreferenceService'
-import { getTopicMessages } from '@renderer/hooks/useTopic'
 import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
 import { addNote } from '@renderer/services/NotesService'
 import { toast } from '@renderer/services/toast'
@@ -12,6 +11,7 @@ import type { Message, MessageBlock } from '@renderer/types/newMessage'
 import { AssistantMessageStatus, MessageBlockStatus, MessageBlockType } from '@renderer/types/newMessage'
 import { IMAGE_CAPTURE_ATTRIBUTE } from '@renderer/utils/image'
 import type * as MessageFind from '@renderer/utils/message/find'
+import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 
 // --- Mocks Setup ---
 
@@ -141,7 +141,7 @@ vi.mock('@renderer/utils/message/find', async (importOriginal) => ({
 }))
 
 // Mock getTopicMessages for dynamic import
-vi.mock('@renderer/hooks/useTopic', () => ({
+vi.mock('@renderer/utils/message/getTopicMessages', () => ({
   getTopicMessages: vi.fn()
 }))
 
@@ -358,6 +358,24 @@ describe('ExportService', () => {
     afterEach(async () => {
       await preferenceService.set('data.integration.notion.api_key', '')
       await preferenceService.set('data.integration.notion.database_id', '')
+    })
+
+    it('creates only one page when two Notion exports start together', async () => {
+      const results = await Promise.all([exportToNotion(), exportToNotion()])
+
+      expect(notionMocks.createPage).toHaveBeenCalledTimes(1)
+      expect(notionMocks.appendBlocks).toHaveBeenCalledTimes(1)
+      expect(results).toEqual([true, false])
+    })
+
+    it('allows a retry after block conversion fails', async () => {
+      notionMocks.markdownToBlocks.mockImplementationOnce(() => {
+        throw new Error('Conversion failed')
+      })
+
+      await expect(exportToNotion()).resolves.toBe(false)
+      expect(notionMocks.createPage).not.toHaveBeenCalled()
+      await expect(exportToNotion()).resolves.toBe(true)
     })
 
     it('keeps the export pending and blocks another export until the body is written', async () => {
