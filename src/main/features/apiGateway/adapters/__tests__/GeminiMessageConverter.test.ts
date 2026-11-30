@@ -1,3 +1,4 @@
+import { asSchema } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
@@ -336,21 +337,6 @@ describe('GeminiMessageConverter.toAiSdkTools', () => {
     expect(tools && Object.keys(tools)).toEqual(['get_weather'])
   })
 
-  it('normalizes Gemini `parameters` (UPPERCASE type) into a usable tool', () => {
-    const tools = converter.toAiSdkTools(
-      request({
-        tools: [
-          {
-            functionDeclarations: [
-              { name: 'lookup', parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' } } } }
-            ]
-          }
-        ]
-      })
-    )
-    expect(tools && Object.keys(tools)).toEqual(['lookup'])
-  })
-
   it('skips built-in tools that carry no functionDeclarations', () => {
     const tools = converter.toAiSdkTools(request({ tools: [{}] }))
     expect(tools).toBeUndefined()
@@ -367,21 +353,68 @@ describe('GeminiMessageConverter.extractStreamOptions', () => {
       )
     ).toEqual({ temperature: 0.5, topP: 0.9, topK: 40, maxOutputTokens: 128, stopSequences: ['x'] })
   })
+})
 
-  it('returns undefined fields when generationConfig is absent', () => {
-    expect(converter.extractStreamOptions(request({}))).toEqual({
-      temperature: undefined,
-      topP: undefined,
-      topK: undefined,
-      maxOutputTokens: undefined,
-      stopSequences: undefined
+describe('Gemini schemas', () => {
+  it('converts anyOf branches in tool parameters and structured output', async () => {
+    const branches = [
+      { type: 'STRING', enum: ['AUTO'] },
+      { type: 'ARRAY', items: { type: 'INTEGER' } }
+    ]
+    const schema = { type: 'OBJECT', properties: { value: { anyOf: branches } } }
+    const expectedBranches = [
+      { type: 'string', enum: ['AUTO'] },
+      { type: 'array', items: { type: 'integer' } }
+    ]
+    const expected = { type: 'object', properties: { value: { anyOf: expectedBranches } } }
+    const tools = converter.toAiSdkTools({
+      tools: [{ functionDeclarations: [{ name: 'lookup', parameters: schema }] }]
+    })
+    const { output } = converter.extractStreamOptions({ generationConfig: { responseSchema: schema } })
+
+    expect(await asSchema(tools!.lookup.inputSchema).jsonSchema).toMatchObject(expected)
+    expect(await output?.responseFormat).toMatchObject({ type: 'json', schema: expected })
+  })
+
+  it.each([
+    { responseMimeType: 'application/json' },
+    {
+      responseMimeType: 'application/json',
+      responseSchema: { type: 'OBJECT', properties: { answer: { type: 'STRING' } } }
+    },
+    { responseJsonSchema: { type: 'object' as const, properties: { answer: { type: 'string' as const } } } }
+  ])('projects JSON output through the SDK output contract: %j', async (generationConfig) => {
+    const { output } = converter.extractStreamOptions(request({ generationConfig }))
+    expect(await output?.responseFormat).toMatchObject({
+      type: 'json',
+      ...('responseSchema' in generationConfig || 'responseJsonSchema' in generationConfig
+        ? { schema: { type: 'object', properties: { answer: { type: 'string' } } } }
+        : {})
     })
   })
 })
 
 describe('GeminiMessageConverter.extractProviderOptions', () => {
-  it('returns undefined when there is no thinkingConfig', () => {
-    expect(converter.extractProviderOptions(provider(), model, request({}))).toBeUndefined()
+  it('keeps safety and cache configuration when trusted context overrides reasoning', () => {
+    const options = converter.extractProviderOptions(
+      provider(),
+      model,
+      request({
+        safetySettings: [{ category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_ONLY_HIGH' }],
+        cachedContent: 'cachedContents/context',
+        toolConfig: { functionCallingConfig: { streamFunctionCallArguments: true } },
+        generationConfig: { thinkingConfig: { thinkingBudget: 123 } }
+      }),
+      1000,
+      true
+    )
+    expect(options).toEqual({
+      google: {
+        safetySettings: [{ category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_ONLY_HIGH' }],
+        cachedContent: 'cachedContents/context',
+        streamFunctionCallArguments: true
+      }
+    })
   })
 
   it('maps an enabled thinkingConfig via the shared thinking mapper', () => {

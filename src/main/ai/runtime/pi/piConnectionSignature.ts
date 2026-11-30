@@ -6,7 +6,6 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
-import { resolveAutomationAccess } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import {
   type McpServerSnapshotMap,
@@ -14,7 +13,7 @@ import {
   resolveAgentNotificationContext,
   resolveLinkedNotifyChannel
 } from '@main/ai/runtime/agentMcpServers'
-import { isAutomationSkillAvailable } from '@main/ai/skills/automationSkills'
+import { listPiSessionSkillSources } from '@main/ai/skills/piSessionSkills'
 import { skillService } from '@main/ai/skills/SkillService'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -23,7 +22,7 @@ import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
-import { gatewayCredentialsFingerprint } from '../agentApiGateway'
+import { taskCompactionPercent } from '../taskCompaction'
 
 function stableValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stableValue)
@@ -46,6 +45,7 @@ export interface PiConnectionSnapshot {
   linkedChannel: NotifyChannel | null
   effectiveLanguage: string | null
   mcpInstructions?: string
+  compactionPercent?: number
   signature: string
 }
 
@@ -69,7 +69,7 @@ export async function capturePiConnectionSnapshot(
   requestedModelId?: UniqueModelId,
   selectedKnowledgeBaseIds?: readonly string[]
 ): Promise<PiConnectionSnapshot> {
-  const session = agentSessionService.getById(sessionId)
+  const session = agentSessionService.getById(sessionId, { includeTaskReuse: true })
   const agent = agentService.getAgent(agentId)
   // A cleared agent default still routes when the caller passes the session's
   // own override — only a session with no effective model is unroutable.
@@ -81,17 +81,8 @@ export async function capturePiConnectionSnapshot(
   const parsed = parseUniqueModelId(modelId)
   const provider = providerService.getByProviderId(parsed.providerId)
   const model = modelService.getByKey(parsed.providerId, parsed.modelId)
-  const [skills, workspaceSkillPaths] = await Promise.all([
-    skillService.list({ agentId: agent.id }),
-    skillService.listLocalSkillPaths(session.workspace.path)
-  ])
   const linkedChannel = resolveLinkedNotifyChannel(sessionId, agent.id)
-  const access = resolveAutomationAccess(agent, {
-    channelLinked: linkedChannel !== null,
-    browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
-    computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled')
-  })
-  const enabledSkills = skills.filter((skill) => skill.isEnabled && isAutomationSkillAvailable(skill, access))
+  const { enabledSkills, workspaceSkillPaths } = await listPiSessionSkillSources(agent, session, linkedChannel !== null)
   const mcpServerSnapshots = new Map<string, ReturnType<typeof mcpServerService.findByIdOrName>>()
   const mcpServers = (agent.mcps ?? []).map((idOrName) => {
     const server = mcpServerService.findByIdOrName(idOrName)
@@ -109,12 +100,14 @@ export async function capturePiConnectionSnapshot(
   const apiKeys = providerService.getApiKeys(parsed.providerId, { enabled: true })
   const configuration = { ...agent.configuration, permission_mode: undefined }
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
+  const compactionPercent = taskCompactionPercent(session)
   const signature = createHash('sha256')
     .update(
       JSON.stringify(
         stableValue({
           agent: { ...agent, updatedAt: undefined, configuration },
           session: { workspaceId: session.workspaceId, workspace: session.workspace },
+          compactionPercent,
           modelId,
           provider,
           model,
@@ -130,7 +123,7 @@ export async function capturePiConnectionSnapshot(
           computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
           knowledgeBaseIds: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
           effectiveLanguage,
-          gateway: gatewayCredentialsFingerprint()
+          modelTransport: 'gateway-objects'
         })
       )
     )
@@ -138,13 +131,14 @@ export async function capturePiConnectionSnapshot(
 
   return {
     agent,
+    compactionPercent,
     session,
     provider,
     model,
     effectiveLanguage,
     mcpInstructions,
     additionalSkillPaths: [
-      ...enabledSkills.map((skill) => skillService.getSkillDirectory(skill.folderName)),
+      ...enabledSkills.map((skill) => skillService.getInstalledSkillDirectory(skill)),
       ...workspaceSkillPaths
     ],
     mcpServerSnapshots,
