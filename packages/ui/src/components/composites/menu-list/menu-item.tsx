@@ -139,6 +139,31 @@ type MenuListProps = React.ComponentProps<'div'> & {
 
 const TYPEAHEAD_RESET_MS = 500
 
+const TABBABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/**
+ * Tab pressed while the menu shell itself holds focus (after a click on its padding). Radix cancels that key and
+ * every item has tabIndex -1, so nothing would move. Send focus to the next (or previous) tabbable element
+ * after the element that opened the menu, which also dismisses a non-modal popup. Returns false when the
+ * opener cannot be found, so the caller can fall back.
+ */
+function leaveFromShell(shell: HTMLElement, backwards: boolean): boolean {
+  if (!shell.id) return false
+  const opener = Array.from(document.querySelectorAll<HTMLElement>('[aria-controls]')).find(
+    (node) => node.getAttribute('aria-controls') === shell.id
+  )
+  if (!opener) return false
+  const tabbables = Array.from(document.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR)).filter(
+    (node) => !shell.contains(node)
+  )
+  const index = tabbables.indexOf(opener)
+  const target = index === -1 ? undefined : tabbables[index + (backwards ? -1 : 1)]
+  if (!target) return false
+  target.focus()
+  return true
+}
+
 function MenuList({ className, menu = false, role, onKeyDown, ref, ...props }: MenuListProps) {
   const listRef = React.useRef<HTMLDivElement | null>(null)
   const typeaheadRef = React.useRef({ chars: '', lastAt: 0 })
@@ -186,6 +211,8 @@ function MenuList({ className, menu = false, role, onKeyDown, ref, ...props }: M
     // Radix may already have cancelled this Tab (its focus scope does when the shell holds focus), so this
     // runs before the defaultPrevented check.
     if (event.key === 'Tab' && event.target === event.currentTarget) {
+      event.preventDefault()
+      if (leaveFromShell(event.currentTarget, event.shiftKey)) return
       const items = menuItems()
       const edge = event.shiftKey ? items[0] : items.at(-1)
       edge?.focus({ preventScroll: true })
@@ -247,7 +274,19 @@ function MenuList({ className, menu = false, role, onKeyDown, ref, ...props }: M
   }
 
   React.useEffect(() => {
-    if (menu) menuItems()[0]?.focus({ preventScroll: true })
+    if (!menu) return
+    menuItems()[0]?.focus({ preventScroll: true })
+    // Radix Presence can keep this node mounted when the popup reopens during its exit animation, so the mount
+    // effect above does not run again. Focus the first item on each closed -> open transition of the node.
+    const node = listRef.current
+    if (!node) return
+    const observer = new MutationObserver((records) => {
+      const reopened =
+        node.getAttribute('data-state') === 'open' && records.some((record) => record.oldValue === 'closed')
+      if (reopened) menuItems()[0]?.focus({ preventScroll: true })
+    })
+    observer.observe(node, { attributes: true, attributeFilter: ['data-state'], attributeOldValue: true })
+    return () => observer.disconnect()
   }, [menu, menuItems])
 
   return (

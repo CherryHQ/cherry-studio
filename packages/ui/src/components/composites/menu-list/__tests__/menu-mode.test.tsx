@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Command } from 'cmdk'
 import { useState } from 'react'
@@ -323,22 +323,26 @@ describe('MenuList as the Popover content element', () => {
   })
 
   it.each([
-    ['Tab', false, 'Beta'],
-    ['Shift+Tab', true, 'Alpha']
+    ['Tab', false, 'After'],
+    ['Shift+Tab', true, 'Before']
   ])(
-    'moves focus from the menu padding to an item on %s instead of stalling',
-    async (_name, shiftKey, expectedItem) => {
+    'moves focus out of the menu on the first %s after a click on the menu padding',
+    async (_name, shiftKey, outside) => {
       const user = userEvent.setup()
       render(
-        <Popover defaultOpen>
-          <PopoverTrigger aria-haspopup="menu">Open</PopoverTrigger>
-          <PopoverContent asChild>
-            <MenuList menu>
-              <MenuItem label="Alpha" />
-              <MenuItem label="Beta" />
-            </MenuList>
-          </PopoverContent>
-        </Popover>
+        <>
+          <button type="button">Before</button>
+          <Popover defaultOpen>
+            <PopoverTrigger aria-haspopup="menu">Open</PopoverTrigger>
+            <PopoverContent asChild>
+              <MenuList menu>
+                <MenuItem label="Alpha" />
+                <MenuItem label="Beta" />
+              </MenuList>
+            </PopoverContent>
+          </Popover>
+          <button type="button">After</button>
+        </>
       )
       const menu = screen.getByRole('menu')
       await user.click(menu)
@@ -346,9 +350,45 @@ describe('MenuList as the Popover content element', () => {
 
       fireEvent.keyDown(menu, { key: 'Tab', shiftKey })
 
-      expect(screen.getByRole('menuitem', { name: expectedItem })).toHaveFocus()
+      expect(screen.getByRole('button', { name: outside })).toHaveFocus()
     }
   )
+
+  it('falls back to an edge item when the shell has no opener to leave from', async () => {
+    const user = userEvent.setup()
+    render(
+      <MenuList menu>
+        <MenuItem label="Alpha" />
+        <MenuItem label="Beta" />
+      </MenuList>
+    )
+    const menu = screen.getByRole('menu')
+    await user.click(menu)
+
+    fireEvent.keyDown(menu, { key: 'Tab' })
+
+    expect(screen.getByRole('menuitem', { name: 'Beta' })).toHaveFocus()
+  })
+
+  it('focuses the first item again when a retained menu node flips from closed back to open', async () => {
+    render(
+      <>
+        <button type="button">Outside</button>
+        <MenuList menu data-state="open">
+          <MenuItem label="Alpha" />
+          <MenuItem label="Beta" />
+        </MenuList>
+      </>
+    )
+    const menu = screen.getByRole('menu')
+    expect(screen.getByRole('menuitem', { name: 'Alpha' })).toHaveFocus()
+
+    menu.setAttribute('data-state', 'closed')
+    screen.getByRole('button', { name: 'Outside' }).focus()
+    menu.setAttribute('data-state', 'open')
+
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Alpha' })).toHaveFocus())
+  })
 
   it('keeps the documented menu-list data-slot when a wrapper such as PopoverContent asChild passes its own', () => {
     render(
