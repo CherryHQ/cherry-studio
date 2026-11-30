@@ -20,6 +20,7 @@ import {
   useResourceListRowState
 } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreview } from '@renderer/components/chat/resourceList/SessionHoverPreview'
+import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { getChannelTypeIcon } from '@renderer/utils/agentSession'
@@ -106,7 +107,7 @@ const SessionItem = ({
     isFulfilled: isStreamFulfilled,
     isPending: isStreamPending,
     markSeen
-  } = useTopicStreamStatus(topicId)
+  } = useTopicStreamStatus(useAgentSessionStreamTopic(session.id))
   const channelIcon = getChannelTypeIcon(channelType)
   const isActive = rowState.selected
   const sessionName = !session.isNameManuallyEdited && !session.name.trim() ? t('agent.session.new') : session.name
@@ -243,10 +244,7 @@ const SessionItem = ({
   )
 
   const { getActions: getMenuActions, handleMenuAction } = useSessionMenuActions(actionContext)
-  const deleteAction = useMemo(
-    () => getMenuActions().find((action) => action.id === 'session.delete'),
-    [getMenuActions]
-  )
+  const isDeleteDisabled = isStreamPending || showAwaitingApprovalBadge
 
   const handlePress = useCallback(
     (event: MouseEvent) => {
@@ -362,9 +360,10 @@ const SessionItem = ({
         <Tooltip title={t('common.archive')} delay={500}>
           <ResourceList.ItemAction
             aria-label={t('common.archive')}
-            disabled={!deleteAction?.availability.enabled}
+            disabled={isDeleteDisabled}
             onClick={(event) => {
               event.stopPropagation()
+              const deleteAction = getMenuActions().find((action) => action.id === 'session.delete')
               if (deleteAction) void handleMenuAction(deleteAction)
             }}>
             <Archive size={14} className="size-3.5!" />
