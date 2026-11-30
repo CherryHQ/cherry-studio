@@ -27,6 +27,7 @@ import type { FileMetadata } from '@renderer/types/file'
 import { anyFileExt, excludeFileExt, isSupportedExtension } from '@renderer/utils/file'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
+import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY } from '@shared/ai/composerFollowups'
 import { getAcpHostPermissionModeSelection, type LocalAgentSelection } from '@shared/ai/localAgent'
 import type { AgentConfiguration } from '@shared/data/api/schemas/agents'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
@@ -4573,59 +4574,96 @@ describe('AgentComposer', () => {
     )
   })
 
-  it('keeps a busy queued launch acceptance across session remounts', async () => {
-    const onSent = vi.fn()
-    const initialDraft = { text: 'Use the issue-reporter skill.', tokens: [] }
-    const Harness = ({ sessionId }: { sessionId: string }) => {
-      const [queuedItemId, setQueuedItemId] = useState<string | undefined>()
-      const [sent, setSent] = useState(false)
-      return (
-        <AgentComposer
-          agentId="agent-1"
-          sessionId={sessionId}
-          sendMessage={mocks.sendMessage}
-          stop={mocks.stop}
-          isStreaming={sessionId === 'feedback-session'}
-          launchOptions={
-            sessionId === 'feedback-session' && !sent
-              ? {
-                  initialDraft,
-                  queuedItemId,
-                  onQueued: setQueuedItemId,
-                  onSent: () => {
-                    onSent()
-                    setSent(true)
+  it.each([{ evictAcceptance: true }, { evictAcceptance: false }])(
+    'reconciles a busy queued launch across session remounts (evictAcceptance=$evictAcceptance)',
+    async ({ evictAcceptance }) => {
+      const onSent = vi.fn()
+      let observedQueuedItemId = ''
+      vi.mocked(cacheService.get).mockImplementation((key: string) =>
+        key === 'agent.composer_draft.session_feedback-session'
+          ? {
+              text: 'ordinary draft',
+              tokens: [],
+              files: [],
+              knowledgeBaseIds: [],
+              workspaceKey: '',
+              agentId: 'agent-1'
+            }
+          : undefined
+      )
+      const initialDraft = { text: 'Use the issue-reporter skill.', tokens: [] }
+      const Harness = ({ sessionId }: { sessionId: string }) => {
+        const [queuedItemId, setQueuedItemId] = useState<string | undefined>()
+        const [sent, setSent] = useState(false)
+        return (
+          <AgentComposer
+            agentId="agent-1"
+            sessionId={sessionId}
+            sendMessage={mocks.sendMessage}
+            stop={mocks.stop}
+            isStreaming={sessionId === 'feedback-session'}
+            launchOptions={
+              sessionId === 'feedback-session' && !sent
+                ? {
+                    initialDraft,
+                    queuedItemId,
+                    onQueued: (itemId) => {
+                      observedQueuedItemId = itemId
+                      setQueuedItemId(itemId)
+                    },
+                    onSent: () => {
+                      onSent()
+                      setSent(true)
+                    }
                   }
-                }
-              : undefined
-          }
-        />
+                : undefined
+            }
+          />
+        )
+      }
+      const view = render(<Harness sessionId="feedback-session" />)
+
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({ text: 'Use the issue-reporter skill.', tokens: [] })
+      })
+      view.rerender(<Harness sessionId="other-session" />)
+      let queuedItemId = ''
+      await act(async () => {
+        queuedItemId = followupQueue.snapshot('agent-session:feedback-session')?.items[0]?.id ?? ''
+        await followupQueue.drain('agent-session:feedback-session')
+      })
+      expect(onSent, 'the launch must remain pending while its composer is away').not.toHaveBeenCalled()
+      expect(observedQueuedItemId).toBe(queuedItemId)
+      if (evictAcceptance) {
+        act(() => {
+          MockUseCacheUtils.deleteSharedCacheValue(COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY(queuedItemId))
+        })
+      }
+
+      view.rerender(<Harness sessionId="feedback-session" />)
+      await waitFor(() =>
+        expect(mocks.surfaceProps?.text, 'a returning queued launch must restore the ordinary draft').toBe(
+          'ordinary draft'
+        )
+      )
+      await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1))
+      act(() => {
+        mocks.surfaceProps?.onTextChange('a follow-up question')
+      })
+      view.unmount()
+
+      expect(cacheService.set).toHaveBeenCalledWith(
+        'agent.composer_draft.session_feedback-session',
+        expect.objectContaining({ text: 'a follow-up question' }),
+        expect.anything()
+      )
+      expect(cacheService.set).not.toHaveBeenCalledWith(
+        'agent.composer_draft.session_feedback-session',
+        expect.objectContaining({ text: 'Use the issue-reporter skill.' }),
+        expect.anything()
       )
     }
-    const view = render(<Harness sessionId="feedback-session" />)
-
-    await act(async () => {
-      await mocks.surfaceProps?.onSendDraft({ text: 'Use the issue-reporter skill.', tokens: [] })
-    })
-    view.rerender(<Harness sessionId="other-session" />)
-    await act(async () => {
-      await followupQueue.drain('agent-session:feedback-session')
-    })
-    expect(onSent, 'the launch must remain pending while its composer is away').not.toHaveBeenCalled()
-
-    view.rerender(<Harness sessionId="feedback-session" />)
-    await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1))
-    act(() => {
-      mocks.surfaceProps?.onTextChange('a follow-up question')
-    })
-    view.unmount()
-
-    expect(cacheService.set).toHaveBeenCalledWith(
-      'agent.composer_draft.session_feedback-session',
-      expect.objectContaining({ text: 'a follow-up question' }),
-      expect.anything()
-    )
-  })
+  )
 
   it('carries an edited launch draft across a workspace change instead of re-seeding the template', () => {
     const defaultProps = {

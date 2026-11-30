@@ -287,21 +287,28 @@ const AgentComposerRoot = ({
   // The seed sticks to its session so clearing `launchOptions` on send does not re-key the
   // composer mid-send, and it is consumed once: a later scope change (switching the session
   // workspace) must not re-inject the template over what the user has already written.
-  const launchIdentityRef = useRef({ sessionId, initialDraft: launchOptions?.initialDraft, consumed: false })
+  const launchIdentityRef = useRef({
+    sessionId,
+    initialDraft: launchOptions?.initialDraft,
+    consumed: false,
+    queued: false
+  })
   if (
     launchIdentityRef.current.sessionId !== sessionId ||
     (launchOptions && launchOptions.initialDraft !== launchIdentityRef.current.initialDraft)
   ) {
-    launchIdentityRef.current = { sessionId, initialDraft: launchOptions?.initialDraft, consumed: false }
+    launchIdentityRef.current = { sessionId, initialDraft: launchOptions?.initialDraft, consumed: false, queued: false }
   }
-  const launchInitialDraft = launchIdentityRef.current.initialDraft
+  // Once queued, the instruction belongs to the main queue; later remounts restore the ordinary draft.
+  if (launchOptions?.queuedItemId) launchIdentityRef.current.queued = true
+  const launchInitialDraft = launchIdentityRef.current.queued ? undefined : launchIdentityRef.current.initialDraft
   // Persistence follows the live launch options, not the sticky seed: once the launch message is
   // sent the session owns its draft again, so follow-ups are cached like any other session's.
   const draftPersistenceEnabled = launchOptions === undefined
   // A draft handed over from another window remounts the composer around the merged draft.
   const handoffDraftRef = useRef<RestoredAgentComposerDraftCache | null>(null)
   const [handoffRevision, setHandoffRevision] = useState(0)
-  const composerInstanceKey = `${sessionId}:${launchInitialDraft === undefined ? 'default' : 'launch'}:${handoffRevision}`
+  const composerInstanceKey = `${sessionId}:${launchIdentityRef.current.initialDraft === undefined ? 'default' : 'launch'}:${handoffRevision}`
   const resolvedWorkspaceId = workspaceId ?? session?.workspaceId ?? null
   const workspaceKey = buildAgentFileWorkspaceKey(resolvedWorkspaceId, session?.workspace?.path)
   const draftCacheKey = getAgentDraftCacheKey(sessionId)
@@ -760,12 +767,6 @@ const AgentComposerInner = ({
     COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY(launchQueuedItemId ?? 'untracked')
   )
   const consumedLaunchAcceptanceRef = useRef<string | null>(null)
-  useEffect(() => {
-    if (!launchQueuedItemId || !launchAcceptance || consumedLaunchAcceptanceRef.current === launchQueuedItemId) return
-    consumedLaunchAcceptanceRef.current = launchQueuedItemId
-    setLocalLaunchQueuedItemId(null)
-    launchOnSent?.()
-  }, [launchAcceptance, launchOnSent, launchQueuedItemId])
   const hasDurableFollowUp = runtimeControls?.durableFollowUp ?? false
   const inputDelivery = runtimeControls?.delivery?.status
   const [isDirectSending, setIsDirectSending] = useState(false)
@@ -1690,6 +1691,24 @@ const AgentComposerInner = ({
   })
   releaseFollowupEditRef.current = releaseEdit
   consumeFollowupEditRef.current = consumeEdit
+  const launchQueuedItemPending = launchQueuedItemId
+    ? queuedFollowups.some((item) => item.id === launchQueuedItemId)
+    : false
+  const mountedLaunchQueuedItemIdRef = useRef(launchQueuedItemId ?? null)
+  const observedLaunchQueuedItemRef = useRef(false)
+  useEffect(() => {
+    if (!launchQueuedItemId || consumedLaunchAcceptanceRef.current === launchQueuedItemId) return
+    if (launchQueuedItemPending) {
+      observedLaunchQueuedItemRef.current = true
+      return
+    }
+    const restored = mountedLaunchQueuedItemIdRef.current === launchQueuedItemId
+    // A fresh enqueue can briefly precede its snapshot; reconcile absence only after the item was observed or restored.
+    if (!launchAcceptance && !restored && !observedLaunchQueuedItemRef.current) return
+    consumedLaunchAcceptanceRef.current = launchQueuedItemId
+    setLocalLaunchQueuedItemId(null)
+    launchOnSent?.()
+  }, [launchAcceptance, launchOnSent, launchQueuedItemId, launchQueuedItemPending])
   const promptSuggestion = useAgentPromptSuggestion({
     sessionId,
     messages,
