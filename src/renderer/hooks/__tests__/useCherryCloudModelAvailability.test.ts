@@ -194,6 +194,7 @@ describe('useCherryCloudModelAvailability', () => {
     await waitFor(() => expect(result.current.availabilityError?.message).toBe('offline'))
     expect(result.current.isAvailabilityReady).toBe(false)
     expect(result.current.isModelHidden(cloud('unknown'), true)).toBe(true)
+  })
 
   it('allows gateway models from the entitlement list regardless of feature and excludes old local records', async () => {
     const entitled = cloud('entitled')
