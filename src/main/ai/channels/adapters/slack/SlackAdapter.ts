@@ -13,7 +13,7 @@ import {
 } from '../../ChannelAdapter'
 import { isSlashCommand } from '../../constants'
 import { FlushController } from '../../FlushController'
-import { splitMessage } from '../../utils'
+import { splitMarkdownMessage } from '../../utils'
 import { toSlackMarkdown } from './slackMarkdown'
 
 const SLACK_API_BASE = 'https://slack.com/api'
@@ -107,7 +107,7 @@ class SlackStreamingController {
 
     await this.flush.waitForFlush()
 
-    const [first, ...remaining] = splitMessage(toSlackMarkdown(finalText), SLACK_MAX_LENGTH)
+    const [first, ...remaining] = splitMarkdownMessage(toSlackMarkdown(finalText), SLACK_MAX_LENGTH)
     try {
       await this.editMessage(first)
     } catch (error) {
@@ -546,7 +546,7 @@ class SlackAdapter extends ChannelAdapter {
   async sendMessage(chatId: string, text: string, _opts?: SendMessageOptions): Promise<void> {
     await this.removeReaction(chatId)
 
-    await this.postChunks(chatId, splitMessage(toSlackMarkdown(text), SLACK_MAX_LENGTH))
+    await this.postChunks(chatId, splitMarkdownMessage(toSlackMarkdown(text), SLACK_MAX_LENGTH))
   }
 
   private async postChunks(chatId: string, chunks: string[], continuing = false): Promise<void> {

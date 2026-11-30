@@ -19,7 +19,7 @@ import {
 } from '../../ChannelAdapter'
 import { isSlashCommand, SLASH_COMMANDS } from '../../constants'
 import { FlushController } from '../../FlushController'
-import { splitMessage } from '../../utils'
+import { splitMarkdownMessage } from '../../utils'
 
 const DISCORD_API_BASE = 'https://discord.com/api/v10'
 const DISCORD_MAX_LENGTH = 2000
@@ -115,7 +115,7 @@ class DiscordStreamingController {
 
     await this.flush.waitForFlush()
 
-    const [first, ...remaining] = splitMessage(finalText, DISCORD_MAX_LENGTH)
+    const [first, ...remaining] = splitMarkdownMessage(finalText, DISCORD_MAX_LENGTH)
     try {
       await this.editMessage(first)
     } catch (error) {
@@ -687,7 +687,7 @@ class DiscordAdapter extends ChannelAdapter {
 
   // oxlint-disable-next-line no-unused-vars -- abstract method signature
   async sendMessage(chatId: string, text: string, _opts?: SendMessageOptions): Promise<void> {
-    await this.postChunks(chatId.split(':')[1], splitMessage(text, DISCORD_MAX_LENGTH))
+    await this.postChunks(chatId.split(':')[1], splitMarkdownMessage(text, DISCORD_MAX_LENGTH))
   }
 
   private async postChunks(channelId: string, chunks: string[], continuing = false): Promise<void> {
