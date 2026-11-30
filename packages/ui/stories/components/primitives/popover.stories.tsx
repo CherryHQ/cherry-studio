@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react'
 import { Check, CopyPlus, Edit, Trash2, UserPen } from 'lucide-react'
+import { useState } from 'react'
 
 import {
   Button,
@@ -116,56 +117,49 @@ export const CompactMenu: Story = {
     docs: {
       description: {
         story:
-          'Compact action menu pattern. Width follows content via `w-fit` with a 128px floor (`min-w-32`) — short labels stay tight, long labels grow naturally. Compose with `MenuList` + `MenuItem` in menu mode (`menu` prop): the popup element itself is the menu list (via `PopoverContent asChild`), so the `aria-controls` of the trigger points at the menu, and the list announces menu/menuitem roles and supports Arrow keys, Home/End and typeahead, and the trigger sets `aria-haspopup="menu"` so it advertises a menu instead of the default Popover dialog semantics.'
+          'Compact action menu pattern. Width follows content via `w-fit` with a 128px floor (`min-w-32`) — short labels stay tight, long labels grow naturally. Compose with `MenuList` + `MenuItem` in menu mode (`menu` prop): the popup element itself is the menu list (via `PopoverContent asChild`), so the `aria-controls` of the trigger points at the menu, and the list announces menu/menuitem roles and supports Arrow keys, Home/End and typeahead, and the trigger sets `aria-haspopup="menu"` so it advertises a menu instead of the default Popover dialog semantics. Name the menu with `aria-labelledby` pointing at the trigger, so assistive technology keeps the trigger context when it encounters the menu. The Filter example holds real single-select state: keyboard or pointer activation moves the radio check.'
       }
     }
   },
-  render: () => (
+  render: () => <CompactMenuExample />
+}
+
+const FILTER_CHOICES = ['Only enabled', 'Only disabled', 'All providers', 'Agent-capable'] as const
+
+function CompactMenuExample() {
+  const [filter, setFilter] = useState<(typeof FILTER_CHOICES)[number]>('Only enabled')
+  return (
     <div className="flex items-start gap-8">
-      <Popover defaultOpen>
+      <Popover>
         <PopoverTrigger asChild aria-haspopup="menu">
-          <Button variant="outline" size="sm">
+          <Button id="compact-menu-filter-trigger" variant="outline" size="sm">
             Filter
           </Button>
         </PopoverTrigger>
         <PopoverContent asChild align="start" className="w-fit min-w-32 rounded-xl p-1.5">
-          <MenuList menu className="gap-1">
-            <MenuItem
-              label="Only enabled"
-              active={true}
-              className="h-8 rounded-lg px-2.5 text-sm"
-              icon={<Check aria-hidden className="size-3.5" />}
-            />
-            <MenuItem
-              label="Only disabled"
-              active={false}
-              className="h-8 rounded-lg px-2.5 text-sm"
-              icon={<Check aria-hidden className="size-3.5 opacity-0" />}
-            />
-            <MenuItem
-              label="All providers"
-              active={false}
-              className="h-8 rounded-lg px-2.5 text-sm"
-              icon={<Check aria-hidden className="size-3.5 opacity-0" />}
-            />
-            <MenuItem
-              label="Agent-capable"
-              active={false}
-              className="h-8 rounded-lg px-2.5 text-sm"
-              icon={<Check aria-hidden className="size-3.5 opacity-0" />}
-            />
+          <MenuList menu aria-labelledby="compact-menu-filter-trigger" className="gap-1">
+            {FILTER_CHOICES.map((choice) => (
+              <MenuItem
+                key={choice}
+                label={choice}
+                active={filter === choice}
+                onClick={() => setFilter(choice)}
+                className="h-8 rounded-lg px-2.5 text-sm"
+                icon={<Check aria-hidden className={`size-3.5${filter === choice ? '' : ' opacity-0'}`} />}
+              />
+            ))}
           </MenuList>
         </PopoverContent>
       </Popover>
 
       <Popover>
         <PopoverTrigger asChild aria-haspopup="menu">
-          <Button variant="outline" size="sm">
+          <Button id="compact-menu-actions-trigger" variant="outline" size="sm">
             More actions
           </Button>
         </PopoverTrigger>
         <PopoverContent asChild align="start" className="w-fit min-w-32 rounded-xl p-1.5">
-          <MenuList menu className="gap-1">
+          <MenuList menu aria-labelledby="compact-menu-actions-trigger" className="gap-1">
             <MenuItem label="Edit" className="h-8 rounded-lg px-2.5 text-sm" icon={<Edit size={14} />} />
             <MenuItem label="Duplicate" className="h-8 rounded-lg px-2.5 text-sm" icon={<CopyPlus size={14} />} />
             <MenuItem label="Model notes" className="h-8 rounded-lg px-2.5 text-sm" icon={<UserPen size={14} />} />
