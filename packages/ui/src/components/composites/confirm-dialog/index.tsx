@@ -16,6 +16,8 @@ interface ConfirmDialogProps {
   open?: boolean
   /** Callback when open state changes */
   onOpenChange?: (open: boolean) => void
+  /** Override the dialog's focus restoration on close. */
+  onCloseAutoFocus?: React.ComponentProps<typeof DialogContent>['onCloseAutoFocus']
   /** Dialog title */
   title: React.ReactNode
   /** Dialog description */
@@ -45,6 +47,7 @@ interface ConfirmDialogProps {
 function ConfirmDialog({
   open,
   onOpenChange,
+  onCloseAutoFocus,
   title,
   description,
   content,
@@ -80,6 +83,7 @@ function ConfirmDialog({
       onOpenChange={(next) => (next || (!confirmLoading && !confirming.current)) && onOpenChange?.(next)}>
       <DialogContent
         guardDismiss={busy}
+        onCloseAutoFocus={onCloseAutoFocus}
         motion="fade-scale"
         showCloseButton={false}
         className={contentClassName}

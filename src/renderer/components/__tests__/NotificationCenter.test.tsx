@@ -470,6 +470,58 @@ describe('NotificationCenter bulk actions and unread-only filter', () => {
     })
   })
 
+  it('keeps keyboard focus in the drawer after cancelling or confirming bulk clear', async () => {
+    setupNotificationStore([makeRecord('11111111-1111-4111-8111-111111111111', 'First notice')])
+
+    const user = userEvent.setup()
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <NotificationCenterProvider>
+          <NotificationCenterButton />
+        </NotificationCenterProvider>
+      </SWRConfig>
+    )
+
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Notifications' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    const drawer = await screen.findByRole('dialog', { name: 'Notification center' })
+    const selectNotice = await within(drawer).findByRole('checkbox', { name: 'Select First notice' })
+    selectNotice.focus()
+    await user.keyboard(' ')
+    const clearButton = within(drawer).getByRole('button', { name: 'Clear' })
+    await user.tab({ shift: true })
+    expect(clearButton).toHaveFocus()
+
+    const confirmationName = 'Clear selected notifications'
+    await user.keyboard('{Enter}')
+    await screen.findByRole('dialog', { name: confirmationName })
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(clearButton).toHaveFocus())
+
+    await user.keyboard('{Enter}')
+    const cancelDialog = await screen.findByRole('dialog', { name: confirmationName })
+    expect(within(cancelDialog).getByRole('button', { name: 'Cancel' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(clearButton).toHaveFocus())
+
+    await user.keyboard('{Enter}')
+    const confirmDialog = await screen.findByRole('dialog', { name: confirmationName })
+    await user.tab()
+    expect(within(confirmDialog).getByRole('button', { name: 'Clear' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+
+    expect(await within(drawer).findByText('No notifications')).toBeVisible()
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: confirmationName })).not.toBeInTheDocument()
+      expect(clearButton).not.toBeInTheDocument()
+      expect(drawer.contains(document.activeElement)).toBe(true)
+    })
+    await user.tab()
+    expect(drawer).toBeVisible()
+    expect(drawer.contains(document.activeElement)).toBe(true)
+  })
+
   it('persists mark-all-as-read state across drawer reopen without removing notifications', async () => {
     setupNotificationStore([
       makeRecord('11111111-1111-4111-8111-111111111111', 'Alpha notice', { createdAt: 200 }),

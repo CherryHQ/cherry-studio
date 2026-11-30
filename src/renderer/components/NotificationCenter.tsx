@@ -1,5 +1,16 @@
 import { Bell, CalendarClock, Check, ChevronRight } from 'lucide-react'
-import { createContext, lazy, Suspense, use, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  lazy,
+  Suspense,
+  use,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -256,11 +267,13 @@ function NotificationItem({
 
 function NotificationList({
   requestedId,
+  drawerTitleRef,
   onNavigate,
   onDismissRequested,
   onConfirmDialogOpenChange
 }: {
   requestedId: string | null
+  drawerTitleRef: RefObject<HTMLHeadingElement | null>
   onNavigate: () => void
   onDismissRequested: () => void
   onConfirmDialogOpenChange: (open: boolean) => void
@@ -268,6 +281,7 @@ function NotificationList({
   const { t } = useTranslation()
   const selectAllId = useId()
   const unreadOnlyId = useId()
+  const clearButtonRef = useRef<HTMLButtonElement>(null)
   const [unreadOnly, setUnreadOnly] = useState(false)
   const [expandedUnreadIds, setExpandedUnreadIds] = useState<Set<string>>(() => new Set())
   const [prevRequestedId, setPrevRequestedId] = useState(requestedId)
@@ -461,6 +475,7 @@ function NotificationList({
               {t('notification.center.mark_selected_read')}
             </Button>
             <Button
+              ref={clearButtonRef}
               type="button"
               variant="ghost"
               size="sm"
@@ -520,6 +535,11 @@ function NotificationList({
       <ConfirmDialog
         open={confirmClearOpen}
         onOpenChange={updateConfirmClearOpen}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          const target = clearButtonRef.current ?? drawerTitleRef.current
+          target?.focus()
+        }}
         title={t('notification.center.clear_confirm_title')}
         description={t('notification.center.clear_confirm_description', { count: selectedVisibleIds.length })}
         confirmText={t('notification.center.clear_selected')}
@@ -587,6 +607,7 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
   const [requestedId, setRequestedId] = useState<string | null>(null)
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
   const returnFocus = useRef(false)
+  const drawerTitleRef = useRef<HTMLHeadingElement>(null)
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null)
   const { data: unread, refetch } = useQuery('/notifications/unread-count')
   const { trigger: markAllRead, isLoading: markingAllRead } = useMutation('POST', '/notifications/read-all', {
@@ -685,7 +706,9 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
             }
           }}>
           <div className="flex shrink-0 items-center gap-2 px-6 pt-3 pb-1">
-            <DrawerTitle className="mr-auto text-sm font-medium">{t('notification.center.title')}</DrawerTitle>
+            <DrawerTitle ref={drawerTitleRef} tabIndex={-1} className="mr-auto text-sm font-medium">
+              {t('notification.center.title')}
+            </DrawerTitle>
             <Button
               variant="ghost"
               size="sm"
@@ -703,6 +726,7 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
           </div>
           <NotificationList
             requestedId={requestedId}
+            drawerTitleRef={drawerTitleRef}
             onNavigate={() => changeOpen(false)}
             onDismissRequested={() => setRequestedId(null)}
             onConfirmDialogOpenChange={setConfirmDialogOpen}

@@ -3621,6 +3621,7 @@
   "notes.upload_success": "Poznámka byla úspěšně nahrána",
   "notification.assistant": "Odpověď asistenta",
   "notification.center.activation_failed": "Toto oznámení nelze otevřít. Jeho cíl už možná neexistuje.",
+  "notification.center.clear_confirm_description_few": "Odstranit {{count}} vybraná oznámení? Vymazaná oznámení se znovu nezobrazí.",
   "notification.center.clear_confirm_description_one": "Odstranit {{count}} vybrané oznámení? Vymazaná oznámení se znovu nezobrazí.",
   "notification.center.clear_confirm_description_other": "Odstranit {{count}} vybraných oznámení? Vymazaná oznámení se znovu nezobrazí.",
   "notification.center.clear_confirm_title": "Vymazat vybraná oznámení",
