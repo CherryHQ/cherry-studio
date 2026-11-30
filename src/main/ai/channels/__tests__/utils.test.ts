@@ -11,6 +11,23 @@ describe('splitMessage', () => {
     expect(splitMessage('hello 😀', 100)).toEqual(['hello 😀'])
   })
 
+  it.each([
+    'if ready:\n    activate()',
+    'settings:\r\n  timeout: 30',
+    'first paragraph\n\n\tsecond paragraph',
+    '0123456789    indented line'
+  ])('preserves separators and indentation when splitting %j', (text) => {
+    const chunks = splitMessage(text, 10)
+    expect(chunks.join('')).toBe(text)
+    expect(chunks.every((chunk) => chunk.length <= 10 && chunk.trim().length > 0)).toBe(true)
+  })
+
+  it('does not send standalone blank chunks when whitespace exceeds the message limit', () => {
+    const chunks = splitMessage(`a${' '.repeat(25)}b`, 10)
+    expect(chunks).toHaveLength(2)
+    expect(chunks.every((chunk) => chunk.trim().length > 0 && chunk.length <= 10)).toBe(true)
+  })
+
   it('does not split a surrogate pair when falling back to a hard cut', () => {
     // CJK text has no spaces, so the hard-cut fallback is the only option. Place
     // an emoji straddling the limit (9 CJK chars = indices 0-8, emoji at 9-10).

@@ -1,32 +1,31 @@
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
-/**
- * Split a long message into chunks that respect paragraph/line boundaries.
- * Used by all channel adapters — each passes its own platform max length.
- */
+/** Split outbound text at paragraph, line or word boundaries while preserving indentation. */
 export function splitMessage(text: string, maxLength: number): string[] {
   if (text.length <= maxLength) return [text]
 
   const chunks: string[] = []
   let remaining = text
 
-  while (remaining.length > 0) {
-    if (remaining.length <= maxLength) {
-      chunks.push(remaining)
-      break
+  while (remaining.length > maxLength) {
+    const prefix = remaining.slice(0, clampSurrogateBoundary(remaining, maxLength))
+    let end = prefix.length
+    const firstNonWhitespace = prefix.search(/\S/)
+    if (firstNonWhitespace !== -1) {
+      // Keep the separator with the preceding text. A break inside leading indentation would send a blank message.
+      for (const separator of ['\n\n', '\n', ' ']) {
+        const index = prefix.lastIndexOf(separator)
+        if (index > firstNonWhitespace) {
+          end = index + separator.length
+          break
+        }
+      }
+      chunks.push(prefix.slice(0, end))
     }
-
-    let splitIndex = remaining.lastIndexOf('\n\n', maxLength)
-    if (splitIndex <= 0) splitIndex = remaining.lastIndexOf('\n', maxLength)
-    if (splitIndex <= 0) splitIndex = remaining.lastIndexOf(' ', maxLength)
-    // No whitespace boundary within maxLength (e.g. CJK text, which has no
-    // spaces): fall back to a hard cut, but never split a surrogate pair.
-    if (splitIndex <= 0) splitIndex = clampSurrogateBoundary(remaining, maxLength)
-
-    chunks.push(remaining.slice(0, splitIndex))
-    remaining = remaining.slice(splitIndex).replace(/^\n+/, '').trimStart()
+    remaining = remaining.slice(end)
   }
 
+  if (remaining.trim()) chunks.push(remaining)
   return chunks
 }
 
