@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { preferenceService } from '@data/PreferenceService'
-import { getAppEdition } from '@renderer/utils/appEdition'
+import { appEditionService } from '@renderer/services/AppEditionService'
 
 import { prepareWindow } from '../prepareWindow'
 
@@ -19,13 +19,35 @@ describe('prepareWindow', () => {
     vi.clearAllMocks()
   })
 
+  it('lets a window start without requesting an edition it does not use', async () => {
+    await prepareWindow({ preference: ['app.language'] })
+
+    expect(window.api.ipcApi.request).not.toHaveBeenCalled()
+  })
+
+  it('starts with the default edition when the snapshot is unavailable and still receives updates', async () => {
+    vi.resetModules()
+    const { prepareWindow: prepareFreshWindow } = await import('../prepareWindow')
+    const { appEditionService: freshEditionService } = await import('@renderer/services/AppEditionService')
+    vi.mocked(window.api.ipcApi.request).mockRejectedValueOnce(new Error('Unknown IpcApi route: app.edition.get'))
+
+    await prepareFreshWindow({ preference: 'all', appEdition: true })
+    expect(freshEditionService.getEdition()).toBe('global')
+
+    const onRegionChanged = vi
+      .mocked(window.api.ipcApi.on)
+      .mock.calls.find(([event]) => event === 'app.edition_changed')?.[1]
+    onRegionChanged?.('cn')
+    expect(freshEditionService.getEdition()).toBe('cn')
+  })
+
   it('uses the latest main-process region when it changes during renderer startup', async () => {
     let replyWithSnapshot!: (result: { ok: true; data: 'global' }) => void
     vi.mocked(window.api.ipcApi.request).mockImplementationOnce(
       () => new Promise((resolve) => (replyWithSnapshot = resolve))
     )
 
-    const pending = prepareWindow({ preference: 'all' })
+    const pending = prepareWindow({ preference: 'all', appEdition: true })
     const onRegionChanged = vi
       .mocked(window.api.ipcApi.on)
       .mock.calls.find(([event]) => event === 'app.edition_changed')?.[1]
@@ -34,7 +56,7 @@ describe('prepareWindow', () => {
     replyWithSnapshot({ ok: true, data: 'global' })
     await pending
 
-    expect(getAppEdition()).toBe('cn')
+    expect(appEditionService.getEdition()).toBe('cn')
   })
 
   it("warms the full preference cache and initializes i18n for preference: 'all'", async () => {

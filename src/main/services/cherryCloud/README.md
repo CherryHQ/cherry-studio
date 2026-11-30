@@ -35,15 +35,17 @@ records the preservation boundary, deliberate fixes and offline verification lim
 
 ## Desktop region
 
-The desktop client derives the effective region from an existing account's trusted
-stored API origin. A signed request stays bound to that session's origin.
-An older session without an origin requires sign-in. Signed-out startup
-and sign-out infer the region from current system settings. Each sign-in asks
-Config Service to resolve the region and uses system settings if the request
-fails. The result determines the origin for that authorization and exchange.
-After sign-in succeeds, the credential file stores the session origin and the
-running app adopts its region.
+`DesktopRegionService` owns the effective region. Startup and session restoration
+use the same Cloud origin policy. A configured origin override accepts only
+sessions stored for that origin. A trusted, unexpired session with a known region
+supplies the startup region. Signed-out startup and sign-out use current system
+settings.
 
+Sign-in uses the configured origin when provided. Otherwise it asks Config
+Service for a region and falls back to system settings if the request fails.
+The selected origin binds authorization and exchange. After sign-in succeeds,
+the credential file stores the session origin and the desktop adopts its region
+when known.
 
 ## AMD entry
 

@@ -17,9 +17,9 @@ import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import SendMessageButton from '@renderer/components/SendMessageButton'
 import { useTabInputFocus } from '@renderer/hooks/tab'
+import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
-import { useAppEdition } from '@renderer/utils/appEdition'
 import {
   getComposerShortcutLabel,
   matchesComposerShortcut,

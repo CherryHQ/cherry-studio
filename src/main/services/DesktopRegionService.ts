@@ -6,13 +6,10 @@ import * as z from 'zod'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import {
-  type CherryAccountCredentials,
-  cherryAccountCredentialStore,
-  getAccountEdition
-} from '@main/services/cherryCloud/CherryAccountCredentialStore'
-import { getAppEdition, setRuntimeAppEdition } from '@main/utils/appEdition'
 import type { AppEdition } from '@shared/types/appEdition'
+
+import { type CherryAccountCredentials, cherryAccountCredentialStore } from './cherryCloud/CherryAccountCredentialStore'
+import { getAccountEdition, getTrustedStoredCloudOrigin } from './cherryCloud/cloudOrigin'
 
 const logger = loggerService.withContext('DesktopRegionService')
 const RESPONSE_LIMIT = 32 * 1024
@@ -55,6 +52,7 @@ function getSystemEdition(): AppEdition {
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['ProxyService'])
 export class DesktopRegionService extends BaseService {
+  private edition: AppEdition = 'global'
   private startupCredentials: CherryAccountCredentials | null | undefined
 
   protected onInit(): void {
@@ -63,9 +61,9 @@ export class DesktopRegionService extends BaseService {
       this.startupCredentials = undefined
     })
     const session = this.startupCredentials?.session
-    const accountEdition =
-      session && session.sessionExpiresAt > Date.now() ? getAccountEdition(session.apiOrigin) : undefined
-    setRuntimeAppEdition(accountEdition ?? getSystemEdition())
+    const origin =
+      session && session.sessionExpiresAt > Date.now() ? getTrustedStoredCloudOrigin(session.apiOrigin) : undefined
+    this.edition = getAccountEdition(origin) ?? getSystemEdition()
   }
 
   takeStartupCredentials(): CherryAccountCredentials | null {
@@ -80,9 +78,13 @@ export class DesktopRegionService extends BaseService {
     return edition ?? getSystemEdition()
   }
 
+  getEdition(): AppEdition {
+    return this.edition
+  }
+
   setEdition(edition: AppEdition): void {
-    if (getAppEdition() === edition) return
-    setRuntimeAppEdition(edition)
+    if (this.edition === edition) return
+    this.edition = edition
     application.get('IpcApiService').broadcast('app.edition_changed', edition)
   }
 

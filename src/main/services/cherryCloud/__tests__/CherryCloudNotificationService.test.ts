@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import type * as LifecycleModule from '@main/core/lifecycle'
 import { t } from '@main/i18n'
+import { cherryCloudHandlers } from '@main/ipc/handlers/cherryCloud'
 import type { CherryCloudStatus } from '@shared/ipc/schemas/cherryCloud'
 
-const edition = vi.hoisted(() => ({ current: 'cn' as 'cn' | 'global' }))
-vi.mock('@main/utils/appEdition', () => ({ getAppEdition: () => edition.current }))
+const edition = { current: 'cn' as 'cn' | 'global' }
 
 const { publish } = vi.hoisted(() => ({
   publish: vi.fn<(input: unknown, options?: { recordOnly?: boolean }) => Promise<boolean>>(async () => true)
@@ -113,6 +113,7 @@ beforeEach(() => {
     authenticatedFetch,
     refreshAccount
   })
+  MockApplicationUtils.setService('DesktopRegionService', { getEdition: () => edition.current })
   MockApplicationUtils.setService('NotificationService', { publish })
 })
 
@@ -137,8 +138,11 @@ describe('CherryCloudNotificationService', () => {
   it('builds a baseline on the first connection and refreshes the account on ready', async () => {
     const stream = eventStream()
     reply('/api/v1/notifications/stream', stream.response)
-    await start()
+    const service = await start()
+    MockApplicationUtils.setService('CherryCloudNotificationService', service)
+    const getActive = () => cherryCloudHandlers['cherry_cloud.notifications.active.get'](undefined, { senderId: null })
 
+    await expect(getActive()).resolves.toBe(false)
     await vi.waitFor(() => expect(requestedPaths()).toEqual(['/api/v1/notifications/stream']))
     expect(authenticatedFetch.mock.calls[0][1]).toMatchObject({ headers: { Accept: 'text/event-stream' } })
     stream.send('ready', { cursor: 'c-0' })
@@ -146,6 +150,7 @@ describe('CherryCloudNotificationService', () => {
     await vi.waitFor(() => expect(refreshesAnnounced()).toBe(1))
     expect(refreshAccount).toHaveBeenCalledOnce()
     expect(storedCursor()).toBe('c-0')
+    await expect(getActive()).resolves.toBe(true)
   })
 
   it('refreshes once per notification id and still advances the cursor for duplicates', async () => {

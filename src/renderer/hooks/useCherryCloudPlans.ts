@@ -2,9 +2,9 @@ import { useCallback, useMemo } from 'react'
 import useSWR from 'swr'
 
 import { usePersistCache } from '@data/hooks/useCache'
+import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import { useCherryCloudReceipt } from '@renderer/hooks/useCherryCloudReceipt'
-import { useAppEdition } from '@renderer/utils/appEdition'
 
 /** Plans preserve last-known paid display; current entitlement decisions also require isPlansReady. */
 export function useCherryCloudPlans(enabled = true) {

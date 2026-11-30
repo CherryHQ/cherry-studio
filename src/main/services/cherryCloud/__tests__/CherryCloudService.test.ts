@@ -95,6 +95,7 @@ vi.mock('@application', async () => {
     MainWindowService: { showMainWindow: mocks.showMainWindow },
     WindowManager: { getWindow: mocks.windowLookup },
     DesktopRegionService: {
+      getEdition: () => mocks.appEdition,
       setEdition: mocks.setEdition,
       resetToSystemEdition: mocks.resetToSystemEdition,
       takeStartupCredentials: mocks.takeStartupCredentials,
@@ -103,10 +104,6 @@ vi.mock('@application', async () => {
   }
   return mockApplicationFactory(overrides)
 })
-
-vi.mock('@main/utils/appEdition', () => ({
-  getAppEdition: () => mocks.appEdition
-}))
 
 vi.mock('electron', () => ({
   app: {

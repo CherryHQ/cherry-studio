@@ -18,7 +18,6 @@ import {
   Signal
 } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
-import { getAppEdition } from '@main/utils/appEdition'
 import { CHERRY_CLOUD_MODEL_GROUP, CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import {
   createUniqueModelId,
@@ -42,8 +41,14 @@ import {
 import type { WindowId } from '@shared/ipc/types'
 import { Sequencer } from '@shared/utils/async'
 
-import { cherryAccountCredentialStore, CLOUD_API_ORIGINS, getAccountEdition } from './CherryAccountCredentialStore'
+import { cherryAccountCredentialStore } from './CherryAccountCredentialStore'
 import { CherryCloudLoopbackCallback } from './CherryCloudLoopbackCallback'
+import {
+  CLOUD_API_ORIGINS,
+  getAccountEdition,
+  getTrustedStoredCloudOrigin,
+  resolveConfiguredCloudOrigin
+} from './cloudOrigin'
 import {
   accountSnapshotSchema,
   accountPlansSchema,
@@ -115,13 +120,8 @@ function emptyState(): CherryCloudState {
   return { device: null, pending: null, session: null }
 }
 
-function resolveConfiguredCloudOrigin(): string | undefined {
-  const configuredOrigin = import.meta.env.MAIN_VITE_CHERRY_CLOUD_API_ORIGIN?.trim()
-  return configuredOrigin ? new URL(configuredOrigin).origin : undefined
-}
-
 export function resolveCherryCloudApiOrigin(): string {
-  return resolveConfiguredCloudOrigin() ?? CLOUD_API_ORIGINS[getAppEdition()]
+  return resolveConfiguredCloudOrigin() ?? CLOUD_API_ORIGINS[application.get('DesktopRegionService').getEdition()]
 }
 
 function platformName(): 'darwin' | 'windows' | 'linux' {
@@ -1671,13 +1671,8 @@ export class CherryCloudService extends BaseService {
     if (!stored) return
 
     const device = { publicKey: stored.devicePublicKey, privateKey: stored.devicePrivateKey }
-    let apiOrigin = stored.session?.apiOrigin
-    if (apiOrigin) {
-      const configuredOrigin = resolveConfiguredCloudOrigin()
-      const trusted = configuredOrigin ? apiOrigin === configuredOrigin : getAccountEdition(apiOrigin) !== undefined
-      if (!trusted) apiOrigin = undefined
-    }
-    const session = apiOrigin ? stored.session : null
+    const session = stored.session
+    const apiOrigin = getTrustedStoredCloudOrigin(session?.apiOrigin)
 
     this.cloudState = {
       device,
