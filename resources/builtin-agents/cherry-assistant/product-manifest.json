@@ -897,8 +897,8 @@
     }
   ],
   "providers": {
-    "version": "c784da2f7a4b379c",
-    "count": 69,
+    "version": "7f8117d6df986d73",
+    "count": 70,
     "entries": [
       {
         "id": "cherryin",
@@ -1171,6 +1171,10 @@
       {
         "id": "minimax-global",
         "name": "minimax-global"
+      },
+      {
+        "id": "commandcode",
+        "name": "Command Code"
       },
       {
         "id": "morse",
