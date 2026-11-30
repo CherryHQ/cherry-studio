@@ -32,6 +32,7 @@ import {
   recoveryIndex,
   type PiDurableThreadHandle
 } from '../src'
+import { conversationId } from '../src/behavior/history'
 
 function confirmed<T>(result: OperationResult<T>): T {
   if (result.status !== 'confirmed') throw new Error(result.error.message)
@@ -156,7 +157,7 @@ it('reads a completed goal from its saved native branch and never projects it in
     }
   })
   await runtime.durable.commit(
-    (tx) => tx.appendEntry(Number(active.thread.id) as Parameters<typeof tx.appendEntry>[0], record),
+    (tx) => tx.appendEntry(conversationId(active.thread.id), { ...record, data: copyJson(record.data) }),
     BACKGROUND_CONTEXT
   )
   confirmed(await runtime.shutdown())
