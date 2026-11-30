@@ -102,7 +102,6 @@ const MessageMenuBar: FC<Props> = (props) => {
       acquireMessageCaptureLease: messageMountLease?.acquireMessageMountLease,
       getRenderedMessageElement: messageMountLease?.getRenderedMessageElement,
       mainTextContent,
-      singleDollarMath: renderConfig.mathEnableSingleDollar,
       selection,
       menuConfig,
       copied,
@@ -146,7 +145,6 @@ const MessageMenuBar: FC<Props> = (props) => {
       messageParts,
       onStartEditing,
       onSelectContext,
-      renderConfig.mathEnableSingleDollar,
       selection,
       setCopied,
       t,
@@ -160,9 +158,13 @@ const MessageMenuBar: FC<Props> = (props) => {
 
   const executeAction = useCallback(
     async (action: MessageMenuBarResolvedAction) => {
-      await executeMessageMenuBarAction(action.id, actionContext)
+      const context =
+        action.id === 'export.share-image'
+          ? { ...actionContext, singleDollarMath: renderConfig.mathEnableSingleDollar }
+          : actionContext
+      await executeMessageMenuBarAction(action.id, context)
     },
-    [actionContext]
+    [actionContext, renderConfig.mathEnableSingleDollar]
   )
 
   return (
