@@ -40,7 +40,12 @@
  * Caller-owned gateway tools remain the caller's validation responsibility.
  */
 
-import type { JSONSchema7, JSONSchema7Definition, LanguageModelV3CallOptions } from '@ai-sdk/provider'
+import {
+  InvalidArgumentError,
+  type JSONSchema7,
+  type JSONSchema7Definition,
+  type LanguageModelV3CallOptions
+} from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 
 import { definePlugin } from '@cherrystudio/ai-core'
@@ -63,6 +68,8 @@ const GEMINI_UNSUPPORTED = new Set(['propertyNames', 'additionalProperties'])
 /** Gemini-backed chat relays may reject record key constraints. */
 const CHAT_GEMINI_UNSUPPORTED = new Set(['propertyNames'])
 
+const CHERRYIN_CHAT_MAX_TOOL_STRING_LENGTH = 10_000
+
 /** Outside the strict-mode subset (`format`, `enum`, `const` stay). */
 const STRICT_UNSUPPORTED = new Set([
   ...ALWAYS_UNSUPPORTED,
@@ -79,7 +86,14 @@ const STRICT_UNSUPPORTED = new Set([
 ])
 
 /** Keys whose value is a map of schemas — recurse into the values, never filter the keys. */
-const SCHEMA_MAPS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas'])
+const SCHEMA_MAPS = new Set([
+  'properties',
+  'patternProperties',
+  '$defs',
+  'definitions',
+  'dependentSchemas',
+  'dependencies'
+])
 /** Keys whose value is an array of schemas. */
 const SCHEMA_LISTS = new Set(['allOf', 'anyOf', 'oneOf', 'prefixItems'])
 /** Keys whose value is a schema (`items` may also be an array of schemas in draft-07). */
@@ -95,13 +109,15 @@ const SCHEMA_VALUES = new Set([
   'else'
 ])
 
+type MapSchemaNode = (node: JSONSchema7, original: JSONSchema7) => JSONSchema7
+
 /**
  * Recurses only through schema-bearing keys, applying `mapNode` to every
  * schema node bottom-up — so a *property named* `minimum` survives while the
  * `minimum` **keyword** is only ever seen as a plain value. Returns the same
  * reference when nothing changed.
  */
-function mapSchemas(schema: JSONSchema7Definition, mapNode: (node: JSONSchema7) => JSONSchema7): JSONSchema7Definition {
+function mapSchemas(schema: JSONSchema7Definition, mapNode: MapSchemaNode): JSONSchema7Definition {
   if (typeof schema !== 'object' || schema === null) return schema
 
   const result: Record<string, unknown> = {}
@@ -118,12 +134,12 @@ function mapSchemas(schema: JSONSchema7Definition, mapNode: (node: JSONSchema7) 
     if (next !== value) changed = true
     result[key] = next
   }
-  const mapped = mapNode(result)
+  const mapped = mapNode(result, schema)
   if (mapped !== (result as JSONSchema7)) changed = true
   return changed ? mapped : schema
 }
 
-function mapSchemaList(list: unknown[], mapNode: (node: JSONSchema7) => JSONSchema7): unknown[] {
+function mapSchemaList(list: unknown[], mapNode: MapSchemaNode): unknown[] {
   let changed = false
   const next = list.map((item) => {
     const mapped = mapSchemas(item as JSONSchema7Definition, mapNode)
@@ -135,7 +151,7 @@ function mapSchemaList(list: unknown[], mapNode: (node: JSONSchema7) => JSONSche
 
 function mapSchemaMap(
   map: Record<string, JSONSchema7Definition>,
-  mapNode: (node: JSONSchema7) => JSONSchema7
+  mapNode: MapSchemaNode
 ): Record<string, JSONSchema7Definition> {
   let changed = false
   const next: Record<string, JSONSchema7Definition> = {}
@@ -345,6 +361,35 @@ function hasIncompatibleGeminiArray(schema: JSONSchema7Definition): boolean {
   })
 }
 
+function normalizeCherryInToolMaxLength(schema: JSONSchema7Definition, toolName: string): JSONSchema7Definition {
+  let hasReference = false
+  const normalized = mapSchemas(schema, (node, original) => {
+    hasReference ||= node.$ref !== undefined
+    if (node.not !== original.not || node.if !== original.if || node.oneOf !== original.oneOf) {
+      throw new InvalidArgumentError({
+        argument: 'maxLength',
+        message: `Tool "${toolName}" has a maxLength above 10000 inside not, if, or oneOf that cannot be removed safely.`
+      })
+    }
+    const { maxLength, ...rest } = node
+    if (maxLength === undefined) return node
+    if (!Number.isInteger(maxLength) || maxLength < 0) {
+      throw new InvalidArgumentError({
+        argument: 'maxLength',
+        message: `Tool "${toolName}" has an invalid maxLength. Expected a non-negative integer.`
+      })
+    }
+    return maxLength > CHERRYIN_CHAT_MAX_TOOL_STRING_LENGTH ? rest : node
+  })
+  if (hasReference && normalized !== schema) {
+    throw new InvalidArgumentError({
+      argument: 'maxLength',
+      message: `Tool "${toolName}" has a maxLength above 10000 in a schema with references that cannot be removed safely.`
+    })
+  }
+  return normalized
+}
+
 function normalizeToolSchemas(params: LanguageModelV3CallOptions, scope: RequestScope): LanguageModelV3CallOptions {
   const tools = params.tools
   if (!tools) return params
@@ -357,6 +402,8 @@ function normalizeToolSchemas(params: LanguageModelV3CallOptions, scope: Request
     scope.model &&
     (scope.model.apiModelId || isUniqueModelId(scope.model.id)) &&
     isGeminiModel(scope.model)
+  const isCherryInChatEndpoint =
+    scope.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS && scope.sdkConfig.providerId === 'cherryin-chat'
   const isResponsesEndpoint = scope.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES
 
   let changed = false
@@ -376,6 +423,7 @@ function normalizeToolSchemas(params: LanguageModelV3CallOptions, scope: Request
     }
     const keywords = tool.strict === true ? STRICT_UNSUPPORTED : new Set(ALWAYS_UNSUPPORTED)
     inputSchema = stripKeywords(inputSchema, keywords)
+    if (isCherryInChatEndpoint) inputSchema = normalizeCherryInToolMaxLength(inputSchema, tool.name)
     inputSchema = stripIncompatibleSchemaPatterns(inputSchema)
     if (isGeminiEndpoint) inputSchema = stripKeywords(inputSchema, GEMINI_UNSUPPORTED)
     if (isGeminiEndpoint || isChatGeminiModel) {

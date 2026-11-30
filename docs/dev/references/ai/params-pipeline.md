@@ -73,7 +73,9 @@ and removes `propertyNames` for recognizable Gemini raw model IDs, including
 custom relays. Recognition is a compatibility heuristic that leaves opaque aliases
 unrecognized. Normalization can relax the constraints sent to the provider. MCP
 tools still validate against the original schema, and gateway callers validate
-their own tools.
+their own tools. On the CherryIN Chat Completions route, the middleware omits
+`maxLength` above 10000 where it can safely relax the outgoing constraint. An
+invalid or unsafe declaration identifies the tool and keyword.
 
 On `google-generate-content`, any tool `enum` or `const` the Google adapter would
 still reject moves into the description with a warning naming the tool, so one

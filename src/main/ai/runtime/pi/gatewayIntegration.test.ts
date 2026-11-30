@@ -2262,6 +2262,47 @@ describe('native Pi through the production gateway', () => {
     })
   })
 
+  it('streams a caller-owned non-strict tool through the CherryIN Chat Completions gateway', async () => {
+    dbh.db
+      .update(userProviderTable)
+      .set({
+        presetProviderId: 'cherryin',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
+            adapterFamily: 'cherryin'
+          }
+        }
+      })
+      .where(eq(userProviderTable.providerId, 'port'))
+      .run()
+    const toolParameters = () =>
+      (requests.at(-1)?.tools as Array<{ function: { parameters: typeof parameters } }> | undefined)?.[0].function
+        .parameters
+    const parameters = { type: 'object', properties: { script: { type: 'string', maxLength: 10_001 } } }
+    rejectUpstream = () =>
+      (toolParameters()?.properties.script.maxLength ?? 0) > 10_000
+        ? { message: "tools[0].parameters: 'maxLength' must not exceed 10000.", code: 'invalid_request_error' }
+        : undefined
+    const transport = mocks.gatewayService!.createAgentObjectTransports({ sessionId: 'session' })['openai-completions']
+    const response = await transport(
+      {
+        model: 'port:wire-model',
+        messages: [{ role: 'user', content: 'Hello' }],
+        tools: [{ type: 'function', function: { name: 'workflow', parameters, strict: false } }],
+        stream: true
+      },
+      {}
+    )
+
+    const events: unknown[] = []
+    for await (const event of response.events) events.push(event)
+    expect(JSON.stringify(events)).toContain('Model answer')
+    expect(requests).toHaveLength(1)
+    expect(toolParameters()?.properties.script).toEqual({ type: 'string' })
+    expect(parameters.properties.script.maxLength).toBe(10_001)
+  })
+
   function directObjectCall(signal?: AbortSignal, onRetryEvent?: (event: RetryPartData) => void) {
     const transports = mocks.gatewayService!.createAgentObjectTransports({ sessionId: 'session', onRetryEvent })
     return transports['openai-completions'](
