@@ -1,4 +1,4 @@
-import { deepseekFiles } from './deepseek'
+import { KNOWN_FRAGMENT_TYPES, deepseekFiles } from './deepseek'
 import { openDeepseekArchive } from './deepseekArchive'
 import { deepseekContent } from './deepseekContent'
 import type { ConversationImporter, ImportArchive, ImportMessageNode } from './types'
@@ -17,17 +17,18 @@ export class DeepSeekImporter implements ConversationImporter {
         let messages = 0
         const missingFiles: string[] = []
         for (const item of archive.index) {
+          let source: Awaited<ReturnType<typeof archive.load>>
           try {
-            const source = await archive.load(item.id)
-            messages += source.messages.length
-            if (messages > 100_000) throw new Error('DeepSeek archive has too many messages')
-            for (const attachment of deepseekFiles(source))
-              if (attachment.export_path === null) missingFiles.push(attachment.file_name)
+            source = await archive.load(item.id)
           } catch {
             // One malformed conversation must not block preview of the rest.
             // Failures are reported per conversation during import.
             continue
           }
+          messages += source.messages.length
+          if (messages > 100_000) throw new Error('DeepSeek archive has too many messages')
+          for (const attachment of deepseekFiles(source))
+            if (attachment.export_path === null) missingFiles.push(attachment.file_name)
         }
         return { messages, missingFiles }
       },
@@ -42,6 +43,36 @@ export class DeepSeekImporter implements ConversationImporter {
         for (const message of source.messages) {
           context.signal.throwIfAborted()
           const content = await deepseekContent(message, archive.read, context.files, context.saveFile)
+          const missingFiles = message.fragments.flatMap((part) =>
+            part.type === 'FILE' && 'files' in part && Array.isArray((part as { files?: unknown }).files)
+              ? (
+                  part as {
+                    files: Array<{
+                      id: string
+                      file_name: string
+                      file_size: number
+                      export_path: string | null
+                      is_image: boolean
+                    }>
+                  }
+                ).files
+                  .filter((attachment) => attachment.export_path === null)
+                  .map((attachment) => ({
+                    id: attachment.id,
+                    name: attachment.file_name,
+                    size: attachment.file_size,
+                    isImage: attachment.is_image
+                  }))
+              : []
+          )
+          const inertFragments = message.fragments.flatMap((part) => {
+            if (part.type === 'UNKNOWN') {
+              const original = (part as { originalType?: unknown }).originalType
+              return [typeof original === 'string' ? original : 'UNKNOWN']
+            }
+            if (!KNOWN_FRAGMENT_TYPES.has(part.type)) return [part.type]
+            return []
+          })
           messages.push({
             sourceId: String(message.id),
             parentSourceId: message.parent_id === null ? null : String(message.parent_id),
@@ -54,28 +85,8 @@ export class DeepSeekImporter implements ConversationImporter {
                 messageId: String(message.id),
                 insertedAt: message.inserted_at,
                 status: message.status,
-                missingFiles: message.fragments.flatMap((part) =>
-                  part.type === 'FILE' && 'files' in part && Array.isArray((part as { files?: unknown }).files)
-                    ? (
-                        part as {
-                          files: Array<{
-                            id: string
-                            file_name: string
-                            file_size: number
-                            export_path: string | null
-                            is_image: boolean
-                          }>
-                        }
-                      ).files
-                        .filter((attachment) => attachment.export_path === null)
-                        .map((attachment) => ({
-                          id: attachment.id,
-                          name: attachment.file_name,
-                          size: attachment.file_size,
-                          isImage: attachment.is_image
-                        }))
-                    : []
-                )
+                missingFiles,
+                ...(inertFragments.length ? { inertFragments } : {})
               }
             },
             model:

@@ -417,5 +417,9 @@ describe('Agent import publication', () => {
     expect(result.error).toContain('broken')
     expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(1)
     expect(result.sessionIds).toHaveLength(1)
+    // Retry reuses the published receipt and reports the same partial completion.
+    service.start(preview.id)
+    expect(await settle(service)).toMatchObject({ status: 'completed', skipped: 1, failed: 1, remaining: 0 })
+    expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(1)
   })
 })

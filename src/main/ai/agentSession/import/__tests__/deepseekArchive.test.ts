@@ -183,3 +183,29 @@ it('tolerates stale message counts and extra session files', async () => {
     await archive.close()
   }
 })
+
+it('preserves unknown fragments through ZIP loading for inert provenance', async () => {
+  const source = conversation()
+  source.messages[0].fragments.push({ type: 'PATTERN', stage: 'agent-run' })
+  const archive = await openDeepseekArchive(await archiveFixture([], 3, source))
+  try {
+    const loaded = await archive.load('sample')
+    expect(loaded.messages[0].fragments).toContainEqual({ type: 'PATTERN', stage: 'agent-run' })
+  } finally {
+    await archive.close()
+  }
+})
+
+it('rejects object-valued ids at the archive boundary before publication', async () => {
+  const source = conversation() as unknown as Record<string, unknown>
+  source['messages'] = [
+    { id: { value: 1 }, parent_id: null, role: 'USER', inserted_at: '2026-01-01T00:00:00Z', fragments: [] },
+    { id: { value: 2 }, parent_id: { value: 1 }, role: 'ASSISTANT', inserted_at: '2026-01-01T00:00:01Z', fragments: [] }
+  ]
+  const archive = await openDeepseekArchive(await archiveFixture([], 3, source as never))
+  try {
+    await expect(archive.load('sample')).rejects.toThrow()
+  } finally {
+    await archive.close()
+  }
+})

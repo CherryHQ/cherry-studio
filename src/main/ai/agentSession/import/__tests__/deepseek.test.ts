@@ -86,4 +86,45 @@ describe('DeepSeek v3 message trees', () => {
     expect(parsed.current_message_id).toBe('2')
     expect(parsed.messages[0].role).toBe('USER')
   })
+  it('rejects object-valued ids instead of fabricating message links', () => {
+    const base = conversation()
+    expect(() =>
+      parseDeepseekConversation({
+        ...base,
+        messages: [
+          { ...message(1, null, 'USER', 'hi'), id: { value: 1 } as unknown as string },
+          { ...message(2, 1, 'ASSISTANT', 'ok'), parent_id: { value: 1 } as unknown as string }
+        ]
+      })
+    ).toThrow()
+    expect(() =>
+      parseDeepseekConversation({
+        ...base,
+        messages: [
+          { ...message(1, null, 'USER', 'hi'), id: { value: 1 } as unknown as string },
+          { ...message(2, null, 'ASSISTANT', 'ok'), parent_id: { value: 2 } as unknown as string }
+        ]
+      })
+    ).toThrow()
+  })
+  it('maps malformed known fragments to inert UNKNOWN without aborting', () => {
+    const parsed = parseDeepseekConversation({
+      ...conversation(),
+      current_message_id: '1',
+      messages: [
+        {
+          ...message(1, null, 'USER', 'hi'),
+          fragments: [
+            { type: 'FILE', files: [null] },
+            { type: 'TOOL_SEARCH', results: ['bad'] }
+          ]
+        }
+      ]
+    })
+    expect(parsed.messages).toHaveLength(1)
+    expect(parsed.messages[0].fragments).toEqual([
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'FILE' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_SEARCH' })
+    ])
+  })
 })
