@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
@@ -26,7 +26,7 @@ const goal: AgentSessionGoal = {
   }
 }
 
-it('dispatches goal controls from the collapsed bar without expanding it', async () => {
+it('dispatches the declared native commands from the goal bar', async () => {
   await i18n.changeLanguage('en-US')
   const user = userEvent.setup()
   const request = vi.mocked(window.api.ipcApi.request).mockResolvedValue({ ok: true, data: { accepted: true } })
@@ -40,7 +40,7 @@ it('dispatches goal controls from the collapsed bar without expanding it', async
   await user.click(screen.getByRole('button', { name: /^Resume$/ }))
   await user.click(screen.getByRole('button', { name: /^Clear$/ }))
 
-  expect(screen.getByRole('button', { expanded: false, name: /Verify the release checklist/ })).toBeVisible()
+  expect(screen.getByText('Verify the release checklist')).toBeVisible()
   expect(request.mock.calls).toEqual(
     ['pause', 'resume', 'clear'].map((command) => [
       'ai.agent.session.run_slash_command',
@@ -51,7 +51,6 @@ it('dispatches goal controls from the collapsed bar without expanding it', async
 
 it('shows only declared controls that apply to the current goal state', async () => {
   await i18n.changeLanguage('en-US')
-  const user = userEvent.setup()
   const sessionId = 'goal-command-availability'
   const key = AGENT_SESSION_GOAL_CACHE_KEY(sessionId)
   cacheService.setShared(key, goal)
@@ -77,14 +76,14 @@ it('shows only declared controls that apply to the current goal state', async ()
       status: { ...goal.status, phase: 'complete', canResume: false, armed: false }
     })
   )
-  await user.click(screen.getByRole('button', { expanded: false, name: /Verify the release checklist/ }))
-  expect(screen.getByRole('button', { expanded: true, name: /Completed/ })).toBeVisible()
-  expect(screen.queryByRole('button', { name: 'Start new goal' })).not.toBeInTheDocument()
+  view.rerender(<AgentGoalPanel sessionId={sessionId} active={false} subcommands={['pause', 'resume', 'clear']} />)
+  expect(screen.getByText('Completed')).toBeVisible()
+  expect(screen.getByRole('button', { name: /^Clear$/ })).toBeVisible()
+  expect(screen.getAllByRole('button')).toHaveLength(1)
 })
 
-it('renders native token accounting and only offers commands supported by the harness', async () => {
+it('keeps the goal bar to its objective, phase and controls when the harness reports details', async () => {
   await i18n.changeLanguage('en-US')
-  const user = userEvent.setup()
   const sessionId = 'native-goal-metrics'
   cacheService.setShared(AGENT_SESSION_GOAL_CACHE_KEY(sessionId), {
     contextId: 'codex-context',
@@ -93,16 +92,18 @@ it('renders native token accounting and only offers commands supported by the ha
       phase: 'active',
       canResume: false,
       objective: 'Verify the deployment',
+      roundsStarted: 1,
+      maxGoalRounds: 10,
       tokensUsed: 512,
+      costUsed: 0.12,
       budget: { tokens: 4000 }
     }
   })
   render(<AgentGoalPanel sessionId={sessionId} active={false} subcommands={['pause', 'resume', 'clear']} />)
-  await user.click(screen.getByRole('button', { name: /Verify the deployment/ }))
-  expect(screen.getByRole('button', { name: /^Pause$/ })).toBeVisible()
-  expect(screen.getByText('4,000 Tokens')).toBeVisible()
-  expect(screen.queryByText(/Round (?:undefined|0)/)).not.toBeInTheDocument()
-  expect(screen.queryByText(/Automatic continuation/)).not.toBeInTheDocument()
-  for (const name of ['Edit', 'Round limit', 'Budget'])
-    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+  const bar = within(screen.getByRole('region', { name: 'Goal Mode' }))
+  expect(bar.getByText('Verify the deployment')).toBeVisible()
+  expect(bar.getByText('Active')).toBeVisible()
+  expect(bar.getByRole('button', { name: /^Pause$/ })).toBeVisible()
+  expect(bar.getByRole('button', { name: /^Clear$/ })).toBeVisible()
+  expect(bar.queryByText(/Round|512|4,000|\$0\.12/)).not.toBeInTheDocument()
 })

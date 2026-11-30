@@ -1182,11 +1182,11 @@ Local `/goal` answers publish complete host message projections. They remain vis
 outside native model history, including when no model turn starts.
 
 A harness that marks its native `/goal` command with `goalStatus` and publishes goal snapshots
-gets a composer panel for the selected native context. The panel shows the objective, phase
-and any progress or usage reported by that harness. The controls run the native command and
-preserve the message draft. Pause, resume and clear are available on the collapsed bar when
-the harness advertises the corresponding subcommands and they apply to the goal. The
-harness reports whether the goal can resume, including when it has exhausted a round or budget limit.
+gets a composer bar with the objective and phase for the selected native context. Pause,
+resume and clear run the native command and preserve the message draft when the harness
+advertises the subcommands and they apply to the goal. The harness reports whether the
+goal can resume, including when it has exhausted a round or budget limit. Use `/goal` to
+read native details or invoke other subcommands the harness advertises.
 
 Pi and Pi Durable read committed goal facts from native history and restore without
 activating continuation. Pi Durable can read older stores that lack usage documents.
