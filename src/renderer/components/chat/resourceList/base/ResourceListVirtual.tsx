@@ -601,11 +601,21 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
   const scrollToItemRef = useRef<ScrollToVirtualItem>(null)
   const listboxRef = useRef<HTMLDivElement>(null)
   const [windowHeight, setWindowHeight] = useState(() => window.innerHeight)
-  useEffect(() => {
+  const [outerHeight, setOuterHeight] = useState<number | undefined>()
+  useLayoutEffect(() => {
     if (!scrollExpandedGroups) return
     const updateHeight = () => setWindowHeight(window.innerHeight)
+    updateHeight()
     window.addEventListener('resize', updateHeight)
-    return () => window.removeEventListener('resize', updateHeight)
+    const outer = listboxRef.current
+    const updateOuterHeight = () => setOuterHeight(outer?.clientHeight || undefined)
+    updateOuterHeight()
+    const observer = new ResizeObserver(updateOuterHeight)
+    if (outer) observer.observe(outer)
+    return () => {
+      window.removeEventListener('resize', updateHeight)
+      observer.disconnect()
+    }
   }, [scrollExpandedGroups])
   const expandedGroupIds = useMemo(
     () =>
@@ -617,9 +627,12 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
   const getGroupViewport = useCallback(
     (group: ResourceListVirtualGroupData) =>
       expandedGroupIds.has(group.id)
-        ? { label: group.label, maxHeight: Math.min(RESOURCE_LIST_DEFAULT_ROW_LAYOUT.size * 10, windowHeight / 2) }
+        ? {
+            label: group.label,
+            maxHeight: Math.min(RESOURCE_LIST_DEFAULT_ROW_LAYOUT.size * 10, windowHeight / 2, outerHeight ?? Infinity)
+          }
         : undefined,
-    [expandedGroupIds, windowHeight]
+    [expandedGroupIds, outerHeight, windowHeight]
   )
   const { handleListboxKeyDown } = useResourceListListboxNavigation({
     getItemId,

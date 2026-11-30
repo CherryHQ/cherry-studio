@@ -10,7 +10,7 @@ import { useComputed } from '@dnd-kit/react/hooks'
 import { useSortable } from '@dnd-kit/react/sortable'
 import type { ScrollToOptions } from '@tanstack/react-virtual'
 import type React from 'react'
-import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { DragDropRoot } from '@cherrystudio/ui'
@@ -48,6 +48,17 @@ type DisplayRow<TGroup, TItem, THeader, TFooter> =
     }
 
 type ScrollToItem = (itemId: UniqueIdentifier, options?: ScrollToOptions) => void
+
+type ScrollLocation =
+  | { type: 'row'; displayIndex: number }
+  | { type: 'group-viewport'; displayIndex: number; groupId: UniqueIdentifier; innerIndex: number }
+
+type PendingScroll = {
+  itemId: UniqueIdentifier
+  groupId: UniqueIdentifier
+  displayIndex: number
+  options?: ScrollToOptions
+}
 
 type BaseDynamicVirtualListProps<TGroup, TItem, THeader, TFooter> = Omit<
   DynamicVirtualListProps<GroupedSortableVirtualListRow<TGroup, TItem, THeader, TFooter>>,
@@ -866,6 +877,7 @@ function GroupItemsViewport<TRow>({
       autoHideScrollbar
       scrollHideDelay={1200}
       overscan={6}
+      positionRowsWithTop
       itemContainerStyle={itemContainerStyle}
       keepMountedIndexes={activeIndex < 0 ? [] : [activeIndex]}
       onScroll={(event) => onScroll(groupId, event.currentTarget.scrollTop)}
@@ -889,6 +901,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
     getGroupBoundaryId,
     getGroupViewport,
     scrollToItemRef,
+    scrollerProps,
     getItemId,
     renderGroupHeader,
     renderItem,
@@ -918,7 +931,9 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
   const outerListRef = useRef<DynamicVirtualListRef | null>(null)
   const viewportRefs = useRef(new Map<UniqueIdentifier, DynamicVirtualListRef>())
   const scrollOffsets = useRef(new Map<UniqueIdentifier, number>())
-  const pendingScrolls = useRef(new Map<UniqueIdentifier, { index: number; options?: ScrollToOptions }>())
+  const scrollLocationsRef = useRef(new Map<UniqueIdentifier, ScrollLocation>())
+  const pendingScrollRef = useRef<PendingScroll | null>(null)
+  const pendingFrameRef = useRef<number | null>(null)
 
   const setOuterListRef = useCallback(
     (instance: DynamicVirtualListRef | null) => {
@@ -928,25 +943,45 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
     },
     [ref]
   )
-  const flushPendingScroll = useCallback((groupId: UniqueIdentifier) => {
-    window.requestAnimationFrame(() => {
-      const instance = viewportRefs.current.get(groupId)
-      const pending = pendingScrolls.current.get(groupId)
-      if (!instance || !pending) return
-      pendingScrolls.current.delete(groupId)
-      instance.scrollToIndex(pending.index, pending.options)
-    })
+  const cancelPendingScroll = useCallback(() => {
+    if (pendingFrameRef.current !== null) window.cancelAnimationFrame(pendingFrameRef.current)
+    pendingFrameRef.current = null
+    pendingScrollRef.current = null
   }, [])
+  const schedulePendingScroll = useCallback(() => {
+    const pending = pendingScrollRef.current
+    if (!pending || pendingFrameRef.current !== null) return
+    const instance = viewportRefs.current.get(pending.groupId)
+    if (!instance) return
+
+    pendingFrameRef.current = window.requestAnimationFrame(() => {
+      pendingFrameRef.current = null
+      if (pendingScrollRef.current !== pending) return
+      const location = scrollLocationsRef.current.get(pending.itemId)
+      if (
+        viewportRefs.current.get(pending.groupId) !== instance ||
+        !location ||
+        location.type !== 'group-viewport' ||
+        location.groupId !== pending.groupId
+      ) {
+        cancelPendingScroll()
+        return
+      }
+      pendingScrollRef.current = null
+      instance.scrollToIndex(location.innerIndex, pending.options)
+    })
+  }, [cancelPendingScroll])
+  useEffect(() => cancelPendingScroll, [cancelPendingScroll])
   const registerViewport = useCallback(
     (groupId: UniqueIdentifier, instance: DynamicVirtualListRef | null) => {
       if (instance) {
         viewportRefs.current.set(groupId, instance)
-        if (pendingScrolls.current.has(groupId)) flushPendingScroll(groupId)
+        if (pendingScrollRef.current?.groupId === groupId) schedulePendingScroll()
       } else {
         viewportRefs.current.delete(groupId)
       }
     },
-    [flushPendingScroll]
+    [schedulePendingScroll]
   )
   const handleGroupScroll = useCallback((groupId: UniqueIdentifier, offset: number) => {
     scrollOffsets.current.set(groupId, offset)
@@ -1112,6 +1147,40 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
     })
     return result
   }, [displayRows, rows.length])
+  const scrollLocations = useMemo(() => {
+    const locations = new Map<UniqueIdentifier, ScrollLocation>()
+    displayRows.forEach((displayRow, displayIndex) => {
+      const entries = displayRow.type === 'row' ? [displayRow.entry] : displayRow.entries
+      entries.forEach(({ row }, innerIndex) => {
+        if (row.type !== 'item') return
+        const itemId = getItemId(row.item, row.itemIndex, row.group, row.groupIndex, row.itemIndexInGroup)
+        locations.set(
+          itemId,
+          displayRow.type === 'row'
+            ? { type: 'row', displayIndex }
+            : { type: 'group-viewport', displayIndex, groupId: getGroupId(row.group, row.groupIndex), innerIndex }
+        )
+      })
+    })
+    return locations
+  }, [displayRows, getGroupId, getItemId])
+  useLayoutEffect(() => {
+    scrollLocationsRef.current = scrollLocations
+    const pending = pendingScrollRef.current
+    if (!pending) return
+    const location = scrollLocations.get(pending.itemId)
+    if (!location || location.type !== 'group-viewport') {
+      cancelPendingScroll()
+      return
+    }
+    if (location.groupId !== pending.groupId || location.displayIndex !== pending.displayIndex) {
+      if (pendingFrameRef.current !== null) window.cancelAnimationFrame(pendingFrameRef.current)
+      pendingFrameRef.current = null
+      pendingScrollRef.current = { ...pending, groupId: location.groupId, displayIndex: location.displayIndex }
+      outerListRef.current?.scrollToIndex(location.displayIndex, pending.options)
+    }
+    schedulePendingScroll()
+  }, [cancelPendingScroll, schedulePendingScroll, scrollLocations])
   const estimateDisplayRowSize = useCallback(
     (index: number) => {
       const displayRow = displayRows[index]
@@ -1147,23 +1216,30 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
   useImperativeHandle(
     scrollToItemRef,
     () => (itemId, options) => {
-      const index = rows.findIndex(
-        (row) =>
-          row.type === 'item' &&
-          getItemId(row.item, row.itemIndex, row.group, row.groupIndex, row.itemIndexInGroup) === itemId
-      )
-      if (index < 0) return
-      const displayIndex = logicalToDisplayIndex[index]
-      const displayRow = displayRows[displayIndex]
-      if (!displayRow) return
-      outerListRef.current?.scrollToIndex(displayIndex, options)
-      if (displayRow.type !== 'group-viewport') return
-      const groupId = getGroupId(displayRow.group, displayRow.groupIndex)
-      const innerIndex = displayRow.entries.findIndex((entry) => entry.index === index)
-      pendingScrolls.current.set(groupId, { index: innerIndex, options })
-      if (viewportRefs.current.has(groupId)) flushPendingScroll(groupId)
+      cancelPendingScroll()
+      const location = scrollLocationsRef.current.get(itemId)
+      if (!location) return
+      if (location.type === 'group-viewport' && (options?.align ?? 'auto') === 'auto') {
+        const outer = outerListRef.current?.scrollElement()
+        const inner = viewportRefs.current.get(location.groupId)?.scrollElement()
+        const item = inner?.querySelector(`[data-index="${location.innerIndex}"]`)
+        if (outer && inner && item) {
+          const outerBounds = outer.getBoundingClientRect()
+          const innerBounds = inner.getBoundingClientRect()
+          const itemBounds = item.getBoundingClientRect()
+          if (
+            itemBounds.top >= Math.max(outerBounds.top, innerBounds.top) &&
+            itemBounds.bottom <= Math.min(outerBounds.bottom, innerBounds.bottom)
+          )
+            return
+        }
+      }
+      outerListRef.current?.scrollToIndex(location.displayIndex, options)
+      if (location.type !== 'group-viewport') return
+      pendingScrollRef.current = { itemId, groupId: location.groupId, displayIndex: location.displayIndex, options }
+      schedulePendingScroll()
     },
-    [displayRows, flushPendingScroll, getGroupId, getItemId, logicalToDisplayIndex, rows]
+    [cancelPendingScroll, schedulePendingScroll]
   )
   const buildRowDragData = useCallback(
     (row: GroupedSortableVirtualListRow<TGroup, TItem, THeader, TFooter>): RowDragData<TGroup, TItem> | null => {
@@ -1572,7 +1648,27 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
       <DynamicVirtualList
         {...virtualListProps}
         ref={setOuterListRef}
+        scrollerProps={
+          getGroupViewport
+            ? {
+                ...scrollerProps,
+                onWheelCapture: (event) => {
+                  cancelPendingScroll()
+                  scrollerProps?.onWheelCapture?.(event)
+                },
+                onKeyDownCapture: (event) => {
+                  cancelPendingScroll()
+                  scrollerProps?.onKeyDownCapture?.(event)
+                },
+                onPointerDownCapture: (event) => {
+                  cancelPendingScroll()
+                  scrollerProps?.onPointerDownCapture?.(event)
+                }
+              }
+            : scrollerProps
+        }
         getItemKey={getDisplayRowKey}
+        positionRowsWithTop={hasGroupViewports}
         itemContainerStyle={hasGroupViewports ? undefined : itemContainerStyle}
         keepMountedIndexes={keepMountedIndexes}
         list={displayRows}

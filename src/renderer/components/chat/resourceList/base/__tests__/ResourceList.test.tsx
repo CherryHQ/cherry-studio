@@ -1756,6 +1756,48 @@ describe('ResourceList', () => {
     expect(screen.getByText('Beta 5')).toBeInTheDocument()
   })
 
+  it('uses the current window height when group scrolling is re-enabled', () => {
+    const originalHeight = window.innerHeight
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
+    try {
+      const Provider = ResourceList.Provider<TestItem>
+      const items = Array.from({ length: 15 }, (_, index) => ({
+        id: `height-${index}`,
+        name: `Height ${index}`,
+        kind: 'topic' as const,
+        updatedAt: index
+      }))
+      const content = (enabled: boolean) => (
+        <Provider
+          items={items}
+          groupBy={() => ({ id: 'group', label: 'Group' })}
+          collapsedState={[]}
+          defaultGroupVisibleCount={5}
+          groupLoadStep={Number.POSITIVE_INFINITY}
+          groupShowMoreLabel="Show more"
+          groupCollapseLabel="Collapse">
+          <ResourceList.Frame>
+            <ResourceList.VirtualDraggableItems<TestItem>
+              scrollExpandedGroups={enabled}
+              renderItem={(item) => <ResourceList.Item item={item}>{item.name}</ResourceList.Item>}
+            />
+          </ResourceList.Frame>
+        </Provider>
+      )
+      const view = render(content(true))
+      fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+      expect(screen.getByRole('group', { name: 'Group' }).parentElement).toHaveStyle({ height: '360px' })
+
+      view.rerender(content(false))
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 300 })
+      fireEvent.resize(window)
+      view.rerender(content(true))
+      expect(screen.getByRole('group', { name: 'Group' }).parentElement).toHaveStyle({ height: '150px' })
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight })
+    }
+  })
+
   it('preserves item positions when dragging between expanded groups', async () => {
     const onReorder = vi.fn()
     const Provider = ResourceList.Provider<TestItem & { groupId: string }>
