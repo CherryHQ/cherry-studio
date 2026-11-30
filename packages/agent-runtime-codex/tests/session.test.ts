@@ -418,6 +418,13 @@ it('observes the native goal and controls it during a Plan turn without losing s
       peer.send({ id: request.id, result: { goal: { threadId: 'thread', objective: 'ship', status } } })
       await expect(updated).resolves.toBe(`ship (${status})`)
     }
+    const blocked = session.executeCommand({ name: 'goal', args: 'resume', inputId: runtimeId('resume-limited') })
+    const rejected = expect(blocked).rejects.toThrow('Codex did not resume the goal')
+    const resume = await peer.read()
+    const limited = { ...savedGoal, status: 'budgetLimited' }
+    peer.send({ id: resume.id, result: { goal: limited } })
+    await rejected
+    expect(events.at(-1)).toEqual({ type: 'goal-status', goal: limited })
     const clearing = session.executeCommand({ name: 'goal', args: 'clear', inputId: runtimeId('clear') })
     const clear = await peer.read()
     expect(clear).toMatchObject({ method: 'thread/goal/clear', params: { threadId: 'thread', origin: 'user' } })

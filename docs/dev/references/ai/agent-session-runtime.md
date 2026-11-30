@@ -1185,13 +1185,16 @@ A harness that marks its native `/goal` command with `goalStatus` and publishes 
 gets a composer panel for the selected native context. The panel shows the objective, phase
 and any progress or usage reported by that harness. The controls run the native command and
 preserve the message draft. Pause, resume and clear are available on the collapsed bar when
-the harness advertises the corresponding subcommands and they apply to the goal.
+the harness advertises the corresponding subcommands and they apply to the goal. The
+harness reports whether the goal can resume, including when it has exhausted a round or budget limit.
 
 Pi and Pi Durable read committed goal facts from native history and restore without
-activating continuation. Codex discovers Goal support on the opened or resumed thread,
-then reads the goal and observes native goal updates and clears. Codex pause, resume and
-clear use App Server goal requests during a turn. The original turn retains its native
-lifecycle and the harness owns whether more work follows.
+activating continuation. Pi Durable can read older stores that lack usage documents.
+Codex discovers Goal support on the opened or resumed thread, then reads the goal and
+observes native goal updates and clears. The selected branch keeps its last goal snapshot
+and controls when the connection closes after idling. Codex pause, resume and clear use
+App Server goal requests during a turn. The original turn retains its native lifecycle
+and the harness owns whether more work follows.
 
 Child reply composition belongs to Main: only observed user-message placement starts
 a new reply boundary. Queued inputs do not split the current reply. Existing split

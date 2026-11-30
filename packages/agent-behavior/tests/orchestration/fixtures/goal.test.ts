@@ -43,7 +43,13 @@ it('publishes the admitted rounds and stop reason, restores the goal, and remove
   await command(w, thread)
   await w.fake.settle()
   expect(shown()).toMatchObject({
-    status: { objective: 'ship it', roundsStarted: 4, maxGoalRounds: 8, lastStop: { code: 'no_progress' } }
+    status: {
+      objective: 'ship it',
+      canResume: true,
+      roundsStarted: 4,
+      maxGoalRounds: 8,
+      lastStop: { code: 'no_progress' }
+    }
   })
 
   await w.fake.restart()
@@ -70,7 +76,7 @@ it('publishes a tool-created goal and charges only the admitted goal rounds', as
     status: { objective: 'check the release', roundsStarted: 0, tokensUsed: 0, budget: { tokens: 500 } }
   })
   expect(statuses.at(-1)).toMatchObject({
-    status: { roundsStarted: 1, tokensUsed: 20, costUsed: 0.1, lastStop: { code: 'round_limit' } }
+    status: { roundsStarted: 1, canResume: false, tokensUsed: 20, costUsed: 0.1, lastStop: { code: 'round_limit' } }
   })
 })
 

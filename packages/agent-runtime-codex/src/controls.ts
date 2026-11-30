@@ -70,6 +70,7 @@ export class CodexControls {
           },
           onReply
         )
+    if (args === 'resume' && goal?.status !== 'active') throw new Error('Codex did not resume the goal')
     return goal ? `${goal.objective} (${goal.status})` : 'No goal set.'
   }
 }

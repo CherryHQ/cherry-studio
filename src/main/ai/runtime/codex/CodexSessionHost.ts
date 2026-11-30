@@ -148,6 +148,7 @@ export class CodexSessionHost extends LocalConnection {
             goal.status === 'active' || goal.status === 'paused' || goal.status === 'complete'
               ? goal.status
               : 'blocked',
+          canResume: goal.status === 'paused' || goal.status === 'blocked' || goal.status === 'usageLimited',
           tokensUsed: goal.tokensUsed,
           ...(goal.tokenBudget != null && { budget: { tokens: goal.tokenBudget } }),
           ...((goal.status === 'usageLimited' || goal.status === 'budgetLimited') && {

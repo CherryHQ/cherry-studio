@@ -2,6 +2,7 @@ import type { GoalStatus } from '../decisions'
 import type { ConversationFacts } from '../facts'
 import { runningBackground } from '../subagents/subagentLedger'
 import { currentGoal, goalUsage } from './goalHistory'
+import { hasCapacity } from './goalState'
 
 export function projectGoalStatus(facts: Pick<ConversationFacts, 'history' | 'children'>): GoalStatus | null {
   const goal = currentGoal(facts.history)
@@ -13,6 +14,7 @@ export function projectGoalStatus(facts: Pick<ConversationFacts, 'history' | 'ch
     objective,
     phase,
     armed,
+    canResume: phase !== 'complete' && hasCapacity(goal, usage),
     roundsStarted,
     maxGoalRounds,
     budget,

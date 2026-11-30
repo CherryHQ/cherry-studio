@@ -16,6 +16,7 @@ const goal: AgentSessionGoal = {
     id: 'goal',
     objective: 'Verify the release checklist',
     phase: 'active',
+    canResume: true,
     armed: true,
     roundsStarted: 1,
     maxGoalRounds: 10,
@@ -50,6 +51,7 @@ it('dispatches goal controls from the collapsed bar without expanding it', async
 
 it('shows only declared controls that apply to the current goal state', async () => {
   await i18n.changeLanguage('en-US')
+  const user = userEvent.setup()
   const sessionId = 'goal-command-availability'
   const key = AGENT_SESSION_GOAL_CACHE_KEY(sessionId)
   cacheService.setShared(key, goal)
@@ -61,8 +63,23 @@ it('shows only declared controls that apply to the current goal state', async ()
   expect(screen.getByRole('button', { name: /^Pause$/ })).toBeVisible()
   expect(screen.queryByRole('button', { name: /^Clear$/ })).not.toBeInTheDocument()
 
-  act(() => cacheService.setShared(key, { ...goal, status: { ...goal.status, phase: 'complete', armed: false } }))
+  act(() =>
+    cacheService.setShared(key, {
+      ...goal,
+      status: { ...goal.status, phase: 'blocked', canResume: false, armed: false }
+    })
+  )
   expect(screen.queryByRole('button', { name: /^Resume$/ })).not.toBeInTheDocument()
+
+  act(() =>
+    cacheService.setShared(key, {
+      ...goal,
+      status: { ...goal.status, phase: 'complete', canResume: false, armed: false }
+    })
+  )
+  await user.click(screen.getByRole('button', { expanded: false, name: /Verify the release checklist/ }))
+  expect(screen.getByRole('button', { expanded: true, name: /Completed/ })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Start new goal' })).not.toBeInTheDocument()
 })
 
 it('renders native token accounting and only offers commands supported by the harness', async () => {
@@ -74,6 +91,7 @@ it('renders native token accounting and only offers commands supported by the ha
     status: {
       id: 'goal',
       phase: 'active',
+      canResume: false,
       objective: 'Verify the deployment',
       tokensUsed: 512,
       budget: { tokens: 4000 }

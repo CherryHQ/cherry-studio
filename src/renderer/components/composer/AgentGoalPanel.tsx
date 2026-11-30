@@ -11,13 +11,12 @@ import { AGENT_SESSION_GOAL_CACHE_KEY, type AgentSessionGoal } from '@shared/ai/
 
 const logger = loggerService.withContext('AgentGoalPanel')
 
-type GoalField = 'objective' | 'rounds' | 'budget' | 'new_goal'
+type GoalField = 'objective' | 'rounds' | 'budget'
 
 const labels = {
   objective: 'common.edit',
   rounds: 'agent.input.goal_mode.round_limit',
-  budget: 'agent.input.goal_mode.budget',
-  new_goal: 'agent.input.goal_mode.new_goal'
+  budget: 'agent.input.goal_mode.budget'
 } as const
 
 const phaseLabels = {
@@ -75,6 +74,7 @@ function GoalStatusPanel({
     status: {
       objective,
       phase,
+      canResume,
       armed,
       roundsStarted,
       maxGoalRounds,
@@ -173,7 +173,7 @@ function GoalStatusPanel({
           )}
           <ChevronDown aria-hidden="true" className={expanded ? 'size-4 shrink-0 rotate-180' : 'size-4 shrink-0'} />
         </Button>
-        {phase !== 'complete' && subcommands?.includes(continuationCommand) && (
+        {phase !== 'complete' && (canPause || canResume) && subcommands?.includes(continuationCommand) && (
           <Tooltip content={continuationLabel} placement="top">
             <Button
               type="button"
@@ -239,14 +239,14 @@ function GoalStatusPanel({
             </>
           )}
         </dl>
-        {field && (
+        {phase !== 'complete' && field && (
           <form
             className="flex flex-wrap items-center gap-1.5"
             onSubmit={(event) => {
               event.preventDefault()
               const value = field.value.trim()
               if (!value) return
-              const prefix = field.name === 'objective' ? 'edit ' : field.name === 'new_goal' ? '' : `${field.name} `
+              const prefix = field.name === 'objective' ? 'edit ' : `${field.name} `
               void runCommand(prefix + value)
             }}>
             <Input
@@ -258,7 +258,11 @@ function GoalStatusPanel({
               type={field.name === 'rounds' ? 'number' : 'text'}
               min={field.name === 'rounds' ? 1 : undefined}
               pattern={field.name === 'budget' ? '\\$?\\d+(\\.\\d+)?' : undefined}
-              placeholder={field.name === 'budget' ? '50000 / $2' : undefined}
+              placeholder={
+                field.name === 'budget'
+                  ? t('agent.input.goal_mode.budget_placeholder', { tokens: '50000', usd: '$2' })
+                  : undefined
+              }
               onChange={(event) => setField({ ...field, value: event.target.value })}
             />
             <Button type="submit" size="sm" disabled={pending || !field.value.trim()}>
@@ -269,48 +273,42 @@ function GoalStatusPanel({
             </Button>
           </form>
         )}
-        <div className="flex flex-wrap items-center gap-1">
-          {phase === 'complete' ? (
-            <Button type="button" variant="ghost" size="sm" disabled={pending} onClick={() => edit('new_goal')}>
-              {t(labels.new_goal)}
-            </Button>
-          ) : (
-            <>
-              {subcommands?.includes('edit') && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={pending}
-                  onClick={() => edit('objective', objective)}>
-                  {t(labels.objective)}
-                </Button>
-              )}
-              {subcommands?.includes('rounds') && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={pending}
-                  onClick={() => edit('rounds', String(maxGoalRounds ?? ''))}>
-                  {t(labels.rounds)}
-                </Button>
-              )}
-              {subcommands?.includes('budget') && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={pending}
-                  onClick={() =>
-                    edit('budget', budget?.usd !== undefined ? `$${budget.usd}` : String(budget?.tokens ?? ''))
-                  }>
-                  {t(labels.budget)}
-                </Button>
-              )}
-            </>
-          )}
-        </div>
+        {phase !== 'complete' && (
+          <div className="flex flex-wrap items-center gap-1">
+            {subcommands?.includes('edit') && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={pending}
+                onClick={() => edit('objective', objective)}>
+                {t(labels.objective)}
+              </Button>
+            )}
+            {subcommands?.includes('rounds') && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={pending}
+                onClick={() => edit('rounds', String(maxGoalRounds ?? ''))}>
+                {t(labels.rounds)}
+              </Button>
+            )}
+            {subcommands?.includes('budget') && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={pending}
+                onClick={() =>
+                  edit('budget', budget?.usd !== undefined ? `$${budget.usd}` : String(budget?.tokens ?? ''))
+                }>
+                {t(labels.budget)}
+              </Button>
+            )}
+          </div>
+        )}
       </div>
     </section>
   )

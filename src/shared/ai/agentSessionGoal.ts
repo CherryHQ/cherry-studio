@@ -2,6 +2,7 @@ export interface AgentGoalStatus {
   id: string
   objective: string
   phase: 'active' | 'paused' | 'blocked' | 'complete'
+  canResume: boolean
   armed?: boolean
   roundsStarted?: number
   maxGoalRounds?: number

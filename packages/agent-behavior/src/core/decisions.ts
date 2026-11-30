@@ -49,6 +49,7 @@ export type GoalStatus = Pick<
   GoalSnapshot,
   'id' | 'objective' | 'phase' | 'armed' | 'roundsStarted' | 'maxGoalRounds' | 'budget' | 'lastStop'
 > & {
+  readonly canResume: boolean
   readonly tokensUsed: number
   readonly costUsed: number
   readonly runningBackground: number

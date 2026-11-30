@@ -18,7 +18,8 @@ import {
   type Storage,
   type ToolExecutionApi
 } from '@earendil-works/pi-durable'
-import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
+import { SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite'
+import { openNodeSqliteDatabase, openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { obj } from '@earendil-works/pi-schema'
 import { expect, it, onTestFinished } from 'vitest'
 
@@ -162,12 +163,13 @@ it('reads a completed goal from its saved native branch and never projects it in
   )
   confirmed(await runtime.shutdown())
 
-  await expect(readDurableGoalStatus(await openNodeSqliteStorage(file), active.thread.id)).resolves.toMatchObject({
+  const openReadOnly = async () => SqliteStorage.openExisting(await openNodeSqliteDatabase(file, { mode: 'read-only' }))
+  await expect(readDurableGoalStatus(await openReadOnly(), active.thread.id)).resolves.toMatchObject({
     objective: 'Prepare the release',
     phase: 'complete',
     roundsStarted: 1
   })
-  await expect(readDurableGoalStatus(await openNodeSqliteStorage(file), other.thread.id)).resolves.toBeNull()
+  await expect(readDurableGoalStatus(await openReadOnly(), other.thread.id)).resolves.toBeNull()
 })
 
 it('finishes the legacy inventory after an interrupted first indexed reopen', async () => {
