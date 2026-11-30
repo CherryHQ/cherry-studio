@@ -57,14 +57,19 @@ const initialGroups: Group[] = [
 function list(
   groups: Group[],
   scrollToItemRef: React.Ref<(id: string | number, options?: ScrollToOptions) => void>,
-  expanded = true
+  expanded: boolean | string[] = true
 ) {
   return (
     <GroupedSortableVirtualList
       groups={groups.map((group) => ({ group, header: group.id, items: group.items }))}
       getGroupId={(group) => group.id}
       getItemId={(item) => item.id}
-      getGroupViewport={expanded ? (group) => ({ label: group.id, maxHeight: 100 }) : undefined}
+      getGroupViewport={
+        expanded
+          ? (group) =>
+              expanded === true || expanded.includes(group.id) ? { label: group.id, maxHeight: 100 } : undefined
+          : undefined
+      }
       scrollToItemRef={scrollToItemRef}
       estimateItemSize={() => 36}
       renderGroupHeader={(header) => header}
@@ -125,6 +130,25 @@ describe('group viewport scroll requests', () => {
     )
     flushFrames()
     expect(scrollCalls.filter((call) => call.list !== 'outer')).toEqual([{ list: 'B', index: 1 }])
+  })
+
+  it('follows a pending item into a different group without an inner viewport', () => {
+    const scroll: ScrollRef = { current: null }
+    const view = render(list(initialGroups, scroll, ['A']))
+    act(() => scroll.current?.('b'))
+    scrollCalls.length = 0
+    view.rerender(
+      list(
+        [
+          { id: 'A', items: [{ id: 'a' }, { id: 'c' }] },
+          { id: 'B', items: [{ id: 'd' }, { id: 'b' }, { id: 'e' }] }
+        ],
+        scroll,
+        ['A']
+      )
+    )
+    flushFrames()
+    expect(scrollCalls).toEqual([{ list: 'outer', index: 4 }])
   })
 
   it.each(['item removed', 'group removed', 'group collapsed'])('does not revive a request after %s', (change) => {

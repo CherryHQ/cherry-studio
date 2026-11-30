@@ -50,7 +50,7 @@ type DisplayRow<TGroup, TItem, THeader, TFooter> =
 type ScrollToItem = (itemId: UniqueIdentifier, options?: ScrollToOptions) => void
 
 type ScrollLocation =
-  | { type: 'row'; displayIndex: number }
+  | { type: 'row'; displayIndex: number; groupId: UniqueIdentifier }
   | { type: 'group-viewport'; displayIndex: number; groupId: UniqueIdentifier; innerIndex: number }
 
 type PendingScroll = {
@@ -1157,7 +1157,7 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
         locations.set(
           itemId,
           displayRow.type === 'row'
-            ? { type: 'row', displayIndex }
+            ? { type: 'row', displayIndex, groupId: getGroupId(row.group, row.groupIndex) }
             : { type: 'group-viewport', displayIndex, groupId: getGroupId(row.group, row.groupIndex), innerIndex }
         )
       })
@@ -1169,8 +1169,14 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
     const pending = pendingScrollRef.current
     if (!pending) return
     const location = scrollLocations.get(pending.itemId)
-    if (!location || location.type !== 'group-viewport') {
+    if (!location) {
       cancelPendingScroll()
+      return
+    }
+    if (location.type === 'row') {
+      cancelPendingScroll()
+      if (location.groupId !== pending.groupId)
+        outerListRef.current?.scrollToIndex(location.displayIndex, pending.options)
       return
     }
     if (location.groupId !== pending.groupId || location.displayIndex !== pending.displayIndex) {
