@@ -521,7 +521,7 @@ registerToolbarAction({
     const visible = !!actions.deleteMessage
     const deleteAvailability = actions.getMessageDeleteAvailability?.(message.id) ?? { enabled: true }
     const reason = getMessageDeleteUnavailableText(
-      deleteAvailability.enabled ? undefined : deleteAvailability.reason,
+      deleteAvailability.enabled ? (isProcessing ? 'generating' : undefined) : deleteAvailability.reason,
       t
     )
     return {

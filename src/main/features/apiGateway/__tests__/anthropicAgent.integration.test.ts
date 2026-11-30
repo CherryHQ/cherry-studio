@@ -209,6 +209,85 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       .run()
   }
 
+  it('streams a Chat Write argument to an Anthropic SDK caller while the upstream is paused', async () => {
+    addModel('streamed-write', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    let upstream!: ReadableStreamDefaultController<Uint8Array>
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        upstream = controller
+      }
+    })
+    const encoder = new TextEncoder()
+    const enqueue = (delta: object, finish_reason: string | null = null) => {
+      upstream.enqueue(
+        encoder.encode(
+          `data: ${JSON.stringify({
+            id: 'chatcmpl-write',
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: 'streamed-write',
+            choices: [{ index: 0, delta, finish_reason }]
+          })}\n\n`
+        )
+      )
+    }
+    mocks.transport.mockResolvedValue(new Response(body, { headers: { 'content-type': 'text/event-stream' } }))
+    enqueue({
+      role: 'assistant',
+      tool_calls: [
+        {
+          index: 0,
+          id: 'call_write',
+          type: 'function',
+          function: { name: 'Write', arguments: '{"content":"first chapter' }
+        }
+      ]
+    })
+    const client = new Anthropic({
+      apiKey: 'internal-key',
+      baseURL: 'http://gateway.test',
+      maxRetries: 0,
+      fetch: async (_url, init) =>
+        processMessage({
+          params: JSON.parse(String(init?.body)),
+          inputFormat: 'anthropic',
+          outputFormat: 'anthropic',
+          requestHeaders: new Headers(init?.headers)
+        })
+    })
+    const stream = await client.messages.create({
+      model: 'wire:streamed-write',
+      max_tokens: 256,
+      stream: true,
+      messages: [{ role: 'user', content: 'Write a chapter' }],
+      tools: [{ name: 'Write', input_schema: { type: 'object', properties: { content: { type: 'string' } } } }]
+    })
+    const iterator = stream[Symbol.asyncIterator]()
+    try {
+      expect((await iterator.next()).value).toMatchObject({ type: 'message_start' })
+      expect((await iterator.next()).value).toMatchObject({
+        type: 'content_block_start',
+        content_block: { type: 'tool_use', id: 'call_write', name: 'Write' }
+      })
+      expect((await iterator.next()).value).toMatchObject({
+        type: 'content_block_delta',
+        delta: { type: 'input_json_delta', partial_json: '{"content":"first chapter' }
+      })
+      enqueue({ tool_calls: [{ index: 0, function: { arguments: ' done"}' } }] })
+      enqueue({}, 'tool_calls')
+      upstream.enqueue(encoder.encode('data: [DONE]\n\n'))
+      upstream.close()
+      expect((await iterator.next()).value).toMatchObject({
+        type: 'content_block_delta',
+        delta: { type: 'input_json_delta', partial_json: ' done"}' }
+      })
+      expect((await iterator.next()).value).toMatchObject({ type: 'content_block_stop' })
+      expect((await iterator.next()).value).toMatchObject({ type: 'message_delta', delta: { stop_reason: 'tool_use' } })
+    } finally {
+      await iterator.return?.()
+    }
+  })
+
   it('restores a Gemini 4 tool signature after reopen, pins its continuation, and cleans completed foreign history', async () => {
     const gemini = 'gemini-4-flash'
     const other = 'gemini-4-pro'
