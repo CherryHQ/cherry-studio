@@ -6,6 +6,12 @@
 
 - Include a package-local MIT license file and correct the README license link.
 
+## 2.6.2
+
+### Patch Changes
+
+- [#25803](https://github.com/CherryHQ/cherry-studio/pull/25803) [`b6c2ea8`](https://github.com/CherryHQ/cherry-studio/commit/b6c2ea87ed5c2244e2727c10ead19031492f3c94) Thanks [@LWWZH](https://github.com/LWWZH)! - Fixed Work Chat showing a generic request-failed error when the input exceeds the model's maximum length; it now shows the actionable conversation-too-long guidance.
+
 ## 2.6.1
 
 ### Patch Changes

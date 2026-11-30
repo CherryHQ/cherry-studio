@@ -1399,6 +1399,39 @@ describe('processMessage (tool-input-error & file startup commitment)', () => {
   }
 
   it.each([
+    { format: 'anthropic', deltaKey: 'partial_json', done: 'content_block_stop' },
+    { format: 'openai', deltaKey: 'arguments', done: '"finish_reason":"tool_calls"' },
+    { format: 'openai-responses', deltaKey: 'delta', done: 'response.function_call_arguments.done' }
+  ] as const)(
+    '$format exposes a tool-first partial argument while upstream is still running',
+    async ({ format, deltaKey, done }) => {
+      const pending = processMessage({
+        params: { model: 'openai:gpt-4', stream: true, messages: [] },
+        inputFormat: 'openai',
+        outputFormat: format
+      })
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+      const toolCallId = 'call-1'
+      const toolName = 'Write'
+      listener.onChunk({ type: 'tool-input-start', toolCallId, toolName })
+      const response = await waitStartup(pending)
+      listener.onChunk({ type: 'tool-input-delta', toolCallId, inputTextDelta: '{"content":"第一段' })
+      const partial = await waitStartup(readUntil(response.body!, toolName, deltaKey, '第一段'))
+      expect(partial).toContain('第一段')
+      expect(partial).not.toContain(done)
+
+      listener.onChunk({ type: 'tool-input-delta', toolCallId, inputTextDelta: '第二段"}' })
+      listener.onChunk({ type: 'tool-input-available', toolCallId, toolName, input: { content: '第一段第二段' } })
+      listener.onChunk({ type: 'finish', finishReason: 'tool-calls' })
+      await listener.onDone({ status: 'success' } as never)
+      const rest = await waitStartup(readUntil(response.body!, done))
+      expect(rest).toContain('第二段')
+      expect(rest).toContain(done)
+    }
+  )
+
+  it.each([
     { format: 'openai', argsKey: 'arguments' },
     { format: 'anthropic', argsKey: 'partial_json' },
     { format: 'openai-responses', argsKey: 'arguments' },

@@ -82,6 +82,20 @@ describe('Browser history persistence', () => {
     expect(list('not found').items).toEqual([])
   })
 
+  it.each([
+    ['МОСКВА', 'москв'],
+    ['ÉTUDES', 'étud']
+  ])('finds recorded and imported titles containing %s regardless of query case', (title, prefix) => {
+    const live = 'https://live.test/'
+    const imported = 'https://imported.test/'
+    browserHistoryService.record({ url: live, title, visitedAt: 200 })
+    browserHistoryService.importVisits([{ url: imported, title, visitedAt: 100, source: 'firefox:profile' }])
+
+    for (const search of [title, prefix]) {
+      expect(list(search).items.map((visit) => visit.url)).toEqual([live, imported])
+    }
+  })
+
   it('continues by timestamp and ID without skipping rows when newer records are inserted or deleted', () => {
     for (let i = 0; i < 5; i++)
       browserHistoryService.record({ url: `https://example.com/${i}`, title: String(i), visitedAt: 100 })

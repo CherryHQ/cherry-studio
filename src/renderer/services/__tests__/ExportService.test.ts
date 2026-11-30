@@ -360,6 +360,24 @@ describe('ExportService', () => {
       await preferenceService.set('data.integration.notion.database_id', '')
     })
 
+    it('creates only one page when two Notion exports start together', async () => {
+      const results = await Promise.all([exportToNotion(), exportToNotion()])
+
+      expect(notionMocks.createPage).toHaveBeenCalledTimes(1)
+      expect(notionMocks.appendBlocks).toHaveBeenCalledTimes(1)
+      expect(results).toEqual([true, false])
+    })
+
+    it('allows a retry after block conversion fails', async () => {
+      notionMocks.markdownToBlocks.mockImplementationOnce(() => {
+        throw new Error('Conversion failed')
+      })
+
+      await expect(exportToNotion()).resolves.toBe(false)
+      expect(notionMocks.createPage).not.toHaveBeenCalled()
+      await expect(exportToNotion()).resolves.toBe(true)
+    })
+
     it('keeps the export pending and blocks another export until the body is written', async () => {
       let finishWrite!: (result: object) => void
       notionMocks.appendBlocks.mockReturnValueOnce(new Promise<object>((resolve) => (finishWrite = resolve)))
