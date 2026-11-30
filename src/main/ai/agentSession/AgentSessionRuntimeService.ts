@@ -32,6 +32,7 @@ import {
   Phase,
   ServicePhase
 } from '@main/core/lifecycle'
+import { t } from '@main/i18n'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { getFullChromeWindowInfos } from '@main/utils/fullChromeWindows'
 import { AGENT_RUNTIME_BUILTIN_COMMANDS } from '@shared/ai/agentRuntimeCapabilities'
@@ -3475,8 +3476,21 @@ export class AgentSessionRuntimeService extends BaseService {
       connection.compact &&
       (!invocation.args || connection.compactWithInstructions) &&
       command?.builtin !== false
-    )
-      return { accepted: await this.compactSession(sessionId, generation, invocation.args || undefined), ...discovered }
+    ) {
+      const { accepted, compacted } = await this.runStandaloneCompaction(
+        sessionId,
+        generation,
+        invocation.args || undefined
+      )
+      const notice =
+        compacted === undefined
+          ? undefined
+          : {
+              severity: 'info' as const,
+              title: t(compacted ? 'common.channel_session_compacted' : 'common.agent_compaction_unchanged')
+            }
+      return { accepted, ...discovered, ...(notice && { notice }) }
+    }
     if (!command) {
       if (capabilities?.liveCatalog === 'query' && !live) return { accepted: false }
       return missing()
@@ -3574,6 +3588,14 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   async compactSession(sessionId: string, expectedConnection: string, instructions?: string): Promise<boolean> {
+    return (await this.runStandaloneCompaction(sessionId, expectedConnection, instructions)).accepted
+  }
+
+  private async runStandaloneCompaction(
+    sessionId: string,
+    expectedConnection: string,
+    instructions?: string
+  ): Promise<{ accepted: boolean; compacted?: boolean }> {
     this.assertSessionWritable(sessionId)
     const entry = this.entries.get(sessionId)
     const connection = entry && this.currentConnection(entry)
@@ -3586,12 +3608,12 @@ export class AgentSessionRuntimeService extends BaseService {
       entry.connectionGeneration !== expectedConnection ||
       this.isSessionBusy(sessionId)
     )
-      return false
+      return { accepted: false }
     if (
       hasAgentSessionRuntimeBackgroundWork(entry.runtimeState) ||
       [...(entry.pendingInputs?.values() ?? [])].some((pending) => pending.generation === expectedConnection)
     )
-      return false
+      return { accepted: false }
 
     this.handleCompactionStart(entry, 'manual', false)
     const result = await compact(instructions).catch((error: unknown) => ({
@@ -3599,7 +3621,7 @@ export class AgentSessionRuntimeService extends BaseService {
       error: { code: 'missing-receipt', message: error instanceof Error ? error.message : String(error) }
     }))
     if (!this.isCurrentGeneration(entry, expectedConnection) || this.currentConnection(entry) !== connection)
-      return false
+      return { accepted: false }
     if (result.status === 'confirmed') {
       this.invalidateContextUsage(entry)
       this.handleCompactionComplete(entry)
@@ -3620,7 +3642,7 @@ export class AgentSessionRuntimeService extends BaseService {
       )
     }
     if (!this.isSessionBusy(sessionId)) this._onRuntimeIdle.fire({ sessionId })
-    return result.status === 'confirmed'
+    return result.status === 'confirmed' ? { accepted: true, compacted: result.value?.compacted } : { accepted: false }
   }
 
   private publishRuntimeControls(entry: AgentSessionRuntimeEntry, connection?: AgentRuntimeConnection): void {
