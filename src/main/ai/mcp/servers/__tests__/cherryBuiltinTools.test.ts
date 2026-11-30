@@ -1,5 +1,6 @@
 import type { Client } from '@modelcontextprotocol/client'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
+import { MockMainPreferenceServiceExport, MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ImageGenerationSupport } from '@shared/data/types/model'
@@ -22,7 +23,7 @@ const kbRefreshConcepts = vi.fn()
 const kbCreateBase = vi.fn()
 const listBasesForDiscovery = vi.fn()
 const listRootItems = vi.fn()
-const getPreference = vi.fn()
+const paintingModelKey = 'feature.paintings.default_model_id'
 const generateImage = vi.fn()
 const fileRead = vi.fn()
 vi.mock('@data/services/ModelService', () => ({
@@ -57,7 +58,7 @@ vi.mock('@application', () => ({
           listRootItems
         }
       }
-      if (name === 'PreferenceService') return { get: getPreference }
+      if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
       if (name === 'AiService') return { generateImage }
       if (name === 'FileManager') return { read: fileRead }
       throw new Error(`unexpected service: ${name}`)
@@ -129,7 +130,7 @@ describe('cherry-tools builtin tools', () => {
     kbCreateBase.mockReset()
     listBasesForDiscovery.mockReset()
     listRootItems.mockReset()
-    getPreference.mockReset()
+    MockMainPreferenceServiceUtils.resetMocks()
     generateImage.mockReset()
     fileRead.mockReset()
     getImageGenerationSupport.mockReset()
@@ -540,7 +541,7 @@ describe('cherry-tools builtin tools', () => {
   })
 
   it('routes generate_image through AiService, summarizes it, and attaches the image inline', async () => {
-    getPreference.mockReturnValue('openai::dall-e-3')
+    MockMainPreferenceServiceUtils.setPreferenceValue(paintingModelKey, 'openai::dall-e-3')
     generateImage.mockResolvedValue({ files: [{ id: 'f1', name: 'image-1.png' }] })
     fileRead.mockResolvedValue({ content: 'BASE64DATA', mime: 'image/png', version: 1 })
 
@@ -558,6 +559,31 @@ describe('cherry-tools builtin tools', () => {
     expect(result.content[1]).toEqual({ type: 'image', data: 'BASE64DATA', mimeType: 'image/png' })
   })
 
+  it('uses a newly selected painting model and its parameters on the same connection', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue(paintingModelKey, null)
+    const client = await connectCherryTools()
+    const request = { name: 'generate_image', arguments: { prompt: 'a cat' } }
+    expect(textOf((await client.callTool(request)) as Result)).toContain('No painting model is configured')
+
+    getImageGenerationSupport.mockReturnValue({
+      modes: { generate: { supports: { size: { type: 'enum', options: ['1024x1024'] } } } }
+    } satisfies ImageGenerationSupport)
+    MockMainPreferenceServiceUtils.setPreferenceValue(paintingModelKey, 'openai::dall-e-3')
+    generateImage.mockResolvedValue({ files: [{ id: 'f1', name: 'cat.png' }] })
+    fileRead.mockResolvedValue({ content: 'AAAA', mime: 'image/png' })
+
+    const tool = (await client.listTools()).tools.find(({ name }) => name === request.name)
+    expect(tool?.inputSchema.properties).toHaveProperty('size')
+    const result = await client.callTool({ ...request, arguments: { ...request.arguments, size: '1024x1024' } })
+    expect(textOf(result as Result)).toContain('cat.png')
+    expect(generateImage).toHaveBeenCalledWith(
+      expect.objectContaining({ uniqueModelId: 'openai::dall-e-3', paramValues: { size: '1024x1024' } })
+    )
+
+    await client.close()
+    expect(MockMainPreferenceServiceExport.preferenceService.getKeyListenerCount(paintingModelKey)).toBe(0)
+  })
+
   it('advertises provider-accurate generate_image params from the configured model', async () => {
     const support = {
       modes: {
@@ -569,7 +595,7 @@ describe('cherry-tools builtin tools', () => {
         }
       }
     } satisfies ImageGenerationSupport
-    getPreference.mockReturnValue('openai::dall-e-3')
+    MockMainPreferenceServiceUtils.setPreferenceValue(paintingModelKey, 'openai::dall-e-3')
     getImageGenerationSupport.mockReturnValue(support)
 
     const tool = (await listCherryTools(['kb-1'])).find(({ name }) => name === 'generate_image')!
@@ -589,7 +615,7 @@ describe('cherry-tools builtin tools', () => {
         edit: { supports: { quality: { type: 'enum', options: ['low', 'high'] } } }
       }
     } satisfies ImageGenerationSupport
-    getPreference.mockReturnValue('openai::gpt-image-1')
+    MockMainPreferenceServiceUtils.setPreferenceValue(paintingModelKey, 'openai::gpt-image-1')
     getImageGenerationSupport.mockReturnValue(support)
     fileRead.mockResolvedValue({ content: 'AAAA', mime: 'image/png' })
     generateImage.mockResolvedValue({ files: [] })
@@ -612,7 +638,7 @@ describe('cherry-tools builtin tools', () => {
   })
 
   it('still summarizes generate_image when reading the file back for inline rendering fails', async () => {
-    getPreference.mockReturnValue('openai::dall-e-3')
+    MockMainPreferenceServiceUtils.setPreferenceValue(paintingModelKey, 'openai::dall-e-3')
     generateImage.mockResolvedValue({ files: [{ id: 'f1', name: 'image-1.png' }] })
     fileRead.mockRejectedValue(new Error('file gone'))
 
@@ -625,7 +651,7 @@ describe('cherry-tools builtin tools', () => {
   })
 
   it('steers the model to configure a painting model when none is set', async () => {
-    getPreference.mockReturnValue(null)
+    MockMainPreferenceServiceUtils.setPreferenceValue(paintingModelKey, null)
 
     const result = await callCherryTool('generate_image', { prompt: 'a cat' })
 
