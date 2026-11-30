@@ -744,6 +744,27 @@ describe('Browser start page', () => {
     expect(screen.getByRole('textbox', { name: 'Custom URL' })).toHaveValue(saved)
   })
 
+  it.each([{ isComposing: true }, { keyCode: 229 }])(
+    'saves the custom start page only after IME composition (%j)',
+    async (compositionEvent) => {
+      const key = 'app.browser.start_page.custom_url'
+      const previous = 'https://previous.example/'
+      MockUsePreferenceUtils.setPreferenceValue('app.browser.start_page.mode', 'custom')
+      MockUsePreferenceUtils.setPreferenceValue(key, previous)
+      renderSettings()
+      const input = screen.getByRole('textbox', { name: 'Custom URL' })
+      fireEvent.change(input, { target: { value: 'https://example.com/ni' } })
+
+      expect(fireEvent.keyDown(input, { key: 'Enter', ...compositionEvent })).toBe(true)
+      expect(input).toBeEnabled()
+      expect(MockUsePreferenceUtils.getPreferenceValue(key)).toBe(previous)
+
+      fireEvent.change(input, { target: { value: 'https://example.com/你' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await waitFor(() => expect(MockUsePreferenceUtils.getPreferenceValue(key)).toBe('https://example.com/你'))
+    }
+  )
+
   it('commits Enter and blur only once, and skips unchanged trimmed drafts', async () => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('app.browser.start_page.mode', 'custom')

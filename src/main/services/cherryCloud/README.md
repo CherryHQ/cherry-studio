@@ -22,18 +22,30 @@ corresponding full refresh succeeds in the same connection and account scope.
 
 `CherryCloudService` also owns one in-flight Subscribe operation. Renderers send
 one command; concurrent clicks across windows share its login and portal opening.
-The first admitted request supplies the portal's source, flow and sender until
-that operation settles. Sign-out releases it so a new account need not wait for
-an old browser call; late completion cannot release the replacement operation.
-Every click retains its own analytics event. Main checks
-the managed sender and signed-in scope immediately before opening the trusted
-account URL. Closing that sender prevents the portal without cancelling shared
+The first admitted request supplies the sender until that operation settles.
+Sign-out releases it so a new account need not wait for an old browser call.
+Late completion cannot release the replacement operation. Main checks the managed
+sender and signed-in scope immediately before opening the trusted account URL.
+Closing that sender prevents the portal without cancelling shared
 authentication. A submitted browser action is not replayed after an uncertain
-result. `subscriptionAnalytics.ts` formats the Cloud event envelope and identity;
-generic analytics retains consent and transport.
+result.
 
 The [ownership Spec](../../../../.agents/notes/proposed/architecture/2026-11-08-cherry-cloud-ownership-convergence.md)
 records the preservation boundary, deliberate fixes and offline verification limits.
+
+## Desktop region
+
+`DesktopRegionService` owns the effective region. Startup and session restoration
+use the same Cloud origin policy. A configured origin override accepts only
+sessions stored for that origin. A trusted, unexpired session with a known region
+supplies the startup region. Signed-out startup and sign-out use current system
+settings.
+
+Sign-in uses the configured origin when provided. Otherwise it asks Config
+Service for a region and falls back to system settings if the request fails.
+The selected origin binds authorization and exchange. After sign-in succeeds,
+the credential file stores the session origin and the desktop adopts its region
+when known.
 
 ## AMD entry
 
