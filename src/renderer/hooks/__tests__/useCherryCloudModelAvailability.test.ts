@@ -205,7 +205,6 @@ describe('useCherryCloudModelAvailability', () => {
     await waitFor(() => expect(result.current.isModelEntitled(entitled)).toBe(true))
     expect(result.current.isModelEntitled(delisted)).toBe(false)
     expect(result.current.isModelEntitled(regular)).toBe(true)
-
   })
 
   it('shows a Work-only model only in Agent pickers and a shared model everywhere', async () => {
