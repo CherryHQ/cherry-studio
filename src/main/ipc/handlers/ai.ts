@@ -279,7 +279,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   // ── Composer follow-up queue — main memory is the authority; windows are editors/viewers. ──
   'ai.followups.enqueue': async (input, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.enqueue requires a managed window')
-    return application.get('ComposerFollowupQueueService').enqueue(input)
+    return application.get('ComposerFollowupQueueService').enqueue(input, senderId)
   },
   'ai.followups.remove': async ({ topicId, id }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.remove requires a managed window')
@@ -301,9 +301,9 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     if (!senderId) throw new Error('ai.followups.begin_edit requires a managed window')
     return application.get('ComposerFollowupQueueService').beginEdit(topicId, id, senderId, outgoing)
   },
-  'ai.followups.release_edit': async ({ topicId, id }, { senderId }) => {
+  'ai.followups.release_edit': async ({ topicId, id, consume }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.release_edit requires a managed window')
-    return application.get('ComposerFollowupQueueService').releaseEdit(topicId, id, senderId)
+    return application.get('ComposerFollowupQueueService').releaseEdit(topicId, id, senderId, { consume })
   },
 
   // ── Tool calls — deferred output lookup + approval decisions. ──

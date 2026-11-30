@@ -463,6 +463,7 @@ const ChatComposerInner = ({
   const [isDirectSending, setIsDirectSending] = useState(false)
   const directSendInFlightRef = useRef(false)
   const releaseFollowupEditRef = useRef<() => void>(() => {})
+  const consumeFollowupEditRef = useRef<() => void>(() => {})
   const [isStartingNewContext, setIsStartingNewContext] = useState(false)
   const [savingEditingSessionId, setSavingEditingSessionId] = useState<number | null>(null)
   const [text, setText] = useState(() => initialDraft.text)
@@ -1490,7 +1491,7 @@ const ChatComposerInner = ({
   )
 
   const clearCurrentDraft = useCallback(() => {
-    releaseFollowupEditRef.current()
+    consumeFollowupEditRef.current()
     setText('')
     setDraftTokens(undefined)
     setFiles([])
@@ -1514,10 +1515,12 @@ const ChatComposerInner = ({
     reorder: reorderFollowups,
     editItem: editFollowup,
     releaseEdit,
+    consumeEdit,
     paused: followupPaused,
     setPaused: setFollowupPaused
   } = useFollowupQueue({ scopeKey: streamScopeKey })
   releaseFollowupEditRef.current = releaseEdit
+  consumeFollowupEditRef.current = consumeEdit
 
   const queuedFollowupModelsDataEnabled = queuedFollowups.some(
     (item) => (item.payload.mentionedModels?.length ?? 0) > 0

@@ -4,6 +4,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import {
+  COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY,
   COMPOSER_FOLLOWUPS_CACHE_KEY,
   type ComposerFollowupDraft,
   type ComposerFollowupQueueItem,
@@ -52,6 +53,7 @@ interface EnqueueInput {
   statusTopicId?: string
   draft: ComposerFollowupDraft
   payload: ComposerQueuedMessagePayload
+  consumeEditId?: string
 }
 
 interface EditOutgoingInput {
@@ -88,6 +90,7 @@ export class ComposerFollowupQueueService extends BaseService {
   protected onInit(): void {
     const windows = application.get('WindowManager')
     const restoreWindowEdits = (windowId: WindowId) => {
+      const releasedTopicIds: string[] = []
       for (const record of this.queues.values()) {
         let changed = false
         for (const [id, edit] of [...record.editors]) {
@@ -95,8 +98,12 @@ export class ComposerFollowupQueueService extends BaseService {
           record.editors.delete(id)
           changed = true
         }
-        if (changed) this.publish(record)
+        if (changed) {
+          this.publish(record)
+          releasedTopicIds.push(record.topicId)
+        }
       }
+      for (const topicId of releasedTopicIds) void this.maybeDrain(topicId)
     }
     this.registerDisposable(windows.onWindowDestroyed((window) => restoreWindowEdits(window.id)))
     this.registerDisposable(windows.onWindowReleasedToPool((window) => restoreWindowEdits(window.id)))
@@ -149,14 +156,24 @@ export class ComposerFollowupQueueService extends BaseService {
     cache.setShared(key, snapshot)
   }
 
-  enqueue(input: EnqueueInput): ComposerFollowupQueueItem {
+  enqueue(input: EnqueueInput, windowId?: WindowId): ComposerFollowupQueueItem {
     const record = this.recordFor(input.topicId, input.statusTopicId ?? input.topicId)
+    if (input.consumeEditId) {
+      const edit = record.editors.get(input.consumeEditId)
+      if (!edit || edit.windowId !== windowId)
+        throw new Error('Cannot consume a follow-up edit owned by another window')
+    }
     const item: ComposerFollowupQueueItem = {
       id: randomUUID(),
       draft: input.draft,
       payload: input.payload
     }
     record.items.push(item)
+    if (input.consumeEditId) {
+      const consumedIndex = record.items.findIndex((candidate) => candidate.id === input.consumeEditId)
+      if (consumedIndex !== -1) record.items.splice(consumedIndex, 1)
+      record.editors.delete(input.consumeEditId)
+    }
     this.publish(record)
     void this.maybeDrain(record.topicId)
     return cloneItem(item)
@@ -200,10 +217,13 @@ export class ComposerFollowupQueueService extends BaseService {
     const record = this.existingRecord(topicId)
     if (!record) return null
 
+    const item = record.items.find((candidate) => candidate.id === id)
+    if (!item || record.sendingIds.has(id) || record.editors.has(id)) return null
+
     if (outgoing) {
       const outgoingEdit = record.editors.get(outgoing.id)
       if (!outgoingEdit || outgoingEdit.windowId !== windowId) return null
-      const outgoingIndex = record.items.findIndex((item) => item.id === outgoing.id)
+      const outgoingIndex = record.items.findIndex((candidate) => candidate.id === outgoing.id)
       if (outgoingIndex === -1) return null
       record.items[outgoingIndex] = {
         id: outgoing.id,
@@ -213,22 +233,22 @@ export class ComposerFollowupQueueService extends BaseService {
       record.editors.delete(outgoing.id)
     }
 
-    const item = record.items.find((candidate) => candidate.id === id)
-    if (!item || record.sendingIds.has(id) || record.editors.has(id)) {
-      this.publish(record)
-      return null
-    }
     record.editors.set(id, { windowId })
     this.publish(record)
     return cloneItem(item)
   }
 
-  releaseEdit(topicId: string, id: string, windowId: WindowId): boolean {
+  releaseEdit(topicId: string, id: string, windowId: WindowId, options: { consume?: boolean } = {}): boolean {
     const record = this.existingRecord(topicId)
     const edit = record?.editors.get(id)
     if (!record || !edit || edit.windowId !== windowId) return false
+    if (options.consume) {
+      const index = record.items.findIndex((candidate) => candidate.id === id)
+      if (index !== -1) record.items.splice(index, 1)
+    }
     record.editors.delete(id)
     this.publish(record)
+    void this.maybeDrain(topicId)
     return true
   }
 
@@ -252,6 +272,9 @@ export class ComposerFollowupQueueService extends BaseService {
     try {
       sent = await this.dispatchItem(record, item)
       if (!sent) throw new Error('Follow-up dispatch was blocked')
+      application
+        .get('CacheService')
+        .setShared(COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY(id), { acceptedAt: Date.now() }, 60_000)
       const index = record.items.findIndex((candidate) => candidate.id === id)
       if (index !== -1) record.items.splice(index, 1)
       return true
@@ -363,7 +386,9 @@ export class ComposerFollowupQueueService extends BaseService {
   private agentWorkspacePath(topicId: string): AbsoluteFilePath | undefined {
     if (!isAgentSessionTopic(topicId)) return undefined
     try {
-      return AbsoluteFilePathSchema.parse(agentSessionService.getById(extractAgentSessionId(topicId)).workspace.path)
+      const workspace = agentSessionService.getById(extractAgentSessionId(topicId)).workspace
+      if (workspace.type !== 'user') return undefined
+      return AbsoluteFilePathSchema.parse(workspace.path)
     } catch {
       return undefined
     }

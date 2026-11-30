@@ -8,7 +8,7 @@ import { AgentConfigChangePreviewSchema } from '@shared/ai/agentConfigToolOutput
 import { agentImportSnapshotSchema, type AgentImportSnapshot } from '@shared/ai/agentImport'
 import type { AgentDelegationSnapshot } from '@shared/ai/agentSessionDelivery'
 import type { ClaudeCodeBinaryStatus } from '@shared/ai/claudeCodeBinary'
-import type { ComposerFollowupDraft, ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
+import type { ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
 import {
   LocalAgentAccountSchema,
   LocalAgentConfigurationSchema,
@@ -32,7 +32,6 @@ import type {
   AiToolApprovalRespondResponse,
   AiToolResultRequest,
   AiToolResultResponse,
-  ComposerQueuedMessagePayload,
   StreamChunkPayload,
   StreamDonePayload,
   StreamErrorPayload
@@ -70,7 +69,7 @@ import {
 } from '@shared/data/types/model'
 import { TopicSchema } from '@shared/data/types/topic'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
-import { AbsoluteFilePathSchema, FileVersionSchema } from '@shared/types/file'
+import { AbsoluteFilePathSchema, FileTypeSchema, FileVersionSchema } from '@shared/types/file'
 import {
   LOCAL_AGENT_WEB_UI_IDS,
   type ManagedToolStatusState,
@@ -78,6 +77,7 @@ import {
 } from '@shared/types/managedTool'
 
 import { defineRoute } from '../define'
+import { uint8ArraySchema } from './common'
 import { ImageBytesSchema } from './entityImage'
 
 /**
@@ -262,8 +262,55 @@ const composerFollowupItemInput = z.strictObject({
   topicId: z.string().min(1),
   id: z.uuid()
 })
-const composerFollowupDraftSchema = z.custom<ComposerFollowupDraft>()
-const composerFollowupPayloadSchema = z.custom<ComposerQueuedMessagePayload>()
+const composerFollowupDraftSchema = z.strictObject({
+  text: z.string(),
+  tokens: z.array(
+    z.strictObject({
+      id: z.string(),
+      kind: z.string(),
+      label: z.string(),
+      icon: z.string().optional(),
+      description: z.string().optional(),
+      sourceMessageId: z.string().optional(),
+      promptText: z.string().optional(),
+      payload: z.unknown().optional(),
+      index: z.number(),
+      textOffset: z.number()
+    })
+  )
+})
+const composerQueuedAttachmentSchema = z.strictObject({
+  fileTokenSourceId: z.string().min(1),
+  path: AbsoluteFilePathSchema.optional(),
+  data: uint8ArraySchema.optional(),
+  previewUrl: z.string().optional(),
+  name: z.string(),
+  origin_name: z.string(),
+  ext: z.string(),
+  size: z.number().nonnegative(),
+  type: FileTypeSchema,
+  composerFileKind: z.literal('pasted-text').optional()
+})
+const composerMessagePartSchema = z.custom<CherryMessagePart>(
+  (value) => typeof value === 'object' && value !== null && typeof (value as { type?: unknown }).type === 'string',
+  { message: 'Expected a message part object' }
+)
+
+const composerFollowupPayloadSchema = z.strictObject({
+  text: z.string(),
+  userMessageParts: z.array(composerMessagePartSchema),
+  attachments: z.array(composerQueuedAttachmentSchema).optional(),
+  mentionedModels: mentionedModelIdsSchema,
+  reasoningEffort: ReasoningEffortOptionSchema.optional(),
+  serviceTier: ServiceTierSelectionSchema.optional(),
+  fastMode: z.boolean().optional(),
+  chatTarget: z
+    .strictObject({
+      parentAnchorId: z.string().nullable(),
+      mode: z.enum(['active-path', 'reserved-branch'])
+    })
+    .optional()
+})
 const composerFollowupEditOutgoingSchema = z.strictObject({
   id: z.uuid(),
   draft: composerFollowupDraftSchema,
@@ -473,7 +520,8 @@ export const aiRequestSchemas = {
       topicId: z.string().min(1),
       statusTopicId: z.string().min(1).optional(),
       draft: composerFollowupDraftSchema,
-      payload: composerFollowupPayloadSchema
+      payload: composerFollowupPayloadSchema,
+      consumeEditId: z.uuid().optional()
     }),
     output: z.custom<ComposerFollowupQueueItem>()
   }),
@@ -495,7 +543,10 @@ export const aiRequestSchemas = {
     input: composerFollowupItemInput.extend({ outgoing: composerFollowupEditOutgoingSchema.optional() }),
     output: z.custom<ComposerFollowupQueueItem>().nullable()
   }),
-  'ai.followups.release_edit': defineRoute({ input: composerFollowupItemInput, output: z.boolean() }),
+  'ai.followups.release_edit': defineRoute({
+    input: composerFollowupItemInput.extend({ consume: z.boolean().optional() }),
+    output: z.boolean()
+  }),
 
   // ── Tool calls: deferred results + approval decisions. Spans two owners
   // (AiStreamManager holds the live output, AiService applies the decision) —

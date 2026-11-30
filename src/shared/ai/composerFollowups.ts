@@ -31,3 +31,10 @@ export interface ComposerFollowupQueueSnapshot {
 }
 
 export const COMPOSER_FOLLOWUPS_CACHE_KEY = (topicId: string) => `composer.followups.${topicId}` as const
+
+export interface ComposerFollowupAcceptance {
+  acceptedAt: number
+}
+
+export const COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY = (itemId: string) =>
+  `composer.followup_acceptance.${itemId}` as const

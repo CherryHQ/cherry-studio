@@ -1,10 +1,14 @@
-import { useCallback, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { ipcApi } from '@renderer/ipc'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { readComposerFileTokenSourceIdFromTokenId } from '@renderer/utils/message/composerFileTokenSource'
-import { COMPOSER_FOLLOWUPS_CACHE_KEY, type ComposerFollowupDraft } from '@shared/ai/composerFollowups'
+import {
+  COMPOSER_FOLLOWUPS_CACHE_KEY,
+  type ComposerFollowupDraft,
+  type ComposerFollowupQueueItem
+} from '@shared/ai/composerFollowups'
 import type { ComposerQueuedAttachment, ComposerQueuedMessagePayload } from '@shared/ai/transport'
 
 import type { ComposerSerializedDraft } from './tokens'
@@ -37,13 +41,17 @@ export interface FollowupEditOptions {
 
 export interface FollowupQueueController {
   items: FollowupQueueItem[]
-  enqueue: (draft: ComposerSerializedDraft, payload: ComposerQueuedMessagePayload) => Promise<boolean>
+  enqueue: (
+    draft: ComposerSerializedDraft,
+    payload: ComposerQueuedMessagePayload
+  ) => Promise<ComposerFollowupQueueItem | null>
   sendId: (id: string) => Promise<boolean>
   removeId: (id: string) => void
   reorder: (nextItems: FollowupQueueItem[]) => void
   /** Moves a queued item into the composer, returning any draft already taken to its queue slot. */
   editItem(id: string, options: FollowupEditOptions): Promise<void>
   releaseEdit(): void
+  consumeEdit(): void
   paused: boolean
   setPaused: (paused: boolean) => void
 }
@@ -143,15 +151,18 @@ export function useFollowupQueue({ scopeKey, statusTopicId }: UseFollowupQueuePa
   const enqueue = useCallback(
     async (draft: ComposerSerializedDraft, payload: ComposerQueuedMessagePayload) => {
       const serialized = await serializeForMain(draft, payload)
+      const editing = editingRef.current?.scopeKey === scopeKey ? editingRef.current : null
       try {
-        await ipcApi.request('ai.followups.enqueue', {
+        const item = await ipcApi.request('ai.followups.enqueue', {
           topicId: scopeKey,
           ...(statusTopicId && statusTopicId !== scopeKey ? { statusTopicId } : {}),
-          ...serialized
+          ...serialized,
+          ...(editing ? { consumeEditId: editing.item.id } : {})
         })
-        return true
+        if (editing && editingRef.current === editing) editingRef.current = null
+        return item
       } catch {
-        return false
+        return null
       }
     },
     [scopeKey, statusTopicId]
@@ -190,6 +201,26 @@ export function useFollowupQueue({ scopeKey, statusTopicId }: UseFollowupQueuePa
   )
 
   const releaseEdit = useCallback(() => clearEditing(true), [clearEditing])
+
+  const consumeEdit = useCallback(() => {
+    const editing = editingRef.current
+    editingRef.current = null
+    if (!editing) return
+    void ipcApi
+      .request('ai.followups.release_edit', { topicId: editing.scopeKey, id: editing.item.id, consume: true })
+      .catch(() => false)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      const editing = editingRef.current
+      if (editing?.scopeKey !== scopeKey) return
+      editingRef.current = null
+      void ipcApi
+        .request('ai.followups.release_edit', { topicId: editing.scopeKey, id: editing.item.id })
+        .catch(() => false)
+    }
+  }, [scopeKey])
 
   const editItem = useCallback<FollowupQueueController['editItem']>(
     async (id, { editingMessage, getDraft, buildPayload, hasFiles, restore }) => {
@@ -240,6 +271,7 @@ export function useFollowupQueue({ scopeKey, statusTopicId }: UseFollowupQueuePa
     reorder,
     editItem,
     releaseEdit,
+    consumeEdit,
     paused: snapshot?.paused === true,
     setPaused
   }

@@ -86,6 +86,7 @@ import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import { isAgentSkillName, parseAgentSlashCommand, type AgentCommandIntent } from '@shared/ai/agentSessionSlashCommands'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY } from '@shared/ai/composerFollowups'
 import { getLocalAgentProtocol, getLocalSessionPermission } from '@shared/ai/localAgent'
 import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
@@ -749,11 +750,23 @@ const AgentComposerInner = ({
     : undefined
   const localPlanOption = useMemo(() => findLocalPlanModeOption(localPermissionSelection), [localPermissionSelection])
   const runtimeControls = useSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId))
+  const [launchQueuedItemId, setLaunchQueuedItemId] = useState<string | null>(null)
+  const launchAcceptance = useSharedCacheValue(
+    COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY(launchQueuedItemId ?? 'untracked')
+  )
+  const consumedLaunchAcceptanceRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!launchQueuedItemId || !launchAcceptance || consumedLaunchAcceptanceRef.current === launchQueuedItemId) return
+    consumedLaunchAcceptanceRef.current = launchQueuedItemId
+    setLaunchQueuedItemId(null)
+    launchOptions?.onSent?.()
+  }, [launchAcceptance, launchOptions, launchQueuedItemId])
   const hasDurableFollowUp = runtimeControls?.durableFollowUp ?? false
   const inputDelivery = runtimeControls?.delivery?.status
   const [isDirectSending, setIsDirectSending] = useState(false)
   const directSendInFlightRef = useRef(false)
   const releaseFollowupEditRef = useRef<() => void>(() => {})
+  const consumeFollowupEditRef = useRef<() => void>(() => {})
   const draftTokensRef = useRef(draftTokens)
   const sessionTopicId = buildAgentSessionTopicId(sessionId)
   const layerActive = useComposerLayerActive()
@@ -1617,7 +1630,7 @@ const AgentComposerInner = ({
   )
 
   const clearCurrentDraft = useCallback(() => {
-    releaseFollowupEditRef.current()
+    consumeFollowupEditRef.current()
     setText('')
     setFiles([])
     setSelectedSkills([])
@@ -1663,6 +1676,7 @@ const AgentComposerInner = ({
     reorder: reorderFollowups,
     editItem: editFollowup,
     releaseEdit,
+    consumeEdit,
     paused: followupPaused,
     setPaused: setFollowupPaused
   } = useFollowupQueue({
@@ -1670,6 +1684,7 @@ const AgentComposerInner = ({
     statusTopicId: sendDisabled || launchOptions?.editing ? undefined : runtimeTopicId
   })
   releaseFollowupEditRef.current = releaseEdit
+  consumeFollowupEditRef.current = consumeEdit
   const promptSuggestion = useAgentPromptSuggestion({
     sessionId,
     messages,
@@ -1810,7 +1825,10 @@ const AgentComposerInner = ({
       const followUp = isStreaming && !options?.steer && !steerWhileBusy
       if (followUp && !hasDurableFollowUp) {
         const queued = await enqueueFollowup(draft, payload)
-        if (queued) clearCurrentDraft()
+        if (queued) {
+          if (launchOptions?.onSent) setLaunchQueuedItemId(queued.id)
+          clearCurrentDraft()
+        }
         return
       }
 
@@ -1834,6 +1852,7 @@ const AgentComposerInner = ({
       model,
       hasDurableFollowUp,
       launchOptions?.editing,
+      launchOptions?.onSent,
       sessionId,
       sendDisabled,
       sendQueuedPayload,
