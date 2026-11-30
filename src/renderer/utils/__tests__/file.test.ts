@@ -74,6 +74,13 @@ describe('file', () => {
       expect(result).toBe('.')
     })
 
+    it.each(['/work/v2.1/README', 'C:\\work\\v2.1\\README'])(
+      'treats %s as extensionless even when its parent directory contains a dot',
+      (filePath) => {
+        expect(getFileExtension(filePath)).toBe('.')
+      }
+    )
+
     it('should handle hidden files with extension', () => {
       // 验证带有扩展名的隐藏文件
       const filePath = '.config.json'
