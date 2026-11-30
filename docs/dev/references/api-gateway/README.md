@@ -451,6 +451,11 @@ applies to the `open-responses` adapter, which collects system text into
 top-level `instructions`. Native inline instruction roles are preserved on
 eligible adapters, including the OpenAI Responses adapter.
 
+If a Responses upstream explicitly rejects the `developer` role with HTTP
+400 before output, an authenticated Claude Code request retries once with the
+same route and credential. Startup instructions move to `instructions` and
+text reminders follow the corresponding tool results as user content.
+
 ## Adapter system
 
 Two independent dialect axes, chosen by `inputFormat` / `outputFormat`:
