@@ -84,7 +84,8 @@ const HeaderNavbar = ({
   const tabExitRef = useRef<HTMLElement | null>(null)
 
   const handleMenuTab = (event: React.KeyboardEvent) => {
-    if (event.key !== 'Tab') return
+    // Ctrl/Meta/Alt+Tab are window shortcuts (tab.next / tab.prev); let them reach the command dispatcher.
+    if (event.key !== 'Tab' || event.ctrlKey || event.metaKey || event.altKey) return
     event.preventDefault()
     event.stopPropagation()
     const trigger = menuTriggerRef.current

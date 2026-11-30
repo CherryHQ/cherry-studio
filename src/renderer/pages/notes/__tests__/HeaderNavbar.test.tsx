@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type HTMLAttributes, useRef } from 'react'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -183,6 +183,23 @@ describe('HeaderNavbar menu keyboard exits', () => {
     await user.keyboard(reverse ? '{Shift>}{Tab}{/Shift}' : '{Tab}')
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
     expect(screen.getByRole('button', { name: reverse ? 'Show Sidebar' : 'After notes' })).toHaveFocus()
+  })
+
+  it.each([
+    ['Ctrl+Tab', { ctrlKey: true }],
+    ['Ctrl+Shift+Tab', { ctrlKey: true, shiftKey: true }]
+  ])('lets %s reach the window shortcut dispatcher and keeps the menu open', async (_name, modifiers) => {
+    const user = userEvent.setup()
+    const onWindowKeyDown = vi.fn()
+    render(<HeaderNavbar notesTree={[]} />)
+    await openFonts(user)
+    window.addEventListener('keydown', onWindowKeyDown)
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Tab', ...modifiers })
+    window.removeEventListener('keydown', onWindowKeyDown)
+
+    expect(onWindowKeyDown).toHaveBeenCalledTimes(1)
+    expect(screen.getAllByRole('menu').length).toBeGreaterThan(0)
   })
 
   it('never lands on a Radix focus guard or the body when More is the last control and Tab is pressed', async () => {
