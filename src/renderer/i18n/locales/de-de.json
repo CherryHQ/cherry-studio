@@ -6832,6 +6832,8 @@
   "settings.voice.auto_read.disclosure.content": "Das automatische Vorlesen verwendet ausschließlich den lokalen System-Sprachdienst. Der Antworttext bleibt auf diesem Gerät und wird nicht an einen entfernten Sprachanbieter gesendet.",
   "settings.voice.auto_read.disclosure.title": "Lokales automatisches Vorlesen aktivieren?",
   "settings.voice.auto_read.label": "Antworten automatisch vorlesen",
+  "settings.voice.auto_read.min_chars.description": "Antworten des Assistenten nur dann automatisch vorlesen, wenn sie mindestens so viele lesbare Zeichen enthalten. Auf 0 setzen, um alle nicht leeren Antworten vorzulesen.",
+  "settings.voice.auto_read.min_chars.label": "Mindestzeichenanzahl für automatisches Vorlesen",
   "settings.voice.auto_read.text_limit": "Das automatische Vorlesen wurde gestoppt, da der Text oder die ausstehende Sprachausgabe das Limit überschritten hat. Die Chatgenerierung wird fortgesetzt.",
   "settings.voice.automatic": "Automatisch",
   "settings.voice.dictation.elapsed": "{{seconds}} s",

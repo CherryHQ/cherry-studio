@@ -6836,6 +6836,8 @@
   "settings.voice.auto_read.disclosure.content": "Automatické čtení používá pouze místní systémovou službu řeči. Text odpovědi zůstává v tomto zařízení a neodesílá se žádnému vzdálenému poskytovateli hlasu.",
   "settings.voice.auto_read.disclosure.title": "Zapnout místní automatické čtení?",
   "settings.voice.auto_read.label": "Automaticky číst odpovědi",
+  "settings.voice.auto_read.min_chars.description": "Automaticky číst odpovědi asistenta pouze tehdy, když mají alespoň tento počet čitelných znaků. Nastavením 0 se budou číst všechny neprázdné odpovědi.",
+  "settings.voice.auto_read.min_chars.label": "Minimální počet znaků pro automatické čtení",
   "settings.voice.auto_read.text_limit": "Automatické čtení bylo zastaveno, protože text nebo čekající řeč překročily limit. Generování chatu pokračuje.",
   "settings.voice.automatic": "Automaticky",
   "settings.voice.dictation.elapsed": "{{seconds}} s",
