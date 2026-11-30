@@ -1,3 +1,4 @@
+import type * as RouterModule from '@tanstack/react-router'
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
@@ -8,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
+import type * as DataApiModule from '@data/DataApiService'
 import {
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalModelBundleId,
@@ -19,14 +21,14 @@ import LocalModelsSection from '../LocalModelsSection'
 const mockRequest = vi.fn()
 const getModelOrProvider = vi.hoisted(() => vi.fn())
 vi.mock('@data/DataApiService', async (original) => ({
-  ...(await original<typeof import('@data/DataApiService')>()),
+  ...(await original<typeof DataApiModule>()),
   dataApiService: { get: getModelOrProvider }
 }))
 vi.mock('@tanstack/react-router', async (original) => ({
-  ...(await original<typeof import('@tanstack/react-router')>()),
+  ...(await original<typeof RouterModule>()),
   useNavigate: () => vi.fn()
 }))
-vi.mock('@renderer/pages/agents/components/AgentCreateDialog', () => ({
+vi.mock('@renderer/components/resourceCatalog/dialogs/AgentCreateDialog', () => ({
   AgentCreateDialog: ({ initialModelId }: { initialModelId: string }) => <div role="dialog">{initialModelId}</div>
 }))
 

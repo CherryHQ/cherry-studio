@@ -663,7 +663,7 @@ vi.mock('@renderer/components/chat/resourceList/AgentResourceList', () => ({
   }
 }))
 
-vi.mock('../components/AgentCreateDialog', () => ({
+vi.mock('@renderer/components/resourceCatalog/dialogs/AgentCreateDialog', () => ({
   AgentCreateDialog: ({
     open,
     onStartConversation
