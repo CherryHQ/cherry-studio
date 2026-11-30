@@ -5733,6 +5733,8 @@
   "settings.messages.keep_intermediate_text.hint": "Εμφάνιση του κειμένου του βοηθού ανάμεσα στις κλήσεις εργαλείων στην απάντηση, ενώ τα εργαλεία και η συλλογιστική παραμένουν συμπτυγμένα.",
   "settings.messages.keep_intermediate_text.label": "Εμφάνιση ενδιάμεσου κειμένου βοηθού",
   "settings.messages.markdown_rendering_input_message": "Απόδοση του μηνύματος εισόδου με Markdown",
+  "settings.messages.narrow_mode_resizable.hint": "Σύρετε το αριστερό ή το δεξί άκρο της περιοχής συνομιλίας για να προσαρμόσετε το πλάτος της (διπλό κλικ για επαναφορά).",
+  "settings.messages.narrow_mode_resizable.label": "Σύρετε τα άκρα για αλλαγή πλάτους συνομιλίας",
   "settings.messages.navigation.anchor": "Ancre συζητήσεων",
   "settings.messages.navigation.label": "Κουμπιά πλοήγησης συζητήσεων",
   "settings.messages.navigation.none": "Χωρίς εμφάνιση",

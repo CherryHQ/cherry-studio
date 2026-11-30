@@ -5733,6 +5733,8 @@
   "settings.messages.keep_intermediate_text.hint": "도구와 추론을 접은 상태에서도 도구 호출 사이의 어시스턴트 텍스트를 응답에 표시합니다.",
   "settings.messages.keep_intermediate_text.label": "중간 어시스턴트 텍스트 표시",
   "settings.messages.markdown_rendering_input_message": "입력 메시지를 Markdown으로 렌더링",
+  "settings.messages.narrow_mode_resizable.hint": "대화 영역의 왼쪽 또는 오른쪽 가장자리를 드래그해 너비를 조절합니다(더블클릭하면 초기화).",
+  "settings.messages.narrow_mode_resizable.label": "가장자리를 드래그하여 대화 너비 조절",
   "settings.messages.navigation.anchor": "메시지 앵커",
   "settings.messages.navigation.label": "탐색 막대",
   "settings.messages.navigation.none": "없음",

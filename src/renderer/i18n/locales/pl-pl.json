@@ -5805,6 +5805,8 @@
   "settings.messages.keep_intermediate_text.hint": "Zachowaj tekst asystenta między wywołaniami narzędzi w odpowiedzi, podczas gdy narzędzia i rozumowanie pozostają zwinięte.",
   "settings.messages.keep_intermediate_text.label": "Pokaż pośredni tekst asystenta",
   "settings.messages.markdown_rendering_input_message": "Renderuj wprowadzaną wiadomość w formacie Markdown",
+  "settings.messages.narrow_mode_resizable.hint": "Przeciągnij lewą lub prawą krawędź obszaru rozmowy, aby dostosować jej szerokość (kliknij dwukrotnie, aby zresetować).",
+  "settings.messages.narrow_mode_resizable.label": "Przeciągnij krawędzie, aby zmienić szerokość rozmowy",
   "settings.messages.navigation.anchor": "Kotwica wiadomości",
   "settings.messages.navigation.label": "Pasek nawigacji",
   "settings.messages.navigation.none": "Brak",
