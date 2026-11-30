@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-30-claude-code-steer-placement.md
+2026-11-30-claude-code-steer-placement.md: aa8366805c380563630b1a26b8b3666629e01bda
+2026-11-30-claude-code-steer-placement.zh.md: 2ca2a0ef745e8bbf544878c0da685e0757b0325f

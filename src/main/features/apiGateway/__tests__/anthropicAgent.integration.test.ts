@@ -16,6 +16,7 @@ import { modelService } from '@data/services/ModelService'
 import '@data/services/ProviderRegistryService'
 import { AiService } from '@main/ai/AiService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
+import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import type * as CustomFetch from '@main/ai/utils/customFetch'
 import { BaseService } from '@main/core/lifecycle'
@@ -287,6 +288,157 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       await iterator.return?.()
     }
   })
+
+  it('keeps Claude Code runtime reminders after parallel tool results without rewriting the Chat Completions prefix', async () => {
+    const model = 'chat-model'
+    addModel(model, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    const upstream: Array<{ messages: Array<{ role: string; content?: unknown; tool_call_id?: string }> }> = []
+    mocks.transport.mockImplementation(async (_url, init) => {
+      upstream.push(JSON.parse(String(init?.body)))
+      return new Response(
+        `data: ${JSON.stringify({
+          id: 'openai-result',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model,
+          choices: [{ index: 0, delta: { content: 'Done' }, finish_reason: 'stop' }]
+        })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'content-type': 'text/event-stream' } }
+      )
+    })
+    const callIds = ['call_first', 'call_second']
+    const history: MessageParam[] = [
+      { role: 'user', content: 'Write one chapter' },
+      {
+        role: 'assistant',
+        content: callIds.map((id, value) => ({ type: 'tool_use', id, name: 'echo', input: { value } }))
+      },
+      {
+        role: 'user',
+        content: callIds.map((tool_use_id) => ({ type: 'tool_result', tool_use_id, content: 'File saved' }))
+      }
+    ]
+    const initialNotice = { role: 'system', content: 'The file tool is available.' }
+    const runtimeNotice = 'MCP server fixture connected.'
+    const firstSteer = [
+      'The user sent a new message while you were working:',
+      wrapSteerReminder('Write at least seven chapters'),
+      '',
+      'This is how Claude Code surfaces messages the user sends mid-turn — within the running turn, often alongside the next tool result, rather than as a separate conversation turn. Address the message above as you continue this turn.'
+    ].join('\n')
+    const secondSteer = wrapSteerReminder('Keep the ending')
+    const initialized = [history[0], initialNotice, ...history.slice(1)]
+    for (const messages of [
+      initialized,
+      [
+        ...initialized,
+        { role: 'system', content: [{ type: 'text', text: firstSteer }] },
+        { role: 'system', content: runtimeNotice },
+        { role: 'system', content: secondSteer }
+      ]
+    ]) {
+      const response = await processMessage({
+        params: {
+          model: `wire:${model}`,
+          max_tokens: 2048,
+          system: 'Agent instructions',
+          messages,
+          tools: [{ name: 'echo', input_schema: { type: 'object' } }]
+        },
+        inputFormat: 'anthropic',
+        outputFormat: 'anthropic',
+        requestHeaders: new Headers()
+      })
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ content: [{ type: 'text', text: 'Done' }] })
+    }
+    const [before, after] = upstream.map(({ messages }) => messages)
+    expect(before.map(({ role }) => role)).toEqual(['system', 'user', 'assistant', 'tool', 'tool'])
+    expect(before[0].content).toBe('Agent instructions\n\nThe file tool is available.')
+    expect(before.slice(-2).map(({ tool_call_id }) => tool_call_id)).toEqual(callIds)
+    expect(after.slice(0, before.length)).toEqual(before)
+    expect(after.slice(before.length)).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: `Context from Claude Code runtime:\n${firstSteer}` },
+          { type: 'text', text: `Context from Claude Code runtime:\n${runtimeNotice}` },
+          { type: 'text', text: `Context from Claude Code runtime:\n${secondSteer}` }
+        ]
+      }
+    ])
+  })
+
+  it.each(['openai', 'open-responses'] as const)(
+    'preserves the Responses prefix and runtime reminder position through %s',
+    async (adapterFamily) => {
+      const model = 'o3'
+      addModel(model, ENDPOINT_TYPE.OPENAI_RESPONSES)
+      dbh.db
+        .update(userProviderTable)
+        .set({
+          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://openai.test/v1', adapterFamily } }
+        })
+        .where(eq(userProviderTable.providerId, 'wire'))
+        .run()
+
+      const sent: Array<{ instructions?: string; input: Array<{ role?: string; type?: string; content?: unknown }> }> =
+        []
+      mocks.transport.mockImplementation(async (_url, init) => {
+        sent.push(JSON.parse(String(init?.body)))
+        const response = {
+          id: 'resp_fixture',
+          object: 'response',
+          created_at: 1,
+          model,
+          status: 'completed',
+          output: [],
+          usage: { input_tokens: 10, output_tokens: 0 }
+        }
+        return new Response(`data: ${JSON.stringify({ type: 'response.completed', response })}\n\n`, {
+          headers: { 'content-type': 'text/event-stream' }
+        })
+      })
+
+      const history = [
+        { role: 'user', content: 'Use the tool.' },
+        { role: 'system', content: 'Initial tool catalog.' },
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'call_echo', name: 'echo', input: { value: 1 } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_echo', content: 'Done.' }] }
+      ]
+      const notice = 'MCP server fixture connected.'
+      for (const messages of [history, [...history, { role: 'system', content: notice }]]) {
+        const response = await processMessage({
+          params: {
+            model: `wire:${model}`,
+            max_tokens: 1024,
+            system: 'Agent instructions',
+            messages,
+            tools: [{ name: 'echo', input_schema: { type: 'object' } }]
+          },
+          inputFormat: 'anthropic',
+          outputFormat: 'anthropic',
+          requestHeaders: new Headers()
+        })
+        expect(response.status).toBe(200)
+        await response.text()
+      }
+
+      const [before, after] = sent
+      expect(before.input.at(-1)?.type).toBe('function_call_output')
+      expect(after.input.slice(0, before.input.length)).toEqual(before.input)
+      if (adapterFamily === 'open-responses') {
+        expect(before.instructions).toBe('Agent instructions\nInitial tool catalog.')
+        expect(after.instructions).toBe(before.instructions)
+        expect(after.input.at(-1)).toMatchObject({
+          role: 'user',
+          content: [{ type: 'input_text', text: `Context from Claude Code runtime:\n${notice}` }]
+        })
+      } else {
+        expect(after.input.at(-1)).toMatchObject({ role: 'developer', content: notice })
+      }
+    }
+  )
 
   it('restores a Gemini 4 tool signature after reopen, pins its continuation, and cleans completed foreign history', async () => {
     const gemini = 'gemini-4-flash'
