@@ -3487,7 +3487,7 @@ export class AgentSessionRuntimeService extends BaseService {
           ? undefined
           : {
               severity: 'info' as const,
-              title: t(compacted ? 'common.channel_session_compacted' : 'common.agent_compaction_unchanged')
+              title: compacted ? t('common.channel_session_compacted') : t('common.agent_compaction_unchanged')
             }
       return { accepted, ...discovered, ...(notice && { notice }) }
     }
