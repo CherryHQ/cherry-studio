@@ -164,6 +164,17 @@ describe('ComposerFollowupQueueService', () => {
     }
   )
 
+  it('rejects an unknown consumed edit before subscribing a queue record', () => {
+    const subscriptions = statusListeners.size
+
+    expect(() =>
+      service.enqueue({ topicId, draft, payload: payload(), consumeEditId: 'missing-edit' }, 'window-1')
+    ).toThrow('another window')
+
+    expect(statusListeners.size, 'validation must happen before creating the queue record').toBe(subscriptions)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
+  })
+
   it('consumes a held edit on successful requeue and preserves it when ownership validation fails', () => {
     const original = service.enqueue({ topicId, draft, payload: payload() })
     expect(service.beginEdit(topicId, original.id, 'window-1')).toMatchObject({ id: original.id })

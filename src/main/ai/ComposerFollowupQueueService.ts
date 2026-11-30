@@ -157,12 +157,13 @@ export class ComposerFollowupQueueService extends BaseService {
   }
 
   enqueue(input: EnqueueInput, windowId?: WindowId): ComposerFollowupQueueItem {
-    const record = this.recordFor(input.topicId, input.statusTopicId ?? input.topicId)
+    const existingRecord = this.existingRecord(input.topicId)
     if (input.consumeEditId) {
-      const edit = record.editors.get(input.consumeEditId)
+      const edit = existingRecord?.editors.get(input.consumeEditId)
       if (!edit || edit.windowId !== windowId)
         throw new Error('Cannot consume a follow-up edit owned by another window')
     }
+    const record = existingRecord ?? this.recordFor(input.topicId, input.statusTopicId ?? input.topicId)
     const item: ComposerFollowupQueueItem = {
       id: randomUUID(),
       draft: input.draft,

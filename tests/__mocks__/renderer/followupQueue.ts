@@ -103,8 +103,10 @@ export function createFollowupQueueHarness() {
       const topicId = input.topicId as string
       switch (route) {
         case 'ai.followups.enqueue': {
-          const record = recordFor(topicId)
-          if (input.consumeEditId && !record.editors.has(input.consumeEditId)) throw new Error('edit is not held')
+          const existingRecord = records.get(topicId)
+          if (input.consumeEditId && !existingRecord?.editors.has(input.consumeEditId))
+            throw new Error('edit is not held')
+          const record = existingRecord ?? recordFor(topicId)
           const item: QueueItem = { id: `followup-${nextId++}`, draft: input.draft, payload: input.payload }
           record.items.push(item)
           if (input.consumeEditId) {

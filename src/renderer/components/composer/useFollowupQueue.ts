@@ -212,6 +212,13 @@ export function useFollowupQueue({ scopeKey, statusTopicId }: UseFollowupQueuePa
   }, [])
 
   useEffect(() => {
+    const editing = editingRef.current
+    if (!editing || editing.scopeKey !== scopeKey) return
+    if (snapshot?.items.some((item) => item.id === editing.item.id)) return
+    editingRef.current = null
+  }, [scopeKey, snapshot?.items])
+
+  useEffect(() => {
     return () => {
       const editing = editingRef.current
       if (editing?.scopeKey !== scopeKey) return

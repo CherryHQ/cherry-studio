@@ -5344,6 +5344,30 @@ describe('ChatComposer', () => {
       ).toEqual([])
     })
 
+    it('requeues a held draft after its row is removed in the same streaming window', async () => {
+      const {
+        dock,
+        originals: [a, b],
+        edit
+      } = await setup()
+      await edit(a.id)
+      act(() => {
+        dock().onRemove(a.id)
+      })
+      expect(dock()?.items, 'the removed row must leave the queue').toEqual([expect.objectContaining({ id: b.id })])
+
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({ text: 'A-removed', tokens: [] })
+      })
+
+      const freshTail = dock()?.items.find((entry: any) => entry.id !== b.id)
+      expect(freshTail, 'removal must stop consuming the deleted edit so the live draft can queue again').toMatchObject(
+        {
+          draft: { text: 'A-removed', tokens: [] }
+        }
+      )
+    })
+
     it('refuses editing and duplicate steering until manual steer acceptance resolves', async () => {
       const {
         dock,
