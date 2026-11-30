@@ -164,6 +164,14 @@ const WIN7_PREBUILT_ADDONS = [
     tarballUrl: 'https://registry.npmjs.org/@napi-rs/canvas-win32-x64-msvc/-/canvas-win32-x64-msvc-0.1.52.tgz',
     sha256: '1b7b8f099ced2887c640edf00d16cbf2e3d9928c7336741ceda71e066ad744dc',
     binaryFile: 'skia.win32-x64-msvc.node'
+  },
+  {
+    packageName: '@img/sharp-win32-x64',
+    version: '0.33.0',
+    tarballUrl: 'https://registry.npmjs.org/@img/sharp-win32-x64/-/sharp-win32-x64-0.33.0.tgz',
+    sha256: 'bfcbdfb3945e226f2c8692cb0e3562e86bd87bc5c4c98eb577212e41305ff376',
+    binaryFile: 'lib/sharp-win32-x64.node',
+    replacePackage: true
   }
 ]
 exports.WIN7_PREBUILT_ADDONS = WIN7_PREBUILT_ADDONS
@@ -180,7 +188,14 @@ const MAC12_PREBUILT_ADDONS = [
 ]
 exports.MAC12_PREBUILT_ADDONS = MAC12_PREBUILT_ADDONS
 
-async function defaultInstallWin7Addon(addon, projectRoot) {
+async function defaultInstallWin7Addon(
+  addon,
+  projectRoot,
+  downloadFn = (tarballUrl, tarballPath) =>
+    execFileSync('curl', ['-fSL', '--retry', '3', '--retry-all-errors', '-o', tarballPath, tarballUrl], {
+      stdio: 'inherit'
+    })
+) {
   const pkgJsonPath = require.resolve(`${addon.targetPackageName ?? addon.packageName}/package.json`, {
     paths: [projectRoot]
   })
@@ -189,9 +204,7 @@ async function defaultInstallWin7Addon(addon, projectRoot) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-win7-addon-'))
   const tarballPath = path.join(tmpDir, 'addon.tgz')
   try {
-    execFileSync('curl', ['-fSL', '--retry', '3', '--retry-all-errors', '-o', tarballPath, addon.tarballUrl], {
-      stdio: 'inherit'
-    })
+    downloadFn(addon.tarballUrl, tarballPath)
     const actualSha = crypto.createHash('sha256').update(fs.readFileSync(tarballPath)).digest('hex')
     if (actualSha !== addon.sha256) {
       throw new Error(
@@ -199,6 +212,22 @@ async function defaultInstallWin7Addon(addon, projectRoot) {
       )
     }
     const { extract } = await import('tar')
+    if (addon.replacePackage) {
+      const extractedDir = path.join(tmpDir, 'extracted')
+      fs.mkdirSync(extractedDir, { recursive: true })
+      await extract({ file: tarballPath, cwd: extractedDir, strip: 1 })
+      if (!fs.existsSync(path.join(extractedDir, addon.binaryFile))) {
+        throw new Error(`Tarball ${addon.packageName}@${addon.version} did not contain package/${addon.binaryFile}`)
+      }
+      // Drop incompatible 0.35.5 DLLs and bindings so afterPack ABI verification sees only 0.33.0.
+      for (const entry of fs.readdirSync(moduleDir)) {
+        if (entry !== 'node_modules') {
+          fs.rmSync(path.join(moduleDir, entry), { recursive: true, force: true })
+        }
+      }
+      fs.cpSync(extractedDir, moduleDir, { recursive: true })
+      return
+    }
     await extract({
       file: tarballPath,
       cwd: tmpDir,
@@ -214,6 +243,7 @@ async function defaultInstallWin7Addon(addon, projectRoot) {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 }
+exports.defaultInstallWin7Addon = defaultInstallWin7Addon
 
 async function prepareLegacyNativeAddons(context, installAddonFn = defaultInstallWin7Addon) {
   const { arch, legacyTarget } = resolveBuildTargetContext(context)
@@ -361,10 +391,14 @@ const getNativeModuleFilters = (platform, arch, options = {}) => {
       '!**/node_modules/@cursor/sdk-win32-x64/**',
       '!**/node_modules/@firecrawl/anydoc-win32-x64-msvc/**',
       '!**/node_modules/@napi-rs/system-ocr-win32-x64-msvc/**',
-      '!**/node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/**'
+      '!**/node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/**',
+      '!**/node_modules/@microsoft/mxc-sdk/**'
     )
   } else if (options.legacyTarget === 'mac12') {
-    filters.push(`!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-${arch}/**`)
+    filters.push(
+      `!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-${arch}/**`,
+      arch === 'x64' ? '!**/node_modules/@microsoft/mxc-sdk/**' : '!**/node_modules/@microsoft/mxc-sdk/bin/x64/**'
+    )
   }
   return filters
 }

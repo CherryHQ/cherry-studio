@@ -4,18 +4,21 @@
  * stopped materialising both CPU architectures for the host OS — the packaging bug that
  * shipped a macOS x64 build without `@img/sharp-darwin-x64`.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { Arch } from 'electron-builder'
+import { create as createTarball } from 'tar'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 
 // CJS build script — vitest interops the module.exports fine.
 import {
   assertPrebuiltPackages,
+  defaultInstallWin7Addon,
   getNativeModuleFilters,
   isMac12Packaging,
   isWin7Packaging,
@@ -287,9 +290,10 @@ describe('legacy electron-builder configs and header resolution', () => {
     expect(installedAddons).toEqual([
       '@node-rs/xxhash-win32-x64-msvc@1.7.0',
       'node-screenshots-win32-x64-msvc@0.2.0',
-      '@napi-rs/canvas-win32-x64-msvc@0.1.52'
+      '@napi-rs/canvas-win32-x64-msvc@0.1.52',
+      '@img/sharp-win32-x64@0.33.0'
     ])
-    expect(WIN7_PREBUILT_ADDONS).toHaveLength(3)
+    expect(WIN7_PREBUILT_ADDONS).toHaveLength(4)
 
     const macAddons: string[] = []
     await prepareWin7NativeAddons(mac12Context, async (addon: { packageName: string }) => {
@@ -325,11 +329,26 @@ describe('legacy electron-builder configs and header resolution', () => {
         '!**/node_modules/@cursor/sdk-win32-x64/**',
         '!**/node_modules/@firecrawl/anydoc-win32-x64-msvc/**',
         '!**/node_modules/@napi-rs/system-ocr-win32-x64-msvc/**',
-        '!**/node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/**'
+        '!**/node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/**',
+        '!**/node_modules/@microsoft/mxc-sdk/**'
       ])
     )
-    const mac12Filters = getNativeModuleFilters('darwin', 'arm64', { legacyTarget: 'mac12' })
-    expect(mac12Filters).toContain('!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**')
+    const mac12ArmFilters = getNativeModuleFilters('darwin', 'arm64', { legacyTarget: 'mac12' })
+    expect(mac12ArmFilters).toEqual(
+      expect.arrayContaining([
+        '!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**',
+        '!**/node_modules/@microsoft/mxc-sdk/bin/x64/**'
+      ])
+    )
+    expect(mac12ArmFilters).not.toContain('!**/node_modules/@microsoft/mxc-sdk/**')
+
+    const mac12X64Filters = getNativeModuleFilters('darwin', 'x64', { legacyTarget: 'mac12' })
+    expect(mac12X64Filters).toEqual(
+      expect.arrayContaining([
+        '!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-x64/**',
+        '!**/node_modules/@microsoft/mxc-sdk/**'
+      ])
+    )
 
     const defaultTools = resolveToolsForTarget({ win7: false })
     expect(defaultTools).toBe(TOOLS)
@@ -342,6 +361,53 @@ describe('legacy electron-builder configs and header resolution', () => {
     expect(win7Rg.packages['win32-x64'].sha256).toBe(WIN7_TOOL_OVERRIDES.rg.packages['win32-x64'].sha256)
     expect(win7Mingit.version).toBe(WIN7_TOOL_OVERRIDES.mingit.version)
     expect(win7Mingit.packages['win32-x64'].sha256).toBe(WIN7_TOOL_OVERRIDES.mingit.packages['win32-x64'].sha256)
+  })
+
+  it('replaces the entire package directory when replacePackage is set so stale DLLs are removed', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'before-pack-replace-pkg-'))
+    try {
+      const targetPkgDir = path.join(root, 'node_modules/@img/sharp-win32-x64')
+      mkdirSync(path.join(targetPkgDir, 'lib'), { recursive: true })
+      writeFileSync(path.join(targetPkgDir, 'package.json'), '{"name":"@img/sharp-win32-x64","version":"0.35.5"}')
+      writeFileSync(path.join(targetPkgDir, 'index.cjs'), 'old-0.35.5-entry')
+      writeFileSync(path.join(targetPkgDir, 'lib/libvips-cpp-8.18.7.dll'), 'old-dll')
+      writeFileSync(path.join(targetPkgDir, 'lib/sharp-win32-x64-0.35.5.node'), 'old-node')
+
+      const fixtureSrc = path.join(root, 'fixture-tar')
+      mkdirSync(path.join(fixtureSrc, 'package/lib'), { recursive: true })
+      writeFileSync(path.join(fixtureSrc, 'package/package.json'), '{"name":"@img/sharp-win32-x64","version":"0.33.0"}')
+      writeFileSync(path.join(fixtureSrc, 'package/lib/libvips-42.dll'), 'win7-libvips-42')
+      writeFileSync(path.join(fixtureSrc, 'package/lib/libvips-cpp.dll'), 'win7-libvips-cpp')
+      writeFileSync(path.join(fixtureSrc, 'package/lib/sharp-win32-x64.node'), 'win7-sharp-node')
+
+      const tgzPath = path.join(root, 'sharp-0.33.0.tgz')
+      await createTarball({ gzip: true, file: tgzPath, cwd: fixtureSrc }, ['package'])
+      const sha256 = createHash('sha256').update(readFileSync(tgzPath)).digest('hex')
+
+      await defaultInstallWin7Addon(
+        {
+          packageName: '@img/sharp-win32-x64',
+          version: '0.33.0',
+          tarballUrl: 'https://example.invalid/sharp.tgz',
+          sha256,
+          binaryFile: 'lib/sharp-win32-x64.node',
+          replacePackage: true
+        },
+        root,
+        (_url: string, dest: string) => {
+          writeFileSync(dest, readFileSync(tgzPath))
+        }
+      )
+
+      expect(existsSync(path.join(targetPkgDir, 'index.cjs'))).toBe(false)
+      expect(existsSync(path.join(targetPkgDir, 'lib/libvips-cpp-8.18.7.dll'))).toBe(false)
+      expect(existsSync(path.join(targetPkgDir, 'lib/sharp-win32-x64-0.35.5.node'))).toBe(false)
+      expect(readFileSync(path.join(targetPkgDir, 'lib/libvips-42.dll'), 'utf8')).toBe('win7-libvips-42')
+      expect(readFileSync(path.join(targetPkgDir, 'lib/libvips-cpp.dll'), 'utf8')).toBe('win7-libvips-cpp')
+      expect(readFileSync(path.join(targetPkgDir, 'lib/sharp-win32-x64.node'), 'utf8')).toBe('win7-sharp-node')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 
