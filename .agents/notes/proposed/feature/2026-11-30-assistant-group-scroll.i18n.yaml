@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-11-30-assistant-group-scroll.md
+2026-11-30-assistant-group-scroll.md: ea44d46253f5ab3079cc39ad373ceda336ab4288
+2026-11-30-assistant-group-scroll.zh.md: 9b86f0377c33317d29165956eb4e64256c89c4e0
