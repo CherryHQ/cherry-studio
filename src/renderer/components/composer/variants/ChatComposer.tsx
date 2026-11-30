@@ -458,11 +458,15 @@ const ChatComposerInner = ({
     setReasoningDraft(editingReasoning?.text ?? '')
   }, [editingMessageForCurrentTopic?.editingSessionId, editingReasoning?.index, editingReasoning?.text])
   const { isPending, status: streamStatus, lastCompletedAt } = useTopicStreamStatus(streamScopeKey)
-  const [isSending, setIsSending] = useState(false)
-  const [isDirectSending, setIsDirectSending] = useState(false)
-  const directSendInFlightRef = useRef(false)
+  const [sendingScopeKeys, setSendingScopeKeys] = useState<string[]>([])
+  const [directSendingScopeKeys, setDirectSendingScopeKeys] = useState<string[]>([])
+  const inFlightDirectSendScopeKeysRef = useRef(new Set<string>())
+  const draftCacheScopeKeyRef = useLatest(draftCacheScopeKey)
   const releaseFollowupEditRef = useRef<() => void>(() => {})
-  const [isStartingNewContext, setIsStartingNewContext] = useState(false)
+  const [startingNewContextScopeKeys, setStartingNewContextScopeKeys] = useState<string[]>([])
+  const isSending = sendingScopeKeys.includes(draftCacheScopeKey)
+  const isDirectSending = directSendingScopeKeys.includes(draftCacheScopeKey)
+  const isStartingNewContext = startingNewContextScopeKeys.includes(draftCacheScopeKey)
   const [savingEditingSessionId, setSavingEditingSessionId] = useState<number | null>(null)
   const [text, setText] = useState(() => initialDraft.text)
   const [draftTokens, setDraftTokens] = useState<ComposerSerializedToken[] | undefined>(() =>
@@ -489,6 +493,7 @@ const ChatComposerInner = ({
   )
   const knowledgeBasesDataEnabled =
     selectedKnowledgeBases.length > 0 ||
+    initialDraft.knowledgeBaseIds.length > 0 ||
     getComposerTokenIds(draftTokens ?? [], 'knowledge').size > 0 ||
     Boolean(editingMessageForCurrentTopic) ||
     rootPanelVisible ||
@@ -566,7 +571,7 @@ const ChatComposerInner = ({
     active: layerActive,
     actionsRef,
     setFiles,
-    isBlocked: () => isSavingEdit || directSendInFlightRef.current
+    isBlocked: () => isSavingEdit || inFlightDirectSendScopeKeysRef.current.has(draftCacheScopeKeyRef.current)
   })
   const selectAssistantMessage = t('button.select_assistant')
   const displayAssistant = assistant
@@ -711,11 +716,13 @@ const ChatComposerInner = ({
     restoreKnowledgeBaseSelection,
     isKnowledgeBaseDraftHydrated,
     knowledgeBaseIdsRef,
-    syncKnowledgeBaseIds
+    syncKnowledgeBaseIds,
+    resetKnowledgeBaseDraftScope
   } = useComposerKnowledgeBaseScope({
     configuredKnowledgeBaseIds: assistant?.knowledgeBaseIds,
     allKnowledgeBases,
     isKnowledgeBasesLoading,
+    isKnowledgeBasesEnabled: knowledgeBasesDataEnabled,
     scopeKey: selectedKnowledgeBasesScopeKey,
     draftScopeKey: draftCacheScopeKey,
     selectedKnowledgeBases,
@@ -917,12 +924,12 @@ const ChatComposerInner = ({
     !selectedModelForUnlinkedHome
 
   useEffect(() => {
-    if (isPending) setIsSending(false)
-  }, [isPending])
-
-  useEffect(() => {
-    setIsSending(false)
-  }, [scopeKey])
+    if (isPending) {
+      setSendingScopeKeys((prev) =>
+        prev.includes(draftCacheScopeKey) ? prev.filter((key) => key !== draftCacheScopeKey) : prev
+      )
+    }
+  }, [draftCacheScopeKey, isPending])
 
   const loading = isPending || isSending || awaitingApproval
   // Once the user has moved to a Cherry Cloud model, the subscription suggestion has served its purpose.
@@ -1023,12 +1030,11 @@ const ChatComposerInner = ({
     editingOriginalFilePartsByTokenIdRef.current = new Map()
     restoredEditingSessionIdRef.current = null
     setSavingEditingSessionId(null)
-    setIsStartingNewContext(false)
-    setIsSending(false)
     setIsExpanded(false)
     setFastMode(false)
 
     const nextDraft = readChatDraftCache(nextScopeKey)
+    resetKnowledgeBaseDraftScope(nextDraft.knowledgeBaseIds)
     mentionedModelDraftRef.current = {
       mentionedModelIds: [...nextDraft.mentionedModelIds],
       modelMultiSelectMode: nextDraft.modelMultiSelectMode
@@ -1038,15 +1044,10 @@ const ChatComposerInner = ({
     setIsMentionedModelDraftHydrated(!nextShouldHydrate)
 
     setFiles(nextDraft.files)
-    const currentDraft = surfaceGetDraftRef.current()
-    const canSkipEditorReset =
-      currentDraft.text === '' &&
-      currentDraft.tokens.length === 0 &&
-      nextDraft.text === '' &&
-      nextDraft.tokens.length === 0
-    if (!canSkipEditorReset) {
-      actionsRef.current.replaceDraft({ text: nextDraft.text, tokens: nextDraft.tokens }, { emitUpdate: false })
-    }
+    actionsRef.current.replaceDraft(
+      { text: nextDraft.text, tokens: nextDraft.tokens },
+      { emitUpdate: false, resetHistory: true }
+    )
     setText(nextDraft.text)
     setDraftTokens(nextDraft.tokens.length ? [...nextDraft.tokens] : undefined)
     setDraftTokenRevision(0)
@@ -1246,17 +1247,20 @@ const ChatComposerInner = ({
   const handleStartNewContext = useCallback(async () => {
     if (!chatWrite || clearContextDisabled) return
 
-    setIsStartingNewContext(true)
+    const targetScopeKey = draftCacheScopeKey
+    setStartingNewContextScopeKeys((prev) => (prev.includes(targetScopeKey) ? prev : [...prev, targetScopeKey]))
     try {
       await chatWrite.startNewContext()
-      actionsRef.current.focus('end')
+      if (activeDraftScopeKeyRef.current === targetScopeKey) {
+        actionsRef.current.focus('end')
+      }
     } catch (error) {
       logger.warn('Failed to update context boundary', { error })
       toast.error(t('message.error.operation_unavailable'))
     } finally {
-      setIsStartingNewContext(false)
+      setStartingNewContextScopeKeys((prev) => prev.filter((key) => key !== targetScopeKey))
     }
-  }, [actionsRef, chatWrite, clearContextDisabled, t])
+  }, [actionsRef, chatWrite, clearContextDisabled, draftCacheScopeKey, t])
 
   const rootPanelLeadingItems = useMemo<QuickPanelListItem[]>(() => {
     const items: QuickPanelListItem[] = []
@@ -1407,6 +1411,7 @@ const ChatComposerInner = ({
       ) {
         return
       }
+      const targetDraftScopeKey = draftCacheScopeKey
 
       try {
         const blob = await getImageBlobFromSource(reference.url)
@@ -1420,24 +1425,37 @@ const ChatComposerInner = ({
             : ''
         const name = baseName || 'image'
         const origin_name = `${name}.${extension}`
-        setFiles((files) => [
-          ...files,
-          {
-            fileTokenSourceId: createComposerFileTokenSourceId(),
-            blob,
-            name,
-            origin_name,
-            size: blob.size,
-            ext: `.${extension}`,
-            type: 'image'
+        const attachment: ComposerAttachment = {
+          fileTokenSourceId: createComposerFileTokenSourceId(),
+          blob,
+          name,
+          origin_name,
+          size: blob.size,
+          ext: `.${extension}`,
+          type: 'image'
+        }
+        if (activeDraftScopeKeyRef.current === targetDraftScopeKey) {
+          setFiles((files) => [...files, attachment])
+        } else {
+          const cachedDraft = readChatDraftCache(targetDraftScopeKey)
+          const fileToken = fileToComposerToken(attachment)
+          const serializedFileToken: ComposerSerializedToken = {
+            ...fileToken,
+            index: cachedDraft.tokens.length,
+            textOffset: cachedDraft.text.length
           }
-        ])
+          writeChatDraftCache(targetDraftScopeKey, {
+            ...cachedDraft,
+            files: [...cachedDraft.files, attachment],
+            tokens: [...cachedDraft.tokens, serializedFileToken]
+          })
+        }
       } catch (error) {
         logger.error('Failed to add generated image as a composer reference', error as Error)
         toast.error(t('common.error'))
       }
     })
-  }, [layerActive, setFiles, streamScopeKey, supportsImageInputRef, t])
+  }, [draftCacheScopeKey, layerActive, setFiles, streamScopeKey, supportsImageInputRef, t])
 
   useEffect(() => {
     Object.assign(actionsRef.current, { addNewTopic })
@@ -1514,8 +1532,9 @@ const ChatComposerInner = ({
   )
 
   const sendQueuedPayload = useCallback(
-    async (payload: ComposerQueuedMessagePayload) => {
-      setIsSending(true)
+    async (payload: ComposerQueuedMessagePayload, scopeKeyOverride?: string) => {
+      const targetScopeKey = scopeKeyOverride ?? draftCacheScopeKeyRef.current
+      setSendingScopeKeys((prev) => (prev.includes(targetScopeKey) ? prev : [...prev, targetScopeKey]))
 
       try {
         const attachments = (payload.attachments as ComposerAttachment[] | undefined) ?? []
@@ -1536,14 +1555,25 @@ const ChatComposerInner = ({
         toast.errorFromException(error ?? new Error(t('chat.input.send_failed')))
         return false
       } finally {
-        setIsSending(false)
+        setSendingScopeKeys((prev) => prev.filter((key) => key !== targetScopeKey))
       }
     },
-    [onSend, saveHistory, t]
+    [draftCacheScopeKeyRef, onSend, saveHistory, t]
   )
+
+  const clearPersistedDraftCache = useCallback((targetScopeKey: string) => {
+    const cachedDraft = readChatDraftCache(targetScopeKey)
+    writeChatDraftCache(targetScopeKey, {
+      ...cachedDraft,
+      text: '',
+      tokens: [],
+      files: []
+    })
+  }, [])
 
   const clearCurrentDraft = useCallback(() => {
     releaseFollowupEditRef.current()
+    actionsRef.current.replaceDraft({ text: '', tokens: [] }, { emitUpdate: false })
     setText('')
     setDraftTokens(undefined)
     setFiles([])
@@ -1555,7 +1585,7 @@ const ChatComposerInner = ({
     // from a stale index.
     resetHistoryIndex()
     inputHistoryToolsRef.current = null
-  }, [resetHistoryIndex, setFiles, setText])
+  }, [actionsRef, resetHistoryIndex, setFiles, setText])
 
   // Queue mode: while a turn streams, follow-ups go here instead of sending; the head auto-drains
   // (normal send) when the topic goes idle, and the dock steers/edits/removes individual items.
@@ -1768,7 +1798,8 @@ const ChatComposerInner = ({
 
   const handleSendDraft = useCallback(
     async (draft: ComposerSerializedDraft) => {
-      if (directSendInFlightRef.current) return
+      const sendScopeKey = draftCacheScopeKey
+      if (inFlightDirectSendScopeKeysRef.current.has(sendScopeKey)) return
 
       if (staleEditingMessage) {
         restoreSavedDraft()
@@ -1813,25 +1844,32 @@ const ChatComposerInner = ({
         return
       }
 
-      directSendInFlightRef.current = true
-      setIsDirectSending(true)
+      inFlightDirectSendScopeKeysRef.current.add(sendScopeKey)
+      setDirectSendingScopeKeys((prev) => (prev.includes(sendScopeKey) ? prev : [...prev, sendScopeKey]))
       try {
         if (selectedModelForMissingAssistantDefault) {
           await handleModelSelect(selectedModelForMissingAssistantDefault)
         }
 
-        const sent = await sendQueuedPayload(payload)
-        if (sent) clearCurrentDraft()
+        const sent = await sendQueuedPayload(payload, sendScopeKey)
+        if (sent) {
+          if (activeDraftScopeKeyRef.current === sendScopeKey) {
+            clearCurrentDraft()
+          }
+          clearPersistedDraftCache(sendScopeKey)
+        }
       } finally {
-        directSendInFlightRef.current = false
-        setIsDirectSending(false)
+        inFlightDirectSendScopeKeysRef.current.delete(sendScopeKey)
+        setDirectSendingScopeKeys((prev) => prev.filter((key) => key !== sendScopeKey))
       }
     },
     [
       buildQueuedPayload,
       canSteer,
       clearCurrentDraft,
+      clearPersistedDraftCache,
       commitEditedMessage,
+      draftCacheScopeKey,
       editingMessageForCurrentTopic,
       enqueueFollowup,
       handleModelSelect,
@@ -1941,7 +1979,7 @@ const ChatComposerInner = ({
         onTogglePause={() => setFollowupPaused(!followupPaused)}
         onSteer={sendFollowup}
         onEdit={(id) => {
-          if (directSendInFlightRef.current) return
+          if (inFlightDirectSendScopeKeysRef.current.has(draftCacheScopeKey)) return
           editFollowup(id, {
             editingMessage: Boolean(editingMessageForCurrentTopic),
             getDraft: () => actionsRef.current.getDraft(),

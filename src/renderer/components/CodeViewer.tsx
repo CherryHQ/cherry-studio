@@ -425,18 +425,41 @@ const CodeViewer = ({
   const [scrollParent, setScrollParent] = useState<HTMLElement | null>(null)
   const [scrollMargin, setScrollMargin] = useState(0)
   const hasMeasuredScrollMarginRef = useRef(false)
+  const resolvedScrollParentRef = useRef<HTMLElement | null | undefined>(undefined)
   useLayoutEffect(() => {
     if (!expanded) {
       hasMeasuredScrollMarginRef.current = false
+      resolvedScrollParentRef.current = undefined
       setScrollMargin(0)
       return
     }
-    let parent: HTMLElement | null =
-      scrollerRef.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null
-    if (!parent) {
-      parent = scrollerRef.current?.parentElement ?? null
-      while (parent && !/(auto|scroll|overlay)/.test(getComputedStyle(parent).overflowY)) parent = parent.parentElement
-      if (parent === document.body || parent === document.documentElement) parent = null
+    let parent: HTMLElement | null
+    const cachedParent = resolvedScrollParentRef.current
+    if (
+      hasMeasuredScrollMarginRef.current &&
+      cachedParent !== undefined &&
+      (cachedParent === null
+        ? scrollerRef.current?.isConnected === true
+        : cachedParent.isConnected && Boolean(scrollerRef.current && cachedParent.contains(scrollerRef.current)))
+    ) {
+      parent = cachedParent
+    } else {
+      parent = null
+      for (
+        let candidate = scrollerRef.current?.parentElement ?? null;
+        candidate && candidate !== document.body && candidate !== document.documentElement;
+        candidate = candidate.parentElement
+      ) {
+        const overflowY =
+          candidate.dataset.slot === 'scroll-area-viewport' && candidate.style.overflowY
+            ? candidate.style.overflowY
+            : getComputedStyle(candidate).overflowY
+        if (/(auto|scroll|overlay)/.test(overflowY)) {
+          parent = candidate
+          break
+        }
+      }
+      resolvedScrollParentRef.current = parent
     }
     setScrollParent(parent)
     let previousMargin: number | undefined
