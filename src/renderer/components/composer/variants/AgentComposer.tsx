@@ -83,7 +83,9 @@ import {
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { resolveReasoningEffortForModel } from '@renderer/utils/model'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
+import { isAgentSkillName, parseAgentSlashCommand, type AgentCommandIntent } from '@shared/ai/agentSessionSlashCommands'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { getLocalAgentProtocol, getLocalSessionPermission } from '@shared/ai/localAgent'
 import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
@@ -97,6 +99,7 @@ import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/fil
 import type { LocalSkill } from '@shared/types/skill'
 import { archiveExts, audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
 
+import { AgentGoalPanel } from '../AgentGoalPanel'
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
 import { useComposerLayerActive } from '../ComposerContext'
 import { excludeComposerDraftTokens } from '../composerDraft'
@@ -197,6 +200,7 @@ export interface AgentComposerSendBody {
   serviceTier?: ServiceTierSelection
   fastMode?: boolean
   followUp?: boolean
+  resendUnsentMessageId?: string
 }
 
 export type AgentComposerSendOptions = { body?: AgentComposerSendBody }
@@ -232,6 +236,7 @@ type Props = {
   compactWhenSingleLine?: boolean
   previewInputFile?: ComposerInputFilePreviewAction
   launchOptions?: AgentComposerLaunchOptions
+  onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   /** Sends during a running turn steer it instead of queueing, for windows that cannot keep a queue alive. */
   steerWhileBusy?: boolean
   /** The latest reply failed because a provider other than Cherry Cloud ran out of quota. */
@@ -267,6 +272,7 @@ const AgentComposerRoot = ({
   compactWhenSingleLine = false,
   previewInputFile,
   launchOptions,
+  onEditQueuedFollowup,
   steerWhileBusy = false,
   providerQuotaExhausted = false,
   renderControls,
@@ -373,16 +379,45 @@ const AgentComposerRoot = ({
   const compact = useSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId ?? '__none__'))?.compact
   const { t } = useTranslation()
   const sessionSlashCommands = useMemo(() => {
-    if (!compact || commands?.some(({ command }) => command === '/compact')) return commands
+    const builtins =
+      agent &&
+      AGENT_RUNTIME_CAPABILITIES[agent.type].slashCommands.map((command) => ({
+        ...command,
+        builtin: true
+      }))
+    const goal = builtins?.find((command) => command.goalStatus)
+    // Tiptap installs slash completion before the agent query necessarily resolves.
+    let catalog = commands ?? builtins ?? []
+    if (goal) {
+      if (catalog.some((command) => command.command === goal.command)) {
+        catalog = catalog.map((command) =>
+          command.command === goal.command && command.builtin !== false
+            ? {
+                ...goal,
+                ...command,
+                builtin: true,
+                goalStatus: true,
+                subcommands: command.subcommands ?? goal.subcommands
+              }
+            : command
+        )
+      } else {
+        catalog = [...catalog, goal]
+      }
+    }
+    catalog = catalog.map((command) =>
+      command.goalStatus ? { ...command, description: t('chat.input.slash_commands.commands.goal') } : command
+    )
+    if (!compact || catalog.some(({ command }) => command === '/compact')) return catalog
     return [
-      ...(commands ?? []),
+      ...catalog,
       {
         command: '/compact',
         description: t('chat.input.slash_commands.commands.compact'),
         builtin: true
       }
     ]
-  }, [commands, compact, t])
+  }, [agent, commands, compact, t])
   const sessionData = useMemo(() => {
     if (!session || !agent) return undefined
     const accessiblePaths = toAccessiblePaths(session.workspace?.type === 'user' ? session.workspace.path : undefined)
@@ -430,6 +465,7 @@ const AgentComposerRoot = ({
         draftPersistenceEnabled={draftPersistenceEnabled}
         workspaceKey={workspaceKey}
         sessionData={sessionData}
+        agentSlashCommands={sessionSlashCommands}
         workspace={session?.workspace ?? null}
         workspaceId={resolvedWorkspaceId}
         actionsRef={actionsRef}
@@ -448,6 +484,7 @@ const AgentComposerRoot = ({
         compactWhenSingleLine={compactWhenSingleLine}
         previewInputFile={previewInputFile}
         launchOptions={launchOptions}
+        onEditQueuedFollowup={onEditQueuedFollowup}
         steerWhileBusy={steerWhileBusy}
         providerQuotaExhausted={providerQuotaExhausted}
         renderControls={renderControls}
@@ -476,6 +513,7 @@ interface InnerProps {
   draftPersistenceEnabled: boolean
   workspaceKey: string
   sessionData?: ToolContext['session']
+  agentSlashCommands?: ComposerSurfaceProps['agentSlashCommands']
   workspace?: AgentConversationWorkspace | null
   workspaceId?: string | null
   actionsRef: React.MutableRefObject<ProviderActionHandlers>
@@ -494,6 +532,7 @@ interface InnerProps {
   compactWhenSingleLine: boolean
   previewInputFile?: ComposerInputFilePreviewAction
   launchOptions?: AgentComposerLaunchOptions
+  onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   steerWhileBusy: boolean
   providerQuotaExhausted: boolean
   renderControls: AgentComposerControlsRenderer
@@ -568,6 +607,7 @@ const AgentComposerInner = ({
   draftPersistenceEnabled,
   workspaceKey,
   sessionData,
+  agentSlashCommands,
   workspace,
   workspaceId,
   actionsRef,
@@ -586,6 +626,7 @@ const AgentComposerInner = ({
   compactWhenSingleLine,
   previewInputFile,
   launchOptions,
+  onEditQueuedFollowup,
   steerWhileBusy,
   providerQuotaExhausted,
   renderControls,
@@ -706,15 +747,11 @@ const AgentComposerInner = ({
   const [text, setTextState] = useState(() => initialDraft.text)
   const [draftTokens, setDraftTokens] = useState<ComposerSerializedToken[]>(() => initialDraft.tokens)
   const requestCommands = useCallback(() => {
-    if ((agent?.type === 'claude-code' || agent?.type === 'local') && sessionId)
+    if (sessionId)
       void ipcApi
-        .request('ai.agent.session.commands', { sessionId })
+        .request('ai.agent.session.commands', { sessionId, refresh: true })
         .catch((error) => logger.warn('Could not load session commands', { error }))
-  }, [agent?.type, sessionId])
-  const usingSlash = text.startsWith('/')
-  useEffect(() => {
-    if (usingSlash) requestCommands()
-  }, [usingSlash, requestCommands])
+  }, [sessionId])
   const usesCherryPermissionMode = (capabilities?.permissionModes.length ?? 0) > 0
   const supportsPlan = capabilities?.permissionModes.some((mode) => mode === 'plan') ?? false
   const localEffort = localInfo?.thoughtLevel
@@ -815,17 +852,40 @@ const AgentComposerInner = ({
     [agent?.type, canAddAudioFile, canAddImageFile, fileCapabilities.supportedExts]
   )
   const supportedExtsRef = useLatest(supportedExts)
+  const goalCommand = agentSlashCommands?.find(({ goalStatus, builtin }) => goalStatus && builtin)
 
   useEffect(() => {
     if (model?.supportsFastMode !== true) setFastMode(false)
   }, [model?.supportsFastMode])
 
+  const commandIntentRef = useRef<AgentCommandIntent | undefined>(initialDraft.commandIntent)
+  const commandIntentFor = useCallback(
+    (value: string): AgentCommandIntent | undefined => {
+      const invocation = parseAgentSlashCommand(value)
+      if (!invocation || isAgentSkillName(invocation.name)) return
+      if (commandIntentRef.current?.textName === invocation.name) return commandIntentRef.current
+      const item = (sessionData?.slashCommands ?? capabilities?.slashCommands)?.find(
+        (item) =>
+          item.command === `/${invocation.name}` ||
+          ('aliases' in item && Array.isArray(item.aliases) && item.aliases.includes(invocation.name))
+      )
+      if (!item) return
+      return { name: item.command.slice(1), textName: invocation.name, generation: runtimeControls?.generation }
+    },
+    [capabilities?.slashCommands, runtimeControls?.generation, sessionData?.slashCommands]
+  )
+
+  useEffect(() => {
+    commandIntentRef.current = commandIntentFor(text)
+  }, [text, commandIntentFor])
+
   const setText = useCallback(
     (nextText: string) => {
       clearTimeoutTimer('agentComposerSendMessage')
+      commandIntentRef.current = commandIntentFor(nextText)
       setTextState(nextText)
     },
-    [clearTimeoutTimer]
+    [clearTimeoutTimer, commandIntentFor]
   )
 
   useEffect(() => {
@@ -947,6 +1007,7 @@ const AgentComposerInner = ({
     writeAgentDraftCache(draftCacheKey, {
       text: draft.text,
       tokens: draft.tokens,
+      commandIntent: commandIntentFor(draft.text),
       files,
       knowledgeBaseIds: knowledgeBaseIdsRef.current,
       workspaceKey,
@@ -956,6 +1017,7 @@ const AgentComposerInner = ({
   }, [
     actionsRef,
     agentId,
+    commandIntentFor,
     draftCacheKey,
     draftPersistenceEnabled,
     draftTokens,
@@ -977,6 +1039,7 @@ const AgentComposerInner = ({
     writeAgentDraftCache(draftCacheKey, {
       text: draft.text,
       tokens: draft.tokens,
+      commandIntent: commandIntentFor(draft.text),
       files: filesRef.current,
       knowledgeBaseIds: knowledgeBaseIdsRef.current,
       workspaceKey,
@@ -1513,7 +1576,7 @@ const AgentComposerInner = ({
   )
 
   const sendQueuedPayload = useCallback(
-    async (payload: ComposerQueuedMessagePayload, followUp = false) => {
+    async (payload: ComposerQueuedMessagePayload, followUp = false, resendUnsentMessageId?: string) => {
       if (sendDisabled) return false
       try {
         const attachments = (payload.attachments as ComposerAttachment[] | undefined) ?? []
@@ -1543,7 +1606,8 @@ const AgentComposerInner = ({
               reasoningEffort: payload.reasoningEffort,
               serviceTier: payload.serviceTier,
               ...(payload.fastMode ? { fastMode: true } : {}),
-              ...(followUp ? { followUp: true } : {})
+              ...(followUp ? { followUp: true } : {}),
+              ...(resendUnsentMessageId ? { resendUnsentMessageId } : {})
             }
           }
         )
@@ -1692,7 +1756,11 @@ const AgentComposerInner = ({
       const data = payload as { topicId?: string; messageId?: string; parts?: CherryMessagePart[]; send?: boolean }
       if (!data?.messageId || !data.parts?.length || data.topicId !== sessionTopicId) return
       if (data.send) {
-        void sendQueuedPayload({ text: getComposerHistoryText(data.parts), userMessageParts: data.parts }, isStreaming)
+        void sendQueuedPayload(
+          { text: getComposerHistoryText(data.parts), userMessageParts: data.parts },
+          isStreaming,
+          data.messageId
+        )
         return
       }
       if (actionsRef.current.getDraft().text.trim() || filesRef.current.length > 0) {
@@ -1728,32 +1796,41 @@ const AgentComposerInner = ({
       const payload = buildQueuedPayload(draft)
       if (!payload) return
 
-      const compact = /^\/compact(?:\s+([\s\S]+))?$/.exec(payload.text.trim())
-      if (
-        runtimeControls?.compact &&
-        compact &&
-        (!compact[1] || runtimeControls.compactWithInstructions) &&
-        !payload.attachments?.length &&
-        !launchOptions?.editing
-      ) {
+      const invocation = parseAgentSlashCommand(payload.text)
+      if (invocation && !isAgentSkillName(invocation.name) && !payload.attachments?.length && !launchOptions?.editing) {
+        const command = commandIntentFor(payload.text)
         directSendInFlightRef.current = true
         setIsDirectSending(true)
         try {
-          if (
-            await ipcApi.request('ai.agent.session.compact', {
-              sessionId,
-              generation: runtimeControls.generation,
-              ...(compact[1] && { instructions: compact[1] })
-            })
-          )
-            clearCurrentDraft()
+          const result = await ipcApi.request('ai.agent.session.run_slash_command', {
+            sessionId,
+            text: payload.text,
+            generation: command?.generation,
+            commandName: command?.name
+          })
+          if (command || !result.unrecognized) {
+            if (!command && result.commandName) {
+              commandIntentRef.current = {
+                name: result.commandName,
+                textName: invocation.name,
+                generation: result.generation
+              }
+            }
+            if (result.notice) {
+              const { severity, title, description } = result.notice
+              toast[severity]({ title, description })
+            }
+            if (result.accepted) clearCurrentDraft()
+            else if (!result.notice) toast.error(t('error.unknown'))
+            return
+          }
         } catch (error) {
           toast.errorFromException(error)
+          return
         } finally {
           directSendInFlightRef.current = false
           setIsDirectSending(false)
         }
-        return
       }
 
       // Busy (streaming) → queue the follow-up; the head auto-drains when the session goes idle and
@@ -1781,11 +1858,11 @@ const AgentComposerInner = ({
       agent,
       buildQueuedPayload,
       clearCurrentDraft,
+      commandIntentFor,
       enqueueFollowup,
       isStreaming,
       model,
       hasDurableFollowUp,
-      runtimeControls,
       launchOptions?.editing,
       sessionId,
       sendDisabled,
@@ -2029,6 +2106,9 @@ const AgentComposerInner = ({
             <>
               {quotaExhaustion ? <CherryCloudQuotaNotice exhaustion={quotaExhaustion} /> : null}
               {showProviderQuotaNotice ? <ProviderQuotaNotice /> : null}
+              {sessionId && goalCommand && !launchOptions?.editing && (
+                <AgentGoalPanel sessionId={sessionId} active={layerActive} subcommands={goalCommand.subcommands} />
+              )}
               {inputDelivery && (
                 <div role="status" className="mb-2 text-xs text-muted-foreground">
                   {t(
@@ -2049,8 +2129,13 @@ const AgentComposerInner = ({
                   description={compaction.error}
                 />
               )}
-              {hasDurableFollowUp && !launchOptions?.editing ? (
-                <NativeQueuedFollowups key={runtimeTopicId} topicId={runtimeTopicId} />
+              {hasDurableFollowUp && onEditQueuedFollowup ? (
+                <NativeQueuedFollowups
+                  key={runtimeTopicId}
+                  topicId={runtimeTopicId}
+                  canSteer={isStreaming}
+                  onEdit={launchOptions?.editing ? undefined : onEditQueuedFollowup}
+                />
               ) : null}
               {queuedFollowups.length > 0 ? (
                 <QueuedFollowupsDock
@@ -2092,6 +2177,7 @@ const AgentComposerInner = ({
           getToolLaunchers={() => getLaunchers()}
           toolLaunchersVersion={toolLaunchersVersion}
           suggestionSources={resourceMentionSources}
+          agentSlashCommands={agentSlashCommands}
           rootPanelLeadingItems={rootPanelNewSessionItems}
           onRootPanelOpen={handleRootPanelOpen}
           onToolLauncherSelect={(launcher, options) => dispatchLauncher(launcher, options)}
