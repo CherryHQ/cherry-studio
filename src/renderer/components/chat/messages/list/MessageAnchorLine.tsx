@@ -97,14 +97,23 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
   /** Scroll anchoring state: first-turn identity and count spot prepends and
    * appends; `pinned` says the user left the strip on the newest ticks, so
    * inset/viewport changes re-pin it (a manual scroll clears the pin). */
-  const scrollAnchorRef = useRef<{ firstId: string | null; count: number; entered: boolean; pinned: boolean }>({
+  const scrollAnchorRef = useRef<{
+    firstId: string | null
+    count: number
+    entered: boolean
+    pinned: boolean
+    scrollTop: number
+  }>({
     firstId: null,
     count: 0,
     entered: false,
-    pinned: true
+    pinned: true,
+    scrollTop: 0
   })
   const latestClientYRef = useRef<number | null>(null)
   const animationFrameRef = useRef<number | null>(null)
+  const lastAnchorSyncKeyRef = useRef<string | null>(null)
+  const hasMeasuredRailHeightRef = useRef(false)
 
   /** Rail height in px; drives every tick position so they never depend on DOM
    * reads. Null until the first layout measurement, so a rail genuinely
@@ -265,10 +274,12 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
 
   const handleScroll = (event: ReactUIEvent<HTMLDivElement>) => {
     const el = event.currentTarget
+    if (el.scrollHeight === 0 && el.clientHeight === 0) return
     // Recompute the pin on every scroll: a resize re-pin below only fires while
     // the strip is on the newest ticks, so deliberate positions survive.
     const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
     scrollAnchorRef.current.pinned = maxScroll - el.scrollTop <= 1
+    scrollAnchorRef.current.scrollTop = el.scrollTop
     setScrollTop(el.scrollTop)
   }
 
@@ -284,7 +295,9 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
     []
   )
 
-  const hasRail = turns.length > 0
+  const turnCount = turns.length
+  const firstTurnId = turns[0]?.anchorId ?? null
+  const hasRail = turnCount > 0
 
   // Keep the strip's reading anchor stable across async page loads and
   // viewport changes:
@@ -302,30 +315,48 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
   // has already shrunk, that stale event would otherwise read as a user scroll
   // away from the bottom and clear the pin.
   useLayoutEffect(() => {
-    const el = railScrollRef.current
-    const anchor = scrollAnchorRef.current
-    const firstId = turns[0]?.anchorId ?? null
-    if (el) {
-      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
-      const added = turns.length - anchor.count
-      if (!anchor.entered) {
-        el.scrollTop = maxScroll
-        anchor.entered = true
-        anchor.pinned = true
-      } else if (added > 0 && firstId !== anchor.firstId) {
-        el.scrollTop += added * RAIL_TICK_PITCH_PX
-      } else if (added > 0 && maxScroll - el.scrollTop <= added * RAIL_TICK_PITCH_PX + 1) {
-        el.scrollTop = maxScroll
-        anchor.pinned = true
+    const syncKey = `${firstTurnId ?? ''}:${turnCount}:${railHeight ?? ''}:${bottomInset}`
+    const syncAnchorScroll = () => {
+      const el = railScrollRef.current
+      const anchor = scrollAnchorRef.current
+      if (el) {
+        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
+        const currentScrollTop = el.scrollTop
+        const baseScrollTop = anchor.entered ? anchor.scrollTop : currentScrollTop
+        let target = Math.min(maxScroll, baseScrollTop)
+        const added = turnCount - anchor.count
+        if (!anchor.entered) {
+          anchor.entered = true
+          anchor.pinned = true
+        } else if (added > 0 && firstTurnId !== anchor.firstId) {
+          target = Math.min(maxScroll, baseScrollTop + added * RAIL_TICK_PITCH_PX)
+        } else if (added > 0 && maxScroll - baseScrollTop <= added * RAIL_TICK_PITCH_PX + 1) {
+          anchor.pinned = true
+        }
+        if (anchor.pinned) target = maxScroll
+        if (target !== currentScrollTop) {
+          el.scrollTop = target
+          target = el.scrollTop
+        }
+        anchor.scrollTop = target
+        setScrollTop(target)
       }
-      if (anchor.pinned) {
-        el.scrollTop = maxScroll
-      }
-      setScrollTop(el.scrollTop)
+      anchor.firstId = firstTurnId
+      anchor.count = turnCount
     }
-    anchor.firstId = firstId
-    anchor.count = turns.length
-  }, [turns, railHeight, bottomInset])
+
+    if (lastAnchorSyncKeyRef.current === syncKey && scrollAnchorRef.current.entered) {
+      const viewport = Math.max(0, (railHeight ?? 0) - RAIL_MIN_EDGE_MARGIN_PX * 2)
+      const overflows = turnCount * RAIL_TICK_PITCH_PX > viewport
+      if (!overflows) return undefined
+      const restoreRafId = requestAnimationFrame(syncAnchorScroll)
+      return () => cancelAnimationFrame(restoreRafId)
+    }
+
+    lastAnchorSyncKeyRef.current = syncKey
+    syncAnchorScroll()
+    return undefined
+  }, [firstTurnId, turnCount, railHeight, bottomInset])
 
   // Track the rail height so tick geometry stays exact across window/composer
   // resizes, and hide the rail once it is too short to be usable. Layout effect
@@ -333,11 +364,19 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
   // often not rendered yet (wrapper null) — the effect must re-run once it
   // mounts, and measure before paint or the ticks flash top-aligned.
   useLayoutEffect(() => {
-    if (!hasRail) return
+    if (!hasRail) {
+      hasMeasuredRailHeightRef.current = false
+      return
+    }
     const wrapper = wrapperRef.current
     if (!wrapper || typeof ResizeObserver === 'undefined') return
-    const update = () => setRailHeight(wrapper.getBoundingClientRect().height)
-    update()
+    const update = () => {
+      hasMeasuredRailHeightRef.current = true
+      setRailHeight(wrapper.getBoundingClientRect().height)
+    }
+    if (!hasMeasuredRailHeightRef.current) {
+      update()
+    }
     const observer = new ResizeObserver(update)
     observer.observe(wrapper)
     return () => observer.disconnect()

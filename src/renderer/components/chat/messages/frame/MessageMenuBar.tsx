@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { useCommandMenuPresentationMode } from '@renderer/hooks/command'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
+import type { MessageExportView } from '@renderer/types/messageExport'
 import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
 import { canEditAssistantMessageParts, hasTextParts, hasTranslationParts } from '@renderer/utils/message/partsHelpers'
 import { classNames } from '@renderer/utils/style'
@@ -21,6 +22,8 @@ import { defaultMessageMenuConfig, type MessageListItem } from '../types'
 import { createMessageExportView } from '../utils/messageListItem'
 import {
   executeMessageMenuBarAction,
+  hasMessageMenuBarMenuActions,
+  hasMessageMenuBarTranslationItems,
   type MessageMenuBarActionContext,
   type MessageMenuBarResolvedAction,
   resolveMessageMenuBarMenuActions,
@@ -82,12 +85,6 @@ const MessageMenuBar: FC<Props> = (props) => {
 
   const messageParts = useMessageParts(message.id)
   const priorCitationParts = useMessagePriorCitationParts(message.id)
-  const messageForExport = useMemo(
-    () => createMessageExportView(message, messageParts, priorCitationParts),
-    [message, messageParts, priorCitationParts]
-  )
-
-  const mainTextContent = useMemo(() => getComposerTextFromParts(messageParts), [messageParts])
 
   const isTranslating = messageUi.isMessageTranslating?.(message.id) ?? false
 
@@ -102,16 +99,25 @@ const MessageMenuBar: FC<Props> = (props) => {
   const showMessageTokens = variant === 'footer' && (!isBubbleStyle || isAssistantMessage)
   const isUserBubbleStyleMessage = variant === 'footer' && isBubbleStyle && isUserMessage
 
-  const actionContext = useMemo<MessageMenuBarActionContext>(
-    () => ({
+  const actionContext = useMemo<MessageMenuBarActionContext>(() => {
+    let cachedMessageForExport: MessageExportView | undefined
+    let cachedMainTextContent: string | undefined
+
+    return {
       actions: actions.canDeleteMessage?.(message) === false ? { ...actions, deleteMessage: undefined } : actions,
       message,
       messageParts,
-      messageForExport,
+      get messageForExport() {
+        cachedMessageForExport ??= createMessageExportView(message, messageParts, priorCitationParts)
+        return cachedMessageForExport
+      },
       messageContainerRef,
       acquireMessageCaptureLease: messageMountLease?.acquireMessageMountLease,
       getRenderedMessageElement: messageMountLease?.getRenderedMessageElement,
-      mainTextContent,
+      get mainTextContent() {
+        cachedMainTextContent ??= getComposerTextFromParts(messageParts)
+        return cachedMainTextContent
+      },
       selection,
       menuConfig,
       copied,
@@ -132,48 +138,55 @@ const MessageMenuBar: FC<Props> = (props) => {
       startEditingMessage: onStartEditing,
       onSelectContext,
       t
-    }),
-    [
-      actions,
-      moreMenuOpen,
-      nativeMenu,
-      copied,
-      hasTranslationBlocks,
-      isAssistantMessage,
-      isEditable,
-      isGrouped,
-      isLastMessage,
-      isProcessing,
-      isTranslating,
-      isSelectedForContext,
-      isUserMessage,
-      mainTextContent,
-      menuConfig,
-      message,
-      messageContainerRef,
-      messageMountLease,
-      messageUi.getTranslationLanguageLabel,
-      messageUi.translationLanguagesStatus,
-      messageForExport,
-      messageParts,
-      onStartEditing,
-      onSelectContext,
-      selection,
-      setCopied,
-      t,
-      translateLanguages
-    ]
-  )
+    }
+  }, [
+    actions,
+    copied,
+    hasTranslationBlocks,
+    isAssistantMessage,
+    isEditable,
+    isGrouped,
+    isLastMessage,
+    isProcessing,
+    isTranslating,
+    isSelectedForContext,
+    isUserMessage,
+    mainTextContent,
+    menuConfig,
+    message,
+    messageContainerRef,
+    messageForExport,
+    messageMountLease,
+    messageParts,
+    messageUi.getTranslationLanguageLabel,
+    messageUi.translationLanguagesStatus,
+    moreMenuOpen,
+    nativeMenu,
+    onStartEditing,
+    onSelectContext,
+    priorCitationParts,
+    selection,
+    setCopied,
+    t,
+    translateLanguages
+  ])
 
-  const menuActions = useMemo(() => {
-    const actions = resolveMessageMenuBarMenuActions(actionContext)
+  const hasMenuActions = useMemo(
+    () =>
+      hasMessageMenuBarMenuActions(actionContext) ||
+      (!moreMenuOpen && hasMessageMenuBarMenuActions({ ...actionContext, sourceLookupEnabled: true })),
+    [actionContext, moreMenuOpen]
+  )
+  const getMenuActions = useCallback(() => {
+    const menuActions = resolveMessageMenuBarMenuActions(actionContext)
     // Preserve the trigger when source copying is the only available menu action.
-    return actions.length === 0 && !moreMenuOpen
+    return menuActions.length === 0 && !moreMenuOpen
       ? resolveMessageMenuBarMenuActions({ ...actionContext, sourceLookupEnabled: true })
-      : actions
+      : menuActions
   }, [actionContext, moreMenuOpen])
   const toolbarActions = useMemo(() => resolveMessageMenuBarToolbarActions(actionContext), [actionContext])
-  const translationItems = useMemo(() => resolveMessageMenuBarTranslationItems(actionContext), [actionContext])
+  const hasTranslationItems = useMemo(() => hasMessageMenuBarTranslationItems(actionContext), [actionContext])
+  const getTranslationItems = useCallback(() => resolveMessageMenuBarTranslationItems(actionContext), [actionContext])
 
   const executeAction = useCallback(
     async (action: MessageMenuBarResolvedAction) => {
@@ -197,10 +210,12 @@ const MessageMenuBar: FC<Props> = (props) => {
             action={action}
             actionContext={actionContext}
             executeAction={executeAction}
-            menuActions={menuActions}
+            hasMenuActions={hasMenuActions}
+            getMenuActions={getMenuActions}
             onMenuOpenChange={action.id === 'more-menu' ? handleMenuOpenChange : onMenuOpenChange}
             softHoverBg={softHoverBg}
-            translationItems={translationItems}
+            hasTranslationItems={hasTranslationItems}
+            getTranslationItems={getTranslationItems}
           />
         ))}
       </div>

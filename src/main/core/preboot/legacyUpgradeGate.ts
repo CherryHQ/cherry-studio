@@ -8,6 +8,7 @@ import { LEGACY_PREREQUISITE_VERSION, LEGACY_UPGRADE_VERSION } from '@data/migra
 import {
   findLegacyUpgradeProfile,
   getLegacyUpgradeDownloadUrl,
+  LEGACY_IN_APP_UPGRADE_VERSION,
   restoreInterruptedPortableTraySetting
 } from '@data/migration/legacyUpgrade'
 import { showLegacyUpgradeWindow } from '@data/migration/legacyUpgradeWindow'
@@ -15,7 +16,7 @@ import { loggerService } from '@logger'
 import { isPortable } from '@main/core/platform'
 import { bootConfigService } from '@main/data/bootConfig'
 import { resolveSystemLanguage, t } from '@main/i18n'
-import { getAppEdition } from '@main/utils/appEdition'
+import { getPackageEdition } from '@main/utils/appEdition'
 
 import { getNormalizedExecutablePath } from './userDataLocation'
 
@@ -54,12 +55,18 @@ export async function runLegacyUpgradeGate(): Promise<'handled' | 'skipped'> {
       arch: process.arch,
       translated: app.runningUnderARM64Translation,
       portable: isPortable,
-      edition: getAppEdition(),
+      edition: getPackageEdition(),
       linuxPackageType: getLegacyLinuxPackageType()
     }
     const eligibility = getLegacyBridgeEligibility(profile.path)
     const prerequisiteTarget =
       eligibility.target?.version === LEGACY_PREREQUISITE_VERSION ? eligibility.target : undefined
+    const prerequisiteVersion = prerequisiteTarget?.version ?? LEGACY_IN_APP_UPGRADE_VERSION
+    const manualPortable = platform.portable && !prerequisiteTarget
+    const downloadLabel = (version: string) =>
+      manualPortable
+        ? t('dialog.legacy_upgrade.download_portable', { version }, language)
+        : t('dialog.legacy_upgrade.download', { version }, language)
     await showLegacyUpgradeWindow(
       {
         title: t('dialog.legacy_upgrade.title', undefined, language),
@@ -71,9 +78,16 @@ export async function runLegacyUpgradeGate(): Promise<'handled' | 'skipped'> {
               { prerequisite: LEGACY_PREREQUISITE_VERSION, version: LEGACY_UPGRADE_VERSION },
               language
             )
-          : t('dialog.legacy_upgrade.prerequisite', { version: LEGACY_UPGRADE_VERSION }, language),
-        download: t('dialog.legacy_upgrade.download', { version: LEGACY_UPGRADE_VERSION }, language),
-        downloadPrerequisite: t('dialog.legacy_upgrade.download', { version: LEGACY_PREREQUISITE_VERSION }, language),
+          : manualPortable
+            ? t(
+                'dialog.legacy_upgrade.prerequisite_portable',
+                { prerequisite: prerequisiteVersion, version: LEGACY_UPGRADE_VERSION },
+                language
+              )
+            : t('dialog.legacy_upgrade.prerequisite', { version: prerequisiteVersion }, language),
+        download: downloadLabel(LEGACY_UPGRADE_VERSION),
+        downloadPrerequisite: downloadLabel(prerequisiteVersion),
+        showBridgeDownload: manualPortable && eligibility.prerequisite,
         quit: t('dialog.legacy_upgrade.quit', undefined, language),
         installation: {
           enabled: !!eligibility.target,
@@ -97,7 +111,7 @@ export async function runLegacyUpgradeGate(): Promise<'handled' | 'skipped'> {
       {
         bridge: getLegacyUpgradeDownloadUrl(platform),
         prerequisite:
-          prerequisiteTarget?.url ?? getLegacyUpgradeDownloadUrl({ ...platform, version: LEGACY_PREREQUISITE_VERSION })
+          prerequisiteTarget?.url ?? getLegacyUpgradeDownloadUrl({ ...platform, version: prerequisiteVersion })
       },
       eligibility.target,
       profile.path

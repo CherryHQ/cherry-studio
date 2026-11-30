@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import {
@@ -30,7 +32,7 @@ import { v7 as uuid } from 'uuid'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
-import { runtimeId, type InputState } from '@cherrystudio/agent-runtime'
+import { runtimeId, ThreadFeed, type InputState } from '@cherrystudio/agent-runtime'
 import type {
   createPiDurableRuntime,
   DurableObservation,
@@ -38,22 +40,26 @@ import type {
 } from '@cherrystudio/agent-runtime-pi-durable'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { fileEntryTable } from '@data/db/schemas/file'
+import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { savedChildView } from '@main/ai/agentSession/childArchive'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
-import { openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
+import { createDurableBackend, openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
 import { AgentSessionForkOperations } from '@main/ai/agentSession/fork/AgentSessionForkOperations'
 import { readForkResources } from '@main/ai/agentSession/fork/resources'
-import { lookupNativeInput, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
+import { bindNativeInput, lookupNativeInput, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
 import { getPiTraceContext, observabilitySinks } from '@main/ai/observability'
@@ -64,6 +70,7 @@ import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { ConversationImportService } from '@main/services/conversationImport/ConversationImportService'
 import { getShellEnv } from '@main/utils/shellEnv'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- Run the renderer reducer against real Main and native events in the integration test.
 import { MessageProjectionService } from '@renderer/services/aiTransport/MessageProjectionService'
@@ -73,6 +80,7 @@ import { McpServerSchema } from '@shared/data/types/mcpServer'
 import { ENDPOINT_TYPE, ModelSchema } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
 import type { SpanEntity } from '@shared/data/types/trace'
+import { withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
 import {
@@ -85,12 +93,16 @@ import {
 } from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
 import { subagentCall, gate, toolCallPart } from '../../../../../packages/agent-runtime-pi/tests/subagentSupport'
 import type * as AgentMcpServers from '../agentMcpServers'
+import { listCursorSkillCommands } from '../cursor/cursorSkillCommands'
 import type * as GatewayBinding from '../pi/gatewayModelBinding'
+import { listPiSkillCommands } from '../pi/piCommandCatalog'
+import type * as PiConnectionSources from '../pi/piConnectionSignature'
 import type { PiConnectionSnapshot } from '../pi/piConnectionSignature'
 import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { allocateDurableBackendTx, prepareDurableBranch, reserveDurableBranchTx } from './durableContext'
 import { prepareDurableDesktop } from './durableDesktop'
+import { DurableForkCheckpointSchema } from './forkCheckpoint'
 import type { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
 
@@ -110,6 +122,7 @@ const mocks = vi.hoisted(() => ({
   interaction: vi.fn<() => ToolGuardInteractionState>(),
   delegated: vi.fn(),
   adopt: vi.fn(),
+  skipFollowupProjection: false,
   backendError: undefined as ((error: unknown) => void) | undefined
 }))
 vi.mock('@application', async () => {
@@ -140,7 +153,8 @@ vi.mock('@application', async () => {
   }
   return mockApplicationFactory(overrides)
 })
-vi.mock('../pi/piConnectionSignature', () => ({
+vi.mock('../pi/piConnectionSignature', async (importOriginal) => ({
+  ...(await importOriginal<typeof PiConnectionSources>()),
   capturePiConnectionSnapshot: mocks.capture,
   PiInvalidConnectionSnapshotError: class extends Error {}
 }))
@@ -151,13 +165,22 @@ vi.mock('@cherrystudio/agent-runtime-pi-durable', async (importOriginal) => {
     ...actual,
     createPiDurableRuntime: (options: Parameters<typeof createPiDurableRuntime>[0]) => {
       mocks.backendError = options.onError
-      return actual.createPiDurableRuntime(options)
+      return actual.createPiDurableRuntime({
+        ...options,
+        onFollowupsChanged: (thread, queue, paused) => {
+          if (!mocks.skipFollowupProjection) options.onFollowupsChanged?.(thread, queue, paused)
+        },
+        onFollowupEdit: (thread, inputId, edit) => {
+          if (!mocks.skipFollowupProjection) options.onFollowupEdit?.(thread, inputId, edit)
+        }
+      })
     }
   }
 })
 vi.mock('../pi/gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
-vi.mock('@main/ai/runtime/agentMcpServers', () => ({
+vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
+  ...(await importOriginal<typeof AgentMcpServers>()),
   warmAgentMcpToolCatalogs: async () => {},
   buildAgentMcpServers: mocks.mcpServers
 }))
@@ -262,9 +285,9 @@ describe('desktop Pi Durable connection', () => {
     snapshot.model.contextWindow = 100
     snapshot.compactionPercent = 60
     const { connection, events, handle } = await connect()
-    const reading = Promise.withResolvers<void>()
+    const reading = gate()
     vi.spyOn(handle, 'contextUsage').mockImplementationOnce(async () => {
-      await reading.promise
+      await reading.wait(undefined)
       return {
         status: 'confirmed',
         value: {
@@ -276,13 +299,14 @@ describe('desktop Pi Durable connection', () => {
         }
       }
     })
-    const submit = vi.spyOn(handle.input, 'submit')
+    const submit = vi.spyOn(handle.durable, 'submitTurn')
     const compact = vi.spyOn(handle.durable, 'compact')
     const sending = connection.send({ message: message('Pending task input') })
     try {
+      await reading.reached
       await connection.interrupt()
     } finally {
-      reading.resolve()
+      reading.open()
     }
     await sending
     await expect.poll(() => events.some((event) => event.type === 'stop-confirmed')).toBe(true)
@@ -318,6 +342,54 @@ describe('desktop Pi Durable connection', () => {
       .poll(() => nativeInputs.some((state) => state.inputId === user.id && state.outcome === 'aborted'))
       .toBe(true)
     await expect.poll(() => events.some((event) => event.type === 'stop-confirmed')).toBe(true)
+  })
+
+  it('sends imported Claude tool calls and results as text on the first durable turn', async () => {
+    const root = join(directory, 'claude-history')
+    mkdirSync(root)
+    const records = [
+      'Generated setup',
+      'Find the invoice',
+      [{ type: 'tool_use', id: 'call', name: 'lookup', input: { query: 'invoice search' } }],
+      [{ type: 'tool_result', tool_use_id: 'call', content: 'Invoice 42' }]
+    ].map((content, index) =>
+      JSON.stringify({
+        sessionId: 'history',
+        version: '2.1.284',
+        uuid: String(index),
+        parentUuid: index ? String(index - 1) : null,
+        timestamp: '2026-01-01T00:00:00Z',
+        type: index === 2 ? 'assistant' : 'user',
+        isMeta: index === 0,
+        message: { content }
+      })
+    )
+    writeFileSync(join(root, 'history.jsonl'), records.join('\n'))
+    const importer = new ConversationImportService()
+    const scan = await importer.discover('window', 'claude-code', root)
+    const refs = scan.candidates.map((candidate) => candidate.ref)
+    const preview = await importer.preview(
+      'window',
+      scan.scanId,
+      input.agentId,
+      refs.map((ref) => ({ ref }))
+    )
+    const [imported] = await importer.commit('window', preview.previewId, refs)
+    expect(imported).toMatchObject({ status: 'imported', initialization: 'ready' })
+    input = { ...input, sessionId: imported.sessionId! }
+    const storedSetup = messages.listSessionMessages(input.sessionId, { limit: 10 }).items.at(-1)
+    expect(storedSetup).toMatchObject({ role: 'user', provenance: { source: 'claude-code', isSetup: true } })
+    snapshot.session = agentSessionService.getById(input.sessionId)
+    const current = await connect()
+    const prompt = message('Continue the search')
+    await current.connection.send({ message: prompt, context: await readSessionHistory(input.sessionId, prompt.id) })
+    await done(current.events)
+    expect(script.calls).toHaveLength(1)
+    const request = JSON.stringify(script.calls[0].messages)
+    expect(request).toMatch(
+      /Generated setup[\s\S]*Find the invoice[\s\S]*Historical tool call: lookup[\s\S]*invoice search[\s\S]*Historical tool result: lookup[\s\S]*Invoice 42[\s\S]*Continue the search/
+    )
+    expect(script.calls[0].messages.some((message) => message.role === 'toolResult')).toBe(false)
   })
 
   it('continues unbound history on separate native branches and retains it after reopening', async () => {
@@ -374,6 +446,62 @@ describe('desktop Pi Durable connection', () => {
     expect(resumedRequest).not.toContain('Sibling banana')
     expect(resumedRequest.match(/Previous conversation history/g)).toHaveLength(1)
   })
+  it.each(['store', 'conversation', 'binding'])(
+    'continues from product history after losing the native %s',
+    async (missing) => {
+      const reserved = prepareDurableBranch(input.sessionId)
+      const backend = await createDurableBackend(reserved.backendId)
+      if (backend.locator.kind !== 'pi-durable') throw new Error('Expected Durable backend')
+      const path = application.getPath('feature.agents.durable.stores', backend.locator.fileName)
+      const emptyStore = readFileSync(path)
+
+      const first = await connect()
+      const previous = message('Remember the blue notebook')
+      await first.connection.send({ message: previous })
+      const answer = await savedAnswer(first)
+      messages.saveMessage({
+        sessionId: input.sessionId,
+        parentId: previous.id,
+        message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Sibling branch' }] } }
+      })
+      await first.connection.close()
+      if (missing === 'binding') {
+        application.get('DbService').withWriteTx((tx) => contexts.detachBranchTx(tx, reserved.id))
+      } else {
+        if (missing === 'store') unlinkSync(path)
+        else writeFileSync(path, emptyStore)
+      }
+
+      messages.selectBranch(input.sessionId, answer.id)
+      input.branchHead = answer.id
+      if (missing !== 'binding') await expect(driver.connect(input)).rejects.toThrow()
+      input.headless = false
+      setScript([assistantReply('Recovered answer')])
+      const recovered = await connect()
+      expect(recovered.connection.contextId).not.toBe(first.connection.contextId)
+      expect(script.calls).toHaveLength(0)
+      const followup = message('What did I ask you to remember?')
+      await recovered.connection.send({
+        message: followup,
+        context: await readSessionHistory(input.sessionId, followup.id, recovered.connection.contextId)
+      })
+      const recoveredAnswer = await savedAnswer(recovered)
+      const request = JSON.stringify(script.calls[0].messages.filter((message) => message.role !== 'system'))
+      expect(request).toContain('Remember the blue notebook')
+      expect(request).toContain('Hello world')
+      expect(request).not.toContain('Sibling branch')
+      if (missing === 'store') expect(existsSync(path)).toBe(false)
+      if (missing === 'conversation') expect(readFileSync(path)).toEqual(emptyStore)
+
+      await recovered.connection.close()
+      input.branchHead = recoveredAnswer.id
+      const reopened = await connect()
+      expect(reopened.connection.contextId).toBe(recovered.connection.contextId)
+      const next = message('Continue after reopening')
+      expect(await readSessionHistory(input.sessionId, next.id, reopened.connection.contextId)).toBeUndefined()
+    }
+  )
+
   it.each([false, true])('materializes the captured model name for headless=%s', async (headless) => {
     const { buildAgentPrompt } = await vi.importActual<typeof AgentPrompt>('@main/ai/agents/prompt/buildAgentPrompt')
     mocks.prompt.mockImplementation(buildAgentPrompt)
@@ -547,7 +675,7 @@ describe('desktop Pi Durable connection', () => {
     return () => finish()
   }
   function sharedHosts() {
-    dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
+    dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', isEnabled: true, orderKey: 'a0' }).run()
     dbh.db
       .insert(userModelTable)
       .values({
@@ -1466,6 +1594,14 @@ describe('desktop Pi Durable connection', () => {
       message: { id: uuid(), role: 'user', data: { parts: [{ type: 'text', text }] } }
     })
   }
+  function submitBusy(
+    connection: PiDurableRuntimeConnection,
+    kind: 'steer' | 'followUp',
+    user: ReturnType<typeof message>
+  ) {
+    bindNativeInput(input.sessionId, connection.contextId!, user)
+    return connection.threadInput![kind]!.submit({ inputId: runtimeId(user.id), message: user })
+  }
   async function connect() {
     const connection = await driver.connect(input)
     connections.push(connection)
@@ -1513,23 +1649,49 @@ describe('desktop Pi Durable connection', () => {
       .filter((message) => message.role === 'assistant')
       .flatMap((message) => message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])))
       .join('')
-  it('preserves output truncation through the desktop error boundary', async () => {
+  it('preserves a bracketed native initialization cause through desktop serialization', async () => {
+    const runtimeRequire = createRequire(
+      createRequire(import.meta.url).resolve('@cherrystudio/agent-runtime-pi-durable')
+    )
+    const { Harness } = await import(runtimeRequire.resolve('@earendil-works/pi-durable'))
+    vi.spyOn(Harness, 'open').mockRejectedValueOnce(new Error('[SQLITE_BUSY] database is locked; apiKey=private-key'))
+    let failure: unknown
+    try {
+      await connect()
+    } catch (error) {
+      failure = error
+    }
+
+    expect(failure).toBeInstanceOf(Error)
+    const serialized = serializeError(failure)
+    expect(serialized).toMatchObject({
+      errorSource: 'local',
+      message: 'Pi Durable initialize: native-error — [SQLITE_BUSY] database is locked; apiKey="<redacted>"'
+    })
+    expect(JSON.stringify(serialized)).not.toContain('private-key')
+  })
+
+  it('reports output truncation before the desktop completion boundary', async () => {
     const response = assistantReply('', 'length')
     response.content = [{ type: 'thinking', thinking: 'Partial reasoning' }]
     setScript([response])
     const { connection, events } = await connect()
-    await connection.send({ message: message('Solve a reasoning task') })
+    const user = message('Solve a reasoning task')
+    await connection.send({ message: user })
     await done(events)
 
-    const failure = events.find((event) => event.type === 'error')
-    expect(failure).toBeDefined()
-    if (failure?.type !== 'error') throw new Error('Expected a truncation failure')
-    expect(serializeError(failure.error)).toMatchObject({
-      reason: 'output-truncated',
-      finishReason: 'length',
-      i18nKey: 'output_token_limit_reached'
-    })
-    expect(events.some((event) => event.type === 'turn-complete')).toBe(false)
+    const boundary = events.findIndex((event) => event.type === 'turn-complete')
+    expect(boundary).toBeGreaterThanOrEqual(0)
+    expect(events.slice(0, boundary)).toContainEqual(
+      expect.objectContaining({
+        type: 'input-state',
+        input: expect.objectContaining({
+          inputId: user.id,
+          outcome: 'unanswered',
+          error: expect.objectContaining({ code: 'output-truncated' })
+        })
+      })
+    )
   })
 
   it('loads workspace instructions and reflects changes on later model requests', async () => {
@@ -1717,6 +1879,42 @@ describe('desktop Pi Durable connection', () => {
     }
   )
 
+  it('reports unchanged history when standalone /compact has no summary to commit', async () => {
+    BaseService.resetInstances()
+    const service = new AgentSessionRuntimeService()
+    try {
+      await service._doInit()
+      sharedHosts()
+      const head = messages.captureHead(input.sessionId)
+
+      await expect(service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({
+        accepted: true,
+        notice: { severity: 'info', title: 'No summary was committed; the conversation is unchanged.' }
+      })
+      expect(messages.captureHead(input.sessionId)).toBe(head)
+      expect(service.isSessionBusy(input.sessionId)).toBe(false)
+      expect(script.calls).toHaveLength(0)
+    } finally {
+      await service._doDestroy()
+    }
+  })
+
+  it('confirms a written summary for standalone compaction of a longer conversation', async () => {
+    mocks.binding.mockImplementation(async () =>
+      createTestBinding({ model: { ...MODEL, contextWindow: 1_000_000 }, stream: script.model })
+    )
+    setScript([assistantReply('First answer'), assistantReply('Second answer'), assistantReply('Compacted history')])
+    const { connection, events } = await connect()
+    await connection.send({ message: message('Original objective') })
+    await done(events)
+    events.length = 0
+    await connection.send({ message: message('Recent context '.repeat(8000)) })
+    await done(events)
+
+    await expect(connection.compact!()).resolves.toEqual({ status: 'confirmed', value: { compacted: true } })
+    expect(script.calls).toHaveLength(3)
+  })
+
   it('shows an unchanged-history reply when manual compaction has no summary to commit', async () => {
     const { connection, events } = await connect()
     await connection.send({ message: message('/compact') })
@@ -1774,12 +1972,7 @@ describe('desktop Pi Durable connection', () => {
       .flatMap((message) => message.parts)
       .find((part) => part.type === 'dynamic-tool' && part.toolName === 'update_goal')
     expect(completion).toMatchObject({ state: 'output-available' })
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        type: 'input-submission',
-        result: expect.objectContaining({ status: 'acknowledged', facts: ['locally-handled'] })
-      })
-    )
+    expect(messages.inputTarget(input.sessionId, command.id)?.locallyHandled).toBeTruthy()
     if (withHistory) {
       const firstRound = script.calls.find((call) => !call.systemPrompt.startsWith('Evaluate whether the objective'))!
       expect(JSON.stringify(firstRound.messages)).toContain('Remember mango from the imported conversation')
@@ -1796,6 +1989,40 @@ describe('desktop Pi Durable connection', () => {
     expect(script.calls).toHaveLength(0)
     expect(events.filter((event) => event.type === 'error')).toEqual([])
   })
+
+  it('returns goal status without opening a reply or requiring a saved user input', async () => {
+    const { connection, events } = await connect()
+    const head = messages.captureHead(input.sessionId)
+    const requestId = 'goal-status-request'
+    await expect(connection.runSlashCommand('goal', '', requestId, head)).resolves.toMatchObject({
+      title: 'No goal is set. Use /goal <objective> to create one.'
+    })
+    expect(messages.captureHead(input.sessionId)).toBe(head)
+    expect(text(events)).toBe('')
+    expect(script.calls).toHaveLength(0)
+  })
+
+  it.each([false, true])(
+    'reads the current workspace Skill descriptor for slash completion (Cursor=%s)',
+    async (cursor) => {
+      const skillDir = join(directory, cursor ? '.cursor' : '.agents', 'skills', 'review')
+      mkdirSync(skillDir, { recursive: true })
+      const descriptorPath = join(skillDir, 'SKILL.md')
+      const writeDescriptor = (description: string) =>
+        writeFileSync(descriptorPath, `---\nname: review\ndescription: ${description}\n---\nReview changes.\n`)
+      const catalog = () =>
+        cursor ? listCursorSkillCommands(snapshot.session.workspace.path) : listPiSkillCommands(snapshot)
+
+      writeDescriptor('Review this workspace')
+      await expect(catalog()).resolves.toMatchObject([
+        { name: 'skill:review', description: 'Review this workspace', skillPath: descriptorPath }
+      ])
+      writeDescriptor('Review the current changes')
+      await expect(catalog()).resolves.toMatchObject([{ description: 'Review the current changes' }])
+      unlinkSync(descriptorPath)
+      await expect(catalog()).resolves.toEqual([])
+    }
+  )
 
   it.each(['/goal', '/goal Recall the imported conversation'])(
     'routes %s locally and retains imported history for the next model input after reopening',
@@ -1815,12 +2042,6 @@ describe('desktop Pi Durable connection', () => {
       })
       await done(first.events)
       expect(script.calls).toHaveLength(0)
-      expect(first.events).toContainEqual(
-        expect.objectContaining({
-          type: 'input-submission',
-          result: expect.objectContaining({ status: 'acknowledged', facts: ['locally-handled'] })
-        })
-      )
       expect(text(first.events)).not.toBe('')
       expect(messages.hasContextInput(input.sessionId, first.connection.contextId!)).toBe(true)
       expect(messages.hasContextModelInput(input.sessionId, first.connection.contextId!)).toBe(false)
@@ -2089,7 +2310,7 @@ describe('desktop Pi Durable connection', () => {
     await expect.poll(() => text(events)).toBe('first answer')
     finish()
     const late = message('late correction')
-    expect(connection.redirect({ message: late })).toBe(true)
+    await expect(submitBusy(connection, 'steer', late)).resolves.toMatchObject({ status: 'acknowledged' })
     await expect
       .poll(() => nativeInputs.some((state) => state.inputId === late.id && state.outcome === 'completed'), {
         timeout: 10_000
@@ -2321,7 +2542,7 @@ describe('desktop Pi Durable connection', () => {
       const contextId = view.snapshot().contextId
       const [child] = await connection['childResources']()
       if (outcome === 'rejected')
-        vi.spyOn(child.handle.input, 'submit').mockImplementationOnce(async (draft) => ({
+        vi.spyOn(child.handle.input.steer, 'submit').mockImplementationOnce(async (draft) => ({
           status: 'rejected',
           inputId: draft.inputId,
           error: { operation: 'submit', code: 'busy', message: 'child is busy' }
@@ -2351,7 +2572,9 @@ describe('desktop Pi Durable connection', () => {
       await expect.poll(() => steering !== undefined).toBe(true)
       expect(await steering).toBe(outcome === 'rejected' ? 'child is busy' : 'sent')
       if (outcome === 'acknowledged')
-        await expect.poll(() => JSON.stringify(view.snapshot().messages)).toContain('child continued answer')
+        await expect
+          .poll(() => JSON.stringify(view.snapshot().messages), CHILD_WAIT)
+          .toContain('child continued answer')
       await connection.drainChildWrites()
       const saved = order(savedChildView(contexts.context(contextId)).messages)
       expect(saved.answer).toBeGreaterThanOrEqual(0)
@@ -2506,9 +2729,7 @@ describe('desktop Pi Durable connection', () => {
       outcome: 'failed',
       error: { code: 'model_error', message: '429: CONCURRENCY_LIMITED' }
     })
-    expect(events.find((event) => event.type === 'error')).toMatchObject({
-      error: { message: expect.stringContaining('CONCURRENCY_LIMITED') }
-    })
+    expect(events.some((event) => event.type === 'turn-complete')).toBe(true)
     const boundary = events.length
     await connection.send({ message: message('try again') })
     await expect.poll(() => events.slice(boundary).some((event) => event.type === 'turn-complete')).toBe(true)
@@ -2795,8 +3016,8 @@ describe('desktop Pi Durable connection', () => {
 
     expect(nativeInputs.some((state) => state.inputId === user.id && state.outcome === 'aborted')).toBe(true)
     expect(events.filter((event) => event.type === 'error')).toEqual([])
-    expect(events.filter((event) => event.type === 'turn-complete')).toEqual([
-      { type: 'turn-complete', status: 'paused' }
+    expect(events.filter((event) => event.type === 'turn-complete')).toMatchObject([
+      { status: 'paused', nativeRun: { inputs: [{ inputId: user.id, outcome: 'aborted' }] } }
     ])
   })
 
@@ -2830,9 +3051,7 @@ describe('desktop Pi Durable connection', () => {
 
     await connection.interrupt()
     await expect.poll(() => events.some((event) => event.type === 'stop-confirmed')).toBe(true)
-    expect(events.filter((event) => event.type === 'turn-complete')).toEqual([
-      { type: 'turn-complete', status: 'paused' }
-    ])
+    expect(events.filter((event) => event.type === 'turn-complete').map((event) => event.status)).toEqual(['paused'])
     expect(script.calls.find((call) => call.sessionId !== root)?.signal?.aborted).toBe(true)
 
     await connection.send({ message: message('next') })
@@ -2920,22 +3139,14 @@ describe('desktop Pi Durable connection', () => {
         await released
         return observe(batch)
       }
-      const submit = connection['submit'].bind(connection)
-      const submitted: Promise<unknown>[] = []
-      connection['submit'] = (...args: Parameters<typeof submit>) => {
-        const result = submit(...args)
-        submitted.push(result)
-        return result
-      }
       // Each queued input is one observation; the backlog limit is 100.
       const queued = Array.from({ length: 120 }, (_, index) => message(`queued-${index}`))
-      for (const input of queued) expect(connection.followUp({ message: input })).toBe(true)
-      await Promise.all(submitted)
+      await Promise.all(queued.map((user) => submitBusy(connection, 'followUp', user)))
       release()
       await expect.poll(() => gaps).toContain('overflow')
       held.open()
 
-      await expect.poll(() => text(events)).toContain('answer-1 ')
+      await expect.poll(() => text(events), { timeout: 10_000 }).toContain('answer-1 ')
       // Answering every queued input only adds runtime; Stop withdraws the rest.
       await connection.interrupt()
       await done(events)
@@ -3007,6 +3218,11 @@ describe('desktop Pi Durable connection', () => {
       }
       await done(events)
       await connection.close()
+      dbh.db
+        .update(agentSessionMessageTable)
+        .set({ pos: null })
+        .where(eq(agentSessionMessageTable.id, original.id))
+        .run()
       setScript([assistantReply('unexpected duplicate request')])
       BaseService.resetInstances()
       const service = new AgentSessionRuntimeService()
@@ -3018,6 +3234,15 @@ describe('desktop Pi Durable connection', () => {
       await service._doDestroy()
       const row = messages.getSessionMessage(input.sessionId, run.id)
       expect(row.status).toBe(reason === 'stop' ? 'success' : reason === 'aborted' ? 'paused' : 'error')
+      const prefix = messages.readForkPrefixTx(dbh.db, input.sessionId, run.id)!
+      expect(prefix.map((row) => row.id)).toContain(original.id)
+      const recovered = prefix.find((row) => row.id === run.id)!
+      if (reason === 'stop') {
+        expect(recovered.data.runtimeAnchor).toMatchObject({
+          checkpoint: { runtime: 'pi-durable', entryId: expect.any(String) }
+        })
+        expect(recovered.runtimeResumeToken).toBeTruthy()
+      } else expect(recovered.data.runtimeAnchor).toBeUndefined()
       expect(row.data.parts?.[0]).toMatchObject({
         type: 'text',
         text: reason === 'aborted' ? 'partial' : 'Complete native text'
@@ -3057,7 +3282,7 @@ describe('desktop Pi Durable connection', () => {
       message: { role: 'assistant', status: 'pending', data: { parts: [] } }
     })
     messages.transitionSessionDelivery(sessionId, first.id, 'delivering', { expected: ['accepted'], turnRef: run.id })
-    prepareNativeSubmission(sessionId, first.id, connection.contextId!, 'follow-up')
+    prepareNativeSubmission(sessionId, first.id, connection.contextId!)
     await connection.close()
     const next = messages.acceptSessionDelivery({ ...target, content: 'next delivery' })
     BaseService.resetInstances()
@@ -3148,6 +3373,152 @@ describe('desktop Pi Durable connection', () => {
     expect(script.calls).toHaveLength(0)
   })
 
+  it.each(['placed', 'answered', 'edited'])('recovers a %s follow-up when Main missed its placement', async (state) => {
+    const first = gate()
+    const second = gate()
+    script = respondingModel((call) => {
+      const last = JSON.stringify(call.messages.findLast((entry) => entry.role === 'user'))
+      return last.includes('second')
+        ? second.wait(assistantReply('second answer'))
+        : first.wait(assistantReply('first answer'))
+    })
+    const { connection, handle } = await connect()
+    try {
+      await connection.send({ message: message('first') })
+      await first.reached
+      const { sessionId } = input
+      const previousParts = [{ type: 'text' as const, text: 'before edit' }]
+      const fileEntryId = uuid()
+      const managedRefs = () =>
+        dbh.db
+          .select()
+          .from(agentSessionMessageFileRefTable)
+          .where(eq(agentSessionMessageFileRefTable.fileEntryId, fileEntryId))
+          .all()
+      const editParts = [
+        { type: 'text' as const, text: 'second' },
+        {
+          type: 'file' as const,
+          mediaType: 'text/plain',
+          filename: 'recovered.txt',
+          providerMetadata: { cherry: { fileEntryId } },
+          url: pathToFileURL(join(directory, 'recovered.txt')).href
+        }
+      ]
+      writeFileSync(join(directory, 'recovered.txt'), 'Restored attachment')
+      const queued = messages.saveMessage({
+        sessionId,
+        stageFollowup: true,
+        message: { role: 'user', data: { parts: state === 'edited' ? previousParts : editParts.slice(0, 1) } }
+      })
+      await submitBusy(connection, 'followUp', queued)
+      await expect.poll(() => handle.durable.followups().map(({ inputId }) => inputId)).toEqual([queued.id])
+      if (state === 'edited') {
+        dbh.db
+          .insert(fileEntryTable)
+          .values({
+            id: fileEntryId,
+            origin: 'internal',
+            name: 'recovered',
+            ext: 'txt',
+            size: 19,
+            cleanupPolicy: 'delete_when_unreferenced'
+          })
+          .run()
+        const contextId = connection.contextId!
+        expect(messages.protectNativeFollowupFiles(sessionId, contextId, queued.id, editParts)).toBe(true)
+        expect(managedRefs()).toEqual([expect.objectContaining({ sourceId: queued.id })])
+        mocks.skipFollowupProjection = true
+        const hold = { token: uuid(), owner: 'editor' }
+        expect(
+          await handle.durable.changeFollowups({
+            type: 'begin-edit',
+            inputId: queued.id,
+            revision: 0,
+            hold,
+            isOwnerLive: (id) => id === hold.owner
+          })
+        ).toBe(true)
+        expect(
+          await handle.durable.changeFollowups({
+            type: 'edit',
+            inputId: queued.id,
+            revision: 0,
+            hold,
+            content: 'second with recovered.txt',
+            parts: JSON.stringify(editParts)
+          })
+        ).toBe(true)
+        expect(messages.getSessionMessage(sessionId, queued.id).data.parts).toEqual(previousParts)
+      }
+      const [{ readFollowupProjections }, { recoverDurableFollowups, recoverDurableReplies }] = await Promise.all([
+        import('@cherrystudio/agent-runtime-pi-durable'),
+        import('./recoverDurableReplies')
+      ])
+      const context = contexts.context(connection.contextId!)
+      const backend = contexts.backend(context.backendId)
+      const thread = Number(context.nativeThreadId) as ConversationId
+      const stored = async <T>(read: (storage: Awaited<ReturnType<typeof openDurableStorage>>) => Promise<T>) => {
+        const storage = await openDurableStorage(backend, 'ro')
+        try {
+          return await read(storage)
+        } finally {
+          await storage.close(BACKGROUND_CONTEXT)
+        }
+      }
+      expect(await stored(readFollowupProjections)).toEqual([{ threadId: context.nativeThreadId, inputId: queued.id }])
+      const recover = () => stored((storage) => recoverDurableFollowups(backend.id, storage, () => true))
+      expect((await recover()).acknowledged).toEqual([])
+      expect(messages.listSessionMessages(sessionId).items.some(({ id }) => id === queued.id)).toBe(false)
+
+      first.open()
+      await second.reached
+      if (state === 'placed') {
+        expect((await recover()).acknowledged).toHaveLength(1)
+        expect(messages.replyTo(sessionId, queued.id)?.status).toBe('pending')
+      }
+      second.open()
+      await expect
+        .poll(() =>
+          stored(async (storage) => (await storage.submissionByRequest(thread, queued.id, BACKGROUND_CONTEXT))?.status)
+        )
+        .toBe('done')
+      await connection.close()
+      expect(contexts.backend(backend.id).needsRecoveryCheck).toBe(true)
+      if (state === 'edited') {
+        expect(messages.getSessionMessage(sessionId, queued.id).data.parts).toEqual(previousParts)
+      }
+      mocks.skipFollowupProjection = false
+      const restarted = new PiDurableRuntimeDriver(undefined, (scope) =>
+        recoverDurableReplies(() => {}, undefined, scope)
+      )
+      await restarted.recoverWork()
+      const reply = messages.replyTo(sessionId, queued.id)!
+      expect(reply.status).toBe('success')
+      expect(messages.getSessionMessage(sessionId, reply.id).data.parts).toContainEqual(
+        expect.objectContaining({ type: 'text', text: 'second answer' })
+      )
+      if (state === 'edited') {
+        expect(messages.getSessionMessage(sessionId, queued.id).data.parts).toEqual(editParts)
+        expect(managedRefs()).toEqual([expect.objectContaining({ sourceId: queued.id })])
+      }
+      expect(await stored(readFollowupProjections)).toEqual([])
+      expect(contexts.backend(backend.id).needsRecoveryCheck).toBe(false)
+      await restarted.recoverWork()
+      if (state === 'edited') expect(messages.getSessionMessage(sessionId, queued.id).data.parts).toEqual(editParts)
+      expect(
+        messages
+          .listSessionMessages(sessionId)
+          .items.filter(({ role }) => role === 'assistant')
+          .map(({ id }) => id)
+      ).toEqual([reply.id])
+    } finally {
+      mocks.skipFollowupProjection = false
+      first.open()
+      second.open()
+    }
+  })
+
   it('leaves an ambiguous legacy sibling pending on native reply recovery', async () => {
     const { connection, events } = await connect()
     const question = message('Answer my first request')
@@ -3181,7 +3552,7 @@ describe('desktop Pi Durable connection', () => {
     const { connection, events } = await connect()
     const context = prepareDurableBranch(input.sessionId)
     const user = message('interrupted before first output')
-    prepareNativeSubmission(input.sessionId, user.id, context.id, 'reject')
+    prepareNativeSubmission(input.sessionId, user.id, context.id)
     const observer = connection as unknown as { onObservation(batch: DurableObservation): Promise<void> }
     await observer.onObservation({
       backgroundResults: { status: 'confirmed', value: { active: false, pending: [], notification: [] } },
@@ -3234,14 +3605,14 @@ describe('desktop Pi Durable connection', () => {
     await connection.send({ message: message('first') })
     await held.reached
     const second = message('second')
-    expect(connection.followUp({ message: second, systemReminder: true })).toBe(true)
+    await expect(submitBusy(connection, 'followUp', second)).resolves.toMatchObject({ status: 'acknowledged' })
     await expect
       .poll(() => nativeInputs.some((state) => state.nativeInput && state.facts.includes('queued')))
       .toBe(true)
     held.open()
     await done(events)
 
-    const boundaries = events.filter((event) => event.type === 'steer-boundary')
+    const boundaries = events.filter((event) => event.type === 'run-started')
     expect(boundaries).toEqual([expect.objectContaining({ inputIds: [second.id] })])
     const boundary = events.indexOf(boundaries[0])
     expect(projectionIndex(events, 'first answer')).toBeLessThan(boundary)
@@ -3251,37 +3622,470 @@ describe('desktop Pi Durable connection', () => {
     expect(events.filter((event) => event.type === 'error')).toEqual([])
   })
 
-  // A truncated answer belongs to its own input; the follow-up placed after it must not inherit the failure.
-  it('reports a truncated answer on its own input and completes the follow-up on its own outcome', async () => {
+  it('edits a file-only queued input in place, retaining one attachment and replacing another', async () => {
+    const held = answerByInput()
+    const { connection, events, nativeInputs, handle } = await connect()
+    const part = (filename: string) => {
+      const path = join(directory, filename)
+      writeFileSync(path, filename)
+      return { type: 'file' as const, mediaType: 'text/plain', filename, url: pathToFileURL(path).href }
+    }
+    const retained = part('retained.txt')
+    const removed = part('removed.txt')
+    const added = part('added.txt')
+    const caption = { type: 'text' as const, text: 'Read this second' }
+    await connection.send({ message: message('first') })
+    await held.reached
+    const { sessionId } = input
+    const queued = messages.saveMessage({
+      sessionId,
+      stageFollowup: true,
+      message: { role: 'user', data: { parts: [retained, removed] } }
+    })
+    try {
+      await expect(submitBusy(connection, 'followUp', queued)).resolves.toMatchObject({ status: 'acknowledged' })
+      const before = handle.durable.followups()[0]
+      const [retainedId, removedId] = readAgentSessionMessagePartIdsTx(dbh.db, queued.id)
+      const token = uuid()
+      const editor = { id: 'editor', isLive: (id: string) => id === 'editor' }
+      await expect(
+        connection.changeFollowups({ type: 'begin-edit', inputId: queued.id, revision: 0, token }, undefined, editor)
+      ).resolves.toBe(true)
+      await expect(
+        connection.changeFollowups(
+          { type: 'edit', inputId: queued.id, revision: 0, token, parts: [added, retained, caption] },
+          undefined,
+          editor
+        )
+      ).resolves.toBe(true)
+      expect(handle.durable.followups()).toEqual([
+        expect.objectContaining({ inputId: queued.id, submissionId: before.submissionId, revision: 1 })
+      ])
+      await expect(
+        connection.changeFollowups(
+          { type: 'edit', inputId: queued.id, revision: 0, token, parts: [removed] },
+          undefined,
+          editor
+        )
+      ).resolves.toBe(false)
+      await expect(
+        connection.changeFollowups(
+          { type: 'edit', inputId: queued.id, revision: 1, token, parts: withKnowledgeScopePart([caption], [uuid()]) },
+          undefined,
+          editor
+        )
+      ).rejects.toMatchObject({ reason: 'input_unsupported' })
+      expect(messages.getSessionMessage(sessionId, queued.id).data.parts).toEqual([added, retained, caption])
+      const ids = readAgentSessionMessagePartIdsTx(dbh.db, queued.id)
+      expect(ids[1]).toBe(retainedId)
+      expect(ids).not.toContain(removedId)
+    } finally {
+      held.open()
+    }
+    await done(events)
+    const request = JSON.stringify(script.calls.at(-1)?.messages.findLast((entry) => entry.role === 'user'))
+    expect(request).toContain(caption.text)
+    expect(request).toContain('retained.txt')
+    expect(request).toContain('added.txt')
+    expect(request).not.toContain('removed.txt')
+    expect(text(events)).toContain('second answer')
+    expect(nativeInputs.some((state) => state.inputId === queued.id && state.outcome === 'completed')).toBe(true)
+  })
+
+  it('reports a failed run while its follow-up stays queued', async () => {
+    const held = gate()
+    script = respondingModel(() =>
+      held.wait({ ...assistantReply('', 'error'), errorMessage: '402 Insufficient Balance' })
+    )
+    const { connection, events, nativeInputs } = await connect()
+    const first = message('first')
+    await connection.send({ message: first })
+    await held.reached
+    const second = message('second')
+    try {
+      await expect(submitBusy(connection, 'followUp', second)).resolves.toMatchObject({ status: 'acknowledged' })
+      await expect.poll(() => nativeInputs.findLast((state) => state.inputId === second.id)?.facts).toContain('queued')
+    } finally {
+      held.open()
+    }
+
+    await expect.poll(() => nativeInputs.findLast((state) => state.inputId === first.id)?.outcome).toBe('failed')
+    await done(events)
+    expect(events.filter((event) => event.type === 'turn-complete')).toHaveLength(1)
+    expect(events.filter((event) => event.type === 'error')).toEqual([])
+    expect(nativeInputs.findLast((state) => state.inputId === first.id)?.error?.message).toContain(
+      '402 Insufficient Balance'
+    )
+    expect(nativeInputs.findLast((state) => state.inputId === second.id)).toMatchObject({
+      facts: ['accepted', 'queued']
+    })
+    expect(events.some((event) => event.type === 'run-started')).toBe(false)
+    await connection.close()
+
+    const reopened = await connect()
+    await expect(reopened.connection.lookupInput(reopened.connection.contextId!, second.id)).resolves.toMatchObject({
+      status: 'confirmed',
+      value: { found: true, input: { inputId: second.id, facts: ['accepted', 'queued'] } }
+    })
+    expect(script.calls).toHaveLength(1)
+  })
+
+  it('settles the failed reply from the retained boundary after observation overflow', async () => {
+    const model = gate()
+    const observer = gate()
+    script = respondingModel(() =>
+      model.wait({ ...assistantReply('', 'error'), errorMessage: '402 Insufficient Balance' })
+    )
+    const first = message('first')
+    const queued = message('queued')
+    const assistant = messages.saveMessage({
+      sessionId: input.sessionId,
+      parentId: first.id,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    const failed = Promise.withResolvers<ThreadFeed>()
+    const publish = ThreadFeed.prototype.publish
+    const publisher = vi.spyOn(ThreadFeed.prototype, 'publish').mockImplementation(function (this: ThreadFeed, event) {
+      const result = publish.call(this, event)
+      if (event.type === 'input.changed' && event.input.inputId === first.id && event.input.outcome === 'failed')
+        failed.resolve(this)
+      return result
+    })
+    const connected = Promise.withResolvers<PiDurableRuntimeConnection>()
+    const connect = driver.connect.bind(driver)
+    vi.spyOn(driver, 'connect').mockImplementation(async (request) => {
+      const connection = await connect(request)
+      connections.push(connection)
+      connected.resolve(connection)
+      return connection
+    })
+    BaseService.resetInstances()
+    const service = new AgentSessionRuntimeService()
+    try {
+      await service._doInit()
+      sharedHosts()
+      const run = service.beginTurn({
+        ...input,
+        agentType: 'pi-durable',
+        topicId: `agent-session:${input.sessionId}`,
+        assistantMessageId: assistant.id,
+        userMessage: first
+      })
+      const source = service.openTurnStream({
+        sessionId: input.sessionId,
+        turnId: run.turnId,
+        signal: run.abortController.signal
+      })
+      const settled = pipeMessageStream(
+        source,
+        run.abortController.signal,
+        { id: assistant.id, role: 'assistant' },
+        () => {},
+        () => {},
+        () => {}
+      )
+      const connection = await connected.promise
+      await model.reached
+      const observe = connection['onObservation'].bind(connection)
+      const delivered: DurableObservation['events'][number][] = []
+      connection['onObservation'] = async (batch) => {
+        await observer.wait(undefined)
+        delivered.push(...batch.events)
+        observe(batch)
+      }
+      await expect(submitBusy(connection, 'followUp', queued)).resolves.toMatchObject({ status: 'acknowledged' })
+      await observer.reached
+      model.open()
+      const feed = await failed.promise
+      for (let index = 0; index < 101; index++) feed.publish({ type: 'activity.changed', activity: { state: 'idle' } })
+      observer.open()
+      const result = await settled
+      expect(delivered).toContainEqual({ type: 'gap', reason: 'overflow' })
+      expect(
+        delivered.some(
+          (event) =>
+            event.type === 'input.changed' && event.input.inputId === first.id && event.input.outcome === 'failed'
+        )
+      ).toBe(false)
+      const error = result.threw?.error
+      expect(error).toMatchObject({ message: expect.stringContaining('402 Insufficient Balance') })
+      const failure = { status: 'error' as const, finalMessage: result.finalMessage, error: serializeError(error) }
+      for (const listener of run.listeners) await listener.onError(failure, error)
+      expect(messages.getSessionMessage(input.sessionId, assistant.id)).toMatchObject({
+        status: 'error',
+        data: {
+          parts: expect.arrayContaining([
+            expect.objectContaining({
+              type: 'data-error',
+              data: expect.objectContaining({ message: expect.stringContaining('402 Insufficient Balance') })
+            })
+          ])
+        }
+      })
+      await expect(connection.lookupInput(connection.contextId!, queued.id)).resolves.toMatchObject({
+        status: 'confirmed',
+        value: { found: true, input: { inputId: queued.id, facts: ['accepted', 'queued'] } }
+      })
+      expect(script.calls).toHaveLength(1)
+    } finally {
+      observer.open()
+      model.open()
+      publisher.mockRestore()
+      await service._doDestroy()
+    }
+  }, 20_000)
+
+  it('completes the preceding reply while a queued edit waits, then opens one reply for the saved input', async () => {
+    const held = answerByInput()
+    const { connection, events, handle } = await connect()
+    const first = message('first')
+    await connection.send({ message: first })
+    await held.reached
+    const queued = messages.saveMessage({
+      sessionId: input.sessionId,
+      stageFollowup: true,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'original' }] } }
+    })
+    const token = uuid()
+    const editor = { id: 'editor', isLive: (id: string) => id === 'editor' }
+    try {
+      await submitBusy(connection, 'followUp', queued)
+      await expect(
+        connection.changeFollowups({ type: 'begin-edit', inputId: queued.id, revision: 0, token }, undefined, editor)
+      ).resolves.toBe(true)
+    } finally {
+      held.open()
+    }
+    await done(events)
+    expect(script.calls).toHaveLength(1)
+    expect(handle.durable.followups()).toMatchObject([{ inputId: queued.id, editing: true }])
+
+    const parts = [{ type: 'text' as const, text: 'edited second' }]
+    await expect(
+      connection.changeFollowups({ type: 'edit', inputId: queued.id, revision: 0, token, parts }, undefined, editor)
+    ).resolves.toBe(true)
+    await expect.poll(() => events.filter(({ type }) => type === 'turn-complete').length).toBe(2)
+    expect(events.filter((event) => event.type === 'run-started').flatMap((event) => event.inputIds)).toEqual([
+      queued.id
+    ])
+    expect(script.calls).toHaveLength(2)
+    expect(JSON.stringify(script.calls[1].messages.findLast((entry) => entry.role === 'user'))).toContain(
+      'edited second'
+    )
+    expect(messages.getSessionMessage(input.sessionId, queued.id).data.parts).toEqual(parts)
+  })
+
+  it('reports each queued Run checkpoint before idle and replays the exact answer positions on reopen', async () => {
+    const first = gate()
+    const second = gate()
+    script = respondingModel((call) =>
+      JSON.stringify(call.messages.findLast((entry) => entry.role === 'user')).includes('second')
+        ? second.wait(assistantReply('second answer'))
+        : first.wait(assistantReply('first answer'))
+    )
+    const running = await connect()
+    const original = message('first')
+    await running.connection.send({ message: original })
+    await first.reached
+    const queued = message('second')
+    await expect(submitBusy(running.connection, 'followUp', queued)).resolves.toMatchObject({ status: 'acknowledged' })
+    await expect
+      .poll(() => running.nativeInputs.some((state) => state.inputId === queued.id && state.facts.includes('queued')))
+      .toBe(true)
+    first.open()
+    await second.reached
+    await expect
+      .poll(() => running.events.some((event) => event.type === 'run-checkpoint' && event.inputId === original.id))
+      .toBe(true)
+    expect(running.events.some((event) => event.type === 'turn-complete')).toBe(false)
+    const checkpoint = running.events.find((event) => event.type === 'run-checkpoint' && event.inputId === original.id)!
+    second.open()
+    await done(running.events)
+    const last = running.events.find((event) => event.type === 'run-checkpoint' && event.inputId === queued.id)!
+    expect(last).toBeDefined()
+    expect(last).not.toEqual(checkpoint)
+    if (checkpoint.type !== 'run-checkpoint') throw new Error('Missing first Run checkpoint')
+    const selected = DurableForkCheckpointSchema.parse(checkpoint.forkAnchor.checkpoint)
+    const fork = await driver.fork({
+      sourceSessionId: input.sessionId,
+      sourceBackendId: selected.backendId,
+      checkpoint: selected,
+      checkpoints: [selected],
+      targetSessionId: uuid(),
+      targetCwd: directory,
+      artifactDirectory: directory,
+      signal: new AbortController().signal
+    })
+    const inherited = await running.connection['runtime']!.durable.commit(
+      async (tx) =>
+        (await tx.scanEntries({ conversationId: Number(fork.resumeToken) as ConversationId, order: 'ascending' }, 256))
+          .items,
+      BACKGROUND_CONTEXT
+    )
+    expect(JSON.stringify(inherited)).toContain('first answer')
+    expect(JSON.stringify(inherited)).not.toContain('second answer')
+    await running.connection.close()
+    const reopened = await connect()
+    await expect
+      .poll(() => reopened.events.filter((event) => event.type === 'run-checkpoint'))
+      .toEqual(expect.arrayContaining([checkpoint, last]))
+    expect(script.calls).toHaveLength(2)
+  })
+
+  it('saves a truncated Skill reply and completes its queued follow-up independently', async () => {
+    const { sessionId } = input
+    const skillDir = join(directory, '.agents', 'skills', 'review')
+    mkdirSync(skillDir, { recursive: true })
+    const path = join(skillDir, 'SKILL.md')
+    writeFileSync(path, '---\nname: review\ndescription: Review changes.\n---\nReview the diff.\n')
     const held = gate()
     script = respondingModel((call) => {
       const last = JSON.stringify(call.messages.findLast((entry) => entry.role === 'user'))
-      if (last.includes('second')) return assistantReply('second answer')
+      if (last.includes('follow-up question')) return assistantReply('second answer')
       return held.wait(assistantReply('first answer', 'length'))
+    })
+    const invocation = '/skill:review staged changes'
+    const user = message(invocation)
+    const assistant = messages.saveMessage({
+      sessionId,
+      parentId: user.id,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    const connect = driver.connect.bind(driver)
+    let connection: PiDurableRuntimeConnection | undefined
+    vi.spyOn(driver, 'connect').mockImplementation(async (input) => {
+      connection = await connect(input)
+      connections.push(connection)
+      return connection
+    })
+    BaseService.resetInstances()
+    const service = new AgentSessionRuntimeService()
+    const replies = new Map<string, Promise<void>>()
+    function persist(id: string, turnId: string, signal: AbortSignal, listeners: StartRuntimeTurnInput['listeners']) {
+      const source = service.openTurnStream({ sessionId, turnId, signal })
+      const done = pipeMessageStream(
+        source,
+        signal,
+        { id, role: 'assistant' },
+        () => {},
+        () => {},
+        () => {}
+      ).then(async ({ finalMessage, threw }) => {
+        for (const listener of listeners) {
+          if (threw) {
+            const error = threw.error
+            await listener.onError({ status: 'error', finalMessage, error: serializeError(error) }, error)
+          } else {
+            await listener.onDone({ status: 'success', finalMessage })
+          }
+        }
+      })
+      replies.set(id, done)
+    }
+    MockApplicationUtils.setService('AiStreamManager', {
+      startRuntimeTurn: ({ request, abortController, listeners }: StartRuntimeTurnInput) =>
+        persist(request.messageId!, request.runtime!.turnId, abortController!.signal, listeners),
+      drainRuntimeReply: async (_topicId: string, id: string) => {
+        await replies.get(id)
+      },
+      pauseRuntimeTurn: () => {}
+    })
+    try {
+      await service._doInit()
+      sharedHosts()
+      const run = service.beginTurn({
+        ...input,
+        agentType: 'pi-durable',
+        topicId: `agent-session:${sessionId}`,
+        assistantMessageId: assistant.id,
+        userMessage: user
+      })
+      persist(assistant.id, run.turnId, run.abortController.signal, run.listeners)
+      await held.reached
+      const modelInput = script.calls[0].messages.findLast(({ role }) => role === 'user')?.content
+      expect(modelInput).toContain(JSON.stringify(path))
+      expect(modelInput).toContain('staged changes')
+      expect(messages.getSessionMessage(sessionId, user.id).data.parts).toEqual([{ type: 'text', text: invocation }])
+
+      const followUp = message('follow-up question')
+      service.enqueueUserMessage(sessionId, followUp, { followUp: true })
+      await expect
+        .poll(() => connection?.lookupInput(connection.contextId!, followUp.id))
+        .toMatchObject({
+          status: 'confirmed',
+          value: { found: true, input: { facts: ['accepted', 'queued'] } }
+        })
+      held.open()
+
+      await expect
+        .poll(() => {
+          const reply = messages.replyTo(sessionId, followUp.id)
+          return reply && messages.getSessionMessage(sessionId, reply.id)
+        })
+        .toMatchObject({
+          status: 'success',
+          data: { parts: expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'second answer' })]) }
+        })
+      await expect
+        .poll(() => messages.getSessionMessage(sessionId, assistant.id))
+        .toMatchObject({
+          status: 'error',
+          data: {
+            parts: expect.arrayContaining([
+              expect.objectContaining({ type: 'text', text: 'first answer' }),
+              expect.objectContaining({
+                type: 'data-error',
+                data: expect.objectContaining({
+                  i18nKey: 'output_token_limit_reached',
+                  finishReason: 'length'
+                })
+              })
+            ])
+          }
+        })
+    } finally {
+      held.open()
+      await service._doDestroy()
+      MockApplicationUtils.resetServices()
+    }
+  }, 20_000)
+
+  it('reports both native outcomes and one reply boundary when a steer continues a truncated response', async () => {
+    const held = gate()
+    script = respondingModel((call) => {
+      const last = JSON.stringify(call.messages.findLast((entry) => entry.role === 'user'))
+      if (last.includes('correction')) return assistantReply('corrected answer')
+      return held.wait(assistantReply('truncated answer', 'length'))
     })
     const { connection, events, nativeInputs } = await connect()
     const first = message('first')
     await connection.send({ message: first })
     await held.reached
-    expect(connection.followUp({ message: message('second'), systemReminder: true })).toBe(true)
-    await expect
-      .poll(() => nativeInputs.some((state) => state.nativeInput && state.facts.includes('queued')))
-      .toBe(true)
+    const steer = message('correction')
+    await expect(submitBusy(connection, 'steer', steer)).resolves.toMatchObject({ status: 'acknowledged' })
+    await expect.poll(() => nativeInputs.some((state) => state.inputId === steer.id)).toBe(true)
     held.open()
-    await done(events)
-
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        type: 'input-state',
-        input: expect.objectContaining({
-          inputId: first.id,
-          outcome: 'unanswered',
-          error: expect.objectContaining({ code: 'output-truncated' })
+    await done(events, 10000)
+    expect(events).toContainEqual(expect.objectContaining({ type: 'steer-boundary', inputIds: [steer.id] }))
+    expect(events.filter((event) => event.type === 'run-started')).toEqual([])
+    const boundary = events.findIndex((event) => event.type === 'turn-complete')
+    expect(boundary).toBeGreaterThanOrEqual(0)
+    expect(events.slice(0, boundary)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'input-state',
+          input: expect.objectContaining({
+            inputId: first.id,
+            outcome: 'unanswered',
+            error: expect.objectContaining({ code: 'output-truncated' })
+          })
+        }),
+        expect.objectContaining({
+          type: 'input-state',
+          input: expect.objectContaining({ inputId: steer.id, outcome: 'completed' })
         })
-      })
+      ])
     )
-    expect(events.filter((event) => event.type === 'error')).toEqual([])
-    expect(events.filter((event) => event.type === 'turn-complete')).toHaveLength(1)
   })
 
   // AC4: a send that races running native work used to fail with "Durable already has an active submission".
@@ -3296,78 +4100,172 @@ describe('desktop Pi Durable connection', () => {
     await done(events)
 
     expect(text(events)).toContain('second answer')
-    expect(events).toContainEqual(expect.objectContaining({ type: 'steer-boundary', inputIds: [second.id] }))
+    expect(events).toContainEqual(expect.objectContaining({ type: 'run-started', inputIds: [second.id] }))
     expect(nativeInputs.some((state) => state.inputId === second.id && state.outcome === 'completed')).toBe(true)
     expect(events.filter((event) => event.type === 'error')).toEqual([])
   })
 
-  // Stop withdraws input queued behind the stopped turn; it must not start a run of its own afterwards.
-  it('withdraws a queued follow-up on Stop', async () => {
+  it('keeps a queued submission editable after Stop and runs the saved edit on Resume', async () => {
     const held = answerByInput()
-    const { connection, events, nativeInputs } = await connect()
+    const { connection, events, nativeInputs, handle } = await connect()
     await connection.send({ message: message('first') })
     await held.reached
-    const second = message('second')
-    connection.followUp({ message: second, systemReminder: true })
-    await expect
-      .poll(() => nativeInputs.some((state) => state.nativeInput && state.facts.includes('queued')))
-      .toBe(true)
+    const second = messages.saveMessage({
+      sessionId: input.sessionId,
+      stageFollowup: true,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'second' }] } }
+    })
+    await submitBusy(connection, 'followUp', second)
+    await expect.poll(handle.durable.followups).toMatchObject([{ inputId: second.id }])
+    const token = uuid()
+    const editor = { id: 'editor', isLive: (id: string) => id === 'editor' }
+    await expect(
+      connection.changeFollowups({ type: 'begin-edit', inputId: second.id, revision: 0, token }, undefined, editor)
+    ).resolves.toBe(true)
+    const waiting = handle.durable.followups()
+
     await connection.interrupt()
+    expect(handle.durable.followupsPaused()).toBe(true)
     await expect.poll(() => events.some((event) => event.type === 'stop-confirmed')).toBe(true)
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(handle.durable.followups()).toEqual(waiting)
+    expect(nativeInputs.findLast((state) => state.inputId === second.id)?.outcome).toBeUndefined()
+    expect(events).not.toContainEqual(expect.objectContaining({ type: 'run-started', inputIds: [second.id] }))
 
-    expect(nativeInputs.findLast((state) => state.inputId === second.id)).toMatchObject({ outcome: 'aborted' })
-    expect(text(events)).not.toContain('second answer')
-    expect(events).not.toContainEqual(expect.objectContaining({ type: 'steer-boundary', inputIds: [second.id] }))
-  })
+    const parts = [{ type: 'text' as const, text: 'edited second' }]
+    await expect(
+      connection.changeFollowups({ type: 'edit', inputId: second.id, revision: 0, token, parts }, undefined, editor)
+    ).resolves.toBe(true)
+    expect(handle.durable.followupsPaused()).toBe(true)
+    expect(messages.getSessionMessage(input.sessionId, second.id).data.parts).toEqual(parts)
 
-  it('recovers an unsent message when native withdrawal committed before the desktop projection', async () => {
-    const held = answerByInput()
-    const { connection, handle } = await connect()
-    const active = message('first')
-    await connection.send({ message: active })
-    await held.reached
-    const queued = message('second')
-    connection.followUp({ message: queued, systemReminder: true })
-    await expect.poll(() => handle.durable.followups().map(({ inputId }) => inputId)).toEqual([queued.id])
-    const [{ submissionId }] = handle.durable.followups()
-    const context = contexts.context(connection.contextId!)
-    const threadId = Number(context.nativeThreadId) as ConversationId
-    await connection.close()
-
-    // Commit through the SDK with no desktop observer to model the gap before the product write.
-    const backend = contexts.backend(context.backendId)
-    const harness = await Harness.open(
-      await openDurableStorage(backend),
-      {
-        models: createModels(),
-        registry: createRegistry()
-      },
-      BACKGROUND_CONTEXT
+    await expect(connection.changeFollowups({ type: 'resume' })).resolves.toBe(true)
+    await expect.poll(() => nativeInputs.findLast((state) => state.inputId === second.id)?.outcome).toBe('completed')
+    expect(JSON.stringify(script.calls.at(-1)?.messages.findLast((entry) => entry.role === 'user'))).toContain(
+      'edited second'
     )
-    try {
-      expect(await harness.abortSubmission(submissionId, BACKGROUND_CONTEXT, threadId)).toBe('aborted')
-      await (await harness.conversation(threadId, BACKGROUND_CONTEXT))!.abort(BACKGROUND_CONTEXT)
-      expect((await harness.commit((tx) => tx.submission(submissionId), BACKGROUND_CONTEXT))?.status).toBe('unanswered')
-    } finally {
-      await harness.close(BACKGROUND_CONTEXT)
-    }
-    expect(messages.getSessionMessage(input.sessionId, queued.id).status).toBe('success')
-    expect(contexts.backend(backend.id).needsRecoveryCheck).toBe(true)
-
-    const reopened = new PiDurableRuntimeDriver()
-    await reopened.recoverWork()
-    const restored = messages.getSessionMessage(input.sessionId, queued.id)
-    expect(restored).toMatchObject({ status: 'paused', data: { parts: [{ type: 'text', text: 'second' }] } })
-    expect(messages.replyTo(input.sessionId, queued.id)).toBeUndefined()
-    expect(messages.getSessionMessage(input.sessionId, active.id).status).toBe('success')
-    contexts.markRecoveryCheck(backend.id, true)
-    await reopened.recoverWork()
-    expect(messages.getSessionMessage(input.sessionId, queued.id).updatedAt).toBe(restored.updatedAt)
+    expect(text(events)).toContain('second answer')
+    expect(events.filter((event) => event.type === 'run-started').flatMap((event) => event.inputIds)).toEqual([
+      second.id
+    ])
+    expect(handle.durable.followups()).toEqual([])
   })
 
-  // A follow-up that fails before reaching Durable is in no queue; handing it back lets the host send it.
-  it('hands a follow-up whose submission throws back to the host', async () => {
+  it.each(['legacy', 'interrupted', 'removed', 'removed-and-discarded'])(
+    'recovers a %s follow-up before acknowledgement',
+    async (kind) => {
+      const removed = kind.startsWith('removed')
+      const discarded = kind === 'removed-and-discarded'
+      const held = answerByInput()
+      const { connection, handle } = await connect()
+      const active = message('first')
+      await connection.send({ message: active })
+      await held.reached
+      const queued = messages.saveMessage({
+        sessionId: input.sessionId,
+        ...(kind !== 'legacy' && { stageFollowup: true }),
+        message: { role: 'user', data: { parts: [{ type: 'text', text: 'second' }] } }
+      })
+      await expect(submitBusy(connection, 'followUp', queued)).resolves.toMatchObject({ status: 'acknowledged' })
+      await expect.poll(() => handle.durable.followups().map(({ inputId }) => inputId)).toEqual([queued.id])
+      const [{ submissionId }] = handle.durable.followups()
+      const context = contexts.context(connection.contextId!)
+      const threadId = Number(context.nativeThreadId) as ConversationId
+      if (removed)
+        await expect(handle.durable.changeFollowups({ type: 'withdraw', inputId: queued.id })).resolves.toBe(true)
+      if (discarded) messages.discardStagedFollowup(input.sessionId, queued.id, context.id)
+      await connection.close()
+
+      // Settle the held turn so recovery can inspect a store without active work.
+      const backend = contexts.backend(context.backendId)
+      const harness = await Harness.open(
+        await openDurableStorage(backend),
+        {
+          models: createModels(),
+          registry: createRegistry()
+        },
+        BACKGROUND_CONTEXT
+      )
+      try {
+        if (!removed) expect(await harness.abortSubmission(submissionId, BACKGROUND_CONTEXT, threadId)).toBe('aborted')
+        await (await harness.conversation(threadId, BACKGROUND_CONTEXT))!.abort(BACKGROUND_CONTEXT)
+        expect(await harness.commit((tx) => tx.submission(submissionId), BACKGROUND_CONTEXT)).toMatchObject({
+          status: 'unanswered',
+          reason: removed ? 'withdrawn' : 'aborted'
+        })
+      } finally {
+        await harness.close(BACKGROUND_CONTEXT)
+      }
+      if (!discarded) expect(messages.getSessionMessage(input.sessionId, queued.id).status).toBe('success')
+      expect(contexts.backend(backend.id).needsRecoveryCheck).toBe(true)
+
+      const reopened = new PiDurableRuntimeDriver()
+      await reopened.recoverWork()
+      if (removed) {
+        expect(() => messages.getSessionMessage(input.sessionId, queued.id)).toThrow()
+        expect(messages.getSessionMessage(input.sessionId, active.id).status).toBe('success')
+        expect(contexts.backend(backend.id).needsRecoveryCheck).toBe(false)
+        return
+      }
+      const restored = messages.getSessionMessage(input.sessionId, queued.id)
+      expect(restored).toMatchObject({ status: 'paused', data: { parts: [{ type: 'text', text: 'second' }] } })
+      expect(messages.replyTo(input.sessionId, queued.id)).toBeUndefined()
+      expect(messages.getSessionMessage(input.sessionId, active.id).status).toBe('success')
+      contexts.markRecoveryCheck(backend.id, true)
+      await reopened.recoverWork()
+      expect(messages.getSessionMessage(input.sessionId, queued.id).updatedAt).toBe(restored.updatedAt)
+    }
+  )
+
+  it('keeps a durable follow-up on its native thread when the receipt is lost after acceptance', async () => {
+    const held = answerByInput()
+    const { connection, events } = await connect()
+    await connection.send({ message: message('first') })
+    await held.reached
+    const durable = connection['handle']!.durable
+    const submit = durable.submitStagedFollowup
+    vi.spyOn(durable, 'submitStagedFollowup').mockImplementationOnce(async (draft) => {
+      await submit(draft)
+      throw new Error('lost receipt')
+    })
+    const second = messages.saveMessage({
+      sessionId: input.sessionId,
+      stageFollowup: true,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'second' }] } }
+    })
+    try {
+      await expect(submitBusy(connection, 'followUp', second)).resolves.toMatchObject({
+        inputId: second.id,
+        status: 'unknown'
+      })
+    } finally {
+      held.open()
+    }
+    await expect
+      .poll(() => events)
+      .toContainEqual(expect.objectContaining({ type: 'run-started', inputIds: [second.id] }))
+  })
+
+  it('recovers inputs saved before native admission when opening the owning session', async () => {
+    const { connection } = await connect()
+    const sessionId = input.sessionId
+    const saved = ['without a binding', 'with a binding'].map((text) =>
+      messages.saveMessage({
+        sessionId,
+        stageFollowup: true,
+        message: { role: 'user', data: { parts: [{ type: 'text', text }] } }
+      })
+    )
+    bindNativeInput(sessionId, connection.contextId!, saved[1])
+    await connection.close()
+    await driver.recoverWork()
+    expect(messages.listSessionMessages(sessionId).items).toEqual([])
+    await connect()
+    expect(messages.listSessionMessages(sessionId).items).toEqual(
+      expect.arrayContaining(saved.map(({ id }) => expect.objectContaining({ id, status: 'paused', replyId: null })))
+    )
+  })
+
+  it('rejects stale follow-up content before binding or dispatch', async () => {
     const held = answerByInput()
     const { connection, events } = await connect()
     await connection.send({ message: message('first') })
@@ -3375,9 +4273,8 @@ describe('desktop Pi Durable connection', () => {
     const second = message('second')
     const changed = { ...second, data: { parts: [{ type: 'text' as const, text: 'edited elsewhere' }] } }
 
-    expect(connection.followUp({ message: changed, systemReminder: true })).toBe(true)
-
-    await expect.poll(() => events).toContainEqual({ type: 'steer-undelivered', inputIds: [second.id] })
+    expect(() => submitBusy(connection, 'followUp', changed)).toThrow('Native input content changed')
+    expect(messages.inputBinding(input.sessionId, second.id)).toBeUndefined()
     held.open()
     await done(events)
   })
@@ -3390,7 +4287,7 @@ describe('desktop Pi Durable connection', () => {
     await first.connection.send({ message: user })
     await held.reached
     const second = message('second')
-    first.connection.followUp({ message: second, systemReminder: true })
+    await submitBusy(first.connection, 'followUp', second)
     await expect
       .poll(() => first.nativeInputs.some((state) => state.nativeInput && state.facts.includes('queued')))
       .toBe(true)
@@ -3408,7 +4305,7 @@ describe('desktop Pi Durable connection', () => {
     expect(reopened.events).toContainEqual(
       expect.objectContaining({ type: 'autonomous-turn-state', state: 'started', recoveredInputId: user.id })
     )
-    expect(reopened.events).toContainEqual(expect.objectContaining({ type: 'steer-boundary', inputIds: [second.id] }))
+    expect(reopened.events).toContainEqual(expect.objectContaining({ type: 'run-started', inputIds: [second.id] }))
     expect(text(reopened.events)).toContain('second answer')
     expect(reopened.nativeInputs.some((state) => state.inputId === second.id && state.outcome === 'completed')).toBe(
       true
@@ -3439,7 +4336,7 @@ describe('desktop Pi Durable connection', () => {
     const context = prepareDurableBranch(input.sessionId)
     const nativeInput = { session: handle.thread, id: runtimeId<'native-input'>('queued-input') }
     const user = retained ? message('queued before restart') : undefined
-    if (user) prepareNativeSubmission(input.sessionId, user.id, context.id, 'follow-up')
+    if (user) prepareNativeSubmission(input.sessionId, user.id, context.id)
     const queued: InputState = {
       ...(user && { inputId: runtimeId<'input'>(user.id) }),
       nativeInput,
@@ -3484,7 +4381,7 @@ describe('desktop Pi Durable connection', () => {
     async (status) => {
       const { connection, handle } = await connect()
       const user = message('not accepted')
-      vi.spyOn(handle.input, 'submit').mockResolvedValue({
+      vi.spyOn(handle.durable, 'submitTurn').mockResolvedValue({
         status,
         inputId: runtimeId(user.id),
         error: { operation: 'submit', code: 'fixture', message: status }
@@ -3550,7 +4447,10 @@ describe('desktop Pi Durable connection', () => {
     const { connection, events } = await connect()
     await connection.send({ message: message('question') })
     await done(events)
-    expect(connection.redirect({ message: message('too late') })).toBe(false)
+    const late = message('too late')
+    await expect(
+      connection.threadInput!.steer!.submit({ inputId: runtimeId(late.id), message: late })
+    ).resolves.toMatchObject({ status: 'rejected' })
   })
   // Catches a child retry appearing on the root or another child, including before native content exists.
   it('routes model retry status to the root and its independent children', async () => {
