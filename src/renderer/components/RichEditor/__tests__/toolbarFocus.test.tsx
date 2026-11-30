@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { TiptapEditorHTMLElement } from '@tiptap/core'
 import { t } from 'i18next'
 import type { RefObject } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { findElementByLine } from '../helpers/jumpToLine'
 import type { RichEditorRef } from '../types'
 
 vi.mock('@renderer/hooks/useCodeStyle', () => ({
@@ -13,6 +15,15 @@ vi.mock('@renderer/hooks/useCodeStyle', () => ({
 import RichEditor from '../RichEditor'
 
 describe('RichEditor toolbar focus', () => {
+  it('resolves a YAML source-line hit to the visible property controls', async () => {
+    render(<RichEditor initialContent={'---\nstatus: draft\n---\n\nBody'} autoFocus={false} ariaLabel="Body" />)
+    const value = await screen.findByRole('button', { name: 'draft' })
+    const { editor } = screen.getByLabelText<TiptapEditorHTMLElement>('Body')
+    expect.assert(editor)
+    expect(findElementByLine(editor, 2, 'status: draft')).toContainElement(value)
+    expect(findElementByLine(editor, 5, 'Body')).toHaveTextContent('Body')
+  })
+
   it('tabs through front matter before the body and reverses the same path', async () => {
     const user = userEvent.setup()
     render(<RichEditor initialContent={'---\nstatus: draft\n---\n\nBody'} autoFocus={false} ariaLabel="Body" />)

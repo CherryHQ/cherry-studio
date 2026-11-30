@@ -1,6 +1,6 @@
 import { type NodeViewProps, NodeViewWrapper } from '@tiptap/react'
 import { Calendar, Check, FileText, Hash, MoreHorizontal, Plus, Tag as TagIcon, Trash2, Type, X } from 'lucide-react'
-import React, { use, useCallback, useMemo, useState } from 'react'
+import React, { use, useCallback, useId, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { parse, stringify } from 'yaml'
@@ -20,8 +20,9 @@ interface ParsedProperty {
   type: 'string' | 'array' | 'date' | 'number' | 'boolean'
 }
 
-const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes, editor }) => {
+const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes, editor, selected }) => {
   const host = use(FrontMatterHostContext)
+  const panelId = useId()
   const { t } = useTranslation()
   const [editingProperty, setEditingProperty] = useState<string | null>(null)
   const [newPropertyName, setNewPropertyName] = useState('')
@@ -421,7 +422,8 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
 
   const panel = (
     <div
-      className="yamlFrontMatter-wrapper"
+      id={panelId}
+      className={cn('yamlFrontMatter-wrapper', selected && editor.isFocused && 'outline-2 outline-ring')}
       onContextMenu={(e: React.MouseEvent<HTMLDivElement>) => {
         // Only prevent if the context menu is triggered on the wrapper itself
         if (e.target === e.currentTarget) {
@@ -522,7 +524,11 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
   )
 
   // Keep the YAML atom in the document, but put its controls before the body in native Tab order.
-  return <NodeViewWrapper hidden={!!host}>{host ? createPortal(panel, host) : panel}</NodeViewWrapper>
+  return (
+    <NodeViewWrapper hidden={!!host} data-front-matter-panel={host ? panelId : undefined}>
+      {host ? createPortal(panel, host) : panel}
+    </NodeViewWrapper>
+  )
 }
 
 export default YamlFrontMatterNodeView
