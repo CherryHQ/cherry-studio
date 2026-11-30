@@ -79,17 +79,6 @@ const loadNotionDependencies = () => {
   return notionDependenciesPromise
 }
 
-/** Block conversion runs before executeNotionExport's own catch, so it needs the same failure face. */
-const runNotionExport = async (build: () => Promise<boolean>): Promise<boolean> => {
-  try {
-    return await build()
-  } catch (error) {
-    logger.error('Notion export failed:', error as Error)
-    toast.error(i18n.t('message.error.notion.export'))
-    return false
-  }
-}
-
 // Single export-in-progress mutex shared by every exporter below
 // (markdown / Notion / Yuque / Obsidian / Joplin / Siyuan): a second export
 // started while one is still running is rejected with a warning toast. This
@@ -991,35 +980,35 @@ const convertThinkingBlocksFor = async (message: ExportableMessage, reasoningEna
   return convertThinkingToNotionBlocks(thinkingContent)
 }
 
-const executeNotionExport = async (title: string, allBlocks: any[]): Promise<boolean> => {
+const executeNotionExport = async (title: string, buildBlocks: () => Promise<any[]>): Promise<boolean> => {
   if (getExportState()) {
     toast.warning(i18n.t('message.warn.export.exporting'))
     return false
   }
 
-  const { notionDatabaseID, notionApiKey, notionPageNameKey } = await preferenceService.getMultiple({
-    notionDatabaseID: 'data.integration.notion.database_id',
-    notionPageNameKey: 'data.integration.notion.page_name_key',
-    notionApiKey: 'data.integration.notion.api_key'
-  })
-  if (!notionApiKey || !notionDatabaseID) {
-    toast.error(i18n.t('message.error.notion.no_api_key'))
-    return false
-  }
-
-  if (allBlocks.length === 0) {
-    toast.error(i18n.t('message.error.notion.export'))
-    return false
-  }
-
   setExportingState(true)
-
-  // 限制标题长度
-  if (title.length > 32) {
-    title = title.slice(0, 29) + '...'
-  }
-
   try {
+    const allBlocks = await buildBlocks()
+    const { notionDatabaseID, notionApiKey, notionPageNameKey } = await preferenceService.getMultiple({
+      notionDatabaseID: 'data.integration.notion.database_id',
+      notionPageNameKey: 'data.integration.notion.page_name_key',
+      notionApiKey: 'data.integration.notion.api_key'
+    })
+    if (!notionApiKey || !notionDatabaseID) {
+      toast.error(i18n.t('message.error.notion.no_api_key'))
+      return false
+    }
+
+    if (allBlocks.length === 0) {
+      toast.error(i18n.t('message.error.notion.export'))
+      return false
+    }
+
+    // 限制标题长度
+    if (title.length > 32) {
+      title = title.slice(0, 29) + '...'
+    }
+
     const { Client, appendBlocks } = await loadNotionDependencies()
     const notion = new Client({ auth: notionApiKey })
 
@@ -1061,10 +1050,8 @@ const executeNotionExport = async (title: string, allBlocks: any[]): Promise<boo
 
     toast.success(i18n.t('message.success.notion.export'))
     return true
-  } catch (error: any) {
-    // 清理可能存在的loading消息
-
-    logger.error('Notion export failed:', error)
+  } catch (error) {
+    logger.error('Notion export failed:', error as Error)
     toast.error(i18n.t('message.error.notion.export'))
     return false
   } finally {
@@ -1077,7 +1064,7 @@ export const exportMessageToNotion = async (
   content: string,
   message?: ExportableMessage
 ): Promise<boolean> =>
-  runNotionExport(async () => {
+  executeNotionExport(title, async () => {
     const notionExportReasoning = await preferenceService.get('data.integration.notion.export_reasoning')
 
     const notionBlocks = await convertMarkdownToNotionBlocks(content)
@@ -1096,11 +1083,11 @@ export const exportMessageToNotion = async (
       }
     }
 
-    return executeNotionExport(title, notionBlocks)
+    return notionBlocks
   })
 
 export const exportMessagesToNotion = async (title: string, messages: ExportableMessage[]): Promise<boolean> =>
-  runNotionExport(async () => {
+  executeNotionExport(title, async () => {
     const { notionExportReasoning, excludeCitationsInExport } = await preferenceService.getMultiple({
       notionExportReasoning: 'data.integration.notion.export_reasoning',
       excludeCitationsInExport: 'data.export.markdown.exclude_citations'
@@ -1126,9 +1113,7 @@ export const exportMessagesToNotion = async (title: string, messages: Exportable
     }
 
     const messageBlocksList = await Promise.all(messages.map(convertMessage))
-    const allBlocks: any[] = [...titleBlocks, ...messageBlocksList.flat()]
-
-    return executeNotionExport(title, allBlocks)
+    return [...titleBlocks, ...messageBlocksList.flat()]
   })
 
 export const exportTopicToNotion = async (topic: Topic): Promise<boolean> => {

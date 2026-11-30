@@ -43,6 +43,20 @@ input validation fails; the client harness validates them and can return a tool 
 Invalid non-object arguments terminate the response through its error channel because they cannot be
 represented as tool argument objects without changing their meaning. The gateway never executes client
 tools or substitutes an empty argument object for invalid input.
+
+Chat Completions, Responses, and Anthropic Messages stream the client's tool name
+and argument fragments as soon as the upstream adapter supplies them. A tool-only
+response can start streaming before the full argument object is available.
+Non-streaming responses contain complete calls. Chat Completions sends a separate
+usage-only streaming chunk when the caller sets `stream_options.include_usage`.
+
+The three generation endpoints convert JSON Schema output requests and portable
+attachments supported by the selected model and SDK adapter. Responses calls
+carry their history in the request, including the calls and results from a
+parallel tool batch. Responses upstreams that cannot represent a caller's explicit
+stop sequences return a capability error. Native Anthropic replies retain the
+sequence that caused a `stop_sequence` termination.
+
 Authenticated internal requests can carry Cherry reasoning, service-tier and Fast selections;
 external callers cannot override these through internal headers.
 Internal Agent calls to `POST /v1/messages` share a request-size-weighted allowance
@@ -400,14 +414,14 @@ A streaming request has two error regimes:
   statuses but rewrites an extracted 2xx to **502**: an error in the failure path
   must not leave as an HTTP success. See [Error handling](#error-handling) for
   status classification and dialect envelopes. An idle-timeout pause or recognized
-  statusless interruption rejects as HTTP 504. AI SDK `start`, step, metadata, partial
-  tool-input, and tool-output chunks do not commit the response.
-- **After commitment:** once text/reasoning output, an available tool call, a
-  finish chunk, or clean completion commits HTTP 200, headers can no longer
-  change. A later error or pause therefore emits the dialect's terminal SSE
-  error frame and closes the stream.
+  statusless interruption rejects as HTTP 504. AI SDK `start`, step, metadata,
+  and tool-output chunks do not commit the response.
+- **After commitment:** text or reasoning output, an emitted tool-start or argument
+  frame, a complete tool call, a finish chunk, or clean completion can commit
+  HTTP 200. A later error or pause emits the dialect's terminal SSE error frame
+  and closes the stream.
 
-The in-process object transport uses the same commitment chunks: a failure before
+The in-process object transport uses the same commitment rules: a failure before
 commitment rejects the call, and a later failure ends its event iterator. Unread events
 are not bounded separately; the stream manager already accumulates the same response.
 The native `timeoutMs` bounds startup and subsequent upstream idle waits. Native providers release the response on every terminal path,
