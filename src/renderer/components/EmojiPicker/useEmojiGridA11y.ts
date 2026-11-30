@@ -5,6 +5,23 @@ const CATEGORY_CONTENT_SELECTOR = '.epr-emoji-category-content'
 // invisible measurement button outside the categories.
 const EMOJI_CELL_SELECTOR = `${CATEGORY_CONTENT_SELECTOR} .epr-emoji`
 
+const SCROLL_BODY_SELECTOR = '.epr-body'
+const CATEGORY_LABEL_SELECTOR = '.epr-emoji-category-label'
+
+/**
+ * The category label is pinned to the top of the scroll body. Our capture handler stops the library's own
+ * body listener, which used to scroll an upward target clear of that label, so do the same here: when the
+ * focused cell sits under the pinned label, scroll it just below.
+ */
+const revealBelowPinnedLabel = (cell: HTMLElement) => {
+  const body = cell.closest<HTMLElement>(SCROLL_BODY_SELECTOR)
+  const label = cell.closest('.epr-emoji-category')?.querySelector<HTMLElement>(CATEGORY_LABEL_SELECTOR)
+  if (!body || !label) return
+  const hidden =
+    body.getBoundingClientRect().top + label.getBoundingClientRect().height - cell.getBoundingClientRect().top
+  if (hidden > 0) body.scrollTop -= hidden
+}
+
 const normalizeEmoji = (value: string | undefined) => value?.replace(/\uFE0F/g, '').trim() ?? ''
 
 const getCells = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLButtonElement>(EMOJI_CELL_SELECTOR))
@@ -105,6 +122,7 @@ export const useEmojiGridA11y = (selectedEmoji?: string) => {
       event.preventDefault()
       event.stopPropagation()
       target?.focus()
+      if (target && event.key === 'ArrowUp') revealBelowPinnedLabel(target)
     }
 
     container.addEventListener('focusin', handleFocusIn)

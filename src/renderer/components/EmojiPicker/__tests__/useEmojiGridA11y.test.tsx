@@ -171,4 +171,29 @@ describe('useEmojiGridA11y', () => {
       expect(button.tabIndex).toBe(-1)
     })
   })
+
+  it('scrolls an Up-focused cell clear of the pinned category label', () => {
+    const { container } = render(<TestPicker />)
+    const body = container.firstElementChild as HTMLElement
+    body.classList.add('epr-body')
+    mockRowTops(container, [
+      [0, 0, 0],
+      [40, 40, 40]
+    ])
+    const cells = getCells(container)
+    // Pinned label is 28px tall at the top of the scroll body; the target row sits under it.
+    const rect = (top: number, height: number) => ({ top, height }) as DOMRect
+    body.getBoundingClientRect = () => rect(100, 300)
+    container.querySelectorAll('.epr-emoji-category-label').forEach((label) => {
+      ;(label as HTMLElement).getBoundingClientRect = () => rect(100, 28)
+    })
+    cells[0].getBoundingClientRect = () => rect(110, 32)
+    body.scrollTop = 200
+    cells[3].focus()
+
+    fireEvent.keyDown(cells[3], { key: 'ArrowUp' })
+
+    expect(cells[0]).toHaveFocus()
+    expect(body.scrollTop).toBe(200 - 18)
+  })
 })
