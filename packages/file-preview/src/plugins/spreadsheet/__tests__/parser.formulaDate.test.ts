@@ -12,6 +12,20 @@ async function toArrayBuffer(workbook: ExcelJS.Workbook): Promise<ArrayBuffer> {
   return arrayBuffer
 }
 
+it('preserves milliseconds in displayed timestamps and elapsed-time formulas', async () => {
+  const wb = new ExcelJS.Workbook()
+  const ws = wb.addWorksheet('Timing')
+  ws.getCell('A1').value = new Date('2026-01-15T13:30:02.125Z')
+  ws.getCell('B1').value = { formula: 'A1+0.75/86400', result: new Date('2026-01-15T13:30:02.875Z') }
+  ws.getCell('A1').numFmt = 'hh:mm:ss.000'
+  ws.getCell('B1').numFmt = 'hh:mm:ss.000'
+  ws.getCell('C1').value = { formula: 'ROUND((B1-A1)*86400000,0)' }
+
+  const { sheets } = await parseWorkbook(await toArrayBuffer(wb), 'timing.xlsx')
+  const cells = sheets[0].cells
+  expect([cells['1:1'].text, cells['1:2'].text, cells['1:3'].raw]).toEqual(['13:30:02.125', '13:30:02.875', 750])
+})
+
 /**
  * A formula referencing a date cell must keep Excel serial-number semantics. The render model stores the ISO raw for
  * dates, but the formula-evaluation context needs a numeric serial so =A1+1 yields the next day rather than a value

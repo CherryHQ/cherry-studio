@@ -16,18 +16,9 @@ import * as numfmt from 'numfmt'
  * 1904-system serial = 1900-system serial - 1462.
  */
 
-/** JS Date read from UTC components, matching ExcelJS Date semantics, -> 1900-system Excel serial. */
+/** ExcelJS stores worksheet times as UTC instants. Keep their milliseconds and skip the local timezone adjustment. */
 export function dateToExcelSerial(date: Date): number {
-  return (
-    numfmt.dateToSerial([
-      date.getUTCFullYear(),
-      date.getUTCMonth() + 1,
-      date.getUTCDate(),
-      date.getUTCHours(),
-      date.getUTCMinutes(),
-      date.getUTCSeconds()
-    ]) ?? 0
-  )
+  return numfmt.dateToSerial(date, { ignoreTimezone: true }) ?? 0
 }
 
 /** Fixed Date.prototype.toISOString() shape with milliseconds and Z; the only accepted string date path. */
