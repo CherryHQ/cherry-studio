@@ -56,6 +56,8 @@ function SegmentedControl<TValue extends string = string>({
           className={cn(
             'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-[6px] font-medium whitespace-nowrap text-muted-foreground transition-[color,background-color,box-shadow]',
             'hover:text-foreground disabled:pointer-events-none disabled:opacity-50',
+            // Segments paint in DOM order, so lift the focused one above the next segment's fill.
+            'focus-visible:relative focus-visible:z-10',
             size === 'sm' ? 'h-7 gap-1.5 px-2.5 text-xs' : 'h-8 gap-1.5 px-3 text-[13px]',
             'data-[state=checked]:bg-background data-[state=checked]:text-foreground data-[state=checked]:shadow-xs',
             'dark:data-[state=checked]:bg-foreground/[0.12] dark:data-[state=checked]:text-foreground dark:data-[state=checked]:shadow-none'
