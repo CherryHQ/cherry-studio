@@ -47,7 +47,7 @@ export function MobileAppShowcase({ isScanning }: { isScanning: boolean }) {
       onMouseLeave={() => setIsHovered(false)}
       onFocus={() => setIsFocused(true)}
       onBlur={() => setIsFocused(false)}
-      className="relative mx-auto aspect-[828/1800] w-full max-w-51 min-w-0 rounded-xl outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset">
+      className="relative mx-auto aspect-[828/1800] w-full max-w-51 min-w-0 rounded-xl">
       <div className="absolute inset-0" aria-live="off">
         {SLIDES.map((slide, index) => (
           <img
