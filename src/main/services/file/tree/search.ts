@@ -75,13 +75,9 @@ const EXCLUDED_DIRS = new Set([
   '.cache'
 ])
 
-// Bounds enumeration work before ranking so nested directory aliases
-// (symlink amplification) cannot multiply main-process work unbounded.
-// The Files search caps at 200 results; 5000 candidates (25x) preserves
-// headroom for ranking while truncating pathological alias expansions
-// (e.g. 19k rows from 10 dirs + 18 symlinks + 1 file with `--follow`).
-const MAX_FUZZY_CANDIDATES = 5000
-const MAX_DIRECTORY_WALK_ENTRIES = 5000
+// Results honor the caller's maxEntries; no pre-ranking truncation so exact
+// matches beyond any enumeration window stay visible (see directory-tree and
+// fuzzy-search contracts).
 
 // Ripgrep exit code 2 with empty stdout is ambiguous: it covers both
 // recoverable link traversal errors (dangling symlink ENOENT, ELOOP cycles)
@@ -89,15 +85,27 @@ const MAX_DIRECTORY_WALK_ENTRIES = 5000
 // Only the link family may degrade to an empty file list — the directory
 // walk still skips dangling links and preserves cycle entries. Anything
 // else must still throw so fatal scans stay visible.
+//
+// The trailing `(os error N)` code is authoritative: a path may itself
+// contain a recoverable phrase (e.g. a directory named
+// `logs from os error 2`), so matching the whole line would misclassify a
+// permission error (`os error 13`) as recoverable. When no trailing code is
+// present, fall back to link-specific phrases and explicitly reject
+// permission diagnostics.
 const RECOVERABLE_LINK_ERROR_PATTERNS: RegExp[] = [
   /file system loop/i,
   /points to an ancestor/i,
   /no such file or directory/i,
   /cannot find the (file|path)/i,
-  /too many levels of symbolic links/i,
-  /os error 2\b/i,
-  /os error 40\b/i
+  /too many levels of symbolic links/i
 ]
+
+const RECOVERABLE_OS_ERROR_CODES = new Set([2, 40])
+
+function extractTrailingOsErrorCode(line: string): number | null {
+  const match = line.match(/os error (\d+)\)?\s*\.?\s*$/i)
+  return match ? Number(match[1]) : null
+}
 
 function isRecoverableLinkError(stderr: string): boolean {
   const lines = stderr
@@ -105,7 +113,14 @@ function isRecoverableLinkError(stderr: string): boolean {
     .map((line) => line.trim())
     .filter(Boolean)
   if (lines.length === 0) return false
-  return lines.every((line) => RECOVERABLE_LINK_ERROR_PATTERNS.some((pattern) => pattern.test(line)))
+  return lines.every((line) => {
+    const code = extractTrailingOsErrorCode(line)
+    if (code !== null) {
+      return RECOVERABLE_OS_ERROR_CODES.has(code)
+    }
+    if (/permission denied|access is denied/i.test(line)) return false
+    return RECOVERABLE_LINK_ERROR_PATTERNS.some((pattern) => pattern.test(line))
+  })
 }
 
 // `defaultRipgrepGlobArgs()` is the single source of these patterns; both
@@ -245,8 +260,7 @@ async function searchDirectories(
   resolvedPath: string,
   options: ResolvedOptions,
   currentDepth: number = 0,
-  visited?: Set<string>,
-  budget?: { remaining: number }
+  visited?: Set<string>
 ): Promise<string[]> {
   if (!options.includeDirectories) return []
   if (!options.recursive && currentDepth > 0) return []
@@ -267,16 +281,6 @@ async function searchDirectories(
     }
   }
 
-  // Shared enumeration budget bounds nested alias amplification (e.g. 18
-  // symlinks each aliasing the same subtree would otherwise enumerate
-  // exponentially many lexical paths). Top-level calls own the budget;
-  // recursive descents share it so the total across the whole walk stays
-  // capped. Truncation is logged by the caller via length checks.
-  let activeBudget = budget
-  if (!activeBudget) {
-    activeBudget = { remaining: MAX_DIRECTORY_WALK_ENTRIES }
-  }
-
   const directories: string[] = []
 
   try {
@@ -284,7 +288,6 @@ async function searchDirectories(
     const searchPatternLower = options.searchPattern.toLowerCase()
 
     for (const entry of entries) {
-      if (activeBudget.remaining <= 0) break
       if (!options.includeHidden && entry.name.startsWith('.')) continue
       if (EXCLUDED_DIRS.has(entry.name)) continue
 
@@ -318,13 +321,10 @@ async function searchDirectories(
       if (!isDir) continue
 
       if (options.searchPattern === '.' || entry.name.toLowerCase().includes(searchPatternLower)) {
-        if (activeBudget.remaining <= 0) break
         directories.push(fullPath)
-        activeBudget.remaining -= 1
       }
 
       if (options.recursive && (options.maxDepth <= 0 || currentDepth < options.maxDepth)) {
-        if (activeBudget.remaining <= 0) break
         // Cycle guard: resolve the link target; already-seen *ancestors* are
         // listed (above) but never recursed into. The set tracks the current
         // ancestry stack (added before descent, removed after) so diamond
@@ -339,7 +339,7 @@ async function searchDirectories(
         if (seen.has(targetKey)) continue
         seen.add(targetKey)
         try {
-          const subDirs = await searchDirectories(fullPath, options, currentDepth + 1, seen, activeBudget)
+          const subDirs = await searchDirectories(fullPath, options, currentDepth + 1, seen)
           directories.push(...subDirs)
         } finally {
           seen.delete(targetKey)
@@ -349,13 +349,6 @@ async function searchDirectories(
   } catch (error) {
     logger.warn(`Failed to search directories in: ${resolvedPath}`, error as Error)
     if (currentDepth === 0) throw error
-  }
-
-  if (currentDepth === 0 && activeBudget.remaining <= 0) {
-    logger.warn('Truncating directory enumeration to bound symlink alias amplification', {
-      path: resolvedPath,
-      cap: MAX_DIRECTORY_WALK_ENTRIES
-    })
   }
 
   return directories
@@ -498,38 +491,14 @@ async function searchFuzzyFiles(resolvedPath: string, options: ResolvedOptions):
   if (!options.includeFiles) return []
   const args = ['--no-require-git', ...buildRipgrepBaseArgs(options)]
   const output = getUsableRipgrepOutput(await executeRipgrep(args, resolvedPath))
-  let candidatePaths = parseRipgrepPaths(output, resolvedPath)
-  // Bound enumeration work before ranking: `--follow` can amplify a small
-  // alias fixture (10 dirs + 18 symlinks + 1 file) into ~20k rows. Truncate
-  // before fuzzy scoring so the 200-result cap doesn't pay for the full
-  // expansion. First-N truncation may miss deeper matches, but preserves
-  // responsiveness; the truncation is logged for observability.
-  if (candidatePaths.length > MAX_FUZZY_CANDIDATES) {
-    logger.warn('Truncating fuzzy file candidates to bound symlink alias amplification', {
-      path: resolvedPath,
-      total: candidatePaths.length,
-      cap: MAX_FUZZY_CANDIDATES
-    })
-    candidatePaths = candidatePaths.slice(0, MAX_FUZZY_CANDIDATES)
-  }
+  const candidatePaths = parseRipgrepPaths(output, resolvedPath)
   return scoreFuzzyPaths(candidatePaths, resolvedPath, options.searchPattern, false)
 }
 
 async function searchFuzzyDirectories(resolvedPath: string, options: ResolvedOptions): Promise<ScoredSearchEntry[]> {
   if (!options.includeDirectories) return []
   const directories = await searchDirectories(resolvedPath, { ...options, searchPattern: '.' })
-  // `searchDirectories` already enforces `MAX_DIRECTORY_WALK_ENTRIES` via its
-  // shared budget; truncate here as a second guard before scoring in case the
-  // walk was called without a budget (legacy) or the cap constant drifted.
-  const bounded = directories.length > MAX_FUZZY_CANDIDATES ? directories.slice(0, MAX_FUZZY_CANDIDATES) : directories
-  if (bounded.length !== directories.length) {
-    logger.warn('Truncating fuzzy directory candidates to bound symlink alias amplification', {
-      path: resolvedPath,
-      total: directories.length,
-      cap: MAX_FUZZY_CANDIDATES
-    })
-  }
-  return scoreFuzzyPaths(bounded, resolvedPath, options.searchPattern, true)
+  return scoreFuzzyPaths(directories, resolvedPath, options.searchPattern, true)
 }
 
 // ─── Main dispatch ─────────────────────────────────────────────────────────
