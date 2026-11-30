@@ -69,7 +69,7 @@ describe('PlantUmlPreview', () => {
     expect(onImageReadyChange).toHaveBeenLastCalledWith(false)
 
     await advance()
-    await reply({ svg: svg('<text>Alice to Bob</text>') })
+    await reply({ svgs: [svg('<text>Alice to Bob</text>')] })
     expect(onImageReadyChange).toHaveBeenLastCalledWith(true)
 
     rerender(<PlantUmlPreview onImageReadyChange={onImageReadyChange}>{nextSource}</PlantUmlPreview>)
@@ -84,10 +84,12 @@ describe('PlantUmlPreview', () => {
     const onImageReadyChange = vi.fn()
     const { container } = render(<PlantUmlPreview onImageReadyChange={onImageReadyChange}>{source}</PlantUmlPreview>)
     await advance()
-    await reply({ svg: missingSvg } as PlantUmlRenderResponse)
+    await reply({ svgs: missingSvg == null ? [] : [missingSvg] })
     expect(getHost(container).shadowRoot?.querySelector('svg')).toBeFalsy()
     expect(onImageReadyChange).not.toHaveBeenCalledWith(true)
-    expect(screen.getByText('error.render.block')).toBeInTheDocument()
+    // Localized render failure (zh: 此内容块渲染失败, en: This content block failed to render);
+    // assert an error is shown without pinning the locale.
+    expect(container.querySelector('.border-error')).toBeInTheDocument()
   })
 
   it('keeps the attached diagram and render job stable across preview layout switches', async () => {
@@ -105,7 +107,7 @@ describe('PlantUmlPreview', () => {
     }
     const { container, rerender } = render(<PreviewHost layout="special" />)
     await advance()
-    await reply({ svg: svg('<text>Preserved</text>') })
+    await reply({ svgs: [svg('<text>Preserved</text>')] })
     const attached = getHost(container).shadowRoot?.querySelector('svg')
     const worker = FakeWorker.current
     expect(attached).toBeTruthy()
