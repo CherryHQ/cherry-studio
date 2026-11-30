@@ -140,81 +140,6 @@ export type CherryCloudAccountPlans = z.infer<typeof cherryCloudAccountPlansSche
 export type CherryCloudPlanModel = z.infer<typeof cherryCloudPlanModelSchema>
 export type CherryCloudPublicPlanCatalog = z.infer<typeof cherryCloudPublicPlanCatalogSchema>
 
-const subscriptionEntrySourceSchema = z.enum([
-  'selector_locked_row',
-  'selector_header',
-  'account_panel',
-  'settings',
-  'quota_notice',
-  'avatar_dot',
-  'provider_quota_notice'
-])
-// A Subscribe click reached through another touchpoint's prompt, e.g. the avatar dot leading into the account panel.
-const subscriptionEntryViaSchema = z.enum(['avatar_dot'])
-const quotaModelTypeSchema = z.enum(['free', 'paid'])
-// One id per Subscribe click, also handed to the account portal so web and server events of the same purchase can be joined.
-const subscriptionFlowIdSchema = z.uuid()
-
-/**
- * Allow-listed subscription usage insights; none carries a price. Names shared with the China subscription web page
- * and server (`subscription_entry_clicked`, `subscription_entitlement_refresh_result`) follow their contract.
- */
-export const cherryCloudAnalyticsEventSchema = z.discriminatedUnion('event', [
-  z.strictObject({ event: z.literal('subscription_entry_view'), source: subscriptionEntrySourceSchema }),
-  z.strictObject({
-    event: z.literal('subscription_entry_clicked'),
-    source: subscriptionEntrySourceSchema,
-    via: subscriptionEntryViaSchema.optional(),
-    flowId: subscriptionFlowIdSchema,
-    signedIn: z.boolean(),
-    modelId: z.string().max(200).optional()
-  }),
-  z.strictObject({
-    event: z.literal('subscription_sign_in_result'),
-    flowId: subscriptionFlowIdSchema,
-    // `not_completed`: the browser sign-in ended without a session (closed, cancelled, expired, or rejected).
-    result: z.enum(['success', 'failed', 'not_completed']),
-    reason: z.enum(['upgrade_required', 'service_unavailable', 'other']).optional()
-  }),
-  z.strictObject({
-    event: z.literal('subscription_portal_open'),
-    source: subscriptionEntrySourceSchema,
-    via: subscriptionEntryViaSchema.optional(),
-    flowId: subscriptionFlowIdSchema,
-    result: z.enum(['success', 'failed'])
-  }),
-  z.strictObject({
-    event: z.literal('subscription_entitlement_refresh_result'),
-    result: z.literal('succeeded'),
-    planId: z.uuid(),
-    detectedBy: z.enum(['focus_refresh', 'notification']),
-    sinceClick: z.enum(['under_5m', 'under_30m', 'under_24h', 'over_24h', 'none']),
-    flowId: subscriptionFlowIdSchema.optional()
-  }),
-  z.strictObject({
-    event: z.literal('subscription_quota_exhausted_view'),
-    modelType: quotaModelTypeSchema,
-    subscribed: z.boolean()
-  }),
-  z.strictObject({
-    event: z.literal('subscription_quota_action'),
-    action: z.enum(['subscribe', 'view_usage', 'switch_model']),
-    modelType: quotaModelTypeSchema
-  }),
-  z.strictObject({ event: z.literal('subscription_usage_view'), subscribed: z.boolean() }),
-  z.strictObject({ event: z.literal('subscription_manage_click') }),
-  z.strictObject({ event: z.literal('subscription_faq_click'), subscribed: z.boolean() }),
-  z.strictObject({
-    event: z.literal('amd_entry_clicked'),
-    flowId: subscriptionFlowIdSchema,
-    modelId: z.string().max(200)
-  })
-])
-
-export type CherryCloudAnalyticsEvent = z.infer<typeof cherryCloudAnalyticsEventSchema>
-export type SubscriptionEntrySource = z.infer<typeof subscriptionEntrySourceSchema>
-export type SubscriptionEntryVia = z.infer<typeof subscriptionEntryViaSchema>
-
 const cherryCloudLoginResultSchema = z.strictObject({
   outcome: z.enum(['signed-in', 'cancelled', 'expired', 'rejected', 'stopped']),
   status: cherryCloudStatusSchema
@@ -268,15 +193,7 @@ export const cherryCloudRequestSchemas = {
   'cherry_cloud.status.get': defineRoute({ input: z.void(), output: cherryCloudStatusSchema }),
   'cherry_cloud.account_origin.get': defineRoute({ input: z.void(), output: z.url() }),
   'cherry_cloud.login.start': defineRoute({ input: z.void(), output: cherryCloudLoginResultSchema }),
-  'cherry_cloud.subscription.start': defineRoute({
-    input: z.strictObject({
-      source: subscriptionEntrySourceSchema,
-      via: subscriptionEntryViaSchema.optional(),
-      flowId: subscriptionFlowIdSchema,
-      modelId: z.string().max(200).optional()
-    }),
-    output: z.void()
-  }),
+  'cherry_cloud.subscription.start': defineRoute({ input: z.void(), output: z.void() }),
   'cherry_cloud.amd_entry.open': defineRoute({
     input: z.strictObject({ modelId: z.string().min(1).max(200) }),
     output: z.void()
@@ -293,19 +210,11 @@ export const cherryCloudRequestSchemas = {
     output: cherryCloudAccountRefreshResultSchema
   }),
   'cherry_cloud.account_portal.open': defineRoute({
-    input: z.strictObject({
-      scopeId: z.string(),
-      entrySource: z.union([subscriptionEntrySourceSchema, z.literal('manage')]).optional(),
-      flowId: subscriptionFlowIdSchema.optional()
-    }),
+    input: z.strictObject({ scopeId: z.string() }),
     output: z.strictObject({ outcome: z.enum(['opened', 'superseded']) })
   }),
   'cherry_cloud.public_plans.get': defineRoute({ input: z.void(), output: cherryCloudPublicPlanCatalogSchema }),
   'cherry_cloud.amd_status.get': defineRoute({ input: z.void(), output: cherryCloudAmdStatusSchema.nullable() }),
-  'cherry_cloud.analytics.track': defineRoute({
-    input: z.strictObject({ payload: cherryCloudAnalyticsEventSchema, scopeId: z.string().nullable().optional() }),
-    output: z.void()
-  }),
   'cherry_cloud.notifications.active.get': defineRoute({ input: z.void(), output: z.boolean() })
 }
 
