@@ -233,7 +233,7 @@ export class LocalModelStorageService {
   }
 
   isBundleSupported(bundle: ModelBundle): boolean {
-    return bundle.requires.every((id) => this.isArtifactSupported(id))
+    return !bundle.chatValidationPending && bundle.requires.every((id) => this.isArtifactSupported(id))
   }
 
   /** Absolute path to the artifact's loadable entry file (see {@link artifactEntryPath}). */

@@ -118,6 +118,8 @@ export type BundleFile = BundleFileBase &
  * a single file — OCR already needs detection + recognition + dictionary.
  */
 export interface ModelBundle {
+  /** Visible in Settings while the engine and agent tool protocol are being validated. */
+  chatValidationPending?: true
   id: LocalModelBundleId
   capability: LocalModelCapability
   /** Install root; every {@link BundleFile.relPath} resolves under it. */

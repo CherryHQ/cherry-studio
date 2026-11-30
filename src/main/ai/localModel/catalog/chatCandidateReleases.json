@@ -1,0 +1,80 @@
+{
+  "lfm2.5-1.2b-q4_k_m": {
+    "repo": "LiquidAI/LFM2.5-1.2B-Instruct-GGUF",
+    "revision": "8ed288026e23958ad9dfa92d53ed773a8eee7125",
+    "upstream": "LiquidAI/LFM2.5-1.2B-Instruct",
+    "upRevision": "b9d816ab510f9a28dca37cb182e9da8b0226e13c",
+    "license": {
+      "spdx": "LicenseRef-LFM-1.0",
+      "url": "https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct/blob/b9d816ab510f9a28dca37cb182e9da8b0226e13c/LICENSE"
+    },
+    "files": [
+      {
+        "remoteFile": "LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
+        "revisionModelscope": "6a91b5f687e382ea9bd5df54050a195c837868d6",
+        "sha256": "b1b3de114215d9507409a662a501a631095a479a419584e8a2ded6304b19b4f5",
+        "sizeBytes": 730895168
+      }
+    ]
+  },
+  "gemma-4-e4b-it-q4_0": {
+    "repo": "ggml-org/gemma-4-E4B-it-GGUF",
+    "revision": "8903cb408c7df39cde2ed15fac397e6d7be92951",
+    "upstream": "google/gemma-4-E4B-it",
+    "upRevision": "4ecc2ba63bcac23ba4a767fc87025b1450f84c9c",
+    "license": {
+      "spdx": "Apache-2.0",
+      "url": "https://huggingface.co/google/gemma-4-E4B-it/blob/4ecc2ba63bcac23ba4a767fc87025b1450f84c9c/README.md"
+    },
+    "files": [
+      {
+        "remoteFile": "gemma-4-E4B-it-Q4_0.gguf",
+        "revisionModelscope": "5dbc34187277af10a5722c256666a2ec6dc2c65c",
+        "sha256": "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2",
+        "sizeBytes": 4590807392
+      }
+    ]
+  },
+  "gpt-oss-20b-mxfp4": {
+    "repo": "ggml-org/gpt-oss-20b-GGUF",
+    "revision": "41e8a94d15d62070b36cf4553a0250717ecf46b8",
+    "upstream": "openai/gpt-oss-20b",
+    "upRevision": "6cee5e81ee83917806bbde320786a8fb61efebee",
+    "license": {
+      "spdx": "Apache-2.0",
+      "url": "https://huggingface.co/openai/gpt-oss-20b/blob/6cee5e81ee83917806bbde320786a8fb61efebee/LICENSE"
+    },
+    "files": [
+      {
+        "remoteFile": "gpt-oss-20b-MXFP4.gguf",
+        "revisionModelscope": "22ba6f84c9904fbca1c95b0b06e626313365dfa7",
+        "sha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901",
+        "sizeBytes": 12109566624
+      }
+    ]
+  },
+  "qwen3.8-flash-next-iq4_nl": {
+    "repo": "ggml-org/Qwen3.8-Flash-Next-GGUF",
+    "revision": "a3e717e66206086bffa2be26abbbf22e84e93f36",
+    "upstream": "Qwen/Qwen3.8-Flash-Next",
+    "upRevision": "812d96e10a0dd82b69d749e68693698cf6c36daa",
+    "license": {
+      "spdx": "LicenseRef-Qwen-Community-1.0",
+      "url": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next/blob/812d96e10a0dd82b69d749e68693698cf6c36daa/LICENSE"
+    },
+    "files": [
+      {
+        "remoteFile": "Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf",
+        "revisionModelscope": "4087a4a5fc21db595ad428b1b2a9da5e88d331bf",
+        "sha256": "fff211678a8e954f8872998f549728653e3e4a285af2cee9c1d2e4017cc488f7",
+        "sizeBytes": 10945568
+      },
+      {
+        "remoteFile": "Qwen3.8-Flash-Next-IQ4_NL-00002-of-00002.gguf",
+        "revisionModelscope": "59616d7bbeaddd34a2c3e90f6eb33369b836907a",
+        "sha256": "cda8655e452be8307cc4035a6aabe9c6e000ad0be5d6a9281f79d7573cd41a96",
+        "sizeBytes": 102037963584
+      }
+    ]
+  }
+}

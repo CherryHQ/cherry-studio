@@ -174,6 +174,10 @@ export function buildPathRegistry() {
     // llama.cpp prebuilt binaries for node-llama-cpp, downloaded on demand.
     'feature.llama_cpp.binary': path.join(appUserDataToolchain, 'node-llama-cpp'),
     // Local chat model weights (GGUF), downloaded on demand.
+    'feature.llm.lfm2_5_1_2b': path.join(appUserDataRuntime, 'models', 'lfm2.5-1.2b-q4_k_m'),
+    'feature.llm.gemma4_e4b': path.join(appUserDataRuntime, 'models', 'gemma-4-e4b-it-q4_0'),
+    'feature.llm.gpt_oss_20b': path.join(appUserDataRuntime, 'models', 'gpt-oss-20b-mxfp4'),
+    'feature.llm.qwen3_8_flash_next': path.join(appUserDataRuntime, 'models', 'qwen3.8-flash-next-iq4_nl'),
     'feature.llm.qwen3_5_4b': path.join(appUserDataRuntime, 'models', 'qwen3.5-4b-q4_k_m'),
     'feature.llm.qwen3_5_9b': path.join(appUserDataRuntime, 'models', 'qwen3.5-9b-q4_k_m'),
     'feature.tts.qwen3': path.join(appUserDataRuntime, 'models', 'qwen3-tts-0.6b-customvoice-8bit'),
