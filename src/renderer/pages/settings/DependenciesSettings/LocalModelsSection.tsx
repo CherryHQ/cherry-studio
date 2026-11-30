@@ -77,6 +77,7 @@ const FIT_BADGES = {
 const CARD_NOTICE_KEYS = {
   modelUnavailable: 'settings.dependencies.localModels.notice.modelUnavailable',
   downloadFailed: 'settings.dependencies.localModels.notice.downloadFailed',
+  insufficientDisk: 'backup.error.disk_full',
   incompleteCache: 'settings.dependencies.localModels.notice.incompleteCache',
   missingRuntime: 'settings.dependencies.localModels.notice.missingRuntime',
   removeFailed: 'settings.dependencies.localModels.notice.removeFailed',
@@ -165,18 +166,21 @@ function useLocalModelCard(id: LocalModelBundleId, onCreateAgent?: (modelId: Uni
   const localModel = useLocalModel(id)
   const [notice, setNotice] = useState<CardNotice | null>(null)
   const mountedRef = useRef(true)
-  const deploying = useRef(false)
+  const deploying = useRef<AbortController | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      deploying.current?.abort()
+      deploying.current = null
     }
   }, [])
 
   const download = async () => {
     if (deploying.current) return
-    deploying.current = true
+    const intent = new AbortController()
+    deploying.current = intent
     setNotice(null)
     let checkingModel = false
     try {
@@ -185,20 +189,20 @@ function useLocalModelCard(id: LocalModelBundleId, onCreateAgent?: (modelId: Uni
         localModel.status === 'ready' &&
         (await ipcApi.request('local_model.get_status', { id })).status === 'ready'
       if (!installed && !(await localModel.download())) return
-      if (!onCreateAgent || !mountedRef.current) return
+      if (!onCreateAgent || intent.signal.aborted) return
       checkingModel = true
       const modelId = localLlmUniqueModelId(id)
       const [model, provider] = await Promise.all([
         dataApiService.get(`/models/${modelId}`),
         dataApiService.get(`/providers/${LOCAL_LLM_PROVIDER_ID}`)
       ])
-      if (!mountedRef.current) return
+      if (intent.signal.aborted) return
       if (model?.isEnabled && provider?.isEnabled) onCreateAgent(modelId)
       else setNotice('modelUnavailable')
     } catch {
-      if (mountedRef.current) setNotice(checkingModel ? 'modelUnavailable' : 'downloadFailed')
+      if (!intent.signal.aborted) setNotice(checkingModel ? 'modelUnavailable' : 'downloadFailed')
     } finally {
-      deploying.current = false
+      if (deploying.current === intent) deploying.current = null
     }
   }
 
@@ -215,15 +219,21 @@ function useLocalModelCard(id: LocalModelBundleId, onCreateAgent?: (modelId: Uni
 
   return {
     ...localModel,
+    cancel: () => {
+      deploying.current?.abort()
+      return localModel.cancel()
+    },
     notice:
-      notice ??
-      (localModel.status === 'error'
-        ? localModel.errorCode === 'incomplete_cache'
-          ? 'incompleteCache'
-          : 'downloadFailed'
-        : localModel.hintCode === 'missing_shared_runtime'
-          ? 'missingRuntime'
-          : null),
+      localModel.errorCode === 'insufficient_disk'
+        ? 'insufficientDisk'
+        : (notice ??
+          (localModel.status === 'error'
+            ? localModel.errorCode === 'incomplete_cache'
+              ? 'incompleteCache'
+              : 'downloadFailed'
+            : localModel.hintCode === 'missing_shared_runtime'
+              ? 'missingRuntime'
+              : null)),
     download,
     remove
   }

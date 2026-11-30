@@ -7,7 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CatalogModule from '../../catalog/catalog'
 
-vi.mock('../llamaAcceleration', () => ({ detectLlamaAcceleration: async () => 'cuda' }))
+vi.mock('../llamaAcceleration', () => ({
+  detectLlamaAcceleration: async () => 'cuda',
+  selectedLlamaAcceleration: () => 'cuda',
+  selectCpuFallback: vi.fn()
+}))
 
 const FAKE_PLATFORM = 'linux'
 const FAKE_ARCH = 'x64'
@@ -197,6 +201,19 @@ describe('shared artifact acquisition', () => {
       'https://registry.npmjs.org/@scope/runtime-linux-x64/-/runtime-linux-x64-1.25.1.tgz'
     )
     expect(fs.readFileSync(artifactEntryPath(artifact), 'utf8')).toBe('binding')
+  })
+
+  it('adds a newly eligible accelerator without downloading an already-installed CPU binding again', async () => {
+    await ensure()
+    vi.mocked(net.fetch).mockClear()
+    const base = FIXTURE_ARTIFACT.platforms['linux-x64']
+    const gpu = { ...base, packageName: 'gpu-backend', installSubdir: 'gpu' }
+    const artifact = { ...FIXTURE_ARTIFACT, platforms: { 'linux-x64': { ...base, accelerators: { cuda: [gpu] } } } }
+    await installArtifact(artifact, new AbortController().signal, undefined, ['npmjs', 'npmmirror'])
+    expect(vi.mocked(net.fetch).mock.calls.map(([url]) => String(url))).toEqual([
+      'https://registry.npmjs.org/gpu-backend/-/gpu-backend-1.25.1.tgz'
+    ])
+    expect(existsSync(path.join(toolchainDir, 'gpu', gpu.entryFile))).toBe(true)
   })
 
   it('keeps a verified CPU binding when both GPU mirrors return corrupt bytes', async () => {

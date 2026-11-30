@@ -1,5 +1,11 @@
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
+
 import { app } from 'electron'
+import type * as LlamaApi from 'node-llama-cpp'
 import { graphics } from 'systeminformation'
+
+import { application } from '@application'
 
 import type { ChatModelHost } from '../capabilities/llm/memoryFit'
 
@@ -16,7 +22,7 @@ export async function readLlamaGpuMemory(backend: LlamaAcceleration | undefined)
   if (!backend) return undefined
   try {
     const { controllers } = await graphics()
-    const vendor = backend === 'cuda' ? /nvidia/i : /amd|advanced micro devices|ati technologies/i
+    const vendor = backend === 'cuda' ? /nvidia/i : /nvidia|amd|advanced micro devices|ati technologies/i
     const matching = controllers.filter((gpu) => vendor.test(gpu.vendor))
     if (matching.length !== 1) return undefined
     const [gpu] = matching
@@ -32,6 +38,11 @@ export async function readLlamaGpuMemory(backend: LlamaAcceleration | undefined)
 
 let detection: Promise<LlamaAcceleration | undefined> | undefined
 
+export function selectCpuFallback(): void {
+  selected = undefined
+  detection = Promise.resolve(undefined)
+}
+
 /** The native loader checks driver compatibility. Vendor detection selects which archives to fetch. */
 export function detectLlamaAcceleration(): Promise<LlamaAcceleration | undefined> {
   if (process.arch !== 'x64' || (process.platform !== 'win32' && process.platform !== 'linux')) {
@@ -39,10 +50,15 @@ export function detectLlamaAcceleration(): Promise<LlamaAcceleration | undefined
   }
   return (detection ??= app
     .getGPUInfo('basic')
-    .then((info): LlamaAcceleration | undefined => {
+    .then(async (info): Promise<LlamaAcceleration | undefined> => {
       const devices = (info as { gpuDevice?: Array<{ vendorId: number }> }).gpuDevice ?? []
-      if (devices.some((gpu) => gpu.vendorId === 0x10de)) return 'cuda'
-      if (devices.some((gpu) => gpu.vendorId === 0x1002)) return 'vulkan'
+      const nvidia = devices.some((gpu) => gpu.vendorId === 0x10de)
+      if (!nvidia && !devices.some((gpu) => gpu.vendorId === 0x1002)) return undefined
+      const entry = createRequire(application.getPath('app.root') + '/').resolve('node-llama-cpp')
+      const api: typeof LlamaApi = await import(pathToFileURL(entry).href)
+      const supported = await api.getLlamaGpuTypes('supported')
+      if (nvidia && supported.includes('cuda')) return 'cuda'
+      if (supported.includes('vulkan')) return 'vulkan'
       return undefined
     })
     .catch(() => undefined)

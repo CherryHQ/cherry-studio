@@ -11,8 +11,7 @@ import type {
 } from '@shared/data/presets/localModel'
 import { LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
 
-import { detectLlamaAcceleration, readLlamaGpuMemory, selectedLlamaAcceleration } from './acquisition/llamaAcceleration'
-import { artifactPlatformFiles } from './acquisition/tarballArtifact'
+import { detectLlamaAcceleration, readLlamaGpuMemory } from './acquisition/llamaAcceleration'
 import { capabilityHooksFor } from './capabilities/capabilityHooks'
 import { type ChatModelHost, chatModelMemoryFit } from './capabilities/llm/memoryFit'
 import { ALL_MODEL_BUNDLE_IDS, defaultBundleForCapability, getModelBundle, getSharedArtifact } from './catalog/catalog'
@@ -204,19 +203,8 @@ export class LocalModelService extends BaseService {
       snapshot.status !== 'downloading' &&
       (snapshot.status !== 'unsupported' || bundle.chatValidationPending)
     ) {
-      const pending = localModelStorageService.pendingBundleFiles(bundle)
-      const runtimeSizes = bundle.requires
-        .filter((item) => !localModelStorageService.isArtifactReady(item))
-        .flatMap((item) => {
-          const platform = artifactPlatformFiles(getSharedArtifact(item))
-          const acceleration = selectedLlamaAcceleration()
-          const extra = acceleration ? (platform?.accelerators?.[acceleration] ?? []) : []
-          return [platform?.downloadBytes, ...extra.map((archive) => archive.downloadBytes)]
-        })
-      const sizes = [...pending.map((file) => ('sizeBytes' in file ? file.sizeBytes : undefined)), ...runtimeSizes]
-      if (sizes.every((size): size is number => size !== undefined)) {
-        snapshot = { ...snapshot, remainingDownloadBytes: sizes.reduce((total, size) => total + size, 0) }
-      }
+      const size = localModelStorageService.chatDownloadSize(bundle)
+      if (size) snapshot = { ...snapshot, remainingDownloadBytes: size.weights + size.archives }
     }
     cacheService.setShared(LOCAL_MODEL_STATUS_CACHE_KEY, { ...snapshots, [id]: snapshot })
   }

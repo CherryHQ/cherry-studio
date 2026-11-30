@@ -80,7 +80,11 @@ async function loadModel(modelPath: string, maxContextSize: number): Promise<Loa
       llama = await runtime.getLlama({ ...options, gpu: false })
     }
   }
-  const model = await llama.loadModel({ modelPath })
+  // Avoid retaining a second resident copy of the weights during Windows Vulkan uploads.
+  const model = await llama.loadModel({
+    modelPath,
+    useMmap: process.platform === 'win32' && llama.gpu === 'vulkan' ? false : undefined
+  })
   // eslint-disable-next-line @eslint-react/naming-convention/context-name -- a llama.cpp context, not React
   const llamaContext = await model.createContext({ contextSize: { max: maxContextSize } })
   logger.info('local chat model loaded', { gpu: llama.gpu, contextSize: llamaContext.contextSize })

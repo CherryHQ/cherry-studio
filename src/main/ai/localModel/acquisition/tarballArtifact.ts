@@ -7,7 +7,7 @@ import { loggerService } from '@logger'
 import type { ArtifactPlatformFiles, SharedArtifact } from '../catalog/types'
 import { currentPlatformKey } from '../catalog/types'
 import { streamToFileVerified, withMirrorFallback } from './downloadEngine'
-import { detectLlamaAcceleration } from './llamaAcceleration'
+import { detectLlamaAcceleration, selectedLlamaAcceleration, selectCpuFallback } from './llamaAcceleration'
 import { type DownloadSourcePreference, orderDownloadUrls } from './modelSource'
 
 const logger = loggerService.withContext('sharedArtifactAcquisition')
@@ -76,7 +76,16 @@ export function artifactEntryPath(artifact: SharedArtifact): string {
 export function isArtifactInstalled(artifact: SharedArtifact): boolean {
   const platform = artifactPlatformFiles(artifact)
   if (!platform) return true
-  return platformFilesInstalled(artifact, platform)
+  return pendingArtifactArchives(artifact, platform).length === 0
+}
+
+export function pendingArtifactArchives(
+  artifact: SharedArtifact,
+  platform: ArtifactPlatformFiles,
+  backend = selectedLlamaAcceleration()
+) {
+  const extras = backend ? (platform.accelerators?.[backend] ?? []) : []
+  return [...extras, platform].filter((item) => !platformFilesInstalled(artifact, item))
 }
 
 export function platformFilesInstalled(artifact: SharedArtifact, platform: ArtifactPlatformFiles): boolean {
@@ -121,8 +130,7 @@ export async function installArtifact(
 
   try {
     const backend = platform.accelerators && (await detectLlamaAcceleration())
-    const extra = backend ? (platform.accelerators?.[backend] ?? []) : []
-    const archives = [...extra, platform]
+    const archives = pendingArtifactArchives(artifact, platform, backend)
     const total = archives.reduce((sum, item) => sum + (item.downloadBytes ?? 1), 0)
     let completed = 0
     for (const item of archives) {
@@ -144,6 +152,7 @@ export async function installArtifact(
         await installExtractedFiles(extractDir, artifactInstallDir(artifact, item), item)
       } catch (error) {
         if (signal.aborted || item === platform) throw error
+        selectCpuFallback()
         logger.warn('optional GPU runtime unavailable; installing the CPU runtime', {
           packageName: item.packageName,
           error

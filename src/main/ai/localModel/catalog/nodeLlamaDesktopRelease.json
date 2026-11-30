@@ -36,7 +36,8 @@
           "tarballPrefix": "package/bins/win-x64-cuda/fallback/",
           "installSubdir": "3.22.1/win-x64-cuda/fallback",
           "entryFile": "ggml-cuda.dll",
-          "supportFiles": []
+          "supportFiles": [],
+          "installedBytes": 367986688
         },
         {
           "packageName": "@node-llama-cpp/win-x64-cuda",
@@ -61,7 +62,8 @@
             "llama-common.dll",
             "llama.cuda.v0.5.0.dll",
             "_nlcBuildMetadata.json"
-          ]
+          ],
+          "installedBytes": 171566302
         }
       ],
       "vulkan": [
@@ -93,10 +95,12 @@
             "llama-common.dll",
             "llama.vulkan.v0.5.0.dll",
             "_nlcBuildMetadata.json"
-          ]
+          ],
+          "installedBytes": 73621216
         }
       ]
-    }
+    },
+    "installedBytes": 30067933
   },
   "linux-x64": {
     "packageName": "@node-llama-cpp/linux-x64",
@@ -135,7 +139,8 @@
           "tarballPrefix": "package/bins/linux-x64-cuda/fallback/",
           "installSubdir": "3.22.1/linux-x64-cuda/fallback",
           "entryFile": "libggml-cuda.so",
-          "supportFiles": []
+          "supportFiles": [],
+          "installedBytes": 374450984
         },
         {
           "packageName": "@node-llama-cpp/linux-x64-cuda",
@@ -165,7 +170,8 @@
             "libggml.cuda.v0.5.0.so",
             "libllama-common.so",
             "libllama.cuda.v0.5.0.so"
-          ]
+          ],
+          "installedBytes": 189349426
         }
       ],
       "vulkan": [
@@ -197,9 +203,11 @@
             "libggml.vulkan.v0.5.0.so",
             "libllama-common.so",
             "libllama.vulkan.v0.5.0.so"
-          ]
+          ],
+          "installedBytes": 73747532
         }
       ]
-    }
+    },
+    "installedBytes": 30356153
   }
 }

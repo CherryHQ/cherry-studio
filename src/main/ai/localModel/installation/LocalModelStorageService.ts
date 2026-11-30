@@ -7,9 +7,11 @@ import { KeyedMutex } from '@shared/utils/async'
 
 import {
   artifactEntryPath,
+  artifactPlatformFiles,
   type ArtifactRegistryId,
   artifactStagingDir,
   installArtifact,
+  pendingArtifactArchives,
   isArtifactInstalled,
   isArtifactSupported,
   removeArtifact
@@ -66,6 +68,26 @@ export class LocalModelStorageService {
       const stat = fs.statSync(this.bundleFilePath(bundle, file, dir), { throwIfNoEntry: false })
       return !stat?.isFile() || stat.size < file.minBytes
     })
+  }
+
+  chatDownloadSize(bundle: ModelBundle, pending = this.pendingBundleFiles(bundle)) {
+    const files = pending.map((file) => ('sizeBytes' in file ? file.sizeBytes : undefined))
+    if (!files.every((size): size is number => size !== undefined)) return undefined
+    const weights = files.reduce((sum, size) => sum + size, 0)
+    let archives = 0
+    let extracted = 0
+    for (const id of bundle.requires) {
+      if (this.isArtifactReady(id)) continue
+      const artifact = getSharedArtifact(id)
+      const platform = artifactPlatformFiles(artifact)
+      if (!platform) return undefined
+      for (const item of pendingArtifactArchives(artifact, platform)) {
+        if (item.downloadBytes === undefined || item.installedBytes === undefined) return undefined
+        archives += item.downloadBytes
+        extracted += item.installedBytes
+      }
+    }
+    return { weights, archives, extracted }
   }
 
   /** The files a download still has to fetch. Everything already on disk is left alone, so

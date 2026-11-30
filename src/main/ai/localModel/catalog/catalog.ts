@@ -217,6 +217,7 @@ export const SHARED_ARTIFACTS = {
       'darwin-arm64': {
         packageName: '@node-llama-cpp/mac-arm64-metal',
         downloadBytes: 4_943_227,
+        installedBytes: 14_877_819,
         tarballSha256: '6315f36a1af49e83a7535cdccffe2e633b70119e3ab96871853849efc9be9a93',
         tarballPrefix: 'package/bins/mac-arm64-metal/',
         installSubdir: '3.22.1/mac-arm64-metal',

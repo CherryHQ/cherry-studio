@@ -369,8 +369,7 @@ Chat models run in their own `inference.llm` utility process through node-llama-
 binaries are the `node-llama-cpp` shared artifact (the npm `@node-llama-cpp/<platform>` package);
 the JS package is an app dependency patched to load them from the artifact directory.
 Apple Silicon uses Metal on macOS 14 and later. Windows and Linux x64 fetch the CPU archive.
-For NVIDIA devices the installer also tries the pinned CUDA archives. For AMD devices it tries
-the Vulkan archive. GPU archives go beside the CPU binary under the same versioned runtime
+The installer checks the available driver libraries with the loader. NVIDIA devices use CUDA when available and Vulkan otherwise. AMD devices use Vulkan when available. Both can use CPU. Windows Vulkan loads weights without memory mapping to reduce peak host memory during upload. GPU archives go beside the CPU binary under the same versioned runtime
 directory. The worker checks for every required file before loading the chosen backend. If
 the GPU addon fails to initialize, the worker opens the CPU backend. Each platform requires
 packaged verification before its models can earn a hardware recommendation.
@@ -403,7 +402,7 @@ The 4B trial reported in [#21882](https://github.com/CherryHQ/cherry-studio/pull
 
 The catalog also lists four candidates awaiting an end-to-end agent tool round trip: LFM2.5-1.2B-Instruct Q4_K_M, Gemma 4 E4B IT Q4_0, gpt-oss-20b MXFP4, and Qwen3.8-Flash-Next IQ4_NL. Each file has a pinned Hugging Face and ModelScope revision, its expected byte count, and a common SHA-256 digest. The two Qwen3.8 files form one model. Candidate cards remain visible with installation disabled, and the agent model selector only exposes installable, ready models.
 
-Settings shows one localized use case per model and the rating as an icon and text. The remaining download size includes missing weights and the missing shared runtime when their sizes are known. Choosing a ready chat model opens the agent creation wizard with the local model selected.
+Settings shows one localized use case per model and the rating as an icon and text. The remaining download size includes missing weights and the selected runtime archives. Before a transfer the installer checks available disk space for both the compressed archives and their extracted contents. On a shared volume it accounts for the archives being discarded before the weights arrive. Choosing a ready chat model opens the agent creation wizard with the local model selected.
 
 The AI SDK side is the `local-llm` provider (`provider/custom/localLlm`), separate from
 `local-embedding`. The seeder creates its provider row and one model row per chat bundle, with
