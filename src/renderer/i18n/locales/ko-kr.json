@@ -68,6 +68,8 @@
   "agent.channels.feishu.qrHint": "QR 코드 스캔 대기 중...",
   "agent.channels.feishu.qrScanHint": "휴대폰에서 Feishu를 열고 QR 코드를 스캔하여 봇 앱을 만드세요.",
   "agent.channels.feishu.qrTitle": "Feishu QR 코드 등록",
+  "agent.channels.feishu.replyInThreadHint": "활성화하면 그룹 메시지에 대한 답장이 메인 채팅창 대신 원래 메시지의 스레드에 게시됩니다. 해당 스레드의 후속 질문도 같은 스레드에서 이어서 답변합니다.",
+  "agent.channels.feishu.replyInThreadLabel": "그룹에서 스레드로 답장",
   "agent.channels.feishu.setup": "설정 방법",
   "agent.channels.feishu.setupManual": "직접 입력",
   "agent.channels.feishu.setupQr": "스캔하여 등록",

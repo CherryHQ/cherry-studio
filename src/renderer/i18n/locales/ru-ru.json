@@ -68,6 +68,8 @@
   "agent.channels.feishu.qrHint": "Ожидание сканирования QR-кода...",
   "agent.channels.feishu.qrScanHint": "Откройте Feishu на телефоне и отсканируйте QR-код, чтобы создать бота-приложение.",
   "agent.channels.feishu.qrTitle": "Регистрация через QR-код Feishu",
+  "agent.channels.feishu.replyInThreadHint": "Когда включено, ответы на сообщения в группах публикуются в ветке под исходным сообщением, а не в основном чате. Последующие сообщения в этой ветке остаются в ней же.",
+  "agent.channels.feishu.replyInThreadLabel": "Отвечать в ветке в группах",
   "agent.channels.feishu.setup": "Способ подключения",
   "agent.channels.feishu.setupManual": "Ввести вручную",
   "agent.channels.feishu.setupQr": "Регистрация по QR-коду",

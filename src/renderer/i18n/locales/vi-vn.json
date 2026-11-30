@@ -68,6 +68,8 @@
   "agent.channels.feishu.qrHint": "Đang chờ quét mã QR...",
   "agent.channels.feishu.qrScanHint": "Mở Feishu trên điện thoại của bạn và quét mã QR để tạo một ứng dụng bot.",
   "agent.channels.feishu.qrTitle": "Đăng ký QR Feishu",
+  "agent.channels.feishu.replyInThreadHint": "Khi bật, phản hồi cho tin nhắn nhóm sẽ được gửi trong chuỗi dưới tin nhắn gốc thay vì luồng trò chuyện chính. Các câu hỏi tiếp theo trong chuỗi sẽ tiếp tục được trả lời trong cùng chuỗi đó.",
+  "agent.channels.feishu.replyInThreadLabel": "Trả lời trong chuỗi tin nhắn ở nhóm",
   "agent.channels.feishu.setup": "Cách thiết lập",
   "agent.channels.feishu.setupManual": "Nhập thủ công",
   "agent.channels.feishu.setupQr": "Quét mã để đăng ký",

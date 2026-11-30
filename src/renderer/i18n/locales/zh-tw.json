@@ -68,6 +68,8 @@
   "agent.channels.feishu.qrHint": "等待掃描 QR 碼...",
   "agent.channels.feishu.qrScanHint": "在手機上開啟飛書，掃描 QR Code 以建立機器人應用程式。",
   "agent.channels.feishu.qrTitle": "飛書 QR 碼註冊",
+  "agent.channels.feishu.replyInThreadHint": "開啟後，群組訊息的回覆會以討論串形式發送在觸發訊息下方，而非群組主聊天串；討論串內的後續追問也會繼續在同一討論串中回覆。",
+  "agent.channels.feishu.replyInThreadLabel": "在群組中以討論串回覆",
   "agent.channels.feishu.setup": "接入方式",
   "agent.channels.feishu.setupManual": "手動填寫",
   "agent.channels.feishu.setupQr": "掃碼註冊",

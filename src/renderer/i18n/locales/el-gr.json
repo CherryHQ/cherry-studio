@@ -68,6 +68,8 @@
   "agent.channels.feishu.qrHint": "Αναμονή για σάρωση κωδικού QR...",
   "agent.channels.feishu.qrScanHint": "Ανοίξτε το Feishu στο κινητό σας και σαρώστε τον κωδικό QR για να δημιουργήσετε μια εφαρμογή bot.",
   "agent.channels.feishu.qrTitle": "Εγγραφή μέσω QR Feishu",
+  "agent.channels.feishu.replyInThreadHint": "Όταν είναι ενεργοποιημένο, οι απαντήσεις σε ομαδικά μηνύματα δημοσιεύονται σε νήμα κάτω από το αρχικό μήνυμα αντί στην κύρια συνομιλία. Οι επόμενες ερωτήσεις παραμένουν στο ίδιο νήμα.",
+  "agent.channels.feishu.replyInThreadLabel": "Απάντηση σε νήμα στις ομάδες",
   "agent.channels.feishu.setup": "Τρόπος ρύθμισης",
   "agent.channels.feishu.setupManual": "Χειροκίνητη εισαγωγή",
   "agent.channels.feishu.setupQr": "Εγγραφή με σάρωση",

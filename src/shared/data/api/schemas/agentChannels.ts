@@ -30,7 +30,8 @@ export const FeishuAgentChannelConfigSchema = z.strictObject({
   verification_token: z.string(),
   allowed_chat_ids: z.array(z.string()).optional(),
   domain: FeishuDomainSchema,
-  mention_only: z.boolean().optional()
+  mention_only: z.boolean().optional(),
+  reply_in_thread: z.boolean().optional()
 })
 
 export const QQAgentChannelConfigSchema = z.strictObject({

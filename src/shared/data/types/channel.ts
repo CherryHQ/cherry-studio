@@ -21,7 +21,8 @@ export const FeishuChannelConfigSchema = z.object({
   verification_token: z.string(),
   allowed_chat_ids: z.array(z.string()).default([]),
   domain: FeishuDomainSchema,
-  mention_only: z.boolean().optional()
+  mention_only: z.boolean().optional(),
+  reply_in_thread: z.boolean().optional()
 })
 
 export type FeishuChannelConfig = z.infer<typeof FeishuChannelConfigSchema>

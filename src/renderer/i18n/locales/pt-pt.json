@@ -68,6 +68,8 @@
   "agent.channels.feishu.qrHint": "A aguardar leitura do código QR...",
   "agent.channels.feishu.qrScanHint": "Abra o Feishu no telemóvel e leia o código QR para criar uma aplicação de bot.",
   "agent.channels.feishu.qrTitle": "Registo por QR Code do Feishu",
+  "agent.channels.feishu.replyInThreadHint": "Quando ativado, as respostas às mensagens de grupo são publicadas num tópico sob a mensagem original em vez do chat principal. As mensagens seguintes mantêm-se no mesmo tópico.",
+  "agent.channels.feishu.replyInThreadLabel": "Responder em tópico nos grupos",
   "agent.channels.feishu.setup": "Método de configuração",
   "agent.channels.feishu.setupManual": "Introduzir manualmente",
   "agent.channels.feishu.setupQr": "Registar por leitura",

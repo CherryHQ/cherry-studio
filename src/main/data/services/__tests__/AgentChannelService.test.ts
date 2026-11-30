@@ -412,6 +412,63 @@ describe('AgentChannelService', () => {
       }
     })
 
+    it('persists Feishu reply_in_thread and patches legacy configs between off and on', () => {
+      const created = agentChannelService.createChannel({
+        type: 'feishu',
+        name: 'Thread Feishu',
+        workspace: SYSTEM_WORKSPACE,
+        config: {
+          app_id: 'app-id',
+          app_secret: 'app-secret',
+          encrypt_key: 'encrypt-key',
+          verification_token: 'verification-token',
+          domain: 'feishu',
+          allowed_chat_ids: ['chat-1'],
+          reply_in_thread: true
+        }
+      })
+
+      expect(agentChannelService.getChannel(created.id)?.config).toEqual({
+        app_id: 'app-id',
+        app_secret: 'app-secret',
+        encrypt_key: 'encrypt-key',
+        verification_token: 'verification-token',
+        domain: 'feishu',
+        allowed_chat_ids: ['chat-1'],
+        reply_in_thread: true
+      })
+
+      const legacy = agentChannelService.createChannel({
+        type: 'feishu',
+        name: 'Legacy Feishu Thread',
+        workspace: SYSTEM_WORKSPACE,
+        config: {
+          app_id: 'app-id',
+          app_secret: 'app-secret',
+          encrypt_key: 'encrypt-key',
+          verification_token: 'verification-token',
+          domain: 'lark',
+          allowed_chat_ids: ['chat-1']
+        }
+      })
+
+      for (const replyInThread of [true, false]) {
+        agentChannelService.updateChannel(
+          legacy.id,
+          UpdateAgentChannelSchema.parse({ configPatch: { reply_in_thread: replyInThread } })
+        )
+        expect(agentChannelService.getChannel(legacy.id)?.config).toEqual({
+          app_id: 'app-id',
+          app_secret: 'app-secret',
+          encrypt_key: 'encrypt-key',
+          verification_token: 'verification-token',
+          domain: 'lark',
+          allowed_chat_ids: ['chat-1'],
+          reply_in_thread: replyInThread
+        })
+      }
+    })
+
     it('strips the type key from the stored config', async () => {
       const channel = agentChannelService.createChannel({
         type: 'telegram',

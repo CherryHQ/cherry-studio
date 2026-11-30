@@ -1428,6 +1428,10 @@ describe('cherry-tools autonomy tools', () => {
         expect(parsed.channels[0].type).toBe('telegram')
 
         expect(parsed.heartbeat_enabled).toBe(true)
+        const feishuSchema = parsed.supported_channel_types.find((item: { type: string }) => item.type === 'feishu')
+        expect(feishuSchema?.optional_fields).toEqual(
+          expect.arrayContaining(['allowed_chat_ids', 'mention_only', 'reply_in_thread'])
+        )
       })
 
       it('should return empty channels when none configured', async () => {
@@ -1475,6 +1479,38 @@ describe('cherry-tools autonomy tools', () => {
             agentId: 'agent_1',
             workspace: WORKSPACE_SOURCE,
             isActive: true
+          })
+        )
+      })
+
+      it('should preserve Feishu reply_in_thread when adding a channel with credentials', async () => {
+        mockCreateChannel.mockResolvedValue({ id: 'ch_fs_cred', type: 'feishu', name: 'Feishu Bot', isActive: true })
+
+        const server = createServer('agent_1')
+        await callTool(
+          server,
+          {
+            action: 'add_channel',
+            type: 'feishu',
+            name: 'Feishu Bot',
+            config: {
+              app_id: 'app-id',
+              app_secret: 'app-secret',
+              encrypt_key: 'encrypt-key',
+              verification_token: 'verification-token',
+              domain: 'feishu',
+              reply_in_thread: true
+            }
+          },
+          'config'
+        )
+
+        expect(mockCreateChannel).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: 'feishu',
+            config: expect.objectContaining({
+              reply_in_thread: true
+            })
           })
         )
       })

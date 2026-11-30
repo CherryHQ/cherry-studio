@@ -68,6 +68,8 @@
   "agent.channels.feishu.qrHint": "Waiting for QR code scan...",
   "agent.channels.feishu.qrScanHint": "Open Feishu on your phone and scan the QR code to create a bot app.",
   "agent.channels.feishu.qrTitle": "Feishu QR Registration",
+  "agent.channels.feishu.replyInThreadHint": "When enabled, replies to group messages are posted in a thread under the triggering message instead of the main group chat. Follow-up messages in that thread stay in the same thread.",
+  "agent.channels.feishu.replyInThreadLabel": "Reply in thread in groups",
   "agent.channels.feishu.setup": "Setup method",
   "agent.channels.feishu.setupManual": "Enter manually",
   "agent.channels.feishu.setupQr": "Scan to register",
