@@ -15,6 +15,49 @@ function sentTopK(): unknown {
   return JSON.parse(init.body).retrieval_model.top_k
 }
 
+describe('dify-knowledge list_knowledges', () => {
+  const listKnowledges = () =>
+    callBuiltinTool(() => createDifyKnowledgeServer('key', ['https://api.example.com/v1/']), 'list_knowledges')
+
+  beforeEach(() => {
+    fetchMock.mockReset()
+  })
+
+  it('lists knowledge bases in order across all advertised pages', async () => {
+    const pages: number[] = []
+    fetchMock.mockImplementation(async (url, init) => {
+      const { pathname, searchParams } = new URL(url)
+      expect(pathname).toBe('/v1/datasets')
+      expect(init.headers.Authorization).toBe('Bearer key')
+      const page = Number(searchParams.get('page') ?? 1)
+      pages.push(page)
+      return Response.json({ data: [{ id: `kb-${page}`, name: `KB ${page}` }], has_more: page < 3 })
+    })
+
+    const result = await listKnowledges()
+
+    expect(pages).toEqual([1, 2, 3])
+    expect(toolText(result).match(/KB \d/g)).toEqual(['KB 1', 'KB 2', 'KB 3'])
+  })
+
+  it('reports a later page failure to the caller', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ data: [{ id: 'one', name: 'First' }], has_more: true }))
+    fetchMock.mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
+
+    const result = await listKnowledges()
+
+    expect(result.isError).toBe(true)
+    expect(toolText(result)).toContain('503: unavailable')
+  })
+
+  it('keeps the empty-list response when there is no next page', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ data: [], has_more: false }))
+
+    expect(toolText(await listKnowledges())).toContain('No knowledges found.')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('dify-knowledge search_knowledge', () => {
   beforeEach(() => {
     fetchMock.mockReset()
