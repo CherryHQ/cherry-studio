@@ -2,6 +2,7 @@
 description: app_state SQLite table for durable owner-private completion and reconciliation markers
 sources:
   - src/main/data/db/schemas/appState.ts
+  - src/main/data/services/importedSessionHistory.ts
   - src/main/data/db/seeding/SeedRunner.ts
   - src/main/data/migration/migrationStatus.ts
   - src/main/services/file/tasks/contentMetadataGeneration.ts
@@ -17,6 +18,8 @@ sources:
 the app's record of one-time work or reconciliation generations it has already
 applied. Losing a value does not directly delete user data, but may repeat an
 expensive migration, seed, or metadata reconciliation.
+
+The `conversation-import` namespace is a bounded exception: it holds necessary import identity, message source order, and retryable native-history initialization state. It is not a cache and must survive database backup and restore.
 
 ## When to Use
 
@@ -71,8 +74,10 @@ cross-domain API.
 
 ### Disposability
 
-- Keys are disposable: an owner may drop a key or switch to a new one at will. Orphaned rows in old installs are harmless — no reader means dead data.
+- Except for the import namespace below, keys are disposable: an owner may drop a key or switch to a new one at will. Orphaned rows in old installs are harmless — no reader means dead data.
 - **Exception:** a key recording an irreversible "done" event (e.g. a completed migration) must not be silently renamed once shipped. Existing installs would lose the "done" fact and re-run the flow. Keep the key, or read the old key as a fallback during the rename.
+
+- **Import exception:** `importedSessionHistory.ts` owns `conversation-import:session:<sessionId>` and `conversation-import:message:<sessionId>:<messageId>`. Services use its typed methods and SQL projections. Archive/restore retains these records. Message deletion and tail replacement remove matching records in the data transaction; session purge removes all owned records. Forks copy message provenance without inheriting the source identity. Full and simplified database backups retain these records.
 
 ## Key Registry
 
@@ -89,6 +94,8 @@ Every key currently in `app_state`. Add a row when introducing a key.
 | `memory:dreaming:<scope>` | `MemoryDreamingService` via `memoryDreamingState` | `{ version, scope, generation, files, cursor, cancelled, lastScanAt, lastRunAt?, lastResult?, status, reason? }` | Per-file observed/processed hashes, first pending time, controlled-change count, revision, bounded attempts, retry time, and last completed/failed/cancelled result. No bodies, model outputs, or chat history. Job history is not the progress owner. |
 | `memory:extraction:<kind>/<conversationId>` | `memoryExtractionState` | `{ version, entityKey, boundary, pending, settledAt, settled, batchEnd?, completed?, attempts, retryAt, skippedBudget, skippedSource, skippedConflict, excludedThrough?, prepared?, outcome, reason? }` | Durable admitted references and frozen batches. Completed positions retain only same-time IDs; no message or candidate bodies. Failed batches retain progress for limited retries. Prepared source/before/after hashes and optional per-file versions reconcile additions and corrections after restart. A partially applied correction revalidates known versions and retains unfinished targets. Invalid references and uncertain changed commits are retired separately from completion; new counters default to zero for existing records. An uncertain batch sets a source-time boundary with same-time IDs so later automatic windows cannot re-extract its evidence. |
 | `memory:extraction-boundary[:<sourceKey>]` | `memoryExtractionState` | timestamp | Global or caller/conversation invalidation boundary. Survives restart even without a pending task; generation off/on and revocation cannot revive old work. |
+| `conversation-import:session:<sessionId>` | `importedSessionHistory` | `{ version: 1, metadata: { source, originalSessionId }, initialization?: { nativeSessionId, status, messageCount } }` | Required import identity and retry state; never disposable. |
+| `conversation-import:message:<sessionId>:<messageId>` | `importedSessionHistory` | `{ source, sourceOrder, isSetup?: true }` | Backup-retained message provenance. The optional flag identifies source-generated setup, including user-role setup. The transcript keeps historical tool activity visible. Database reads use the existing primary key. |
 | `memory:runtime:<conversation-and-scope>` | `memoryRuntimeState` | `{ version, protection }` | Initial memory isolation boundary. Stores only a protection-state fingerprint. Requests cannot overwrite it to accept stale history; missing records with protected state require a fresh conversation. |
 
 ## Related Source Code
