@@ -328,7 +328,7 @@ describe('validation execution', () => {
        fs.appendFileSync(process.env.COMMAND_LOG, JSON.stringify(args) + '\\n')
        const output = args.find((arg) => arg.startsWith('--outputFile='))
        if (output) {
-         const testResults = ['workspaceStorage.native.test.ts', 'piPowerShell.native.test.ts'].map((name) => ({
+         const testResults = ['workspaceStorage.native.test.ts', 'piPowerShell.native.test.ts', 'browserCookieKey.native.test.ts'].map((name) => ({
            name, assertionResults: [{ status: 'passed' }]
          }))
          fs.writeFileSync(output.slice('--outputFile='.length), JSON.stringify({ testResults }))
@@ -363,6 +363,7 @@ describe('validation execution', () => {
     const vitest = commands.filter((command) => command[0] === 'exec' && command[1] === 'vitest')
     const host = platform === 'win32' ? 'windows' : 'macos'
     expect(vitest[0]).toContain(`--tags-filter=native/${host}`)
+    expect(vitest[0]).toContain('src/main/features/browser/__tests__/browserCookieKey.native.test.ts')
     expect(vitest[0].some((argument) => argument.startsWith('packages/sandbox/'))).toBe(false)
     expect(vitest[1]).toEqual([
       'exec',

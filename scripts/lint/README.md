@@ -3,9 +3,11 @@
 ## Native platform tests
 
 `native-platform/explicit-tags` requires `native/macos` and `native/windows`
-tags to appear in `.native.test` or `.native.spec` TypeScript files. Within
-those files, a Vitest `runIf` or `skipIf` on a direct `process.platform` or
-`os.platform()` predicate needs a tag on the case or an enclosing suite.
+tags to appear in `.native.test` or `.native.spec` TypeScript files. A Vitest
+`runIf` or `skipIf` on a direct `process.platform` or `os.platform()` predicate
+needs a tag on the case or an enclosing suite, including in ordinary test files.
+Use a single-registration suppression with a reason for fixture compatibility,
+Linux-only cases, or contracts selected by a dedicated workflow.
 Run native tests locally with `pnpm check --all --group platform` on the host under test.
 
 `native-platform/no-posix-path-mock` rejects hardcoded POSIX-rooted

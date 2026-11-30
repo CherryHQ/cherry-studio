@@ -32,10 +32,14 @@ describe('native platform tag lint', () => {
   })
 
   it.each([
-    `it.runIf(process.platform === 'win32')('works', () => {});`,
-    `import os from 'node:os'; it.skipIf(os.platform() === 'win32').each([0])('works %s', () => {});`
-  ])('rejects host-gated registration without a tag: %s', (source) => {
-    expect(diagnostics(`import { it } from 'vitest'; ${source}`)).toMatchObject([
+    ['probe.test.ts', `it.runIf(process.platform === 'win32')('works', () => {});`],
+    [
+      'probe.spec.ts',
+      `import os from 'node:os'; it.skipIf(os.platform() !== 'darwin').each([0])('works %s', () => {});`
+    ],
+    ['probe.native.test.ts', `it.runIf(process.platform === 'win32')('works', () => {});`]
+  ])('rejects host-gated registration without a tag in %s', (filename, source) => {
+    expect(diagnostics(`import { it } from 'vitest'; ${source}`, filename)).toMatchObject([
       { code: 'native-platform(explicit-tags)', message: expect.stringContaining('host-guarded') }
     ])
   })
@@ -52,11 +56,15 @@ describe('native platform tag lint', () => {
     ).toEqual([])
   })
 
-  it('leaves host reads in test bodies and the legacy inventory valid', () => {
-    expect(diagnostics(`import { it } from 'vitest'; it('fixture', () => process.platform);`)).toEqual([])
+  it('allows host reads in fixtures and platform mocks', () => {
     expect(
       diagnostics(
-        `import { it } from 'vitest'; it.runIf(process.platform === 'win32')('legacy', () => {});`,
+        `
+      import os from 'node:os';
+      import { it, vi } from 'vitest';
+      it('fixture', () => process.platform);
+      it('mock', () => vi.spyOn(os, 'platform').mockReturnValue('win32'));
+    `,
         'probe.test.ts'
       )
     ).toEqual([])

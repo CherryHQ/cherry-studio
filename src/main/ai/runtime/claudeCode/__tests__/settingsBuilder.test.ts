@@ -1422,6 +1422,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(decisions).not.toContain('deny')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses a POSIX workspace layout.
   it.runIf(process.platform !== 'win32')(
     'does not reinterpret a workspace-relative path against the agent data directory',
     async () => {

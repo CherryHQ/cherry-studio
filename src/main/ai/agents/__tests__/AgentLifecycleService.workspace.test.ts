@@ -751,6 +751,7 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     expect(await readFile(path.join(second, 'output.txt'), 'utf8')).toBe('second output')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- Linux CI covers this Linux-only case.
   it.runIf(process.platform === 'linux')(
     'permits distinct case-sensitive workspaces throughout archive and restore',
     async () => {

@@ -1743,6 +1743,7 @@ describe('desktop Pi Durable connection', () => {
 
   it.runIf(process.platform === 'win32')(
     'runs PowerShell file commands with Unicode paths and preserves the configured PATH',
+    { tags: ['native/windows'] },
     async () => {
       const binDirectory = join(directory, 'test bin')
       mkdirSync(binDirectory)

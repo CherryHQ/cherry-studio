@@ -145,7 +145,7 @@ if (projects.length) {
       ])
       const { testResults } = JSON.parse(readFileSync(report, 'utf8'))
       const required = ['workspaceStorage.native.test.ts']
-      if (platform === 'windows') required.push('piPowerShell.native.test.ts')
+      if (platform === 'windows') required.push('piPowerShell.native.test.ts', 'browserCookieKey.native.test.ts')
       for (const file of required) {
         if (
           !testResults.some(

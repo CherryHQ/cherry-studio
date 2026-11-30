@@ -310,6 +310,7 @@ describe('desktop Pi root connection', () => {
 
   it.runIf(process.platform === 'win32')(
     'runs PowerShell file commands with Unicode and space-containing paths',
+    { tags: ['native/windows'] },
     async () => {
       setScript([
         assistantReply(

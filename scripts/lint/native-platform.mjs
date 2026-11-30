@@ -122,7 +122,7 @@ export default {
             if (!inputs.has(registrationName(node.callee))) return
             const tagged = hasTagOption(node)
             if (tagged && !isNative) context.report({ node, messageId: 'filename' })
-            if (!isNative || tagged || !guardsOnHost(node.callee)) return
+            if (tagged || !guardsOnHost(node.callee)) return
             for (let parent = node.parent; parent; parent = parent.parent) {
               if (parent.type !== 'CallExpression') continue
               const registration = inputs.get(registrationName(parent.callee))

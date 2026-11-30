@@ -617,6 +617,7 @@ describe('runFileSweep (FS-level)', () => {
     expect(report.actualDeleteCount).toBe(5)
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses POSIX directory permissions to make unlink fail.
   it.skipIf(process.platform === 'win32')(
     'reports partial outcome with failedDeleteCount + failedSamples when an unlink fails',
     async () => {
