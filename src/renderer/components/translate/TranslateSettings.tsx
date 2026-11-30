@@ -447,7 +447,7 @@ const TranslatePromptField: FC = () => {
           <button
             type="button"
             onClick={onReset}
-            className="rounded-md text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-none">
+            className="rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:underline">
             {t('common.reset')}
           </button>
         )
@@ -455,7 +455,7 @@ const TranslatePromptField: FC = () => {
       <textarea
         value={local}
         onChange={(e) => schedulePersist(e.target.value)}
-        className="min-h-30 w-full resize-y rounded-md border border-border-subtle bg-muted/40 p-3 text-sm leading-relaxed text-muted-foreground transition-colors outline-none focus:border-ring"
+        className="min-h-30 w-full resize-y rounded-md border border-border-subtle bg-muted/40 p-3 text-sm leading-relaxed text-muted-foreground transition-colors focus:border-ring"
       />
     </PageSidePanelSection>
   )
