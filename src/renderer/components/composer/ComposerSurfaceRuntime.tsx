@@ -2892,7 +2892,7 @@ export default function ComposerSurfaceRuntime({
             <div className="mb-6 rounded-[20px] bg-muted/45 pb-1.5 dark:bg-muted/25">
               {queueContent}
               {inputbarStack}
-              <div className="min-w-0 overflow-hidden px-2 pt-0.5">{belowControls}</div>
+              <div className="min-w-0 px-2 pt-0.5">{belowControls}</div>
             </div>
           ) : (
             <>
