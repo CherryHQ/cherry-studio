@@ -362,7 +362,7 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
     for (let element: HTMLElement | null = content.parentElement; element; element = element.parentElement) {
       observer.observe(element)
       if (element === scrollElement) break
-      for (let sibling = element.previousElementSibling; sibling; sibling = element.previousElementSibling) {
+      for (let sibling = element.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
         observer.observe(sibling)
       }
     }
