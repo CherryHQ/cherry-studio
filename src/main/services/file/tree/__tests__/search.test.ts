@@ -244,6 +244,27 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (list mode, no searchPattern)'
     expect(normalized).toContain(path.join(sub, 'loop').replace(/\\/g, '/'))
     expect(normalized.filter((p) => p.includes('loop/sub'))).toEqual([])
   })
+
+  it('loads an empty tree for a dangling link with no regular files (depth 1)', async () => {
+    // Workspace Files panel depth: base `rg --files` exits 1 (no matches),
+    // head `--follow` exits 2 with empty stdout + ENOENT stderr. Must not
+    // throw — the directory walk skips the dangling link.
+    await symlink(path.join(tmp, 'missing-target'), path.join(tmp, 'dangling'), 'junction')
+
+    const results = await listDirectory(tmp, { maxDepth: 1 })
+    expect(results).toEqual([])
+  })
+
+  it('preserves a top-level cycle entry with no regular files (depth 1)', async () => {
+    // Same zero-file shape as above but with a self-cycle: `rg --follow`
+    // exits 2 (`File system loop found ... points to an ancestor`) with empty
+    // stdout. The walk must still list the cycle entry without recursing.
+    await symlink(tmp, path.join(tmp, 'loop'), 'junction')
+
+    const results = await listDirectory(tmp, { maxDepth: 1 })
+    const normalized = results.map((p) => p.replace(/\\/g, '/'))
+    expect(normalized).toContain(path.join(tmp, 'loop').replace(/\\/g, '/'))
+  })
 })
 
 describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntries)', () => {
@@ -366,6 +387,63 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntri
         searchPattern: 'readable'
       })
     ).rejects.toThrow(/Ripgrep failed with exit code 2:.*Access is denied/)
+  })
+
+  it('tolerates a dangling-link traversal error without usable files (list mode)', async () => {
+    // Head `--follow` with a top-level dangling link and no regular files
+    // exits 2 with empty stdout + ENOENT stderr. Must degrade to an empty
+    // file list (directories still come from the walk) instead of throwing.
+    mockRipgrepResultOnce({
+      exitCode: 2,
+      stdout: '',
+      stderr: 'rg: ./dangling: The system cannot find the file specified. (os error 2)\n'
+    })
+
+    await expect(
+      listDirectory(tmp, {
+        includeDirectories: false,
+        searchPattern: '.'
+      })
+    ).resolves.toEqual([])
+  })
+
+  it('tolerates a filesystem-loop traversal error without usable files (fuzzy mode)', async () => {
+    // Same zero-file shape via the fuzzy path: `searchFuzzyFiles` shares the
+    // `getUsableRipgrepOutput` error path and must not fail the search.
+    mockRipgrepResultOnce({
+      exitCode: 2,
+      stdout: '',
+      stderr: 'rg: File system loop found: ./loop points to an ancestor .\n'
+    })
+
+    await expect(
+      listDirectory(tmp, {
+        includeFiles: true,
+        includeDirectories: false,
+        searchPattern: 'loop'
+      })
+    ).resolves.toEqual([])
+  })
+
+  it('bounds fuzzy file enumeration before scoring to contain alias amplification', async () => {
+    // `--follow` can amplify a small alias fixture (10 dirs + 18 symlinks +
+    // 1 file) into ~20k rows. Truncate before fuzzy scoring so the 200-result
+    // cap doesn't pay for the full expansion.
+    const total = 6000
+    const lines =
+      Array.from({ length: total }, (_, i) => `${tmp.replace(/\\/g, '/')}/alias-${String(i).padStart(4, '0')}.md`).join(
+        '\n'
+      ) + '\n'
+    mockRipgrepResultOnce({ exitCode: 0, stdout: lines, stderr: '' })
+
+    const results = await listDirectory(tmp, {
+      includeFiles: true,
+      includeDirectories: false,
+      searchPattern: 'alias',
+      maxEntries: 6000
+    })
+    expect(results.length).toBeLessThanOrEqual(5000)
+    expect(results.length).toBeGreaterThan(0)
   })
 
   it('does not fuzzy-match candidates through the absolute search-root prefix', async () => {
