@@ -23,6 +23,7 @@ import {
   unregisterToolbarCommand
 } from './command'
 import { ActionMenu, type ActionMenuItem } from './components/ActionMenu'
+import { FrontMatterHostContext } from './components/frontMatterHostContext'
 // DragContextMenuWrapper 已被 TipTap 扩展替代
 import LinkEditor from './components/LinkEditor'
 import PlusButton from './components/PlusButton'
@@ -214,6 +215,7 @@ const RichEditor = ({
   })
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const [frontMatterHost, setFrontMatterHost] = useState<HTMLDivElement | null>(null)
   const contentSearchRef = useRef<FindBarRef>(null)
   const [contentSearchState, setContentSearchState] = useState<FindBarState>(() => ({
     ...INITIAL_FIND_BAR_STATE
@@ -685,7 +687,22 @@ const RichEditor = ({
               <GripVertical />
             </Tooltip>
           </DragHandle>
-          <EditorContent style={{ minHeight: '100%' }} editor={editor} />
+          <div
+            ref={setFrontMatterHost}
+            className="empty:hidden"
+            style={{ padding: 'var(--editor-padding)', paddingBottom: 0 }}
+          />
+          <FrontMatterHostContext value={frontMatterHost}>
+            <EditorContent
+              style={{ minHeight: '100%' }}
+              editor={editor}
+              onFocus={(event) => {
+                if (event.target !== editor.view.dom || !frontMatterHost?.contains(event.relatedTarget)) return
+                const start = TextSelection.findFrom(editor.state.doc.resolve(0), 1, true)
+                if (start) editor.commands.setTextSelection(start.from)
+              }}
+            />
+          </FrontMatterHostContext>
         </StyledEditorContent>
       </ScrollArea>
       <Tooltip content={t('richEditor.backToTop')}>

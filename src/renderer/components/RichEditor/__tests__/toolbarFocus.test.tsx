@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { t } from 'i18next'
 import type { RefObject } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -12,6 +13,19 @@ vi.mock('@renderer/hooks/useCodeStyle', () => ({
 import RichEditor from '../RichEditor'
 
 describe('RichEditor toolbar focus', () => {
+  it('tabs through front matter before the body and reverses the same path', async () => {
+    const user = userEvent.setup()
+    render(<RichEditor initialContent={'---\nstatus: draft\n---\n\nBody'} autoFocus={false} ariaLabel="Body" />)
+    const add = await screen.findByRole('button', { name: t('richEditor.frontMatter.addProperty') })
+    const body = screen.getByLabelText('Body')
+
+    act(() => add.focus())
+    await user.tab()
+    expect(body).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(add).toHaveFocus()
+  })
+
   it('keeps focus and emits markdown when bold is pressed', () => {
     const editorRef: RefObject<RichEditorRef | null> = { current: null }
     const changes: string[] = []
