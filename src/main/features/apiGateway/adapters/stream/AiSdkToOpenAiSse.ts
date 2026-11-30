@@ -18,13 +18,14 @@
  * @see https://platform.openai.com/docs/api-reference/chat/streaming
  */
 
+import type { JSONValue } from '@ai-sdk/provider'
 import type { FinishReason, UIMessageChunk } from 'ai'
 
 import type OpenAI from '@cherrystudio/openai'
 import { loggerService } from '@logger'
 
 import type { GatewayUsageMetadata, StreamAdapterOptions } from '../interfaces'
-import { BaseStreamAdapter } from './BaseStreamAdapter'
+import { BaseStreamAdapter, remainingToolArguments } from './BaseStreamAdapter'
 
 const logger = loggerService.withContext('AiSdkToOpenAiSse')
 
@@ -41,6 +42,8 @@ interface OpenAiCompatibleDelta {
   role?: 'assistant'
   content?: string | null
   reasoning_content?: string | null
+  encrypted_content?: string
+  reasoning_details?: JSONValue[]
   tool_calls?: ChatCompletionChunkBase['choices'][0]['delta']['tool_calls']
 }
 
@@ -61,6 +64,8 @@ export interface OpenAiCompatibleChunk extends Omit<ChatCompletionChunkBase, 'ch
  */
 interface OpenAiCompatibleMessage extends OpenAI.Chat.Completions.ChatCompletionMessage {
   reasoning_content?: string | null
+  encrypted_content?: string
+  reasoning_details?: JSONValue[]
 }
 
 /**
@@ -88,6 +93,7 @@ interface ToolCallState {
   id: string
   name: string
   arguments: string
+  completed: boolean
 }
 
 /**
@@ -100,7 +106,10 @@ interface ToolCallState {
  * ```
  */
 export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
+  private reasoningDetails?: JSONValue[]
+  private encryptedContent?: string
   private createdTimestamp: number
+  private readonly includeUsage: boolean
   private toolCalls: Map<string, ToolCallState> = new Map()
   private currentToolCallIndex = 0
   private finishReason: OpenAiFinishReason = null
@@ -112,6 +121,7 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
 
   constructor(options: StreamAdapterOptions) {
     super(options)
+    this.includeUsage = options.includeUsage === true
     this.createdTimestamp = Math.floor(Date.now() / 1000)
   }
 
@@ -124,6 +134,7 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
       object: 'chat.completion.chunk',
       created: this.createdTimestamp,
       model: this.state.model,
+      ...(this.includeUsage && { usage: null }),
       choices: [
         {
           index: 0,
@@ -153,6 +164,15 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
   protected processChunk(chunk: UIMessageChunk): void {
     // Log only the chunk type — full payloads can carry prompt/tool/reasoning content.
     logger.silly('AiSdkToOpenAiSse - Processing chunk', { type: chunk.type })
+    const metadata = 'providerMetadata' in chunk ? chunk.providerMetadata : undefined
+    const details = metadata?.openrouter?.reasoning_details
+    // OpenRouter repeats a cumulative snapshot on reasoning and tool events.
+    if (Array.isArray(details)) this.reasoningDetails = details
+    const encryptedContent = metadata?.openaiCompatible?.reasoningEncryptedContent
+    if (typeof encryptedContent === 'string' && encryptedContent && encryptedContent !== this.encryptedContent) {
+      this.encryptedContent = encryptedContent
+      this.emit(this.createBaseChunk({ encrypted_content: encryptedContent }))
+    }
     switch (chunk.type) {
       // === Text Events ===
       // OpenAI has no separate text-start/text-end; only deltas matter.
@@ -167,6 +187,14 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
         break
 
       // === Tool Events ===
+      case 'tool-input-start':
+        this.startToolCall(chunk.toolCallId, chunk.toolName)
+        break
+
+      case 'tool-input-delta':
+        this.appendToolArguments(chunk.toolCallId, chunk.inputTextDelta)
+        break
+
       case 'tool-input-error':
       case 'tool-input-available':
         this.handleToolCall({
@@ -189,7 +217,7 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
 
       default:
         // start / start-step / finish-step / text-start / text-end /
-        // reasoning-start / reasoning-end / tool-input-start / tool-input-delta /
+        // reasoning-start / reasoning-end /
         // tool-output-available / source-url / file / abort — no OpenAI chunk.
         break
     }
@@ -203,6 +231,9 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
       this.state.cacheReadTokens = metadata.stats.inputTokenDetails.cacheReadTokens
     }
     if (metadata.stats?.outputTokens !== undefined) this.state.outputTokens = metadata.stats.outputTokens
+    if (metadata.stats?.inputTokenDetails?.cacheWriteTokens !== undefined) {
+      this.state.cacheWriteTokens = metadata.stats.inputTokenDetails.cacheWriteTokens
+    }
     if (metadata.stats?.outputTokenDetails?.reasoningTokens !== undefined) {
       this.state.reasoningTokens = metadata.stats.outputTokenDetails.reasoningTokens
     }
@@ -213,8 +244,13 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
       prompt_tokens: this.state.inputTokens,
       completion_tokens: this.state.outputTokens,
       total_tokens: this.state.inputTokens + this.state.outputTokens,
-      ...(this.state.cacheReadTokens !== undefined
-        ? { prompt_tokens_details: { cached_tokens: this.state.cacheReadTokens } }
+      ...(this.state.cacheReadTokens !== undefined || this.state.cacheWriteTokens !== undefined
+        ? {
+            prompt_tokens_details: {
+              ...(this.state.cacheReadTokens !== undefined ? { cached_tokens: this.state.cacheReadTokens } : {}),
+              ...(this.state.cacheWriteTokens !== undefined ? { cache_write_tokens: this.state.cacheWriteTokens } : {})
+            }
+          }
         : {}),
       ...(this.state.reasoningTokens !== undefined
         ? { completion_tokens_details: { reasoning_tokens: this.state.reasoningTokens } }
@@ -266,66 +302,60 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
     this.emit(chunk)
   }
 
-  private handleToolCall(params: { toolCallId: string; toolName: string; args: unknown }): void {
-    const { toolCallId, toolName, args } = params
-
-    if (this.toolCalls.has(toolCallId)) {
-      return
-    }
-
+  private startToolCall(toolCallId: string, toolName: string, args = ''): ToolCallState {
+    const known = this.toolCalls.get(toolCallId)
+    if (known) return known
     const index = this.currentToolCallIndex++
-    // Default arg-less calls to `{}` — `JSON.stringify(undefined)` is `undefined`,
-    // which JSON serialization drops entirely, so the emitted tool_call would be
-    // missing the required `arguments` field. The Responses and Anthropic adapters
-    // already default the same way.
-    const argsString = JSON.stringify(args ?? {})
+    const call = { index, id: toolCallId, name: toolName, arguments: args, completed: false }
+    this.toolCalls.set(toolCallId, call)
+    this.emit(
+      this.createBaseChunk({
+        tool_calls: [{ index, id: toolCallId, type: 'function', function: { name: toolName, arguments: args } }]
+      })
+    )
+    return call
+  }
 
-    this.toolCalls.set(toolCallId, {
-      index,
-      id: toolCallId,
-      name: toolName,
-      arguments: argsString
-    })
+  private appendToolArguments(toolCallId: string, delta: string): void {
+    const call = this.toolCalls.get(toolCallId)
+    if (!call || call.completed || !delta) return
+    call.arguments += delta
+    this.emit(this.createBaseChunk({ tool_calls: [{ index: call.index, function: { arguments: delta } }] }))
+  }
 
-    // Emit tool call chunk
-    const chunk = this.createBaseChunk({
-      tool_calls: [
-        {
-          index,
-          id: toolCallId,
-          type: 'function',
-          function: {
-            name: toolName,
-            arguments: argsString
-          }
-        }
-      ]
-    })
-
-    this.emit(chunk)
+  private handleToolCall({
+    toolCallId,
+    toolName,
+    args
+  }: {
+    toolCallId: string
+    toolName: string
+    args: unknown
+  }): void {
+    const call = this.toolCalls.get(toolCallId) ?? this.startToolCall(toolCallId, toolName, JSON.stringify(args ?? {}))
+    if (call.completed) return
+    this.appendToolArguments(toolCallId, remainingToolArguments(call.arguments, args))
+    call.completed = true
     this.finishReason = 'tool_calls'
   }
 
   private handleFinish(chunk: { finishReason?: FinishReason; messageMetadata?: unknown }): void {
     this.applyUsageMetadata(chunk.messageMetadata as GatewayUsageMetadata | undefined)
 
-    if (!this.finishReason) {
-      switch (chunk.finishReason) {
-        case 'stop':
-          this.finishReason = 'stop'
-          break
-        case 'length':
-          this.finishReason = 'length'
-          break
-        case 'tool-calls':
-          this.finishReason = 'tool_calls'
-          break
-        case 'content-filter':
-          this.finishReason = 'content_filter'
-          break
-        default:
-          this.finishReason = 'stop'
-      }
+    switch (chunk.finishReason) {
+      case 'length':
+        this.finishReason = 'length'
+        break
+      case 'tool-calls':
+        this.finishReason = 'tool_calls'
+        break
+      case 'content-filter':
+        this.finishReason = 'content_filter'
+        break
+      case 'stop':
+      case 'other':
+      default:
+        this.finishReason = this.finishReason === 'tool_calls' ? 'tool_calls' : 'stop'
     }
 
     this.state.stopReason = this.finishReason
@@ -344,14 +374,15 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
       choices: [
         {
           index: 0,
-          delta: {},
+          delta: this.reasoningDetails !== undefined ? { reasoning_details: this.reasoningDetails } : {},
           finish_reason: this.finishReason || 'stop'
         }
       ],
-      usage: this.buildUsage()
+      ...(this.includeUsage && { usage: null })
     }
 
     this.emit(finalChunk)
+    if (this.includeUsage) this.emit({ ...finalChunk, choices: [], usage: this.buildUsage() })
   }
 
   /**
@@ -373,22 +404,24 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
     }
 
     // Collect tool calls
-    const toolCallsArray: OpenAI.Chat.Completions.ChatCompletionMessageToolCall[] = Array.from(
-      this.toolCalls.values()
-    ).map((tc) => ({
-      id: tc.id,
-      type: 'function' as const,
-      function: {
-        name: tc.name,
-        arguments: tc.arguments
-      }
-    }))
+    const toolCallsArray: OpenAI.Chat.Completions.ChatCompletionMessageToolCall[] = Array.from(this.toolCalls.values())
+      .filter((call) => call.completed)
+      .map((tc) => ({
+        id: tc.id,
+        type: 'function' as const,
+        function: {
+          name: tc.name,
+          arguments: tc.arguments
+        }
+      }))
 
     const message: OpenAiCompatibleMessage = {
       role: 'assistant',
       content,
       refusal: null,
       ...(reasoningContent ? { reasoning_content: reasoningContent } : {}),
+      ...(this.encryptedContent && { encrypted_content: this.encryptedContent }),
+      ...(this.reasoningDetails !== undefined ? { reasoning_details: this.reasoningDetails } : {}),
       ...(toolCallsArray.length > 0 ? { tool_calls: toolCallsArray } : {})
     }
 
