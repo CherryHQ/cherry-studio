@@ -395,7 +395,7 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntri
     // file list (directories still come from the walk) instead of throwing.
     mockRipgrepResultOnce({
       exitCode: 2,
-      stdout: '',
+      stdoutChunks: [],
       stderr: 'rg: ./dangling: The system cannot find the file specified. (os error 2)\n'
     })
 
@@ -412,7 +412,7 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntri
     // `getUsableRipgrepOutput` error path and must not fail the search.
     mockRipgrepResultOnce({
       exitCode: 2,
-      stdout: '',
+      stdoutChunks: [],
       stderr: 'rg: File system loop found: ./loop points to an ancestor .\n'
     })
 
@@ -425,25 +425,42 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntri
     ).resolves.toEqual([])
   })
 
-  it('bounds fuzzy file enumeration before scoring to contain alias amplification', async () => {
-    // `--follow` can amplify a small alias fixture (10 dirs + 18 symlinks +
-    // 1 file) into ~20k rows. Truncate before fuzzy scoring so the 200-result
-    // cap doesn't pay for the full expansion.
+  it('preserves exact matches beyond any enumeration window (no pre-ranking truncation)', async () => {
+    // Regression for the 5,000-entry cap: an exact filename emitted after row
+    // 5,000 must still match. Results honor the caller's maxEntries only.
     const total = 6000
+    const targetIndex = 5999
     const lines =
       Array.from({ length: total }, (_, i) => `${tmp.replace(/\\/g, '/')}/alias-${String(i).padStart(4, '0')}.md`).join(
         '\n'
       ) + '\n'
-    mockRipgrepResultOnce({ exitCode: 0, stdout: lines, stderr: '' })
+    mockRipgrepResultOnce({ exitCode: 0, stdoutChunks: [lines], stderr: '' })
 
     const results = await listDirectory(tmp, {
       includeFiles: true,
       includeDirectories: false,
-      searchPattern: 'alias',
+      searchPattern: `alias-${String(targetIndex).padStart(4, '0')}`,
       maxEntries: 6000
     })
-    expect(results.length).toBeLessThanOrEqual(5000)
-    expect(results.length).toBeGreaterThan(0)
+    expect(results).toContain(`${tmp.replace(/\\/g, '/')}/alias-${String(targetIndex).padStart(4, '0')}.md`)
+  })
+
+  it('rejects permission errors even when the path contains a recoverable phrase', async () => {
+    // `rg: ./logs from os error 2: Permission denied (os error 13)` must not
+    // be misclassified as a dangling link just because the filename contains
+    // `os error 2`. The trailing diagnostic code is authoritative.
+    mockRipgrepResultOnce({
+      exitCode: 2,
+      stdoutChunks: [],
+      stderr: 'rg: ./logs from os error 2: Permission denied (os error 13)\n'
+    })
+
+    await expect(
+      listDirectory(tmp as AbsoluteFilePath, {
+        includeDirectories: false,
+        searchPattern: 'logs'
+      })
+    ).rejects.toThrow(/Ripgrep failed with exit code 2/)
   })
 
   it('does not fuzzy-match candidates through the absolute search-root prefix', async () => {

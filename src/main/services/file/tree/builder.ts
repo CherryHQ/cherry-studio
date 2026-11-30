@@ -358,21 +358,31 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     if (ev.kind === 'add' || ev.kind === 'addDir') {
       const isDir = ev.kind === 'addDir'
       if (!isDir && !passesExtensionFilter(evPath, this.options)) return
+      // Register the pending add before any await so a concurrent `unlink`
+      // invalidates it. Otherwise an `unlink` arriving while `lstat` is in
+      // flight sees no pending add, and the stale `add` inserts afterwards.
+      const pending = Symbol()
+      this.pendingAdds.set(evPath, pending)
       // Chokidar's no-follow branch still emits `add` for the link itself
       // (verified against locked Chokidar 6.0.0). The initial scan skips
       // symlink entries entirely when `followSymlinks: false`, so filter
       // live additions the same way to honor the skip contract. `lstat`
       // (not `stat`) observes the link itself without following it.
       if (!this.options.followSymlinks) {
+        let isLink = false
         try {
-          if ((await nodeLstat(evPath)).isSymbolicLink()) return
+          isLink = (await nodeLstat(evPath)).isSymbolicLink()
         } catch {
           // Path vanished between event and stat — nothing to insert.
+          if (this.pendingAdds.get(evPath) === pending) this.pendingAdds.delete(evPath)
+          return
+        }
+        if (this.pendingAdds.get(evPath) !== pending) return
+        if (isLink) {
+          this.pendingAdds.delete(evPath)
           return
         }
       }
-      const pending = Symbol()
-      this.pendingAdds.set(evPath, pending)
       const stats = this.options.withStats ? await statQuiet(evPath) : undefined
       if (this.pendingAdds.get(evPath) !== pending) return
       this.pendingAdds.delete(evPath)
