@@ -52,12 +52,21 @@ body[os='windows'] .cherry-emoji-picker-react .epr-emoji-native {
   color: var(--foreground);
 }
 
-/* The vendor's white focus ring is replaced by a visible keyboard-only ring. */
+/* The vendor's white focus ring is replaced by the shared keyboard focus halo. */
 .EmojiPickerReact.cherry-emoji-picker-react .epr-cat-btn:focus::before {
   display: none;
 }
 
+/* revert-layer drops the vendor's unlayered `outline: none` and falls back to the layered halo. */
 .EmojiPickerReact.cherry-emoji-picker-react .epr-cat-btn:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: revert-layer;
+  outline-offset: revert-layer;
+}
+
+/* Emoji cells keep the vendor's highlight like other popup options; forced colors turn this outline
+   visible, and the lift keeps later cells from covering it. */
+.EmojiPickerReact.cherry-emoji-picker-react button.epr-emoji:focus-visible {
+  z-index: 1;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
 }
