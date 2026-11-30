@@ -249,7 +249,8 @@ export default function SandboxDialog({
                 {t('common.stop')}
               </Button>
             </div>
-            <div className="min-h-0 space-y-6 overflow-y-auto">
+            {/* Padding keeps edge controls' halos inside the scroll clip; the margin cancels it. */}
+            <div className="-m-[3px] min-h-0 space-y-6 overflow-y-auto p-[3px]">
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {groups.map((group) => {
                   const results = cases.filter((item) => item.group === group)
@@ -470,7 +471,7 @@ export default function SandboxDialog({
                 {t('common.stop')}
               </Button>
             </div>
-            <div className="min-h-0 space-y-4 overflow-y-auto">
+            <div className="-m-[3px] min-h-0 space-y-4 overflow-y-auto p-[3px]">
               <p className="text-sm text-muted-foreground">{t('settings.about.sandbox.description')}</p>
               {error && (
                 <p role="alert" className="break-words text-sm text-error">
