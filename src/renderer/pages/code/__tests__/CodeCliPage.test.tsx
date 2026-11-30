@@ -95,6 +95,15 @@ beforeEach(() => {
 })
 
 describe('managed local Agent details', () => {
+  beforeEach(() => {
+    const getRect = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.matches('[data-slot="scroll-area-viewport"], .dynamic-virtual-list')
+        ? new DOMRect(0, 0, 400, 320)
+        : getRect.call(this)
+    })
+  })
+
   afterEach(() => vi.restoreAllMocks())
 
   it('waits for Cloud entitlement before enabling OpenClaw launch with a Cloud default model', async () => {
