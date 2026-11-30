@@ -101,7 +101,7 @@ describe('listModels - Gemini pagination token compatibility', () => {
           response.writeHead(400)
           return response.end('{}')
         }
-        response.end(JSON.stringify({ models: [...models, { name: 'models/gemini-second' }] }))
+        return response.end(JSON.stringify({ models: [...models, { name: 'models/gemini-second' }] }))
       })
     )
     const provider = makeProvider({
