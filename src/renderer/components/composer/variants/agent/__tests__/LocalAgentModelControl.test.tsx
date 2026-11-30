@@ -64,6 +64,10 @@ beforeEach(async () => {
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
     return this.hasAttribute('data-index') ? 42 : 320
   })
+  const getRect = HTMLElement.prototype.getBoundingClientRect
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('dynamic-virtual-list') ? new DOMRect(0, 0, 400, 320) : getRect.call(this)
+  })
   updateNativeModel.mockReset()
   vi.mocked(ipcApi.request).mockImplementation(
     async () => ({ files: [{ target: 'opencode-config', path: '/test/opencode.json', content: null }] }) as never
