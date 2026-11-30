@@ -162,7 +162,8 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
 }
 
 function TabsContent({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.Content>) {
-  return <TabsPrimitive.Content data-slot="tabs-content" className={cn('flex-1 outline-none', className)} {...props} />
+  // Radix makes every panel a Tab stop, so the radius shapes its focus halo.
+  return <TabsPrimitive.Content data-slot="tabs-content" className={cn('flex-1 rounded-lg', className)} {...props} />
 }
 
 export { Tabs, TabsContent, TabsList, TabsTrigger }
