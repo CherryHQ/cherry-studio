@@ -1,5 +1,6 @@
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { stepCountIs, type StopCondition, type ToolSet, type UIMessage } from 'ai'
+import { omit } from 'es-toolkit'
 
 import { application } from '@application'
 import { type AiPlugin, definePlugin } from '@cherrystudio/ai-core'
@@ -35,6 +36,7 @@ import { isFunctionCallingModel } from '@shared/utils/model'
 import {
   finalizeWebToolRoutes,
   isSupportFastMode,
+  resolveEndpointDialect,
   resolveWebToolRoutes,
   type WebToolRoutes
 } from '@shared/utils/provider'
@@ -79,6 +81,8 @@ import { getCustomParameters } from '../../../utils/reasoning'
 import { normalizeRequestedSelection, resolveReasoningInvocation } from '../../../utils/reasoningSerializers'
 import { createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentOptions } from '../loop/types'
+import { withoutChatStreamUsage } from '../retry/chatStreamOptionsRetry'
+import { observeChatBudgetPlugin } from '../retry/chatTokenFieldRetry'
 import { assembleSystemPrompt } from './assembleSystemPrompt'
 import { buildTelemetry } from './buildTelemetry'
 import { resolveCapabilities } from './capabilities'
@@ -411,7 +415,11 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     credentialReceipt,
     tools,
     // The innermost adapter classifies failures before recovery or retry can observe them.
-    plugins: [...contributions.modelAdapters, providerErrorBoundaryPlugin],
+    plugins: [
+      ...contributions.modelAdapters,
+      ...(endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ? [observeChatBudgetPlugin] : []),
+      providerErrorBoundaryPlugin
+    ],
     system,
     options,
     hookParts,
@@ -812,14 +820,22 @@ function buildAgentOptions(
     { standardParams, providerOptions: effectiveProviderOptions, bodyParams },
     model
   )
+  const chatCompletions = endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  // The SDK adapter owns stream_options so raw parameters cannot restore it after repair.
+  const customBodyParams = chatCompletions ? omit(sanitized.bodyParams, ['stream_options']) : sanitized.bodyParams
   // Capture only filtered body parameters; a fetch closure cannot be sanitized later.
-  if (Object.keys(sanitized.bodyParams).length > 0) {
+  if (chatCompletions || Object.keys(customBodyParams).length > 0) {
     sdkConfig.providerSettings.fetch = createCustomParamsFetch(
       sdkConfig.providerSettings.fetch ?? globalThis.fetch,
-      sanitized.bodyParams
+      customBodyParams,
+      chatCompletions
     )
   }
-  const hasProviderOptions = Object.values(sanitized.providerOptions).some((ns) => Object.keys(ns ?? {}).length > 0)
+  const finalProviderOptions =
+    chatCompletions && !resolveEndpointDialect(provider, endpointType).streamOptions
+      ? withoutChatStreamUsage(sanitized.providerOptions)
+      : sanitized.providerOptions
+  const hasProviderOptions = Object.values(finalProviderOptions).some((ns) => Object.keys(ns ?? {}).length > 0)
 
   const { headers: callerHeaders, maxRetries } = request.requestOptions ?? {}
   // A provider that keys on the conversation declared the header; the caller's own headers win.
@@ -839,7 +855,7 @@ function buildAgentOptions(
     ...(callOverrides?.toolChoice && { toolChoice: callOverrides.toolChoice }),
     ...(callOverrides?.activeTools && { activeTools: callOverrides.activeTools }),
     ...(callOverrides?.output && { output: callOverrides.output }),
-    ...(hasProviderOptions && { providerOptions: sanitized.providerOptions }),
+    ...(hasProviderOptions && { providerOptions: finalProviderOptions }),
     ...(telemetry && { telemetry }),
     ...sanitized.standardParams,
     context: requestContext,

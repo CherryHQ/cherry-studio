@@ -82,8 +82,13 @@ const EditNameDialog = ({
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     // IME candidate confirmation still emits keydown; submitting there would save the raw pinyin
     // buffer instead of the composed text. `keyCode === 229` is the legacy fallback.
+    // Stop propagation even while composing so the key never reaches a sortable
+    // keyboard sensor behind the modal. Never submit mid-composition.
     // oxlint-disable-next-line no-deprecated
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      event.stopPropagation()
+      return
+    }
     if (event.key === ' ' || event.key === 'Spacebar') {
       event.stopPropagation()
       return

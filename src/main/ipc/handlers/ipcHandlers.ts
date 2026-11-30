@@ -42,6 +42,7 @@ import { providerHandlers } from './provider'
 import { proxyHandlers } from './proxy'
 import { quickAssistantHandlers } from './quickAssistant'
 import { runtimeProvenanceHandlers } from './runtimeProvenance'
+import { sandboxHandlers } from './sandbox'
 import { screenshotHandlers } from './screenshot'
 import { screenshotChatHandlers } from './screenshotChat'
 import { selectionHandlers } from './selection'
@@ -108,6 +109,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...providerHandlers,
   ...quickAssistantHandlers,
   ...runtimeProvenanceHandlers,
+  ...sandboxHandlers,
   ...screenshotHandlers,
   ...screenshotChatHandlers,
   ...selectionHandlers,
