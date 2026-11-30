@@ -376,17 +376,18 @@ export function WebviewNavigation({
         </PopoverAnchor>
         <PopoverContent
           align="start"
-          className="w-[var(--radix-popover-trigger-width)] p-1"
+          className="w-[var(--radix-popover-trigger-width)] p-0"
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
           onInteractOutside={(event) => {
             if (event.target === addressInputRef.current) event.preventDefault()
           }}>
+          {/* The padding sits inside the scroller so the active option's forced-colors outline isn't clipped. */}
           <div
             id={historyListId}
             role="listbox"
             aria-label={t('settings.browser.history')}
-            className="max-h-80 overflow-y-auto">
+            className="max-h-82 overflow-y-auto p-1">
             {suggestions.map((visit, index) => (
               <Button
                 key={visit.url}
