@@ -85,6 +85,24 @@ describe('local-llm language model', () => {
     expect(parts.at(-1)).toMatchObject({ type: 'error' })
   })
 
+  it('cancels native inference when the reader disconnects without aborting the original signal', async () => {
+    const caller = new AbortController()
+    generate.mockImplementation(
+      (_modelId, _input, { signal }) =>
+        new Promise((_resolve, reject) =>
+          signal!.addEventListener('abort', () => reject(signal!.reason), { once: true })
+        )
+    )
+    const { stream } = await createLocalLlmProvider()
+      .languageModel('qwen3.5-4b-q4_k_m')
+      .doStream(callOptions({ abortSignal: caller.signal }))
+    const reader = stream.getReader()
+    await reader.read()
+    await reader.cancel('stopped')
+    expect(generate.mock.calls[0][2].signal?.reason).toBe('stopped')
+    expect(caller.signal.aborted).toBe(false)
+  })
+
   it('fails a prompt that cannot fit the context as a non-retryable request error', async () => {
     generate.mockRejectedValue(Object.assign(new Error('Prompt is too long'), { code: LLM_CONTEXT_OVERFLOW }))
 

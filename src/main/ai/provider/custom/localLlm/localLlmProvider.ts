@@ -54,6 +54,10 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
   }
 
   async doStream(options: LanguageModelV3CallOptions): Promise<LanguageModelV3StreamResult> {
+    const readerCancellation = new AbortController()
+    const abortSignal = options.abortSignal
+      ? AbortSignal.any([options.abortSignal, readerCancellation.signal])
+      : readerCancellation.signal
     const stream = new ReadableStream<LanguageModelV3StreamPart>({
       start: async (controller) => {
         let open: { type: LlmGenerateEvent['type']; id: string } | undefined
@@ -64,8 +68,9 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
         }
         try {
           const { result } = await this.generate(
-            options,
+            { ...options, abortSignal },
             (event) => {
+              if (readerCancellation.signal.aborted) return
               if (open?.type !== event.type) {
                 closeOpenPart()
                 open = { type: event.type, id: String(parts++) }
@@ -79,14 +84,17 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
             },
             (warnings) => controller.enqueue({ type: 'stream-start', warnings })
           )
+          if (readerCancellation.signal.aborted) return
           closeOpenPart()
           for (const part of toToolCallParts(result.toolCalls)) controller.enqueue(part)
           controller.enqueue({ type: 'finish', finishReason: toFinishReason(result), usage: toUsage(result) })
         } catch (error) {
+          if (readerCancellation.signal.aborted) return
           controller.enqueue({ type: 'error', error })
         }
         controller.close()
-      }
+      },
+      cancel: (reason) => readerCancellation.abort(reason)
     })
     return { stream }
   }
