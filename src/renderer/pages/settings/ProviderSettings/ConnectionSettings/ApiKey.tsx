@@ -112,7 +112,7 @@ export default function ApiKey({
                 <div
                   className={cn(
                     fieldClasses.inputGroup,
-                    'group/api-key transition-colors focus-within:border-ring focus-within:bg-accent/40 hover:border-border-strong hover:bg-accent/40'
+                    'group/api-key transition-colors has-[>button:focus-visible]:border-ring has-[>button:focus-visible]:outline-3 focus-within:bg-accent/40 hover:border-border-strong hover:bg-accent/40'
                   )}>
                   <button
                     type="button"

@@ -68,7 +68,10 @@ const CherryInSettings: FC<CherryInSettingsProps> = ({ providerId }) => {
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger
-        className={cn(fieldClasses.inputGroupBlock, 'group cursor-pointer justify-between text-left outline-none')}>
+        className={cn(
+          fieldClasses.inputGroupBlock,
+          'group cursor-pointer justify-between text-left focus-visible:border-ring'
+        )}>
         <span
           className={cn(
             fieldClasses.input,
