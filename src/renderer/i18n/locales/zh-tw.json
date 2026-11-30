@@ -4143,6 +4143,7 @@
   "richEditor.toolbar.image": "圖片",
   "richEditor.toolbar.inlineMath": "行內數學公式",
   "richEditor.toolbar.italic": "斜體",
+  "richEditor.toolbar.label": "文字格式",
   "richEditor.toolbar.link": "連結",
   "richEditor.toolbar.orderedList": "有序清單",
   "richEditor.toolbar.paragraph": "內文",

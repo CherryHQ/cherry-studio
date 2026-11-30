@@ -4187,6 +4187,7 @@
   "richEditor.toolbar.image": "Obraz",
   "richEditor.toolbar.inlineMath": "Wzór w tekście",
   "richEditor.toolbar.italic": "Kursywa",
+  "richEditor.toolbar.label": "Formatowanie tekstu",
   "richEditor.toolbar.link": "Link",
   "richEditor.toolbar.orderedList": "Lista numerowana",
   "richEditor.toolbar.paragraph": "Akapit",
