@@ -142,6 +142,15 @@ const TYPEAHEAD_RESET_MS = 500
 const TABBABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
+function isRenderedAndInteractive(node: HTMLElement): boolean {
+  for (let el: HTMLElement | null = node; el; el = el.parentElement) {
+    if (el.hidden || el.hasAttribute('inert') || el.getAttribute('aria-hidden') === 'true') return false
+    const style = el.ownerDocument.defaultView?.getComputedStyle(el)
+    if (style && (style.display === 'none' || style.visibility === 'hidden')) return false
+  }
+  return true
+}
+
 /**
  * Tab pressed while the menu shell itself holds focus (after a click on its padding). Radix cancels that key and
  * every item has tabIndex -1, so nothing would move. Send focus to the next (or previous) tabbable element
@@ -150,18 +159,26 @@ const TABBABLE_SELECTOR =
  */
 function leaveFromShell(shell: HTMLElement, backwards: boolean): boolean {
   if (!shell.id) return false
-  const opener = Array.from(document.querySelectorAll<HTMLElement>('[aria-controls]')).find(
+  const doc = shell.ownerDocument
+  const opener = Array.from(doc.querySelectorAll<HTMLElement>('[aria-controls]')).find(
     (node) => node.getAttribute('aria-controls') === shell.id
   )
   if (!opener) return false
-  const tabbables = Array.from(document.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR)).filter(
-    (node) => !shell.contains(node)
+  // Stay inside the dialog that owns the opener, and skip controls that are hidden (for example a retained
+  // background tab) or that cannot take focus, so a Tab never lands somewhere the user cannot see.
+  const scope = opener.closest<HTMLElement>('[role="dialog"], [role="alertdialog"], [aria-modal="true"]') ?? doc
+  const tabbables = Array.from(scope.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR)).filter(
+    (node) => !shell.contains(node) && !node.hasAttribute('data-radix-focus-guard') && isRenderedAndInteractive(node)
   )
   const index = tabbables.indexOf(opener)
-  const target = index === -1 ? undefined : tabbables[index + (backwards ? -1 : 1)]
-  if (!target) return false
-  target.focus()
-  return true
+  if (index === -1) return false
+  const candidates = backwards ? tabbables.slice(0, index).reverse() : tabbables.slice(index + 1)
+  for (const target of candidates) {
+    target.focus()
+    // Report success only when focus really moved, so the caller can fall back to the edge item.
+    if (doc.activeElement === target) return true
+  }
+  return false
 }
 
 function MenuList({ className, menu = false, role, onKeyDown, ref, ...props }: MenuListProps) {

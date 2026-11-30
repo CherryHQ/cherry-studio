@@ -354,6 +354,88 @@ describe('MenuList as the Popover content element', () => {
     }
   )
 
+  it('skips a retained hidden background control when leaving the menu with Tab from the padding', async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <Popover defaultOpen>
+          <PopoverTrigger aria-haspopup="menu">Open</PopoverTrigger>
+          <PopoverContent asChild>
+            <MenuList menu>
+              <MenuItem label="Alpha" />
+              <MenuItem label="Beta" />
+            </MenuList>
+          </PopoverContent>
+        </Popover>
+        <div style={{ display: 'none' }}>
+          <button type="button">Hidden Settings</button>
+        </div>
+        <div inert>
+          <button type="button">Inert control</button>
+        </div>
+        <button type="button">Visible After</button>
+      </>
+    )
+    const menu = screen.getByRole('menu')
+    await user.click(menu)
+
+    fireEvent.keyDown(menu, { key: 'Tab' })
+
+    expect(screen.getByRole('button', { name: 'Visible After' })).toHaveFocus()
+  })
+
+  it('falls back to the edge item when no control after the opener can take focus', async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <Popover defaultOpen>
+          <PopoverTrigger aria-haspopup="menu">Open</PopoverTrigger>
+          <PopoverContent asChild>
+            <MenuList menu>
+              <MenuItem label="Alpha" />
+              <MenuItem label="Beta" />
+            </MenuList>
+          </PopoverContent>
+        </Popover>
+        <div style={{ display: 'none' }}>
+          <button type="button">Hidden Settings</button>
+        </div>
+      </>
+    )
+    const menu = screen.getByRole('menu')
+    await user.click(menu)
+
+    fireEvent.keyDown(menu, { key: 'Tab' })
+
+    expect(screen.getByRole('menuitem', { name: 'Beta' })).toHaveFocus()
+  })
+
+  it('stays inside the dialog that owns the opener when leaving with Tab', async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <div role="dialog" aria-label="Owner">
+          <Popover defaultOpen>
+            <PopoverTrigger aria-haspopup="menu">Open</PopoverTrigger>
+            <PopoverContent asChild>
+              <MenuList menu>
+                <MenuItem label="Alpha" />
+              </MenuList>
+            </PopoverContent>
+          </Popover>
+          <button type="button">Inside After</button>
+        </div>
+        <button type="button">Outside After</button>
+      </>
+    )
+    const menu = screen.getByRole('menu')
+    await user.click(menu)
+
+    fireEvent.keyDown(menu, { key: 'Tab' })
+
+    expect(screen.getByRole('button', { name: 'Inside After' })).toHaveFocus()
+  })
+
   it('falls back to an edge item when the shell has no opener to leave from', async () => {
     const user = userEvent.setup()
     render(
