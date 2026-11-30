@@ -116,7 +116,10 @@ describe('DeepSeek v3 message trees', () => {
           ...message(1, null, 'USER', 'hi'),
           fragments: [
             { type: 'FILE', files: [null] },
-            { type: 'TOOL_SEARCH', results: ['bad'] }
+            { type: 'TOOL_SEARCH', results: ['bad'] },
+            { type: 'FILE', files: 'corrupt' },
+            { type: 'TOOL_SEARCH', queries: 'corrupt', results: 'corrupt' },
+            { type: 'TOOL_IMAGE_SEARCH', results: 'corrupt' }
           ]
         }
       ]
@@ -124,7 +127,27 @@ describe('DeepSeek v3 message trees', () => {
     expect(parsed.messages).toHaveLength(1)
     expect(parsed.messages[0].fragments).toEqual([
       expect.objectContaining({ type: 'UNKNOWN', originalType: 'FILE' }),
-      expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_SEARCH' })
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_SEARCH' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'FILE' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_SEARCH' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_IMAGE_SEARCH' })
+    ])
+  })
+  it('keeps missing array fields as valid empty fragments', () => {
+    const parsed = parseDeepseekConversation({
+      ...conversation(),
+      current_message_id: '1',
+      messages: [
+        {
+          ...message(1, null, 'USER', 'hi'),
+          fragments: [{ type: 'FILE' }, { type: 'TOOL_SEARCH' }, { type: 'TOOL_IMAGE_SEARCH' }]
+        }
+      ]
+    })
+    expect(parsed.messages[0].fragments).toEqual([
+      expect.objectContaining({ type: 'FILE', files: [] }),
+      expect.objectContaining({ type: 'TOOL_SEARCH', queries: [], results: [] }),
+      expect.objectContaining({ type: 'TOOL_IMAGE_SEARCH', results: [] })
     ])
   })
 })
