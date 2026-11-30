@@ -47,6 +47,10 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
   const locationOptionRefs = useRef(new Map<number, HTMLButtonElement>())
 
   const isDraftDirtyRef = useRef(false)
+  // Bumped on every edit, so a save that finishes after newer typing does not mark that typing as saved.
+  const draftRevisionRef = useRef(0)
+  // True while focus is handed back to the input after the list closes, so that focus does not reopen it.
+  const isRestoringLocationFocusRef = useRef(false)
   const activeSaveRequestsRef = useRef(0)
   const isJsonImportingRef = useRef(false)
   const isSelectingLocationRef = useRef(false)
@@ -76,11 +80,13 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
 
   const markDraftDirty = () => {
     isDraftDirtyRef.current = true
+    draftRevisionRef.current++
   }
 
   const apiKeyWebsite = provider?.websites?.apiKey
 
   const saveAuthConfig = async () => {
+    const savedRevision = draftRevisionRef.current
     activeSaveRequestsRef.current++
     try {
       await saveAuthConfigToServer({
@@ -92,13 +98,13 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
           clientEmail: localClientEmail
         }
       })
-      if (activeSaveRequestsRef.current === 1) {
+      if (activeSaveRequestsRef.current === 1 && draftRevisionRef.current === savedRevision) {
         isDraftDirtyRef.current = false
       }
     } catch (error) {
       logger.error('Failed to save Vertex AI auth config', { providerId, error })
       toast.error(t('settings.provider.save_failed'))
-      if (activeSaveRequestsRef.current === 1) {
+      if (activeSaveRequestsRef.current === 1 && draftRevisionRef.current === savedRevision) {
         isDraftDirtyRef.current = false
         resetLocalAuthConfig()
       }
@@ -271,6 +277,7 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
   const saveAuthConfigWithLocation = async (locationValue: string) => {
     const trimmedLocation = locationValue.trim()
     const previousLocation = localLocation
+    const savedRevision = draftRevisionRef.current
     activeSaveRequestsRef.current++
     try {
       await saveAuthConfigToServer({
@@ -282,7 +289,7 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
           clientEmail: localClientEmail
         }
       })
-      if (activeSaveRequestsRef.current === 1) {
+      if (activeSaveRequestsRef.current === 1 && draftRevisionRef.current === savedRevision) {
         isDraftDirtyRef.current = false
       }
     } catch (error) {
@@ -290,7 +297,7 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
       toast.error(t('settings.provider.save_failed'))
       // Only roll back location — do not clear credentials the user already confirmed.
       setLocalLocation(previousLocation)
-      if (activeSaveRequestsRef.current === 1) {
+      if (activeSaveRequestsRef.current === 1 && draftRevisionRef.current === savedRevision) {
         isDraftDirtyRef.current = false
       }
     } finally {
@@ -441,7 +448,9 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
                   setLocalLocation(e.target.value)
                 }}
                 onClick={() => setDropdownOpen(true)}
-                onFocus={() => setDropdownOpen(true)}
+                onFocus={() => {
+                  if (!isRestoringLocationFocusRef.current) setDropdownOpen(true)
+                }}
                 onBlur={() => {
                   if (!isSelectingLocationRef.current) {
                     void saveAuthConfig()
@@ -474,7 +483,12 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
               event.preventDefault()
               const active = document.activeElement
               if (!active || active === document.body || locationAnchorRef.current?.contains(active)) {
-                locationAnchorRef.current?.querySelector('input')?.focus()
+                isRestoringLocationFocusRef.current = true
+                try {
+                  locationAnchorRef.current?.querySelector('input')?.focus()
+                } finally {
+                  isRestoringLocationFocusRef.current = false
+                }
               }
             }}
             onPointerDownOutside={(event) => {

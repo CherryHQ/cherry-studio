@@ -12,17 +12,20 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
+const mocks = vi.hoisted(() => ({
+  authConfig: {
+    type: 'iam-gcp',
+    project: 'demo-project',
+    location: 'us-central1',
+    credentials: { privateKey: 'key', clientEmail: 'demo@example.com' }
+  },
+  updateAuthConfig: vi.fn()
+}))
+
 vi.mock('@renderer/hooks/useProvider', () => ({
   useProvider: () => ({ provider: { id: 'vertexai' } }),
-  useProviderAuthConfig: () => ({
-    data: {
-      type: 'iam-gcp',
-      project: 'demo-project',
-      location: 'us-central1',
-      credentials: { privateKey: 'key', clientEmail: 'demo@example.com' }
-    }
-  }),
-  useProviderMutations: () => ({ updateAuthConfig: vi.fn() })
+  useProviderAuthConfig: () => ({ data: mocks.authConfig }),
+  useProviderMutations: () => ({ updateAuthConfig: mocks.updateAuthConfig })
 }))
 
 vi.mock('@renderer/services/toast', () => ({
@@ -39,6 +42,8 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup()
+  mocks.updateAuthConfig.mockReset()
+  mocks.authConfig.location = 'us-central1'
 })
 
 const locationInput = () => screen.getByRole('combobox')
@@ -105,5 +110,42 @@ describe('VertexAiSettings location editable combobox', () => {
     expect(input).toHaveFocus()
     await user.keyboard('{ArrowDown}')
     expect(screen.getByRole('listbox')).toBeInTheDocument()
+  })
+
+  it('keeps the list closed after a preset is chosen from the chevron with focus starting on the body', async () => {
+    const user = userEvent.setup()
+    render(<VertexAiSettings providerId="vertexai" />)
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    expect(document.body).toHaveFocus()
+
+    await user.click(screen.getByRole('button', { name: 'settings.provider.vertex_ai.select_location' }))
+    const option = screen.getAllByRole('option')[1]
+    await user.click(option)
+
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(locationInput()).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('keeps a custom location typed while a preset save is pending when that save finishes and the config refetches', async () => {
+    const user = userEvent.setup()
+    let finishSave: () => void = () => {}
+    mocks.updateAuthConfig.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishSave = resolve
+        })
+    )
+    const { rerender } = render(<VertexAiSettings providerId="vertexai" />)
+    await user.click(locationInput())
+    await user.click(screen.getAllByRole('option')[1])
+    await user.clear(locationInput())
+    await user.type(locationInput(), 'my-region-1')
+
+    finishSave()
+    await Promise.resolve()
+    mocks.authConfig.location = 'europe-west4'
+    rerender(<VertexAiSettings providerId="vertexai" />)
+
+    expect(locationInput()).toHaveValue('my-region-1')
   })
 })
