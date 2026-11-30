@@ -461,78 +461,97 @@ describe('DynamicVirtualList', () => {
       }
     })
 
-    it('reuses cached scroll offset on reconnect and skips/defers reconnect scrollTo', () => {
+    it('defers reconnect scrollTo, cancels stale reconnect rAFs on explicit scroll or detach, and reconciles clamped scrollTop', () => {
       render(
-        <DynamicVirtualList list={[{ id: 1 }, { id: 2 }, { id: 3 }]} estimateSize={() => 40}>
+        <DynamicVirtualList list={[{ id: 1 }, { id: 2 }, { id: 3 }]} estimateSize={() => 40} initialOffset={120}>
           {(item) => <div>{item.id}</div>}
         </DynamicVirtualList>
       )
 
       const options = mocks.useVirtualizer.mock.calls.at(-1)?.[0]
-      const observeElementOffset = options?.observeElementOffset as
-        | ((
-            instance: {
-              scrollElement: HTMLElement | null
-              options: { horizontal?: boolean; isScrollingResetDelay?: number }
-            },
-            cb: (offset: number, isScrolling: boolean) => void
-          ) => (() => void) | undefined)
-        | undefined
+      expect(options?.observeElementOffset).toBeUndefined()
+      expect(options?.initialOffset).toBe(120)
+
       const scrollToFn = options?.scrollToFn as
         | ((
             offset: number,
             opts: { adjustments?: number; behavior?: ScrollBehavior },
-            instance: { scrollElement: HTMLElement | null; options: { horizontal?: boolean } }
+            instance: { scrollElement: HTMLElement | null; options: { horizontal?: boolean; isRtl?: boolean } }
           ) => void)
         | undefined
-      expect(observeElementOffset).toBeTypeOf('function')
+      const observeElementRect = options?.observeElementRect as
+        | ((
+            instance: { scrollElement: HTMLElement | null },
+            cb: (rect: { width: number; height: number }) => void
+          ) => (() => void) | undefined)
+        | undefined
       expect(scrollToFn).toBeTypeOf('function')
 
       const el = document.createElement('div')
-      const currentScrollTop = 120
-      const scrollTopGetter = vi.fn(() => currentScrollTop)
-      Object.defineProperty(el, 'scrollTop', { get: scrollTopGetter, configurable: true })
-      const scrollToSpy = vi.fn()
-      el.scrollTo = scrollToSpy
+      let currentScrollTop = 0
+      Object.defineProperty(el, 'scrollTop', {
+        get: () => currentScrollTop,
+        set: (val: number) => {
+          currentScrollTop = val
+        },
+        configurable: true
+      })
+      const scrollToSpy = vi.fn(({ top }: { top?: number }) => {
+        if (top !== undefined) currentScrollTop = top
+      })
+      el.scrollTo = scrollToSpy as unknown as typeof el.scrollTo
 
-      const cb1 = vi.fn()
-      const stop1 = observeElementOffset!({ scrollElement: el, options: { horizontal: false } }, cb1)
-      expect(cb1).toHaveBeenCalledWith(120, false)
-      expect(scrollTopGetter).toHaveBeenCalledTimes(1)
-      stop1?.()
-
-      // Reconnect must reuse cached offset without reading scrollTop again
-      const cb2 = vi.fn()
-      const stop2 = observeElementOffset!({ scrollElement: el, options: { horizontal: false } }, cb2)
-      expect(cb2).toHaveBeenCalledWith(120, false)
-      expect(scrollTopGetter).toHaveBeenCalledTimes(1)
-      stop2?.()
+      const instance = { scrollElement: el, options: { horizontal: false } }
 
       // _willUpdate pass (adjustments/behavior undefined) with offset=0 skips scrollTo completely
-      const instance = { scrollElement: el, options: { horizontal: false } }
       scrollToFn!(0, { adjustments: undefined, behavior: undefined }, instance)
       expect(scrollToSpy).not.toHaveBeenCalled()
 
-      // _willUpdate pass with offset>0 defers scrollTo into rAF
-      const rafCallbacks: FrameRequestCallback[] = []
+      const pendingRafs = new Map<number, FrameRequestCallback>()
+      let nextRafId = 1
       const rafSpy = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => {
-        rafCallbacks.push(cb)
-        return rafCallbacks.length
+        const id = nextRafId++
+        pendingRafs.set(id, cb)
+        return id
       })
+      const cancelRafSpy = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation((id) => {
+        pendingRafs.delete(id)
+      })
+
       try {
+        // Explicit scrollTo cancels any pending reconnect rAF so stale offset never overwrites it
         scrollToFn!(200, { adjustments: undefined, behavior: undefined }, instance)
-        expect(scrollToSpy).not.toHaveBeenCalled()
-        expect(rafCallbacks).toHaveLength(1)
-        rafCallbacks[0](0)
-        expect(scrollToSpy).toHaveBeenCalledWith({ top: 200, behavior: undefined })
+        expect(pendingRafs.size).toBe(1)
+
+        scrollToFn!(240, { adjustments: 0, behavior: 'auto' }, instance)
+        expect(cancelRafSpy).toHaveBeenCalledTimes(1)
+        expect(pendingRafs.size).toBe(0)
+        expect(currentScrollTop).toBe(240)
+
+        // Clamped reconnect scroll (e.g. content shrank while hidden so scrollTo clamps 500 -> 0) dispatches 'scroll' to reconcile Virtualizer
+        currentScrollTop = 0
+        scrollToSpy.mockImplementationOnce(() => {
+          currentScrollTop = 0
+        })
+        const scrollEventSpy = vi.fn()
+        el.addEventListener('scroll', scrollEventSpy)
+
+        scrollToFn!(500, { adjustments: undefined, behavior: undefined }, instance)
+        const [rafCb] = [...pendingRafs.values()]
+        pendingRafs.clear()
+        rafCb(0)
+        expect(scrollEventSpy).toHaveBeenCalledTimes(1)
+
+        // Detach cleanup cancels pending reconnect rAF
+        const stopRect = observeElementRect!(instance, vi.fn())
+        scrollToFn!(300, { adjustments: undefined, behavior: undefined }, instance)
+        expect(pendingRafs.size).toBe(1)
+        stopRect?.()
+        expect(pendingRafs.size).toBe(0)
       } finally {
         rafSpy.mockRestore()
+        cancelRafSpy.mockRestore()
       }
-
-      // Explicit scrollTo calls execute synchronously
-      scrollToSpy.mockClear()
-      scrollToFn!(240, { adjustments: 0, behavior: 'auto' }, instance)
-      expect(scrollToSpy).toHaveBeenCalledWith({ top: 240, behavior: 'auto' })
     })
   })
 })

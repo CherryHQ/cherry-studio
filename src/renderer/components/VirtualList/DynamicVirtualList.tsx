@@ -13,60 +13,42 @@ import { ScrollArea } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 const cachedElementRects = new WeakMap<Element, Rect>()
-const cachedElementOffsets = new WeakMap<Element, number>()
+const pendingReconnectScrollRafs = new WeakMap<object, number>()
 
-function readScrollOffset(element: Element, horizontal?: boolean): number {
-  return horizontal ? element.scrollLeft : element.scrollTop
-}
-
-// Reuse last measured scroll offset across Activity reconnects instead of re-reading scrollTop synchronously.
-function observeDynamicVirtualListElementOffset<TScrollElement extends Element | Window, TItemElement extends Element>(
-  instance: Virtualizer<TScrollElement, TItemElement>,
-  cb: (offset: number, isScrolling: boolean) => void
-): (() => void) | undefined {
-  const element = instance.scrollElement
-  if (!(element instanceof Element)) return undefined
-
-  const horizontal = instance.options.horizontal
-  const cached = cachedElementOffsets.get(element)
-  if (cached !== undefined) {
-    cb(cached, false)
-  } else {
-    const initial = readScrollOffset(element, horizontal)
-    cachedElementOffsets.set(element, initial)
-    cb(initial, false)
-  }
-
-  let timeoutId: ReturnType<typeof setTimeout> | undefined
-  const onScroll = () => {
-    const next = readScrollOffset(element, instance.options.horizontal)
-    cachedElementOffsets.set(element, next)
-    cb(next, true)
-    if (timeoutId !== undefined) clearTimeout(timeoutId)
-    timeoutId = setTimeout(() => {
-      timeoutId = undefined
-      cb(next, false)
-    }, instance.options.isScrollingResetDelay ?? 150)
-  }
-
-  element.addEventListener('scroll', onScroll, { passive: true })
-  return () => {
-    if (timeoutId !== undefined) clearTimeout(timeoutId)
-    element.removeEventListener('scroll', onScroll)
+function cancelPendingReconnectScroll(instance: object): void {
+  const rafId = pendingReconnectScrollRafs.get(instance)
+  if (rafId !== undefined) {
+    cancelAnimationFrame(rafId)
+    pendingReconnectScrollRafs.delete(instance)
   }
 }
 
 // Virtualizer._willUpdate calls scrollToFn with { adjustments: undefined, behavior: undefined } on Activity reappear.
-function scrollDynamicVirtualListElement<TScrollElement extends Element | Window, TItemElement extends Element>(
+function scrollDynamicVirtualListElement<TScrollElement extends Element, TItemElement extends Element>(
   offset: number,
   options: { adjustments?: number; behavior?: ScrollBehavior },
   instance: Virtualizer<TScrollElement, TItemElement>
 ): void {
+  cancelPendingReconnectScroll(instance)
+
   if (options.adjustments === undefined && options.behavior === undefined) {
     if (offset === 0) return
-    requestAnimationFrame(() => elementScroll(offset, options, instance))
+    const rafId = requestAnimationFrame(() => {
+      pendingReconnectScrollRafs.delete(instance)
+      const element = instance.scrollElement
+      if (!element) return
+      elementScroll(offset, options, instance)
+      const actualOffset = instance.options.horizontal
+        ? element.scrollLeft * (instance.options.isRtl ? -1 : 1)
+        : element.scrollTop
+      if (Math.abs(actualOffset - offset) > 1) {
+        element.dispatchEvent(new Event('scroll'))
+      }
+    })
+    pendingReconnectScrollRafs.set(instance, rafId)
     return
   }
+
   elementScroll(offset, options, instance)
 }
 
@@ -77,12 +59,12 @@ function readNonZeroElementRect(element: Element): Rect | null {
 }
 
 // Skip synchronous offsetWidth/offsetHeight layout reads on Activity reappear when a valid size is already cached.
-function observeDynamicVirtualListElementRect<TScrollElement extends Element | Window, TItemElement extends Element>(
+function observeDynamicVirtualListElementRect<TScrollElement extends Element, TItemElement extends Element>(
   instance: Virtualizer<TScrollElement, TItemElement>,
   cb: (rect: Rect) => void
 ): (() => void) | undefined {
   const element = instance.scrollElement
-  if (!(element instanceof Element)) return undefined
+  if (!element) return undefined
 
   const cached = cachedElementRects.get(element)
   if (cached) {
@@ -108,7 +90,11 @@ function observeDynamicVirtualListElementRect<TScrollElement extends Element | W
   }
 
   const ResizeObserverCtor = element.ownerDocument?.defaultView?.ResizeObserver ?? globalThis.ResizeObserver
-  if (!ResizeObserverCtor) return undefined
+  if (!ResizeObserverCtor) {
+    return () => {
+      cancelPendingReconnectScroll(instance)
+    }
+  }
 
   const observer = new ResizeObserverCtor((entries) => {
     const entry = entries[entries.length - 1]
@@ -128,6 +114,7 @@ function observeDynamicVirtualListElementRect<TScrollElement extends Element | W
 
   observer.observe(element)
   return () => {
+    cancelPendingReconnectScroll(instance)
     if (rafId !== 0) {
       cancelAnimationFrame(rafId)
       rafId = 0
@@ -475,7 +462,6 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
     estimateSize,
     rangeExtractor: resolvedRangeExtractor,
     observeElementRect: restOptions.observeElementRect ?? observeDynamicVirtualListElementRect,
-    observeElementOffset: restOptions.observeElementOffset ?? observeDynamicVirtualListElementOffset,
     scrollToFn: restOptions.scrollToFn ?? scrollDynamicVirtualListElement
   })
   const previousListLengthRef = useRef(list.length)

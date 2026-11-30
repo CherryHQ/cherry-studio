@@ -485,4 +485,59 @@ describe('TabRouter primary route keep-alive', () => {
     rerender(<TabRouter tab={tab('main-tab', '/app/chat?topicId=t2')} isActive onUrlChange={() => {}} />)
     await waitFor(() => expect(screen.getByText('/app/chat?topicId=t2')).toBeInTheDocument())
   })
+
+  it('intercepts in-router cross-slot navigate() before committing foreign routes so originating slot state stays intact', async () => {
+    let agentsMountCount = 0
+    function CrossSlotChatPage() {
+      const navigate = useNavigate()
+      return (
+        <div>
+          <RouteStateProbe label="chat" />
+          <button
+            type="button"
+            onClick={() => void navigate({ to: '/app/agents', search: { sessionId: 's-from-chat' } as never })}>
+            Jump to agents
+          </button>
+        </div>
+      )
+    }
+    function TrackedAgentsPage() {
+      React.useEffect(() => {
+        agentsMountCount += 1
+      }, [])
+      return <RouteStateProbe label="agents" />
+    }
+
+    knobs.renderPage = (url) => {
+      if (url.startsWith('/app/chat')) return <CrossSlotChatPage />
+      if (url.startsWith('/app/agents')) return <TrackedAgentsPage />
+      return null
+    }
+
+    const onUrlChange = vi.fn()
+    const { rerender } = render(
+      <TabRouter tab={tab('main-tab', '/app/chat?topicId=t1')} isActive onUrlChange={onUrlChange} />
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Increment chat' }))
+    expect(screen.getByTestId('probe-chat')).toHaveAttribute('data-count', '1')
+
+    onUrlChange.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to agents' }))
+
+    await waitFor(() => expect(screen.getByTestId('probe-agents')).toBeInTheDocument())
+    expect(onUrlChange).toHaveBeenCalledWith('/app/agents?sessionId=s-from-chat')
+    // Originating chat slot was hidden in place without unmounting or mounting Agents inside it
+    expect(screen.getByTestId('probe-chat')).toHaveAttribute('data-count', '1')
+    expect(agentsMountCount).toBe(1)
+
+    // Bare revisit with trailing `?` also restores `/app/chat?topicId=t1`
+    rerender(
+      <TabRouter tab={tab('main-tab', '/app/agents?sessionId=s-from-chat')} isActive onUrlChange={onUrlChange} />
+    )
+    onUrlChange.mockClear()
+    rerender(<TabRouter tab={tab('main-tab', '/app/chat?')} isActive onUrlChange={onUrlChange} />)
+    await waitFor(() => expect(onUrlChange).toHaveBeenCalledWith('/app/chat?topicId=t1'))
+    expect(screen.getByTestId('probe-chat')).toHaveAttribute('data-count', '1')
+  })
 })

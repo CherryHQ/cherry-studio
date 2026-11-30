@@ -97,11 +97,18 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
   /** Scroll anchoring state: first-turn identity and count spot prepends and
    * appends; `pinned` says the user left the strip on the newest ticks, so
    * inset/viewport changes re-pin it (a manual scroll clears the pin). */
-  const scrollAnchorRef = useRef<{ firstId: string | null; count: number; entered: boolean; pinned: boolean }>({
+  const scrollAnchorRef = useRef<{
+    firstId: string | null
+    count: number
+    entered: boolean
+    pinned: boolean
+    scrollTop: number
+  }>({
     firstId: null,
     count: 0,
     entered: false,
-    pinned: true
+    pinned: true,
+    scrollTop: 0
   })
   const latestClientYRef = useRef<number | null>(null)
   const animationFrameRef = useRef<number | null>(null)
@@ -267,10 +274,12 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
 
   const handleScroll = (event: ReactUIEvent<HTMLDivElement>) => {
     const el = event.currentTarget
+    if (el.scrollHeight === 0 && el.clientHeight === 0) return
     // Recompute the pin on every scroll: a resize re-pin below only fires while
     // the strip is on the newest ticks, so deliberate positions survive.
     const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
     scrollAnchorRef.current.pinned = maxScroll - el.scrollTop <= 1
+    scrollAnchorRef.current.scrollTop = el.scrollTop
     setScrollTop(el.scrollTop)
   }
 
@@ -313,14 +322,15 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
       if (el) {
         const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
         const currentScrollTop = el.scrollTop
-        let target = currentScrollTop
+        const baseScrollTop = anchor.entered ? anchor.scrollTop : currentScrollTop
+        let target = Math.min(maxScroll, baseScrollTop)
         const added = turnCount - anchor.count
         if (!anchor.entered) {
           anchor.entered = true
           anchor.pinned = true
         } else if (added > 0 && firstTurnId !== anchor.firstId) {
-          target += added * RAIL_TICK_PITCH_PX
-        } else if (added > 0 && maxScroll - currentScrollTop <= added * RAIL_TICK_PITCH_PX + 1) {
+          target = Math.min(maxScroll, baseScrollTop + added * RAIL_TICK_PITCH_PX)
+        } else if (added > 0 && maxScroll - baseScrollTop <= added * RAIL_TICK_PITCH_PX + 1) {
           anchor.pinned = true
         }
         if (anchor.pinned) target = maxScroll
@@ -328,6 +338,7 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
           el.scrollTop = target
           target = el.scrollTop
         }
+        anchor.scrollTop = target
         setScrollTop(target)
       }
       anchor.firstId = firstTurnId

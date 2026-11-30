@@ -1,5 +1,5 @@
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
-import { Activity, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Activity, useCallback, useEffect, useRef, useState } from 'react'
 
 import { DialogPortalContainerProvider, PortalContainerProvider } from '@cherrystudio/ui'
 import { CommandFocusScope } from '@renderer/components/command'
@@ -7,23 +7,49 @@ import { RouteErrorFallback } from '@renderer/components/layout/RouteErrorFallba
 import { TabIdProvider } from '@renderer/components/layout/TabIdProvider'
 import { routeTree } from '@renderer/routeTree.gen'
 import type { AppRouter } from '@renderer/types/router'
+import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
+import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
 
-type KeepAliveRouteSlot = 'chat' | 'agents'
-type RouteSlot = KeepAliveRouteSlot | 'default'
-
-const getRouteSlot = (url: string): RouteSlot => {
-  const pathname = url.split('?')[0]?.split('#')[0] ?? ''
-  if (pathname === '/app/chat') return 'chat'
-  if (pathname === '/app/agents') return 'agents'
-  return 'default'
+export interface TabKeepAliveRoute {
+  readonly id: string
+  readonly path: string
 }
 
-const isBareKeepAliveUrl = (url: string): boolean => url === '/app/chat' || url === '/app/agents'
+const DEFAULT_ROUTE_SLOT = 'default'
+
+const DEFAULT_KEEP_ALIVE_ROUTES: readonly TabKeepAliveRoute[] = Object.entries(CONVERSATION_ROUTES).map(
+  ([id, route]) => ({ id, path: route.path })
+)
+
+const resolveRouteSlot = (url: string, keepAliveRoutes: readonly TabKeepAliveRoute[]): string => {
+  const parsed = parseAppRouteUrl(url)
+  if (!parsed) return DEFAULT_ROUTE_SLOT
+  const matched = keepAliveRoutes.find((route) => route.path === parsed.pathname)
+  return matched ? matched.id : DEFAULT_ROUTE_SLOT
+}
+
+const isBareKeepAliveUrl = (url: string, keepAliveRoutes: readonly TabKeepAliveRoute[]): boolean => {
+  const parsed = parseAppRouteUrl(url)
+  if (!parsed) return false
+  return (
+    keepAliveRoutes.some((route) => route.path === parsed.pathname) &&
+    parsed.searchParams.size === 0 &&
+    (parsed.hash === '' || parsed.hash === '#')
+  )
+}
 
 const navigateRouterToHref = (router: AppRouter, href: string): Promise<void> => {
-  // Parse the query separately because search validation can lose parameters
+  // Parse query and hash separately because search validation can lose parameters
   // when the query is passed inside `to`.
+  const parsed = parseAppRouteUrl(href)
+  if (parsed) {
+    return router.navigate({
+      to: parsed.pathname,
+      search: parsed.searchParams.size > 0 ? Object.fromEntries(parsed.searchParams) : undefined,
+      hash: parsed.hash ? parsed.hash.slice(1) : undefined
+    })
+  }
   const [pathname, search] = href.split('?')
   return router.navigate({
     to: pathname,
@@ -33,8 +59,8 @@ const navigateRouterToHref = (router: AppRouter, href: string): Promise<void> =>
 
 // The annotation keeps this in step with the registered `AppRouter`: options that change the
 // router's type fail here instead of silently diverging from what pages are typed against.
-const createTabRouter = (url: string): AppRouter =>
-  createRouter({
+const createTabRouter = (url: string, interceptCrossSlotHref?: (href: string) => boolean): AppRouter => {
+  const router: AppRouter = createRouter({
     routeTree,
     history: createMemoryHistory({ initialEntries: [url] }),
     // defaultErrorComponent contains a route render error to its tab; without it the
@@ -42,58 +68,70 @@ const createTabRouter = (url: string): AppRouter =>
     defaultErrorComponent: RouteErrorFallback
   })
 
+  if (interceptCrossSlotHref) {
+    const originalCommitLocation = router.commitLocation.bind(router)
+    router.commitLocation = async (commitOpts) => {
+      if (interceptCrossSlotHref(commitOpts.href)) {
+        return
+      }
+      return originalCommitLocation(commitOpts)
+    }
+  }
+
+  return router
+}
+
 interface TabRouteSlotProps {
   tabId: string
-  slot: RouteSlot
+  slot: string
+  keepAliveRoutes: readonly TabKeepAliveRoute[]
   initialUrl: string
   targetUrl?: string
   isActive: boolean
   isSlotSelected: boolean
   startCovered: boolean
   onSlotUrlChange: (url: string) => void
+  onCrossSlotNavigate: (url: string) => void
 }
 
 const TabRouteSlot = ({
   tabId,
   slot,
+  keepAliveRoutes,
   initialUrl,
   targetUrl,
   isActive,
   isSlotSelected,
   startCovered,
-  onSlotUrlChange
+  onSlotUrlChange,
+  onCrossSlotNavigate
 }: TabRouteSlotProps) => {
-  // Create independent router instance per tab slot (only once per slot lifetime)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const router = useMemo(() => createTabRouter(initialUrl), [tabId, slot])
-  const [isResolving, setIsResolving] = useState(startCovered)
-  const lastOwnHrefRef = useRef(initialUrl)
-  const revertingCrossSlotRef = useRef(false)
+  const keepAliveRoutesRef = useRef(keepAliveRoutes)
   const isSlotSelectedRef = useRef(isSlotSelected)
   const targetUrlRef = useRef(targetUrl)
   const onSlotUrlChangeRef = useRef(onSlotUrlChange)
+  const onCrossSlotNavigateRef = useRef(onCrossSlotNavigate)
+  keepAliveRoutesRef.current = keepAliveRoutes
   isSlotSelectedRef.current = isSlotSelected
   targetUrlRef.current = targetUrl
   onSlotUrlChangeRef.current = onSlotUrlChange
+  onCrossSlotNavigateRef.current = onCrossSlotNavigate
+
+  // Each TabRouteSlot is keyed by `${tabId}:${slot}`, so lazy state creates one router per slot lifetime.
+  const [router] = useState(() =>
+    createTabRouter(initialUrl, (nextHref) => {
+      if (resolveRouteSlot(nextHref, keepAliveRoutesRef.current) === slot) {
+        return false
+      }
+      onCrossSlotNavigateRef.current(nextHref)
+      return true
+    })
+  )
+  const [isResolving, setIsResolving] = useState(startCovered)
 
   useEffect(() => {
     const syncResolvedState = () => {
       const nextHref = router.state.location.href
-      if (revertingCrossSlotRef.current) {
-        revertingCrossSlotRef.current = false
-        lastOwnHrefRef.current = nextHref
-        setIsResolving(false)
-        return
-      }
-
-      if (slot !== 'default' && getRouteSlot(nextHref) !== slot) {
-        onSlotUrlChangeRef.current(nextHref)
-        revertingCrossSlotRef.current = true
-        void navigateRouterToHref(router, lastOwnHrefRef.current)
-        return
-      }
-
-      lastOwnHrefRef.current = nextHref
       setIsResolving(false)
       if (isSlotSelectedRef.current && nextHref !== targetUrlRef.current) {
         onSlotUrlChangeRef.current(nextHref)
@@ -105,7 +143,7 @@ const TabRouteSlot = ({
       setIsResolving(false)
     }
     return unsubscribeResolved
-  }, [router, slot, targetUrl])
+  }, [router, targetUrl])
 
   useEffect(() => {
     if (!isSlotSelected || !targetUrl) return
@@ -117,9 +155,14 @@ const TabRouteSlot = ({
       return
     }
 
-    // Returning to `/app/chat` or `/app/agents` from another primary nav entry restores the
+    // Returning to a bare keep-alive route from another primary nav entry restores the
     // keep-alive slot's existing conversation URL instead of overwriting it with bare defaults.
-    if (slot !== 'default' && isBareKeepAliveUrl(targetUrl) && getRouteSlot(currentHref) === slot) {
+    if (
+      slot !== DEFAULT_ROUTE_SLOT &&
+      router.state.status === 'idle' &&
+      isBareKeepAliveUrl(targetUrl, keepAliveRoutes) &&
+      resolveRouteSlot(currentHref, keepAliveRoutes) === slot
+    ) {
       setIsResolving(false)
       onSlotUrlChangeRef.current(currentHref)
       return
@@ -127,7 +170,7 @@ const TabRouteSlot = ({
 
     setIsResolving(true)
     void navigateRouterToHref(router, targetUrl)
-  }, [isSlotSelected, router, slot, targetUrl])
+  }, [isSlotSelected, keepAliveRoutes, router, slot, targetUrl])
 
   const contentRef = useRef<HTMLElement | null>(null)
   const [tabPortalContainer, setTabPortalContainer] = useState<HTMLElement | null>(null)
@@ -172,45 +215,67 @@ interface TabRouterProps {
   tab: Tab
   isActive: boolean
   onUrlChange: (url: string) => void
+  keepAliveRoutes?: readonly TabKeepAliveRoute[]
 }
 
 /**
- * TabRouter - Independent MemoryRouter per Tab, with Activity KeepAlive for primary routes
+ * TabRouter - Independent MemoryRouter per Tab, with Activity KeepAlive for configured routes
  *
- * Keeps `/app/chat` and `/app/agents` mounted per tab via React 19's `Activity` once visited
+ * Keeps configured primary routes mounted per tab via React 19's `Activity` once visited
  * so single-tab switching between primary workspaces toggles visibility rather than unmounting
- * and rebuilding the entire tree. Non-primary routes still share a single `'default'` slot.
+ * and rebuilding the entire tree. Non-keep-alive routes share a single `'default'` slot.
  */
 type KeepAliveSlotEntry = {
   initialUrl: string
   startCovered: boolean
 }
 
-export const TabRouter = ({ tab, isActive, onUrlChange }: TabRouterProps) => {
-  const activeSlot = getRouteSlot(tab.url)
-  const [keepAliveSlots, setKeepAliveSlots] = useState<Partial<Record<KeepAliveRouteSlot, KeepAliveSlotEntry>>>(() =>
-    activeSlot === 'default' ? {} : { [activeSlot]: { initialUrl: tab.url, startCovered: false } }
+export const TabRouter = ({
+  tab,
+  isActive,
+  onUrlChange,
+  keepAliveRoutes = DEFAULT_KEEP_ALIVE_ROUTES
+}: TabRouterProps) => {
+  const [pendingCrossSlotUrl, setPendingCrossSlotUrl] = useState<{ baseTabUrl: string; nextUrl: string } | null>(null)
+  const effectiveUrl =
+    pendingCrossSlotUrl && pendingCrossSlotUrl.baseTabUrl === tab.url ? pendingCrossSlotUrl.nextUrl : tab.url
+  const activeSlot = resolveRouteSlot(effectiveUrl, keepAliveRoutes)
+  const [keepAliveSlots, setKeepAliveSlots] = useState<Record<string, KeepAliveSlotEntry>>(() =>
+    activeSlot === DEFAULT_ROUTE_SLOT ? {} : { [activeSlot]: { initialUrl: effectiveUrl, startCovered: false } }
   )
-  const lastInternalUrlRef = useRef<string | null>(null)
 
-  if (activeSlot !== 'default' && !keepAliveSlots[activeSlot]) {
-    const startCovered = lastInternalUrlRef.current !== tab.url
+  if (pendingCrossSlotUrl && pendingCrossSlotUrl.baseTabUrl !== tab.url) {
+    setPendingCrossSlotUrl(null)
+  }
+
+  if (activeSlot !== DEFAULT_ROUTE_SLOT && !keepAliveSlots[activeSlot]) {
+    const isInternalCrossSlot = pendingCrossSlotUrl?.nextUrl === effectiveUrl
     setKeepAliveSlots((prev) =>
-      prev[activeSlot] ? prev : { ...prev, [activeSlot]: { initialUrl: tab.url, startCovered } }
+      prev[activeSlot]
+        ? prev
+        : { ...prev, [activeSlot]: { initialUrl: effectiveUrl, startCovered: !isInternalCrossSlot } }
     )
   }
 
   const handleSlotUrlChange = useCallback(
     (nextUrl: string) => {
-      lastInternalUrlRef.current = nextUrl
+      setPendingCrossSlotUrl((prev) => (prev ? { baseTabUrl: prev.baseTabUrl, nextUrl } : null))
       onUrlChange(nextUrl)
     },
     [onUrlChange]
   )
 
+  const handleCrossSlotNavigate = useCallback(
+    (nextUrl: string) => {
+      setPendingCrossSlotUrl({ baseTabUrl: tab.url, nextUrl })
+      onUrlChange(nextUrl)
+    },
+    [onUrlChange, tab.url]
+  )
+
   return (
     <>
-      {(['chat', 'agents'] as const).map((slot) => {
+      {keepAliveRoutes.map(({ id: slot }) => {
         const entry = keepAliveSlots[slot]
         if (!entry) return null
         const isSlotSelected = activeSlot === slot
@@ -220,26 +285,30 @@ export const TabRouter = ({ tab, isActive, onUrlChange }: TabRouterProps) => {
             key={`${tab.id}:${slot}`}
             tabId={tab.id}
             slot={slot}
+            keepAliveRoutes={keepAliveRoutes}
             initialUrl={entry.initialUrl}
-            targetUrl={isSlotSelected ? tab.url : undefined}
+            targetUrl={isSlotSelected ? effectiveUrl : undefined}
             isActive={isActive && isSlotSelected}
             isSlotSelected={isSlotSelected}
             startCovered={entry.startCovered}
             onSlotUrlChange={handleSlotUrlChange}
+            onCrossSlotNavigate={handleCrossSlotNavigate}
           />
         )
       })}
-      {activeSlot === 'default' && (
+      {activeSlot === DEFAULT_ROUTE_SLOT && (
         <TabRouteSlot
-          key={`${tab.id}:default`}
+          key={`${tab.id}:${DEFAULT_ROUTE_SLOT}`}
           tabId={tab.id}
-          slot="default"
-          initialUrl={tab.url}
-          targetUrl={tab.url}
+          slot={DEFAULT_ROUTE_SLOT}
+          keepAliveRoutes={keepAliveRoutes}
+          initialUrl={effectiveUrl}
+          targetUrl={effectiveUrl}
           isActive={isActive}
           isSlotSelected
           startCovered={false}
           onSlotUrlChange={handleSlotUrlChange}
+          onCrossSlotNavigate={handleCrossSlotNavigate}
         />
       )}
     </>
