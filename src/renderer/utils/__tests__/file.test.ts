@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   anyFileExt,
+  excludeFileExt,
   formatFileSize,
   getFileDirectory,
   getFileExtension,
@@ -73,6 +74,13 @@ describe('file', () => {
       expect(result).toBe('.')
     })
 
+    it.each(['/work/v2.1/README', 'C:\\work\\v2.1\\README'])(
+      'treats %s as extensionless even when its parent directory contains a dot',
+      (filePath) => {
+        expect(getFileExtension(filePath)).toBe('.')
+      }
+    )
+
     it('should handle hidden files with extension', () => {
       // 验证带有扩展名的隐藏文件
       const filePath = '.config.json'
@@ -133,6 +141,12 @@ describe('file', () => {
       expect(formatFileSize(2.5 * 1024 ** 3)).toBe('2.5 GB')
     })
 
+    it('carries a rounded size into the next unit', () => {
+      expect(formatFileSize(1024 ** 2 - 513)).toBe('1023 KB')
+      expect(formatFileSize(1024 ** 2 - 512)).toBe('1.0 MB')
+      expect(formatFileSize(1024 ** 3 - 1)).toBe('1.0 GB')
+    })
+
     it('caps the unit at TB', () => {
       expect(formatFileSize(2048 * 1024 ** 4)).toBe('2048 TB')
     })
@@ -176,6 +190,13 @@ describe('file', () => {
       // format must not be rejected on a caller that never reads the bytes.
       expect(await isSupportedFile('/tmp/weights.onnx', new Set([anyFileExt]))).toBe(true)
     })
+
+    it('rejects explicitly excluded extensions even when the wildcard is present', async () => {
+      const supportExts = new Set([anyFileExt, excludeFileExt('.png'), excludeFileExt('.mp3')])
+      expect(await isSupportedFile('/tmp/photo.PNG', supportExts)).toBe(false)
+      expect(await isSupportedFile('/tmp/clip.mp3', supportExts)).toBe(false)
+      expect(await isSupportedFile('/tmp/data.sqlite', supportExts)).toBe(true)
+    })
   })
 
   describe('isSupportedExtension', () => {
@@ -191,6 +212,12 @@ describe('file', () => {
 
     it('accepts an unlisted extension when the allowlist carries the wildcard', () => {
       expect(isSupportedExtension('.avif', ['.png', anyFileExt])).toBe(true)
+    })
+
+    it('rejects explicitly excluded extensions even when the wildcard is present', () => {
+      const supportExts = [anyFileExt, excludeFileExt('.png')]
+      expect(isSupportedExtension('.PNG', supportExts)).toBe(false)
+      expect(isSupportedExtension('.sqlite', supportExts)).toBe(true)
     })
 
     it('rejects an extensionless name without the wildcard', () => {

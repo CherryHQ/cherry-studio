@@ -123,6 +123,7 @@ export default defineConfig({
           alias: {
             '@shared': resolve('src/shared'),
             '@cherrystudio/ai-core/contextOverflow': resolve('packages/aiCore/src/contextOverflow.ts'),
+            '@cherrystudio/provider-registry/data': resolve('packages/provider-registry/src/bundled-catalog'),
             '@cherrystudio/provider-registry/node': resolve('packages/provider-registry/src/registry-loader'),
             '@cherrystudio/provider-registry': resolve('packages/provider-registry/src'),
             '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
@@ -165,6 +166,7 @@ export default defineConfig({
         resolve: {
           alias: {
             '@shared': resolve('src/shared'),
+            '@cherrystudio/provider-registry/data': resolve('packages/provider-registry/src/bundled-catalog'),
             '@cherrystudio/provider-registry/node': resolve('packages/provider-registry/src/registry-loader'),
             '@cherrystudio/provider-registry': resolve('packages/provider-registry/src'),
             '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
@@ -188,12 +190,23 @@ export default defineConfig({
           include: ['native/system-speech/tests/**/*.test.ts']
         }
       },
+      {
+        extends: true,
+        test: {
+          name: 'sandbox',
+          environment: 'node',
+          include: ['packages/sandbox/tests/**/*.test.ts'],
+          exclude: ['packages/sandbox/tests/acceptance/**'],
+          testTimeout: 15000
+        }
+      },
       // packages/ui 单元测试配置
       {
         extends: true,
         resolve: {
           alias: {
-            '@cherrystudio/ui': resolve(__dirname, 'packages/ui/src')
+            '@cherrystudio/ui': resolve(__dirname, 'packages/ui/src'),
+            '@test-mocks': resolve(__dirname, 'tests/__mocks__')
           }
         },
         test: {
@@ -218,8 +231,11 @@ export default defineConfig({
         ['agent-behavior', 'tests'],
         ['agent-runtime', 'tests'],
         ['agent-runtime-pi', 'tests'],
+        ['agent-runtime-pi-acp', 'tests'],
         ['agent-runtime-pi-durable', 'tests'],
         ['agent-runtime-acp', 'tests'],
+        ['agent-runtime-codex', 'tests'],
+        ['agent-runtime-cursor', 'tests'],
         ['agent-runtime-claude-code', 'tests'],
         ['ai-sdk-provider', 'src'],
         ['remote-protocol', 'tests'],

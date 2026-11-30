@@ -1,13 +1,13 @@
 import { Clock, Lock } from 'lucide-react'
-import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
+import { getAmdActionLabelKey, openAmdRegistration } from '@renderer/components/cherryCloud/amdFreeModels'
 import { useCommandRuntime } from '@renderer/hooks/command'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
+import { useCherryCloudAmdStatus } from '@renderer/hooks/useCherryCloudAmdStatus'
 import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuotaExhaustion'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
-import { trackSubscriptionEntryView, trackSubscriptionEvent } from '@renderer/services/cherryCloudSubscriptionAnalytics'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 
 /** Sits above the composer input while the current Cherry Cloud model cannot be used. */
@@ -18,26 +18,16 @@ export function CherryCloudQuotaNotice({ exhaustion }: { exhaustion: CherryCloud
   const quota = reason === 'quota_exhausted'
   const signIn = reason === 'sign_in_required'
   const session = useCherryAccountSession(signIn)
+  const amdStatus = useCherryCloudAmdStatus(reason === 'amd_activation_required')
   const offerSubscription = quota
     ? exhaustion.isFreeModel && exhaustion.isSubscribed === false
     : reason === 'subscription_required'
-  const modelType = exhaustion.isFreeModel ? 'free' : 'paid'
-
-  useEffect(() => {
-    if (quota && exhaustion.isSubscribed !== undefined) {
-      trackSubscriptionEvent({
-        event: 'subscription_quota_exhausted_view',
-        modelType,
-        subscribed: exhaustion.isSubscribed
-      })
-    }
-    if (offerSubscription) trackSubscriptionEntryView('quota_notice')
-  }, [exhaustion.isSubscribed, modelType, offerSubscription, quota])
-
   const lockedMessages = {
     sign_in_required: t('chat.input.quota_notice.sign_in_required'),
     subscription_required: t('chat.input.quota_notice.subscription_required'),
     not_in_plan: t('chat.input.quota_notice.not_in_plan'),
+    model_delisted: t('chat.input.quota_notice.model_delisted'),
+    amd_activation_required: t('models.amd_free.sign_in_hint'),
     unknown: t(exhaustion.reason === 'unknown' && exhaustion.state === 'error' ? 'error.unknown' : 'common.loading')
   }
   const Icon = quota || reason === 'unknown' ? Clock : Lock
@@ -69,33 +59,23 @@ export function CherryCloudQuotaNotice({ exhaustion }: { exhaustion: CherryCloud
         <Button type="button" size="sm" disabled={session.isAuthorizing} onClick={() => void session.login()}>
           {t('settings.subscription.sign_in')}
         </Button>
+      ) : exhaustion.reason === 'amd_activation_required' ? (
+        <Button type="button" size="sm" onClick={() => void openAmdRegistration(exhaustion.cloudModelId)}>
+          {t(getAmdActionLabelKey(amdStatus))}
+        </Button>
       ) : quota || offerSubscription ? (
         <Button
           type="button"
           size="sm"
           variant={offerSubscription ? 'default' : 'outline'}
           onClick={() => {
-            if (quota) {
-              trackSubscriptionEvent({
-                event: 'subscription_quota_action',
-                action: offerSubscription ? 'subscribe' : 'view_usage',
-                modelType
-              })
-            }
-            if (offerSubscription) void startCherryCloudSubscription('quota_notice')
+            if (offerSubscription) void startCherryCloudSubscription()
             else openSettingsTab('/settings/profile')
           }}>
           {t(offerSubscription ? 'settings.subscription.go_to_subscribe' : 'settings.subscription.view_usage')}
         </Button>
       ) : null}
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        onClick={() => {
-          if (quota) trackSubscriptionEvent({ event: 'subscription_quota_action', action: 'switch_model', modelType })
-          commandRuntime.execute('chat.model.select')
-        }}>
+      <Button type="button" size="sm" variant="outline" onClick={() => commandRuntime.execute('chat.model.select')}>
         {t('chat.input.quota_notice.switch_model')}
       </Button>
     </div>

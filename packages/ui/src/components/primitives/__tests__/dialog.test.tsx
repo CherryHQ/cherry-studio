@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { useState } from 'react'
+import { Activity, useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { DIALOG_UNMOUNT_DELAY_MS } from '../../../utils'
@@ -441,6 +441,28 @@ describe('Dialog primitive', () => {
     expect(handleOpenChange).toHaveBeenCalledWith(false)
   })
 
+  it('keeps a guarded dialog open on Escape and overlay clicks and lets its close button work', () => {
+    function GuardedDialog() {
+      const [open, setOpen] = useState(true)
+      return (
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogContent guardDismiss aria-describedby={undefined}>
+            <DialogTitle>Unsaved draft</DialogTitle>
+          </DialogContent>
+        </Dialog>
+      )
+    }
+
+    render(<GuardedDialog />)
+    const dialog = screen.getByRole('dialog', { name: 'Unsaved draft' })
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    fireEvent.click(document.querySelector('[data-slot="dialog-overlay"]')!)
+    expect(dialog).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('does not close when overlay click close is disabled', () => {
     const handleOpenChange = vi.fn()
 
@@ -539,5 +561,36 @@ describe('Dialog primitive', () => {
 
     expect(screen.getByRole('button', { name: '关闭' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the inner dialog interactive when an Activity-hidden tab is shown again', () => {
+    function NestedDialogs({ visible, inner }: { visible: boolean; inner: boolean }) {
+      return (
+        <Activity mode={visible ? 'visible' : 'hidden'}>
+          <Dialog open>
+            <DialogContent aria-describedby={undefined}>
+              <DialogTitle>Presets</DialogTitle>
+              {inner && (
+                <Dialog open>
+                  <DialogContent aria-describedby={undefined}>
+                    <DialogTitle>Add prompt</DialogTitle>
+                  </DialogContent>
+                </Dialog>
+              )}
+            </DialogContent>
+          </Dialog>
+        </Activity>
+      )
+    }
+
+    // The inner dialog opens after the outer one, then its tab is hidden and shown again.
+    const { rerender } = render(<NestedDialogs visible inner={false} />)
+    rerender(<NestedDialogs visible inner />)
+    expect(getDialogContent('Add prompt')).toHaveStyle({ pointerEvents: 'auto' })
+
+    rerender(<NestedDialogs visible={false} inner />)
+    rerender(<NestedDialogs visible inner />)
+
+    expect(getDialogContent('Add prompt')).toHaveStyle({ pointerEvents: 'auto' })
   })
 })

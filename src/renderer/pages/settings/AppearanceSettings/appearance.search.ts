@@ -109,6 +109,12 @@ export const entries: SettingsSearchEntry[] = [
     groupKey: messagesGroup
   },
   {
+    anchorId: 'narrow-mode-resizable',
+    titleKey: 'settings.messages.narrow_mode_resizable.label',
+    groupKey: messagesGroup,
+    aliases: ['narrow width', 'resize width', 'drag width', '拖拽宽度', '对话宽度', '窄模式宽度']
+  },
+  {
     anchorId: 'use-serif-font',
     titleKey: 'settings.messages.use_serif_font',
     groupKey: messagesGroup,

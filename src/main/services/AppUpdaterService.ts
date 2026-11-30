@@ -16,14 +16,12 @@ import { isWin } from '@main/core/platform'
 import { WindowType } from '@main/core/window/types'
 import { getAppLanguage, t } from '@main/i18n'
 import { regionService } from '@main/services/RegionService'
-import { getAppEdition } from '@main/utils/appEdition'
 import { generateUserAgent, getClientId } from '@main/utils/systemInfo'
 import type { RetryPolicy } from '@shared/data/api/schemas/jobs'
 import { UpgradeChannel } from '@shared/data/preference/preferenceTypes'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { AppUpdaterNotAvailablePayload } from '@shared/ipc/schemas/app'
 import type { OutputFor } from '@shared/ipc/types'
-import type { AppEdition } from '@shared/types/appEdition'
 import type { FailureFacts } from '@shared/types/errorReporting'
 import { APP_NAME } from '@shared/utils/constants'
 import { isCancellation } from '@shared/utils/errorReporting'
@@ -84,11 +82,7 @@ export const RELEASE_HISTORY_URL = 'https://releases.cherry-ai.com/release-histo
 const RELEASE_HISTORY_TIMEOUT_MS = 10_000
 const RELEASE_HISTORY_MAX_BYTES = 1024 * 1024
 
-function getEditionUpdateChannel(channel: UpgradeChannel, edition: AppEdition): string {
-  return edition === 'cn' ? `${channel}-cn` : channel
-}
-
-function getUpdateHeaders({ region, edition }: { region: ReleaseRegion; edition: AppEdition }) {
+function getUpdateHeaders(region: ReleaseRegion) {
   return {
     'User-Agent': generateUserAgent(),
     'Cache-Control': 'no-cache',
@@ -96,7 +90,7 @@ function getUpdateHeaders({ region, edition }: { region: ReleaseRegion; edition:
     'App-Name': APP_NAME,
     'App-Version': `v${app.getVersion()}`,
     OS: process.platform,
-    'X-Edition': edition,
+    'X-Edition': 'global',
     'X-Region': region
   }
 }
@@ -284,23 +278,18 @@ export class AppUpdaterService extends BaseService {
   private async getUpdateRequest() {
     const currentVersion = app.getVersion()
     const testPlan = application.get('PreferenceService').get('app.dist.test_plan.enabled')
-    const requestedChannel = testPlan
+    const updateChannel = testPlan
       ? application.get('PreferenceService').get('app.dist.test_plan.channel') || UpgradeChannel.RC
       : UpgradeChannel.LATEST
 
     const ipCountry = await regionService.getCountry()
     const region: ReleaseRegion = ipCountry.toLowerCase() === 'cn' ? 'cn' : 'global'
-    const edition = getAppEdition()
-    const updateChannel = getEditionUpdateChannel(requestedChannel, edition)
-
-    const updateHeaders = getUpdateHeaders({ region, edition })
-
-    return { currentVersion, edition, ipCountry, region, testPlan, updateChannel, updateHeaders }
+    const updateHeaders = getUpdateHeaders(region)
+    return { currentVersion, ipCountry, region, testPlan, updateChannel, updateHeaders }
   }
 
   private async configureUpdaterForCheck() {
-    const { currentVersion, edition, ipCountry, region, testPlan, updateChannel, updateHeaders } =
-      await this.getUpdateRequest()
+    const { currentVersion, ipCountry, region, testPlan, updateChannel, updateHeaders } = await this.getUpdateRequest()
 
     autoUpdater.requestHeaders = {
       ...autoUpdater.requestHeaders,
@@ -308,7 +297,7 @@ export class AppUpdaterService extends BaseService {
     }
 
     logger.info(
-      `Using managed update feed for version ${currentVersion}, edition: ${edition}, testPlan: ${testPlan}, channel: ${updateChannel}, region: ${region} (IP country: ${ipCountry})`
+      `Using managed update feed for version ${currentVersion}, testPlan: ${testPlan}, channel: ${updateChannel}, region: ${region} (IP country: ${ipCountry})`
     )
     autoUpdater.channel = updateChannel
 

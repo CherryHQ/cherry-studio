@@ -522,13 +522,14 @@ describe('FileEntryService', () => {
         size: i,
         externalPath: null,
         deletedAt: null,
-        createdAt: now + i,
+        createdAt: now + [40, 10, 30, 0, 20][i],
         updatedAt: now + i
       }))
       await dbh.db.insert(fileEntryTable).values(rows)
 
       const page = fileEntryService.findMany({ limit: 2, offset: 1 })
-      expect(page).toHaveLength(2)
+      // createdAt order differs from insertion and ID order: n3, n1, n4, n2, n0.
+      expect(page.map((entry) => entry.name)).toEqual(['n1', 'n4'])
     })
   })
 
@@ -2292,6 +2293,89 @@ describe('FileEntryService', () => {
         expect.stringContaining('un-parseable'),
         expect.objectContaining({ id })
       )
+    })
+  })
+
+  describe('countReferencedTrashBefore', () => {
+    it('counts only referenced trashed entries strictly before cutoffMs', async () => {
+      const cutoffMs = Date.now()
+      const heldBefore = '019606a0-0000-7000-8000-00000000ac01' as FileEntryId
+      const freeBefore = '019606a0-0000-7000-8000-00000000ac02' as FileEntryId
+      const heldAtCutoff = '019606a0-0000-7000-8000-00000000ac03' as FileEntryId
+      const heldActive = '019606a0-0000-7000-8000-00000000ac04' as FileEntryId
+
+      await dbh.db.insert(topicTable).values({ id: 'ref-topic', name: 'holder', orderKey: 'a0' })
+      await dbh.db.insert(messageTable).values([
+        {
+          id: 'vroot-ref-topic',
+          parentId: null,
+          topicId: 'ref-topic',
+          role: 'root',
+          data: { parts: [] },
+          status: 'success'
+        },
+        {
+          id: 'ref-msg-1',
+          parentId: 'vroot-ref-topic',
+          topicId: 'ref-topic',
+          role: 'user',
+          data: { parts: [] },
+          status: 'success'
+        }
+      ])
+      await dbh.db.insert(fileEntryTable).values([
+        {
+          id: heldBefore,
+          origin: 'internal',
+          name: 'a',
+          ext: 'txt',
+          size: 1,
+          externalPath: null,
+          deletedAt: cutoffMs - 10,
+          createdAt: cutoffMs - 20,
+          updatedAt: cutoffMs - 10
+        },
+        {
+          id: freeBefore,
+          origin: 'internal',
+          name: 'b',
+          ext: 'txt',
+          size: 1,
+          externalPath: null,
+          deletedAt: cutoffMs - 10,
+          createdAt: cutoffMs - 20,
+          updatedAt: cutoffMs - 10
+        },
+        {
+          id: heldAtCutoff,
+          origin: 'internal',
+          name: 'c',
+          ext: 'txt',
+          size: 1,
+          externalPath: null,
+          deletedAt: cutoffMs,
+          createdAt: cutoffMs - 20,
+          updatedAt: cutoffMs
+        },
+        {
+          id: heldActive,
+          origin: 'internal',
+          name: 'd',
+          ext: 'txt',
+          size: 1,
+          externalPath: null,
+          deletedAt: null,
+          createdAt: cutoffMs - 20,
+          updatedAt: cutoffMs - 20
+        }
+      ])
+      await dbh.db.insert(chatMessageFileRefTable).values([
+        { id: 'cmfr-1', fileEntryId: heldBefore, sourceId: 'ref-msg-1', role: 'attachment' },
+        { id: 'cmfr-2', fileEntryId: heldAtCutoff, sourceId: 'ref-msg-1', role: 'attachment' },
+        { id: 'cmfr-3', fileEntryId: heldActive, sourceId: 'ref-msg-1', role: 'attachment' }
+      ])
+
+      expect(fileEntryService.countReferencedTrashBefore(cutoffMs)).toBe(1)
     })
   })
 })

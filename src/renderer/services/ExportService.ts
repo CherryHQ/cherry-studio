@@ -10,11 +10,6 @@ import { visit } from 'unist-util-visit'
 
 import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
-// Known same-tier soft-edge (inherited from the former utils/export):
-// `getTopicMessages` is a non-React data accessor that happens to live in the
-// `useTopic` hook module, so this is a service -> hook import. Sinking the
-// accessor below the hooks tier is deferred as out of scope here.
-import { getTopicMessages } from '@renderer/hooks/useTopic'
 import { getProviderLabelKey } from '@renderer/i18n/label'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
@@ -45,7 +40,9 @@ import {
   getThinkingContent,
   getToolCitationExport
 } from '@renderer/utils/message/find'
+import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 import type { ContentHash } from '@shared/data/types/file'
+import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type FileVersion } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
@@ -80,17 +77,6 @@ const loadNotionDependencies = () => {
     })
 
   return notionDependenciesPromise
-}
-
-/** Block conversion runs before executeNotionExport's own catch, so it needs the same failure face. */
-const runNotionExport = async (build: () => Promise<boolean>): Promise<boolean> => {
-  try {
-    return await build()
-  } catch (error) {
-    logger.error('Notion export failed:', error as Error)
-    toast.error(i18n.t('message.error.notion.export'))
-    return false
-  }
 }
 
 // Single export-in-progress mutex shared by every exporter below
@@ -994,35 +980,35 @@ const convertThinkingBlocksFor = async (message: ExportableMessage, reasoningEna
   return convertThinkingToNotionBlocks(thinkingContent)
 }
 
-const executeNotionExport = async (title: string, allBlocks: any[]): Promise<boolean> => {
+const executeNotionExport = async (title: string, buildBlocks: () => Promise<any[]>): Promise<boolean> => {
   if (getExportState()) {
     toast.warning(i18n.t('message.warn.export.exporting'))
     return false
   }
 
-  const { notionDatabaseID, notionApiKey, notionPageNameKey } = await preferenceService.getMultiple({
-    notionDatabaseID: 'data.integration.notion.database_id',
-    notionPageNameKey: 'data.integration.notion.page_name_key',
-    notionApiKey: 'data.integration.notion.api_key'
-  })
-  if (!notionApiKey || !notionDatabaseID) {
-    toast.error(i18n.t('message.error.notion.no_api_key'))
-    return false
-  }
-
-  if (allBlocks.length === 0) {
-    toast.error(i18n.t('message.error.notion.export'))
-    return false
-  }
-
   setExportingState(true)
-
-  // 限制标题长度
-  if (title.length > 32) {
-    title = title.slice(0, 29) + '...'
-  }
-
   try {
+    const allBlocks = await buildBlocks()
+    const { notionDatabaseID, notionApiKey, notionPageNameKey } = await preferenceService.getMultiple({
+      notionDatabaseID: 'data.integration.notion.database_id',
+      notionPageNameKey: 'data.integration.notion.page_name_key',
+      notionApiKey: 'data.integration.notion.api_key'
+    })
+    if (!notionApiKey || !notionDatabaseID) {
+      toast.error(i18n.t('message.error.notion.no_api_key'))
+      return false
+    }
+
+    if (allBlocks.length === 0) {
+      toast.error(i18n.t('message.error.notion.export'))
+      return false
+    }
+
+    // 限制标题长度
+    if (title.length > 32) {
+      title = title.slice(0, 29) + '...'
+    }
+
     const { Client, appendBlocks } = await loadNotionDependencies()
     const notion = new Client({ auth: notionApiKey })
 
@@ -1064,10 +1050,8 @@ const executeNotionExport = async (title: string, allBlocks: any[]): Promise<boo
 
     toast.success(i18n.t('message.success.notion.export'))
     return true
-  } catch (error: any) {
-    // 清理可能存在的loading消息
-
-    logger.error('Notion export failed:', error)
+  } catch (error) {
+    logger.error('Notion export failed:', error as Error)
     toast.error(i18n.t('message.error.notion.export'))
     return false
   } finally {
@@ -1080,7 +1064,7 @@ export const exportMessageToNotion = async (
   content: string,
   message?: ExportableMessage
 ): Promise<boolean> =>
-  runNotionExport(async () => {
+  executeNotionExport(title, async () => {
     const notionExportReasoning = await preferenceService.get('data.integration.notion.export_reasoning')
 
     const notionBlocks = await convertMarkdownToNotionBlocks(content)
@@ -1099,11 +1083,11 @@ export const exportMessageToNotion = async (
       }
     }
 
-    return executeNotionExport(title, notionBlocks)
+    return notionBlocks
   })
 
 export const exportMessagesToNotion = async (title: string, messages: ExportableMessage[]): Promise<boolean> =>
-  runNotionExport(async () => {
+  executeNotionExport(title, async () => {
     const { notionExportReasoning, excludeCitationsInExport } = await preferenceService.getMultiple({
       notionExportReasoning: 'data.integration.notion.export_reasoning',
       excludeCitationsInExport: 'data.export.markdown.exclude_citations'
@@ -1129,9 +1113,7 @@ export const exportMessagesToNotion = async (title: string, messages: Exportable
     }
 
     const messageBlocksList = await Promise.all(messages.map(convertMessage))
-    const allBlocks: any[] = [...titleBlocks, ...messageBlocksList.flat()]
-
-    return executeNotionExport(title, allBlocks)
+    return [...titleBlocks, ...messageBlocksList.flat()]
   })
 
 export const exportTopicToNotion = async (topic: Topic): Promise<boolean> => {
@@ -1210,18 +1192,17 @@ export const exportMarkdownToYuque = async (title: string, content: string): Pro
   }
 }
 
-/**
- * 导出Markdown到Obsidian
- * @param attributes 文档属性
- * @param attributes.title 标题
- * @param attributes.created 创建时间
- * @param attributes.source 来源
- * @param attributes.tags 标签
- * @param attributes.processingMethod 处理方式
- * @param attributes.folder 选择的文件夹路径或文件路径
- * @param attributes.vault 选择的Vault名称
- */
-export const exportMarkdownToObsidian = async (attributes: any): Promise<boolean> => {
+export const exportMarkdownToObsidian = async ({
+  vault,
+  title,
+  destination,
+  processingMethod
+}: {
+  vault: string
+  title: string
+  destination?: OutputFor<'export.obsidian.get_files'>[number]
+  processingMethod?: string
+}): Promise<boolean> => {
   if (getExportState()) {
     toast.warning(i18n.t('message.warn.export.exporting'))
     return false
@@ -1230,50 +1211,27 @@ export const exportMarkdownToObsidian = async (attributes: any): Promise<boolean
   setExportingState(true)
 
   try {
-    // 从参数获取Vault名称
-    const obsidianVault = attributes.vault
-    let obsidianFolder = attributes.folder || ''
-    let isMarkdownFile = false
-
-    if (!obsidianVault) {
+    if (!vault) {
       toast.error(i18n.t('chat.topics.export.obsidian_no_vault_selected'))
       return false
     }
 
-    if (!attributes.title) {
+    if (!title) {
       toast.error(i18n.t('chat.topics.export.obsidian_title_required'))
       return false
     }
 
-    // 检查是否选择了.md文件
-    if (obsidianFolder && obsidianFolder.endsWith('.md')) {
-      isMarkdownFile = true
-    }
+    const filePath =
+      destination?.type === 'markdown'
+        ? destination.path
+        : [destination?.path, `${transformObsidianFileName(title)}.md`].filter(Boolean).join('/')
+    let obsidianUrl = `obsidian://new?file=${encodeURIComponent(filePath)}&vault=${encodeURIComponent(vault)}&clipboard`
 
-    let filePath = ''
-
-    // 如果是.md文件，直接使用该文件路径
-    if (isMarkdownFile) {
-      filePath = obsidianFolder
-    } else {
-      // 否则构建路径
-      //构建保存路径添加以 / 结尾
-      if (obsidianFolder && !obsidianFolder.endsWith('/')) {
-        obsidianFolder = obsidianFolder + '/'
-      }
-
-      //构建文件名
-      const fileName = transformObsidianFileName(attributes.title)
-      filePath = obsidianFolder + fileName + '.md'
-    }
-
-    let obsidianUrl = `obsidian://new?file=${encodeURIComponent(filePath)}&vault=${encodeURIComponent(obsidianVault)}&clipboard`
-
-    if (attributes.processingMethod === '3') {
+    if (processingMethod === '3') {
       obsidianUrl += '&overwrite=true'
-    } else if (attributes.processingMethod === '2') {
+    } else if (processingMethod === '2') {
       obsidianUrl += '&prepend=true'
-    } else if (attributes.processingMethod === '1') {
+    } else if (processingMethod === '1') {
       obsidianUrl += '&append=true'
     }
 
