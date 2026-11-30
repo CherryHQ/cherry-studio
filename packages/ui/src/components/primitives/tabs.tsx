@@ -93,7 +93,7 @@ const tabsTriggerVariants = cva(
         line: [
           'relative gap-1.5 px-0.5 py-2',
           'font-normal text-muted-foreground hover:text-foreground',
-          'focus-visible:text-foreground focus-visible:underline focus-visible:underline-offset-4',
+          'rounded-sm focus-visible:text-foreground focus-visible:underline focus-visible:underline-offset-4',
           'data-[state=active]:font-medium data-[state=active]:text-foreground',
           'after:absolute after:rounded-full after:bg-transparent after:transition-colors',
           'data-[state=active]:after:bg-foreground'
@@ -101,7 +101,7 @@ const tabsTriggerVariants = cva(
         underline: [
           'relative gap-1.5 px-2.5 py-2',
           'font-normal text-muted-foreground hover:text-foreground',
-          'focus-visible:text-foreground focus-visible:underline focus-visible:underline-offset-4',
+          'rounded-sm focus-visible:text-foreground focus-visible:underline focus-visible:underline-offset-4',
           'data-[state=active]:font-medium data-[state=active]:text-foreground',
           'after:absolute after:rounded-full after:bg-transparent after:transition-colors',
           'data-[state=active]:after:bg-foreground'
