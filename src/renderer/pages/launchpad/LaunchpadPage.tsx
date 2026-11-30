@@ -32,10 +32,13 @@ import type { SidebarAppId } from '@renderer/utils/sidebar'
 import { createSidebarShortcutTarget, getSidebarMenuPath, SIDEBAR_SHORTCUT_PROVIDER_IDS } from '@renderer/utils/sidebar'
 import type { MiniApp as MiniAppType } from '@shared/data/types/miniApp'
 
-const LAUNCHPAD_GRID_CLASS = 'grid grid-cols-[repeat(auto-fill,minmax(max(92px,calc((100%_-_40px)/6)),1fr))] gap-2 px-2'
+// Sortable cell shells take focus, so their halo follows the tile radius.
+const LAUNCHPAD_GRID_CLASS =
+  'grid grid-cols-[repeat(auto-fill,minmax(max(92px,calc((100%_-_40px)/6)),1fr))] gap-2 px-2 [&_[aria-roledescription=draggable]]:rounded-2xl'
 const LAUNCHPAD_ITEM_CLASS = 'mx-auto w-[92px]'
+// The icon surface draws the tile's focus halo, like the mini app tiles' icon frames.
 const APP_ICON_SURFACE_CLASS =
-  'relative flex size-14 items-center justify-center overflow-hidden rounded-2xl bg-muted group-focus-visible:inset-ring-2 group-focus-visible:inset-ring-ring'
+  'relative flex size-14 items-center justify-center overflow-hidden rounded-2xl bg-muted group-focus-visible:outline-3'
 const APP_ICON_FRAME_CLASS =
   'relative flex size-full shrink-0 items-center justify-center overflow-hidden rounded-[inherit] [color-scheme:light] dark:[color-scheme:dark] select-none'
 const APP_ICON_CLASS = 'size-full object-contain'
@@ -320,7 +323,7 @@ export default function LaunchpadPage() {
                 <Button
                   type="button"
                   variant="ghost"
-                  className="inline min-h-0 p-0 align-baseline text-inherit opacity-80 [font:inherit] hover:bg-transparent hover:text-inherit hover:opacity-100 focus-visible:bg-transparent focus-visible:text-inherit focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring"
+                  className="inline min-h-0 rounded-sm p-0 align-baseline text-inherit opacity-80 [font:inherit] hover:bg-transparent hover:text-inherit hover:opacity-100 focus-visible:bg-transparent focus-visible:text-inherit focus-visible:opacity-100"
                   onClick={() => openLaunchpadItem('mini_app')}>
                   {t('launchpad.miniApps')}
                 </Button>
