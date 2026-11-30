@@ -53,7 +53,8 @@ export function useCherryCloudSubscribeReminder(): boolean {
 
 /** China-edition Subscribe offer for a user without a paid plan, quiet while current-account plans are unknown. */
 export function useCherryCloudSubscriptionOffer(enabled: boolean): boolean {
-  const offer = enabled && getAppEdition() === 'cn'
+  const edition = useAppEdition()
+  const offer = enabled && edition === 'cn'
   const { session, isPlansReady, activePaid, upcomingPaid } = useCherryCloudPlans(offer)
   return offer && (session.status?.phase === 'signed-out' || (isPlansReady && !activePaid && !upcomingPaid))
 }
