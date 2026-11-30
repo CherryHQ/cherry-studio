@@ -61,7 +61,8 @@ import {
   type LocalVoiceModelId,
   type LocalTranscriptionModelId
 } from '@shared/ai/localVoice'
-import { DEFAULT_AUTO_READ_MIN_CHARS, SPEECH_TEXT_STREAM_LIMIT } from '@shared/ai/voice'
+import { SPEECH_TEXT_STREAM_LIMIT } from '@shared/ai/voice'
+import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import { LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 import { defaultLanguage as fallbackSampleCatalog } from '@shared/utils/languages'
@@ -1278,7 +1279,9 @@ function VoiceSettings() {
             max={SPEECH_TEXT_STREAM_LIMIT}
             step={1}
             value={autoReadMinChars}
-            onBlur={(value) => savePreference(() => setAutoReadMinChars(value ?? DEFAULT_AUTO_READ_MIN_CHARS))}
+            onBlur={(value) =>
+              savePreference(() => setAutoReadMinChars(value ?? getDefaultValue('feature.voice.auto_read.min_chars')))
+            }
           />
         </SettingRow>
       </SettingGroup>

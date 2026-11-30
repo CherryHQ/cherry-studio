@@ -246,6 +246,34 @@ describe('AutoReadService', () => {
     expect(playback.start).toHaveBeenCalledOnce()
   })
 
+  it('excludes whitespace from the min-chars count while preserving spacing for speech', async () => {
+    const { coordinator, playback, reportError } = createHarness()
+
+    await expect(
+      coordinator.consume({
+        enabled: true,
+        message: message('spaced-short', 'Very good.'),
+        attemptId: 1,
+        isAbort: false,
+        isError: false
+      })
+    ).resolves.toEqual({ status: 'skipped', key: 'auto-read:spaced-short:1', reason: 'too_short' })
+    expect(playback.start).toHaveBeenCalledTimes(0)
+    expect(reportError).not.toHaveBeenCalled()
+
+    await expect(
+      coordinator.consume({
+        enabled: true,
+        message: message('spaced-exact', 'Great work.'),
+        attemptId: 1,
+        isAbort: false,
+        isError: false
+      })
+    ).resolves.toEqual({ status: 'started', key: 'auto-read:spaced-exact:1' })
+    expect(playback.start).toHaveBeenCalledTimes(1)
+    expect(playback.start).toHaveBeenCalledWith(expect.objectContaining({ text: 'Great work.' }))
+  })
+
   it('enforces configurable N / N-1 boundaries and supports threshold 0 while still skipping empty text', async () => {
     const { coordinator, playback } = createHarness()
     coordinator.setMinChars(5)

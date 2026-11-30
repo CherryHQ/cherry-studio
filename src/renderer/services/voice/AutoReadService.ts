@@ -2,7 +2,8 @@ import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
 import type { ExecutionContentUpdate } from '@renderer/types/message'
 import { getTextFromParts, joinMessageText } from '@renderer/utils/message/partsHelpers'
-import { DEFAULT_AUTO_READ_MIN_CHARS, SpeechInputKind, SpeechOutputKind } from '@shared/ai/voice'
+import { SpeechInputKind, SpeechOutputKind } from '@shared/ai/voice'
+import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 
@@ -55,8 +56,12 @@ interface AutoReadServiceOptions {
 }
 
 function normalizeMinChars(value: number | undefined): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_AUTO_READ_MIN_CHARS
+  if (typeof value !== 'number' || !Number.isFinite(value)) return getDefaultValue('feature.voice.auto_read.min_chars')
   return Math.max(0, Math.floor(value))
+}
+
+function countReadableChars(text: string): number {
+  return normalizeReadableText(text).replace(/\s+/g, '').length
 }
 
 const errorTranslationKeys: Partial<Record<AutoReadFailure, string>> = {
@@ -276,7 +281,7 @@ export class AutoReadService {
         } else {
           if (text) {
             record.bufferedText += text
-            record.bufferedChars = normalizeReadableText(record.parser.committedSource).length
+            record.bufferedChars = countReadableChars(record.parser.committedSource)
           }
           if (record.bufferedText && record.bufferedChars >= this.#minChars) {
             const initialText = record.bufferedText
@@ -379,9 +384,9 @@ export class AutoReadService {
 
     const text = getTextFromParts(input.message.parts ?? [])
     try {
-      const readable = normalizeReadableText(text)
-      if (!readable) return { status: 'skipped', key, reason: 'empty' }
-      if (readable.length < this.#minChars) return { status: 'skipped', key, reason: 'too_short' }
+      const readableChars = countReadableChars(text)
+      if (readableChars === 0) return { status: 'skipped', key, reason: 'empty' }
+      if (readableChars < this.#minChars) return { status: 'skipped', key, reason: 'too_short' }
 
       const result = await this.#playback.start({
         text,

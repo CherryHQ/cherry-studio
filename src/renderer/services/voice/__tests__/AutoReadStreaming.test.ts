@@ -225,6 +225,47 @@ describe('incremental automatic reading', () => {
     expect(h.reportError).not.toHaveBeenCalled()
   })
 
+  it('excludes whitespace from streaming min-chars while preserving spacing for speech', async () => {
+    const short = harness()
+    short.service.update(snapshot('Very '))
+    short.service.update(snapshot('Very good.'))
+    await expect(short.service.consume({ ...snapshot('Very good.'), isAbort: false, isError: false })).resolves.toEqual(
+      {
+        status: 'skipped',
+        key: 'auto-read:answer:1',
+        reason: 'too_short'
+      }
+    )
+    expect(short.starts).toHaveLength(0)
+    expect(short.spoken).toEqual([])
+    expect(short.reportError).not.toHaveBeenCalled()
+
+    const midShort = harness()
+    midShort.service.update(snapshot('Very good. '))
+    await expect(
+      midShort.service.consume({ ...snapshot('Very good. '), isAbort: false, isError: false })
+    ).resolves.toEqual({
+      status: 'skipped',
+      key: 'auto-read:answer:1',
+      reason: 'too_short'
+    })
+    expect(midShort.starts).toHaveLength(0)
+    expect(midShort.spoken).toEqual([])
+
+    const exact = harness()
+    exact.service.update(snapshot('Great '))
+    exact.service.update(snapshot('Great work. '))
+    await vi.waitFor(() => expect(exact.starts).toHaveLength(1))
+    await expect(
+      exact.service.consume({ ...snapshot('Great work. '), isAbort: false, isError: false })
+    ).resolves.toEqual({
+      status: 'started',
+      key: 'auto-read:answer:1'
+    })
+    await exact.drained.promise
+    expect(exact.spoken).toEqual(['Great work.'])
+  })
+
   it('buffers initial chunks below threshold and starts from the beginning once committed text reaches threshold', async () => {
     const h = harness()
     h.service.update(snapshot('Hello. '))
