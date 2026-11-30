@@ -18,7 +18,8 @@ import type { loadPiSdk } from '../pi/piSdk'
 type PiSdk = Awaited<ReturnType<typeof loadPiSdk>>
 
 interface DurablePromptOptions {
-  agent: Pick<AgentEntity, 'name' | 'instructions' | 'configuration' | 'modelName' | 'type'> & Partial<Pick<AgentEntity, 'id'>>
+  agent: Pick<AgentEntity, 'name' | 'instructions' | 'configuration' | 'modelName' | 'type'> &
+    Partial<Pick<AgentEntity, 'id'>>
   cwd: string
   agentDataPath: string
   effectiveLanguage: string | null
