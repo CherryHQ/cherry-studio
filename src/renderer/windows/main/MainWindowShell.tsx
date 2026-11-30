@@ -35,7 +35,7 @@ export function MainWindowShell() {
   const fullscreen = useNativeFullscreen()
   const sidebarToolbarActions = (
     <>
-      <CommandTooltip command="app.search" label={t('globalSearch.open')} placement="bottom">
+      <CommandTooltip command="app.search" label={t('globalSearch.open')} placement="bottom" delay={800}>
         <NavbarIcon
           tone="conversation"
           className="[&_svg]:!size-4"

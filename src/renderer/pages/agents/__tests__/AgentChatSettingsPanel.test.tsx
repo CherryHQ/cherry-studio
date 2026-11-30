@@ -5,6 +5,8 @@ import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
+import { TabIdContext } from '@renderer/hooks/tab'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 
 import AgentChat from '../AgentChat'
 
@@ -191,6 +193,7 @@ vi.mock('@renderer/components/composer/variants/agent/AgentConversationControls'
         data-agent-trigger-mode={props.agentTriggerMode}
         data-can-change-workspace={String(Boolean(props.onWorkspaceChange))}
         data-can-change-model={String(Boolean(props.canChangeModel))}>
+        {!props.hideAgentControl && <button type="button">edit topbar agent</button>}
         <button type="button" onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
           change topbar workspace
         </button>
@@ -396,6 +399,23 @@ describe('AgentChat settings panel', () => {
       configurable: true,
       value: {}
     })
+  })
+
+  it('keeps the agent control out of the minimal home toolbar when the sidebar collapses', () => {
+    const renderHome = (paneOpen: boolean) => (
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'home' }}>
+        <TabIdContext value="home">
+          <AgentChat conversationBootstrap={createConversationBootstrap()} paneOpen={paneOpen} panePosition="left" />
+        </TabIdContext>
+      </MinimalModeContext>
+    )
+    const view = render(renderHome(true))
+    expect(screen.queryByRole('button', { name: 'edit topbar agent' })).not.toBeInTheDocument()
+
+    view.rerender(renderHome(false))
+
+    expect(screen.queryByRole('button', { name: 'edit topbar agent' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'change topbar model' })).toBeVisible()
   })
 
   it('loads citations on first open and keeps the panel mounted while closing', async () => {

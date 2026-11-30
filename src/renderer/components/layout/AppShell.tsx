@@ -31,7 +31,7 @@ const isCompactMinWidthRoute = (url?: string): boolean =>
   !!url && (url.startsWith('/app/chat') || url.startsWith('/app/agents') || url.startsWith('/app/scheduled-tasks'))
 
 export const AppShell = (props: Parameters<typeof AppShellContent>[0]) => (
-  <NotificationCenterProvider>
+  <NotificationCenterProvider hasTabBar={!props.minimalMode}>
     <AppShellContent {...props} />
   </NotificationCenterProvider>
 )

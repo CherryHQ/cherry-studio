@@ -61,7 +61,7 @@ export function MinimalSidebarHeader({
       <div className="flex-1" />
       <div className="flex shrink-0 items-center gap-0.5 [--muted-foreground:var(--foreground)] [-webkit-app-region:no-drag]">
         {onAddAgent && (
-          <Tooltip content={t('agent.add.title')} placement="bottom">
+          <Tooltip content={t('agent.add.title')} placement="bottom" delay={800}>
             <NavbarIcon tone="conversation" aria-label={t('agent.add.title')} onClick={() => void onAddAgent()}>
               <Plus />
             </NavbarIcon>

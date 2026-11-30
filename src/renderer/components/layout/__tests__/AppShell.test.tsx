@@ -441,6 +441,16 @@ describe('AppShell', () => {
     expect(mocks.setActiveTab).toHaveBeenCalledWith('tab2')
   })
 
+  it('aligns the notification drawer with the window inset when the tab bar is hidden', () => {
+    const { container, rerender } = render(<AppShell />)
+    const viewport = container.querySelector<HTMLElement>('[data-notification-viewport]')!
+    expect(viewport.style.top).not.toBe(viewport.style.bottom)
+
+    rerender(<AppShell minimalMode={{ isHome: true, returnHome: vi.fn() }} />)
+
+    expect(viewport.style.top).toBe(viewport.style.bottom)
+  })
+
   it('returns home without closing tabs in minimal mode and restores normal close behavior', () => {
     const returnHome = vi.fn()
     mocks.tabs.push({ id: 'files', type: 'route', url: '/app/files', title: 'Files', isDormant: false })
