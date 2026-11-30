@@ -15,16 +15,19 @@ let panelModulePromise: Promise<{
 }> | null = null
 
 const loadGlobalSearchPanel = () => {
-  panelModulePromise ??= import('@renderer/components/GlobalSearch/GlobalSearchPanel').then((module) => ({
-    default: module.GlobalSearchPanel
-  }))
+  panelModulePromise ??= import('@renderer/components/GlobalSearch/GlobalSearchPanel')
+    .then((module) => ({
+      default: module.GlobalSearchPanel
+    }))
+    .catch((error) => {
+      panelModulePromise = null
+      throw error
+    })
   return panelModulePromise
 }
 
 export function preloadGlobalSearchPanel(): void {
-  void loadGlobalSearchPanel().catch(() => {
-    panelModulePromise = null
-  })
+  void loadGlobalSearchPanel().catch(() => undefined)
 }
 
 const GlobalSearchPanel = lazy(loadGlobalSearchPanel)
