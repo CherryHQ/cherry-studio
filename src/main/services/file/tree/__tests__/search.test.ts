@@ -85,11 +85,11 @@ beforeEach(async () => {
 
 const mockRipgrepResultOnce = ({
   exitCode,
-  stdout = '',
+  stdoutChunks = [],
   stderr = ''
 }: {
   exitCode: number
-  stdout?: string
+  stdoutChunks?: (string | Buffer)[]
   stderr?: string
 }) => {
   const child = new EventEmitter() as ReturnType<typeof NodeChildProcess.spawn>
@@ -99,7 +99,8 @@ const mockRipgrepResultOnce = ({
   child.stderr = stderrStream
   mockSpawn.mockImplementationOnce(() => {
     queueMicrotask(() => {
-      stdoutStream.end(stdout)
+      for (const chunk of stdoutChunks) stdoutStream.write(chunk)
+      stdoutStream.end()
       stderrStream.end(stderr)
       child.emit('close', exitCode, null)
     })
@@ -283,13 +284,24 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntri
     expect(results.some((p) => p.endsWith('unrelated.ts'))).toBe(false)
   })
 
+  it('finds a file when a UTF-8 character spans two ripgrep chunks', async () => {
+    const filename = '报表.md'
+    await writeFile(path.join(tmp, filename), '')
+    const bytes = Buffer.from(`${filename}\n`)
+    mockRipgrepResultOnce({ exitCode: 0, stdoutChunks: [bytes.subarray(0, 1), bytes.subarray(1)] })
+
+    expect(await listDirectoryEntries(tmp, { includeDirectories: false, searchPattern: '报表' })).toEqual([
+      { path: path.join(tmp, filename).replace(/\\/g, '/'), isDirectory: false }
+    ])
+  })
+
   it('keeps valid files when ripgrep reports a non-fatal traversal error', async () => {
     const validFile = path.join(tmp, 'readable.md').replace(/\\/g, '/')
     await writeFile(validFile, 'readable')
 
     mockRipgrepResultOnce({
       exitCode: 2,
-      stdout: `${validFile}\n`,
+      stdoutChunks: [`${validFile}\n`],
       stderr: 'rg: locked-directory: Access is denied. (os error 5)\n'
     })
 

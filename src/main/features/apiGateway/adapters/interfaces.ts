@@ -89,6 +89,12 @@ export interface IStreamAdapter<TOutputEvent = unknown> {
   transformChunk(chunk: UIMessageChunk): TOutputEvent[]
 
   /**
+   * Push API: process one chunk while separating lazy opening scaffolding
+   * (`message_start` / initial assistant frame) from chunk-produced semantic events.
+   */
+  transformChunkWithOpening(chunk: UIMessageChunk): { opening: TOutputEvent[]; events: TOutputEvent[] }
+
+  /**
    * Push API: finalize the stream and return its closing events.
    */
   finalizeEvents(): TOutputEvent[]
@@ -120,8 +126,11 @@ export interface StreamAdapterOptions {
   messageId?: string
   /** Initial input token count */
   inputTokens?: number
+  includeUsage?: boolean
   /** Restore a provider-safe tool name to the identity expected by the API client. */
   toClientToolName?: (toolName: string) => string
+  /** Restore a client tool call's name and optional namespace (OpenAI Responses MCP namespace tools). */
+  resolveClientToolCall?: (toolName: string) => { name: string; namespace?: string }
   captureReplay?: (blocks: readonly ClaudeCodeReplayBlock[]) => void
 }
 
@@ -147,6 +156,9 @@ export interface IMessageConverter<TInputParams = unknown> {
 
   /** Restore a provider-safe tool name before returning a tool call to the API client. */
   toClientToolName?(toolName: string): string
+
+  /** Restore a client tool call's name and optional namespace before returning it to the API client. */
+  resolveClientToolCall?(toolName: string): { name: string; namespace?: string }
 
   /** Wire-safe (normalized) name for a client tool name; identity when already compatible. */
   toProviderToolName?(toolName: string): string
