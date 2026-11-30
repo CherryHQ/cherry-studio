@@ -113,7 +113,6 @@ vi.mock('@data/services/JobService', () => ({
 }))
 
 vi.mock('@data/services/AgentSessionService', () => ({
-  ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX: 'archive-system-workspace:',
   agentSessionService: {
     reuseOrCreatePlaceholderWithImpact: mocks.reuseOrCreate,
     deleteByIdsWithImpact: mocks.deleteByIds,
@@ -202,10 +201,10 @@ vi.mock('@application', () => ({
       if (name === 'AgentSessionDeliveryService') return deliveryOwner
       if (name === 'JobManager')
         return {
-          isExecutingLocally: () => false,
+          waitForLocalExecution: async () => true,
           enqueueTx: vi.fn(),
-          suspendQueue: () => undefined,
-          cancel: async () => {},
+          suspendQueue: () => ({ dispose: () => {} }),
+          cancel: async () => ({ outcome: 'cancelled' }),
           syncJobScheduleTimerById: () => {}
         }
       if (name === 'ChannelManager')
@@ -847,7 +846,7 @@ describe('AgentSessionDeliveryService', () => {
 
     releaseRuntime()
 
-    await expect(deleting).resolves.toEqual({ deletedIds: ['target'], deferredWorkspacePaths: [] })
+    await expect(deleting).resolves.toEqual({ deletedIds: ['target'] })
     await competingAdmission
     expect(competingAdmissionEntered).toBe(true)
   })
@@ -878,8 +877,7 @@ describe('AgentSessionDeliveryService', () => {
     await delivery._doInit()
 
     await expect(service.purgeSessions(['target'])).resolves.toEqual({
-      deletedIds: ['target'],
-      deferredWorkspacePaths: []
+      deletedIds: ['target']
     })
 
     expect(order).toEqual(['forks-cancelled', 'runtime-closed', 'workspace-removed'])
@@ -895,8 +893,7 @@ describe('AgentSessionDeliveryService', () => {
     runtime.recoverSessionForks.mockRejectedValueOnce(new Error('manifest unavailable'))
     deliveryOwner = new AgentSessionDeliveryService()
     await expect(new AgentLifecycleService().archiveSessions(['target'])).resolves.toEqual({
-      deletedIds: ['target'],
-      deferredWorkspacePaths: []
+      deletedIds: ['target']
     })
     expect(mocks.closeSession).toHaveBeenCalledWith('target')
   })
@@ -917,10 +914,7 @@ describe('AgentSessionDeliveryService', () => {
     const service = new AgentLifecycleService()
     await delivery._doInit()
 
-    await expect(service.purgeSessions(['target'])).resolves.toEqual({
-      deletedIds: ['target'],
-      deferredWorkspacePaths: [workspacePath]
-    })
+    await expect(service.purgeSessions(['target'])).resolves.toEqual({ deletedIds: ['target'] })
 
     expect(mocks.logger.warn).toHaveBeenCalledWith('Failed to remove purged Agent Session workspace', {
       workspacePath,
@@ -1254,8 +1248,7 @@ describe('AgentSessionDeliveryService', () => {
     const service = new AgentLifecycleService()
 
     await expect(service.archiveAgent('agent-1', { archiveSessions: false })).resolves.toEqual({
-      deleted: true,
-      deferredWorkspacePaths: []
+      deleted: true
     })
     await service.drainInFlight({ timeoutMs: 100 })
 

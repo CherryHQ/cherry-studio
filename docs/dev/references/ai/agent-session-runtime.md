@@ -333,6 +333,7 @@ original context and input ID. Connection generations fence stale callbacks.
 
 Standalone compaction holds the connected thread idle for the duration of the native operation.
 Matching completion refreshes the context reading. No new chat input or reply is created.
+Pi Durable reports whether `/compact` wrote a summary through a notification in the composer.
 
 The session command catalog supplies command-name completion in the Agent composer.
 Runtimes can declare `subcommands` for first-argument completion. Pi and Pi Durable

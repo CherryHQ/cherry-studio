@@ -1,3 +1,4 @@
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { JobContext } from '@main/core/job/types'
@@ -8,7 +9,6 @@ vi.mock('@application', async () => {
 })
 
 vi.mock('@data/services/AgentSessionService', () => ({
-  ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX: 'archive-system-workspace:',
   agentSessionService: {
     listSystemWorkspaceSessions: vi.fn()
   }
@@ -107,6 +107,17 @@ describe('agentArchiveWorkspaceJobHandler', () => {
     await expect(agentArchiveWorkspaceJobHandler.execute(makeContext('session'))).rejects.toThrow(/reserved/)
   })
 
+  it('skips when a registered workspace claim blocks the reservation', async () => {
+    listWorkspaces.mockReturnValue([archivedWorkspace] as never)
+    archiveWorkspace.mockResolvedValueOnce('blocked')
+    const ctx = makeContext('session')
+    await expect(agentArchiveWorkspaceJobHandler.execute(ctx)).resolves.toEqual({ skipped: true })
+    expect(ctx.logger.info).toHaveBeenCalledWith(
+      expect.stringContaining('registered workspace claim blocks'),
+      expect.objectContaining({ sessionId: 'session' })
+    )
+  })
+
   it('rejects when cancelled before the archive starts', async () => {
     const controller = new AbortController()
     controller.abort()
@@ -117,6 +128,7 @@ describe('agentArchiveWorkspaceJobHandler', () => {
   })
 
   it('logs task failures with the session context for diagnosis (AC4)', async () => {
+    mockMainLoggerService.error.mockClear()
     const settled = {
       jobId: 'job-1',
       type: 'agent.archive-system-workspace',
@@ -126,6 +138,10 @@ describe('agentArchiveWorkspaceJobHandler', () => {
       attempt: 1,
       metadata: {}
     }
-    expect(() => agentArchiveWorkspaceJobHandler.onSettled?.(settled as never)).not.toThrow()
+    await agentArchiveWorkspaceJobHandler.onSettled?.(settled as never)
+    expect(mockMainLoggerService.error).toHaveBeenCalledWith(
+      'System workspace archive failed; directory retained for retry',
+      { sessionId: 'session', error: 'disk full' }
+    )
   })
 })

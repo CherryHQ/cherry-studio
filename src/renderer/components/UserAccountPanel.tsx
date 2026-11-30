@@ -15,13 +15,13 @@ import {
 import { usePreference } from '@data/hooks/usePreference'
 import { CherryCloudQuotaUsage } from '@renderer/components/CherryCloudQuotaUsage'
 import { CommandShortcut } from '@renderer/components/command'
+import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import useAvatar from '@renderer/hooks/useAvatar'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import { useCherryCloudPlans, useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
 import { openCherryCloudAccountPortal } from '@renderer/services/cherryCloudAccountPortal'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
-import { getAppEdition } from '@renderer/utils/appEdition'
 import { formatQuotaPercent, getLowestRemainingPercent } from '@renderer/utils/cherryCloudQuota'
 import { isEmoji } from '@renderer/utils/naming'
 
@@ -49,7 +49,7 @@ export function UserAccountPanel({
     isCancellingLogin,
     isAuthorizing
   } = useCherryAccountSession()
-  const isGlobalEdition = getAppEdition() === 'global'
+  const isGlobalEdition = useAppEdition() === 'global'
   const showSubscribeDot = useCherryCloudSubscribeReminder()
   const isCloudSignedIn = cloudStatus?.phase === 'signed-in'
 

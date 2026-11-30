@@ -2,9 +2,9 @@ import { useCallback, useMemo } from 'react'
 import useSWR from 'swr'
 
 import { usePersistCache } from '@data/hooks/useCache'
+import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import { useCherryCloudReceipt } from '@renderer/hooks/useCherryCloudReceipt'
-import { getAppEdition } from '@renderer/utils/appEdition'
 
 /** Plans preserve last-known paid display; current entitlement decisions also require isPlansReady. */
 export function useCherryCloudPlans(enabled = true) {
@@ -46,14 +46,15 @@ export function useCherryCloudPlans(enabled = true) {
 /** China-edition Subscribe dot, quiet while current-account plans are unknown. */
 export function useCherryCloudSubscribeReminder(): boolean {
   const [subscribePromptSeen] = usePersistCache('ui.cherry_cloud.subscribe_prompt_seen')
-  const remindToSubscribe = getAppEdition() === 'cn' && !subscribePromptSeen
+  const remindToSubscribe = useAppEdition() === 'cn' && !subscribePromptSeen
   const { session, isPlansReady, activePaid, upcomingPaid } = useCherryCloudPlans(remindToSubscribe)
   return remindToSubscribe && (session.status?.phase === 'signed-out' || (isPlansReady && !activePaid && !upcomingPaid))
 }
 
 /** China-edition Subscribe offer for a user without a paid plan, quiet while current-account plans are unknown. */
 export function useCherryCloudSubscriptionOffer(enabled: boolean): boolean {
-  const offer = enabled && getAppEdition() === 'cn'
+  const edition = useAppEdition()
+  const offer = enabled && edition === 'cn'
   const { session, isPlansReady, activePaid, upcomingPaid } = useCherryCloudPlans(offer)
   return offer && (session.status?.phase === 'signed-out' || (isPlansReady && !activePaid && !upcomingPaid))
 }

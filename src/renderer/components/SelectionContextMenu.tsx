@@ -11,6 +11,7 @@ import { composerReplyDraftService } from '@renderer/services/ComposerReplyDraft
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 import { isHttpUrl } from '@shared/utils/url'
 
 import { TextSelectionToolbar } from './TextSelectionToolbar'
@@ -172,7 +173,8 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
           .split(/\r?\n/)
           .map((line) => line.trim())
           .find((line) => line && !MARKDOWN_FENCE_LINE.test(line))
-        await exportContentToNotes(title?.slice(0, 50) || t('notes.untitled_note'), text, notesPath)
+        const noteTitle = title?.slice(0, clampSurrogateBoundary(title, 50)) || t('notes.untitled_note')
+        await exportContentToNotes(noteTitle, text, notesPath)
       } catch (error) {
         // The Notes exporter owns the write-failure toast.
         logger.error('Failed to save selection to Notes', error as Error)

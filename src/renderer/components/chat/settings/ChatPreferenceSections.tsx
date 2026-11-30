@@ -80,6 +80,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
   const [confirmDeleteMessage, setConfirmDeleteMessage] = usePreference('chat.message.confirm_delete')
   const [messageNavigation, setMessageNavigation] = usePreference('chat.message.navigation_mode')
   const [narrowMode, setNarrowMode] = usePreference('chat.narrow_mode')
+  const [narrowModeResizable, setNarrowModeResizable] = usePreference('chat.narrow_mode.resizable')
   const [thoughtAutoCollapse, setThoughtAutoCollapse] = usePreference('chat.message.thought.auto_collapse')
   const [keepIntermediateAssistantText, setKeepIntermediateAssistantText] = usePreference(
     'chat.message.keep_intermediate_text'
@@ -345,6 +346,19 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
           <SettingRow id="setting-appearance-wide-mode" className="scroll-mt-6">
             <SettingSwitch checked={wideMode} onCheckedChange={setWideMode} label={t('settings.messages.wide_mode')} />
           </SettingRow>
+          {!wideMode && (
+            <>
+              <SettingDivider />
+              <SettingRow id="setting-appearance-narrow-mode-resizable" className="scroll-mt-6 pl-2">
+                <SettingSwitch
+                  checked={narrowModeResizable}
+                  onCheckedChange={setNarrowModeResizable}
+                  label={t('settings.messages.narrow_mode_resizable.label')}
+                  hint={t('settings.messages.narrow_mode_resizable.hint')}
+                />
+              </SettingRow>
+            </>
+          )}
           <SettingDivider />
           <SettingRow id="setting-appearance-use-serif-font" className="scroll-mt-6">
             <SettingSwitch

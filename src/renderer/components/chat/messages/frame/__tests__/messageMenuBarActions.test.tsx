@@ -596,7 +596,10 @@ describe('messageMenuBarActions', () => {
 
     expect(toolbarActions.find((action) => action.id === 'copy')?.availability.enabled).toBe(true)
     expect(toolbarActions.find((action) => action.id === 'assistant-regenerate')?.availability.enabled).toBe(false)
-    expect(toolbarActions.find((action) => action.id === 'delete')?.availability.enabled).toBe(false)
+    expect(toolbarActions.find((action) => action.id === 'delete')?.availability).toMatchObject({
+      enabled: false,
+      reason: 'message.delete.generating_unavailable'
+    })
   })
 
   it('resolves translation language items through the injected translate action', async () => {

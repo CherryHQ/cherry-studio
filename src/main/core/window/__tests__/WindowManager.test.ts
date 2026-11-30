@@ -64,6 +64,7 @@ interface MockBrowserWindow {
   loadFile: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   once: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   on: ReturnType<typeof vi.fn<(...args: any[]) => any>>
+  removeListener: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   emit: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   removeAllListeners: ReturnType<typeof vi.fn<(...args: any[]) => any>>
   webContents: {
@@ -109,19 +110,30 @@ function createMockBrowserWindow(): MockBrowserWindow {
     loadFile: vi.fn(() => Promise.resolve()),
     once: vi.fn((event: string, cb: (...args: unknown[]) => void) => {
       if (!listeners.has(event)) listeners.set(event, [])
-      const handler = (...args: unknown[]) => {
-        cb(...args)
-        const handlers = listeners.get(event)
-        if (handlers) {
-          const idx = handlers.indexOf(handler)
-          if (idx !== -1) handlers.splice(idx, 1)
-        }
-      }
+      const handler = Object.assign(
+        (...args: unknown[]) => {
+          cb(...args)
+          const handlers = listeners.get(event)
+          if (handlers) {
+            const idx = handlers.indexOf(handler)
+            if (idx !== -1) handlers.splice(idx, 1)
+          }
+        },
+        { listener: cb }
+      )
       listeners.get(event)!.push(handler)
     }),
     on: vi.fn((event: string, cb: (...args: unknown[]) => void) => {
       if (!listeners.has(event)) listeners.set(event, [])
       listeners.get(event)!.push(cb)
+    }),
+    removeListener: vi.fn((event: string, cb: (...args: unknown[]) => void) => {
+      const handlers = listeners.get(event)
+      if (!handlers) return
+      const idx = handlers.findIndex(
+        (fn) => fn === cb || (fn as { listener?: (...args: unknown[]) => void }).listener === cb
+      )
+      if (idx !== -1) handlers.splice(idx, 1)
     }),
     emit: vi.fn((event: string, ...args: unknown[]) => {
       const handlers = listeners.get(event)
@@ -274,6 +286,14 @@ vi.mock('../windowRegistry', () => {
       lifecycle: 'singleton',
       showMode: 'manual',
       htmlPath: 'windows/singletonHidden/index.html',
+      windowOptions: {}
+    },
+    gatedMain: {
+      type: 'gatedMain',
+      lifecycle: 'singleton',
+      showMode: 'manual',
+      gatesEagerWarmup: true,
+      htmlPath: 'windows/main/index.html',
       windowOptions: {}
     },
     singletonRemember: {
@@ -2062,6 +2082,88 @@ describe('WindowManager', () => {
 
         expect(wm.peekWindowBounds('singletonRemember' as never)).toEqual(saved)
       })
+    })
+  })
+
+  describe('gatesEagerWarmup cold-start deferral', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+      ;(application as { isQuitting: boolean }).isQuitting = false
+    })
+
+    it('defers eager warmups until a pending gatesEagerWarmup window emits ready-to-show', async () => {
+      wm.open('gatedMain' as never)
+      const mainWin = createdWindows[0]
+      expect(createdWindows).toHaveLength(1)
+
+      await wm._doAllReady()
+      expect(createdWindows).toHaveLength(1)
+
+      mainWin.emit('ready-to-show')
+      expect(createdWindows.length).toBeGreaterThan(1)
+    })
+
+    it('warms immediately in onAllReady if ready-to-show already fired while hidden (tray-on-launch)', async () => {
+      wm.open('gatedMain' as never)
+      const mainWin = createdWindows[0]
+      mainWin.isVisible.mockReturnValue(false)
+      mainWin.emit('ready-to-show')
+
+      await wm._doAllReady()
+      expect(createdWindows.length).toBeGreaterThan(1)
+    })
+
+    it('does not create standby windows when the gating window closes during app quit', async () => {
+      wm.open('gatedMain' as never)
+      const mainWin = createdWindows[0]
+
+      await wm._doAllReady()
+      expect(createdWindows).toHaveLength(1)
+
+      ;(application as { isQuitting: boolean }).isQuitting = true
+      mainWin.emit('closed')
+
+      expect(createdWindows).toHaveLength(1)
+    })
+
+    it('cancels deferred warmup on service stop', async () => {
+      vi.useFakeTimers()
+      wm.open('gatedMain' as never)
+
+      await wm._doAllReady()
+      await wm._doStop()
+      vi.advanceTimersByTime(3500)
+
+      expect(createdWindows).toHaveLength(1)
+    })
+
+    it('does not double-create standby windows when an open/close replenish is already in flight', async () => {
+      wm.open('gatedMain' as never)
+      const mainWin = createdWindows[0]
+
+      await wm._doAllReady()
+      const subId = wm.open('standbyOnly' as never)
+      const subWin = wm.getWindow(subId) as unknown as MockBrowserWindow
+      wm.close(subId)
+      subWin.emit('closed')
+
+      mainWin.emit('ready-to-show')
+      await new Promise((resolve) => setImmediate(resolve))
+
+      const standbyManaged = wm.getWindowsByType('standbyOnly' as never)
+      expect(standbyManaged).toHaveLength(1)
+    })
+
+    it('isolates synchronous errors during deferred warmup so native event callbacks do not throw', async () => {
+      wm.open('gatedMain' as never)
+      const mainWin = createdWindows[0]
+      await wm._doAllReady()
+
+      vi.spyOn(wm as unknown as { warmPool: () => void }, 'warmPool').mockImplementationOnce(() => {
+        throw new Error('standby constructor failed')
+      })
+
+      expect(() => mainWin.emit('ready-to-show')).not.toThrow()
     })
   })
 })

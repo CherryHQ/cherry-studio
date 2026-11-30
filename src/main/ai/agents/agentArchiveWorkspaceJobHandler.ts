@@ -28,12 +28,15 @@ declare module '@main/core/job/jobRegistry' {
 
 const logger = loggerService.withContext('agentArchiveWorkspaceJobHandler')
 
+export const AGENT_WORKSPACE_ARCHIVE_QUEUE = 'agent.workspace-archive'
+export const ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX = 'archive-system-workspace:'
+
 export const agentArchiveWorkspaceJobHandler: JobHandler<{ sessionId: string }> = {
   /** A crash after commit must not lose the compression: replay non-terminal rows on restart. */
   recovery: 'retry',
 
   /** One queue for every workspace archive so batch archives share the concurrency cap. */
-  defaultQueue: () => 'agent.workspace-archive',
+  defaultQueue: () => AGENT_WORKSPACE_ARCHIVE_QUEUE,
 
   defaultConcurrency: 2,
 

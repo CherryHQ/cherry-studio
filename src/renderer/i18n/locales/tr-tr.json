@@ -5733,6 +5733,8 @@
   "settings.messages.keep_intermediate_text.hint": "Araç çağrıları arasındaki asistan metnini yanıtta göster; araçlar ve akıl yürütme katlanmış kalır.",
   "settings.messages.keep_intermediate_text.label": "Ara asistan metnini göster",
   "settings.messages.markdown_rendering_input_message": "Girdi mesajını Markdown olarak işle",
+  "settings.messages.narrow_mode_resizable.hint": "Genişliği ayarlamak için sohbet alanının sol veya sağ kenarını sürükleyin (sıfırlamak için çift tıklayın).",
+  "settings.messages.narrow_mode_resizable.label": "Sohbet genişliğini değiştirmek için kenarları sürükle",
   "settings.messages.navigation.anchor": "Mesaj Sabitleyicisi",
   "settings.messages.navigation.label": "Gezinme çubuğu",
   "settings.messages.navigation.none": "Yok",

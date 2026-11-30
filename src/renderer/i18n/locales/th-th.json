@@ -5733,6 +5733,8 @@
   "settings.messages.keep_intermediate_text.hint": "เก็บข้อความของผู้ช่วยระหว่างการเรียกใช้เครื่องมือไว้ในคำตอบ โดยเครื่องมือและการใช้เหตุผลยังคงพับอยู่",
   "settings.messages.keep_intermediate_text.label": "แสดงข้อความของผู้ช่วยระหว่างการเรียกใช้เครื่องมือ",
   "settings.messages.markdown_rendering_input_message": "เรนเดอร์ข้อความอินพุต Markdown",
+  "settings.messages.narrow_mode_resizable.hint": "ลากขอบซ้ายหรือขวาของพื้นที่สนทนาเพื่อปรับความกว้าง (ดับเบิลคลิกเพื่อรีเซ็ต)",
+  "settings.messages.narrow_mode_resizable.label": "ลากขอบเพื่อปรับความกว้างของการสนทนา",
   "settings.messages.navigation.anchor": "Message Anchor",
   "settings.messages.navigation.label": "แถบนำทาง",
   "settings.messages.navigation.none": "ไม่มี",

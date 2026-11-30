@@ -134,6 +134,12 @@ describe('file', () => {
       expect(formatFileSize(2.5 * 1024 ** 3)).toBe('2.5 GB')
     })
 
+    it('carries a rounded size into the next unit', () => {
+      expect(formatFileSize(1024 ** 2 - 513)).toBe('1023 KB')
+      expect(formatFileSize(1024 ** 2 - 512)).toBe('1.0 MB')
+      expect(formatFileSize(1024 ** 3 - 1)).toBe('1.0 GB')
+    })
+
     it('caps the unit at TB', () => {
       expect(formatFileSize(2048 * 1024 ** 4)).toBe('2048 TB')
     })

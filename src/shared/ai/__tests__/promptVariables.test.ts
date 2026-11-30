@@ -56,8 +56,26 @@ describe('replacePromptVariables', () => {
     expect(system).not.toHaveBeenCalled()
   })
 
-  it('replaces every occurrence of a variable', async () => {
-    expect(await replacePromptVariables('{{username}} and {{username}}', undefined, sources())).toBe('Ada and Ada')
+  it('inserts literal names at every occurrence without interpreting replacement-string syntax', async () => {
+    const username = "Ada $$ $& $` $'"
+    const model = 'Model $&'
+    const result = await replacePromptVariables(
+      '{{username}} / {{model_name}} / {{username}}',
+      model,
+      sources({ username: () => username })
+    )
+    expect(result).toBe(`${username} / ${model} / ${username}`)
+  })
+
+  it('only resolves placeholders present in the original template', async () => {
+    const system = vi.fn(() => 'mac')
+    const result = await replacePromptVariables(
+      '{{username}} / {{model_name}} / {{unknown}}',
+      '{{username}}',
+      sources({ username: () => '{{system}} {{model_name}}', system })
+    )
+    expect(result).toBe('{{system}} {{model_name}} / {{username}} / {{unknown}}')
+    expect(system).not.toHaveBeenCalled()
   })
 })
 

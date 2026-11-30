@@ -1,7 +1,6 @@
 import { application } from '@application'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
-import { getAppEdition } from '@main/utils/appEdition'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import { isManagedCherryAiProviderId, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { parseUniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
@@ -158,7 +157,7 @@ export const providerApiKey = defineDoctorCheck({
 export const cherryAccount = defineDoctorCheck({
   id: 'provider-cherry-account',
   async run() {
-    if (getAppEdition() !== 'cn') return { status: 'pass' }
+    if (application.get('DesktopRegionService').getEdition() !== 'cn') return { status: 'pass' }
     if (await isCherryAccountSignedIn()) return { status: 'pass' }
 
     return {

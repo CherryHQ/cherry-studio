@@ -45,12 +45,23 @@ test(...caseDefinition('K-01'), async ({ app, mainWindow }) => {
     await ensureKnowledgeBase(app, page, providerId)
 
     await page.getByRole('button', { name: 'Recall Test', exact: true }).click()
-    await page.getByRole('textbox').last().fill('What is the regression knowledge answer?')
+    const query = 'What is the regression knowledge answer?'
+    const input = page.getByPlaceholder('Enter test query...')
+    await input.fill(query)
     await page
       .getByRole('button', { name: /Search|Test|Send/ })
       .last()
       .click()
     await expect(page.getByRole('dialog').last()).toContainText('CHERRY_KNOWLEDGE_58597', { timeout: 2 * 60_000 })
+
+    const closedInput = (await input.boundingBox())!
+    await input.fill('')
+    const historyItem = page.getByRole('button', { name: query, exact: true })
+    await expect(historyItem).toBeVisible()
+    expect(await input.boundingBox()).toEqual(closedInput)
+    expect((await historyItem.boundingBox())!.y).toBeGreaterThanOrEqual(closedInput.y + closedInput.height)
+    await historyItem.click()
+    await expect(input).toHaveValue(query)
   })
 
   await test.step('Restart and verify the knowledge base persists', async () => {

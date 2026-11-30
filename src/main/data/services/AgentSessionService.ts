@@ -199,13 +199,6 @@ function isPiServableUniqueModel(uniqueModelId: string): boolean {
   }
 }
 
-/**
- * Idempotency-key prefix for the `agent.archive-system-workspace` JobManager
- * task enqueued by `AgentLifecycleService`: undo finds a queued archive task by
- * `<prefix><root session id>`. Exported for the job handler and lifecycle undo.
- */
-export const ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX = 'archive-system-workspace:'
-
 export class AgentSessionService {
   createChildArchiveTx(tx: DbOrTx, ownerSessionId: string, name: string): string {
     const owner = tx.select().from(sessionsTable).where(eq(sessionsTable.id, ownerSessionId)).get()
@@ -1513,10 +1506,6 @@ export class AgentSessionService {
       tx.update(sessionsTable).set({ deletedAt }).where(inArray(sessionsTable.id, idChunk)).run()
     }
     pinService.purgeForEntitiesTx(tx, 'session', trashedIds)
-    // Root sessions that own a system workspace need a background archive
-    // (issue #21645). This data service only reports them: the lifecycle command
-    // layer composes the job enqueue into the same transaction through the hook,
-    // so the trash commit and the job commit or roll back together.
     if (options.onArchivedSystemWorkspacesTx) {
       const archivedSystemWorkspaceSessionIds = chunk(trashedIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
         tx

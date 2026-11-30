@@ -19,7 +19,6 @@ import { buildFlatContractCss } from './packages/ui/scripts/build-theme-css'
 import { chunkExportGuardPlugin } from './scripts/checkChunkExports'
 import { claudeCodeBinaryManifest } from './scripts/claudeCodeBinaryManifest'
 import { uiContractPlugin } from './scripts/uiContract/vitePlugin'
-import { APP_EDITIONS, type AppEdition } from './src/shared/types/appEdition'
 import { parseReleaseHistory, validateCurrentReleaseHistory } from './src/shared/utils/releaseNotes'
 import { getSentryBuildContext } from './src/shared/utils/sentry'
 
@@ -70,13 +69,7 @@ export function resolveSentryBuildSettings(env: NodeJS.ProcessEnv) {
   return { sourceMapUploadEnabled }
 }
 
-export function resolveRendererEdition(value: string | undefined): AppEdition {
-  const edition = value?.trim().toLowerCase() || 'global'
-  if (APP_EDITIONS.includes(edition as AppEdition)) return edition as AppEdition
-  throw new Error(`Unsupported renderer edition: ${edition}`)
-}
-
-const rendererEdition = resolveRendererEdition(process.env.CHERRY_EDITION)
+const rendererEdition = 'global'
 const sentryBuildContext = getSentryBuildContext(pkg.name, pkg.version, rendererEdition)
 const { sourceMapUploadEnabled } = resolveSentryBuildSettings(process.env)
 const sentrySourceMap = sourceMapUploadEnabled ? ('hidden' as const) : isDev

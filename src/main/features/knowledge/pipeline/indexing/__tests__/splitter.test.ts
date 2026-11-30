@@ -6,6 +6,7 @@ import { splitTextWithOffsets, type TextChunk } from '../splitter'
 const expectVerbatimSlices = (text: string, chunks: TextChunk[]) => {
   for (const chunk of chunks) {
     expect(text.slice(chunk.start, chunk.end)).toBe(chunk.text)
+    expect(chunk.text.isWellFormed()).toBe(true)
     expect(chunk.start).toBeGreaterThanOrEqual(0)
     expect(chunk.end).toBeLessThanOrEqual(text.length)
     expect(chunk.end).toBeGreaterThan(chunk.start)
@@ -175,6 +176,7 @@ describe('splitTextWithOffsets — separator and strategy', () => {
     const fragments = [
       'Hello world. ',
       '一段中文。',
+      '𠮷😀',
       'A question? ',
       '\n\n',
       '## Head\n',

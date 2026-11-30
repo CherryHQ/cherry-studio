@@ -33,6 +33,20 @@ result.
 The [ownership Spec](../../../../.agents/notes/proposed/architecture/2026-11-08-cherry-cloud-ownership-convergence.md)
 records the preservation boundary, deliberate fixes and offline verification limits.
 
+## Desktop region
+
+`DesktopRegionService` owns the effective region. Startup and session restoration
+use the same Cloud origin policy. A configured origin override accepts only
+sessions stored for that origin. A trusted, unexpired session with a known region
+supplies the startup region. Signed-out startup and sign-out use current system
+settings.
+
+Sign-in uses the configured origin when provided. Otherwise it asks Config
+Service for a region and falls back to system settings if the request fails.
+The selected origin binds authorization and exchange. After sign-in succeeds,
+the credential file stores the session origin and the desktop adopts its region
+when known.
+
 ## AMD entry
 
 `openAmdEntry` signs in when required, then sends `POST` to the model's
