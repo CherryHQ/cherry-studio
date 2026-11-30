@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-交互式对话将模型选择持久化到 `agent_session.model`。有效模型为 `session.model ?? agent.model`；未选择模型的会话跟随智能体默认值。定时任务及其他 headless 轮次使用智能体默认模型。智能体仍拥有其默认模型和其他认知配置。
+交互式对话将模型选择持久化到 `agent_session.model`。有效模型为 `session.model ?? agent.model`；未选择模型的会话跟随智能体默认值。跨会话投递使用目标会话的有效模型，并保持无界面执行。定时任务及其他无界面轮次使用智能体默认模型。智能体仍拥有其默认模型和其他认知配置。
 
 在桌面对话顶栏选择由 Cherry 管理的模型时，也会更新智能体默认模型。两项修改一并提交，并要求会话仍归属于该智能体。个人资料面板保存会话覆盖值。已单独选择模型的其他会话保留原有选择。
 
@@ -32,6 +32,7 @@ Status: implemented
 
 - Regression — 聚焦 Main 测试运行包含 `src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.test.ts` 和 `src/main/ai/runtime/claudeCode/__tests__/buildMcpServers.test.ts`：Durable 提示词和 `create_agent` 使用已捕获的模型，同一后端内其他会话的恢复保留已保存请求的选择，MCP 路由使用连接的有效模型。
 - Regression — 聚焦 renderer 测试运行包含 `src/renderer/windows/selection/agent/components/__tests__/SelectionAgentConversation.test.tsx`、`src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx` 和 `src/renderer/pages/agents/__tests__/useAgentConversationBootstrap.test.ts`：划词窗口对话及输入框使用会话模型，初始化时优先解析会话覆盖值，再回退到智能体默认模型。
+- Regression — `AgentChatContextProvider.test.ts` 覆盖有无智能体默认模型时使用目标会话覆盖值、未选择会话模型时继承默认值，以及定时任务继续使用智能体默认模型。
 - Regression — `pnpm typecheck:node` 和 `pnpm typecheck:web` 通过。
 - Regression — 桌面 Electron 使用本地模拟提供商验证了顶栏直接切换、确认切换、取消操作、新会话继承默认模型以及其他会话保留自身模型覆盖值。
 

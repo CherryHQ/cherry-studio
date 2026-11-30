@@ -52,7 +52,7 @@ describe('PiRuntimeDriver.validateSession native preflight', () => {
 
   it('rejects a headless run with no agent default despite a session override', async () => {
     mocks.getAgent.mockReturnValue({ model: null })
-    await expect(new PiRuntimeDriver().validateSession(session, { headless: true })).rejects.toThrow(
+    await expect(new PiRuntimeDriver().validateSession(session, { useAgentDefaultModel: true })).rejects.toThrow(
       'has no model configured'
     )
     expect(mocks.prepareWorkspace).not.toHaveBeenCalled()
@@ -60,7 +60,7 @@ describe('PiRuntimeDriver.validateSession native preflight', () => {
 
   it('accepts a headless default when no session override exists', async () => {
     await expect(
-      new PiRuntimeDriver().validateSession({ ...session, model: null }, { headless: true })
+      new PiRuntimeDriver().validateSession({ ...session, model: null }, { useAgentDefaultModel: true })
     ).resolves.toBeUndefined()
     expect(mocks.prepareWorkspace).toHaveBeenCalledWith(expect.objectContaining({ model: null }))
   })
