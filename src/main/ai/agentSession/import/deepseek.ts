@@ -1,14 +1,22 @@
 import * as z from 'zod'
 
-const idString = z.preprocess((value) => {
+const coerceId = (value: unknown) => {
   if (value === null || value === undefined) return value
-  return String(value)
-}, z.string().min(1))
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  return value
+}
+
+const idString = z.preprocess(coerceId, z.string().min(1))
 
 const idStringNullable = z.preprocess((value) => {
   if (value === null || value === undefined) return null
-  const text = String(value)
-  return text.length ? text : null
+  if (typeof value === 'string') return value.length ? value : null
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const text = String(value)
+    return text.length ? text : null
+  }
+  return value
 }, z.string().min(1).nullable())
 
 const timestamp = z.preprocess(
@@ -69,7 +77,11 @@ const textContent = z.preprocess((value) => {
 
 const file = z
   .object({
-    id: z.preprocess((value) => String(value ?? ''), z.string().min(1)),
+    id: z.preprocess((value) => {
+      if (typeof value === 'string') return value
+      if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+      return value ?? ''
+    }, z.string().min(1)),
     file_name: z.preprocess((value) => {
       if (value === null || value === undefined) return ''
       return typeof value === 'string' ? value : String(value)
@@ -103,6 +115,18 @@ const toolStatus = z.preprocess((value) => {
   if (value === null || value === undefined) return 'FINISHED'
   return typeof value === 'string' ? value : String(value)
 }, z.string().catch('FINISHED'))
+
+export const KNOWN_FRAGMENT_TYPES = new Set([
+  'REQUEST',
+  'RESPONSE',
+  'TEMPLATE_RESPONSE',
+  'CONTENT_RISK',
+  'THINK',
+  'FILE',
+  'TOOL_OPEN',
+  'TOOL_SEARCH',
+  'TOOL_IMAGE_SEARCH'
+])
 
 const knownFragment = z.union([
   z
@@ -158,9 +182,22 @@ const fragment = z.union([knownFragment, unknownFragment])
 
 const fragments = z.preprocess((value) => {
   if (!Array.isArray(value)) return []
-  return value.filter(
-    (item) => typeof item === 'object' && item !== null && typeof (item as { type?: unknown }).type === 'string'
-  )
+  return value
+    .filter(
+      (item) => typeof item === 'object' && item !== null && typeof (item as { type?: unknown }).type === 'string'
+    )
+    .map((item) => {
+      const raw = item as Record<string, unknown>
+      const rawType = raw.type as string
+      if (KNOWN_FRAGMENT_TYPES.has(rawType) && !knownFragment.safeParse(raw).success) {
+        // Malformed known fragments must not keep an executable type such as FILE or
+        // TOOL_SEARCH. Give them a distinct inert type while preserving the raw payload
+        // for provenance; downstream attachment and tool handlers only dispatch
+        // validated FILE/TOOL_* fragments.
+        return { ...raw, type: 'UNKNOWN', originalType: rawType }
+      }
+      return raw
+    })
 }, z.array(fragment).default([]))
 
 const role = z.preprocess(
@@ -213,7 +250,11 @@ export const deepseekIndexSchema = z.preprocess(
     .array(
       z
         .object({
-          id: z.preprocess((value) => String(value ?? ''), z.string().min(1)),
+          id: z.preprocess((value) => {
+            if (typeof value === 'string') return value
+            if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+            return value ?? ''
+          }, z.string().min(1)),
           message_count: z.preprocess((value) => {
             if (value === null || value === undefined) return undefined
             if (typeof value === 'number') return value
