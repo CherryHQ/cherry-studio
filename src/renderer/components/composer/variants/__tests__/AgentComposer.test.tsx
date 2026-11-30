@@ -6,7 +6,7 @@ import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { type ComponentProps, type ReactNode, useEffect, useRef } from 'react'
+import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from 'react'
 import type * as ReactI18nextModule from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -4561,6 +4561,60 @@ describe('AgentComposer', () => {
 
     view.rerender(<AgentComposer {...defaultProps} isStreaming={false} />)
     expect(onSent).toHaveBeenCalledTimes(1)
+    act(() => {
+      mocks.surfaceProps?.onTextChange('a follow-up question')
+    })
+    view.unmount()
+
+    expect(cacheService.set).toHaveBeenCalledWith(
+      'agent.composer_draft.session_feedback-session',
+      expect.objectContaining({ text: 'a follow-up question' }),
+      expect.anything()
+    )
+  })
+
+  it('keeps a busy queued launch acceptance across session remounts', async () => {
+    const onSent = vi.fn()
+    const initialDraft = { text: 'Use the issue-reporter skill.', tokens: [] }
+    const Harness = ({ sessionId }: { sessionId: string }) => {
+      const [queuedItemId, setQueuedItemId] = useState<string | undefined>()
+      const [sent, setSent] = useState(false)
+      return (
+        <AgentComposer
+          agentId="agent-1"
+          sessionId={sessionId}
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={sessionId === 'feedback-session'}
+          launchOptions={
+            sessionId === 'feedback-session' && !sent
+              ? {
+                  initialDraft,
+                  queuedItemId,
+                  onQueued: setQueuedItemId,
+                  onSent: () => {
+                    onSent()
+                    setSent(true)
+                  }
+                }
+              : undefined
+          }
+        />
+      )
+    }
+    const view = render(<Harness sessionId="feedback-session" />)
+
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'Use the issue-reporter skill.', tokens: [] })
+    })
+    view.rerender(<Harness sessionId="other-session" />)
+    await act(async () => {
+      await followupQueue.drain('agent-session:feedback-session')
+    })
+    expect(onSent, 'the launch must remain pending while its composer is away').not.toHaveBeenCalled()
+
+    view.rerender(<Harness sessionId="feedback-session" />)
+    await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1))
     act(() => {
       mocks.surfaceProps?.onTextChange('a follow-up question')
     })

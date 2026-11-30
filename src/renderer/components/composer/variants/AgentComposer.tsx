@@ -208,6 +208,8 @@ export interface AgentComposerLaunchOptions {
   initialDraft: Pick<AgentComposerDraftCache, 'text' | 'tokens'>
   initialParts?: CherryMessagePart[]
   editing?: ComposerSurfaceEditingState
+  queuedItemId?: string
+  onQueued?: (itemId: string) => void
   onSent?: () => void
 }
 
@@ -750,7 +752,10 @@ const AgentComposerInner = ({
     : undefined
   const localPlanOption = useMemo(() => findLocalPlanModeOption(localPermissionSelection), [localPermissionSelection])
   const runtimeControls = useSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId))
-  const [launchQueuedItemId, setLaunchQueuedItemId] = useState<string | null>(null)
+  const launchOnQueued = launchOptions?.onQueued
+  const launchOnSent = launchOptions?.onSent
+  const [localLaunchQueuedItemId, setLocalLaunchQueuedItemId] = useState<string | null>(null)
+  const launchQueuedItemId = launchOptions?.queuedItemId ?? localLaunchQueuedItemId
   const launchAcceptance = useSharedCacheValue(
     COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY(launchQueuedItemId ?? 'untracked')
   )
@@ -758,9 +763,9 @@ const AgentComposerInner = ({
   useEffect(() => {
     if (!launchQueuedItemId || !launchAcceptance || consumedLaunchAcceptanceRef.current === launchQueuedItemId) return
     consumedLaunchAcceptanceRef.current = launchQueuedItemId
-    setLaunchQueuedItemId(null)
-    launchOptions?.onSent?.()
-  }, [launchAcceptance, launchOptions, launchQueuedItemId])
+    setLocalLaunchQueuedItemId(null)
+    launchOnSent?.()
+  }, [launchAcceptance, launchOnSent, launchQueuedItemId])
   const hasDurableFollowUp = runtimeControls?.durableFollowUp ?? false
   const inputDelivery = runtimeControls?.delivery?.status
   const [isDirectSending, setIsDirectSending] = useState(false)
@@ -1826,7 +1831,10 @@ const AgentComposerInner = ({
       if (followUp && !hasDurableFollowUp) {
         const queued = await enqueueFollowup(draft, payload)
         if (queued) {
-          if (launchOptions?.onSent) setLaunchQueuedItemId(queued.id)
+          if (launchOnSent) {
+            setLocalLaunchQueuedItemId(queued.id)
+            launchOnQueued?.(queued.id)
+          }
           clearCurrentDraft()
         }
         return
@@ -1852,7 +1860,8 @@ const AgentComposerInner = ({
       model,
       hasDurableFollowUp,
       launchOptions?.editing,
-      launchOptions?.onSent,
+      launchOnQueued,
+      launchOnSent,
       sessionId,
       sendDisabled,
       sendQueuedPayload,
