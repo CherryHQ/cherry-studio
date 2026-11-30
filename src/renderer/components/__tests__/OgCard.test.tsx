@@ -1,48 +1,11 @@
 import { render, screen } from '@testing-library/react'
-import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { OgCard } from '../OgCard'
 
 const mocks = vi.hoisted(() => ({
-  OgCard: vi.fn(),
   parseMetadata: vi.fn(),
   useMetaDataParser: vi.fn()
-}))
-
-vi.mock('og-crd', () => ({
-  OgCard: ({
-    thumbnail,
-    title,
-    description,
-    href,
-    aspectRatio,
-    hoverEffect,
-    className
-  }: {
-    thumbnail?: ReactNode
-    title: string
-    description?: string
-    href?: string
-    aspectRatio?: number
-    hoverEffect?: string
-    className?: string
-  }) => {
-    mocks.OgCard({ thumbnail, title, description, href, aspectRatio, hoverEffect, className })
-
-    return (
-      <div
-        data-testid="og-crd-card"
-        data-href={href}
-        data-aspect-ratio={aspectRatio}
-        data-hover-effect={hoverEffect}
-        className={className}>
-        {thumbnail}
-        <span data-testid="og-crd-title">{title}</span>
-        <span data-testid="og-crd-description">{description}</span>
-      </div>
-    )
-  }
 }))
 
 vi.mock('@cherrystudio/ui', () => ({
@@ -68,18 +31,20 @@ describe('OgCard', () => {
     })
   })
 
-  it('renders metadata with og-crd card', () => {
+  it('renders metadata as a link that opens the page in a new tab', () => {
     render(<OgCard link="https://example.com/article" show />)
 
-    expect(screen.getByTestId('og-crd-card')).toHaveAttribute('data-href', 'https://example.com/article')
-    expect(screen.getByTestId('og-crd-title')).toHaveTextContent('Example title')
-    expect(screen.getByTestId('og-crd-description')).toHaveTextContent('Example description')
+    const link = screen.getByRole('link')
+    expect(link).toHaveAttribute('href', 'https://example.com/article')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveTextContent('Example title')
+    expect(link).toHaveTextContent('Example description')
 
     const image = screen.getByRole('img', { name: 'Example image' })
     expect(image).toHaveAttribute('src', 'https://example.com/image.png')
   })
 
-  it('uses hostname and fallback thumbnail when metadata has no image', () => {
+  it('uses hostname and omits the image when metadata has no image', () => {
     mocks.useMetaDataParser.mockReturnValue({
       metadata: {},
       isLoading: false,
@@ -87,8 +52,9 @@ describe('OgCard', () => {
     })
 
     render(<OgCard link="https://example.com/article" show />)
-    expect(screen.getByTestId('og-crd-title')).toHaveTextContent('example.com')
-    expect(screen.getByTestId('og-crd-description')).toHaveTextContent('https://example.com/article')
+    expect(screen.getByText('example.com')).toBeInTheDocument()
+    expect(screen.getByText('https://example.com/article')).toBeInTheDocument()
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
   })
 
   it('uses document fallback metadata when Open Graph fields are absent', () => {
@@ -104,8 +70,8 @@ describe('OgCard', () => {
 
     render(<OgCard link="https://example.com/article" show />)
 
-    expect(screen.getByTestId('og-crd-title')).toHaveTextContent('Fallback title')
-    expect(screen.getByTestId('og-crd-description')).toHaveTextContent('Fallback description')
+    expect(screen.getByText('Fallback title')).toBeInTheDocument()
+    expect(screen.getByText('Fallback description')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'Fallback title' })).toHaveAttribute(
       'src',
       'https://example.com/fallback.png'

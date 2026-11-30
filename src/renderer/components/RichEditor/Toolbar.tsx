@@ -1,7 +1,8 @@
+import * as RovingFocusGroup from '@radix-ui/react-roving-focus'
 import type { TFunction } from 'i18next'
 import type { LucideProps } from 'lucide-react'
 import type { ForwardRefExoticComponent, RefAttributes } from 'react'
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
@@ -9,7 +10,7 @@ import { Tooltip } from '@cherrystudio/ui'
 import { getCommandsByGroup } from './command'
 import { ImageUploader } from './components/ImageUploader'
 import MathInputDialog from './components/MathInputDialog'
-import { ToolbarButton, ToolbarDivider, ToolbarWrapper } from './styles'
+import { ToolbarButton, ToolbarDivider } from './styles'
 import type { FormattingCommand, FormattingState, ToolbarProps } from './types'
 
 interface ToolbarItemInternal {
@@ -93,10 +94,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   disabledCommands = []
 }) => {
   const { t } = useTranslation()
-  // WAI-ARIA toolbar pattern: the toolbar is a single Tab stop and Arrow/Home/End keys
-  // move between buttons with a roving tabindex. Disabled buttons are skipped.
-  const [rovingItemId, setRovingItemId] = useState<string | null>(null)
-  const buttonRefs = useRef(new Map<string, HTMLButtonElement>())
   const [showImageUploader, setShowImageUploader] = useState(false)
   const [showMathInput, setShowMathInput] = useState(false)
   const [placeholderCallbacks, setPlaceholderCallbacks] = useState<{
@@ -165,55 +162,14 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
   const toolbarItems = getToolbarItems(enableImageInsertion, disabledCommands)
 
-  const focusableItems = toolbarItems.filter(
-    (item) => item.type !== 'divider' && item.icon && item.command && !getDisabledState(formattingState, item.command)
-  )
-  const tabStopItemId = focusableItems.some((item) => item.id === rovingItemId)
-    ? rovingItemId
-    : (focusableItems[0]?.id ?? null)
-
-  const moveFocusTo = (itemId: string | null) => {
-    if (!itemId) return
-    setRovingItemId(itemId)
-    buttonRefs.current.get(itemId)?.focus()
-  }
-
-  const handleToolbarKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (focusableItems.length === 0) return
-    // React bubbles events from portaled children (math dialog, popovers) and from
-    // editable fields rendered inside the toolbar wrapper. Only keys pressed on a
-    // registered formatting button belong to the roving handler.
-    const target = event.target instanceof HTMLElement ? event.target : null
-    if (!target || !Array.from(buttonRefs.current.values()).includes(target as HTMLButtonElement)) return
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-    const currentIndex = focusableItems.findIndex((item) => item.id === tabStopItemId)
-    let nextIndex: number | null = null
-    switch (event.key) {
-      case 'ArrowRight':
-        nextIndex = (currentIndex + 1) % focusableItems.length
-        break
-      case 'ArrowLeft':
-        nextIndex = (currentIndex - 1 + focusableItems.length) % focusableItems.length
-        break
-      case 'Home':
-        nextIndex = 0
-        break
-      case 'End':
-        nextIndex = focusableItems.length - 1
-        break
-      default:
-        return
-    }
-    event.preventDefault()
-    moveFocusTo(focusableItems[nextIndex].id)
-  }
-
   return (
-    <ToolbarWrapper
-      data-testid="rich-editor-toolbar"
+    <RovingFocusGroup.Root
       role="toolbar"
       aria-label={t('richEditor.toolbar.label')}
-      onKeyDown={handleToolbarKeyDown}>
+      orientation="horizontal"
+      loop
+      className="ToolbarWrapper"
+      data-testid="rich-editor-toolbar">
       {toolbarItems.map((item) => {
         if (item.type === 'divider') {
           return <ToolbarDivider key={item.id} />
@@ -233,22 +189,11 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         // The update guard reads DOM focus, so toolbar presses must not blur the editor before commands run.
         const buttonElement = (
           <ToolbarButton
-            ref={(element: HTMLButtonElement | null) => {
-              if (element) {
-                buttonRefs.current.set(item.id, element)
-              } else {
-                buttonRefs.current.delete(item.id)
-              }
-            }}
             $active={isActive}
             data-active={isActive}
             disabled={isDisabled}
-            tabIndex={item.id === tabStopItemId ? 0 : -1}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => {
-              setRovingItemId(item.id)
-              handleCommand(command)
-            }}
+            onClick={() => handleCommand(command)}
             data-testid={`toolbar-${command}`}
             aria-label={tooltipText}
             aria-pressed={isActive}>
@@ -258,7 +203,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
         return (
           <Tooltip key={item.id} content={tooltipText}>
-            {buttonElement}
+            <RovingFocusGroup.Item asChild focusable={!isDisabled}>
+              {buttonElement}
+            </RovingFocusGroup.Item>
           </Tooltip>
         )
       })}
@@ -335,7 +282,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           }
         }}
       />
-    </ToolbarWrapper>
+    </RovingFocusGroup.Root>
   )
 }
 
