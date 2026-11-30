@@ -338,7 +338,9 @@ export function listPersistedInteractions(sessionId: string): AgentInteraction[]
               : part.state === 'approval-requested'
                 ? 'pending'
                 : 'expired',
-        summary: `${getToolName(part)} ${input}`.slice(0, 2048),
+        // A short operation label only: the full arguments ship in the interaction's separate
+        // `input` resource, and raw JSON truncated the title (#25971).
+        summary: getToolName(part).slice(0, 2048),
         inputDigest: inputDigest(part.input),
         input: contentOf(partId, revisionOf(message.updatedAt), input)
       })

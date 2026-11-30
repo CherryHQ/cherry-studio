@@ -614,7 +614,9 @@ export class SessionJournal {
             executionId: execution.executionId,
             toolCallId: chunk.toolCallId,
             status: 'pending',
-            summary: safeSlice(`${input?.toolName ?? 'tool'} ${JSON.stringify(input?.input ?? null)}`, 2048),
+            // A short operation label only: the protocol carries the full arguments in the
+            // interaction's separate `input` resource, and raw JSON truncated the title (#25971).
+            summary: safeSlice(input?.toolName ?? 'tool', 2048),
             inputDigest: inputDigest(input?.input)
           }
         })
