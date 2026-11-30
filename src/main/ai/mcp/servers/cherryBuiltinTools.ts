@@ -20,7 +20,7 @@
  *   temporary Markdown.
  *
  * The factory runs once per connection, so runtime-dependent tool surfaces (the painting
- * model's generate_image schema, kb_* visibility, notify recipients) are decided there.
+ * model's initial generate_image schema, kb_* visibility, notify recipients) are decided there.
  */
 
 import type { ImageContent } from '@modelcontextprotocol/server'
@@ -109,19 +109,26 @@ function registerBuiltinTools(server: McpServer, context: ReportArtifactsContext
     }
   )
 
-  const configuredModel = resolveConfiguredPaintingModel()
-  server.registerTool(
+  const imageTool = server.registerTool(
     GENERATE_IMAGE_TOOL_NAME,
-    { description: GENERATE_IMAGE_DESCRIPTION, inputSchema: buildGenerateImageToolSchema(configuredModel?.support) },
+    {
+      description: GENERATE_IMAGE_DESCRIPTION,
+      inputSchema: buildGenerateImageToolSchema(resolveConfiguredPaintingModel()?.support)
+    },
     async (input, ctx) => {
       const signal = ctx.mcpReq.signal
-      const result = await generateImageFromPrompt(input as GenerateImageToolInput, signal, configuredModel)
+      const result = await generateImageFromPrompt(input as GenerateImageToolInput, signal)
       const text = paintingModelOutput(result).value
       // On failure `result` is the model-facing note — text only, no image to attach.
       const images = isPaintingError(result) ? [] : await readGeneratedImages(result, signal)
       return { content: [{ type: 'text', text }, ...images] }
     }
   )
+  server.server.onclose = application
+    .get('PreferenceService')
+    .subscribeChange('feature.paintings.default_model_id', () => {
+      imageTool.update({ paramsSchema: buildGenerateImageToolSchema(resolveConfiguredPaintingModel()?.support) })
+    })
 }
 
 export function createCherryToolsServer(options: CherryToolsOptions): McpServer {
