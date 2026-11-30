@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ResolvedNotesPath } from '../NotesService'
 
@@ -24,6 +24,43 @@ vi.mock('@renderer/utils/file', () => ({
 }))
 
 let resolveNotesPath: (parentPath: string) => Promise<ResolvedNotesPath>
+
+describe('uploadNotes', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('imports picker and folder Markdown files with one .md suffix and keeps both same-name notes', async () => {
+    const saved = new Map<string, string>()
+    const file = {
+      mkdir: vi.fn(),
+      checkFileName: async (dir: string, name: string) => ({
+        safeName: saved.has(`${dir}/${name}.md`) ? name + '1' : name
+      }),
+      write: async (path: string, content: string) => saved.set(path, content)
+    }
+    vi.stubGlobal('api', { file })
+    const inputs = ['README.md', 'README.markdown', 'guide/CHANGELOG.MD', 'guide/FAQ.MarkDown', 'skip.txt'].map(
+      (path) => {
+        const name = path.slice(path.lastIndexOf('/') + 1)
+        return Object.assign(new File([path], name), {
+          text: async () => path,
+          webkitRelativePath: path.includes('/') ? path : ''
+        })
+      }
+    )
+    const { uploadNotes } = await import('../NotesService')
+    await expect(uploadNotes(inputs, '/notes')).resolves.toMatchObject({
+      fileCount: 4,
+      skippedFiles: 1,
+      failedFiles: 0
+    })
+    expect(saved.size).toBe(4)
+    expect(new Set([saved.get('/notes/README.md'), saved.get('/notes/README1.md')])).toEqual(
+      new Set(['README.md', 'README.markdown'])
+    )
+    expect(saved.get('/notes/guide/CHANGELOG.md')).toBe('guide/CHANGELOG.MD')
+    expect(saved.get('/notes/guide/FAQ.md')).toBe('guide/FAQ.MarkDown')
+  })
+})
 
 describe('resolveNotesPath', () => {
   beforeEach(async () => {
