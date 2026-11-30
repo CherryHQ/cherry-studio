@@ -715,6 +715,7 @@ const RichEditor = ({
         position={tableActionMenu.position}
         items={tableActionMenu.items}
         onClose={closeTableActionMenu}
+        anchor={editor && !editor.isDestroyed ? editor.view.dom : null}
         onEscape={() => {
           closeTableActionMenu()
           // The table handle keeps editor focus, so Escape must hand it back before typing resumes.
