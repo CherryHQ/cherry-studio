@@ -2,7 +2,6 @@ import type { LanguageModelV3ToolApprovalRequest } from '@ai-sdk/provider'
 import type { FinishReason } from 'ai'
 
 import type {
-  CompactThread,
   InputId,
   InputLookup,
   InputState,
@@ -339,7 +338,7 @@ export interface AgentRuntimeConnection {
   readonly usageCapture?: AgentSessionUsageCapture
   send(input: AgentRuntimeCommand): void | Promise<void>
   readonly threadInput?: AgentRuntimeInput
-  readonly compact?: CompactThread
+  readonly compact?: (instructions?: string) => Promise<OperationResult<void | { compacted: boolean }>>
   readonly compactWithInstructions?: true
   /** Reconcile the captured context without submitting or resuming native execution. */
   lookupInput?(contextId: string, inputId: string): Promise<OperationResult<InputLookup>>
