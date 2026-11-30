@@ -6,7 +6,10 @@ import * as z from 'zod'
 
 import { KB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 
-const { generateText, createExecutor } = vi.hoisted(() => ({ generateText: vi.fn(), createExecutor: vi.fn() }))
+const { createExecutor, generateText } = vi.hoisted(() => {
+  const generateText = vi.fn()
+  return { createExecutor: vi.fn(async () => ({ generateText })), generateText }
+})
 
 vi.mock('@cherrystudio/ai-core', () => ({ createExecutor }))
 
@@ -53,6 +56,7 @@ async function callRepair(
 
 describe('createAiRepair', () => {
   beforeEach(() => {
+    createExecutor.mockClear()
     generateText.mockReset()
     createExecutor.mockReset().mockResolvedValue({ generateText })
   })
