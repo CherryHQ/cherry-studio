@@ -8,7 +8,7 @@ vi.mock('@logger', () => ({
 
 const mockNetFetch = vi.fn()
 vi.mock('electron', () => ({
-  app: { getPath: () => '/mock/userData' },
+  app: { getPath: () => '/mock/userData', getLocale: () => 'en-US' },
   net: { fetch: (...args: unknown[]) => mockNetFetch(...args) }
 }))
 
@@ -162,6 +162,34 @@ describe('QqAdapter passive reply', () => {
     })
     return bodies
   }
+
+  it('replies to the original message when its only attachment cannot be downloaded', async () => {
+    const adapter = createAdapter()
+    vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+    const incoming = vi.fn()
+    adapter.on('message', incoming)
+    const posts: unknown[] = []
+    mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === 'https://api.sgroup.qq.com/v2/groups/g1/messages' && init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body)))
+        return Promise.resolve(mockOkJson())
+      }
+      return Promise.resolve(new Response(null, { status: 403 }))
+    })
+
+    await adapter.handleDispatch('GROUP_AT_MESSAGE_CREATE', {
+      ...groupMessage('attachment-1', 'g1', ''),
+      attachments: [{ url: 'https://gchat.qpic.cn/a.png', content_type: 'image/png', filename: 'a.png' }]
+    })
+
+    expect(posts).toEqual([
+      expect.objectContaining({
+        msg_id: 'attachment-1',
+        markdown: { content: '⚠️ This message was not delivered. Please try again or check the channel configuration.' }
+      })
+    ])
+    expect(incoming).not.toHaveBeenCalled()
+  })
 
   it('replies to a group message passively with the inbound msg_id and msg_seq', async () => {
     const adapter = createAdapter()

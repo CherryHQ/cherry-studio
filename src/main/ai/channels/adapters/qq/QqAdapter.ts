@@ -2,6 +2,7 @@ import { net } from 'electron'
 import { fileTypeFromBuffer } from 'file-type'
 import WebSocket from 'ws'
 
+import { t } from '@main/i18n'
 import { type FileAttachment, type ImageAttachment, MAX_FILE_SIZE_BYTES } from '@main/utils/downloadAsBase64'
 import { sanitizeRemoteUrl } from '@main/utils/remoteUrlSafety'
 
@@ -510,7 +511,12 @@ class QqAdapter extends ChannelAdapter {
     }
 
     const { images, files } = await this.downloadAttachments(msg.attachments)
-    if (!text && !images && !files) return
+    if (!text && !images && !files) {
+      if (msg.attachments?.length) {
+        await this.sendMessage(chatId, t('common.channel_message_dropped'), { replyToMessageId: msg.id })
+      }
+      return
+    }
 
     this.emit('message', {
       chatId,
