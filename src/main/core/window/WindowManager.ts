@@ -238,7 +238,7 @@ export class WindowManager extends BaseService {
         try {
           this.runEagerWarmups()
         } catch (error) {
-          logger.error('Deferred eager warmup failed', error)
+          logger.error('Deferred eager warmup failed', { error })
         }
       }
       const onGateSettled = () => {

@@ -109,7 +109,7 @@ describe('lifecycle', () => {
     const download = localModelService.download(EMBEDDING, () => {
       sourceResolved = true
       return new Promise((resolve) => {
-        releaseSource = () => resolve('huggingface')
+        releaseSource = () => resolve('global-first')
       })
     })
 
