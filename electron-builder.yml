@@ -1,7 +1,5 @@
 appId: com.kangfenmao.CherryStudio
 productName: Cherry Studio
-extraMetadata:
-  cherryEdition: global
 electronLanguages:
   - zh-CN
   - zh-TW
@@ -91,6 +89,10 @@ asarUnpack:
   - "node_modules/@img/colour/**"
   - "node_modules/detect-libc/**"
   - "node_modules/semver/**"
+  - "node_modules/node-pty/**"
+  - "node_modules/koffi/**"
+  - "node_modules/@microsoft/mxc-sdk/**"
+  - "node_modules/@koromix/koffi-*/**"
   - "node_modules/yaml/**"
   - "node_modules/@silvia-odwyer/photon-node/**" # pi SDK WASM dep: photon_rs.js does fs.readFileSync(__dirname/photon_rs_bg.wasm)
   - "node_modules/@aiany/sqlite-vec-*/**" # sqlite-vec extension (.dylib/.so/.dll) is dlopen'd at runtime — must live on disk
@@ -130,7 +132,7 @@ win:
     - .node
   verifyUpdateCodeSignature: false
 nsis:
-  # Preserve the existing global installer identity so either edition replaces the same Windows installation.
+  # Preserve the installer identity for in-place Windows upgrades.
   guid: 41a4ccd8-bcc0-5710-9eee-0e164da68057
   artifactName: ${productName}-${version}-${arch}-setup.${ext}
   shortcutName: ${productName}
@@ -147,6 +149,11 @@ portable:
   # electron-builder 26.15.6 uses true for a unique $PLUGINSDIR on every launch.
   unpackDirName: true
 mac:
+  # Keep unchanged renderer assets reusable across macOS ZIP updates.
+  asarUnpack:
+    - "out/renderer/assets/*.{wasm,ttf,woff,woff2}"
+    - "node_modules/@techstark/opencv-js/dist/opencv.js"
+    - "node_modules/tesseract.js-core/*.wasm"
   extraFiles:
     - from: native/system-speech/dist/native/darwin-${arch}/cherry-system-speech
       to: Helpers/cherry-system-speech

@@ -114,7 +114,7 @@ import { installProviderUserAgentInterceptor } from './utils/customFetch'
 import { type SplitImageParams, splitParamValues } from './utils/imageOptions'
 import { normalizeImageEditInputs } from './utils/normalizeImageEditInputs'
 import { routeToEndpoint } from './utils/provider'
-import { createAiUsageCaptureContext } from './utils/usageCapture'
+import { createAiUsageCaptureContext, resolveUsageFreeQuota } from './utils/usageCapture'
 
 const logger = loggerService.withContext('AiService')
 
@@ -188,12 +188,13 @@ function sourceSnapshotForAssistant(assistant: Assistant | undefined): SourceSna
 }
 
 function createCallerRetryWrap(
-  maxRetries: number | undefined,
-  repairRejectedRequest: boolean | undefined,
+  request: Pick<AiChatRequest, 'requestOptions' | 'repairRejectedRequest' | 'replayProviderState'>,
   onRetryEvent?: Parameters<typeof createRetryableWrap>[0]['onRetryEvent'],
   handlesTransportRetry?: boolean,
   streamContinuation?: boolean
 ): ReturnType<typeof createRetryableWrap> {
+  const maxRetries = request.requestOptions?.maxRetries
+  const { repairRejectedRequest } = request
   if (!(maxRetries !== undefined && maxRetries > 0) && !repairRejectedRequest) return undefined
   const policy = resolveModelRetryPolicy(readRetryPolicy(), {
     owner: 'caller',
@@ -205,7 +206,8 @@ function createCallerRetryWrap(
     ...policy,
     fallbacks: [],
     onRetryEvent,
-    ...(streamContinuation === false ? { streamContinuation } : {})
+    ...(streamContinuation === false ? { streamContinuation } : {}),
+    repairResponsesDeveloperRole: repairRejectedRequest && request.replayProviderState
   })
 }
 
@@ -233,7 +235,12 @@ function createCaptureContext(input: {
             input.provider,
             model,
             resolveEffectiveEndpoint(input.provider, input.model).baseUrl
-          )
+          ),
+        isFreeQuota: resolveUsageFreeQuota({
+          providerId: provider.id,
+          modelId,
+          hasCustomPricing: model.hasCustomPricing
+        })
       }).pricingSnapshot
     } catch (error) {
       logger.warn('Could not capture invocation pricing', { error })
@@ -763,8 +770,7 @@ export class AiService extends BaseService {
     let wrapModel =
       request.contextOwner === 'caller'
         ? createCallerRetryWrap(
-            request.requestOptions?.maxRetries,
-            request.repairRejectedRequest,
+            request,
             (event) => agentRef.current?.write({ type: 'data-retry', id: 'retry', data: event }),
             !!reportTransportFailure,
             request.requestOptions?.streamContinuation
@@ -1001,13 +1007,7 @@ export class AiService extends BaseService {
     // An explicit per-request `maxRetries: 0` disables retry for this request.
     let wrapModel =
       request.contextOwner === 'caller'
-        ? createCallerRetryWrap(
-            request.requestOptions?.maxRetries,
-            request.repairRejectedRequest,
-            undefined,
-            undefined,
-            request.requestOptions?.streamContinuation
-          )
+        ? createCallerRetryWrap(request, undefined, undefined, request.requestOptions?.streamContinuation)
         : undefined
     let sdkMaxRetries = wrapModel ? 0 : options.maxRetries
     if (request.contextOwner !== 'caller' && request.requestOptions?.maxRetries !== 0) {

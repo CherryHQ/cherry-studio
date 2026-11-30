@@ -288,8 +288,11 @@ describe('desktop Pi root connection', () => {
       await done(events)
 
       const prompt = script.calls[0].messages.findLast(({ role }) => role === 'user')
-      expect(JSON.stringify(prompt)).toContain(JSON.stringify(path).slice(1, -1))
-      expect(JSON.stringify(prompt)).toContain('staged changes')
+      const textContent = Array.isArray(prompt?.content)
+        ? prompt.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
+        : prompt?.content
+      expect(textContent).toContain(JSON.stringify(path))
+      expect(textContent).toContain('staged changes')
       expect(messages.getSessionMessage(input.sessionId, user.id).data.parts).toEqual([
         { type: 'text', text: inputText }
       ])
