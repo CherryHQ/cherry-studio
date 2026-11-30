@@ -134,6 +134,28 @@ function selectContents(element: HTMLElement): void {
   })
 }
 
+function selectRangeAcross(firstElement: HTMLElement, lastElement: HTMLElement, reverse = false): void {
+  const selection = document.getSelection()
+  if (!selection) throw new Error('Selection API is unavailable')
+  const range = document.createRange()
+  const firstText = firstElement.firstChild ?? firstElement
+  const lastText = lastElement.firstChild ?? lastElement
+  const lastLength = lastText.textContent?.length ?? 0
+  range.setStart(firstText, 0)
+  range.setEnd(lastText, lastLength)
+  act(() => {
+    selection.removeAllRanges()
+    if (reverse && typeof selection.setBaseAndExtent === 'function') {
+      // Anchor at the end, focus at the start — the live Range stays ordered,
+      // so intermediates must still be retained (PR #25866).
+      selection.setBaseAndExtent(lastText, lastLength, firstText, 0)
+    } else {
+      selection.addRange(range)
+    }
+    document.dispatchEvent(new Event('selectionchange'))
+  })
+}
+
 function createHandle(scroller: HTMLElement | null, overrides?: Partial<VListHandle>): VListHandle {
   return {
     get cache() {
@@ -305,6 +327,34 @@ describe('useChatVirtualizerRuntime', () => {
 
     expect(runtime?.keepMounted).toEqual([])
   })
+
+  it.each([false, true])(
+    'keeps every group intersecting a multi-group text selection mounted (reverse=%s)',
+    (reverse) => {
+      let runtime: ChatVirtualizerRuntime<string> | undefined
+      const view = render(
+        <SelectionRuntimeProbe
+          items={['message-a', 'message-b', 'message-c', 'message-d']}
+          onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+          testId="message-list"
+        />
+      )
+
+      // Regression for PR #25866: with the 400px buffer an intermediate group
+      // can sit entirely outside the virtua window while both endpoints stay
+      // mounted. Copy/Quote read the live DOM range, so the middle group must
+      // stay pinned via keepMounted until the selection clears.
+      selectRangeAcross(view.getByText('message-a'), view.getByText('message-c'), reverse)
+
+      expect(runtime?.keepMounted).toEqual([0, 1, 2])
+
+      act(() => {
+        document.getSelection()?.removeAllRanges()
+        document.dispatchEvent(new Event('selectionchange'))
+      })
+      expect(runtime?.keepMounted).toEqual([])
+    }
+  )
 
   it('enables shift only for renders that add or remove items at the start', () => {
     let runtime: ChatVirtualizerRuntime<string> | undefined
