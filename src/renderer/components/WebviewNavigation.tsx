@@ -398,7 +398,8 @@ export function WebviewNavigation({
                 variant="ghost"
                 className={cn(
                   'h-auto w-full justify-start gap-2 px-2 py-2 text-start',
-                  index === activeSuggestion && 'bg-accent'
+                  // Focus stays in the address input; forced colors drop the fill, so outline the active option.
+                  index === activeSuggestion && 'bg-accent forced-colors:outline-2'
                 )}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => navigateToAddress(visit.url)}>
