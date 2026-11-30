@@ -2,4 +2,4 @@
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-29-popup-menu-keyboard-accessibility.md
 2026-11-29-popup-menu-keyboard-accessibility.md: 837d625c9ca2d4c013260992aca4246e081980ff
-2026-11-29-popup-menu-keyboard-accessibility.zh.md: 58dd84b087000dc17095d7bf10650322580285d8
+2026-11-29-popup-menu-keyboard-accessibility.zh.md: c86c5e96d99886b84a1825fc9f06e5e0bf8ff12a
