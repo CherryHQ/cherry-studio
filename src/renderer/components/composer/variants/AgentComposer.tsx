@@ -666,7 +666,7 @@ const AgentComposerInner = ({
     if (usingSlash) requestCommands()
   }, [usingSlash, requestCommands])
   const supportsPlan = !!agent && getPermissionModeCards(agent.type).some((card) => card.mode === 'plan')
-  const nativeFollowUp = !!agent && AGENT_RUNTIME_CAPABILITIES[agent.type].nativeFollowUp
+  const nativeFollowUp = !!agent && AGENT_RUNTIME_CAPABILITIES[agent.type]?.nativeFollowUp === true
   const [isDirectSending, setIsDirectSending] = useState(false)
   const directSendInFlightRef = useRef(false)
   const releaseFollowupEditRef = useRef<() => void>(() => {})

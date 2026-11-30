@@ -4981,7 +4981,7 @@ describe('AgentComposer', () => {
     expect(mocks.stop).toHaveBeenCalledTimes(1)
   })
 
-  it('queues a follow-up while the agent session is streaming (does not send directly)', () => {
+  it.each(['claude-code', 'local'])('queues a follow-up in a busy %s session', (type) => {
     render(
       <AgentComposer
         agentId="agent-1"
@@ -4989,12 +4989,12 @@ describe('AgentComposer', () => {
         sendMessage={mocks.sendMessage}
         stop={mocks.stop}
         isStreaming
+        resolvedAgent={{ ...createControlledAgent(), type } as ReturnType<typeof createControlledAgent>}
       />
     )
 
     fireEvent.click(screen.getByText('send'))
 
-    // Busy → the message is queued, not sent; the dock surfaces through `queueContent`.
     expect(mocks.sendMessage).not.toHaveBeenCalled()
     expect(getQueueDock()).toBeTruthy()
   })
