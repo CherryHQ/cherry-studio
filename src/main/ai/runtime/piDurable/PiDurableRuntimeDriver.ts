@@ -1,6 +1,7 @@
 import type { Cursor, Storage } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
+import { runtimeId } from '@cherrystudio/agent-runtime'
 import type { DurableRecoveryWork } from '@cherrystudio/agent-runtime-pi-durable'
 import type { AgentRuntimeBackendRow } from '@data/db/schemas/agentRuntimeBackend'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
@@ -14,6 +15,7 @@ import { SequencerByKey } from '@shared/utils/async'
 
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import { AgentSessionForkError, type RuntimeForkInput } from '../fork'
+import { piCommandCapabilities } from '../pi/piCommandCatalog'
 import { type AgentRuntimeConnectInput, type AgentSessionRuntimeDriver, unavailableNativeContext } from '../types'
 import { DurableBackend, type DurableRoot } from './DurableBackend'
 import { prepareDurableBranch } from './durableContext'
@@ -28,6 +30,7 @@ type Adopt = (root: DurableRoot, connection: PiDurableRuntimeConnection) => void
 
 export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   readonly type = 'pi-durable'
+  readonly commands = piCommandCapabilities
   private readonly backends = new Map<string, Slot>()
 
   constructor(
@@ -36,6 +39,15 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     private readonly recoverReply = (scope: { sessionId: string; runId: string }) =>
       application.get('AgentSessionRuntimeService').recoverPendingReplies(scope)
   ) {}
+
+  async readGoalStatus(context: AgentSessionContextRow) {
+    if (!context.nativeThreadId) return null
+    const backend = contexts.backend(context.backendId)
+    if (backend.state !== 'bound') return null
+    const { readDurableGoalStatus } = await import('@cherrystudio/agent-runtime-pi-durable')
+    const goal = await readDurableGoalStatus(await openDurableStorage(backend, 'ro'), runtimeId(context.nativeThreadId))
+    return goal && { ...goal, armed: false }
+  }
 
   private readonly operations = new SequencerByKey<string>()
 

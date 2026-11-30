@@ -317,7 +317,7 @@ it('gates mirroring on publication and keeps CN files out of the GitHub upload d
 describe('release failure notifications', () => {
   const workflow = parse(readFileSync(path.resolve(import.meta.dirname, '../../.github/workflows/release.yml'), 'utf8'))
   const notify = workflow.jobs.notify
-  const stages = ['prepare', 'release', 'release-cn', 'finalize-build', 'approve', 'publish', 'sync-to-gitcode']
+  const stages = ['prepare', 'release', 'finalize-build', 'approve', 'publish', 'sync-to-gitcode']
 
   it.each(stages)('reports %s failure even when downstream jobs are skipped', (stage) => {
     expect(notify.needs).toContain(stage)

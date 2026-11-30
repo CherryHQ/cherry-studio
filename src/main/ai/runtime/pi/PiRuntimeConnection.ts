@@ -56,6 +56,8 @@ import { AsyncEventQueue } from '@shared/utils/async'
 import { markReportingHandled } from '@shared/utils/errorReporting'
 
 import { PROMPT_SUGGESTION_INSTRUCTION } from '../promptSuggestion'
+import { withRuntimeSkillPrompt } from '../skillCommands'
+import type { RuntimeSlashCommand } from '../types'
 import type {
   AgentRuntimeConnectInput,
   AgentRuntimeConnection,
@@ -107,6 +109,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
   readonly events = this.eventQueue
   private runtime?: PiRuntime
   private handle?: PiThreadHandle
+  private readonly slashCommands = new Set<string>()
   private observation?: Observation
   private context?: ReturnType<typeof preparePiBranch>
   private closing = false
@@ -429,22 +432,24 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
     this.sending = true
     this.failure = undefined
     this.turnUsage.reset()
-    const content = buildAgentUserContent(input.message)
-    const command = input.systemReminder ? undefined : parseManualCompactCommand(content)
-    if (command) {
-      this.manualCompactInFlight = 'command'
-      try {
-        const result = await this.handle.compact!(command.instructions || undefined)
-        await this.observation?.drain()
-        if (result.status !== 'confirmed') this.failure ??= new Error(result.error.message)
-        this.finishTurn()
-      } finally {
-        this.manualCompactInFlight = undefined
-      }
-      return
-    }
     try {
-      const prompt = input.context ? buildAgentUserContent(input.message, input.context) : content
+      const message = await withRuntimeSkillPrompt(this.input.sessionId, input.message)
+      if (this.closing) return
+      const content = buildAgentUserContent(message)
+      const command = input.systemReminder ? undefined : parseManualCompactCommand(content)
+      if (command) {
+        this.manualCompactInFlight = 'command'
+        try {
+          const result = await this.handle.compact!(command.instructions || undefined)
+          await this.observation?.drain()
+          if (result.status !== 'confirmed') this.failure ??= new Error(result.error.message)
+          this.finishTurn()
+        } finally {
+          this.manualCompactInFlight = undefined
+        }
+        return
+      }
+      const prompt = input.context ? buildAgentUserContent(message, input.context) : content
       await this.submit(input, input.systemReminder ? wrapSteerReminder(prompt) : prompt)
     } catch (error) {
       this.sending = false
@@ -474,6 +479,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
       steer: {
         whenIdle: 'reject',
         submit: async ({ inputId, message, context }) => {
+          const prompt = await withRuntimeSkillPrompt(this.input.sessionId, message)
           if (!this.active || this.closing || this.handle !== handle)
             return {
               status: 'rejected',
@@ -483,12 +489,28 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
           this.pendingSteers.add(inputId)
           const result = await handle.input.steer.submit({
             inputId,
-            text: wrapSteerReminder(buildAgentUserContent(message, context))
+            text: wrapSteerReminder(buildAgentUserContent(prompt, context))
           })
           if (result.status === 'rejected' || result.status === 'unsupported') this.pendingSteers.delete(inputId)
           return result
         }
       }
+    }
+  }
+
+  async executeCommand({ command, args, requestId }: RuntimeSlashCommand) {
+    return this.runSlashCommand(command.name, args, requestId)
+  }
+
+  async runSlashCommand(name: string, args: string, requestId: string) {
+    const handle = this.handle
+    if (!handle || this.closing) throw new Error('Pi slash command is unavailable')
+    this.slashCommands.add(requestId)
+    try {
+      const notice = await handle.pi.executeCommand({ name, args, inputId: runtimeId(requestId) })
+      return { severity: notice.level, title: notice.text }
+    } finally {
+      this.slashCommands.delete(requestId)
     }
   }
 
@@ -647,8 +669,9 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
     if (this.handle && event.thread !== this.handle.thread.id) return
     if (event.type === 'goal-round') this.nextOrigin = { kind: 'goal-round', round: event.round.round }
     else if (event.type === 'goal-notice') {
-      this.projection?.notice(event.notice.text)
+      if (!this.slashCommands.has(event.requestKey)) this.projection?.notice(event.notice.text)
     } else if (event.type === 'subagents') this.childTasks.showSubagents(event.views, true)
+    else if (event.type === 'goal-status') this.eventQueue.push({ type: 'goal-status', status: event.status })
   }
 
   private childKey(id: string): string {

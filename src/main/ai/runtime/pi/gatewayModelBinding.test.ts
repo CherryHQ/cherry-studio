@@ -275,6 +275,70 @@ it.each([{ capabilities: ['image-recognition'] }, { capabilities: [], inputModal
   }
 )
 
+it.each([
+  { dialect: { streamOptions: false }, expected: false },
+  { dialect: { streamOptions: true }, expected: true },
+  { dialect: {}, expected: true }
+])('maps endpoint streamOptions to pi supportsUsageInStreaming ($expected)', async ({ dialect, expected }) => {
+  gateway.baseUrl = 'http://127.0.0.1:23333'
+  const provider = ProviderSchema.parse({
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    id: 'stream-usage-fixture',
+    name: 'Fixture',
+    reportsActualCost: false,
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: { 'openai-chat-completions': { adapterFamily: 'openai-compatible', dialect } }
+  })
+  const model = ModelSchema.parse({
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true,
+    id: 'stream-usage-fixture::model',
+    providerId: provider.id,
+    name: 'Fixture',
+    capabilities: [],
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+  })
+  const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
+  expect(binding.model.api).toBe('openai-completions')
+  expect((binding.model as unknown as { compat?: Record<string, unknown> }).compat).toMatchObject({
+    supportsUsageInStreaming: expected
+  })
+})
+
+it('does not set supportsUsageInStreaming for non-completions protocols', async () => {
+  gateway.baseUrl = 'http://127.0.0.1:23333'
+  const provider = ProviderSchema.parse({
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    id: 'stream-usage-responses',
+    name: 'Fixture',
+    reportsActualCost: false,
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+    endpointConfigs: { 'openai-responses': { adapterFamily: 'openai', dialect: { streamOptions: false } } }
+  })
+  const model = ModelSchema.parse({
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true,
+    id: 'stream-usage-responses::model',
+    providerId: provider.id,
+    name: 'Fixture',
+    capabilities: [],
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+  })
+  const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
+  expect(binding.model.api).toBe('openai-responses')
+  expect((binding.model as unknown as { compat?: Record<string, unknown> }).compat ?? {}).not.toHaveProperty(
+    'supportsUsageInStreaming'
+  )
+})
+
 it.each(['custom:anthropic', 'claude-code'])('rejects an unroutable provider %s', async (providerId) => {
   const provider = ProviderSchema.parse({
     isEnabled: true,
@@ -366,13 +430,13 @@ it('preserves a per-call output cap when native reasoning disagrees with the gat
 it.each(['same', 'provider', 'model', 'api'])(
   'replays Google signatures with %s history ownership after reconnect',
   async (ownership) => {
-    type Part = { functionCall?: { name: string; args: unknown }; text?: string; thoughtSignature?: string }
+    type Part = { functionCall?: { id: string; name: string; args: unknown }; text?: string; thoughtSignature?: string }
     const requests: Array<{ contents: Array<{ role: string; parts: Part[] }> }> = []
     const signature = Buffer.from('fixture-tool-signature').toString('base64')
     const nextSignature = Buffer.from('fixture-next-tool-signature').toString('base64')
     const textSignature = Buffer.from('fixture-text-signature').toString('base64')
     const call = (id: string, thoughtSignature?: string): Part => ({
-      functionCall: { name: 'read', args: { path: `${id}.txt` } },
+      functionCall: { id, name: 'read', args: { path: `${id}.txt` } },
       ...(thoughtSignature ? { thoughtSignature } : {})
     })
     const responses: Part[][] = [

@@ -130,6 +130,7 @@ async function catalog(page: Page, name: string) {
 
 async function openSession(page: Page, agentName: string, sessionName: string) {
   const view = page.locator('[data-ui~="agent.view"]').filter({ visible: true }).first()
+  await view.getByRole('button', { name: 'Back', exact: true }).click()
   const sessions = view.getByTestId('resource-list-session')
   const agentHeader = sessions.getByRole('button', { name: agentName, exact: true })
   await agentHeader.click()

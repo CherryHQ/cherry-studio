@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-11-13-background-system-workspace-archive.md
+2026-11-13-background-system-workspace-archive.md: 44bf8cf99989e667dec9fc8a8a5bda284957d741
+2026-11-13-background-system-workspace-archive.zh.md: 70cea9ce478639d72e29e5af3b322d72aeb71406

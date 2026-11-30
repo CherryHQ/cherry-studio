@@ -79,7 +79,7 @@ describe('Cloud selector subscription entries', () => {
     expect(screen.queryByRole('button', { name: 'Subscribe' })).not.toBeInTheDocument()
   })
 
-  it('reports the empty entry view to an unsubscribed account and preserves its source when clicked', async () => {
+  it('opens the subscription flow from an empty selector for an unsubscribed account', async () => {
     plans.phase = 'signed-in'
     const user = userEvent.setup()
     render(
@@ -91,14 +91,8 @@ describe('Cloud selector subscription entries', () => {
       />
     )
     const entry = await screen.findByRole('button', { name: 'Subscribe' })
-    await waitFor(() =>
-      expect(request).toHaveBeenCalledWith('cherry_cloud.analytics.track', {
-        payload: { event: 'subscription_entry_view', source: 'selector_header' },
-        scopeId: undefined
-      })
-    )
     await user.click(entry)
-    expect(startCherryCloudSubscription).toHaveBeenCalledWith('selector_header')
+    expect(startCherryCloudSubscription).toHaveBeenCalledOnce()
   })
 
   it('keeps empty capability-only pickers free of unrelated marketing', () => {

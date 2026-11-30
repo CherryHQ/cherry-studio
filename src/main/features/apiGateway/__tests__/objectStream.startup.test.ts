@@ -78,6 +78,28 @@ beforeEach(() => {
 afterEach(() => MockApplicationUtils.resetServices())
 
 describe('createGatewayObjectTransports (tool-input-error & file startup commitment)', () => {
+  it('opens a Responses object transport before a tool-first argument is complete', async () => {
+    const transports = createGatewayObjectTransports({ agentContext })
+    const pending = transports['openai-responses']({ model: 'openai:gpt-4', input: [], stream: true }, {})
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const listener = captured.listener!
+    const toolCallId = 'write'
+    const toolName = 'Write'
+    listener.onChunk({ type: 'tool-input-start', toolCallId, toolName })
+    const response = await waitStartup(pending)
+    const observed = observeEvents(response.events, 'response.function_call_arguments.delta', 'partial')
+    listener.onChunk({ type: 'tool-input-delta', toolCallId, inputTextDelta: '{"content":"partial' })
+    expect(await observed.received).not.toContain('response.function_call_arguments.done')
+    listener.onChunk({ type: 'tool-input-delta', toolCallId, inputTextDelta: ' text"}' })
+    listener.onChunk({ type: 'tool-input-available', toolCallId, toolName, input: { content: 'partial text' } })
+    listener.onChunk({ type: 'finish', finishReason: 'tool-calls' })
+    await listener.onDone({ status: 'success' } as never)
+    const events = await observed.all
+    expect(events.filter((event) => event.type === 'response.function_call_arguments.done')).toMatchObject([
+      { arguments: '{"content":"partial text"}' }
+    ])
+  })
+
   it.each(['anthropic-messages', 'openai-completions', 'openai-responses', 'google-generative-ai'] as const)(
     '%s resolves startup immediately on valid object tool-input-error without waiting for finish/onDone',
     async (transportKind) => {

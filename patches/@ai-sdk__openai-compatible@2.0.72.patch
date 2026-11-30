@@ -1,5 +1,29 @@
+diff --git a/dist/index.d.mts b/dist/index.d.mts
+index 59249120e83856d3634d0b5a80640ca7479dcd90..3f9d64bbbc961a0a4960b552687174074a24aaa2 100644
+--- a/dist/index.d.mts
++++ b/dist/index.d.mts
+@@ -20,6 +20,7 @@ type ProviderErrorStructure<T> = {
+ type OpenAICompatibleChatModelId = string;
+ declare const openaiCompatibleLanguageModelChatOptions: z.ZodObject<{
+     user: z.ZodOptional<z.ZodString>;
++    includeUsage: z.ZodOptional<z.ZodBoolean>;
+     reasoningEffort: z.ZodOptional<z.ZodString>;
+     textVerbosity: z.ZodOptional<z.ZodString>;
+     strictJsonSchema: z.ZodOptional<z.ZodBoolean>;
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 59249120e83856d3634d0b5a80640ca7479dcd90..3f9d64bbbc961a0a4960b552687174074a24aaa2 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -20,6 +20,7 @@ type ProviderErrorStructure<T> = {
+ type OpenAICompatibleChatModelId = string;
+ declare const openaiCompatibleLanguageModelChatOptions: z.ZodObject<{
+     user: z.ZodOptional<z.ZodString>;
++    includeUsage: z.ZodOptional<z.ZodBoolean>;
+     reasoningEffort: z.ZodOptional<z.ZodString>;
+     textVerbosity: z.ZodOptional<z.ZodString>;
+     strictJsonSchema: z.ZodOptional<z.ZodBoolean>;
 diff --git a/dist/index.js b/dist/index.js
-index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c883e0a2b 100644
+index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..9dc51316dfc387d145d141135d6291a37a8f31b1 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -219,6 +219,7 @@ function convertToOpenAICompatibleChatMessages(prompt) {
@@ -34,7 +58,25 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
            tool_calls: toolCalls.length > 0 ? toolCalls : void 0,
            ...metadata
          });
-@@ -593,12 +602,27 @@ var OpenAICompatibleChatLanguageModel = class {
+@@ -341,6 +350,7 @@ var openaiCompatibleLanguageModelChatOptions = import_v42.z.object({
+    * monitor and detect abuse.
+    */
+   user: import_v42.z.string().optional(),
++  includeUsage: import_v42.z.boolean().optional(),
+   /**
+    * Reasoning effort for reasoning models. Defaults to `medium`.
+    */
+@@ -518,7 +528,9 @@ var OpenAICompatibleChatLanguageModel = class {
+       this.providerOptionsName,
+       providerOptions
+     );
++    const includeUsage = providerOptions?.openai?.includeUsage;
+     return {
++      includeUsage: typeof includeUsage === "boolean" ? includeUsage : compatibleOptions.includeUsage,
+       metadataKey,
+       args: {
+         // model id:
+@@ -593,12 +605,27 @@ var OpenAICompatibleChatLanguageModel = class {
        content.push({ type: "text", text });
      }
      const reasoning = (_a = choice.message.reasoning_content) != null ? _a : choice.message.reasoning;
@@ -64,7 +106,22 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
      if (choice.message.tool_calls != null) {
        for (const toolCall of choice.message.tool_calls) {
          const thoughtSignature = (_c = (_b = toolCall.extra_content) == null ? void 0 : _b.google) == null ? void 0 : _c.thought_signature;
-@@ -676,6 +700,19 @@ var OpenAICompatibleChatLanguageModel = class {
+@@ -647,12 +674,11 @@ var OpenAICompatibleChatLanguageModel = class {
+   }
+   async doStream(options) {
+     var _a;
+-    const { args, warnings, metadataKey } = await this.getArgs({ ...options });
++    const { args, warnings, metadataKey, includeUsage } = await this.getArgs({ ...options });
+     const body = this.transformRequestBody({
+       ...args,
+       stream: true,
+-      // only include stream_options when in strict compatibility mode:
+-      stream_options: this.config.includeUsage ? { include_usage: true } : void 0
++      stream_options: (includeUsage ?? this.config.includeUsage) ? { include_usage: true } : void 0
+     });
+     const metadataExtractor = (_a = this.config.metadataExtractor) == null ? void 0 : _a.createStreamExtractor();
+     const { responseHeaders, value: response } = await (0, import_provider_utils2.postJsonToApi)({
+@@ -676,6 +702,19 @@ var OpenAICompatibleChatLanguageModel = class {
      let isFirstChunk = true;
      const providerOptionsName = metadataKey;
      let isActiveReasoning = false;
@@ -84,7 +141,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
      let isActiveText = false;
      const convertUsage = (usage2) => this.convertUsage(usage2);
      return {
-@@ -726,14 +763,14 @@ var OpenAICompatibleChatLanguageModel = class {
+@@ -726,14 +765,14 @@ var OpenAICompatibleChatLanguageModel = class {
              }
              const delta = choice.delta;
              const reasoningContent = (_b = delta.reasoning_content) != null ? _b : delta.reasoning;
@@ -106,7 +163,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
                controller.enqueue({
                  type: "reasoning-delta",
                  id: "reasoning-0",
-@@ -741,13 +778,7 @@ var OpenAICompatibleChatLanguageModel = class {
+@@ -741,13 +780,7 @@ var OpenAICompatibleChatLanguageModel = class {
                });
              }
              if (delta.content) {
@@ -121,7 +178,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
                if (!isActiveText) {
                  controller.enqueue({ type: "text-start", id: "txt-0" });
                  isActiveText = true;
-@@ -758,14 +789,19 @@ var OpenAICompatibleChatLanguageModel = class {
+@@ -758,14 +791,19 @@ var OpenAICompatibleChatLanguageModel = class {
                  delta: delta.content
                });
              }
@@ -146,7 +203,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
                for (const toolCallDelta of delta.tool_calls) {
                  const index = (_c = toolCallDelta.index) != null ? _c : toolCalls.length;
                  if (toolCalls[index] == null) {
-@@ -867,16 +903,14 @@ var OpenAICompatibleChatLanguageModel = class {
+@@ -867,16 +905,14 @@ var OpenAICompatibleChatLanguageModel = class {
                  controller.enqueue({
                    type: "tool-input-delta",
                    id: toolCall.id,
@@ -165,7 +222,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
              if (isActiveText) {
                controller.enqueue({ type: "text-end", id: "txt-0" });
              }
-@@ -968,6 +1002,7 @@ var OpenAICompatibleChatResponseSchema = import_v43.z.looseObject({
+@@ -968,6 +1004,7 @@ var OpenAICompatibleChatResponseSchema = import_v43.z.looseObject({
          role: import_v43.z.literal("assistant").nullish(),
          content: import_v43.z.string().nullish(),
          reasoning_content: import_v43.z.string().nullish(),
@@ -173,7 +230,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
          reasoning: import_v43.z.string().nullish(),
          tool_calls: import_v43.z.array(
            import_v43.z.object({
-@@ -983,6 +1018,14 @@ var OpenAICompatibleChatResponseSchema = import_v43.z.looseObject({
+@@ -983,6 +1020,14 @@ var OpenAICompatibleChatResponseSchema = import_v43.z.looseObject({
                }).nullish()
              }).nullish()
            })
@@ -188,7 +245,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
          ).nullish()
        }),
        finish_reason: import_v43.z.string().nullish()
-@@ -1002,6 +1045,7 @@ var chunkBaseSchema = import_v43.z.looseObject({
+@@ -1002,6 +1047,7 @@ var chunkBaseSchema = import_v43.z.looseObject({
          // Most openai-compatible models set `reasoning_content`, but some
          // providers serving `gpt-oss` set `reasoning`. See #7866
          reasoning_content: import_v43.z.string().nullish(),
@@ -196,7 +253,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
          reasoning: import_v43.z.string().nullish(),
          tool_calls: import_v43.z.array(
            import_v43.z.object({
-@@ -1011,7 +1055,7 @@ var chunkBaseSchema = import_v43.z.looseObject({
+@@ -1011,7 +1057,7 @@ var chunkBaseSchema = import_v43.z.looseObject({
              function: import_v43.z.object({
                name: import_v43.z.string().nullish(),
                arguments: import_v43.z.string().nullish()
@@ -205,7 +262,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
              // Support for Google Gemini thought signatures via OpenAI compatibility
              extra_content: import_v43.z.object({
                google: import_v43.z.object({
-@@ -1019,6 +1063,14 @@ var chunkBaseSchema = import_v43.z.looseObject({
+@@ -1019,6 +1065,14 @@ var chunkBaseSchema = import_v43.z.looseObject({
                }).nullish()
              }).nullish()
            })
@@ -220,7 +277,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
          ).nullish()
        }).nullish(),
        finish_reason: import_v43.z.string().nullish()
-@@ -1577,7 +1629,7 @@ var OpenAICompatibleEmbeddingModel = class {
+@@ -1577,7 +1631,7 @@ var OpenAICompatibleEmbeddingModel = class {
      return {
        warnings,
        embeddings: response.data.map((item) => item.embedding),
@@ -229,7 +286,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
        providerMetadata: response.providerMetadata,
        response: { headers: responseHeaders, body: rawValue }
      };
-@@ -1585,13 +1637,23 @@ var OpenAICompatibleEmbeddingModel = class {
+@@ -1585,13 +1639,23 @@ var OpenAICompatibleEmbeddingModel = class {
  };
  var openaiTextEmbeddingResponseSchema = import_v47.z.object({
    data: import_v47.z.array(import_v47.z.object({ embedding: import_v47.z.array(import_v47.z.number()) })),
@@ -254,7 +311,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
  var OpenAICompatibleImageModel = class {
    constructor(modelId, config) {
      this.modelId = modelId;
-@@ -1667,7 +1729,11 @@ var OpenAICompatibleImageModel = class {
+@@ -1667,7 +1731,11 @@ var OpenAICompatibleImageModel = class {
          fetch: this.config.fetch
        });
        return {
@@ -267,7 +324,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
          warnings,
          response: {
            timestamp: currentDate,
-@@ -1676,7 +1742,7 @@ var OpenAICompatibleImageModel = class {
+@@ -1676,7 +1744,7 @@ var OpenAICompatibleImageModel = class {
          }
        };
      }
@@ -276,7 +333,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
        url: this.config.url({
          path: "/images/generations",
          modelId: this.modelId
-@@ -1687,8 +1753,8 @@ var OpenAICompatibleImageModel = class {
+@@ -1687,8 +1755,8 @@ var OpenAICompatibleImageModel = class {
          prompt,
          n,
          size,
@@ -287,7 +344,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
        },
        failedResponseHandler: (0, import_provider_utils5.createJsonErrorResponseHandler)(
          (_e = this.config.errorStructure) != null ? _e : defaultOpenAICompatibleErrorStructure
-@@ -1699,8 +1765,28 @@ var OpenAICompatibleImageModel = class {
+@@ -1699,8 +1767,28 @@ var OpenAICompatibleImageModel = class {
        abortSignal,
        fetch: this.config.fetch
      });
@@ -317,7 +374,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
        warnings,
        response: {
          timestamp: currentDate,
-@@ -1711,7 +1797,7 @@ var OpenAICompatibleImageModel = class {
+@@ -1711,7 +1799,7 @@ var OpenAICompatibleImageModel = class {
    }
  };
  var openaiCompatibleImageResponseSchema = import_v48.z.object({
@@ -327,7 +384,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..2477976c00102c510606b325bc8b149c
  async function fileToBlob(file) {
    if (file.type === "url") {
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91ccda6cf64d 100644
+index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..6748f367b1b2d1a9fbe1e482d6dce32ac6dafe73 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
 @@ -203,6 +203,7 @@ function convertToOpenAICompatibleChatMessages(prompt) {
@@ -362,7 +419,25 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
            tool_calls: toolCalls.length > 0 ? toolCalls : void 0,
            ...metadata
          });
-@@ -579,12 +588,27 @@ var OpenAICompatibleChatLanguageModel = class {
+@@ -325,6 +334,7 @@ var openaiCompatibleLanguageModelChatOptions = z2.object({
+    * monitor and detect abuse.
+    */
+   user: z2.string().optional(),
++  includeUsage: z2.boolean().optional(),
+   /**
+    * Reasoning effort for reasoning models. Defaults to `medium`.
+    */
+@@ -504,7 +514,9 @@ var OpenAICompatibleChatLanguageModel = class {
+       this.providerOptionsName,
+       providerOptions
+     );
++    const includeUsage = providerOptions?.openai?.includeUsage;
+     return {
++      includeUsage: typeof includeUsage === "boolean" ? includeUsage : compatibleOptions.includeUsage,
+       metadataKey,
+       args: {
+         // model id:
+@@ -579,12 +591,27 @@ var OpenAICompatibleChatLanguageModel = class {
        content.push({ type: "text", text });
      }
      const reasoning = (_a = choice.message.reasoning_content) != null ? _a : choice.message.reasoning;
@@ -392,7 +467,22 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
      if (choice.message.tool_calls != null) {
        for (const toolCall of choice.message.tool_calls) {
          const thoughtSignature = (_c = (_b = toolCall.extra_content) == null ? void 0 : _b.google) == null ? void 0 : _c.thought_signature;
-@@ -662,6 +686,19 @@ var OpenAICompatibleChatLanguageModel = class {
+@@ -633,12 +660,11 @@ var OpenAICompatibleChatLanguageModel = class {
+   }
+   async doStream(options) {
+     var _a;
+-    const { args, warnings, metadataKey } = await this.getArgs({ ...options });
++    const { args, warnings, metadataKey, includeUsage } = await this.getArgs({ ...options });
+     const body = this.transformRequestBody({
+       ...args,
+       stream: true,
+-      // only include stream_options when in strict compatibility mode:
+-      stream_options: this.config.includeUsage ? { include_usage: true } : void 0
++      stream_options: (includeUsage ?? this.config.includeUsage) ? { include_usage: true } : void 0
+     });
+     const metadataExtractor = (_a = this.config.metadataExtractor) == null ? void 0 : _a.createStreamExtractor();
+     const { responseHeaders, value: response } = await postJsonToApi({
+@@ -662,6 +688,19 @@ var OpenAICompatibleChatLanguageModel = class {
      let isFirstChunk = true;
      const providerOptionsName = metadataKey;
      let isActiveReasoning = false;
@@ -412,7 +502,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
      let isActiveText = false;
      const convertUsage = (usage2) => this.convertUsage(usage2);
      return {
-@@ -712,14 +749,14 @@ var OpenAICompatibleChatLanguageModel = class {
+@@ -712,14 +751,14 @@ var OpenAICompatibleChatLanguageModel = class {
              }
              const delta = choice.delta;
              const reasoningContent = (_b = delta.reasoning_content) != null ? _b : delta.reasoning;
@@ -434,7 +524,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
                controller.enqueue({
                  type: "reasoning-delta",
                  id: "reasoning-0",
-@@ -727,13 +764,7 @@ var OpenAICompatibleChatLanguageModel = class {
+@@ -727,13 +766,7 @@ var OpenAICompatibleChatLanguageModel = class {
                });
              }
              if (delta.content) {
@@ -449,7 +539,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
                if (!isActiveText) {
                  controller.enqueue({ type: "text-start", id: "txt-0" });
                  isActiveText = true;
-@@ -744,14 +775,19 @@ var OpenAICompatibleChatLanguageModel = class {
+@@ -744,14 +777,19 @@ var OpenAICompatibleChatLanguageModel = class {
                  delta: delta.content
                });
              }
@@ -474,7 +564,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
                for (const toolCallDelta of delta.tool_calls) {
                  const index = (_c = toolCallDelta.index) != null ? _c : toolCalls.length;
                  if (toolCalls[index] == null) {
-@@ -853,16 +889,14 @@ var OpenAICompatibleChatLanguageModel = class {
+@@ -853,16 +891,14 @@ var OpenAICompatibleChatLanguageModel = class {
                  controller.enqueue({
                    type: "tool-input-delta",
                    id: toolCall.id,
@@ -493,7 +583,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
              if (isActiveText) {
                controller.enqueue({ type: "text-end", id: "txt-0" });
              }
-@@ -954,6 +988,7 @@ var OpenAICompatibleChatResponseSchema = z3.looseObject({
+@@ -954,6 +990,7 @@ var OpenAICompatibleChatResponseSchema = z3.looseObject({
          role: z3.literal("assistant").nullish(),
          content: z3.string().nullish(),
          reasoning_content: z3.string().nullish(),
@@ -501,7 +591,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
          reasoning: z3.string().nullish(),
          tool_calls: z3.array(
            z3.object({
-@@ -969,6 +1004,14 @@ var OpenAICompatibleChatResponseSchema = z3.looseObject({
+@@ -969,6 +1006,14 @@ var OpenAICompatibleChatResponseSchema = z3.looseObject({
                }).nullish()
              }).nullish()
            })
@@ -516,7 +606,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
          ).nullish()
        }),
        finish_reason: z3.string().nullish()
-@@ -988,6 +1031,7 @@ var chunkBaseSchema = z3.looseObject({
+@@ -988,6 +1033,7 @@ var chunkBaseSchema = z3.looseObject({
          // Most openai-compatible models set `reasoning_content`, but some
          // providers serving `gpt-oss` set `reasoning`. See #7866
          reasoning_content: z3.string().nullish(),
@@ -524,7 +614,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
          reasoning: z3.string().nullish(),
          tool_calls: z3.array(
            z3.object({
-@@ -997,7 +1041,7 @@ var chunkBaseSchema = z3.looseObject({
+@@ -997,7 +1043,7 @@ var chunkBaseSchema = z3.looseObject({
              function: z3.object({
                name: z3.string().nullish(),
                arguments: z3.string().nullish()
@@ -533,7 +623,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
              // Support for Google Gemini thought signatures via OpenAI compatibility
              extra_content: z3.object({
                google: z3.object({
-@@ -1005,6 +1049,14 @@ var chunkBaseSchema = z3.looseObject({
+@@ -1005,6 +1051,14 @@ var chunkBaseSchema = z3.looseObject({
                }).nullish()
              }).nullish()
            })
@@ -548,7 +638,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
          ).nullish()
        }).nullish(),
        finish_reason: z3.string().nullish()
-@@ -1581,7 +1633,7 @@ var OpenAICompatibleEmbeddingModel = class {
+@@ -1581,7 +1635,7 @@ var OpenAICompatibleEmbeddingModel = class {
      return {
        warnings,
        embeddings: response.data.map((item) => item.embedding),
@@ -557,7 +647,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
        providerMetadata: response.providerMetadata,
        response: { headers: responseHeaders, body: rawValue }
      };
-@@ -1589,7 +1641,7 @@ var OpenAICompatibleEmbeddingModel = class {
+@@ -1589,7 +1643,7 @@ var OpenAICompatibleEmbeddingModel = class {
  };
  var openaiTextEmbeddingResponseSchema = z7.object({
    data: z7.array(z7.object({ embedding: z7.array(z7.number()) })),
@@ -566,7 +656,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
    providerMetadata: z7.record(z7.string(), z7.record(z7.string(), z7.any())).optional()
  });
  
-@@ -1605,6 +1657,16 @@ import {
+@@ -1605,6 +1659,16 @@ import {
    postJsonToApi as postJsonToApi4
  } from "@ai-sdk/provider-utils";
  import { z as z8 } from "zod/v4";
@@ -583,7 +673,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
  var OpenAICompatibleImageModel = class {
    constructor(modelId, config) {
      this.modelId = modelId;
-@@ -1680,7 +1742,11 @@ var OpenAICompatibleImageModel = class {
+@@ -1680,7 +1744,11 @@ var OpenAICompatibleImageModel = class {
          fetch: this.config.fetch
        });
        return {
@@ -596,7 +686,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
          warnings,
          response: {
            timestamp: currentDate,
-@@ -1689,7 +1755,7 @@ var OpenAICompatibleImageModel = class {
+@@ -1689,7 +1757,7 @@ var OpenAICompatibleImageModel = class {
          }
        };
      }
@@ -605,7 +695,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
        url: this.config.url({
          path: "/images/generations",
          modelId: this.modelId
-@@ -1700,8 +1766,8 @@ var OpenAICompatibleImageModel = class {
+@@ -1700,8 +1768,8 @@ var OpenAICompatibleImageModel = class {
          prompt,
          n,
          size,
@@ -616,7 +706,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
        },
        failedResponseHandler: createJsonErrorResponseHandler4(
          (_e = this.config.errorStructure) != null ? _e : defaultOpenAICompatibleErrorStructure
-@@ -1712,8 +1778,28 @@ var OpenAICompatibleImageModel = class {
+@@ -1712,8 +1780,28 @@ var OpenAICompatibleImageModel = class {
        abortSignal,
        fetch: this.config.fetch
      });
@@ -646,7 +736,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
        warnings,
        response: {
          timestamp: currentDate,
-@@ -1724,7 +1810,7 @@ var OpenAICompatibleImageModel = class {
+@@ -1724,7 +1812,7 @@ var OpenAICompatibleImageModel = class {
    }
  };
  var openaiCompatibleImageResponseSchema = z8.object({
@@ -655,3 +745,54 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..d241dc8f08b0f11e1074c240ce3c91cc
  });
  async function fileToBlob(file) {
    if (file.type === "url") {
+diff --git a/src/chat/openai-compatible-chat-language-model.ts b/src/chat/openai-compatible-chat-language-model.ts
+index a5dba91eabd76577f5123064b4573a3a7ae038b5..3a7d53c0fb0f50fc5f379ad6a21cdc23d6736908 100644
+--- a/src/chat/openai-compatible-chat-language-model.ts
++++ b/src/chat/openai-compatible-chat-language-model.ts
+@@ -212,7 +212,13 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV3 {
+       providerOptions,
+     );
+ 
++    const includeUsage = providerOptions?.openai?.includeUsage;
++
+     return {
++      includeUsage:
++        typeof includeUsage === 'boolean'
++          ? includeUsage
++          : compatibleOptions.includeUsage,
+       metadataKey,
+       args: {
+         // model id:
+@@ -377,14 +383,15 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV3 {
+   async doStream(
+     options: LanguageModelV3CallOptions,
+   ): Promise<LanguageModelV3StreamResult> {
+-    const { args, warnings, metadataKey } = await this.getArgs({ ...options });
++    const { args, warnings, metadataKey, includeUsage } = await this.getArgs({
++      ...options,
++    });
+ 
+     const body = this.transformRequestBody({
+       ...args,
+       stream: true,
+ 
+-      // only include stream_options when in strict compatibility mode:
+-      stream_options: this.config.includeUsage
++      stream_options: (includeUsage ?? this.config.includeUsage)
+         ? { include_usage: true }
+         : undefined,
+     });
+diff --git a/src/chat/openai-compatible-chat-options.ts b/src/chat/openai-compatible-chat-options.ts
+index 035ef5a0324d3d689d8dd7bd1493b6731d41540d..7e501105d244545d75dceda617ea7ab7136d28cc 100644
+--- a/src/chat/openai-compatible-chat-options.ts
++++ b/src/chat/openai-compatible-chat-options.ts
+@@ -9,6 +9,9 @@ export const openaiCompatibleLanguageModelChatOptions = z.object({
+    */
+   user: z.string().optional(),
+ 
++  /** Whether to request token usage in streaming responses for this call. */
++  includeUsage: z.boolean().optional(),
++
+   /**
+    * Reasoning effort for reasoning models. Defaults to `medium`.
+    */

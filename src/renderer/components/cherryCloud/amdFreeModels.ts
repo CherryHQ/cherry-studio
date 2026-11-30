@@ -1,6 +1,5 @@
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
-import { trackSubscriptionEvent } from '@renderer/services/cherryCloudSubscriptionAnalytics'
 import { toast } from '@renderer/services/toast'
 import { getCherryCloudSignInErrorMessage } from '@renderer/utils/cherryCloudSignIn'
 import { cherryCloudErrorCodes } from '@shared/ipc/errors/cherryCloud'
@@ -27,7 +26,6 @@ export function getAmdActionLabelKey(status: CherryCloudAmdStatus | undefined) {
 
 /** Main signs in when required, then opens the single-use AMD entry that proves the visit came from this client. */
 export async function openAmdRegistration(modelId: string): Promise<void> {
-  trackSubscriptionEvent({ event: 'amd_entry_clicked', flowId: crypto.randomUUID(), modelId })
   try {
     await ipcApi.request('cherry_cloud.amd_entry.open', { modelId })
   } catch (error) {

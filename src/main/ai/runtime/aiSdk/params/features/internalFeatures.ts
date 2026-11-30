@@ -20,6 +20,7 @@ import { contextBuildFeature } from './contextBuild'
 import { conversationStateReplayFeature } from './conversationStateReplay'
 import { deepseekDsmlParserFeature } from './deepseekDsmlParserPlugin'
 import { deepseekResponsesReasoningReplayFeature } from './deepseekResponsesReasoningReplay'
+import { deepseekResponsesToolOrderFeature } from './deepseekResponsesToolOrder'
 import { devtoolsFeature } from './devtools'
 import { gatewayAnthropicCacheFeature, gatewayUsageNormalizeFeature } from './gatewayUsageNormalize'
 import { grokReasoningReplayFeature } from './grokReasoningReplay'
@@ -54,6 +55,7 @@ export const INTERNAL_FEATURES: readonly RequestFeature[] = [
   // are placed on trailing messages (part-level providerOptions survive
   // the context middleware's IR round-trip — pinned by contextBuild.test.ts).
   contextBuildFeature,
+  deepseekResponsesToolOrderFeature,
   anthropicCacheFeature,
   // Bedrock drops the `anthropic` markers above and reads message-level cache points instead.
   bedrockAnthropicCacheFeature,

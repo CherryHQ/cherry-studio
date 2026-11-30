@@ -6,6 +6,8 @@
 !public-skills.txt
 !agent-notes/
 !agent-notes/**
+!capture-ui/
+!capture-ui/**
 !cherry-electron-dev/
 !cherry-electron-dev/**
 !cherry-miniapp/
@@ -18,6 +20,8 @@
 !docs-governance/**
 !find-simplifications/
 !find-simplifications/**
+!gh-attach/
+!gh-attach/**
 !gh-create-issue/
 !gh-create-issue/**
 !gh-create-pr/

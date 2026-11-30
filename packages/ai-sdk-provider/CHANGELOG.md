@@ -6,6 +6,12 @@
 
 - Include a package-local MIT license file.
 
+## 0.1.13
+
+### Patch Changes
+
+- [#25726](https://github.com/CherryHQ/cherry-studio/pull/25726) [`740b341`](https://github.com/CherryHQ/cherry-studio/commit/740b341497b48fc0ce400ea812cbd7fad3ba1550) Thanks [@DeJeune](https://github.com/DeJeune)! - Recognize OpenAI-prefixed reasoning model aliases when serializing Chat Completions output limits on compatible gateways.
+
 ## 0.1.12
 
 ### Patch Changes

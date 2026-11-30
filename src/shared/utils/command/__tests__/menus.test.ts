@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { MenuRegistry, resolveMenuPresentationMode } from '../menus'
+import { MenuRegistry, resolveMenu, resolveMenuPresentationMode } from '../menus'
 
 describe('MenuRegistry', () => {
   it('resolves contributions by location and context', () => {
@@ -75,5 +75,24 @@ describe('resolveMenuPresentationMode', () => {
   it('uses the preferred mode for renderer menu locations', () => {
     expect(resolveMenuPresentationMode('chat.input.tools.context', 'native')).toBe('native')
     expect(resolveMenuPresentationMode('chat.input.tools.context', 'cherry')).toBe('cherry')
+  })
+})
+
+describe('resolveMenu', () => {
+  it('returns an isolated empty model for locations without static contributions', () => {
+    const first = resolveMenu({
+      location: 'webcontents.context',
+      context: {},
+      getCommandState: (command) => ({ label: command, enabled: true })
+    })
+    first.items.push({ type: 'separator' })
+
+    const second = resolveMenu({
+      location: 'webcontents.context',
+      context: {},
+      getCommandState: (command) => ({ label: command, enabled: true })
+    })
+    expect(second).toEqual({ location: 'webcontents.context', items: [] })
+    expect(second).not.toBe(first)
   })
 })

@@ -12,11 +12,11 @@ Status: implemented
 
 `src/shared/ai/seedreamImageContract.ts` 中的共享契约使用精确目标集合 `{ doubao-seedream-5-5 }`。它不匹配模型家族前缀：Lite 仍需要组图字段。ByteDance creator 和 Doubao 提供商声明该模型支持 generate/edit，两种模式均最多接收十张参考图。
 
-注册表声明档位 `1K`、`1.5K`、`2K`（默认 `1K`）、与 `imageResolution` 配对的自定义尺寸、水印默认 `true`、背景默认 `auto`，以及默认 `jpeg` 的 JPEG/PNG 输出。显式正整数 `WxH` 尺寸与档位互斥。尺寸像素数须在 921600–4624220 之间（含端点），长短边比例不超过 16:1。共享校验器负责这些跨字段约束，不收紧全局 `buildParamsSchema`。
+注册表声明档位 `1K`、`1.5K`、`2K`（默认 `1K`）、与 `imageResolution` 配对的自定义尺寸、水印默认 `false`、背景默认 `auto`，以及默认 `jpeg` 的 JPEG/PNG 输出。显式正整数 `WxH` 尺寸与档位互斥。尺寸像素数须在 921600–4624220 之间（含端点），长短边比例不超过 16:1。共享校验器负责这些跨字段约束，不收紧全局 `buildParamsSchema`。
 
 渲染层在提交 guard 和输入素材化之前检查参数，并在 `canonicalGenerate` 的通用校验之前再次检查。自定义尺寸转换成规范字段 `size`，绝不将 `WxH` 写入 `imageResolution`。透明素材预设原子设置 `background=transparent` 与 `outputFormat=png`，隐藏单独控件，并在编辑其他设置时保持这两个值。关闭时恢复 `background=auto`，保留 PNG 并解锁控件。这是渲染层预设，不是注册表操作模式。
 
-`AiService.generateImage` 在权威闸门之前解析提供商/模型，用 `model.presetModelId ?? parseUniqueModelId(model.id).modelId` 确定目标身份。在 `splitParamValues`、图片归一化、SDK 分发或任务入队之前，它拒绝 DMXAPI 预设（包括用户创建的预设实例），校验尺寸及透明输出的兼容性，再清理参数集合。清理会移除 `numImages`、`sequentialImageGeneration`、`maxImages`、`webSearch`、`stream` 和 `tools`，合成尺寸并补齐默认值，不覆盖水印的 `false`。SDK 和任务交付均接收清理后的参数，默认生成一张图。失败沿用 `REMOTE_ERROR`，渲染层提供本地化消息，主进程提供可操作的消息。DMXAPI 的 5.5 协议尚未验证，其 transport 保持不变。
+`AiService.generateImage` 在权威闸门之前解析提供商/模型，用 `model.presetModelId ?? parseUniqueModelId(model.id).modelId` 确定目标身份。在 `splitParamValues`、图片归一化、SDK 分发或任务入队之前，它拒绝 DMXAPI 预设（包括用户创建的预设实例），校验尺寸及透明输出的兼容性，再清理参数集合。清理会移除 `numImages`、`sequentialImageGeneration`、`maxImages`、`webSearch`、`stream` 和 `tools`，合成尺寸并补齐默认值，保留显式设置的水印选项。SDK 和任务交付均接收清理后的参数，默认生成一张图。失败沿用 `REMOTE_ERROR`，渲染层提供本地化消息，主进程提供可操作的消息。DMXAPI 的 5.5 协议尚未验证，其 transport 保持不变。
 
 ## 考虑过的替代方案
 

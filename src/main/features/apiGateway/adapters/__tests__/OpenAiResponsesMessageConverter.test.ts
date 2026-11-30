@@ -19,6 +19,21 @@ const params = (overrides: Partial<ResponsesCreateParams>): ResponsesCreateParam
 })
 
 describe('OpenAiResponsesMessageConverter.toUIMessages', () => {
+  it('retains JSON schema and an attachment-only input with a signed PDF URL', async () => {
+    const schema = { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] }
+    const url = 'https://files.example/doc.pdf?signature=test'
+    const request = params({
+      text: { format: { type: 'json_schema', name: 'answer', schema, strict: true } },
+      input: [{ role: 'user', content: [{ type: 'input_file', file_url: url }] }]
+    })
+    expect(await converter.extractStreamOptions(request).output?.responseFormat).toMatchObject({
+      type: 'json',
+      name: 'answer',
+      schema
+    })
+    expect(converter.toUIMessages(request)[0]?.parts).toEqual([{ type: 'file', mediaType: 'application/pdf', url }])
+  })
+
   it('emits a leading system message from instructions and a user message from a string input', () => {
     const msgs = converter.toUIMessages(params({ instructions: 'Be terse.', input: 'hi' }))
     expect(msgs[0]).toMatchObject({ role: 'system', parts: [{ type: 'text', text: 'Be terse.' }] })
@@ -204,12 +219,12 @@ describe('OpenAiResponsesMessageConverter.toUIMessages', () => {
     )
 
     expect((msgs[0].parts[0] as { output?: string }).output).toContain('call_id="c1"')
-    expect((msgs[1].parts[0] as { output?: string }).output).toContain('call_id="c2"')
-    expect(msgs[2].parts).toEqual([
+    expect((msgs[0].parts[1] as { output?: string }).output).toContain('call_id="c2"')
+    expect(msgs[1].parts).toEqual([
       { type: 'text', text: expect.stringContaining('call_id="c2"') },
       { type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,BBBB' }
     ])
-    expect(msgs[3].parts).toEqual([
+    expect(msgs[2].parts).toEqual([
       { type: 'text', text: expect.stringContaining('call_id="c1"') },
       { type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,AAAA' }
     ])

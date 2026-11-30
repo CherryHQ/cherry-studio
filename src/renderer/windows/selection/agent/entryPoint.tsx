@@ -6,7 +6,7 @@ import { prepareWindow } from '@renderer/windows/prepareWindow'
 
 import SelectionAgentApp from './SelectionAgentApp'
 
-await prepareWindow({ preference: 'all' })
+await prepareWindow({ preference: 'all', appEdition: true })
 
 const root = createRoot(document.getElementById('root') as HTMLElement)
 root.render(<SelectionAgentApp />)

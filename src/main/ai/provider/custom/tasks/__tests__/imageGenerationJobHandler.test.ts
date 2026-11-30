@@ -62,6 +62,7 @@ vi.mock('@main/data/services/AiUsageRecordService', () => ({
   aiUsageRecordService: { recordInvocation: recordRequestMock }
 }))
 vi.mock('@main/ai/utils/usageCapture', () => ({
+  resolveUsageFreeQuota: () => undefined,
   createAiUsageCaptureContext: (input: Record<string, unknown>) => ({
     ...input,
     pricingSnapshot: input.pricing

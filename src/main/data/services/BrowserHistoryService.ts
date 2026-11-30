@@ -102,7 +102,7 @@ export class BrowserHistoryService {
           needle
             ? or(
                 sql`instr(lower(${browserVisitTable.url}), ${needle}) > 0`,
-                sql`instr(lower(${browserVisitTable.title}), ${needle}) > 0`
+                sql`instr(unicode_lower(${browserVisitTable.title}), ${needle}) > 0`
               )
             : undefined
         )

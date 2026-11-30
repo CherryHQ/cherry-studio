@@ -132,6 +132,53 @@ describe('sweepStaleDownloads', () => {
   it('is a no-op for a bundle whose directories were never created', async () => {
     await expect(localModelStorageService.sweepStaleDownloads(BUNDLE)).resolves.toBeUndefined()
   })
+
+  it('coalesces concurrent shared-runtime staging sweeps and blocks reservations until the sweep settles', async () => {
+    const siblingBundle: ModelBundle = {
+      ...BUNDLE,
+      id: 'qwen3-embedding-0.6b',
+      capability: 'embedding'
+    }
+    const stagingPath = path.join(installDir, 'runtime', '.tmp')
+    let releaseStagingRm!: () => void
+    let stagingRmCalls = 0
+    const originalRm = (await import('node:fs')).promises.rm
+    const rmSpy = vi.spyOn((await import('node:fs')).promises, 'rm').mockImplementation(async (target, options) => {
+      if (target === stagingPath) {
+        stagingRmCalls += 1
+        await new Promise<void>((resolve) => {
+          releaseStagingRm = resolve
+        })
+      }
+      return originalRm(target, options)
+    })
+
+    try {
+      const sweepA = localModelStorageService.sweepStaleDownloads(BUNDLE)
+      const sweepB = localModelStorageService.sweepStaleDownloads(siblingBundle)
+      await vi.waitFor(() => expect(stagingRmCalls).toBe(1))
+
+      let reserved = false
+      const reservation = localModelStorageService
+        .reserveArtifacts(['onnxruntime-node'], new AbortController().signal)
+        .then((release) => {
+          reserved = true
+          return release
+        })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(reserved).toBe(false)
+      expect(stagingRmCalls).toBe(1)
+
+      releaseStagingRm()
+      await Promise.all([sweepA, sweepB])
+      const release = await reservation
+      expect(reserved).toBe(true)
+      expect(stagingRmCalls).toBe(1)
+      release()
+    } finally {
+      rmSpy.mockRestore()
+    }
+  })
 })
 
 describe('resolveInstalledDir', () => {

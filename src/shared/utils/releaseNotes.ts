@@ -48,7 +48,7 @@ export function parseReleaseHistory(source: string): ReleaseNotesEntry[] {
     }
 
     const { releaseNotes, version } = entry as Record<string, unknown>
-    if (typeof version !== 'string' || !STABLE_RELEASE_VERSION_PATTERN.test(version)) {
+    if (typeof version !== 'string' || !isStableReleaseVersion(version)) {
       throw new Error(`release-history.json entry ${index} must have a stable semantic version`)
     }
     if (versions.has(version)) {

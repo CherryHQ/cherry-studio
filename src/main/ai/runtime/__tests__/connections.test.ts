@@ -1721,10 +1721,15 @@ describe('local protocol processes', () => {
     await sending
     await drained
     expect(toolApprovalRegistry.hasSession('session')).toBe(false)
-    const wire = await readFile(path.join(cwd, 'wire.jsonl'), 'utf8')
-    expect(wire).not.toContain('"decision":"accept"')
-    expect(wire).not.toContain('"optionId":"once"')
-    expect(wire).toContain(protocol === 'acp' ? '"outcome":"cancelled"' : '"decision":"cancel"')
+    const wire = await readWire()
+    const cancellation = wire.findIndex(({ id }) => id === 'approval')
+    expect(wire.filter(({ id }) => id === 'approval')).toEqual([
+      expect.objectContaining({
+        result: protocol === 'acp' ? { outcome: { outcome: 'cancelled' } } : { decision: 'cancel' }
+      })
+    ])
+    const interrupt = wire.findIndex(({ method }) => method === 'turn/interrupt')
+    if (interrupt !== -1) expect(cancellation).toBeLessThan(interrupt)
   })
 
   it.each(['acp', 'codex'] as const)('%s preserves partial text when the process crashes', async (protocol) => {
@@ -2315,6 +2320,35 @@ describe('local protocol processes', () => {
     expect(wire.map((msg) => msg.method)).toEqual(
       expect.arrayContaining(['thread/compact/start', 'account/usage/read', 'review/start'])
     )
+  })
+
+  it('returns Codex control feedback and opens a reply only for native work', async () => {
+    const { connection, events, text } = create('codex')
+    await connection.start(cwd)
+    await expect(connection.runSlashCommand('usage', '', 'usage-id', 'head')).resolves.toMatchObject({
+      title: expect.stringContaining('totalTokens')
+    })
+    expect(events.some((event) => event.type === 'autonomous-turn-state')).toBe(false)
+    expect(text()).toBe('')
+
+    await connection.runSlashCommand('review', 'check the changes', 'review-id', 'head')
+    await vi.waitFor(() => expect(text()).toContain('check the changes'))
+    expect(events).toContainEqual({
+      type: 'autonomous-turn-state',
+      state: 'started',
+      origin: { kind: 'native-turn' },
+      interactive: true
+    })
+  })
+
+  it('delivers an ACP command through native prompt and projects the agent answer', async () => {
+    const { connection, events, text } = create('acp')
+    await connection.start(cwd)
+    await connection.runSlashCommand('review', 'check the changes', 'review-id', 'head')
+    const prompt = (await readWire()).find(({ method }) => method === 'session/prompt')
+    expect(prompt.params.prompt).toEqual([{ type: 'text', text: '/review check the changes' }])
+    await vi.waitFor(() => expect(text()).toBe('turn 1: hello'))
+    expect(events.map(({ type }) => type)).toContain('turn-complete')
   })
 
   it('keeps adjacent Codex items in separate parts and writes terminal-only text exactly once', async () => {

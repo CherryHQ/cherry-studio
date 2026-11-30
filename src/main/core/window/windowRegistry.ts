@@ -60,6 +60,8 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
     showMode: 'manual',
     // Persist & restore position/size across launches (maximize re-applied by the service).
     rememberBounds: true,
+    // Defer secondary eager pool/singleton warmups until Main finishes its initial ready-to-show.
+    gatesEagerWarmup: true,
     windowOptions: {
       width: 1440,
       height: 900,

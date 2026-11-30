@@ -25,7 +25,8 @@ import type { RegressionApp } from '../RegressionApp'
 async function openCodeTool(page: Page, name: string): Promise<void> {
   await openLaunchpad(page)
   await page
-    .getByRole('button', { name: /^(Code|Code Mate)$/ })
+    .locator('[data-ui~="app.content"]:visible')
+    .getByRole('button', { name: /^(Agent services|Code|Code Mate)$/ })
     .last()
     .click()
   await page
@@ -99,8 +100,11 @@ test(...caseDefinition('CODE-01'), async ({ app, mainWindow: page }) => {
   if (await terminal.isVisible()) {
     await expect(terminal).toBeEnabled({ timeout: 30_000 })
     const models = codeView.getByRole('region', { name: 'Models', exact: true })
-    await models.getByRole('tab', { name: 'Unified Gateway', exact: true }).click()
-    const model = models.getByRole('button').filter({ hasText: app.config.customProvider.chatModel }).last()
+    await models.getByRole('button', { name: 'Search', exact: true }).click()
+    await models
+      .getByRole('textbox', { name: 'Search models...', exact: true })
+      .fill(app.config.customProvider.chatModel)
+    const model = models.getByRole('button', { name: app.config.customProvider.chatModel, exact: true })
     await model.click()
     await expect(model).toHaveAttribute('aria-pressed', 'true')
     await launchWithWorkspace(app, page, terminal)
@@ -111,7 +115,7 @@ test(...caseDefinition('CODE-01'), async ({ app, mainWindow: page }) => {
 })
 
 test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) => {
-  test.setTimeout(3 * 60_000)
+  test.setTimeout(4 * 60_000)
   const previous = await page.evaluate(async () => ({
     port: await window.api.preference.get('feature.openclaw.gateway_port'),
     configs: await window.api.preference.get('feature.code_cli.configs')
@@ -132,6 +136,7 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
   const launchAlert = page.getByRole('region', { name: 'notifications', exact: true }).getByRole('alert').last()
   const redact = createRedactor(getSensitiveConfigValues())
   let lastAlert: string | undefined
+  let fixtureAgentId: string | undefined
   try {
     await page.evaluate((port) => window.api.preference.set('feature.openclaw.gateway_port', port), port)
     const providerId = await ensureCustomChatProvider(app, page)
@@ -165,7 +170,22 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
         { providerId, uniqueModelId, port }
       )
       const enable = codeView.getByRole('switch', { name: 'Enable this agent', exact: true })
-      if (!(await enable.isChecked())) await enable.click()
+      if (!(await enable.isChecked())) {
+        // The WebUI scenario needs an enabled agent without opening an ACP session.
+        const created = (await page.evaluate(() =>
+          window.api.ipcApi.request('ai.agent.create', {
+            type: 'local',
+            name: 'OpenClaw',
+            model: null,
+            localRuntime: { presetId: 'openclaw', enabled: true, args: [], env: {} }
+          })
+        )) as IpcResult<OutputFor<'ai.agent.create'>>
+        if (!created.ok) throw new Error(created.error.message)
+        fixtureAgentId = created.data.id
+        await closeSettings(page)
+        await page.reload()
+        await openCodeTool(page, 'OpenClaw')
+      }
       await expect(enable).toBeChecked()
     } else {
       await configureTool(page, app.config.customProvider.chatModel, CUSTOM_CHAT_PROVIDER)
@@ -181,6 +201,7 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
         { timeout: 2 * 60_000 }
       )
       .toBe('running')
+    lastAlert = undefined
     if (usesAgentServices) {
       await codeView.getByRole('button', { name: 'Open WebUI', exact: true }).click()
     }
@@ -197,7 +218,7 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
       .toBe(`http://127.0.0.1:${port}`)
     await dashboardTab.getByRole('button', { name: 'Close Tab', exact: true }).click()
     await expect(dashboardTab).toHaveCount(0)
-    await openCodeTool(page, 'OpenClaw')
+    if (!(await codeView.isVisible())) await openCodeTool(page, 'OpenClaw')
     await codeView.getByRole('button', { name: usesAgentServices ? 'Stop service' : 'Stop', exact: true }).click()
     await expect.poll(gatewayStatus).toBe('stopped')
   } catch (error) {
@@ -228,6 +249,13 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
       expect(stopped.ok && stopped.data.success, 'Owned OpenClaw gateway must stop').toBe(true)
       if (await dashboardTab.isVisible())
         await dashboardTab.getByRole('button', { name: 'Close Tab', exact: true }).click()
+      if (fixtureAgentId) {
+        const result = (await page.evaluate(
+          (agentId) => window.api.ipcApi.request('ai.agent.delete', { agentId }),
+          fixtureAgentId
+        )) as IpcResult<OutputFor<'ai.agent.delete'>>
+        if (!result.ok) throw new Error(result.error.message)
+      }
     } finally {
       await page.evaluate(
         ({ port, configs }) =>

@@ -286,28 +286,8 @@ describe('UserAccountPanel', () => {
     expect(screen.queryByRole('button', { name: '登录' })).not.toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: /去订阅/ }))
 
-    expect(request).toHaveBeenCalledWith(
-      'cherry_cloud.subscription.start',
-      expect.objectContaining({ source: 'account_panel', flowId: expect.any(String) })
-    )
+    expect(request).toHaveBeenCalledWith('cherry_cloud.subscription.start', undefined)
     expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(false)
-  })
-
-  it.each([
-    ['while the avatar dot is showing', false, { via: 'avatar_dot' }],
-    ['after the dot has been dismissed', true, {}]
-  ] as const)('credits a Subscribe click to the avatar dot only %s', async (_case, seen, extra) => {
-    vi.stubGlobal('__APP_EDITION__', 'cn')
-    MockUseCacheUtils.setPersistCacheValue('ui.cherry_cloud.subscribe_prompt_seen', seen)
-    session = { phase: 'signed-out', accountId: null, displayName: null }
-    const user = userEvent.setup()
-
-    renderAccount(<UserAccountPanel />)
-    await waitFor(() => expect(screen.queryByTestId('subscribe-reminder-dot') !== null).toBe(!seen))
-    await user.click(await screen.findByRole('button', { name: /去订阅/ }))
-
-    const call = request.mock.calls.find(([route]) => route === 'cherry_cloud.subscription.start')
-    expect(call?.[1]).toEqual({ source: 'account_panel', flowId: expect.any(String), ...extra })
   })
 
   it('opens the subscription page when signed in without a paid plan', async () => {
@@ -336,10 +316,7 @@ describe('UserAccountPanel', () => {
 
     await user.click(await screen.findByRole('button', { name: /去订阅/ }))
 
-    expect(request).toHaveBeenCalledWith(
-      'cherry_cloud.subscription.start',
-      expect.objectContaining({ source: 'account_panel', flowId: expect.any(String) })
-    )
+    expect(request).toHaveBeenCalledWith('cherry_cloud.subscription.start', undefined)
   })
 
   it('shows the plan below the nickname and opens in-app usage with the remaining quota', async () => {
@@ -444,7 +421,6 @@ describe('UserAccountPanel', () => {
 
     expect(await screen.findByRole('button', { name: /重试/ })).toBeEnabled()
     expect(screen.queryByText('去订阅')).not.toBeInTheDocument()
-    expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.analytics.track')).toBe(false)
     await userEvent.click(screen.getByRole('button', { name: /重试/ }))
     expect(await screen.findByRole('button', { name: /去订阅/ })).toBeInTheDocument()
     expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
