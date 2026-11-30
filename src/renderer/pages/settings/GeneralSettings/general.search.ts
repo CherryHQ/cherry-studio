@@ -20,6 +20,11 @@ export const entries: SettingsSearchEntry[] = [
     aliases: ['auto start', '开机自启', '开机启动', '自启动']
   },
   {
+    anchorId: 'remember-settings-page',
+    titleKey: 'settings.general.remember_settings_page',
+    groupKey: 'settings.general.sections.startup'
+  },
+  {
     anchorId: 'launch-totray',
     titleKey: 'settings.launch.totray',
     groupKey: 'settings.general.sections.startup'

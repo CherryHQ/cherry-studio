@@ -213,6 +213,6 @@ export function openTabInMainWindow(tab: Tab): void {
   } satisfies MainWindowInitData)
 }
 
-export function openSettingsInMainWindow(path?: SettingsPath): void {
+export function openSettingsInMainWindow(path: SettingsPath = '/settings'): void {
   openRouteInMainWindow(normalizeSettingsPath(path))
 }
