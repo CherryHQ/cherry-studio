@@ -28,7 +28,7 @@ import {
   type WarmupStateInit,
   type WindowInfo,
   type WindowOptions,
-  WindowType
+  type WindowType
 } from '@main/core/window/types'
 import { clearSavedBounds, injectSavedBounds, peekSavedState, persistNow } from '@main/core/window/windowBoundsTracker'
 import { getWindowTypeMetadata, mergeWindowOptions, WINDOW_TYPE_REGISTRY } from '@main/core/window/windowRegistry'
@@ -135,8 +135,11 @@ export class WindowManager extends BaseService {
   /** Single GC timer shared across all warmup states (null when no idle windows exist) */
   private warmupGcTimer: Disposable | null = null
 
-  /** Deferred eager warmup cleanup when waiting for the main window's first paint */
+  /** Deferred eager warmup cleanup when waiting for `gatesEagerWarmup` windows */
   private deferredWarmupCleanup: (() => void) | null = null
+
+  /** Window IDs with `gatesEagerWarmup: true` that have not yet emitted `ready-to-show` */
+  private pendingWarmupGateWindows = new Set<string>()
 
   /**
    * Window types whose `idle.length > 0`. Lets `warmupGcTick` iterate only over
@@ -210,38 +213,62 @@ export class WindowManager extends BaseService {
 
   /**
    * Warm up eager pools and singletons after all services are ready.
-   * When the main window exists and is still awaiting its initial paint,
-   * defer eager standby windows until `ready-to-show` (with a bounded fallback)
-   * so background renderers do not compete with cold-start first paint.
+   * When any window declared with `gatesEagerWarmup: true` has not yet emitted
+   * `ready-to-show`, defer eager standby creation until all gating windows settle
+   * (with a bounded fallback) so background renderers do not compete with first paint.
    */
   protected override onAllReady(): void {
-    const mainWindowId = this.windowsByType.get(WindowType.Main)?.values().next().value
-    const mainManaged = mainWindowId ? this.windows.get(mainWindowId) : undefined
-    const mainWin = mainManaged?.window
+    const pendingWindows: BrowserWindow[] = []
+    for (const windowId of this.pendingWarmupGateWindows) {
+      const win = this.windows.get(windowId)?.window
+      if (win && !win.isDestroyed()) {
+        pendingWindows.push(win)
+      } else {
+        this.pendingWarmupGateWindows.delete(windowId)
+      }
+    }
 
-    if (mainWin && !mainWin.isDestroyed() && !mainWin.isVisible()) {
+    if (pendingWindows.length > 0) {
       let triggered = false
       const trigger = () => {
         if (triggered) return
         triggered = true
         cleanup()
-        this.runEagerWarmups()
+        if (application.isQuitting || this.isStopped || this.isDestroyed) return
+        try {
+          this.runEagerWarmups()
+        } catch (error) {
+          logger.error('Deferred eager warmup failed', error)
+        }
+      }
+      const onGateSettled = () => {
+        if (application.isQuitting || this.isStopped || this.isDestroyed) {
+          cleanup()
+          return
+        }
+        if (this.pendingWarmupGateWindows.size === 0) {
+          trigger()
+        }
       }
       const fallbackTimer = setTimeout(trigger, 3000)
       fallbackTimer.unref()
       const cleanup = () => {
         clearTimeout(fallbackTimer)
-        if (!mainWin.isDestroyed()) {
-          mainWin.removeListener('ready-to-show', trigger)
-          mainWin.removeListener('closed', trigger)
+        for (const win of pendingWindows) {
+          if (!win.isDestroyed()) {
+            win.removeListener('ready-to-show', onGateSettled)
+            win.removeListener('closed', onGateSettled)
+          }
         }
         if (this.deferredWarmupCleanup === cleanup) {
           this.deferredWarmupCleanup = null
         }
       }
       this.deferredWarmupCleanup = cleanup
-      mainWin.once('ready-to-show', trigger)
-      mainWin.once('closed', trigger)
+      for (const win of pendingWindows) {
+        win.once('ready-to-show', onGateSettled)
+        win.once('closed', onGateSettled)
+      }
       return
     }
 
@@ -249,6 +276,7 @@ export class WindowManager extends BaseService {
   }
 
   private runEagerWarmups(): void {
+    if (application.isQuitting || this.isStopped || this.isDestroyed) return
     for (const [type, metadata] of Object.entries(WINDOW_TYPE_REGISTRY)) {
       if (metadata.lifecycle === 'pooled') {
         this.validatePoolConfig(type as WindowType, metadata.poolConfig)
@@ -324,6 +352,9 @@ export class WindowManager extends BaseService {
   protected override onStop(): void {
     this.dockVisibilityStopped = true
     this.dockHideTimer?.dispose()
+    this.deferredWarmupCleanup?.()
+    this.deferredWarmupCleanup = null
+    this.pendingWarmupGateWindows.clear()
     // Persist bounds for any window still alive at shutdown — the SIGINT/SIGTERM
     // path, where neither the native 'close' event nor destroyWindow runs before
     // teardown. onStop executes in the stopAll pass (reverse init order), so
@@ -347,6 +378,7 @@ export class WindowManager extends BaseService {
 
     this.deferredWarmupCleanup?.()
     this.deferredWarmupCleanup = null
+    this.pendingWarmupGateWindows.clear()
     // GC timer is auto-disposed via registerInterval; just drop the reference.
     this.warmupGcTimer = null
     this.activeWarmupTypes.clear()
@@ -972,7 +1004,7 @@ export class WindowManager extends BaseService {
       state.inflightCreates++
       setImmediate(() => {
         try {
-          if (state.suspended) return
+          if (state.suspended || application.isQuitting || state.idle.length >= target) return
           this.createIdleWindow(type, state)
         } catch (err) {
           logger.error('standbySize replenish failed', { type, err })
@@ -1186,7 +1218,7 @@ export class WindowManager extends BaseService {
   private warmPool(type: WindowType, poolConfig: PoolConfig): void {
     const state = this.getOrCreateWarmupState(type, this.warmupInitFromPoolConfig(poolConfig))
     const target = poolConfig.initialSize ?? Math.max(poolConfig.standbySize ?? 0, poolConfig.recycleMinSize ?? 0)
-    const count = target - state.managed.size
+    const count = target - state.managed.size - state.inflightCreates
     for (let i = 0; i < count; i++) {
       this.createIdleWindow(type, state)
     }
@@ -1485,6 +1517,15 @@ export class WindowManager extends BaseService {
       window.once('ready-to-show', () => {
         if (!window.isDestroyed()) window.show()
       })
+    }
+
+    if (metadata.gatesEagerWarmup && showMode !== 'immediate') {
+      this.pendingWarmupGateWindows.add(windowId)
+      const clearWarmupGate = () => {
+        this.pendingWarmupGateWindows.delete(windowId)
+      }
+      window.once('ready-to-show', clearWarmupGate)
+      window.once('closed', clearWarmupGate)
     }
 
     // 3. Store window reference
