@@ -12,8 +12,9 @@ export type CherryCloudQuotaWindow = CherryCloudEntitlement['quota_pools'][numbe
  */
 export function getQuotaRemainingPercent(window: CherryCloudQuotaWindow): number {
   if (window.limit_units <= 0) return 0
-  const unused = (window.limit_units - window.used_units) / window.limit_units
-  return Math.min(100, Math.max(0, Math.floor(unused * 10_000) / 100))
+  const remainingUnits = Math.max(0, window.limit_units - window.used_units)
+  const basisPoints = (BigInt(remainingUnits) * 10_000n) / BigInt(window.limit_units)
+  return Number(basisPoints) / 100
 }
 
 export function formatQuotaPercent(percent: number): string {
