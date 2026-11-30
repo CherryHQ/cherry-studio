@@ -169,6 +169,14 @@ export const TerminalConfigPanel: FC<TerminalConfigPanelProps> = ({
               onOpenAutoFocus={(event) => {
                 event.preventDefault()
                 historyListboxRef.current?.focus()
+              }}
+              onCloseAutoFocus={(event) => {
+                // Removing the last entry also removes the history trigger, so Radix has nothing to hand focus
+                // back to. Keep it on the directory field instead of dropping it to the body.
+                if (directoryHistory.length === 0) {
+                  event.preventDefault()
+                  document.getElementById(directoryId)?.focus()
+                }
               }}>
               <ScrollArea
                 className="max-h-60"

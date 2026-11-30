@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { TerminalConfigPanel } from '../TerminalConfigPanel'
@@ -148,5 +149,32 @@ describe('TerminalConfigPanel directory history', () => {
     expect(listbox).toHaveAttribute('aria-activedescendant', last)
     rerender(<TerminalConfigPanel {...props} directoryHistory={[...history]} />)
     expect(listbox).toHaveAttribute('aria-activedescendant', last)
+  })
+
+  it('keeps focus on the directory field when Delete removes the last history entry', async () => {
+    const user = userEvent.setup()
+    const Harness = () => {
+      const [history, setHistory] = useState(['/work/current'])
+      return (
+        <TerminalConfigPanel
+          directory="/work/current"
+          directoryHistory={history}
+          onSelectDirectory={vi.fn()}
+          onRemoveDirectory={(path: string) => setHistory((items) => items.filter((item) => item !== path))}
+          terminals={[]}
+          selectedTerminal={undefined}
+          onSelectFolder={vi.fn()}
+          onSelectTerminal={vi.fn()}
+        />
+      )
+    }
+    render(<Harness />)
+    await user.click(screen.getByRole('button', { name: 'code.directory_history' }))
+    expect(screen.getByRole('listbox')).toHaveFocus()
+
+    await user.keyboard('{Delete}')
+
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('code.working_directory')).toHaveFocus()
   })
 })
