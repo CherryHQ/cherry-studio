@@ -655,6 +655,7 @@ function ItemActions({ active, children, className, pinned, ref, ...props }: Ite
 
 type BodyProps<T extends ResourceListItemBase> = {
   draggable?: boolean
+  scrollExpandedGroups?: boolean
   emptyFallback?: ReactNode
   errorFallback?: ReactNode
   listRef?: Ref<HTMLDivElement>
@@ -666,6 +667,7 @@ type BodyProps<T extends ResourceListItemBase> = {
 
 function Body<T extends ResourceListItemBase>({
   draggable = false,
+  scrollExpandedGroups = false,
   emptyFallback,
   errorFallback,
   listRef,
@@ -697,6 +699,7 @@ function Body<T extends ResourceListItemBase>({
         className={resolvedVirtualClassName}
         ariaLabel={ariaLabel}
         renderItem={renderItem}
+        scrollExpandedGroups={scrollExpandedGroups}
       />
     )
   }

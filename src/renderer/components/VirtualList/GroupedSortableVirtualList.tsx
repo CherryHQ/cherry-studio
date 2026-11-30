@@ -8,14 +8,15 @@ import {
 } from '@dnd-kit/react'
 import { useComputed } from '@dnd-kit/react/hooks'
 import { useSortable } from '@dnd-kit/react/sortable'
+import type { ScrollToOptions } from '@tanstack/react-virtual'
 import type React from 'react'
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { DragDropRoot } from '@cherrystudio/ui'
 import { getInsertionSide, ROW_STEP_SORTABLE_PLUGINS } from '@renderer/utils/dragDrop'
 
-import DynamicVirtualList, { type DynamicVirtualListProps } from './DynamicVirtualList'
+import DynamicVirtualList, { type DynamicVirtualListProps, type DynamicVirtualListRef } from './DynamicVirtualList'
 import { buildGroupedVirtualRows, type GroupedVirtualListGroup, type GroupedVirtualListRow } from './GroupedVirtualList'
 
 type UniqueIdentifier = string | number
@@ -28,6 +29,25 @@ type GroupedSortableVirtualListRow<TGroup, TItem, THeader, TFooter> = GroupedVir
   THeader,
   TFooter
 >
+
+type IndexedGroupedRow<TGroup, TItem, THeader, TFooter> = {
+  row: GroupedSortableVirtualListRow<TGroup, TItem, THeader, TFooter>
+  index: number
+}
+
+type GroupViewport = { label: string; maxHeight: number }
+
+type DisplayRow<TGroup, TItem, THeader, TFooter> =
+  | { type: 'row'; entry: IndexedGroupedRow<TGroup, TItem, THeader, TFooter> }
+  | {
+      type: 'group-viewport'
+      group: TGroup
+      groupIndex: number
+      viewport: GroupViewport
+      entries: IndexedGroupedRow<TGroup, TItem, THeader, TFooter>[]
+    }
+
+type ScrollToItem = (itemId: UniqueIdentifier, options?: ScrollToOptions) => void
 
 type BaseDynamicVirtualListProps<TGroup, TItem, THeader, TFooter> = Omit<
   DynamicVirtualListProps<GroupedSortableVirtualListRow<TGroup, TItem, THeader, TFooter>>,
@@ -174,6 +194,8 @@ export interface GroupedSortableVirtualListProps<
   groups: readonly GroupedVirtualListGroup<TGroup, TItem, THeader, TFooter>[]
   getGroupId: (group: TGroup, groupIndex: number) => UniqueIdentifier
   getGroupBoundaryId?: (group: TGroup, groupIndex: number) => UniqueIdentifier
+  getGroupViewport?: (group: TGroup, groupIndex: number) => GroupViewport | undefined
+  scrollToItemRef?: React.Ref<ScrollToItem>
   getItemId: (
     item: TItem,
     itemIndex: number,
@@ -798,13 +820,75 @@ function DropStateObserver({
   return null
 }
 
+type GroupItemsViewportProps<TRow> = {
+  activeRowIndex: number
+  entries: { row: TRow; index: number }[]
+  estimateRowSize: (index: number) => number
+  getItemKey?: (index: number) => React.Key
+  groupId: UniqueIdentifier
+  height: number
+  initialOffset: number
+  itemContainerStyle?: React.CSSProperties
+  label: string
+  onScroll: (groupId: UniqueIdentifier, offset: number) => void
+  registerViewport: (groupId: UniqueIdentifier, instance: DynamicVirtualListRef | null) => void
+  renderRow: (row: TRow, index: number) => React.ReactNode
+}
+
+function GroupItemsViewport<TRow>({
+  activeRowIndex,
+  entries,
+  estimateRowSize,
+  getItemKey,
+  groupId,
+  height,
+  initialOffset,
+  itemContainerStyle,
+  label,
+  onScroll,
+  registerViewport,
+  renderRow
+}: GroupItemsViewportProps<TRow>) {
+  const setRef = useCallback(
+    (instance: DynamicVirtualListRef | null) => registerViewport(groupId, instance),
+    [groupId, registerViewport]
+  )
+  const activeIndex = entries.findIndex((entry) => entry.index === activeRowIndex)
+
+  return (
+    <DynamicVirtualList
+      ref={setRef}
+      list={entries}
+      size={height}
+      initialOffset={initialOffset}
+      role="group"
+      scrollerProps={{ 'aria-label': label }}
+      autoHideScrollbar
+      scrollHideDelay={1200}
+      overscan={6}
+      itemContainerStyle={itemContainerStyle}
+      keepMountedIndexes={activeIndex < 0 ? [] : [activeIndex]}
+      onScroll={(event) => onScroll(groupId, event.currentTarget.scrollTop)}
+      estimateSize={(index) => estimateRowSize(entries[index].index)}
+      getItemKey={(index) => getItemKey?.(entries[index].index) ?? entries[index].index}>
+      {(entry) => renderRow(entry.row, entry.index)}
+    </DynamicVirtualList>
+  )
+}
+
 function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = unknown>(
   props: GroupedSortableVirtualListProps<TGroup, TItem, THeader, TFooter>
 ) {
   const {
+    ref,
+    getItemKey,
+    itemContainerStyle,
+    keepMountedIndexes: consumerKeepMountedIndexes,
     groups,
     getGroupId,
     getGroupBoundaryId,
+    getGroupViewport,
+    scrollToItemRef,
     getItemId,
     renderGroupHeader,
     renderItem,
@@ -831,6 +915,42 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
   const [overDropState, setOverDropState] = useState<OverDropState | null>(null)
   const activeDragDataRef = useRef<RowDragData<TGroup, TItem> | null>(null)
   const overDropStateRef = useRef<OverDropState | null>(null)
+  const outerListRef = useRef<DynamicVirtualListRef | null>(null)
+  const viewportRefs = useRef(new Map<UniqueIdentifier, DynamicVirtualListRef>())
+  const scrollOffsets = useRef(new Map<UniqueIdentifier, number>())
+  const pendingScrolls = useRef(new Map<UniqueIdentifier, { index: number; options?: ScrollToOptions }>())
+
+  const setOuterListRef = useCallback(
+    (instance: DynamicVirtualListRef | null) => {
+      outerListRef.current = instance
+      if (typeof ref === 'function') ref(instance)
+      else if (ref) ref.current = instance
+    },
+    [ref]
+  )
+  const flushPendingScroll = useCallback((groupId: UniqueIdentifier) => {
+    window.requestAnimationFrame(() => {
+      const instance = viewportRefs.current.get(groupId)
+      const pending = pendingScrolls.current.get(groupId)
+      if (!instance || !pending) return
+      pendingScrolls.current.delete(groupId)
+      instance.scrollToIndex(pending.index, pending.options)
+    })
+  }, [])
+  const registerViewport = useCallback(
+    (groupId: UniqueIdentifier, instance: DynamicVirtualListRef | null) => {
+      if (instance) {
+        viewportRefs.current.set(groupId, instance)
+        if (pendingScrolls.current.has(groupId)) flushPendingScroll(groupId)
+      } else {
+        viewportRefs.current.delete(groupId)
+      }
+    },
+    [flushPendingScroll]
+  )
+  const handleGroupScroll = useCallback((groupId: UniqueIdentifier, offset: number) => {
+    scrollOffsets.current.set(groupId, offset)
+  }, [])
 
   const rows = useMemo(
     () => buildGroupedVirtualRows(groups, Boolean(renderGroupHeader), Boolean(renderGroupFooter)),
@@ -857,12 +977,17 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
         continue
       }
 
-      if (effectiveDragCapabilities.itemOwnGroupHeaderNoop && targets.get(groupId)?.row.type === 'item') continue
+      if (
+        effectiveDragCapabilities.itemOwnGroupHeaderNoop &&
+        targets.get(groupId)?.row.type === 'item' &&
+        !getGroupViewport?.(row.group, row.groupIndex)
+      )
+        continue
       targets.set(groupId, { position: 'before', row })
     }
 
     return targets
-  }, [effectiveDragCapabilities.itemOwnGroupHeaderNoop, getGroupId, rows])
+  }, [effectiveDragCapabilities.itemOwnGroupHeaderNoop, getGroupId, getGroupViewport, rows])
 
   const groupAppendDropTargets = useMemo(() => {
     const targets = new Map<UniqueIdentifier, ItemDragData<TGroup, TItem>>()
@@ -958,6 +1083,88 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
     [estimateGroupFooterSize, estimateGroupHeaderSize, estimateItemSize, rows]
   )
 
+  const displayRows = useMemo(() => {
+    const result: DisplayRow<TGroup, TItem, THeader, TFooter>[] = []
+    rows.forEach((row, index) => {
+      const viewport = row.type === 'item' ? getGroupViewport?.(row.group, row.groupIndex) : undefined
+      const previous = result.at(-1)
+      if (viewport && previous?.type === 'group-viewport' && previous.groupIndex === row.groupIndex) {
+        previous.entries.push({ row, index })
+      } else if (viewport) {
+        result.push({
+          type: 'group-viewport',
+          group: row.group,
+          groupIndex: row.groupIndex,
+          viewport,
+          entries: [{ row, index }]
+        })
+      } else {
+        result.push({ type: 'row', entry: { row, index } })
+      }
+    })
+    return result
+  }, [getGroupViewport, rows])
+  const logicalToDisplayIndex = useMemo(() => {
+    const result = Array<number>(rows.length).fill(-1)
+    displayRows.forEach((displayRow, displayIndex) => {
+      const entries = displayRow.type === 'row' ? [displayRow.entry] : displayRow.entries
+      for (const entry of entries) result[entry.index] = displayIndex
+    })
+    return result
+  }, [displayRows, rows.length])
+  const estimateDisplayRowSize = useCallback(
+    (index: number) => {
+      const displayRow = displayRows[index]
+      if (!displayRow) return 0
+      if (displayRow.type === 'row') return estimateRowSize(displayRow.entry.index)
+      return Math.min(
+        displayRow.viewport.maxHeight,
+        displayRow.entries.reduce((sum, entry) => sum + estimateRowSize(entry.index), 0)
+      )
+    },
+    [displayRows, estimateRowSize]
+  )
+  const getDisplayRowKey = useCallback(
+    (index: number) => {
+      const displayRow = displayRows[index]
+      if (!displayRow) return index
+      if (displayRow.type === 'group-viewport')
+        return `group-viewport:${String(getGroupId(displayRow.group, displayRow.groupIndex))}`
+      return getItemKey?.(displayRow.entry.index) ?? displayRow.entry.index
+    },
+    [displayRows, getGroupId, getItemKey]
+  )
+
+  useEffect(() => {
+    const groupIds = new Set(
+      displayRows.filter((row) => row.type === 'group-viewport').map((row) => getGroupId(row.group, row.groupIndex))
+    )
+    for (const groupId of scrollOffsets.current.keys()) {
+      if (!groupIds.has(groupId)) scrollOffsets.current.delete(groupId)
+    }
+  }, [displayRows, getGroupId])
+
+  useImperativeHandle(
+    scrollToItemRef,
+    () => (itemId, options) => {
+      const index = rows.findIndex(
+        (row) =>
+          row.type === 'item' &&
+          getItemId(row.item, row.itemIndex, row.group, row.groupIndex, row.itemIndexInGroup) === itemId
+      )
+      if (index < 0) return
+      const displayIndex = logicalToDisplayIndex[index]
+      const displayRow = displayRows[displayIndex]
+      if (!displayRow) return
+      outerListRef.current?.scrollToIndex(displayIndex, options)
+      if (displayRow.type !== 'group-viewport') return
+      const groupId = getGroupId(displayRow.group, displayRow.groupIndex)
+      const innerIndex = displayRow.entries.findIndex((entry) => entry.index === index)
+      pendingScrolls.current.set(groupId, { index: innerIndex, options })
+      if (viewportRefs.current.has(groupId)) flushPendingScroll(groupId)
+    },
+    [displayRows, flushPendingScroll, getGroupId, getItemId, logicalToDisplayIndex, rows]
+  )
   const buildRowDragData = useCallback(
     (row: GroupedSortableVirtualListRow<TGroup, TItem, THeader, TFooter>): RowDragData<TGroup, TItem> | null => {
       const groupId = getGroupId(row.group, row.groupIndex)
@@ -1316,10 +1523,47 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
         : row.type === 'group-header' && getGroupId(row.group, row.groupIndex) === active.groupId
     )
   }, [activeDragState, getGroupId, getItemId, rows])
-  const { keepMountedIndexes: consumerKeepMountedIndexes } = virtualListProps
-  const keepMountedIndexes = useMemo(
-    () => (activeRowIndex < 0 ? consumerKeepMountedIndexes : [...(consumerKeepMountedIndexes ?? []), activeRowIndex]),
-    [activeRowIndex, consumerKeepMountedIndexes]
+  const keepMountedIndexes = useMemo(() => {
+    const logicalIndexes =
+      activeRowIndex < 0 ? (consumerKeepMountedIndexes ?? []) : [...(consumerKeepMountedIndexes ?? []), activeRowIndex]
+    return [...new Set(logicalIndexes.map((index) => logicalToDisplayIndex[index]).filter((index) => index >= 0))]
+  }, [activeRowIndex, consumerKeepMountedIndexes, logicalToDisplayIndex])
+  const hasGroupViewports = displayRows.some((row) => row.type === 'group-viewport')
+  const renderDisplayRow = useCallback(
+    (displayRow: DisplayRow<TGroup, TItem, THeader, TFooter>) => {
+      if (displayRow.type === 'row') return renderRow(displayRow.entry.row, displayRow.entry.index)
+      const groupId = getGroupId(displayRow.group, displayRow.groupIndex)
+      const height = Math.min(
+        displayRow.viewport.maxHeight,
+        displayRow.entries.reduce((sum, entry) => sum + estimateRowSize(entry.index), 0)
+      )
+      return (
+        <GroupItemsViewport
+          activeRowIndex={activeRowIndex}
+          entries={displayRow.entries}
+          estimateRowSize={estimateRowSize}
+          getItemKey={getItemKey}
+          groupId={groupId}
+          height={height}
+          initialOffset={scrollOffsets.current.get(groupId) ?? 0}
+          itemContainerStyle={itemContainerStyle}
+          label={displayRow.viewport.label}
+          onScroll={handleGroupScroll}
+          registerViewport={registerViewport}
+          renderRow={renderRow}
+        />
+      )
+    },
+    [
+      activeRowIndex,
+      estimateRowSize,
+      getGroupId,
+      getItemKey,
+      handleGroupScroll,
+      itemContainerStyle,
+      registerViewport,
+      renderRow
+    ]
   )
 
   return (
@@ -1327,10 +1571,13 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
       <DropStateObserver resolve={resolveOverDropState} onChange={handleOverDropStateChange} />
       <DynamicVirtualList
         {...virtualListProps}
+        ref={setOuterListRef}
+        getItemKey={getDisplayRowKey}
+        itemContainerStyle={hasGroupViewports ? undefined : itemContainerStyle}
         keepMountedIndexes={keepMountedIndexes}
-        list={rows}
-        estimateSize={estimateRowSize}
-        children={renderRow}
+        list={displayRows}
+        estimateSize={estimateDisplayRowSize}
+        children={renderDisplayRow}
       />
       {createPortal(dragOverlay, document.body)}
     </DragDropRoot>
