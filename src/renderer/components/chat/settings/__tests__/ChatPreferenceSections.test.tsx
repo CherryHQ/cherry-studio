@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
     'chat.message.confirm_delete': true,
     'chat.message.navigation_mode': 'none',
     'chat.narrow_mode': true,
+    'chat.narrow_mode.resizable': false,
     'chat.message.thought.auto_collapse': true,
     'chat.message.keep_intermediate_text': false,
     'chat.message.user_content.default_expanded': false,
@@ -126,6 +127,7 @@ describe('ChatPreferenceSections', () => {
     mocks.preferenceValues['chat.message.scroll_to_bottom_on_send'] = true
     mocks.preferenceValues['chat.message.font_size'] = 14
     mocks.preferenceValues['chat.narrow_mode'] = true
+    mocks.preferenceValues['chat.narrow_mode.resizable'] = false
     mocks.preferenceValues['chat.message.user_content.default_expanded'] = false
     mocks.preferenceValues['chat.input.paste_long_text_as_file'] = false
     mocks.preferenceValues['chat.input.paste_long_text_threshold'] = 1500
@@ -219,6 +221,21 @@ describe('ChatPreferenceSections', () => {
     fireEvent.click(wideModeSwitch)
 
     expect(mocks.setPreference).toHaveBeenCalledWith('chat.narrow_mode', false)
+  })
+
+  it('shows the narrow-width drag toggle only when wide mode is off and defaults it to off', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<ChatPreferenceSections />)
+
+    const resizeSwitch = screen.getByRole('button', { name: 'settings.messages.narrow_mode_resizable.label' })
+    expect(resizeSwitch).toHaveAttribute('data-checked', 'false')
+
+    await user.click(resizeSwitch)
+    expect(mocks.setPreference).toHaveBeenCalledWith('chat.narrow_mode.resizable', true)
+
+    mocks.preferenceValues['chat.narrow_mode'] = false
+    rerender(<ChatPreferenceSections />)
+    expect(screen.queryByRole('button', { name: 'settings.messages.narrow_mode_resizable.label' })).toBeNull()
   })
 
   it('lets the user enable intermediate assistant text from message settings', async () => {
