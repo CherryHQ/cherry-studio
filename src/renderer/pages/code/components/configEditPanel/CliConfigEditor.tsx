@@ -70,13 +70,16 @@ export const CliConfigEditor: FC<CliConfigEditorProps> = ({ files, error, onChan
 
       {files.length > 1 ? (
         <Tabs value={activeFile?.target} onValueChange={setRequestedTarget} className="min-w-0">
-          <TabsList className="h-8 max-w-full justify-start overflow-x-auto rounded-md bg-muted/40 p-0.5">
-            {files.map((file) => (
-              <TabsTrigger key={file.target} value={file.target} className="h-7 shrink-0 px-2 text-xs">
-                {file.label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
+          {/* The list's 2px padding is narrower than the halo, so a padded wrapper does the scrolling. */}
+          <div className="-m-[3px] flex overflow-x-auto p-[3px]">
+            <TabsList className="h-8 justify-start rounded-md bg-muted/40 p-0.5">
+              {files.map((file) => (
+                <TabsTrigger key={file.target} value={file.target} className="h-7 shrink-0 px-2 text-xs">
+                  {file.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
           {activeFile && (
             <TabsContent key={activeFile.target} value={activeFile.target} className="mt-2">
               <EditorBody file={activeFile} fontSize={fontSize} height={height} onChange={updateFile} />
