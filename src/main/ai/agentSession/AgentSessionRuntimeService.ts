@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 import { type Span, SpanStatusCode } from '@opentelemetry/api'
 import { isToolUIPart } from 'ai'
 import { v7 as uuidv7 } from 'uuid'
@@ -10,6 +12,7 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as childContexts } from '@data/services/AgentSessionContextService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { getImportedHistoryState } from '@data/services/importedSessionHistory'
@@ -57,6 +60,7 @@ import {
   type AgentSessionEditTarget
 } from '@shared/ai/agentSessionEdit'
 import { AGENT_SESSION_FOLLOWUPS_CACHE_KEY, type AgentSessionFollowupChange } from '@shared/ai/agentSessionFollowups'
+import { AGENT_SESSION_GOAL_CACHE_KEY, type AgentSessionGoal } from '@shared/ai/agentSessionGoal'
 import {
   AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY,
   type AgentSessionRuntimeControls
@@ -388,6 +392,7 @@ type AgentSessionRuntimeEntry = {
   connectionLoop?: Promise<void>
   nativeTitleReceived?: boolean
   connectionGeneration?: string
+  goal?: AgentSessionGoal | null
   slashCommandRequestId?: string
   /** Pending product handoffs outlive the connection that attempted native admission. */
   pendingInputs?: Map<
@@ -701,7 +706,12 @@ export class AgentSessionRuntimeService extends BaseService {
       })
     )
     this.registerDisposable(
-      agentSessionMessageService.onBranchSelected(({ sessionId, head }) => this.selectBranchStream(sessionId, head))
+      agentSessionMessageService.onBranchSelected(({ sessionId, head }) => {
+        this.selectBranchStream(sessionId, head)
+        void this.refreshSessionGoal(sessionId, true).catch((error) =>
+          logger.warn('Could not load goal for the selected branch', { sessionId, error })
+        )
+      })
     )
     this.registerDisposable(toolApprovalRegistry.onAborted((aborted) => this.retireAbortedApprovalCard(aborted)))
   }
@@ -1288,6 +1298,46 @@ export class AgentSessionRuntimeService extends BaseService {
 
   private builtinCommands(type: AgentEntity['type']): AgentSessionSlashCommand[] {
     return [...AGENT_RUNTIME_BUILTIN_COMMANDS[type]]
+  }
+
+  async refreshSessionGoal(sessionId: string, branchSelected = false): Promise<void> {
+    if (this.isShuttingDown || this.isWriteQuiesced) return
+    const session = agentSessionService.getById(sessionId)
+    const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
+    const driver = agent && runtimeDriverRegistry.getAgentSessionDriver(agent.type)
+    if (session.deletedAt || !driver) return
+
+    const db = application.get('DbService').getDb()
+    const head = getAgentSessionHead(db, sessionId)
+    const root = head ? childContexts.branchTx(db, sessionId, head) : undefined
+    const cache = application.get('CacheService')
+    const key = AGENT_SESSION_GOAL_CACHE_KEY(sessionId)
+    const cached = cache.getShared(key)
+    if (cached && cached.contextId !== root?.id) cache.deleteShared(key)
+    if (!root?.nativeThreadId) return
+
+    const liveGoal = () => {
+      const entry = this.entryForContext(sessionId, root.id)
+      if (!entry || !this.currentConnection(entry)) return undefined
+      return entry.goal === null || entry.goal?.contextId === root.id ? entry.goal : undefined
+    }
+    const live = liveGoal()
+    if (
+      live === undefined &&
+      !driver.readGoalStatus &&
+      branchSelected &&
+      cache.getShared(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(sessionId))?.some((command) => command.goalStatus)
+    ) {
+      await this.refreshSessionCommands(sessionId)
+      return
+    }
+    const saved = live === undefined ? await driver.readGoalStatus?.(root) : undefined
+    const selected = getAgentSessionHead(db, sessionId)
+    if (!selected || childContexts.branchTx(db, sessionId, selected)?.id !== root.id) return
+    const latest = liveGoal()
+    if (latest === undefined && saved === undefined) return
+    const goal = latest !== undefined ? latest : saved ? { contextId: root.id, status: saved } : null
+    if (!isDeepStrictEqual(cache.getShared(key) ?? null, goal)) cache.setShared(key, goal)
   }
 
   async refreshSessionCommands(sessionId: string): Promise<AgentSessionSlashCommand[]> {
@@ -3094,10 +3144,16 @@ export class AgentSessionRuntimeService extends BaseService {
         }
         if (this.runtimeStatus(entry) === 'active') this.refreshContextUsage(entry)
         break
-      case 'context-boundary':
+      case 'context-boundary': {
         entry.branchHead = event.anchor
         this.invalidateContextUsage(entry)
+        delete entry.goal
+        const cache = application.get('CacheService')
+        const key = AGENT_SESSION_GOAL_CACHE_KEY(entry.sessionId)
+        const goal = cache.getShared(key)
+        if (goal && goal.contextId !== connection?.contextId) cache.deleteShared(key)
         break
+      }
       case 'message-metadata':
       case 'tool-input-available':
       case 'data-retry':
@@ -3242,6 +3298,24 @@ export class AgentSessionRuntimeService extends BaseService {
       case 'supported-commands':
         this.publishSupportedCommands(entry, event.commands)
         break
+      case 'goal-status': {
+        const contextId = connection?.contextId
+        if (
+          !contextId ||
+          (event.contextId && event.contextId !== contextId) ||
+          !this.isCurrentEntry(entry) ||
+          this.currentConnection(entry) !== connection
+        )
+          break
+        entry.goal = event.status && { contextId, status: event.status }
+        const db = application.get('DbService').getDb()
+        const head = getAgentSessionHead(db, entry.sessionId)
+        if (!head || childContexts.branchTx(db, entry.sessionId, head)?.id !== contextId) break
+        const cache = application.get('CacheService')
+        const key = AGENT_SESSION_GOAL_CACHE_KEY(entry.sessionId)
+        if (!isDeepStrictEqual(cache.getShared(key) ?? null, entry.goal)) cache.setShared(key, entry.goal)
+        break
+      }
       case 'background-tasks':
         this.publishBackgroundTasks(entry, event.tasks, connection)
         break
@@ -3411,7 +3485,8 @@ export class AgentSessionRuntimeService extends BaseService {
     text: string,
     expectedConnection?: string,
     senderId?: WindowId,
-    commandName?: string
+    commandName?: string,
+    expectedContextId?: string
   ): Promise<{
     accepted: boolean
     unrecognized?: true
@@ -3427,6 +3502,11 @@ export class AgentSessionRuntimeService extends BaseService {
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
     if (!agent) return { accepted: false }
     const branchHead = agentSessionMessageService.captureHead(sessionId)
+    if (
+      expectedContextId &&
+      childContexts.branchTx(application.get('DbService').getDb(), sessionId, branchHead)?.id !== expectedContextId
+    )
+      return { accepted: false }
     const capabilities = await runtimeDriverRegistry.getAgentSessionDriver(agent.type)?.commands?.({
       agent,
       session,
@@ -3450,6 +3530,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (
       entry?.agentId !== agent.id ||
       !connection ||
+      (expectedContextId && connection.contextId !== expectedContextId) ||
       !generation ||
       (expectedConnection && generation !== expectedConnection)
     )
@@ -4158,6 +4239,7 @@ export class AgentSessionRuntimeService extends BaseService {
    */
   private resetConnectionRuntimeState(entry: AgentSessionRuntimeEntry, connection: AgentRuntimeConnection): void {
     if (!this.isCurrentEntry(entry) || this.currentConnection(entry) !== connection) return
+    delete entry.goal
     this.invalidateContextUsage(entry)
     this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'background', active: false })
     if (entry.runtimeState.execution.kind === 'autonomous-turn') {
@@ -5238,6 +5320,7 @@ export class AgentSessionRuntimeService extends BaseService {
         this.clearApiRetry(entry)
         const cache = application.get('CacheService')
         cache.deleteShared(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(entry.sessionId))
+        cache.deleteShared(AGENT_SESSION_GOAL_CACHE_KEY(entry.sessionId))
         cache.deleteShared(AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY(entry.sessionId))
         cache.deleteShared(AGENT_SESSION_TASK_EVENTS_CACHE_KEY(entry.sessionId))
       } catch (error) {

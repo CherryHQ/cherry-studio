@@ -466,10 +466,12 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   // ── Agent session runtime queries & commands. ──
   'ai.agent.session.compact': ({ sessionId, generation, instructions }) =>
     application.get('AgentSessionRuntimeService').compactSession(sessionId, generation, instructions),
-  'ai.agent.session.run_slash_command': ({ sessionId, text, generation, commandName }, { senderId }) =>
+  'ai.agent.session.refresh_goal': ({ sessionId }) =>
+    application.get('AgentSessionRuntimeService').refreshSessionGoal(sessionId),
+  'ai.agent.session.run_slash_command': ({ sessionId, text, generation, commandName, contextId }, { senderId }) =>
     application
       .get('AgentSessionRuntimeService')
-      .runSlashCommand(sessionId, text, generation, senderId ?? undefined, commandName),
+      .runSlashCommand(sessionId, text, generation, senderId ?? undefined, commandName, contextId),
   'ai.agent.session.refresh_context_usage': async ({ sessionId }) => {
     application.get('AgentSessionRuntimeService').refreshContextUsageOnDemand(sessionId)
   },

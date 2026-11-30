@@ -25,7 +25,13 @@ import { expect, it, onTestFinished } from 'vitest'
 import { createScriptedHost, encodeEntry } from '@cherrystudio/agent-behavior'
 import { runtimeId, type ObservationPayload, type OperationResult } from '@cherrystudio/agent-runtime'
 
-import { createPiDurableRuntime, readDurableWork, recoveryIndex, type PiDurableThreadHandle } from '../src'
+import {
+  createPiDurableRuntime,
+  readDurableGoalStatus,
+  readDurableWork,
+  recoveryIndex,
+  type PiDurableThreadHandle
+} from '../src'
 
 function confirmed<T>(result: OperationResult<T>): T {
   if (result.status !== 'confirmed') throw new Error(result.error.message)
@@ -121,6 +127,46 @@ const owner = defineTask<null, { phase: 'run' }, null>({
   async abort(_task, api, context) {
     await api.commit(async () => ({ status: 'terminal', outcome: { status: 'aborted' } }), context)
   }
+})
+
+it('reads a completed goal from its saved native branch and never projects it into a sibling branch', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'durable-goal-projection-'))
+  onTestFinished(() => rm(directory, { recursive: true, force: true }))
+  const file = join(directory, 'store.sqlite')
+  const { runtime } = await setup(async () => {}, await openNodeSqliteStorage(file))
+  const active = await parent(runtime)
+  const other = await parent(runtime)
+  const record = encodeEntry({
+    type: 'goal',
+    value: {
+      id: 'release-goal',
+      revision: 1,
+      objective: 'Prepare the release',
+      phase: 'complete',
+      armed: false,
+      roundsStarted: 1,
+      maxGoalRounds: 2,
+      progressRounds: 1,
+      tokensUsed: 0,
+      costUsed: 0,
+      wrapUpDone: false,
+      createdAt: 100,
+      updatedAt: 110,
+      lastStop: { code: 'complete', at: 110 }
+    }
+  })
+  await runtime.durable.commit(
+    (tx) => tx.appendEntry(Number(active.thread.id) as Parameters<typeof tx.appendEntry>[0], record),
+    BACKGROUND_CONTEXT
+  )
+  confirmed(await runtime.shutdown())
+
+  await expect(readDurableGoalStatus(await openNodeSqliteStorage(file), active.thread.id)).resolves.toMatchObject({
+    objective: 'Prepare the release',
+    phase: 'complete',
+    roundsStarted: 1
+  })
+  await expect(readDurableGoalStatus(await openNodeSqliteStorage(file), other.thread.id)).resolves.toBeNull()
 })
 
 it('finishes the legacy inventory after an interrupted first indexed reopen', async () => {

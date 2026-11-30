@@ -766,6 +766,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       this.childTasks.showSubagents(event.views, !this.handle || event.thread === this.handle.thread.id)
     } else if (!this.handle || event.thread === this.handle.thread.id) {
       if (event.type === 'goal-round') this.nextOrigin = { kind: 'goal-round', round: event.round.round }
+      if (event.type === 'goal-status') this.events.push({ type: 'goal-status', status: event.status })
       if (event.type === 'goal-notice') {
         if (!this.slashCommands.has(event.requestKey)) this.projection?.notice(event.notice.text)
       }
