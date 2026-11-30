@@ -437,6 +437,7 @@ describe('QuickPanelView', () => {
         input,
         list: [rootItem],
         symbol: '/',
+        trackInputQuery: true,
         triggerInfo: { type: 'input', position: 0, originalText: '/Child' }
       })
 
@@ -478,6 +479,7 @@ describe('QuickPanelView', () => {
         input,
         list: [rootItem],
         symbol: '/',
+        trackInputQuery: true,
         triggerInfo: { type: 'input', position: 0, originalText: '/Child' }
       })
 
@@ -538,6 +540,7 @@ describe('QuickPanelView', () => {
         list,
         symbol: 'multi-select-panel',
         panelOptions: { multiple: true },
+        trackInputQuery: true,
         triggerInfo: { type: 'input', position: 0, originalText: '/Prompt' }
       })
 

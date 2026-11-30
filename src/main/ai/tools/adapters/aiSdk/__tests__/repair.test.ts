@@ -5,9 +5,9 @@ import * as z from 'zod'
 
 import { KB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 
-const { generateText } = vi.hoisted(() => ({ generateText: vi.fn() }))
+const { createExecutor, generateText } = vi.hoisted(() => ({ createExecutor: vi.fn(), generateText: vi.fn() }))
 
-vi.mock('@cherrystudio/ai-core', () => ({ generateText }))
+vi.mock('@cherrystudio/ai-core', () => ({ createExecutor }))
 
 import { createAiRepair } from '../repair'
 
@@ -52,6 +52,7 @@ async function callRepair(
 
 describe('createAiRepair', () => {
   beforeEach(() => {
+    createExecutor.mockReset().mockResolvedValue({ generateText })
     generateText.mockReset()
   })
 
@@ -63,7 +64,8 @@ describe('createAiRepair', () => {
     expect(repaired).not.toBeNull()
     expect(JSON.parse(repaired!.input)).toEqual({ query: 'hello world' })
     expect(generateText).toHaveBeenCalledTimes(1)
-    const [providerId, providerSettings, params] = generateText.mock.calls[0]
+    const [providerId, providerSettings] = createExecutor.mock.calls[0]
+    const [params] = generateText.mock.calls[0]
     expect(providerId).toBe('openai')
     expect(providerSettings).toEqual({ apiKey: 'test' })
     expect(params.model).toBe('gpt-4o-mini')

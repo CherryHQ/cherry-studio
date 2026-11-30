@@ -7,6 +7,7 @@ import { PassThrough } from 'node:stream'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { getShellEnv } from '@main/utils/shellEnv'
 import { translateErrorCodes } from '@shared/ipc/errors/translate'
 import type { AbsoluteFilePath } from '@shared/types/file'
@@ -19,20 +20,6 @@ const mocks = vi.hoisted(() => ({
   modelGetByKey: vi.fn(),
   notifyDataApiDataChange: vi.fn(),
   spawn: vi.fn()
-}))
-
-vi.mock('@application', () => ({
-  application: {
-    get: mocks.appGet,
-    getPath: vi.fn((key: string, filename?: string) => {
-      if (key === 'feature.pdf_translation.temp') return filename ? path.join(TEST_ROOT, filename) : TEST_ROOT
-      if (key === 'feature.pdf_translation.babeldoc') return path.join(TEST_ROOT, 'runtime')
-      if (key === 'feature.binary.data') return path.join(TEST_ROOT, 'binary')
-      if (key === 'feature.binary.data.isolated.rustup') return path.join(TEST_ROOT, 'binary', 'rustup')
-      if (key === 'feature.binary.data.isolated.cargo') return path.join(TEST_ROOT, 'binary', 'cargo')
-      throw new Error(`Unexpected path key: ${key}`)
-    })
-  }
 }))
 
 vi.mock('@data/services/ModelService', () => ({ modelService: { getByKey: mocks.modelGetByKey } }))
@@ -108,6 +95,16 @@ describe('PdfTranslationService', () => {
     fs.writeFileSync(MANAGED_BINARY, '#!/bin/sh')
     fs.chmodSync(MANAGED_BINARY, 0o755)
 
+    vi.spyOn(application, 'getPath').mockImplementation((key, filename) => {
+      if (key === 'feature.pdf_translation.temp') return path.join(TEST_ROOT, filename ?? '')
+      if (key === 'feature.pdf_translation.babeldoc') return path.join(TEST_ROOT, 'runtime')
+      if (key === 'feature.binary.data') return path.join(TEST_ROOT, 'binary')
+      if (key === 'feature.binary.data.cache') return path.join(TEST_ROOT, 'binary', 'cache')
+      if (key === 'feature.binary.data.isolated.rustup') return path.join(TEST_ROOT, 'binary', 'rustup')
+      if (key === 'feature.binary.data.isolated.cargo') return path.join(TEST_ROOT, 'binary', 'cargo')
+      throw new Error(`Unexpected path key: ${key}`)
+    })
+    vi.spyOn(application, 'get').mockImplementation(mocks.appGet)
     mocks.appGet.mockImplementation((name: string) => {
       if (name === 'BinaryManager') return binaryManager
       if (name === 'ApiGatewayService') return apiGateway
