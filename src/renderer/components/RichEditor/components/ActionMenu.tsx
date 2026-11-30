@@ -2,7 +2,7 @@ import type { FC } from 'react'
 import React, { useCallback, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 
-import { MenuItem, MenuList } from '@cherrystudio/ui'
+import { MenuItem, MenuList, usePortalContainer } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 export interface ActionMenuItem {
@@ -66,6 +66,8 @@ export const ActionMenu: FC<ActionMenuProps> = ({
   anchor
 }) => {
   const ref = useRef<HTMLDivElement | null>(null)
+  // The nearest overlay container (dialog content when inside a Dialog, otherwise the tab root).
+  const portalContainer = usePortalContainer()
 
   useEffect(() => {
     if (!show) return
@@ -85,8 +87,12 @@ export const ActionMenu: FC<ActionMenuProps> = ({
           onClose()
         }
       } else if (e.key === 'Tab') {
-        // The menu is portaled to the body, so Tab would leave it open behind the focus move, and sequential
-        // navigation would start from the end of the body. Hand focus to the neighbor of the anchor instead.
+        // Ctrl/Cmd/Alt+Tab are application chords (e.g. switching app tabs), not sequential navigation:
+        // leave them to the window command listener.
+        if (e.ctrlKey || e.metaKey || e.altKey) return
+        // The menu is portaled, so Tab would leave it open behind the focus move, and sequential
+        // navigation would start from the end of the portal container. Hand focus to the neighbor of the
+        // anchor instead.
         onClose()
         if (anchor) {
           e.preventDefault()
@@ -116,13 +122,27 @@ export const ActionMenu: FC<ActionMenuProps> = ({
 
   if (!show) return null
 
+  // Inside a Radix Dialog the menu must portal into the dialog content: under document.body it sits
+  // outside the dialog's focus scope, which pulls focus back, so Arrow keys never reach the menu.
+  // `position` holds viewport (pointer) coordinates; the dialog content is `fixed` with a translate
+  // transform, which makes it the containing block for absolutely positioned descendants, so the
+  // coordinates convert to offsets from its border box.
+  const dialogScope = portalContainer?.closest('[role="dialog"]') ?? anchor?.closest('[role="dialog"]') ?? null
+  const scopeRect = dialogScope?.getBoundingClientRect()
+  const positioned =
+    dialogScope && scopeRect
+      ? {
+          position: 'absolute' as const,
+          left: position.x - scopeRect.left + dialogScope.scrollLeft - dialogScope.clientLeft,
+          top: position.y - scopeRect.top + dialogScope.scrollTop - dialogScope.clientTop
+        }
+      : { position: 'fixed' as const, left: position.x, top: position.y }
+
   const node = (
     <div
       ref={ref}
       style={{
-        position: 'fixed',
-        left: position.x,
-        top: position.y,
+        ...positioned,
         zIndex: 2000,
         background: 'var(--background)',
         border: '1px solid var(--border)',
@@ -145,5 +165,5 @@ export const ActionMenu: FC<ActionMenuProps> = ({
     </div>
   )
 
-  return createPortal(node, document.body)
+  return createPortal(node, dialogScope ?? document.body)
 }

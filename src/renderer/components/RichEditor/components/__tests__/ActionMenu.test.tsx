@@ -3,9 +3,29 @@ import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+
+import { Dialog, DialogContent, DialogTitle } from '@cherrystudio/ui'
 
 import { ActionMenu, type ActionMenuItem } from '../ActionMenu'
+
+beforeAll(() => {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  if (!HTMLElement.prototype.hasPointerCapture) {
+    HTMLElement.prototype.hasPointerCapture = () => false
+  }
+  if (!HTMLElement.prototype.releasePointerCapture) {
+    HTMLElement.prototype.releasePointerCapture = () => {}
+  }
+  if (!HTMLElement.prototype.setPointerCapture) {
+    HTMLElement.prototype.setPointerCapture = () => {}
+  }
+  HTMLElement.prototype.scrollIntoView = () => {}
+})
 
 // The global @cherrystudio/ui mock supplies roles and tabIndex itself, so use the real menu primitives here.
 vi.unmock('@cherrystudio/ui')
@@ -118,4 +138,73 @@ describe('ActionMenu', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('button', { name: expected })).toHaveFocus()
   })
+
+  it.each([
+    ['Ctrl+Tab', '{Control>}{Tab}{/Control}'],
+    ['Ctrl+Shift+Tab', '{Control>}{Shift>}{Tab}{/Shift}{/Control}'],
+    ['Meta+Tab', '{Meta>}{Tab}{/Meta}']
+  ])('leaves the %s application chord alone', async (_name, keys) => {
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    const commandListener = vi.fn()
+    document.addEventListener('keydown', commandListener)
+    render(<EditorWithMenu onClose={onClose} />)
+    await user.keyboard(keys)
+    document.removeEventListener('keydown', commandListener)
+    // Not a focus handoff: the menu stays open and the chord reaches the window command listener.
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    expect(commandListener).toHaveBeenCalled()
+  })
+
+  it('portals into the dialog focus scope so arrow keys reach the menu', async () => {
+    const user = userEvent.setup()
+    render(<DialogWithEditorMenu show onClose={() => {}} />)
+    const dialog = await screen.findByRole('dialog')
+    const menu = await screen.findByRole('menu')
+    expect(dialog.contains(menu)).toBe(true)
+    expect(screen.getByRole('menuitem', { name: 'Insert row above' })).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('menuitem', { name: 'Insert row below' })).toHaveFocus()
+    await user.keyboard('{ArrowUp}')
+    expect(screen.getByRole('menuitem', { name: 'Insert row above' })).toHaveFocus()
+  })
+
+  it('converts viewport coordinates to the dialog content box when portaled into a dialog', async () => {
+    const { rerender } = render(<DialogWithEditorMenu show={false} onClose={() => {}} />)
+    const dialog = await screen.findByRole('dialog')
+    vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue({
+      left: 100,
+      top: 40,
+      right: 500,
+      bottom: 340,
+      width: 400,
+      height: 300,
+      x: 100,
+      y: 40,
+      toJSON: () => ({})
+    })
+    rerender(<DialogWithEditorMenu show onClose={() => {}} />)
+    const menu = await screen.findByRole('menu')
+    // The styled wrapper is the menu's parent; role="menu" sits on the inner list.
+    const popup = menu.parentElement as HTMLElement
+    expect(popup.parentElement).toBe(dialog)
+    // position { x: 120, y: 90 } against the dialog box at (100, 40): absolute offsets (20, 50).
+    expect(popup).toHaveStyle({ position: 'absolute', left: '20px', top: '50px' })
+  })
 })
+
+function DialogWithEditorMenu({ show, onClose }: { show: boolean; onClose: () => void }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  return (
+    <Dialog open>
+      <DialogContent aria-describedby={undefined}>
+        <DialogTitle>Create note</DialogTitle>
+        <div ref={setAnchor} tabIndex={0}>
+          <button type="button">Inside editor</button>
+        </div>
+        <ActionMenu show={show} position={{ x: 120, y: 90 }} items={items} onClose={onClose} anchor={anchor} />
+      </DialogContent>
+    </Dialog>
+  )
+}

@@ -216,6 +216,8 @@ vi.mock('@cherrystudio/ui', async () => {
     withFullMarkdown: (plugins) => plugins ?? [],
     defaultMarkdownPlugins: [],
     useMarkdownBlockContext: () => ({ content: '' }),
+    // No portal container in tests: overlays keep their document.body portal target.
+    usePortalContainer: () => null,
     createSlugger: () => ({ slug: (value) => String(value ?? '') }),
     extractTextFromNode: () => '',
     BUTTON_HANDLE_DRAG_SENSORS,
