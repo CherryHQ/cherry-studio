@@ -2838,6 +2838,27 @@ describe('AgentComposer', () => {
     }
   )
 
+  it('enables slash argument matching before a fresh session resolves the Agent', () => {
+    const props = {
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      sendMessage: mocks.sendMessage,
+      stop: mocks.stop,
+      isStreaming: false
+    }
+    const view = render(<AgentComposer {...props} resolvedAgent={undefined} />)
+
+    expect(mocks.surfaceProps?.agentSlashCommands).toEqual([])
+
+    view.rerender(<AgentComposer {...props} resolvedAgent={{ ...createControlledAgent(), type: 'pi-durable' }} />)
+    expect(mocks.surfaceProps?.agentSlashCommands).toContainEqual(
+      expect.objectContaining({
+        command: '/goal',
+        subcommands: ['pause', 'resume', 'clear', 'edit', 'rounds', 'budget']
+      })
+    )
+  })
+
   it('routes a goal control outside the message queue and input history while streaming', async () => {
     seedInputHistory(['previous message'])
     mocks.ipcApiRequest.mockResolvedValue({ accepted: true })
