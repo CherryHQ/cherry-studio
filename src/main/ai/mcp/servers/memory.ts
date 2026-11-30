@@ -2,18 +2,20 @@ import { promises as fs } from 'fs'
 import path from 'path'
 
 import { McpServer } from '@modelcontextprotocol/server'
-import { Mutex } from 'async-mutex' // 引入 Mutex
 import * as z from 'zod'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { TraceMethod } from '@main/ai/observability'
-import { atomicWriteFile, realpath } from '@main/utils/file'
+import { isMac, isWin } from '@main/core/platform'
+import { atomicWriteFile, canonicalizePathForContainment, foldPathSegment, realpath } from '@main/utils/file'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
+import { KeyedMutex } from '@shared/utils/async'
 
 import type { BuiltinMcpEndpoint } from './factory'
 
 const logger = loggerService.withContext('McpServer:Memory')
+const graphFileLocks = new KeyedMutex()
 
 // Define memory file path
 const getDefaultMemoryPath = () => application.getPath('feature.mcp.memory_file')
@@ -56,7 +58,6 @@ const sameRelation = (a: Relation, b: Relation) =>
 
 class KnowledgeGraphManager {
   private readonly memoryPath: AbsoluteFilePath
-  private readonly fileMutex = new Mutex()
 
   private constructor(memoryPath: string) {
     this.memoryPath = AbsoluteFilePathSchema.parse(memoryPath)
@@ -73,8 +74,10 @@ class KnowledgeGraphManager {
     try {
       return await realpath(this.memoryPath)
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return this.memoryPath
-      throw error
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      // A new file still needs the same lock through a symlinked parent directory.
+      const parent = await canonicalizePathForContainment(path.dirname(this.memoryPath), { allowMissing: true })
+      return parent ? AbsoluteFilePathSchema.parse(path.join(parent, path.basename(this.memoryPath))) : this.memoryPath
     }
   }
 
@@ -100,13 +103,18 @@ class KnowledgeGraphManager {
     }
   }
 
+  private async withGraphFile<T>(operation: (target: AbsoluteFilePath) => Promise<T>): Promise<T> {
+    const target = await this.resolveTarget()
+    const key = isWin || isMac ? foldPathSegment(target) : target
+    return graphFileLocks.runExclusive(key, () => operation(target))
+  }
+
   private readGraph(): Promise<KnowledgeGraph> {
-    return this.fileMutex.runExclusive(async () => this.loadGraph(await this.resolveTarget()))
+    return this.withGraphFile((target) => this.loadGraph(target))
   }
 
   private updateGraph<T>(mutate: (graph: KnowledgeGraph) => { result: T; changed: boolean }): Promise<T> {
-    return this.fileMutex.runExclusive(async () => {
-      const target = await this.resolveTarget()
+    return this.withGraphFile(async (target) => {
       const graph = await this.loadGraph(target)
       const { result, changed } = mutate(graph)
       if (changed) {

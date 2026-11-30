@@ -50,6 +50,31 @@ describe('memory MCP server', () => {
     expect(JSON.parse(toolText(await call('read_graph'))).entities).toEqual([])
   })
 
+  it.each(['direct', 'directory alias'])('preserves concurrent writes from separate endpoints (%s)', async (route) => {
+    const dir = path.join(tempDir, 'shared')
+    await fs.mkdir(dir)
+    const alias = path.join(tempDir, 'alias')
+    if (route === 'directory alias') {
+      await fs.symlink(dir, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    }
+    const graphFile = path.join(dir, 'graph.json')
+    const secondFile = route === 'direct' ? graphFile : path.join(alias, 'graph.json')
+    const endpoints = [createMemoryEndpoint(graphFile), createMemoryEndpoint(secondFile)]
+    const names = ['Atlas', 'Beacon']
+    const results = await Promise.all(
+      endpoints.map((endpoint, index) =>
+        callBuiltinTool(() => endpoint.createServer(), 'create_entities', {
+          entities: [{ name: names[index], entityType: 'project' }]
+        })
+      )
+    )
+    results.forEach((result, index) => {
+      expect(JSON.parse(toolText(result))).toMatchObject([{ name: names[index] }])
+    })
+    const graph = JSON.parse(await fs.readFile(graphFile, 'utf8'))
+    expect(graph.entities.map((entity: { name: string }) => entity.name).sort()).toEqual(names)
+  })
+
   it.each([
     ['truncated JSON', '{"entities":[{"name":"Cherry","entityType":"app","observ'],
     ['a non-object', 'null'],
