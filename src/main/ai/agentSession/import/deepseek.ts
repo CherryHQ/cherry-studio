@@ -152,25 +152,32 @@ const knownFragment = z.union([
   z
     .object({
       type: z.literal('FILE'),
-      files: z.preprocess((value) => (Array.isArray(value) ? value : []), z.array(file).default([]))
+      files: z.preprocess((value) => (value === undefined || value === null ? [] : value), z.array(file).default([]))
     })
     .passthrough(),
   searchResult.extend({ type: z.literal('TOOL_OPEN'), status: toolStatus }).passthrough(),
   z
     .object({
       type: z.literal('TOOL_SEARCH'),
-      queries: z.preprocess(
-        (value) => (Array.isArray(value) ? value.map((item) => (typeof item === 'string' ? item : String(item))) : []),
-        z.array(z.string()).default([])
+      queries: z.preprocess((value) => {
+        if (value === undefined || value === null) return []
+        if (Array.isArray(value)) return value.map((item) => (typeof item === 'string' ? item : String(item)))
+        return value
+      }, z.array(z.string()).default([])),
+      results: z.preprocess(
+        (value) => (value === undefined || value === null ? [] : value),
+        z.array(searchResult).default([])
       ),
-      results: z.preprocess((value) => (Array.isArray(value) ? value : []), z.array(searchResult).default([])),
       status: toolStatus
     })
     .passthrough(),
   z
     .object({
       type: z.literal('TOOL_IMAGE_SEARCH'),
-      results: z.preprocess((value) => (Array.isArray(value) ? value : []), z.array(z.json()).default([])),
+      results: z.preprocess(
+        (value) => (value === undefined || value === null ? [] : value),
+        z.array(z.json()).default([])
+      ),
       status: toolStatus
     })
     .passthrough()
@@ -181,7 +188,8 @@ const unknownFragment = z.object({ type: z.string() }).passthrough()
 const fragment = z.union([knownFragment, unknownFragment])
 
 const fragments = z.preprocess((value) => {
-  if (!Array.isArray(value)) return []
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) return value
   return value
     .filter(
       (item) => typeof item === 'object' && item !== null && typeof (item as { type?: unknown }).type === 'string'
@@ -231,7 +239,10 @@ const conversation = z
     current_message_id: idStringNullable,
     inserted_at: timestamp,
     updated_at: timestamp,
-    messages: z.preprocess((value) => (Array.isArray(value) ? value : []), z.array(message).max(100_000).default([]))
+    messages: z.preprocess(
+      (value) => (value === undefined || value === null ? [] : value),
+      z.array(message).max(100_000).default([])
+    )
   })
   .passthrough()
 

@@ -137,7 +137,9 @@ describe('DeepSeek importer normalization', () => {
     const source = conversation()
     source.messages[0].fragments.push({ type: 'PATTERN', stage: 'agent-run' })
     source.messages[0].fragments.push({ type: 'FILE', files: [null] })
+    source.messages[0].fragments.push({ type: 'FILE', files: 'corrupt' })
     source.messages[1].fragments.push({ type: 'TOOL_SEARCH', queries: ['q'], results: ['bad'] })
+    source.messages[1].fragments.push({ type: 'TOOL_SEARCH', queries: 'corrupt', results: 'corrupt' })
     const archive = await new DeepSeekImporter().open(await archiveFixture([], 3, source))
     try {
       const result = await archive.load('sample', {
