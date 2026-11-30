@@ -52,6 +52,8 @@ interface Session {
   transition: boolean
   needsRevalidation: boolean
   preparingRevalidation: boolean
+  /** Set when a mutation moved or removed the file: the session is never re-read again. */
+  superseded?: boolean
   /** False while the owner saves explicitly; drafts still flush when the binding is released. */
   autoSave: boolean
 }
@@ -71,8 +73,19 @@ export interface SessionLease {
   release(): void
 }
 
+export interface FileMutationFinishOptions {
+  /**
+   * Paths the mutation intentionally moved or removed. Sessions for these
+   * files (or for files under a moved or removed folder) are not re-read:
+   * the old path no longer exists, so re-reading it would surface a
+   * spurious load error. The consumer re-acquires at the new path or
+   * releases right after finish().
+   */
+  supersededPaths?: readonly string[]
+}
+
 export interface PreparedFileMutation {
-  finish(): Promise<void>
+  finish(options?: FileMutationFinishOptions): Promise<void>
 }
 
 function asError(value: unknown): Error {
@@ -146,11 +159,22 @@ export class FileEditSessionManager {
     await Promise.all(affected.map((session) => session.queue))
     let finishing: Promise<void> | undefined
     return {
-      finish: () => {
+      finish: (options?: FileMutationFinishOptions) => {
+        const supersededPaths = options?.supersededPaths ?? []
         finishing ??= (async () => {
           try {
             await Promise.all(
-              affected.filter((session) => session.attachments.size).map((session) => this.invalidate(session, true))
+              affected
+                .filter((session) => session.attachments.size)
+                .map((session) => {
+                  const locator = session.snapshot.locator
+                  const superseded = supersededPaths.some((path) => locator === path || locator.startsWith(`${path}/`))
+                  if (superseded) {
+                    session.superseded = true
+                    return Promise.resolve()
+                  }
+                  return this.invalidate(session, true)
+                })
             )
           } finally {
             unseal()
@@ -485,6 +509,7 @@ export class FileEditSessionManager {
   }
 
   private invalidate(session: Session, preparing = false): Promise<void> {
+    if (session.superseded) return Promise.resolve()
     session.needsRevalidation = true
     session.preparingRevalidation ||= preparing
     session.readGeneration++
@@ -544,6 +569,7 @@ export class FileEditSessionManager {
           documentEpoch: session.snapshot.documentEpoch + 1
         })
     } catch (error) {
+      if (session.superseded) return
       if (generation === session.readGeneration) {
         if (
           preparing ||

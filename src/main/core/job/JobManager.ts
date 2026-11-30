@@ -33,6 +33,12 @@ import {
   type JobScheduleRegistrationInput
 } from './types'
 
+function isSpentOnce(schedule: JobScheduleSnapshot): boolean {
+  return (
+    schedule.trigger.kind === 'once' && schedule.lastRun !== null && Date.parse(schedule.lastRun) >= schedule.trigger.at
+  )
+}
+
 const logger = loggerService.withContext('JobManager')
 
 /** Default retry policy used when handler does not declare one. */
@@ -82,6 +88,19 @@ class JobHandlerTimeoutError extends Error {
   constructor() {
     super('JobHandlerTimeout')
     this.name = 'JobHandlerTimeoutError'
+  }
+}
+
+/**
+ * Sentinel for `onStop`'s abort of in-flight handlers. A shutdown interruption
+ * is not a user cancellation: the attempt must stay retryable so recovery can
+ * replay it on the next start instead of settling the row terminal-cancelled
+ * (issue #21645).
+ */
+class JobManagerShutdownError extends Error {
+  constructor() {
+    super('JobManager shutdown')
+    this.name = 'JobManagerShutdownError'
   }
 }
 
@@ -277,9 +296,57 @@ export class JobManager extends BaseService {
     return this.pauseHolds.size > 0 || this.releaseBarrierHeld
   }
 
+  /**
+   * Per-queue claim holds (see {@link suspendQueue}): nested hold count per
+   * queue name. A suspended queue claims nothing; running executions are
+   * untouched. Unlike the global autonomy pause, request-driven surfaces keep
+   * working and other queues keep dispatching.
+   */
+  private readonly queueSuspensions = new Map<string, number>()
+
+  /**
+   * Holds dispatch of one queue: restores use this to wait out in-flight
+   * archive packs while keeping queued packs replayable until activation
+   * commits (issue #21645). Holds nest; when the last hold disposes the queue
+   * gets one dispatch kick, mirroring the pause-release compensation.
+   */
+  suspendQueue(queueName: string): Disposable {
+    this.queueSuspensions.set(queueName, (this.queueSuspensions.get(queueName) ?? 0) + 1)
+    let disposed = false
+    return {
+      dispose: () => {
+        if (disposed) return
+        disposed = true
+        const remaining = (this.queueSuspensions.get(queueName) ?? 1) - 1
+        if (remaining <= 0) {
+          this.queueSuspensions.delete(queueName)
+          void this.dispatch(queueName)
+        } else {
+          this.queueSuspensions.set(queueName, remaining)
+        }
+      }
+    }
+  }
+
+  private isQueueSuspended(queueName: string): boolean {
+    return (this.queueSuspensions.get(queueName) ?? 0) > 0
+  }
+
+  /**
+   * True when this process's executor owns the job's current running attempt.
+   * A `running` row without local ownership is a prior-process leftover whose
+   * pack is not actually running here (issue #21645).
+   */
+  isExecutingLocally(jobId: string): boolean {
+    return this.inFlightExecuted.has(jobId)
+  }
+
   // ---------------- Lifecycle ----------------
 
   protected override onInit(): void {
+    // An in-process restart reuses this instance: onStop set the shutdown flag,
+    // and leaving it set would gate every dispatch for the rest of the process.
+    this._isShuttingDown = false
     this.leftoverJobIds = new Set(jobService.getStaleActive().map((row) => row.id))
     // Covers handlers registered before the snapshot; `registerHandler` covers later ones.
     for (const [type, handler] of this.handlers) abandonLeftovers(type, handler, this.leftoverJobIds)
@@ -535,7 +602,7 @@ export class JobManager extends BaseService {
     const inFlight = Array.from(this.inFlightExecuted.keys())
     const executedSignals = Array.from(this.inFlightExecuted.values())
     for (const controller of this.abortControllers.values()) {
-      controller.abort(new Error('JobManager shutdown'))
+      controller.abort(new JobManagerShutdownError())
     }
     for (const disposable of this.scheduleDisposables.values()) {
       disposable.dispose()
@@ -1431,7 +1498,7 @@ export class JobManager extends BaseService {
    */
   async triggerJobScheduleNowById(id: string): Promise<boolean> {
     const schedule = jobScheduleService.getById(id)
-    if (!schedule) return false
+    if (!schedule || isSpentOnce(schedule)) return false
     // While paused, force the fallback: croner's .trigger() bypasses its own
     // pause AND the armed callback's gate suppresses the enqueue — the cron
     // path would return true having persisted nothing, silently dropping an
@@ -1442,6 +1509,10 @@ export class JobManager extends BaseService {
       ? false
       : await application.get('SchedulerService').triggerNow(`schedule:${id}`)
     if (triggered) return true
+    if (schedule.trigger.kind === 'once') {
+      const current = jobScheduleService.getById(id)
+      if (!current || isSpentOnce(current)) return false
+    }
     // Fallback path (non-cron OR cron not currently armed in this process).
     this.enqueue(schedule.type as JobType, schedule.jobInputTemplate as never, {
       scheduleId: schedule.id
@@ -1676,9 +1747,11 @@ export class JobManager extends BaseService {
    * @param queueName - Queue identifier (from `jobTable.queue`); no-op if the queue is unknown
    */
   async dispatch(queueName: string): Promise<void> {
-    // Autonomy gate (pause hold or post-release barrier): claiming is the
-    // only path that starts an execution.
-    if (this.isAutonomySuspended) return
+    // Autonomy gate (pause hold or post-release barrier), shutdown gate and
+    // the per-queue suspension: claiming is the only path that starts an
+    // execution, and a claim after the drain snapshot would start work the
+    // shutdown cannot await.
+    if (this.isAutonomySuspended || this._isShuttingDown || this.isQueueSuspended(queueName)) return
     const queue = this.queues.get(queueName)
     if (!queue) return
 
@@ -1695,8 +1768,10 @@ export class JobManager extends BaseService {
       // then blocked here is not in `inFlightExecuted`, so drainInFlight can
       // return before it wakes — an entry-only gate would let it claim AFTER
       // the drain verdict. No await sits between this check and the claim tx,
-      // so nothing can interleave on the single thread.
-      if (this.isAutonomySuspended) return
+      // so nothing can interleave on the single thread. The shutdown and
+      // per-queue suspension gates are re-checked for the same reason (issue
+      // #21645).
+      if (this.isAutonomySuspended || this._isShuttingDown || this.isQueueSuspended(queueName)) return
       const dbService = application.get('DbService')
       claimed = dbService.withWriteTx((tx) => {
         const queueRunning = jobService.countRunningByQueueTx(tx, queueName)
@@ -1832,13 +1907,14 @@ export class JobManager extends BaseService {
         const isAbort = controller.signal.aborted
         const abortReason = controller.signal.reason
         const isTimeout = isAbort && abortReason instanceof JobHandlerTimeoutError
+        const isShutdown = isAbort && abortReason instanceof JobManagerShutdownError
         // For user-initiated cancellation the abort reason (built by `cancel()`
         // / `cancelMany()`) holds the human message — prefer it over whatever
         // string the handler chose to throw, so renderers see e.g.
         // "Job cancelled: user requested" instead of a generic "AbortError".
         const cancelMessage = abortReason instanceof Error ? abortReason.message : null
         const error: JobError =
-          isAbort && !isTimeout
+          isAbort && !isTimeout && !isShutdown
             ? {
                 code: JOB_ERROR_CODES.CANCELLED,
                 message: cancelMessage || (err as Error).message || 'Cancelled',
@@ -1851,7 +1927,9 @@ export class JobManager extends BaseService {
               }
 
         const retryPolicy = handler.defaultRetryPolicy ?? DEFAULT_RETRY_POLICY
-        const userCancel = isAbort && !isTimeout
+        // A shutdown-aborted attempt is retryable: the row re-queues so startup
+        // recovery replays it, never terminal-cancelled mid-retry-budget.
+        const userCancel = isAbort && !isTimeout && !isShutdown
         const canRetry = !userCancel && error.retryable && row.attempt + 1 < row.maxAttempts
 
         if (canRetry) {
@@ -2126,11 +2204,7 @@ export class JobManager extends BaseService {
     // every restart, since scheduleOnce fires a past `at` immediately. Compare
     // against trigger.at rather than mere lastRun presence: a manual trigger
     // also writes lastRun but must not swallow a still-pending natural fire.
-    if (
-      schedule.trigger.kind === 'once' &&
-      schedule.lastRun !== null &&
-      Date.parse(schedule.lastRun) >= schedule.trigger.at
-    ) {
+    if (isSpentOnce(schedule)) {
       if (schedule.nextRun !== null) {
         try {
           jobScheduleService.setNextRun(schedule.id, null)
@@ -2164,7 +2238,7 @@ export class JobManager extends BaseService {
       // DB-backed so prompt/workspace/timeout edits take effect on the next
       // fire without re-arming (which would reset an interval's cadence).
       const currentSchedule = jobScheduleService.getById(schedule.id)
-      if (!currentSchedule?.enabled) return
+      if (!currentSchedule?.enabled || isSpentOnce(currentSchedule)) return
 
       const firedAt = Date.now()
       try {
@@ -2368,7 +2442,10 @@ export class JobManager extends BaseService {
       logger.error('GC: pruneTerminalOlderThan failed', { err: (err as Error).message })
     }
     try {
-      byCount = jobService.pruneTerminalKeepLatestPerSchedule(GC_KEEP_PER_SCHEDULE)
+      const retainedTypes = [...this.handlers]
+        .filter(([, handler]) => handler.retainTerminalHistoryForTtl)
+        .map(([type]) => type)
+      byCount = jobService.pruneTerminalKeepLatestPerSchedule(GC_KEEP_PER_SCHEDULE, retainedTypes)
     } catch (err) {
       logger.error('GC: pruneTerminalKeepLatestPerSchedule failed', { err: (err as Error).message })
     }

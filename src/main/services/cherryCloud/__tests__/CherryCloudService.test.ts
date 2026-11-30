@@ -17,7 +17,6 @@ const mocks = vi.hoisted(() => ({
   appEdition: 'global' as 'cn' | 'global',
   appIsPackaged: false,
   broadcast: vi.fn(),
-  trackEvent: vi.fn(),
   gatewayStart: vi.fn(),
   loopbackOpen: vi.fn(),
   loopbackReceiver: {
@@ -96,7 +95,6 @@ vi.mock('@application', async () => {
     IpcApiService: { broadcast: mocks.broadcast },
     MainWindowService: { showMainWindow: mocks.showMainWindow },
     WindowManager: { getWindow: mocks.windowLookup },
-    AnalyticsService: { trackEvent: mocks.trackEvent },
     DesktopRegionService: {
       setEdition: mocks.setEdition,
       resetToSystemEdition: mocks.resetToSystemEdition,
@@ -1992,19 +1990,13 @@ describe('CherryCloudService', () => {
   it('opens only a live managed sender on the current signed-in scope', async () => {
     const service = await createSignedInService()
     mocks.openExternal.mockClear()
-    const input = {
-      scopeId: service.getCurrentScopeId(),
-      entrySource: 'settings',
-      flowId: '00000000-0000-4000-8000-000000000001'
-    }
+    const input = { scopeId: service.getCurrentScopeId() }
     await expect(service.openAccountPortal(input, null)).resolves.toEqual({ outcome: 'superseded' })
     await expect(service.openAccountPortal({ ...input, scopeId: 'old' }, 'w1')).resolves.toEqual({
       outcome: 'superseded'
     })
     await expect(service.openAccountPortal(input, 'w1')).resolves.toEqual({ outcome: 'opened' })
-    expect(mocks.openExternal).toHaveBeenCalledWith(
-      'https://cloud.cherryai.com/account/plans?entry=desktop&entry_source=settings&flow_id=00000000-0000-4000-8000-000000000001'
-    )
+    expect(mocks.openExternal).toHaveBeenCalledWith('https://cloud.cherryai.com/account/plans')
   })
 
   describe('AMD entry', () => {
@@ -2164,54 +2156,28 @@ describe('CherryCloudService', () => {
     mocks.openExternal.mockClear()
     const opened = Promise.withResolvers<void>()
     mocks.openExternal.mockReturnValueOnce(opened.promise)
-    const firstInput = { source: 'settings' as const, flowId: authorizationId }
-    const requests = [service.startSubscription(firstInput, 'w1')]
+    const requests = [service.startSubscription('w1')]
     await vi.waitFor(() => expect(mocks.openExternal).toHaveBeenCalledOnce())
-    for (let index = 1; index < clicks; index++)
-      requests.push(service.startSubscription({ source: 'account_panel', flowId: sessionId }, `w${index + 1}`))
-    await vi.waitFor(() =>
-      expect(mocks.trackEvent.mock.calls.filter(([event]) => event === 'subscription_entry_clicked')).toHaveLength(
-        clicks
-      )
-    )
-    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([
-      `https://cloud.cherryai.com/account/plans?entry=desktop&entry_source=settings&flow_id=${authorizationId}`
-    ])
+    for (let index = 1; index < clicks; index++) requests.push(service.startSubscription(`w${index + 1}`))
+    await vi.waitFor(() => expect(mocks.windowLookup).toHaveBeenCalledWith(`w${clicks}`))
+    expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual(['https://cloud.cherryai.com/account/plans'])
     opened.resolve()
     await Promise.all(requests)
 
-    await service.startSubscription({ source: 'quota_notice', flowId: deviceId }, 'w3')
+    await service.startSubscription('w3')
     expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([
-      `https://cloud.cherryai.com/account/plans?entry=desktop&entry_source=settings&flow_id=${authorizationId}`,
-      `https://cloud.cherryai.com/account/plans?entry=desktop&entry_source=quota_notice&flow_id=${deviceId}`
+      'https://cloud.cherryai.com/account/plans',
+      'https://cloud.cherryai.com/account/plans'
     ])
     await service._doStop()
   })
 
-  it('keeps the avatar-dot credit on both the click and the portal it opens', async () => {
-    const service = await createSignedInService()
-    mocks.trackEvent.mockClear()
-
-    await service.startSubscription({ source: 'account_panel', via: 'avatar_dot', flowId: sessionId }, 'w1')
-
-    await vi.waitFor(() => {
-      const events = mocks.trackEvent.mock.calls.map(([event, properties]) => ({ event, ...properties }))
-      expect(events.filter(({ event }) => event === 'subscription_entry_clicked')).toEqual([
-        expect.objectContaining({ flow_id: sessionId, source: 'account_panel', via: 'avatar_dot' })
-      ])
-      expect(events.filter(({ event }) => event === 'subscription_portal_open')).toEqual([
-        expect.objectContaining({ flow_id: sessionId, source: 'account_panel', via: 'avatar_dot', result: 'success' })
-      ])
-    })
-    await service._doStop()
-  })
-
-  it('shares authentication and the portal across windows while retaining each click event', async () => {
+  it('shares authentication and the portal across windows', async () => {
     mockAuthorizationFlow()
     mockModelSync({ ...accountSnapshot, entitlements: [] }, { data: [] })
     const service = await createService()
-    const first = service.startSubscription({ source: 'settings', flowId: authorizationId }, 'w1')
-    const second = service.startSubscription({ source: 'account_panel', flowId: sessionId }, 'w2')
+    const first = service.startSubscription('w1')
+    const second = service.startSubscription('w2')
     await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
     const login = service.startLogin()
     await loopbackCallback()(
@@ -2224,21 +2190,8 @@ describe('CherryCloudService', () => {
     expect(requestCalls('/api/v1/desktop/authorizations')).toHaveLength(1)
     expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([
       `http://localhost:8084/desktop/authorize?authorization_id=${authorizationId}`,
-      `https://cloud.cherryai.com/account/plans?entry=desktop&entry_source=settings&flow_id=${authorizationId}`
+      'https://cloud.cherryai.com/account/plans'
     ])
-    await vi.waitFor(() => {
-      const events = mocks.trackEvent.mock.calls.map(([event, properties]) => ({ event, ...properties }))
-      expect(events.filter(({ event }) => event === 'subscription_entry_clicked')).toEqual([
-        expect.objectContaining({ flow_id: authorizationId, source: 'settings', signed_in: false }),
-        expect.objectContaining({ flow_id: sessionId, source: 'account_panel', signed_in: false })
-      ])
-      expect(events.filter(({ event }) => event === 'subscription_sign_in_result')).toEqual([
-        expect.objectContaining({ flow_id: authorizationId, result: 'success' })
-      ])
-      expect(events.filter(({ event }) => event === 'subscription_portal_open')).toEqual([
-        expect.objectContaining({ flow_id: authorizationId, source: 'settings', result: 'success' })
-      ])
-    })
     await service._doStop()
   })
 
@@ -2246,7 +2199,7 @@ describe('CherryCloudService', () => {
     mockAuthorizationFlow()
     mockModelSync({ ...accountSnapshot, entitlements: [] }, { data: [] })
     const service = await createService()
-    const pending = service.startSubscription({ source: 'settings', flowId: authorizationId }, 'w1')
+    const pending = service.startSubscription('w1')
     await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
     const login = service.startLogin()
     mocks.windowLookup.mockReturnValue({ isDestroyed: () => true })
@@ -2262,10 +2215,8 @@ describe('CherryCloudService', () => {
     ])
     expect((await service.getStatus()).phase).toBe('signed-in')
     mocks.windowLookup.mockReturnValue({ isDestroyed: () => false })
-    await service.startSubscription({ source: 'account_panel', flowId: sessionId }, 'w2')
-    expect(mocks.openExternal.mock.calls.at(-1)?.[0]).toBe(
-      `https://cloud.cherryai.com/account/plans?entry=desktop&entry_source=account_panel&flow_id=${sessionId}`
-    )
+    await service.startSubscription('w2')
+    expect(mocks.openExternal.mock.calls.at(-1)?.[0]).toBe('https://cloud.cherryai.com/account/plans')
     await service._doStop()
   })
 
@@ -2274,8 +2225,8 @@ describe('CherryCloudService', () => {
     async (end) => {
       mockAuthorizationFlow()
       const service = await createService()
-      const first = service.startSubscription({ source: 'settings', flowId: authorizationId }, 'w1')
-      const second = service.startSubscription({ source: 'account_panel', flowId: sessionId }, 'w2')
+      const first = service.startSubscription('w1')
+      const second = service.startSubscription('w2')
       await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
       if (end === 'cancel') await service.cancelLogin()
       else await service._doStop()
@@ -2292,20 +2243,18 @@ describe('CherryCloudService', () => {
     mocks.openExternal.mockClear()
     const opened = Promise.withResolvers<void>()
     mocks.openExternal.mockReturnValueOnce(opened.promise)
-    const first = service.startSubscription({ source: 'settings', flowId: authorizationId }, 'w1')
+    const first = service.startSubscription('w1')
     await vi.waitFor(() => expect(mocks.openExternal).toHaveBeenCalledOnce())
-    const second = service.startSubscription({ source: 'account_panel', flowId: sessionId }, 'w2')
+    const second = service.startSubscription('w2')
     const settled = Promise.allSettled([first, second])
-    await vi.waitFor(() =>
-      expect(mocks.trackEvent.mock.calls.filter(([event]) => event === 'subscription_entry_clicked')).toHaveLength(2)
-    )
+    await vi.waitFor(() => expect(mocks.windowLookup).toHaveBeenCalledWith('w2'))
     opened.reject(new Error('browser unavailable'))
     const results = await settled
     for (const result of results) {
       expect(result.status).toBe('rejected')
       if (result.status === 'rejected') expect(result.reason).toBeInstanceOf(CherryCloudPortalOpenError)
     }
-    await service.startSubscription({ source: 'quota_notice', flowId: deviceId }, 'w3')
+    await service.startSubscription('w3')
     expect(mocks.openExternal).toHaveBeenCalledTimes(2)
     await service._doStop()
   })
@@ -2313,13 +2262,11 @@ describe('CherryCloudService', () => {
   it('releases failed authentication so a later subscription can retry', async () => {
     vi.stubEnv('MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET', '')
     const service = await createService()
-    await expect(
-      service.startSubscription({ source: 'settings', flowId: authorizationId }, 'w1')
-    ).rejects.toBeInstanceOf(CherryCloudLoginUnavailableError)
+    await expect(service.startSubscription('w1')).rejects.toBeInstanceOf(CherryCloudLoginUnavailableError)
     expect(mocks.openExternal).not.toHaveBeenCalled()
     vi.stubEnv('MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET', 'cloud-login-test-secret')
     mockAuthorizationFlow()
-    const retry = service.startSubscription({ source: 'account_panel', flowId: sessionId }, 'w2')
+    const retry = service.startSubscription('w2')
     await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
     await service.cancelLogin()
     await retry
@@ -2335,23 +2282,21 @@ describe('CherryCloudService', () => {
     mocks.openExternal.mockClear()
     const oldBrowser = Promise.withResolvers<void>()
     mocks.openExternal.mockReturnValueOnce(oldBrowser.promise)
-    const old = service.startSubscription({ source: 'settings', flowId: authorizationId }, 'w1')
+    const old = service.startSubscription('w1')
     await vi.waitFor(() => expect(mocks.openExternal).toHaveBeenCalledOnce())
     await service._doStop()
     await service._doInit()
     const newBrowser = Promise.withResolvers<void>()
     mocks.openExternal.mockReturnValueOnce(newBrowser.promise)
-    const next = service.startSubscription({ source: 'account_panel', flowId: sessionId }, 'w2')
+    const next = service.startSubscription('w2')
     await vi.waitFor(() => expect(mocks.openExternal).toHaveBeenCalledTimes(2))
     oldBrowser.resolve()
     await old
-    const joined = service.startSubscription({ source: 'quota_notice', flowId: deviceId }, 'w3')
-    await vi.waitFor(() =>
-      expect(mocks.trackEvent.mock.calls.filter(([event]) => event === 'subscription_entry_clicked')).toHaveLength(3)
-    )
+    const joined = service.startSubscription('w3')
+    await vi.waitFor(() => expect(mocks.windowLookup).toHaveBeenCalledWith('w3'))
     expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([
-      `https://cloud.cherryai.com/account/plans?entry=desktop&entry_source=settings&flow_id=${authorizationId}`,
-      `https://cloud.cherryai.com/account/plans?entry=desktop&entry_source=account_panel&flow_id=${sessionId}`
+      'https://cloud.cherryai.com/account/plans',
+      'https://cloud.cherryai.com/account/plans'
     ])
     newBrowser.resolve()
     await Promise.all([next, joined])
@@ -2363,7 +2308,7 @@ describe('CherryCloudService', () => {
     mocks.openExternal.mockClear()
     const oldBrowser = Promise.withResolvers<void>()
     mocks.openExternal.mockReturnValueOnce(oldBrowser.promise)
-    const old = service.startSubscription({ source: 'settings', flowId: authorizationId }, 'w1')
+    const old = service.startSubscription('w1')
     await vi.waitFor(() => expect(mocks.openExternal).toHaveBeenCalledOnce())
     mockCloudRoute('/api/v1/product-sessions/current', new Response(null, { status: 204 }))
     await service.revokeCurrentSession()
@@ -2378,14 +2323,12 @@ describe('CherryCloudService', () => {
         `http://127.0.0.1/cloud-auth/callback?authorization_id=${authorizationId}&handoff_code=${token('D')}&state=${authorizationRequestBody().state}`
       )
     )
-    const next = service.startSubscription({ source: 'account_panel', flowId: sessionId }, 'w2')
+    const next = service.startSubscription('w2')
     try {
       await vi.waitFor(() => expect(mocks.openExternal).toHaveBeenCalledTimes(3))
       await next
       expect((await service.getStatus()).accountId).toBe(nextAccountId)
-      expect(mocks.openExternal.mock.calls.at(-1)?.[0]).toBe(
-        `https://cloud.cherryai.com/account/plans?entry=desktop&entry_source=account_panel&flow_id=${sessionId}`
-      )
+      expect(mocks.openExternal.mock.calls.at(-1)?.[0]).toBe('https://cloud.cherryai.com/account/plans')
     } finally {
       oldBrowser.resolve()
       await Promise.all([old, next])
@@ -2395,9 +2338,9 @@ describe('CherryCloudService', () => {
 
   it('does not start authentication for an absent or destroyed sender', async () => {
     const service = await createService()
-    await service.startSubscription({ source: 'settings', flowId: authorizationId }, null)
+    await service.startSubscription(null)
     mocks.windowLookup.mockReturnValue({ isDestroyed: () => true })
-    await service.startSubscription({ source: 'settings', flowId: sessionId }, 'w1')
+    await service.startSubscription('w1')
     expect(mocks.netFetch).not.toHaveBeenCalled()
     expect(mocks.openExternal).not.toHaveBeenCalled()
     await service._doStop()

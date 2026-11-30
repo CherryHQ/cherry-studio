@@ -79,10 +79,12 @@ def assemble(client, base, prefix, platform, download="all"):
     unified = os.environ.get("UNIFIED_RELEASE") == "true"
     distribution["unified"] = unified
     selected = PLATFORMS if platform == "all" else (platform,)
+    mac_bridge = os.environ.get("MAC_CN_REGION_BRIDGE") == "true"
+    distribution["macCnRegionBridge"] = mac_bridge
     files = {}
     if platform != "all":
         baseline = read_json(client, f"{base}/baselines/{sha}.json", optional=True)
-        if baseline is None:
+        if baseline is None or baseline.get("macCnRegionBridge", False) != mac_bridge:
             raise ValueError("No complete COS inventory for this commit. Run an all-platform build.")
         if baseline.get("unified", False) != unified:
             raise ValueError("COS inventory uses a different distribution. Run an all-platform build.")

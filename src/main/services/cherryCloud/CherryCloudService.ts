@@ -39,7 +39,7 @@ import {
   cherryCloudPublicPlanCatalogSchema,
   type CherryCloudStatus
 } from '@shared/ipc/schemas/cherryCloud'
-import type { InputFor, WindowId } from '@shared/ipc/types'
+import type { WindowId } from '@shared/ipc/types'
 import { Sequencer } from '@shared/utils/async'
 
 import { cherryAccountCredentialStore, CLOUD_API_ORIGINS, getAccountEdition } from './CherryAccountCredentialStore'
@@ -55,7 +55,6 @@ import {
 } from './contracts'
 import { createAuthorizationSecrets, createDeviceKeyPair, createDeviceSignature, createIdempotencyKey } from './crypto'
 import { getMachineCode } from './machineCode'
-import { trackCherryCloudAnalyticsEvent } from './subscriptionAnalytics'
 
 const logger = loggerService.withContext('CherryCloudService')
 const ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000
@@ -224,7 +223,7 @@ function abortable<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise
 
 @Injectable('CherryCloudService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['PowerService', 'AnalyticsService', 'DesktopRegionService'])
+@DependsOn(['PowerService', 'DesktopRegionService'])
 export class CherryCloudService extends BaseService {
   private readonly _onStatusChanged = new Emitter<CherryCloudStatus>()
   public readonly onStatusChanged: Event<CherryCloudStatus> = this._onStatusChanged.event
@@ -865,16 +864,9 @@ export class CherryCloudService extends BaseService {
     }
   }
 
-  public async startSubscription(
-    input: InputFor<'cherry_cloud.subscription.start'>,
-    senderId: WindowId | null
-  ): Promise<void> {
+  public async startSubscription(senderId: WindowId | null): Promise<void> {
     const generation = this.lifecycleGeneration
     const status = await this.getStatus()
-    void trackCherryCloudAnalyticsEvent(
-      { event: 'subscription_entry_clicked', ...input, signedIn: status.phase === 'signed-in' },
-      status.scopeId
-    ).catch(() => undefined)
     const sender = senderId ? application.get('WindowManager').getWindow(senderId) : undefined
     if (
       !sender ||
@@ -884,7 +876,7 @@ export class CherryCloudService extends BaseService {
     )
       return
     if (!this.subscriptionPromise) {
-      const subscription = this.startSubscriptionOnce(input, senderId, status).finally(() => {
+      const subscription = this.startSubscriptionOnce(senderId, status).finally(() => {
         if (this.subscriptionPromise === subscription) this.subscriptionPromise = null
       })
       this.subscriptionPromise = subscription
@@ -892,61 +884,21 @@ export class CherryCloudService extends BaseService {
     return this.subscriptionPromise
   }
 
-  private async startSubscriptionOnce(
-    { source, via, flowId }: InputFor<'cherry_cloud.subscription.start'>,
-    senderId: WindowId | null,
-    status: CherryCloudStatus
-  ): Promise<void> {
+  private async startSubscriptionOnce(senderId: WindowId | null, status: CherryCloudStatus): Promise<void> {
     if (status.phase !== 'signed-in') {
-      let result: CherryCloudLoginResult
-      try {
-        result = await this.startLogin()
-      } catch (error) {
-        void trackCherryCloudAnalyticsEvent(
-          {
-            event: 'subscription_sign_in_result',
-            flowId,
-            result: 'failed',
-            reason:
-              error instanceof CherryCloudUpgradeRequiredError
-                ? 'upgrade_required'
-                : error instanceof CherryCloudLoginUnavailableError
-                  ? 'service_unavailable'
-                  : 'other'
-          },
-          status.scopeId
-        ).catch(() => undefined)
-        throw error
-      }
-      void trackCherryCloudAnalyticsEvent(
-        {
-          event: 'subscription_sign_in_result',
-          flowId,
-          result: result.outcome === 'signed-in' ? 'success' : 'not_completed'
-        },
-        result.status.scopeId
-      ).catch(() => undefined)
+      const result = await this.startLogin()
       if (result.outcome !== 'signed-in') return
       status = result.status
     }
     try {
-      const result = await this.openAccountPortal({ scopeId: status.scopeId, entrySource: source, flowId }, senderId)
-      if (result.outcome === 'opened')
-        void trackCherryCloudAnalyticsEvent(
-          { event: 'subscription_portal_open', source, via, flowId, result: 'success' },
-          status.scopeId
-        ).catch(() => undefined)
+      await this.openAccountPortal({ scopeId: status.scopeId }, senderId)
     } catch (error) {
-      void trackCherryCloudAnalyticsEvent(
-        { event: 'subscription_portal_open', source, via, flowId, result: 'failed' },
-        status.scopeId
-      ).catch(() => undefined)
       throw new CherryCloudPortalOpenError(error)
     }
   }
 
   public async openAccountPortal(
-    input: { scopeId: string; entrySource?: string; flowId?: string },
+    input: { scopeId: string },
     senderId: WindowId | null
   ): Promise<{ outcome: 'opened' | 'superseded' }> {
     await this.pruneExpiredState()
@@ -954,9 +906,6 @@ export class CherryCloudService extends BaseService {
     if (!sender || sender.isDestroyed() || !this.isCurrentScope(input.scopeId) || !this.cloudState.session)
       return { outcome: 'superseded' }
     const url = new URL('/account/plans', this.getAccountOrigin())
-    url.searchParams.set('entry', 'desktop')
-    if (input.entrySource) url.searchParams.set('entry_source', input.entrySource)
-    if (input.flowId) url.searchParams.set('flow_id', input.flowId)
     await abortable(shell.openExternal(url.toString()), AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS))
     return { outcome: 'opened' }
   }

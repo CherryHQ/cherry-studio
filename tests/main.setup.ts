@@ -94,6 +94,7 @@ vi.mock('electron', async () => {
             return '/mock/unknown'
         }
       }),
+      getAppPath: vi.fn(() => '/mock/app'),
       getVersion: vi.fn(() => '1.0.0'),
       whenReady: vi.fn().mockResolvedValue(undefined),
       runningUnderARM64Translation: false,
@@ -157,6 +158,7 @@ vi.mock('electron', async () => {
         const created = Object.assign(new EventEmitter(), {
           fetch: vi.fn(),
           clearCache: vi.fn(),
+          clearData: vi.fn(),
           clearStorageData: vi.fn(),
           clearCodeCaches: vi.fn(),
           setProxy: vi.fn(async () => {}),
@@ -195,7 +197,8 @@ vi.mock('electron', async () => {
     },
     Notification: vi.fn(),
     net: {
-      fetch: vi.fn()
+      fetch: vi.fn(),
+      request: vi.fn()
     }
   }
 

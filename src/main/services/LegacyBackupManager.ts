@@ -312,10 +312,15 @@ class BackupManager {
 
     try {
       signal?.throwIfAborted()
-      const suffix = `.${getHostname() || 'unknown'}.${getDeviceType() || 'unknown'}.zip`
-      const files = (await listFiles(signal)).filter(
-        (file) => file.fileName.startsWith('cherry-studio.') && file.fileName.endsWith(suffix)
-      )
+      const prefix = 'cherry-studio.'
+      const deviceSuffix = `.${getHostname() || 'unknown'}.${getDeviceType() || 'unknown'}.zip`
+      const files = (await listFiles(signal)).filter((file) => {
+        if (!file.fileName.startsWith(prefix) || !file.fileName.endsWith(deviceSuffix)) return false
+
+        const timestamp = file.fileName.slice(prefix.length, -deviceSuffix.length)
+        if (timestamp.length !== 14 && timestamp.length !== 17) return false
+        return [...timestamp].every((char) => char >= '0' && char <= '9')
+      })
       for (const file of files.slice(maxBackups)) {
         await this.deleteWithRetry(file.fileName, deleteFile, signal, deleteAttempts)
       }
@@ -383,18 +388,21 @@ class BackupManager {
         const aiStreamManager = application.get('AiStreamManager')
         const jobManager = application.get('JobManager')
         const agentJobs = application.get('AgentJobsService')
+        const artifactBackfill = application.get('ArtifactBackfillService')
         const writerHolds: Array<{ dispose(): void }> = []
         try {
           writerHolds.push(aiStreamManager.pause(quiesceReason))
           writerHolds.push(agentLifecycle.pauseExecution(quiesceReason))
           writerHolds.push(agentJobs.pause(quiesceReason))
           writerHolds.push(jobManager.pause(quiesceReason))
+          writerHolds.push(artifactBackfill.pause())
 
           const writerVerdicts = await Promise.all([
             agentJobs.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
             aiStreamManager.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
             agentLifecycle.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
-            jobManager.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
+            jobManager.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            artifactBackfill.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
           ])
           signal?.throwIfAborted()
           this.assertWritersDrained(writerVerdicts)
@@ -967,12 +975,15 @@ class BackupManager {
         this.assertWritersDrained([heartbeatVerdict])
         this.assertWritersDrained([await agentLifecycle.drainIngress({ timeoutMs: QUIESCE_TIMEOUT_MS })])
         const aiStreamManager = application.get('AiStreamManager')
+        const artifactBackfill = application.get('ArtifactBackfillService')
         writerHolds.push(aiStreamManager.pause('backup restore'))
         writerHolds.push(agentLifecycle.pauseExecution('backup restore'))
+        writerHolds.push(artifactBackfill.pause())
         this.assertWritersDrained(
           await Promise.all([
             aiStreamManager.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
-            agentLifecycle.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
+            agentLifecycle.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            artifactBackfill.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
           ])
         )
         this.assertNoActiveDataWriters()
