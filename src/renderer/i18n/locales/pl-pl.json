@@ -6916,6 +6916,8 @@
   "settings.voice.auto_read.disclosure.content": "Automatyczne odczytywanie używa wyłącznie lokalnej systemowej usługi mowy. Tekst odpowiedzi pozostaje na tym urządzeniu i nie jest wysyłany do zdalnego dostawcy głosu.",
   "settings.voice.auto_read.disclosure.title": "Włączyć lokalne automatyczne odczytywanie?",
   "settings.voice.auto_read.label": "Automatycznie odczytuj odpowiedzi",
+  "settings.voice.auto_read.min_chars.description": "Automatycznie odczytuj odpowiedzi asystenta tylko wtedy, gdy mają co najmniej tyle czytelnych znaków. Ustaw 0, aby odczytywać wszystkie niepuste odpowiedzi.",
+  "settings.voice.auto_read.min_chars.label": "Minimalna liczba znaków do automatycznego odczytu",
   "settings.voice.auto_read.text_limit": "Automatyczne odczytywanie zostało zatrzymane, ponieważ tekst lub oczekująca mowa przekroczyły limit. Generowanie czatu jest kontynuowane.",
   "settings.voice.automatic": "Automatycznie",
   "settings.voice.dictation.elapsed": "{{seconds}} s",

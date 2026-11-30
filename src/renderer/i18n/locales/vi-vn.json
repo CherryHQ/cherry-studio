@@ -6832,6 +6832,8 @@
   "settings.voice.auto_read.disclosure.content": "Tự động đọc chỉ sử dụng dịch vụ giọng nói cục bộ của hệ thống. Văn bản phản hồi được giữ trên thiết bị này và không được gửi đến nhà cung cấp giọng nói từ xa.",
   "settings.voice.auto_read.disclosure.title": "Bật tự động đọc cục bộ?",
   "settings.voice.auto_read.label": "Tự động đọc phản hồi",
+  "settings.voice.auto_read.min_chars.description": "Chỉ tự động đọc các phản hồi của trợ lý có ít nhất số ký tự đọc được này. Đặt thành 0 để đọc tất cả các phản hồi không trống.",
+  "settings.voice.auto_read.min_chars.label": "Số ký tự tối thiểu để tự động đọc",
   "settings.voice.auto_read.text_limit": "Đã dừng đọc tự động vì văn bản hoặc nội dung chờ phát vượt quá giới hạn. Quá trình tạo câu trả lời vẫn tiếp tục.",
   "settings.voice.automatic": "Tự động",
   "settings.voice.dictation.elapsed": "{{seconds}} giây",
