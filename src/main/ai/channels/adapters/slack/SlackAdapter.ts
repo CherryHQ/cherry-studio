@@ -78,6 +78,7 @@ class SlackStreamingController {
   constructor(
     private readonly channelId: string,
     private readonly apiRequest: SlackAdapter['apiRequest'],
+    private readonly postRemaining: (chunks: string[]) => Promise<void>,
     private readonly log: Record<string, (msg: string, meta?: Record<string, unknown>) => void>
   ) {
     this.flush = new FlushController(() => this.performFlush())
@@ -106,36 +107,25 @@ class SlackStreamingController {
 
     await this.flush.waitForFlush()
 
+    const [first, ...remaining] = splitMessage(toSlackMarkdown(finalText), SLACK_MAX_LENGTH)
     try {
-      this.currentText = finalText
-      await this.editMessage(finalText)
-      return true
+      await this.editMessage(first)
     } catch (error) {
       this.log.warn('Failed to finalize Slack stream', {
         error: error instanceof Error ? error.message : String(error)
       })
       return false
     }
+    // The draft already holds the first chunk. A failed continuation must not replay the whole reply.
+    await this.postRemaining(remaining)
+    return true
   }
 
-  async error(errorMessage: string): Promise<void> {
-    if (this._completed) return
-    this._completed = true
-    this.flush.complete()
-
-    if (this.messageCreationPromise) await this.messageCreationPromise
-    if (!this.messageTs) return
-
-    await this.flush.waitForFlush()
-
-    try {
-      const displayText = this.currentText
-        ? `${this.currentText}\n\n---\n**Error**: ${errorMessage}`
-        : `**Error**: ${errorMessage}`
-      await this.editMessage(displayText)
-    } catch {
-      // Best-effort error update
-    }
+  error(errorMessage: string): Promise<boolean> {
+    const displayText = this.currentText
+      ? `${this.currentText}\n\n---\n**Error**: ${errorMessage}`
+      : `**Error**: ${errorMessage}`
+    return this.complete(displayText)
   }
 
   dispose(): void {
@@ -160,7 +150,7 @@ class SlackStreamingController {
     try {
       const data = await this.apiRequest('chat.postMessage', {
         channel: this.channelId,
-        text: toSlackMarkdown(this.currentText) || '...'
+        text: this.previewText() || '...'
       })
       this.messageTs = (data as { ts?: string }).ts ?? null
     } catch (error) {
@@ -170,14 +160,14 @@ class SlackStreamingController {
     }
   }
 
-  private async editMessage(text: string): Promise<void> {
-    if (!this.messageTs) return
-    const converted = toSlackMarkdown(text)
-    // Keep a surrogate pair at the cut whole so we never send a lone surrogate.
-    const content =
-      converted.length > SLACK_MAX_LENGTH
-        ? converted.slice(0, clampSurrogateBoundary(converted, SLACK_MAX_LENGTH - 3)) + '...'
-        : converted
+  private previewText(): string {
+    const text = toSlackMarkdown(this.currentText)
+    return text.length > SLACK_MAX_LENGTH
+      ? text.slice(0, clampSurrogateBoundary(text, SLACK_MAX_LENGTH - 3)) + '...'
+      : text
+  }
+
+  private async editMessage(content: string): Promise<void> {
     await this.apiRequest('chat.update', {
       channel: this.channelId,
       ts: this.messageTs,
@@ -188,7 +178,7 @@ class SlackStreamingController {
   private async performFlush(): Promise<void> {
     if (!this.messageTs) return
     try {
-      await this.editMessage(this.currentText || t('common.channel_processing'))
+      await this.editMessage(this.previewText() || t('common.channel_processing'))
     } catch {
       // Swallow flush errors — FlushController will reflush if needed
     }
@@ -556,18 +546,18 @@ class SlackAdapter extends ChannelAdapter {
   async sendMessage(chatId: string, text: string, _opts?: SendMessageOptions): Promise<void> {
     await this.removeReaction(chatId)
 
-    const mrkdwn = toSlackMarkdown(text)
-    const chunks = splitMessage(mrkdwn, SLACK_MAX_LENGTH)
+    await this.postChunks(chatId, splitMessage(toSlackMarkdown(text), SLACK_MAX_LENGTH))
+  }
 
+  private async postChunks(chatId: string, chunks: string[], continuing = false): Promise<void> {
     for (let i = 0; i < chunks.length; i++) {
+      if (continuing || i > 0) {
+        await new Promise((resolve) => setTimeout(resolve, continuing ? SLACK_STREAM_THROTTLE_MS : 100))
+      }
       await this.apiRequest('chat.postMessage', {
         channel: chatId,
         text: chunks[i]
       })
-
-      if (i < chunks.length - 1) {
-        await new Promise((resolve) => setTimeout(resolve, 100))
-      }
     }
   }
 
@@ -582,7 +572,12 @@ class SlackAdapter extends ChannelAdapter {
   override async onTextUpdate(chatId: string, fullText: string): Promise<void> {
     let controller = this.streamingControllers.get(chatId)
     if (!controller || controller.completed) {
-      controller = new SlackStreamingController(chatId, this.apiRequest.bind(this), this.log)
+      controller = new SlackStreamingController(
+        chatId,
+        this.apiRequest.bind(this),
+        (chunks) => this.postChunks(chatId, chunks, true),
+        this.log
+      )
       this.streamingControllers.set(chatId, controller)
     }
     await controller.onText(fullText)
@@ -595,7 +590,7 @@ class SlackAdapter extends ChannelAdapter {
       await this.removeReaction(chatId)
       return await controller.complete(finalText)
     } finally {
-      this.streamingControllers.delete(chatId)
+      if (this.streamingControllers.get(chatId) === controller) this.streamingControllers.delete(chatId)
     }
   }
 
@@ -609,11 +604,11 @@ class SlackAdapter extends ChannelAdapter {
     if (!controller) return false
     try {
       await this.removeReaction(chatId)
-      if (options?.suppressDelivery) controller.dispose()
-      else await controller.error(error)
+      if (!options?.suppressDelivery) return await controller.error(error)
+      controller.dispose()
       return true
     } finally {
-      this.streamingControllers.delete(chatId)
+      if (this.streamingControllers.get(chatId) === controller) this.streamingControllers.delete(chatId)
     }
   }
 
