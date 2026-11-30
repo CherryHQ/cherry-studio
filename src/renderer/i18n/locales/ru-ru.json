@@ -6916,6 +6916,8 @@
   "settings.voice.auto_read.disclosure.content": "Автоматическое чтение использует только локальную системную службу речи. Текст ответа остаётся на этом устройстве и не отправляется удалённому поставщику голосовых услуг.",
   "settings.voice.auto_read.disclosure.title": "Включить локальное автоматическое чтение?",
   "settings.voice.auto_read.label": "Автоматически озвучивать ответы",
+  "settings.voice.auto_read.min_chars.description": "Автоматически озвучивать ответы ассистента только при наличии не менее указанного числа читаемых символов. Укажите 0, чтобы озвучивать все непустые ответы.",
+  "settings.voice.auto_read.min_chars.label": "Минимум символов для автоозвучивания",
   "settings.voice.auto_read.text_limit": "Автоматическое чтение остановлено: текст или очередь озвучивания превысили лимит. Генерация ответа продолжается.",
   "settings.voice.automatic": "Автоматически",
   "settings.voice.dictation.elapsed": "{{seconds}} с",
