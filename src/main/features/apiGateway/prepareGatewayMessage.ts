@@ -1,6 +1,8 @@
+import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 
 import { loggerService } from '@logger'
+import { resolveMediaCapabilities } from '@main/ai/messages/messageCapabilities'
 import { resolveAiSdkProviderId, resolveEndpointProviderOptionsKey } from '@main/ai/provider/endpoint'
 import { ToolContinuationRouteError } from '@main/ai/provider/replayRoute'
 import type { CallOverrides, InProcessUsageContext } from '@main/ai/types'
@@ -12,6 +14,7 @@ import { type MessageConfig, readGatewayRequest, resolveGatewayRequest } from '.
 import { googleReasoningCache, openRouterReasoningCache } from './reasoningCache'
 import { GATEWAY_STREAM_IDLE_TIMEOUT_MS } from './streamLifecycle'
 import { appendInternalAgentContinuation } from './utils/agentContinuation'
+import { stripAnthropicBillingHeader } from './utils/anthropicBillingHeader'
 import { normalizeAnthropicToolHistory } from './utils/anthropicToolHistory'
 import { positionInlineSystemMessages } from './utils/inlineSystemMessages'
 import { applyAgentPromptCacheKey } from './utils/promptCacheKey'
@@ -53,6 +56,9 @@ export async function prepareGatewayMessage(config: MessageConfig) {
   })
   const { provider, model, endpoint, reasoning, modelId, modelAddress, logContext } = request
   const internal = request.isInternalRequest
+  if (inputFormat === 'anthropic' && endpoint.endpointType !== ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
+    effectiveParams = stripAnthropicBillingHeader(effectiveParams as MessageCreateParams)
+  }
   if (normalization?.status === 'repaired') {
     logger.warn('Repaired duplicate tool history in internal Agent request', {
       ...logContext,
@@ -120,6 +126,29 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     : positionedMessages
   const tools = converter.toAiSdkTools?.(effectiveParams, endpoint.endpointType)
   const streamOptions = converter.extractStreamOptions(effectiveParams)
+  if (endpoint.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES && streamOptions.stopSequences?.length) {
+    throw new UnsupportedFunctionalityError({ functionality: 'Stop sequences on a Responses upstream' })
+  }
+  if (
+    streamOptions.output?.name === 'json' &&
+    resolveAiSdkProviderId(provider, endpoint.endpointType) === 'open-responses'
+  ) {
+    throw new UnsupportedFunctionalityError({
+      functionality: 'JSON object mode on a generic Responses upstream; supply a JSON schema'
+    })
+  }
+  if (
+    inputFormat === 'openai' &&
+    !resolveMediaCapabilities(model).audio &&
+    convertedMessages.some(({ parts }) =>
+      parts.some((part) => part.type === 'file' && part.mediaType.startsWith('audio/'))
+    )
+  ) {
+    throw new UnsupportedFunctionalityError({ functionality: 'Audio input for the selected model' })
+  }
+  if (streamOptions.maxOutputTokens !== undefined && model.maxOutputTokens !== undefined) {
+    streamOptions.maxOutputTokens = Math.min(streamOptions.maxOutputTokens, model.maxOutputTokens)
+  }
 
   // Provider options (reasoning/thinking) use the same enabled provider resolved above.
   const extractedProviderOptions =
@@ -147,12 +176,30 @@ export async function prepareGatewayMessage(config: MessageConfig) {
 
   const adapterOptions: StreamAdapterOptions = {
     model: `${provider.id}:${modelId}`,
+    includeUsage:
+      inputFormat === 'openai' &&
+      'stream_options' in params &&
+      !!params.stream_options &&
+      typeof params.stream_options === 'object' &&
+      'include_usage' in params.stream_options &&
+      params.stream_options.include_usage === true,
     ...(claudeCodeSession && {
       captureReplay: (blocks) => saveClaudeCodeReplay(claudeCodeSession, modelAddress, endpoint.endpointType, blocks)
     }),
-    ...(converter.toClientToolName ? { toClientToolName: converter.toClientToolName.bind(converter) } : {})
+    ...(converter.toClientToolName ? { toClientToolName: converter.toClientToolName.bind(converter) } : {}),
+    ...(converter.resolveClientToolCall
+      ? { resolveClientToolCall: converter.resolveClientToolCall.bind(converter) }
+      : {})
   }
-  return { ...request, messages, convertedMessages, callOverrides, adapterOptions, internal }
+  return {
+    ...request,
+    messages,
+    convertedMessages,
+    callOverrides,
+    adapterOptions,
+    internal,
+    modelString: request.modelString
+  }
 }
 
 export function gatewayPromptOptions(
@@ -168,6 +215,7 @@ export function gatewayPromptOptions(
     callOverrides: request.callOverrides,
     contextOwner: 'caller' as const,
     ...(request.adapterOptions.captureReplay && { replayProviderState: true }),
+    ...(request.internal && request.agentSessionId && { repairRejectedRequest: true }),
     ...(usageContext ? { usageContext } : {}),
     ...(request.agentSessionId ? { tokenUsageSource: 'agent' as const } : {}),
     idleTimeoutMs,
