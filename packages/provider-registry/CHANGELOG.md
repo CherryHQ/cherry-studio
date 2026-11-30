@@ -1,5 +1,11 @@
 # @cherrystudio/provider-registry
 
+## 0.9.0
+
+### Minor Changes
+
+- [#25802](https://github.com/CherryHQ/cherry-studio/pull/25802) [`7ce629f`](https://github.com/CherryHQ/cherry-studio/commit/7ce629fac577a57b962aeb546c75414eb604a863) Thanks [@LWWZH](https://github.com/LWWZH)! - Add Command Code as a built-in model provider (OpenAI Chat Completions, Responses and Anthropic Messages via `https://api.commandcode.ai/provider/v1`), with its provider icon.
+
 ## 0.8.4
 
 ### Patch Changes
