@@ -636,10 +636,11 @@ const ThemePreviewSelector = ({
           aria-pressed={value === option.value}
           onClick={() => onChange(option.value)}
           className="group min-w-0 cursor-pointer rounded-lg pb-1.5 text-foreground outline-none">
+          {/* The preview frame draws the focus halo for the whole card. */}
           <div
             className={cn(
               'rounded-lg border bg-background-subtle p-1.5 transition-colors',
-              'group-focus-visible:border-ring group-focus-visible:bg-accent',
+              'group-focus-visible:border-ring group-focus-visible:bg-accent group-focus-visible:outline-3',
               value === option.value
                 ? 'border-primary ring-2 ring-primary/20'
                 : 'border-border group-hover:border-border-strong group-hover:bg-accent'
