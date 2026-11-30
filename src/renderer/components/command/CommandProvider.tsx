@@ -5,6 +5,7 @@ import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference
 import { loggerService } from '@logger'
 import {
   type CommandHandler,
+  CommandMenuPresentationModeContext,
   CommandRuntimeContext,
   type CommandRuntime,
   runCommandHandler,
@@ -111,9 +112,11 @@ export function CommandProvider({ children }: { children: ReactNode }) {
     <CommandFocusHostContext value={host}>
       <CommandFocusScopeContext value={host.rootScope}>
         <CommandRuntimeContext value={runtime}>
-          <CommandSharedPreferencesContext value={sharedPreferences}>
-            <KeyboardLayerProvider adapter={CommandKeyboardLayer}>{children}</KeyboardLayerProvider>
-          </CommandSharedPreferencesContext>
+          <CommandMenuPresentationModeContext value={menuPresentationMode}>
+            <CommandSharedPreferencesContext value={sharedPreferences}>
+              <KeyboardLayerProvider adapter={CommandKeyboardLayer}>{children}</KeyboardLayerProvider>
+            </CommandSharedPreferencesContext>
+          </CommandMenuPresentationModeContext>
         </CommandRuntimeContext>
       </CommandFocusScopeContext>
     </CommandFocusHostContext>

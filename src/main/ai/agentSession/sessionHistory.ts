@@ -2,8 +2,10 @@ import { getToolName, isToolUIPart } from 'ai'
 
 import { application } from '@application'
 import { computeHeadTailExcerpt } from '@cherrystudio/ai-core'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { readAgentSessionPath } from '@data/services/agentSessionMessageTree'
+import { matchImportedToolText } from '@data/services/importedHistoryText'
 import { spliceTextAtKey } from '@main/ai/contextBuild/toolOutputStore'
 import { isPersistedToolOutput, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -30,28 +32,42 @@ function historyToolOutput(output: unknown): unknown {
 export async function readSessionHistory(
   sessionId: string,
   beforeMessageId: string,
-  contextId?: string
+  contextId?: string,
+  includeBoundary = false
 ): Promise<CherryMessagePart[] | undefined> {
   if (contextId && messages.hasContextModelInput(sessionId, contextId)) return
   const path = readAgentSessionPath(application.get('DbService').getDb(), sessionId, beforeMessageId)
   const before = path.findIndex((row) => row.id === beforeMessageId)
   if (before < 0) return
   let locallyHandled = false
-  const prefix = path.slice(0, before).filter((row) => {
+  const boundary = path.findLastIndex(
+    (row, index) => index <= before && row.data.parts?.some((part) => part.type === 'data-clear')
+  )
+  const prefix = path.slice(boundary + 1, before + Number(includeBoundary)).filter((row) => {
     if (row.role === 'user') locallyHandled = row.data.locallyHandled === true
     return !locallyHandled
   })
-  if (prefix.some((row) => row.runtimeResumeToken || row.data.nativeSessionId || row.inputContextId)) return
+  if (
+    prefix.some((row) => row.runtimeResumeToken || row.data.nativeSessionId || row.inputContextId) &&
+    !(contextId && contexts.context(contextId).checkpointMapping?.referenceHistory)
+  )
+    return
   const history: string[] = []
   const files: CherryMessagePart[] = []
   for (const row of prefix) {
     if (
-      (row.role !== 'user' && row.role !== 'assistant') ||
       row.status === 'pending' ||
       row.status === 'streaming' ||
       (row.deliveryStatus && row.deliveryStatus !== 'consumed')
     )
       continue
+    if (row.role !== 'user' && row.role !== 'assistant') {
+      if (row.role === 'system' && row.provenance) {
+        const parts = row.data.parts?.filter((part) => part.type === 'text' && matchImportedToolText(part.text))
+        if (parts?.length) history.push(JSON.stringify({ role: 'tool', status: row.status, parts }))
+      }
+      continue
+    }
     const parts = (row.data.parts ?? []).map((part) => {
       if (part.type === 'file') files.push(part)
       if (!isToolUIPart(part)) return part

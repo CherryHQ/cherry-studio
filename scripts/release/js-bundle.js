@@ -2,14 +2,16 @@ const { execFileSync } = require('node:child_process')
 const { createHash } = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
-const { z } = require('zod')
-
-const bundleSchema = z.object({
-  sourceSha: z.string().regex(/^[a-f0-9]{40}$/),
-  edition: z.enum(['global', 'cn']),
-  version: z.string().min(1),
-  files: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/))
-})
+function parseBundleManifest(value) {
+  const { z } = require('zod')
+  return z
+    .object({
+      sourceSha: z.string().regex(/^[a-f0-9]{40}$/),
+      version: z.string().min(1),
+      files: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/))
+    })
+    .parse(value)
+}
 
 function inventory(directory) {
   const entries = []
@@ -34,14 +36,14 @@ function inventory(directory) {
   return Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b)))
 }
 
-function writeBundle({ directory, manifestPath, sourceSha, edition, version }) {
-  const manifest = bundleSchema.parse({ sourceSha, edition, version, files: inventory(directory) })
+function writeBundle({ directory, manifestPath, sourceSha, version }) {
+  const manifest = parseBundleManifest({ sourceSha, version, files: inventory(directory) })
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n')
 }
 
-function verifyBundle({ directory, manifestPath, sourceSha, edition, version }) {
-  const manifest = bundleSchema.parse(JSON.parse(fs.readFileSync(manifestPath, 'utf8')))
-  for (const [key, value] of Object.entries({ sourceSha, edition, version })) {
+function verifyBundle({ directory, manifestPath, sourceSha, version }) {
+  const manifest = parseBundleManifest(JSON.parse(fs.readFileSync(manifestPath, 'utf8')))
+  for (const [key, value] of Object.entries({ sourceSha, version })) {
     if (manifest[key] !== value) throw new Error(`Release bundle ${key} mismatch`)
   }
   const files = inventory(directory)
@@ -52,18 +54,25 @@ function verifyBundle({ directory, manifestPath, sourceSha, edition, version }) 
 }
 
 function main() {
-  const [command, edition] = process.argv.slice(2)
-  if (!['build', 'verify'].includes(command) || !['global', 'cn'].includes(edition)) {
-    throw new Error('Usage: node scripts/release/js-bundle.js <build|verify> <global|cn>')
+  const [command, directory] = process.argv.slice(2)
+  if (command === 'check-source' && directory) {
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'))
+    if (!scripts?.['build:release'] || scripts['build:release:cn']) {
+      throw new Error('Release source must support single-package desktop builds')
+    }
+    return
+  }
+  if (!['build', 'verify'].includes(command) || directory) {
+    throw new Error('Usage: node scripts/release/js-bundle.js <build|verify|check-source <directory>>')
   }
   const sourceSha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
   if (process.env.RELEASE_SHA && process.env.RELEASE_SHA !== sourceSha) throw new Error('Release source SHA mismatch')
   const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8'))
-  const options = { directory: 'out', manifestPath: 'release-bundle.json', sourceSha, edition, version }
+  const options = { directory: 'out', manifestPath: 'release-bundle.json', sourceSha, version }
   if (command === 'build') {
     fs.rmSync('out', { recursive: true, force: true })
     fs.rmSync(options.manifestPath, { force: true })
-    const env = { ...process.env, CHERRY_EDITION: edition, CHERRY_RELEASE_JS_ONLY: 'true' }
+    const env = { ...process.env, CHERRY_RELEASE_JS_ONLY: 'true' }
     for (const args of [
       ['exec', 'electron-vite', 'build'],
       ['run', 'build:utility-process']

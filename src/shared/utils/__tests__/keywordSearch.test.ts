@@ -96,6 +96,12 @@ describe('keywordSearch', () => {
       expect(regex.test('ana')).toBe(true)
     })
 
+    it('does not split a decomposed accented letter in whole-word mode', () => {
+      const regex = buildSingleKeywordRegex('cafe', matchMode)
+      expect(regex.test('cafe\u0301')).toBe(false)
+      expect(regex.test('cafe.')).toBe(true)
+    })
+
     it('CJK terms degrade to substring in whole-word mode', () => {
       const regex = buildSingleKeywordRegex('组合优于', matchMode)
       expect(regex.test('投资组合优于其他策略')).toBe(true)

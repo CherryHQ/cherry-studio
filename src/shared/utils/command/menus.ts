@@ -123,6 +123,21 @@ export class MenuRegistry {
 const REGISTERED_MENU_CONTRIBUTIONS: readonly RegisteredMenuContribution<CommandId>[] =
   MENU_CONTRIBUTIONS.map(registerMenuContribution)
 
+const STATIC_CONTRIBUTIONS_BY_LOCATION = new Map<MenuLocation, RegisteredMenuContribution<CommandId>[]>()
+for (const contribution of REGISTERED_MENU_CONTRIBUTIONS) {
+  const bucket = STATIC_CONTRIBUTIONS_BY_LOCATION.get(contribution.location)
+  if (bucket) {
+    bucket.push(contribution)
+  } else {
+    STATIC_CONTRIBUTIONS_BY_LOCATION.set(contribution.location, [contribution])
+  }
+}
+
 /** Resolve the built-in menu model for a location — pure, no exported instance (Invariant 1.2). */
-export const resolveMenu = (options: ResolveMenuOptions): ResolvedMenuModel<CommandId> =>
-  resolveContributions(REGISTERED_MENU_CONTRIBUTIONS, options)
+export const resolveMenu = (options: ResolveMenuOptions): ResolvedMenuModel<CommandId> => {
+  const contributions = STATIC_CONTRIBUTIONS_BY_LOCATION.get(options.location)
+  if (!contributions) {
+    return { location: options.location, items: [] }
+  }
+  return resolveContributions(contributions, options)
+}

@@ -17,10 +17,7 @@ describe('openAmdRegistration', () => {
   it('leaves sign-in and the entry link to Main instead of opening a page itself', async () => {
     await openAmdRegistration('qwen3-8-27b')
 
-    expect(request.mock.calls.map(([route]) => route)).toEqual([
-      'cherry_cloud.analytics.track',
-      'cherry_cloud.amd_entry.open'
-    ])
+    expect(request.mock.calls).toEqual([['cherry_cloud.amd_entry.open', { modelId: 'qwen3-8-27b' }]])
     expect(toast.error).not.toHaveBeenCalled()
   })
 

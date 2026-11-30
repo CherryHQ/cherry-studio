@@ -1,4 +1,4 @@
-import { Folder, FolderOpen, Plus } from 'lucide-react'
+import { Folder, FolderOpen, Monitor, Plus } from 'lucide-react'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -92,6 +92,7 @@ import {
   getSidebarShortcutResourceIds,
   SIDEBAR_SHORTCUT_PROVIDER_IDS
 } from '@renderer/utils/sidebar'
+import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import { classifyTurn } from '@shared/ai/transport'
@@ -159,7 +160,9 @@ type SessionsProps = ControlledSessionsProps
 const logger = loggerService.withContext('AgentSessions')
 
 function isAgentSessionBusy(sessionId: string): boolean {
-  const entry = cacheService.getShared(`topic.stream.statuses.${buildAgentSessionTopicId(sessionId)}` as const)
+  const topicId =
+    cacheService.getShared(AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(sessionId)) ?? buildAgentSessionTopicId(sessionId)
+  const entry = cacheService.getShared(`topic.stream.statuses.${topicId}` as const)
   const flags = classifyTurn(entry?.status)
   return flags.isStreamLive || flags.isAwaitingApproval || (entry?.awaitingApprovalAnchors?.length ?? 0) > 0
 }
@@ -1347,6 +1350,7 @@ const Sessions = ({
             <Tooltip title={t('common.more')} delay={500}>
               <AgentGroupMoreMenu
                 agentId={agentGroupId}
+                isLocalAgent={!!agentById.get(agentGroupId)?.localRuntime}
                 assistantIconType={assistantIconType}
                 deleteAgentDisabled={deletingAgentId !== null}
                 deleteSessionsOnly={isProtectedBuiltinAgentRole(
@@ -1466,6 +1470,23 @@ const Sessions = ({
     [agentById, createSessionSeedIndex, creatingSession, requestCreateSessionFromSeed, t]
   )
 
+  const getGroupHeaderLabelSuffix = useCallback(
+    (group: ResourceListGroup) => {
+      if (displayMode !== 'agent') return null
+      const agentId = getAgentIdFromSessionGroupId(group.id)
+      if (!agentId || agentById.get(agentId)?.type !== 'local') return null
+      return (
+        <Monitor
+          size={12}
+          className="shrink-0 text-foreground-tertiary"
+          role="img"
+          aria-label={t('local_agents.badge')}
+        />
+      )
+    },
+    [agentById, displayMode, t]
+  )
+
   const getGroupHeaderIcon = useCallback(
     (group: ResourceListGroup, context: { collapsed: boolean }) => {
       if (group.id === SESSION_PINNED_GROUP_ID) return undefined
@@ -1524,6 +1545,20 @@ const Sessions = ({
     [displayMode, t]
   )
 
+  const hasGroupHeaderContextMenu = useCallback(
+    (group: ResourceListGroup) => {
+      if (group.id === SESSION_PINNED_GROUP_ID) return false
+      if (displayMode === 'agent') {
+        const agentId = getAgentIdFromSessionGroupId(group.id)
+        return Boolean(agentId && agentById.has(agentId))
+      }
+      if (displayMode !== 'workdir') return false
+      const workdirPath = workdirDisplay.pathByGroupId.get(group.id) ?? getWorkdirPathFromSessionGroupId(group.id)
+      return Boolean(workdirPath)
+    },
+    [agentById, displayMode, workdirDisplay]
+  )
+
   const getGroupHeaderContextMenu = useCallback(
     (group: ResourceListGroup) => {
       if (group.id === SESSION_PINNED_GROUP_ID) return null
@@ -1534,6 +1569,7 @@ const Sessions = ({
 
         const actionContext: AgentGroupActionContext = {
           agentId,
+          isLocalAgent: !!agentById.get(agentId)?.localRuntime,
           assistantIconType,
           deleteAgentDisabled: deletingAgentId !== null,
           deleteSessionsOnly: isProtectedBuiltinAgentRole(agentById.get(agentId)?.configuration?.builtin_role),
@@ -1656,7 +1692,9 @@ const Sessions = ({
       groupLoadStep={Number.POSITIVE_INFINITY}
       getSectionHeaderAction={getSectionHeaderAction}
       getGroupHeaderAction={getGroupHeaderAction}
+      hasGroupHeaderContextMenu={hasGroupHeaderContextMenu}
       getGroupHeaderContextMenu={getGroupHeaderContextMenu}
+      getGroupHeaderLabelSuffix={getGroupHeaderLabelSuffix}
       getGroupHeaderIcon={getGroupHeaderIcon}
       isGroupHeaderIconVisible={isGroupHeaderIconVisible}
       getGroupHeaderTooltip={getGroupHeaderTooltip}
