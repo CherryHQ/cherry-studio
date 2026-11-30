@@ -552,4 +552,67 @@ describe('NotificationCenter bulk actions and unread-only filter', () => {
     await user.click(unreadOnlySwitch)
     expect(await screen.findByRole('button', { name: 'Read item' })).toBeVisible()
   })
+
+  it('returns the row unchecked after mark-all-read hides it under Unread only', async () => {
+    setupNotificationStore([makeRecord('11111111-1111-4111-8111-111111111111', 'Unread item')])
+
+    const user = userEvent.setup()
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <NotificationCenterProvider>
+          <NotificationCenterButton />
+        </NotificationCenterProvider>
+      </SWRConfig>
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Notifications' }))
+    const unreadOnlySwitch = screen.getByRole('switch', { name: 'Unread only' })
+    await user.click(unreadOnlySwitch)
+    await user.click(await screen.findByRole('checkbox', { name: 'Select Unread item' }))
+    expect(screen.getByText('1 selected')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Mark all as read' }))
+    expect(await screen.findByText('No unread notifications')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Unread item' })).not.toBeInTheDocument()
+
+    await user.click(unreadOnlySwitch)
+    expect(await screen.findByRole('button', { name: 'Unread item' })).toBeVisible()
+    expect(screen.getByRole('checkbox', { name: 'Select Unread item' })).not.toBeChecked()
+    expect(screen.queryByText(/\d+ selected/)).not.toBeInTheDocument()
+  })
+
+  it('keeps release details visible after marking the row read until it is collapsed', async () => {
+    const releaseNotes = 'Full release details'
+    setupNotificationStore([
+      makeRecord('11111111-1111-4111-8111-111111111111', 'Release notification', {
+        kind: 'release',
+        target: { kind: 'release', version: '2.0.0', releaseNotes }
+      })
+    ])
+
+    const user = userEvent.setup()
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <NotificationCenterProvider>
+          <NotificationCenterButton />
+        </NotificationCenterProvider>
+      </SWRConfig>
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Notifications' }))
+    await user.click(screen.getByRole('switch', { name: 'Unread only' }))
+    const releaseRow = await screen.findByRole('button', { name: 'Release notification', expanded: false })
+    expect(releaseRow).toHaveAccessibleDescription('Unread')
+    await user.click(releaseRow)
+
+    const expandedRow = await screen.findByRole('button', { name: 'Release notification', expanded: true })
+    await waitFor(() => expect(expandedRow).not.toHaveAttribute('aria-describedby'))
+    expect(expandedRow).toBeVisible()
+    expect(await screen.findByText(releaseNotes)).toBeVisible()
+
+    await user.click(expandedRow)
+    expect(await screen.findByText('No unread notifications')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Release notification' })).not.toBeInTheDocument()
+    expect(screen.queryByText(releaseNotes)).not.toBeInTheDocument()
+  })
 })

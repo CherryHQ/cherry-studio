@@ -46,6 +46,7 @@ function NotificationItem({
   selected,
   selectionDisabled = false,
   onToggleSelect,
+  onReadExpansionChange,
   onNavigate,
   onDismiss
 }: {
@@ -54,6 +55,7 @@ function NotificationItem({
   selected: boolean
   selectionDisabled?: boolean
   onToggleSelect: (id: string, selected: boolean) => void
+  onReadExpansionChange: (id: string, open: boolean) => void
   onNavigate: () => void
   onDismiss: () => void
 }) {
@@ -102,16 +104,20 @@ function NotificationItem({
   const canUpdate = release && appUpdateState.available && appUpdateState.info?.version === release.version
 
   const activate = async () => {
+    const openingUnread = expandable && !expanded && record.readAt === null
     setActivating(true)
+    if (openingUnread) onReadExpansionChange(record.id, true)
     try {
       if (expandable) {
         if (record.readAt === null) await markRead({ params: { id: record.id }, body: { read: true } })
         setExpanded(!expanded)
+        if (expanded) onReadExpansionChange(record.id, false)
       } else {
         await ipcApi.request('notification.activate', { id: record.id })
         onNavigate()
       }
     } catch (error) {
+      if (openingUnread) onReadExpansionChange(record.id, false)
       logger.error('Failed to activate notification', error as Error)
       toast.error(t('notification.center.activation_failed'))
     } finally {
@@ -263,6 +269,7 @@ function NotificationList({
   const selectAllId = useId()
   const unreadOnlyId = useId()
   const [unreadOnly, setUnreadOnly] = useState(false)
+  const [expandedUnreadIds, setExpandedUnreadIds] = useState<Set<string>>(() => new Set())
   const [prevRequestedId, setPrevRequestedId] = useState(requestedId)
   if (requestedId !== prevRequestedId) {
     setPrevRequestedId(requestedId)
@@ -307,8 +314,23 @@ function NotificationList({
         (a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id)
       )
     : items
-  const visibleItems = unreadOnly ? allItems.filter((item) => item.readAt === null) : allItems
+  if (expandedUnreadIds.size > 0) {
+    // Rows whose requested status changes remount with their initial expansion.
+    const loadedExpandedIds = new Set(
+      allItems
+        .filter(({ id }) => expandedUnreadIds.has(id) && (id === requestedId) === (id === prevRequestedId))
+        .map(({ id }) => id)
+    )
+    if (loadedExpandedIds.size < expandedUnreadIds.size) setExpandedUnreadIds(loadedExpandedIds)
+  }
+  const visibleItems = unreadOnly
+    ? allItems.filter((item) => item.readAt === null || expandedUnreadIds.has(item.id))
+    : allItems
   const selectedVisibleIds = visibleItems.filter((item) => selectedIds.has(item.id)).map((item) => item.id)
+  if (unreadOnly && selectedIds.size > 0) {
+    const nextSelectedIds = new Set(selectedVisibleIds)
+    if (nextSelectedIds.size < selectedIds.size) setSelectedIds(nextSelectedIds)
+  }
   const selectedUnreadIds = visibleItems
     .filter((item) => selectedIds.has(item.id) && item.readAt === null)
     .map((item) => item.id)
@@ -332,15 +354,15 @@ function NotificationList({
     })
   }
 
-  const handleUnreadOnlyChange = (nextUnreadOnly: boolean) => {
-    setUnreadOnly(nextUnreadOnly)
-    if (nextUnreadOnly) {
-      const unreadIds = new Set(allItems.filter((item) => item.readAt === null).map((item) => item.id))
-      setSelectedIds((prev) => {
-        const next = new Set([...prev].filter((id) => unreadIds.has(id)))
-        return next.size === prev.size ? prev : next
-      })
-    }
+  const handleReadExpansionChange = (id: string, open: boolean) => {
+    if (open && !unreadOnly) return
+    setExpandedUnreadIds((prev) => {
+      if (prev.has(id) === open) return prev
+      const next = new Set(prev)
+      if (open) next.add(id)
+      else next.delete(id)
+      return next
+    })
   }
 
   const handleDismissItem = (id: string) => {
@@ -419,7 +441,7 @@ function NotificationList({
             size="xs"
             checked={unreadOnly}
             disabled={bulkBusy}
-            onCheckedChange={handleUnreadOnlyChange}
+            onCheckedChange={setUnreadOnly}
           />
         </div>
       </div>
@@ -483,6 +505,7 @@ function NotificationList({
               selected={selectedIds.has(record.id)}
               selectionDisabled={bulkBusy}
               onToggleSelect={handleToggleItem}
+              onReadExpansionChange={handleReadExpansionChange}
               onNavigate={onNavigate}
               onDismiss={() => handleDismissItem(record.id)}
             />
