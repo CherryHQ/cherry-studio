@@ -100,6 +100,26 @@ describe('VertexAiSettings location editable combobox', () => {
     expect(input).toHaveFocus()
   })
 
+  it('clears the highlighted preset when the text is edited, so Enter keeps the custom location', async () => {
+    const user = userEvent.setup()
+    render(<VertexAiSettings providerId="vertexai" />)
+    const input = locationInput()
+    await user.click(input)
+
+    await user.keyboard('{ArrowDown}')
+    const options = screen.getAllByRole('option')
+    expect(input).toHaveAttribute('aria-activedescendant', options[0].id)
+
+    await user.clear(input)
+    await user.type(input, 'europe-west4')
+    // Editing the text drops the highlight...
+    expect(input).not.toHaveAttribute('aria-activedescendant')
+    // ...so Enter keeps its input meaning instead of saving the old highlighted preset.
+    await user.keyboard('{Enter}')
+    expect(input).toHaveValue('europe-west4')
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+  })
+
   it('opens with ArrowDown when closed and closes on Escape without leaving the field', async () => {
     const user = userEvent.setup()
     render(<VertexAiSettings providerId="vertexai" />)

@@ -446,6 +446,9 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
                 onChange={(e) => {
                   markDraftDirty()
                   setLocalLocation(e.target.value)
+                  // Typing replaces the highlighted preset as the entry's meaning, so Enter must not
+                  // still pick it up and overwrite the custom text.
+                  setActiveLocationIndex(-1)
                 }}
                 onClick={() => setDropdownOpen(true)}
                 onFocus={() => {
