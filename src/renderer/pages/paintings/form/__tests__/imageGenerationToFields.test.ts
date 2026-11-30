@@ -21,6 +21,26 @@ function staticOptions(item: BaseConfigItem | undefined): OptionItem[] {
  * regression in the dispatcher fails here before reaching the painting page.
  */
 describe('imageGenerationToFields', () => {
+  it.each([
+    { options: ['auto', '1024x1024'], expected: 'auto', render: 'chips' as const },
+    { options: ['auto', '1024x1024'], expected: 'auto', render: undefined },
+    { options: ['1024x1024'], expected: '1024x1024', render: 'chips' as const }
+  ])('selects $expected by default for $options with render=$render', ({ options, expected, render }) => {
+    const fields = imageGenerationToFields({
+      modes: {
+        generate: {
+          supports: {
+            size: { type: 'enum', options, default: '1024x1024', render },
+            quality: { type: 'enum', options: ['auto', 'high'], default: 'high' }
+          }
+        }
+      }
+    })
+
+    expect(fields.find(({ key }) => key === 'size')?.initialValue).toBe(expected)
+    expect(fields.find(({ key }) => key === 'quality')?.initialValue).toBe('high')
+  })
+
   it.each(['gpt-image-2-6-flare', 'gpt-image-2-6-sunburst'])(
     'renders actionable generation and edit controls from the bundled catalog for %s',
     (id) => {

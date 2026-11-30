@@ -184,6 +184,9 @@ registryOverride.imageGeneration  ??  presetModel.imageGeneration  ??  null   //
 
 3. **Label** — `KEY_LABELS` (same file) maps each `CanonicalParamKey` → i18n title/tooltip (exhaustive over the key set).
 
+A `size` enum that offers `auto` defaults to Auto in Paintings. Other fields
+use their registry defaults.
+
 Form edits write into **`painting.params`** — a flat canonical-keyed bag. Defaults
 are committed when the model is selected by `computeModelFieldReset`
 ([`.../utils/computeModelFieldReset.ts`](../../../../src/renderer/pages/paintings/utils/computeModelFieldReset.ts)).
