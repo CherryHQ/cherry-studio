@@ -1,4 +1,6 @@
+import { access } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { app } from 'electron'
@@ -38,6 +40,23 @@ export async function readLlamaGpuMemory(backend: LlamaAcceleration | undefined)
 
 let detection: Promise<LlamaAcceleration | undefined> | undefined
 
+/** The pinned Windows CUDA backends link against cuBLAS 13 or CUDA 12. The upstream driver probe also accepts CUDA 11. */
+export async function hasWindowsCudaLibraries(): Promise<boolean> {
+  const dirs = [path.dirname(process.execPath), ...(process.env.PATH ?? '').split(path.delimiter)]
+  if (process.env.SystemRoot) dirs.push(path.join(process.env.SystemRoot, 'System32'))
+  const searchPaths = dirs.filter((dir) => path.isAbsolute(dir))
+  const has = (dll: string) =>
+    Promise.any(searchPaths.map((dir) => access(path.join(dir, dll)))).then(
+      () => true,
+      () => false
+    )
+  const [cuda13, cuda12] = await Promise.all([
+    Promise.all(['cublas64_13.dll', 'cublasLt64_13.dll'].map(has)),
+    Promise.all(['cublas64_12.dll', 'cublasLt64_12.dll', 'cudart64_12.dll'].map(has))
+  ])
+  return cuda13.every(Boolean) || cuda12.every(Boolean)
+}
+
 export function selectCpuFallback(): void {
   selected = undefined
   detection = Promise.resolve(undefined)
@@ -57,7 +76,8 @@ export function detectLlamaAcceleration(): Promise<LlamaAcceleration | undefined
       const entry = createRequire(application.getPath('app.root') + '/').resolve('node-llama-cpp')
       const api: typeof LlamaApi = await import(pathToFileURL(entry).href)
       const supported = await api.getLlamaGpuTypes('supported')
-      if (nvidia && supported.includes('cuda')) return 'cuda'
+      if (nvidia && supported.includes('cuda') && (process.platform !== 'win32' || (await hasWindowsCudaLibraries())))
+        return 'cuda'
       if (supported.includes('vulkan')) return 'vulkan'
       return undefined
     })
