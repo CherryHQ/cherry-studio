@@ -64,6 +64,8 @@ export function ModelSelectorRow({
         selected && 'bg-accent/70 text-accent-foreground',
         !selected && !disabled && focused && 'bg-accent/60',
         !selected && !disabled && !focused && 'text-foreground hover:bg-accent/60',
+        // Focus stays in the search input (aria-activedescendant); forced colors drop the fill, so outline the row.
+        !disabled && focused && 'forced-colors:outline-2',
         disabled && 'cursor-not-allowed text-muted-foreground opacity-50',
         className,
         rootClassName
