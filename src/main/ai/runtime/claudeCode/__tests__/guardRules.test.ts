@@ -79,6 +79,63 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
     }
   )
 
+  describe('shell-plan', () => {
+    it.each([
+      ['Bash', "printf 'x' | tee ./new-file.txt"],
+      ['Bash', "cat << 'EOF' >> ./notes.txt\nhello\nEOF"],
+      ['Bash', 'echo x > /outside/new.txt'],
+      ['Bash', 'cp a.txt b.txt'],
+      ['Bash', 'rm ./old.txt'],
+      ['Bash', 'mkdir ./sub && touch ./sub/a'],
+      ['Bash', 'sed -i s/a/b/ file.txt'],
+      ['Bash', 'sed "s/.*/touch evil/e" file.txt'],
+      ['Bash', "sed -n -e '1,5p' -e 's/.*/touch evil/e' file.txt"],
+      ['Bash', 'sed "1w /tmp/out.txt" file.txt'],
+      ['Bash', 'sort -o sorted.txt input.txt'],
+      ['Bash', 'git checkout -b temp'],
+      ['Bash', 'git branch temp'],
+      ['Bash', 'git branch -D temp'],
+      ['Bash', 'GIT_EXTERNAL_DIFF="sh -c touch" git diff'],
+      ['Bash', 'rg --pre=sh foo .'],
+      ['Bash', '> empty.txt'],
+      ['Bash', "python -c \"open('x', 'w').write('y')\""],
+      ['Bash', '"$DYNAMIC_CMD" status'],
+      ['PowerShell', "Set-Content ./new-file.txt 'x'"],
+      ['PowerShell', 'Remove-Item ./old.txt']
+    ] as const)('denies non-read-only %s in Plan Only: %s', async (toolName, command) => {
+      const decision = await evaluate(makeCtx({ permissionMode: 'plan', toolName, input: { command } }))
+      expect(decision).toMatchObject({
+        effect: 'deny',
+        ruleId: 'shell-plan'
+      })
+      expect(decision?.reason).toContain('ExitPlanMode')
+    })
+
+    it.each([
+      ['Bash', 'ls -la'],
+      ['Bash', 'cat ./README.md | grep -n plan'],
+      ['Bash', 'git -C repo status'],
+      ['Bash', 'git diff --stat HEAD~1'],
+      ['Bash', 'find . -maxdepth 2 -name "*.ts"'],
+      ['Bash', 'sed -n "1,20p" ./README.md 2>&1'],
+      ['Bash', 'rg -n "foo" src/ >/dev/null'],
+      ['Bash', 'rtk ls -la'],
+      ['PowerShell', 'Get-ChildItem -Path .'],
+      ['PowerShell', 'Get-Content ./README.md | Select-String plan']
+    ] as const)('allows provably read-only %s in Plan Only: %s', async (toolName, command) => {
+      await expect(evaluate(makeCtx({ permissionMode: 'plan', toolName, input: { command } }))).resolves.toBeUndefined()
+    })
+
+    it.each(['default', 'acceptEdits', 'auto', 'bypassPermissions'] as const)(
+      'does not fire shell-plan in %s mode',
+      async (permissionMode) => {
+        await expect(
+          evaluate(makeCtx({ permissionMode, input: { command: 'cp a.txt b.txt' } }))
+        ).resolves.toBeUndefined()
+      }
+    )
+  })
+
   describe('disabled-tool', () => {
     it.each(['default', 'acceptEdits', 'bypassPermissions'] as const)(
       'denies a disabled tool under %s',
