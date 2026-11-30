@@ -140,7 +140,7 @@ export const PROVIDERS: Provider[] = [
   p_comfyui,
   p_mimo,
   p_zai,
-  p_minimax_global,,
+  p_minimax_global,
   p_commandcode,
   p_seb_ai
 ]
