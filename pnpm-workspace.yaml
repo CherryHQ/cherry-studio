@@ -20,6 +20,11 @@ packageExtensions:
       devlop: "1.1.0"
 
 overrides:
+  # remend 1.3.0 treats a backslash-escaped backtick inside a code span as escaped, so a
+  # trailing-backslash inline code span is completed with a stray backtick while streaming (#25959).
+  # 1.4.0 rewrote code-region detection against CommonMark; 1.5.x regresses balanced bold
+  # followed by full-width text (appends a stray "**"), so stay on 1.4.0.
+  remend: "1.4.0"
   # Linux x64 must stay usable without AVX/AVX2; the fork's prebuilt vec0.so requires them (#22048).
   "@aiany/sqlite-vec-linux-x64": "npm:sqlite-vec-linux-x64@0.1.9"
   picomatch: "4.0.4"

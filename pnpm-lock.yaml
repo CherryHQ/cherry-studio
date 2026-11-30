@@ -186,6 +186,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  remend: 1.4.0
   '@aiany/sqlite-vec-linux-x64': npm:sqlite-vec-linux-x64@0.1.9
   picomatch: 4.0.4
   concurrently>shell-quote: 1.12.0
@@ -1058,7 +1059,7 @@ importers:
         version: 1.0.5
       '@viz-js/viz':
         specifier: ^3.14.0
-        version: 3.24.0
+        version: 3.31.0
       '@vscode/tree-sitter-wasm':
         specifier: 0.3.1
         version: 0.3.1
@@ -1289,7 +1290,7 @@ importers:
         version: 7.0.8
       ipaddr.js:
         specifier: ^2.2.0
-        version: 2.3.0
+        version: 2.5.0
       isbinaryfile:
         specifier: 5.0.7
         version: 5.0.7
@@ -1767,7 +1768,7 @@ importers:
     dependencies:
       zod:
         specifier: ^4.1.5
-        version: 4.4.3
+        version: 4.6.6
     devDependencies:
       '@types/node':
         specifier: ^24.10.4
@@ -2654,7 +2655,7 @@ importers:
         version: 2.8.2
       zod:
         specifier: ^4.1.5
-        version: 4.4.3
+        version: 4.6.6
     devDependencies:
       '@aiden0z/pptx-renderer':
         specifier: 1.2.2
@@ -2851,7 +2852,7 @@ importers:
         version: 24.10.4
       tsdown:
         specifier: ^0.22.14
-        version: 0.22.14(oxc-resolver@11.21.2)(tsx@4.21.0)(typescript@5.9.3)(unrun@0.2.27(@emnapi/core@1.9.2)(@emnapi/runtime@1.9.2))
+        version: 0.22.14(oxc-resolver@11.21.2)(tsx@4.21.0)(typescript@5.9.3)(unrun@0.2.27(@emnapi/core@1.11.2)(@emnapi/runtime@1.11.3))
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -10138,9 +10139,6 @@ packages:
   '@viz-js/lang-dot@1.0.5':
     resolution: {integrity: sha512-HgyvqwAZZ4caRoJSv+7fj5GjysmM8+sKQcf0J3mRKAAyNowcI1BFJo4trZ/3XonG6RVmTH+EiSLgMN8OdfBYWQ==}
 
-  '@viz-js/viz@3.24.0':
-    resolution: {integrity: sha512-sTRz2cFN6PwICVC7GVlF2aYNAZ/LwF7Y1mp3B+8LXQ7otyHrzQYSzNBwJ4lctL/aS3x97ppw59z6zIW+wPs6bQ==}
-
   '@viz-js/viz@3.31.0':
     resolution: {integrity: sha512-r7zlQdRvcwvIpjHGgs+KNWHeE/P5/Dq7k8ZAKaMCbZqomxCBJV78gVuQYaHzFVca+kB0mX0fMW9UFevCOBG50A==}
 
@@ -12922,10 +12920,6 @@ packages:
     resolution: {integrity: sha512-0KI/607xoxSToH7GjN1FfSbLoU0+btTicjsQSWQlh/hZykN8KpmMf7uYwPW3R+akZ6R/w18ZlXSHBYXiYUPO3g==}
     engines: {node: '>= 0.10'}
 
-  ipaddr.js@2.3.0:
-    resolution: {integrity: sha512-Zv/pA+ciVFbCSBBjGfaKUya/CcGmUHzTydLMaTwrUUEM2DIEO3iZvueGxmacvmN50fGpGVKeTXpb2LcYQxeVdg==}
-    engines: {node: '>= 10'}
-
   ipaddr.js@2.5.0:
     resolution: {integrity: sha512-aq+t5NAc+cS6rZQQVWC2x98CPqGtKKTMDd4Gaodv0wShnItdKg/51djkGJ1hqH+Oy0ivDftCbSLCQob8zso01w==}
     engines: {node: '>= 10'}
@@ -15292,8 +15286,8 @@ packages:
   remark@15.0.1:
     resolution: {integrity: sha512-Eht5w30ruCXgFmxVUSlNWQ9iiimq07URKeFS3hNc8cUWy1llX4KDWfyEDZRycMc+znsN9Ux5/tJ/BFdgdOwA3A==}
 
-  remend@1.3.0:
-    resolution: {integrity: sha512-iIhggPkhW3hFImKtB10w0dz4EZbs28mV/dmbcYVonWEJ6UGHHpP+bFZnTh6GNWJONg5m+U56JrL+8IxZRdgWjw==}
+  remend@1.4.0:
+    resolution: {integrity: sha512-mHiYhhwphs1IgIZmkToKLwJn0U99IjPXuutkA2acrNcG0vlEq2G4TGnd2eT0saIHwh2KjaCpvleHcsd5SAz96A==}
 
   remove-markdown@0.6.2:
     resolution: {integrity: sha512-EijDXJZbzpGbQBd852ViUzcqgpMujthM+SAEHiWCMcZonRbZ+xViWKLJA/vrwbDwYdxrs1aFDjpBhcGrZoJRGA==}
@@ -17050,12 +17044,6 @@ snapshots:
   '@agentclientprotocol/sdk@0.26.0(zod@3.25.76)':
     dependencies:
       zod: 3.25.76
-
-  '@agentclientprotocol/sdk@2.4.0(@modelcontextprotocol/server@2.4.0)(zod@4.4.3)':
-    dependencies:
-      zod: 4.4.3
-    optionalDependencies:
-      '@modelcontextprotocol/server': 2.4.0
 
   '@agentclientprotocol/sdk@2.4.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.6)':
     dependencies:
@@ -20244,7 +20232,7 @@ snapshots:
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
       express: 5.2.1(supports-color@10.2.2)
-      express-rate-limit: 8.2.2(express@5.2.1(supports-color@8.1.1))
+      express-rate-limit: 8.2.2(express@5.2.1(supports-color@10.2.2))
       hono: 4.12.25
       jose: 6.1.3
       json-schema-typed: 8.0.2
@@ -24802,8 +24790,6 @@ snapshots:
       '@lezer/lr': 1.4.5
       '@lezer/xml': 1.0.6
 
-  '@viz-js/viz@3.24.0': {}
-
   '@viz-js/viz@3.31.0': {}
 
   '@vscode/tree-sitter-wasm@0.3.1': {}
@@ -28077,8 +28063,6 @@ snapshots:
 
   ipaddr.js@1.9.1: {}
 
-  ipaddr.js@2.3.0: {}
-
   ipaddr.js@2.5.0: {}
 
   is-alphabetical@1.0.4: {}
@@ -30972,7 +30956,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  remend@1.3.0: {}
+  remend@1.4.0: {}
 
   remove-markdown@0.6.2: {}
 
@@ -31586,7 +31570,7 @@ snapshots:
       remark-gfm: 4.0.1(supports-color@8.1.1)
       remark-parse: 11.0.0(supports-color@8.1.1)
       remark-rehype: 11.1.2
-      remend: 1.3.0
+      remend: 1.4.0
       shiki: 4.5.0
       tailwind-merge: 3.4.0
       unified: 11.0.5
