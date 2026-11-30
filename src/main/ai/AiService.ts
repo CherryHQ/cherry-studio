@@ -114,7 +114,7 @@ import { installProviderUserAgentInterceptor } from './utils/customFetch'
 import { type SplitImageParams, splitParamValues } from './utils/imageOptions'
 import { normalizeImageEditInputs } from './utils/normalizeImageEditInputs'
 import { routeToEndpoint } from './utils/provider'
-import { createAiUsageCaptureContext } from './utils/usageCapture'
+import { createAiUsageCaptureContext, resolveUsageFreeQuota } from './utils/usageCapture'
 
 const logger = loggerService.withContext('AiService')
 
@@ -227,7 +227,12 @@ function createCaptureContext(input: {
             input.provider,
             model,
             resolveEffectiveEndpoint(input.provider, input.model).baseUrl
-          )
+          ),
+        isFreeQuota: resolveUsageFreeQuota({
+          providerId: provider.id,
+          modelId,
+          hasCustomPricing: model.hasCustomPricing
+        })
       }).pricingSnapshot
     } catch (error) {
       logger.warn('Could not capture invocation pricing', { error })
