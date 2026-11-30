@@ -11,6 +11,7 @@ import { isGatewayRoutableModel, isPublicGatewayRoutableModel, stripClaudeContex
 import { isAgentOnlyProvider, isExternalCliProvider, isLoginBasedProvider } from '@shared/utils/provider'
 
 const logger = loggerService.withContext('ApiGatewayModels')
+const CLOUD_CATALOG_WAIT_MS = 1_000
 
 /**
  * OpenAI `/v1/models`-shaped model entry surfaced by the gateway. Defined locally —
@@ -49,12 +50,21 @@ function gatewayModelError(message: string, status: number): Error & { status: n
 }
 
 async function getEntitledCherryCloudModelIds(): Promise<Set<UniqueModelId>> {
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const { entitledModelIds } = await application.get('CherryCloudService').syncEntitledModelsIfStale()
-    return new Set(entitledModelIds)
+    const sync = application.get('CherryCloudService').syncEntitledModelsIfStale()
+    const result = await Promise.race([
+      sync,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(resolve, CLOUD_CATALOG_WAIT_MS, undefined)
+      })
+    ])
+    return new Set(result?.entitledModelIds)
   } catch (error) {
     logger.warn('Failed to check Cherry Cloud gateway model access', error as Error)
     return new Set()
+  } finally {
+    clearTimeout(timer)
   }
 }
 

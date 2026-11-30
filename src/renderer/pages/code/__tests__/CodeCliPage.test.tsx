@@ -1,8 +1,10 @@
 import { mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { mockUseQuery } from '@test-mocks/renderer/useDataApi'
-import { render, screen, within } from '@testing-library/react'
+import { render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { PropsWithChildren } from 'react'
+import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ipcApi } from '@renderer/ipc'
@@ -14,6 +16,7 @@ import { getCliConfigTargets } from '@shared/utils/cliConfig'
 
 import { LocalAgentCliConfig } from '../components/LocalAgentCliConfig'
 import { ManagedLocalAgentDetails } from '../components/ManagedLocalAgentDetails'
+import { useManagedLocalAgentDetails } from '../hooks/useManagedLocalAgentDetails'
 
 vi.mock('@renderer/components/LazyCodeEditor', () => ({
   LazyCodeEditor: ({ value }: { value: string }) => <textarea aria-label="config" value={value} readOnly />
@@ -41,10 +44,15 @@ const model = {
   isHidden: false
 }
 
+function WithIsolatedSwrCache({ children }: PropsWithChildren) {
+  return <SWRConfig value={{ provider: () => new Map() }}>{children}</SWRConfig>
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   MockUseCacheUtils.resetMocks()
   mockPreferenceState.set('feature.code_cli.configs', {})
+  mockPreferenceState.set('chat.default_model_id', null)
   const providers = [
     {
       id: 'deepseek',
@@ -89,6 +97,42 @@ beforeEach(() => {
 describe('managed local Agent details', () => {
   afterEach(() => vi.restoreAllMocks())
 
+  it('waits for Cloud entitlement before enabling OpenClaw launch with a Cloud default model', async () => {
+    const cloudId = `${CHERRY_CLOUD_PROVIDER_ID}::cloud-default` as const
+    mockPreferenceState.set('chat.default_model_id', cloudId)
+    const query = mockUseQuery.getMockImplementation()!
+    mockUseQuery.mockImplementation((path, options) => {
+      const result = query(path, options)
+      if (path === '/providers') {
+        return {
+          ...result,
+          data: [{ id: CHERRY_CLOUD_PROVIDER_ID, name: 'CherryAI', isEnabled: true, apiKeys: [] }] as never
+        }
+      }
+      if (path === '/models') {
+        return { ...result, data: [{ ...model, providerId: CHERRY_CLOUD_PROVIDER_ID, id: cloudId }] as never }
+      }
+      return result
+    })
+    const receipt = Promise.withResolvers<unknown>()
+    vi.mocked(ipcApi.request).mockImplementation(async (route) =>
+      route === 'cherry_cloud.account.get' ? receipt.promise : { success: true }
+    )
+    const { result } = renderHook(() => useManagedLocalAgentDetails(CodeCli.OPENCLAW), {
+      wrapper: WithIsolatedSwrCache
+    })
+
+    expect(result.current.webUi.canLaunch).toBe(false)
+    receipt.resolve({
+      status: { scopeId: 'openclaw-default-model' },
+      models: {
+        freshness: 'fresh',
+        value: { entitledModelIds: [cloudId], availableModelIds: { agent: [], general: [] } }
+      }
+    })
+    await waitFor(() => expect(result.current.webUi.canLaunch).toBe(true))
+  })
+
   it('exposes the native settings file declared by each file-backed model preset', () => {
     const missing = LOCAL_CLI_AGENT_PRESETS.flatMap(({ id, modelConfig }) => {
       if (!modelConfig) return []
@@ -122,7 +166,7 @@ describe('managed local Agent details', () => {
     expect(list.queryByRole('button', { name: /DeepSeek Pro/ })).toBeNull()
   })
 
-  it.each([CodeCli.OPENCLAW, CodeCli.DEEPSEEK_HARNESS])(
+  it.each([CodeCli.OPENCLAW, CodeCli.DEEPSEEK_HARNESS] as const)(
     'keeps the saved unavailable Cloud model disabled for %s',
     async (tool) => {
       vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(320)
@@ -181,7 +225,8 @@ describe('managed local Agent details', () => {
           onNavigate={vi.fn()}
           onCancelNavigation={vi.fn()}
           onSaved={vi.fn()}
-        />
+        />,
+        { wrapper: WithIsolatedSwrCache }
       )
       const list = within(screen.getByRole('region', { name: '模型' }))
       expect(await list.findByRole('button', { name: /Available Cloud/ })).toBeEnabled()

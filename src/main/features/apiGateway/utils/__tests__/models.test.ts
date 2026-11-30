@@ -353,5 +353,25 @@ describe('api gateway model listing', () => {
       mocks.syncEntitledModelsIfStale.mockRejectedValue(new Error('Cloud unavailable'))
       expect((await getModels()).data.map((model) => model.id)).toEqual(['openai:gpt-4o'])
     })
+
+    it('returns other providers within one second even while the Cloud sync is pending', async () => {
+      vi.useFakeTimers()
+      try {
+        const sync = Promise.withResolvers<{ entitledModelIds: string[] }>()
+        mocks.syncEntitledModelsIfStale.mockReturnValue(sync.promise)
+        const response = getModels()
+
+        await vi.advanceTimersByTimeAsync(1_000)
+        await expect(Promise.race([response, Promise.resolve(null)])).resolves.toEqual({
+          object: 'list',
+          data: [expect.objectContaining({ id: 'openai:gpt-4o' })]
+        })
+
+        sync.resolve({ entitledModelIds: [cloudModel.id] })
+        expect((await getModels()).data.map((model) => model.id)).toContain(`${CHERRY_CLOUD_PROVIDER_ID}:deepseek-free`)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 })

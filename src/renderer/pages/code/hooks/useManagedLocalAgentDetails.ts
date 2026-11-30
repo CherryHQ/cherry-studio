@@ -43,6 +43,7 @@ export function useManagedLocalAgentDetails(selectedCliTool: CodeCli.OPENCLAW | 
     gatewayModelsById,
     modelById,
     defaultGatewayModelId,
+    isDefaultGatewayModelLoading,
     isGatewayModelsLoading
   } = useConfigMetadata(selectedCliTool, providers, isProvidersLoading)
 
@@ -88,8 +89,13 @@ export function useManagedLocalAgentDetails(selectedCliTool: CodeCli.OPENCLAW | 
       ? savedModel
       : undefined
   const isDeepSeekHarnessTool = selectedCliTool === CodeCli.DEEPSEEK_HARNESS
+  const waitingForDefaultModel =
+    !isDeepSeekHarnessTool && !!defaultGatewayProvider && !hasSavedGatewayContext && isDefaultGatewayModelLoading
   const canLaunch =
-    !!enabledProvider && !unavailableSavedModel && (!isDeepSeekHarnessTool || !!enabledProviderConfig?.modelId)
+    !!enabledProvider &&
+    !unavailableSavedModel &&
+    !waitingForDefaultModel &&
+    (!isDeepSeekHarnessTool || !!enabledProviderConfig?.modelId)
   const configPanel = useConfigPanelController({
     selectedCliTool,
     currentProviderId,
@@ -184,7 +190,7 @@ export function useManagedLocalAgentDetails(selectedCliTool: CodeCli.OPENCLAW | 
       canLaunch,
       canStop: isDeepSeekHarnessTool || openClawGateway.canStop,
       running: webUi.running,
-      pending: webUi.launching || webUi.starting || webUi.stopping,
+      pending: (!webUi.running && waitingForDefaultModel) || webUi.launching || webUi.starting || webUi.stopping,
       onLaunch: () => {
         if (defaultGatewayProvider && !defaultGatewayConfig) configPanel.onToggleCurrent(defaultGatewayProvider)
         else void webUi.onLaunch()

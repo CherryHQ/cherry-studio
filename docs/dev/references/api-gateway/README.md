@@ -315,8 +315,9 @@ The runtime host resolves the active assistant message at request start. The
 internal listener accepts only those keys, sent in a header. The public listener
 rejects internal credentials. The public gateway lists enabled CherryAI subscription
 chat models granted by the current Cherry Cloud entitlement snapshot as
-`cherryai-subscription:<apiModelId>`. If the snapshot cannot be refreshed, the
-directory omits Cherry Cloud models. The provider checks entitlements before sending
+`cherryai-subscription:<apiModelId>`. If the snapshot refresh fails or takes
+longer than one second, the directory returns the other providers' models.
+The provider checks entitlements before sending
 requests, and the server enforces quota. Internal consumers still apply
 their feature-specific model selection rules. Gateway requests run without
 Cherry's retries or fallback models.

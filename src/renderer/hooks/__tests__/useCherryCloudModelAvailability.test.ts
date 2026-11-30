@@ -139,6 +139,7 @@ describe('useCherryCloudModelAvailability', () => {
     const { result } = renderHook(() => useCherryCloudModelAvailability(), { wrapper: wrapper() })
 
     expect(result.current.isAvailabilityReady).toBe(false)
+    expect(result.current.isAvailabilityLoading).toBe(true)
     expect(result.current.availabilityError).toBeUndefined()
   })
 
@@ -147,6 +148,7 @@ describe('useCherryCloudModelAvailability', () => {
     const { result } = renderHook(() => useCherryCloudModelAvailability(), { wrapper: wrapper() })
 
     await waitFor(() => expect(result.current.isAvailabilityReady).toBe(true))
+    expect(result.current.isAvailabilityLoading).toBe(false)
     expect(result.current.availabilityError).toBeUndefined()
   })
 
@@ -157,6 +159,7 @@ describe('useCherryCloudModelAvailability', () => {
 
     await waitFor(() => expect(result.current.availabilityError).toEqual(failure))
     expect(result.current.isAvailabilityReady).toBe(false)
+    expect(result.current.isAvailabilityLoading).toBe(false)
     expect(result.current.isModelHidden(cloud('deepseek-go'), true)).toBe(true)
   })
 

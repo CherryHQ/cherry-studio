@@ -10,7 +10,7 @@ import {
   isCliGatewayModel
 } from '@renderer/services/codeCliConfig'
 import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
-import type { Model } from '@shared/data/types/model'
+import { isUniqueModelId, type Model, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { type CodeCli, isApiGatewayProviderId } from '@shared/types/codeCli'
 
@@ -27,7 +27,13 @@ export function useConfigMetadata(selectedCliTool: CodeCli, providers: Provider[
   const isGatewayModelsLoading = isModelsLoading || isProvidersLoading
   const modelById = useMemo(() => new Map(allModels.map((m) => [m.id, m])), [allModels])
   const gatewayProviderIds = useMemo(() => getGatewayProviderIds(providers), [providers])
-  const { isModelEntitled } = useCherryCloudModelAvailability(gatewayProviderIds.has(CHERRY_CLOUD_PROVIDER_ID))
+  const { isModelEntitled, isAvailabilityLoading } = useCherryCloudModelAvailability(
+    gatewayProviderIds.has(CHERRY_CLOUD_PROVIDER_ID)
+  )
+  const isDefaultGatewayModelLoading =
+    isUniqueModelId(defaultModelId) &&
+    parseUniqueModelId(defaultModelId).providerId === CHERRY_CLOUD_PROVIDER_ID &&
+    (isGatewayModelsLoading || isAvailabilityLoading)
   const isGatewayModelAvailable = useCallback(
     (model: Model) => isCliGatewayModel(gatewayProviderIds, model) && isModelEntitled(model),
     [gatewayProviderIds, isModelEntitled]
@@ -66,6 +72,7 @@ export function useConfigMetadata(selectedCliTool: CodeCli, providers: Provider[
     gatewayModelsById,
     modelById,
     defaultGatewayModelId,
+    isDefaultGatewayModelLoading,
     isGatewayModelsLoading
   }
 }
