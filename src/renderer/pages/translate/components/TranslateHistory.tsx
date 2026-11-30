@@ -229,10 +229,12 @@ const TranslateHistoryList: FC<Props> = ({ isOpen, onHistoryItemClick, onClose }
           ) : (
             <>
               {deferredHistory.length > 0 ? (
-                <div className="min-h-0 flex-1">
+                // Full-width rows: cancelled side padding plus end padding keep their halos inside the scroll clip.
+                <div className="-mx-[3px] min-h-0 flex-1">
                   <DynamicVirtualList
                     list={deferredHistory}
                     estimateSize={estimateItemSize}
+                    contentProps={{ className: 'px-[3px] py-[3px]' }}
                     onScroll={handleListScroll}>
                     {renderHistoryRow}
                   </DynamicVirtualList>
@@ -311,7 +313,7 @@ const HistoryRow: FC<{
           onSelect(item.id)
         }
       }}
-      className="group relative flex w-full cursor-pointer flex-col gap-1.5 rounded-md p-2.5 text-left transition-[color] hover:bg-accent focus-visible:bg-accent focus-visible:outline-none">
+      className="group relative flex w-full cursor-pointer flex-col gap-1.5 rounded-md p-2.5 text-left transition-[color] hover:bg-accent focus-visible:bg-accent">
       <IconButton
         size="sm"
         tone="star"
@@ -380,11 +382,11 @@ const HistoryDetail: FC<{
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+    <div className="-mx-[3px] flex min-h-0 flex-1 flex-col overflow-y-auto p-[3px]">
       <button
         type="button"
         onClick={onBack}
-        className="mb-3 flex items-center gap-1 rounded-md text-muted-foreground text-sm transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-none">
+        className="mb-3 flex items-center gap-1 rounded-md text-muted-foreground text-sm transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:underline">
         <ChevronRight size={11} className="rotate-180" />
         <span>{t('translate.history.back')}</span>
       </button>
@@ -427,7 +429,7 @@ const HistoryDetail: FC<{
                   <Copy size={10} />
                 </IconButton>
               </div>
-              <p className="wrap-break-word max-h-50 overflow-y-auto whitespace-pre-wrap text-foreground text-sm leading-relaxed">
+              <p className="wrap-break-word max-h-50 overflow-y-auto whitespace-pre-wrap rounded-sm text-foreground text-sm leading-relaxed">
                 {item.sourceText}
               </p>
             </div>
@@ -438,7 +440,7 @@ const HistoryDetail: FC<{
                   <Copy size={10} />
                 </IconButton>
               </div>
-              <p className="wrap-break-word max-h-50 overflow-y-auto whitespace-pre-wrap text-foreground text-sm leading-relaxed">
+              <p className="wrap-break-word max-h-50 overflow-y-auto whitespace-pre-wrap rounded-sm text-foreground text-sm leading-relaxed">
                 {item.targetText}
               </p>
             </div>
@@ -446,14 +448,14 @@ const HistoryDetail: FC<{
               <button
                 type="button"
                 onClick={() => onReuse(item)}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-accent py-1.5 text-muted-foreground text-sm transition-colors hover:bg-accent hover:text-foreground focus-visible:text-foreground focus-visible:outline-none">
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-accent py-1.5 text-muted-foreground text-sm transition-colors hover:bg-accent hover:text-foreground focus-visible:text-foreground">
                 <Repeat size={11} />
                 <span>{t('translate.history.reuse')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => void onCopy(item.targetText)}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-primary py-1.5 text-primary-foreground text-sm transition-colors hover:opacity-90 focus-visible:opacity-90 focus-visible:outline-none">
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-primary py-1.5 text-primary-foreground text-sm transition-colors hover:opacity-90 focus-visible:opacity-90">
                 <Copy size={11} />
                 <span>{t('translate.history.copy_target')}</span>
               </button>
@@ -566,7 +568,7 @@ const FileHistoryBody: FC<{ item: DisplayedTranslateHistoryItem; onReuse: (files
           <button
             type="button"
             onClick={() => files && onReuse(files)}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-accent py-1.5 text-muted-foreground text-sm transition-colors hover:bg-accent hover:text-foreground focus-visible:text-foreground focus-visible:outline-none">
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-accent py-1.5 text-muted-foreground text-sm transition-colors hover:bg-accent hover:text-foreground focus-visible:text-foreground">
             <Repeat size={11} />
             <span>{t('translate.history.file.preview')}</span>
           </button>
@@ -581,7 +583,7 @@ const FileHistoryBody: FC<{ item: DisplayedTranslateHistoryItem; onReuse: (files
               'Failed to open a translated file'
             )
           }
-          className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-primary py-1.5 text-primary-foreground text-sm transition-colors hover:opacity-90 focus-visible:opacity-90 focus-visible:outline-none disabled:opacity-50">
+          className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-primary py-1.5 text-primary-foreground text-sm transition-colors hover:opacity-90 focus-visible:opacity-90 disabled:opacity-50">
           <FileText size={11} />
           <span>{t('translate.history.file.open')}</span>
         </button>

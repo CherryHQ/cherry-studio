@@ -55,8 +55,13 @@ const LanguagePicker: FC<Props> = ({ value, onChange, disabled, className }) => 
       <PopoverContent
         align="start"
         sideOffset={4}
-        className="w-(--radix-popover-trigger-width) rounded-md border border-border bg-popover p-1 shadow-xl">
-        <ScrollArea className="max-h-60" scrollHideDelay={1000} viewportProps={{ role: 'listbox' }}>
+        className="w-(--radix-popover-trigger-width) rounded-md border border-border bg-popover p-0 shadow-xl">
+        {/* The padding sits inside the scroller so a focused option's forced-colors outline isn't clipped. */}
+        <ScrollArea
+          className="max-h-62"
+          scrollHideDelay={1000}
+          viewportProps={{ role: 'listbox' }}
+          contentProps={{ className: 'p-1' }}>
           {options.map((lang) => {
             const isSelected = lang.langCode === value
             const label = getLabel(lang, false) ?? lang.value
@@ -71,10 +76,8 @@ const LanguagePicker: FC<Props> = ({ value, onChange, disabled, className }) => 
                   setOpen(false)
                 }}
                 className={cn(
-                  'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-[color]',
-                  isSelected
-                    ? 'bg-accent text-accent-foreground'
-                    : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                  'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-[color] hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground focus-visible:outline-hidden',
+                  isSelected ? 'text-accent-foreground' : 'text-muted-foreground'
                 )}>
                 <span className="inline-flex w-5 shrink-0 justify-center text-sm leading-none">{lang.emoji}</span>
                 <span className="flex-1 truncate">{label}</span>
