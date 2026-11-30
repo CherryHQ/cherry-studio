@@ -381,7 +381,13 @@ const AgentChat = ({
   )
   const handleAgentModelChange = useCallback(
     async (nextModel?: Model, updateAgentDefault = false) => {
-      if (!sessionSnapshot || !activeAgent || !nextModel || nextModel.id === activeModel?.id) return
+      if (!sessionSnapshot || !activeAgent || !nextModel) return
+      if (nextModel.id === activeModel?.id) {
+        if (updateAgentDefault && nextModel.id !== activeAgent.model) {
+          await updateAgent({ id: activeAgent.id, model: nextModel.id }, { showSuccessToast: false })
+        }
+        return
+      }
       const target = { sessionId: sessionSnapshot.id, agentId: activeAgent.id, model: nextModel, updateAgentDefault }
       if (!isEmptyConversation && !skipModelSwitchConfirmationsForAppRun) {
         setModelSwitchTarget(target)
@@ -397,7 +403,8 @@ const AgentChat = ({
       applyModelSwitch,
       isEmptyConversation,
       sessionSnapshot,
-      skipModelSwitchConfirmationsForAppRun
+      skipModelSwitchConfirmationsForAppRun,
+      updateAgent
     ]
   )
   const handleSessionWorkspaceChange = useCallback(
