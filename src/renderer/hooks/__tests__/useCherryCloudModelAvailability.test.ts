@@ -169,6 +169,17 @@ describe('useCherryCloudModelAvailability', () => {
     expect(result.current.isModelHidden(regular, false)).toBe(false)
   })
 
+  it('allows gateway models from the entitlement list regardless of feature and excludes old local records', async () => {
+    const entitled = cloud('entitled')
+    const delisted = cloud('delisted')
+    mocks.ipcRequest.mockResolvedValue(snapshot({ entitledModelIds: [entitled.id] }))
+    const { result } = renderHook(() => useCherryCloudModelAvailability(), { wrapper: wrapper() })
+
+    await waitFor(() => expect(result.current.isModelEntitled(entitled)).toBe(true))
+    expect(result.current.isModelEntitled(delisted)).toBe(false)
+    expect(result.current.isModelEntitled(regular)).toBe(true)
+  })
+
   it('shows a Work-only model only in Agent pickers and a shared model everywhere', async () => {
     const workOnly = cloud('work-only')
     const shared = cloud('shared')

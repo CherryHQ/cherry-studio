@@ -24,7 +24,7 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useCache')
-vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() } }))
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() }, useIpcOn: vi.fn() }))
 const { updateNativeModel } = vi.hoisted(() => ({ updateNativeModel: vi.fn() }))
 vi.mock('@renderer/hooks/agent/useAgent', () => ({ useUpdateAgent: () => ({ updateNativeModel }) }))
 

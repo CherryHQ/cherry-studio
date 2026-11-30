@@ -1,8 +1,9 @@
+import { application } from '@application'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { OAuthAuthenticationRequiredError } from '@main/services/oauth/errors'
-import { isManagedCherryAiDefaultModel } from '@shared/data/presets/cherryai'
+import { isManagedCherryAiDefaultModel, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
@@ -45,6 +46,16 @@ function gatewayModelError(message: string, status: number): Error & { status: n
   const error = new Error(message) as Error & { status: number }
   error.status = status
   return error
+}
+
+async function getEntitledCherryCloudModelIds(): Promise<Set<UniqueModelId>> {
+  try {
+    const { entitledModelIds } = await application.get('CherryCloudService').syncEntitledModelsIfStale()
+    return new Set(entitledModelIds)
+  } catch (error) {
+    logger.warn('Failed to check Cherry Cloud gateway model access', error as Error)
+    return new Set()
+  }
 }
 
 /** Enabled providers from the data layer (`ProviderService`, not Redux). */
@@ -151,6 +162,9 @@ export async function resolveGatewayModelAddress(
 export async function getGatewayModelCatalog(): Promise<{ apiModel: ApiModel; name: string }[]> {
   try {
     const providers = getAvailableProviders()
+    const entitledCloudModels = providers.some((provider) => isManagedCherryCloudModel(provider.id))
+      ? await getEntitledCherryCloudModelIds()
+      : null
     const models = await listAllAvailableModels(providers)
 
     // Deduplicate by the gateway-addressable id ("providerId:apiModelId").
@@ -164,6 +178,9 @@ export async function getGatewayModelCatalog(): Promise<{ apiModel: ApiModel; na
       // Same routable-model predicate as the renderer's gateway picker — the
       // listing must never advertise a model the proxy cannot route.
       if (!isPublicGatewayRoutableModel(model)) {
+        continue
+      }
+      if (isManagedCherryCloudModel(model.providerId) && !entitledCloudModels?.has(model.id)) {
         continue
       }
 

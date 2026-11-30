@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ipcApi } from '@renderer/ipc'
 import { codeCliForLocalAgent } from '@renderer/utils/agent/codeCliForLocalAgent'
 import { LOCAL_AGENT_PRESETS, LOCAL_CLI_AGENT_PRESETS } from '@shared/ai/localAgent'
-import { CodeCli } from '@shared/types/codeCli'
+import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
+import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 import { getCliConfigTargets } from '@shared/utils/cliConfig'
 
 import { LocalAgentCliConfig } from '../components/LocalAgentCliConfig'
@@ -120,6 +121,75 @@ describe('managed local Agent details', () => {
     expect(list.getAllByRole('button', { name: /DeepSeek Chat/ })).toHaveLength(1)
     expect(list.queryByRole('button', { name: /DeepSeek Pro/ })).toBeNull()
   })
+
+  it.each([CodeCli.OPENCLAW, CodeCli.DEEPSEEK_HARNESS])(
+    'keeps the saved unavailable Cloud model disabled for %s',
+    async (tool) => {
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(320)
+      const savedId = `${CHERRY_CLOUD_PROVIDER_ID}::old` as const
+      const availableId = `${CHERRY_CLOUD_PROVIDER_ID}::available` as const
+      mockPreferenceState.set('feature.code_cli.configs', {
+        [tool]: {
+          current: CLI_API_GATEWAY_PROVIDER_ID,
+          providers: { [CLI_API_GATEWAY_PROVIDER_ID]: { modelId: savedId } }
+        }
+      })
+      const query = mockUseQuery.getMockImplementation()!
+      mockUseQuery.mockImplementation((path, options) => {
+        const result = query(path, options)
+        if (path === '/providers') {
+          return {
+            ...result,
+            data: [{ id: CHERRY_CLOUD_PROVIDER_ID, name: 'CherryAI', isEnabled: true, apiKeys: [] }] as never
+          }
+        }
+        if (path === '/models') {
+          return {
+            ...result,
+            data: [
+              { ...model, providerId: CHERRY_CLOUD_PROVIDER_ID, id: savedId, name: 'Saved Cloud' },
+              { ...model, providerId: CHERRY_CLOUD_PROVIDER_ID, id: availableId, name: 'Available Cloud' },
+              {
+                ...model,
+                providerId: CHERRY_CLOUD_PROVIDER_ID,
+                id: `${CHERRY_CLOUD_PROVIDER_ID}::gone`,
+                name: 'Other Old Cloud'
+              }
+            ] as never
+          }
+        }
+        return result
+      })
+      vi.mocked(ipcApi.request).mockImplementation(async (route) =>
+        route === 'cherry_cloud.account.get'
+          ? {
+              status: { scopeId: `cloud-${tool}` },
+              models: {
+                freshness: 'fresh',
+                value: { entitledModelIds: [availableId], availableModelIds: { agent: [], general: [] } }
+              }
+            }
+          : { success: true }
+      )
+      render(
+        <ManagedLocalAgentDetails
+          tool={tool}
+          preset={LOCAL_AGENT_PRESETS.find((preset) => preset.id === tool)}
+          detection={{ presetId: tool, path: '/usr/local/bin/tool', source: 'system' }}
+          installing={false}
+          onInstall={vi.fn()}
+          onNavigate={vi.fn()}
+          onCancelNavigation={vi.fn()}
+          onSaved={vi.fn()}
+        />
+      )
+      const list = within(screen.getByRole('region', { name: '模型' }))
+      expect(await list.findByRole('button', { name: /Available Cloud/ })).toBeEnabled()
+      const saved = list.getByRole('button', { name: /Saved Cloud/, pressed: true })
+      expect(saved).toBeDisabled()
+      expect(list.queryByRole('button', { name: /Other Old Cloud/ })).not.toBeInTheDocument()
+    }
+  )
 
   it.each([CodeCli.OPENCLAW, CodeCli.DEEPSEEK_HARNESS] as const)(
     'opens %s native files without requiring a selected Cherry model',
