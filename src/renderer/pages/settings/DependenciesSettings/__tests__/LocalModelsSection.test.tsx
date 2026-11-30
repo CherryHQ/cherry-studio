@@ -85,6 +85,34 @@ describe('LocalModelsSection', () => {
     expect(screen.queryByText('settings.voice.resources.system')).not.toBeInTheDocument()
   })
 
+  it('opens settings for the installed model and saves its sampling and context values without removing it', async () => {
+    const id = 'qwen3.5-4b-q4_k_m'
+    const defaults = { contextSize: 65536, temperature: 1, topK: 20, topP: 0.95 }
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { models: [{ id, capability: 'llm' }] }
+      if (route === 'local_model.get_chat_settings') return { defaults, settings: defaults }
+      return undefined
+    })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    const user = userEvent.setup()
+    render(<LocalModelsSection />)
+    await user.click(await screen.findByRole('button', { name: /common.settings/ }))
+    const dialog = within(await screen.findByRole('dialog'))
+    const context = await dialog.findByRole('spinbutton', { name: 'models.detail.context_window' })
+    await user.clear(context)
+    await user.type(context, '4096')
+    const topK = dialog.getByRole('spinbutton', { name: 'library.config.basic.top_k' })
+    await user.clear(topK)
+    await user.type(topK, '0')
+    expect(dialog.getByRole('button', { name: 'settings.models.manage.remove_model' })).toBeInTheDocument()
+    await user.click(dialog.getByRole('button', { name: 'common.save' }))
+    expect(mockRequest).toHaveBeenCalledWith('local_model.set_chat_settings', {
+      id,
+      settings: { ...defaults, contextSize: 4096, topK: 0 }
+    })
+    expect(mockRequest).not.toHaveBeenCalledWith('local_model.remove', { id })
+  })
+
   it('shows a supported acceleration switch and persists the user choice', async () => {
     const user = userEvent.setup()
     mockRoutes((route) => {
@@ -351,17 +379,26 @@ describe('LocalModelsSection', () => {
     expect(mockRequest.mock.calls.filter(([route]) => route === 'local_model.download')).toHaveLength(installed ? 0 : 1)
   })
 
-  it('shows an unvalidated candidate without offering an installation', async () => {
+  it('offers deployment for an unrated model and sorts by total weights even when a larger model is cached', async () => {
     const id = 'lfm2.5-1.2b-q4_k_m'
+    const larger = 'qwen3.5-4b-q4_k_m'
     mockRequest.mockImplementation(async (route) =>
-      route === 'local_model.list' ? { models: [{ id, capability: 'llm', chatValidationPending: true }] } : undefined
+      route === 'local_model.list'
+        ? {
+            models: [
+              { id: larger, capability: 'llm', weightBytes: 2_740_937_888 },
+              { id, capability: 'llm', weightBytes: 730_895_168 }
+            ]
+          }
+        : undefined
     )
-    publishLocalModelStatus(id, { status: 'unsupported', percent: 0 })
+    publishLocalModelStatus(larger, { status: 'ready', percent: 100, remainingDownloadBytes: 0 })
     render(<LocalModelsSection />)
-    const card = await screen.findByRole('listitem')
+    const [card, cached] = await screen.findAllByRole('listitem')
     expect(within(card).getByText('LFM2.5-1.2B-Instruct')).toBeInTheDocument()
     expect(within(card).getByText('settings.dependencies.localModels.fit.unverified')).toBeInTheDocument()
-    expect(within(card).getByRole('button', { name: 'settings.dependencies.localModels.deployAgent' })).toBeDisabled()
+    expect(within(card).getByRole('button', { name: 'settings.dependencies.localModels.deployAgent' })).toBeEnabled()
+    expect(within(cached).getByRole('button', { name: 'settings.dependencies.localModels.use' })).toBeEnabled()
   })
 
   it('labels a chat model with how its memory need fits this machine', async () => {

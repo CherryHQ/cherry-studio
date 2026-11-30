@@ -21,7 +21,7 @@ import type {
 interface LoadedModel {
   modelPath: string
   model: LlamaModel
-  sequence: LlamaContextSequence
+  context?: { maxContextSize: number; sequence: LlamaContextSequence }
 }
 
 let appPath: string
@@ -30,7 +30,7 @@ let runtime: typeof NodeLlamaCpp | undefined
 let backend: LlmInitData['backend']
 let llama: Llama | undefined
 let loaded: LoadedModel | undefined
-// A cancelled generation settles at its next token; the next one must not share the sequence before that.
+// Requests share a single context sequence.
 let queue: Promise<unknown> = Promise.resolve()
 
 const FINISH_REASONS = {
@@ -57,11 +57,16 @@ export async function disposeLlm(): Promise<void> {
   llama = undefined
 }
 
-async function loadModel(modelPath: string, maxContextSize: number): Promise<LoadedModel> {
-  if (loaded?.modelPath === modelPath) return loaded
-  const previous = loaded
-  loaded = undefined
-  await previous?.model.dispose()
+async function loadSequence(
+  modelPath: string,
+  maxContextSize: number,
+  signal: AbortSignal
+): Promise<LlamaContextSequence> {
+  if (loaded && loaded.modelPath !== modelPath) {
+    await loaded.model.dispose()
+    loaded = undefined
+  }
+  if (loaded?.context?.maxContextSize === maxContextSize) return loaded.context.sequence
   runtime ??= (await import(
     pathToFileURL(createRequire(`${appPath}/`).resolve('node-llama-cpp')).href
   )) as typeof NodeLlamaCpp
@@ -81,15 +86,28 @@ async function loadModel(modelPath: string, maxContextSize: number): Promise<Loa
     }
   }
   // Avoid retaining a second resident copy of the weights during Windows Vulkan uploads.
-  const model = await llama.loadModel({
-    modelPath,
-    useMmap: process.platform === 'win32' && llama.gpu === 'vulkan' ? false : undefined
+  signal.throwIfAborted()
+  if (!loaded) {
+    const model = await llama.loadModel({
+      modelPath,
+      loadSignal: signal,
+      useMmap: process.platform === 'win32' && llama.gpu === 'vulkan' ? false : undefined
+    })
+    loaded = { modelPath, model }
+  }
+  if (loaded.context) {
+    await loaded.context.sequence.context.dispose()
+    loaded.context = undefined
+  }
+  signal.throwIfAborted()
+  const llamaContext = await loaded.model.createContext({ contextSize: { max: maxContextSize }, createSignal: signal })
+  logger.info('local chat model loaded', {
+    gpu: llama.gpu,
+    gpuLayers: loaded.model.gpuLayers,
+    contextSize: llamaContext.contextSize
   })
-  // eslint-disable-next-line @eslint-react/naming-convention/context-name -- a llama.cpp context, not React
-  const llamaContext = await model.createContext({ contextSize: { max: maxContextSize } })
-  logger.info('local chat model loaded', { gpu: llama.gpu, contextSize: llamaContext.contextSize })
-  loaded = { modelPath, model, sequence: llamaContext.getSequence() }
-  return loaded
+  loaded.context = { maxContextSize, sequence: llamaContext.getSequence() }
+  return loaded.context.sequence
 }
 
 function toChatHistory(messages: LlmChatMessage[]): ChatHistoryItem[] {
@@ -131,12 +149,12 @@ export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
   generate(input, { signal, emit }) {
     const run = queue.then(async (): Promise<LlmGenerateResult> => {
       signal.throwIfAborted()
-      const state = await loadModel(input.modelPath, input.runtime.maxContextSize)
+      const sequence = await loadSequence(input.modelPath, input.runtime.maxContextSize, signal)
       signal.throwIfAborted()
       const sampling = { ...input.runtime.sampling, ...input.sampling }
       // The model's own chat wrapper opens a thought segment on every reply, and LlamaChat checkpoints
       // the hybrid model's state just before it, so the next turn resumes there instead of re-reading the prompt.
-      const chat = new runtime!.LlamaChat({ contextSequence: state.sequence })
+      const chat = new runtime!.LlamaChat({ contextSequence: sequence })
       let outputTokens = 0
       let functionParams = ''
       let textStarted = false
@@ -168,7 +186,7 @@ export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
             emit({ type: 'text', delta })
           }
         })
-        outputTokens += functionParams ? state.model.tokenize(functionParams).length : 0
+        outputTokens += functionParams ? sequence.model.tokenize(functionParams).length : 0
         return {
           finishReason: FINISH_REASONS[result.metadata.stopReason],
           toolCalls: result.functionCalls?.map((call) => ({
@@ -178,10 +196,10 @@ export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
               call.params
             )
           })),
-          usage: { inputTokens: state.sequence.contextTokens.length - outputTokens, outputTokens }
+          usage: { inputTokens: sequence.contextTokens.length - outputTokens, outputTokens }
         }
       } catch (error) {
-        throw isContextOverflow(error) ? contextOverflowError(state.sequence.contextSize) : error
+        throw isContextOverflow(error) ? contextOverflowError(sequence.contextSize) : error
       } finally {
         chat.dispose({ disposeSequence: false })
       }

@@ -258,6 +258,13 @@
       "description": "Whether the user confirmed the automatic reading disclosure"
     },
     {
+      "targetKey": "feature.local_model.chat_settings",
+      "type": "PreferenceTypes.LocalChatModelSettings",
+      "defaultValue": {},
+      "status": "classified",
+      "description": "Local chat inference settings by installed model bundle id"
+    },
+    {
       "targetKey": "feature.local_model.hardware_acceleration.enabled",
       "type": "boolean",
       "defaultValue": true,

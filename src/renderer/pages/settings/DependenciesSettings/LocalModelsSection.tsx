@@ -12,7 +12,7 @@ import {
   ScanText,
   Mic,
   Volume2,
-  Trash2,
+  Settings,
   X
 } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
@@ -27,7 +27,6 @@ import { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/
 import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { ipcApi } from '@renderer/ipc'
-import { popup } from '@renderer/services/popup'
 import { formatFileSize } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
@@ -40,6 +39,8 @@ import {
 } from '@shared/data/presets/localModel'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { OutputFor } from '@shared/ipc/types'
+
+import { LocalModelSettingsDialog } from './LocalModelSettingsDialog'
 
 const logger = loggerService.withContext('LocalModelsSection')
 
@@ -247,20 +248,15 @@ interface ModelCardProps extends ListedModel {
   onStatusChange: (id: LocalModelBundleId, status: LocalModelStatus) => void
 }
 
-const ModelCard: FC<ModelCardProps> = ({
-  id,
-  capability,
-  memory,
-  chatValidationPending,
-  onStatusChange,
-  onCreateAgent
-}) => {
+const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange, onCreateAgent }) => {
   const { t } = useTranslation()
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const { status, percent, remainingDownloadBytes, notice, download, cancel, remove } = useLocalModelCard(
     id,
     capability === 'llm' ? onCreateAgent : undefined
   )
   const card = MODEL_CARDS[id]
+  const name = 'name' in card ? card.name : t(card.nameKey)
   const { icon, sources } = card
   useEffect(() => {
     onStatusChange(id, status)
@@ -271,9 +267,7 @@ const ModelCard: FC<ModelCardProps> = ({
   const retrying = status === 'error'
   const rating =
     capability === 'llm'
-      ? FIT_BADGES[
-          status === 'unsupported' && !chatValidationPending ? 'not_recommended' : (memory?.fit ?? 'unverified')
-        ]
+      ? FIT_BADGES[status === 'unsupported' ? 'not_recommended' : (memory?.fit ?? 'unverified')]
       : null
   const description = 'summaryKey' in card ? card.summaryKey : null
 
@@ -293,9 +287,7 @@ const ModelCard: FC<ModelCardProps> = ({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="truncate text-foreground text-sm font-medium">
-              {'name' in card ? card.name : t(card.nameKey)}
-            </span>
+            <span className="truncate text-foreground text-sm font-medium">{name}</span>
             {ready && (
               <Badge variant="secondary" className="px-1.5 py-0 text-[11px] leading-4">
                 {t('settings.dependencies.localModels.status.ready')}
@@ -334,23 +326,20 @@ const ModelCard: FC<ModelCardProps> = ({
           <Button
             variant="ghost"
             size="icon-sm"
-            onClick={async () => {
-              if (
-                capability === 'asr' &&
-                !(await popup.confirm({
-                  title: t('settings.voice.resources.remove_title'),
-                  content: t('settings.voice.resources.remove_description'),
-                  okText: t('settings.dependencies.localModels.remove'),
-                  cancelText: t('common.cancel')
-                }))
-              )
-                return
-              await remove()
-            }}
-            aria-label={t('settings.dependencies.localModels.remove')}
-            className="text-muted-foreground">
-            <Trash2 className="size-3.5" />
+            onClick={() => setSettingsOpen(true)}
+            title={t('common.settings')}
+            aria-label={`${name} · ${t('common.settings')}`}>
+            <Settings className="size-3.5" />
           </Button>
+        )}
+        {settingsOpen && ready && (
+          <LocalModelSettingsDialog
+            modelId={id}
+            name={name}
+            capability={capability}
+            onClose={() => setSettingsOpen(false)}
+            onRemove={remove}
+          />
         )}
       </div>
       {notice && (
@@ -384,9 +373,7 @@ const ModelCard: FC<ModelCardProps> = ({
                 variant="outline"
                 size="sm"
                 className="h-7 w-full gap-1 text-xs"
-                disabled={
-                  chatValidationPending || status === 'unsupported' || (!ready && memory?.fit === 'not_recommended')
-                }
+                disabled={status === 'unsupported' || (!ready && memory?.fit === 'not_recommended')}
                 onClick={() => void download()}>
                 {ready ? (
                   <MessageSquareText className="size-3.5" />
@@ -457,7 +444,9 @@ const LocalModelsSection: FC = () => {
     models.length > 0 && models.every((model) => model.capability !== 'llm' && statuses[model.id] === 'unsupported')
   const groups = LOCAL_MODEL_CAPABILITIES.map((capability) => ({
     capability,
-    models: models.filter((model) => model.capability === capability)
+    models: models
+      .filter((model) => model.capability === capability)
+      .sort((a, b) => (a.weightBytes ?? Infinity) - (b.weightBytes ?? Infinity))
   })).filter(
     (group) => group.capability === 'llm' || group.models.some((model) => statuses[model.id] !== 'unsupported')
   )

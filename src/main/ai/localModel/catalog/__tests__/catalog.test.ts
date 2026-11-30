@@ -205,22 +205,18 @@ describe('local model catalog', () => {
     expect(chatBundles.length).toBeGreaterThan(0)
     for (const bundle of chatBundles) {
       expect(bundle.requires).toContain('node-llama-cpp')
-      if (bundle.chatValidationPending) {
-        expect(bundle.files.every((file) => file.sources?.length === 3)).toBe(true)
-      } else {
-        expect(bundle.runtime?.chat?.maxContextSize).toBeGreaterThan(0)
-      }
+      expect(bundle.runtime?.chat?.maxContextSize).toBeGreaterThan(0)
+      expect(LOCAL_LLM_MODELS.find((model) => model.bundleId === bundle.id)?.contextWindow).toBe(
+        bundle.runtime?.chat?.maxContextSize
+      )
       expect(bundleFile(bundle, 'weights').relPath).toMatch(/\.gguf$/)
     }
   })
 
-  it('keeps the four unvalidated candidates out of the list of runnable agent models', () => {
-    const candidates = bundles.filter((bundle) => bundle.chatValidationPending)
-    expect(candidates).toHaveLength(4)
-    for (const bundle of candidates) {
-      expect(LOCAL_LLM_MODELS.some((model) => model.bundleId === bundle.id)).toBe(false)
-    }
-    expect(getModelBundle('qwen3.8-flash-next-iq4_nl').files).toHaveLength(2)
+  it('loads split GGUF weights through the first shard and installs both shards', () => {
+    const bundle = getModelBundle('qwen3.8-flash-next-iq4_nl')
+    expect(bundleFile(bundle, 'weights').relPath).toMatch(/-00001-of-00002\.gguf$/)
+    expect(bundleFile(bundle, 'weights-2').relPath).toMatch(/-00002-of-00002\.gguf$/)
   })
 
   it('throws on an unknown file key rather than yielding an undefined path', () => {

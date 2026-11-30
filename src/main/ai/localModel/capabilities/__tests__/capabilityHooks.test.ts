@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { LocalModelSeeder } from '@data/db/seeding/seeders/LocalModelSeeder'
 import { localLlmUniqueModelId } from '@shared/data/presets/localLlm'
+import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
 import { capabilityHooksFor } from '../capabilityHooks'
 
@@ -39,22 +40,22 @@ describe('OCR capability removal', () => {
 describe('local chat install state', () => {
   const dbh = setupTestDatabase()
 
-  async function isListed(): Promise<boolean | undefined> {
+  async function isListed(id: LocalModelBundleId): Promise<boolean | undefined> {
     const [row] = await dbh.db
       .select({ isEnabled: userModelTable.isEnabled })
       .from(userModelTable)
-      .where(eq(userModelTable.id, localLlmUniqueModelId('qwen3.5-4b-q4_k_m')))
+      .where(eq(userModelTable.id, localLlmUniqueModelId(id)))
     return row?.isEnabled
   }
 
-  it('lists the seeded chat model only while it is installed', async () => {
+  it.each(['qwen3.5-4b-q4_k_m', 'lfm2.5-1.2b-q4_k_m'] as const)('lists %s only while it is installed', async (id) => {
     new LocalModelSeeder().run(dbh.db)
-    const hooks = capabilityHooksFor('llm', 'qwen3.5-4b-q4_k_m')
+    const hooks = capabilityHooksFor('llm', id)
 
     await hooks.syncInstallState?.(true)
-    expect(await isListed()).toBe(true)
+    expect(await isListed(id)).toBe(true)
 
     await hooks.syncInstallState?.(false)
-    expect(await isListed()).toBe(false)
+    expect(await isListed(id)).toBe(false)
   })
 })

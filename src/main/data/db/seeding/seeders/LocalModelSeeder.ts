@@ -86,9 +86,11 @@ function createLocalLlmModelRow(model: LocalLlmModel): LocalModelRow {
     modelId: model.bundleId,
     name: model.name,
     group: model.group,
-    capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.REASONING],
+    capabilities: model.thinkingToggle
+      ? [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.REASONING]
+      : [MODEL_CAPABILITY.FUNCTION_CALL],
     // Off by default: Qwen3.5 reasons for thousands of tokens even on simple prompts.
-    reasoning: { controls: [{ kind: 'toggle', default: false }] },
+    reasoning: model.thinkingToggle ? { controls: [{ kind: 'toggle', default: false }] } : null,
     contextWindow: model.contextWindow,
     supportsStreaming: true,
     isEnabled: false

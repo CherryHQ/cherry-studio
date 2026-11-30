@@ -6,7 +6,7 @@ import mlxNodeRelease from './mlxNodeRelease.json'
 import nodeLlamaDesktopRelease from './nodeLlamaDesktopRelease.json'
 import qwen3AsrRelease from './qwen3AsrRelease.json'
 import sherpaRuntimeRelease from './sherpaRuntimeRelease.json'
-import type { ModelBundle, SharedArtifact, SharedArtifactId } from './types'
+import type { ChatModelRuntime, ModelBundle, SharedArtifact, SharedArtifactId } from './types'
 
 /**
  * Single source of truth for everything installable locally: which bundles exist,
@@ -239,16 +239,17 @@ export const SHARED_ARTIFACTS = {
   }
 } as const satisfies Record<SharedArtifactId, SharedArtifact>
 
-function chatCandidate(
+function ggufChatBundle(
   id: keyof typeof chatCandidateReleases,
-  installDirKey: ModelBundle['installDirKey']
+  installDirKey: ModelBundle['installDirKey'],
+  chat: ChatModelRuntime
 ): ModelBundle {
   const release = chatCandidateReleases[id]
   return {
     id,
     capability: 'llm',
     installDirKey,
-    chatValidationPending: true,
+    runtime: { chat },
     requires: ['node-llama-cpp'],
     provenance: {
       license: release.license,
@@ -271,10 +272,22 @@ function chatCandidate(
 }
 
 export const LOCAL_MODEL_BUNDLES = {
-  'lfm2.5-1.2b-q4_k_m': chatCandidate('lfm2.5-1.2b-q4_k_m', 'feature.llm.lfm2_5_1_2b'),
-  'gemma-4-e4b-it-q4_0': chatCandidate('gemma-4-e4b-it-q4_0', 'feature.llm.gemma4_e4b'),
-  'gpt-oss-20b-mxfp4': chatCandidate('gpt-oss-20b-mxfp4', 'feature.llm.gpt_oss_20b'),
-  'qwen3.8-flash-next-iq4_nl': chatCandidate('qwen3.8-flash-next-iq4_nl', 'feature.llm.qwen3_8_flash_next'),
+  'lfm2.5-1.2b-q4_k_m': ggufChatBundle('lfm2.5-1.2b-q4_k_m', 'feature.llm.lfm2_5_1_2b', {
+    maxContextSize: 32_768,
+    sampling: { temperature: 0.1, topP: 1, topK: 50, presencePenalty: 0 }
+  }),
+  'gemma-4-e4b-it-q4_0': ggufChatBundle('gemma-4-e4b-it-q4_0', 'feature.llm.gemma4_e4b', {
+    maxContextSize: 65_536,
+    sampling: { temperature: 1, topP: 0.95, topK: 64, presencePenalty: 0 }
+  }),
+  'gpt-oss-20b-mxfp4': ggufChatBundle('gpt-oss-20b-mxfp4', 'feature.llm.gpt_oss_20b', {
+    maxContextSize: 65_536,
+    sampling: { temperature: 1, topP: 1, topK: 0, presencePenalty: 0 }
+  }),
+  'qwen3.8-flash-next-iq4_nl': ggufChatBundle('qwen3.8-flash-next-iq4_nl', 'feature.llm.qwen3_8_flash_next', {
+    maxContextSize: 65_536,
+    sampling: { temperature: 1, topP: 0.95, topK: 20, presencePenalty: 0 }
+  }),
   'kokoro-multi-lang-v1.1': {
     id: 'kokoro-multi-lang-v1.1',
     capability: 'tts',

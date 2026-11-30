@@ -14,7 +14,7 @@ sources:
 
 Cherry Studio can run five model capabilities on the user's own machine: knowledge-base
 embedding, PaddleOCR text recognition, speech recognition with FunASR Nano or Qwen3-ASR, speech synthesis with Qwen3-TTS or Kokoro,
-and chat with Qwen3.5 through node-llama-cpp (Apple Silicon only for now). Their model
+and GGUF chat models through node-llama-cpp on Apple Silicon, Windows x64, and Linux x64. Their model
 bundles and required native runtimes are fetched on demand rather than shipped in the installer.
 
 One module owns the whole path: what can be installed, how bytes get onto disk safely,
@@ -369,7 +369,7 @@ Chat models run in their own `inference.llm` utility process through node-llama-
 binaries are the `node-llama-cpp` shared artifact (the npm `@node-llama-cpp/<platform>` package);
 the JS package is an app dependency patched to load them from the artifact directory.
 Apple Silicon uses Metal on macOS 14 and later. Windows and Linux x64 fetch the CPU archive.
-The installer checks the available driver libraries with the loader. NVIDIA devices use CUDA when available and Vulkan otherwise. AMD devices use Vulkan when available. Both can use CPU. Windows Vulkan loads weights without memory mapping to reduce peak host memory during upload. GPU archives go beside the CPU binary under the same versioned runtime
+The installer checks the available driver libraries with the loader. On Windows it also checks for the cuBLAS libraries required by the pinned CUDA binaries. NVIDIA devices use CUDA when available and Vulkan otherwise. AMD devices use Vulkan when available. Both can use CPU. Windows Vulkan loads weights without memory mapping to reduce peak host memory during upload. GPU archives go beside the CPU binary under the same versioned runtime
 directory. The worker checks for every required file before loading the chosen backend. If
 the GPU addon fails to initialize, the worker opens the CPU backend. Each platform requires
 packaged verification before its models can earn a hardware recommendation.
@@ -377,9 +377,8 @@ packaged verification before its models can earn a hardware recommendation.
 The process differs from the other capabilities because a chat model is large and conversations
 are long:
 
-- The model stays loaded; cancellation is **cooperative** (generation stops at its next token)
-  and the process idles out after 10 minutes instead of 60 seconds, so an agent paused on a tool
-  call does not reload the weights.
+- Cancelling an active request stops generation and leaves resident weights available to the next request.
+  The inference process unloads the model after 10 minutes of inactivity.
 - Each request carries its full history and reuses the shared context sequence; there is no
   per-conversation state in the process, so independent conversations can alternate.
 - Qwen3.5 is a hybrid model whose state cannot be rewound token by token, so reuse depends on the
@@ -400,9 +399,14 @@ The catalog estimates the Qwen3.5 4B and 9B Metal memory requirements at 64k and
 
 The 4B trial reported in [#21882](https://github.com/CherryHQ/cherry-studio/pull/21882) covers an Apple M5 with 24 GiB. Its reported agent prompt was about 35k tokens. The 8k estimate provides a lower bound on memory consumption. Suitability for shorter agent tasks requires a separate trial.
 
-The catalog also lists four candidates awaiting an end-to-end agent tool round trip: LFM2.5-1.2B-Instruct Q4_K_M, Gemma 4 E4B IT Q4_0, gpt-oss-20b MXFP4, and Qwen3.8-Flash-Next IQ4_NL. Each file has a pinned Hugging Face and ModelScope revision, its expected byte count, and a common SHA-256 digest. The two Qwen3.8 files form one model. Candidate cards remain visible with installation disabled, and the agent model selector only exposes installable, ready models.
+LFM2.5-1.2B-Instruct Q4_K_M, Gemma 4 E4B IT Q4_0, gpt-oss-20b MXFP4, and Qwen3.8-Flash-Next IQ4_NL can be deployed on supported hosts while their agent tool round trips await validation. Settings sorts cards within each capability by total model file size, counting both Qwen3.8 shards and placing unknown sizes last. A missing performance rating permits deployment. The agent model selector exposes models once installation finishes.
 
 Settings shows one localized use case per model and the rating as an icon and text. The remaining download size includes missing weights and the selected runtime archives. Before a transfer the installer checks available disk space for both the compressed archives and their extracted contents. On a shared volume it accounts for the archives being discarded before the weights arrive. Choosing a ready chat model opens the agent creation wizard with the local model selected.
+
+The settings button on an installed card opens its controls, including removal. Chat models also
+expose the context window, temperature, Top-K and Top-P. Settings persist per bundle. The next
+request uses the saved defaults, with explicit request sampling options taking precedence.
+Changing the context window creates a new inference context and reuses the resident weights.
 
 The AI SDK side is the `local-llm` provider (`provider/custom/localLlm`), separate from
 `local-embedding`. The seeder creates its provider row and one model row per chat bundle, with

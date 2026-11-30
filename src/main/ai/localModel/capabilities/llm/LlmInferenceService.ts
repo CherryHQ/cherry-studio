@@ -11,6 +11,7 @@ import { artifactPlatformFiles, platformFilesInstalled } from '../../acquisition
 import { bundleFile, getModelBundle, getSharedArtifact } from '../../catalog/catalog'
 import { localModelStorageService } from '../../installation/LocalModelStorageService'
 import { InferenceServiceBase } from '../../runtime/InferenceServiceBase'
+import { getLocalChatSettings } from './chatSettings'
 import type {
   LlmGenerateEvent,
   LlmGenerateInput,
@@ -22,7 +23,6 @@ import type {
 export const llmInferenceProcess = defineUtilityProcess<LlmInferenceContract, LlmInitData>({
   id: 'inference.llm',
   entry: 'inference-llm',
-  // Generation stops at the next token on abort; terminating would also drop the loaded model.
   cancellation: 'cooperative',
   // Agent turns pause for tool execution; reloading the weights after each pause costs seconds.
   idleTimeoutMs: 10 * 60_000,
@@ -62,7 +62,12 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
         const modelDir = localModelStorageService.resolveInstalledDir(bundle)
         if (!modelDir || !bundle.requires.every((id) => localModelStorageService.isArtifactReady(id)))
           throw new Error(t('local_model.errors.chat_not_downloaded'))
-        return { ...input, modelPath: path.join(modelDir, bundleFile(bundle, 'weights').relPath), runtime }
+        const { contextSize, ...sampling } = getLocalChatSettings(modelId).settings
+        return {
+          ...input,
+          modelPath: path.join(modelDir, bundleFile(bundle, 'weights').relPath),
+          runtime: { ...runtime, maxContextSize: contextSize, sampling: { ...runtime.sampling, ...sampling } }
+        }
       },
       options
     )
