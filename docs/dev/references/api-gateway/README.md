@@ -313,11 +313,12 @@ Agent connections may additionally bind `agentSessionId` in this in-memory scope
 request headers cannot override that binding or attribute an unbound scoped key.
 The runtime host resolves the active assistant message at request start. The
 internal listener accepts only those keys, sent in a header. The public listener
-rejects internal credentials. Enabled CherryAI subscription chat models
-are listed and served by the public gateway as `cherryai-subscription:<apiModelId>`,
-including in Code Mate's gateway model picker. Requests use the signed-in CherryAI
-account and its subscription quota; the provider refreshes model entitlements
-before sending, and the server enforces quota. Internal consumers still apply
+rejects internal credentials. The public gateway lists enabled CherryAI subscription
+chat models granted by the current Cherry Cloud entitlement snapshot as
+`cherryai-subscription:<apiModelId>`. If the snapshot refresh fails or takes
+longer than one second, the directory returns the other providers' models.
+The provider checks entitlements before sending
+requests, and the server enforces quota. Internal consumers still apply
 their feature-specific model selection rules. Gateway requests run without
 Cherry's retries or fallback models.
 
