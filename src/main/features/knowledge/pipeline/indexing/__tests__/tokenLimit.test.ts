@@ -77,6 +77,22 @@ describe('refineChunksByTokenLimit', () => {
     expectVerbatimSlices(refined)
   })
 
+  it('counts and overlaps whole Unicode characters when refining a chunk', async () => {
+    const text = 'A𠮷😀BC𠮷D'
+    const { chunks } = await refineChunksByTokenLimit(
+      { contentText: text, chunks: [{ unitIndex: 0, charStart: 0, charEnd: text.length, text }] },
+      {
+        maxTokens: 2,
+        overlapTokens: 1,
+        countTokens: async (candidate) => {
+          expect(candidate.isWellFormed()).toBe(true)
+          return [...candidate].length
+        }
+      }
+    )
+    expect(chunks.map((chunk) => chunk.text)).toEqual(['A𠮷', '𠮷😀', '😀B', 'BC', 'C𠮷', '𠮷D'])
+  })
+
   it('clamps overlap and still makes progress', async () => {
     const chunked: ChunkedKnowledgeContent = {
       contentText: 'abcdefghijkl',
