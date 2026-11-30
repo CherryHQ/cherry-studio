@@ -7,6 +7,8 @@
  * - Common utility methods
  */
 
+import { isDeepStrictEqual } from 'node:util'
+
 import type { UIMessageChunk } from 'ai'
 
 import { REPORTED_OUTPUT_USAGE_KEY, type ProviderReportedOutputUsage } from '@shared/ai/reportedOutputUsage'
@@ -18,6 +20,17 @@ import type {
   IStreamAdapter,
   StreamAdapterOptions
 } from '../interfaces'
+
+export function remainingToolArguments(streamed: string, input: unknown): string {
+  const json = JSON.stringify(input ?? {})
+  if (json.startsWith(streamed)) return json.slice(streamed.length)
+  try {
+    if (isDeepStrictEqual(JSON.parse(streamed), input ?? {})) return ''
+  } catch {
+    // A partial fragment can only be completed by appending to it.
+  }
+  throw Object.assign(new Error('Upstream tool arguments changed after streaming'), { statusCode: 502 })
+}
 
 /**
  * Abstract base class for stream adapters

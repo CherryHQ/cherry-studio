@@ -20,6 +20,8 @@ Each subdirectory is one renderer window: an HTML entry, a thin bootstrap, and a
 
 `prepareWindow.ts` is the shared L1 prologue: `await prepareWindow({ preference: 'all' | [keys] })` initializes i18n and warms the preference cache **before** the first render, so `usePreference` reads saved values on frame one instead of defaults (no theme flash). `main`/`subWindow` warm the full cache (`'all'`, one in-memory IPC fetch); light windows list exactly the keys their first frame reads. `userDataRelocation` is a preboot special case (own i18n, no preferences) and stay standalone. CSS side-effect imports stay per-entry — `selection/toolbar` deliberately omits `index.css` (fonts / markdown / chat styles) to keep the lightest window minimal.
 
+Windows that use the desktop edition on first render set `appEdition: true`. The edition service subscribes before reading the snapshot so it can keep a newer region change. If the snapshot is unavailable, the window starts with the build default and can still receive region changes.
+
 ## Window runtime leaf
 
 Window-level side effects (subscriptions, DOM sync that must live for the window's lifetime) go in a small runtime-leaf component the L2 `XxxApp` mounts **inside the providers but outside every `TabRouter`/`<Activity>`** — a hidden `<Activity>` subtree destroys effects, so anything mounted under a tab would lose its subscription when that tab is backgrounded.

@@ -6,6 +6,12 @@
 
 - Change the package license from AGPL-3.0-only to MIT.
 
+## 0.5.3
+
+### Patch Changes
+
+- [#25735](https://github.com/CherryHQ/cherry-studio/pull/25735) [`02a4f18`](https://github.com/CherryHQ/cherry-studio/commit/02a4f18878249a77f58cc48c44342957750100a0) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Resolve worksheet names case-insensitively in XLSX formulas and preserve formula text when a referenced formula cannot be evaluated.
+
 ## 0.5.2
 
 ### Patch Changes
