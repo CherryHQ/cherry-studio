@@ -123,6 +123,21 @@ vi.mock('@cherrystudio/ui', async () => {
     MenuItem: ({ icon, label, onClick, suffix, ...props }: any) =>
       React.createElement('button', { ...withoutDomOnlyProps(props), type: 'button', onClick }, icon, label, suffix),
     MenuList: passthrough('div'),
+    DropdownMenu: passthrough('div'),
+    DropdownMenuCheckboxItem: passthrough('div'),
+    DropdownMenuContent: passthrough('div'),
+    DropdownMenuItem: ({ children, onSelect, ...props }: any) =>
+      React.createElement('button', { ...withoutDomOnlyProps(props), type: 'button', onClick: onSelect }, children),
+    DropdownMenuPortal: passthrough('div'),
+    DropdownMenuRadioGroup: passthrough('div'),
+    DropdownMenuRadioItem: passthrough('div'),
+    DropdownMenuSeparator: passthrough('hr'),
+    DropdownMenuShortcut: passthrough('span'),
+    DropdownMenuSub: passthrough('div'),
+    DropdownMenuSubContent: passthrough('div'),
+    DropdownMenuSubTrigger: passthrough('div'),
+    DropdownMenuTrigger: ({ children }: any) =>
+      React.createElement('div', { 'data-testid': 'popover-trigger' }, children),
     Popover: passthrough('div'),
     PopoverContent: passthrough('div'),
     PopoverTrigger: ({ children }: any) => React.createElement('div', { 'data-testid': 'popover-trigger' }, children),
