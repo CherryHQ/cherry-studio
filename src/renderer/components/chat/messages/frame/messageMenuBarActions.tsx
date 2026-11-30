@@ -52,6 +52,7 @@ import {
   renderDeleteToolbarAction,
   renderModelPickerToolbarAction,
   renderMoreMenuToolbarAction,
+  renderReadAloudToolbarAction,
   renderTranslateToolbarAction
 } from './MessageMenuBarToolbarRenderers'
 
@@ -424,6 +425,7 @@ registerToolbarAction({
 
 registerToolbarAction({
   id: 'read-aloud',
+  renderToolbar: renderReadAloudToolbarAction,
   commandId: 'message.readAloud',
   label: ({ t }) => t('chat.message.read_aloud.label'),
   icon: <Volume2 className="size-4.5" strokeWidth={1.75} />,

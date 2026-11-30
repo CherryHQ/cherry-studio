@@ -6832,6 +6832,8 @@
   "settings.voice.auto_read.disclosure.content": "自動朗讀僅使用本機系統語音服務。回覆文字會保留在此裝置上，不會傳送給遠端語音服務商。",
   "settings.voice.auto_read.disclosure.title": "啟用本機自動朗讀？",
   "settings.voice.auto_read.label": "自動朗讀回覆",
+  "settings.voice.auto_read.min_chars.description": "僅當助理回覆的可讀字元數達到此值時才自動朗讀。設為 0 則朗讀所有非空回覆。",
+  "settings.voice.auto_read.min_chars.label": "自動朗讀最小字數",
   "settings.voice.auto_read.text_limit": "文字或待播放內容超過限制，已停止自動朗讀。聊天生成將繼續。",
   "settings.voice.automatic": "自動選擇",
   "settings.voice.dictation.elapsed": "{{seconds}} 秒",

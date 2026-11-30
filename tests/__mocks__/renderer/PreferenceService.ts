@@ -63,7 +63,8 @@ export const mockPreferenceDefaults: Record<string, any> = {
   'feature.agent.file_pane.tab_size': 2,
   'chat.topics.sort': getDefaultValue('chat.topics.sort'),
   'agent.session.sort': getDefaultValue('agent.session.sort'),
-  'agent.details.sections': getDefaultValue('agent.details.sections')
+  'agent.details.sections': getDefaultValue('agent.details.sections'),
+  'feature.voice.auto_read.min_chars': getDefaultValue('feature.voice.auto_read.min_chars')
 
   // Add more defaults as needed
 }

@@ -79,5 +79,12 @@ export const entries: SettingsSearchEntry[] = [
     anchorId: 'auto-read',
     titleKey: 'settings.voice.auto_read.label',
     descriptionKey: 'settings.voice.auto_read.description'
+  },
+  {
+    anchorId: 'auto-read-min-chars',
+    titleKey: 'settings.voice.auto_read.min_chars.label',
+    descriptionKey: 'settings.voice.auto_read.min_chars.description',
+    groupKey: 'settings.voice.speech.title',
+    aliases: ['auto read threshold', 'minimum characters', '自动朗读字数', '最小字数']
   }
 ]

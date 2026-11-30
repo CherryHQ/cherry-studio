@@ -50,4 +50,5 @@ export type TranscriptionStreamEvent = { readonly sessionId: string; readonly re
 )
 
 export const SPEECH_TEXT_STREAM_LIMIT = 5_000
+export const DEFAULT_AUTO_READ_MIN_CHARS = 10
 export type SpeechTextEvent = { readonly type: 'text'; readonly text: string } | { readonly type: 'flush' }
