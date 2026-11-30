@@ -12,7 +12,6 @@ const PURE_READ_ONLY_COMMANDS = new Set([
   'cmp',
   'comm',
   'cut',
-  'date',
   'df',
   'diff',
   'dir',
@@ -60,7 +59,6 @@ const PURE_READ_ONLY_COMMANDS = new Set([
   'true',
   'type',
   'uname',
-  'uniq',
   'uptime',
   'wc',
   'where',
@@ -163,6 +161,7 @@ const SAFE_FD_DUP = /^[012]?>&[012]-?$/
 const OUTPUT_TO_NULL_OPERATOR = /^(?:[012]?>>?\|?|&>>?)$/
 const SAFE_ENV_ASSIGNMENT = /^(?:LC_[A-Z_]+|LANG|TZ|NO_COLOR|CLICOLOR|TERM|COLUMNS)=/
 const SAFE_SED_PRINT_SCRIPT = /^\s*(?:\d+(?:\s*,\s*(?:\d+|\$))?\s*[pq]\s*;?\s*)+$/
+const SIMPLE_INPUT_PATH = /^[\w.][\w./-]*$/
 
 function rawArgs(command: CommandSemantics): string[] {
   return command.args.map(({ value, raw }) => value ?? raw)
@@ -175,15 +174,6 @@ function hasShortOrLongFlag(args: readonly string[], short: string, long: string
     if (arg.startsWith('-') && !arg.startsWith('--') && arg.slice(1).includes(short)) return true
   }
   return false
-}
-
-function hasUnsafeEnvOverride(command: CommandSemantics): boolean {
-  if (command.node.assignments?.some(({ raw }) => !SAFE_ENV_ASSIGNMENT.test(raw))) return true
-  const execIndex = command.node.words.findIndex(
-    (word, idx) => idx > 0 && (word.value ?? word.raw) === command.executable
-  )
-  const prefixWords = execIndex > 0 ? command.node.words.slice(0, execIndex) : []
-  return prefixWords.some(({ raw }) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(raw) && !SAFE_ENV_ASSIGNMENT.test(raw))
 }
 
 function isReadOnlyRedirection(redirection: CommandRedirection, dialect: CommandDialect): boolean {
@@ -225,30 +215,35 @@ function isReadOnlyGitCommand(command: CommandSemantics): boolean {
 }
 
 function isReadOnlySedCommand(args: readonly string[]): boolean {
-  const quiet = hasShortOrLongFlag(args, 'n', '--quiet') || args.includes('--silent')
-  if (!quiet || hasShortOrLongFlag(args, 'i', '--in-place') || hasShortOrLongFlag(args, 'f', '--file')) return false
-  const expressions: string[] = []
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]
-    if (arg === '--') break
-    if ((arg === '-e' || arg === '--expression') && i + 1 < args.length) expressions.push(args[++i])
-    else if (arg.startsWith('--expression=')) expressions.push(arg.slice('--expression='.length))
+  if (!['-n', '--quiet', '--silent'].includes(args[0])) return false
+  let i = 1
+  while (args[i] === '-e' || args[i] === '--expression' || args[i]?.startsWith('--expression=')) {
+    const script = args[i].startsWith('--expression=') ? args[i].slice('--expression='.length) : args[++i]
+    if (!SAFE_SED_PRINT_SCRIPT.test(script ?? '')) return false
+    i++
   }
-  const scripts = expressions.length > 0 ? expressions : args.filter((arg) => !arg.startsWith('-')).slice(0, 1)
-  return scripts.length > 0 && scripts.every((script) => SAFE_SED_PRINT_SCRIPT.test(script))
+  if (i === 1 && !SAFE_SED_PRINT_SCRIPT.test(args[i++] ?? '')) return false
+  return args.slice(i).every((file) => SIMPLE_INPUT_PATH.test(file))
 }
 
 function isReadOnlyCommandSemantics(command: CommandSemantics, dialect: CommandDialect): boolean {
   if (command.incomplete || command.elevated || command.inline !== undefined) return false
-  if (hasUnsafeEnvOverride(command)) return false
-  const name = command.executable.toLowerCase().replace(/\.exe$/, '')
+  if (command.node.assignments?.some(({ raw }) => !SAFE_ENV_ASSIGNMENT.test(raw))) return false
+  // Match the original executable words: the shared resolver strips paths and wrapper options.
+  const prefix = command.node.words.slice(0, command.node.words.length - command.args.length)
+  if (prefix.length !== 1 && !(prefix.length === 2 && prefix[0].value === 'rtk')) return false
+  const executable = prefix.at(-1)?.value
+  const name = dialect === 'powershell' ? executable?.toLowerCase() : executable
+  if (!name || name !== command.executable) return false
   if (PURE_READ_ONLY_COMMANDS.has(name)) return true
   if (dialect === 'powershell' && POWERSHELL_READ_ONLY_COMMANDS.has(name)) return true
 
   const args = rawArgs(command)
   if (name === 'git') return isReadOnlyGitCommand(command)
   if (name === 'rg') return !args.some((arg) => arg === '--pre' || arg.startsWith('--pre='))
-  if (name === 'sort') return !hasShortOrLongFlag(args, 'o', '--output')
+  if (name === 'date') return args.length === 0
+  if (name === 'uniq') return args.length <= 1 && args.every((arg) => SIMPLE_INPUT_PATH.test(arg))
+  if (name === 'sort') return args.every((arg) => SIMPLE_INPUT_PATH.test(arg))
   if (name === 'tree') return !hasShortOrLongFlag(args, 'o', '--output')
   if (name === 'sed') return isReadOnlySedCommand(args)
   if (name === 'find' || name === 'fd') return !args.some((arg) => FIND_MUTATING_ARGS.has(arg))
@@ -259,8 +254,11 @@ function isReadOnlyCommandSemantics(command: CommandSemantics, dialect: CommandD
 export async function isReadOnlyCommand(command: string, dialect: CommandDialect): Promise<boolean> {
   if (!command.trim()) return false
   try {
-    const { commands, redirections, complete } = await resolveInvocationCommands(command, dialect)
-    if (!complete || commands.length === 0) return false
+    const { commands, redirections, complete, hasPowerShellAssignment } = await resolveInvocationCommands(
+      command,
+      dialect
+    )
+    if (!complete || hasPowerShellAssignment || commands.length === 0) return false
     if (redirections.some((redirection) => !isReadOnlyRedirection(redirection, dialect))) return false
     return commands.every((entry) => isReadOnlyCommandSemantics(entry, dialect))
   } catch {

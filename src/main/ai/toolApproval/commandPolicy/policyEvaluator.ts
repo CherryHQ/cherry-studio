@@ -104,6 +104,7 @@ function appendSource(
     return []
   }
   const parsed = parseCommandSyntax(text, dialect, source)
+  if (parsed.hasPowerShellAssignment) analysis.hasPowerShellAssignment = true
   analysis.redirections.push(...parsed.redirections)
   analysis.heredocs.push(...parsed.heredocs)
   analysis.diagnostics.push(...parsed.diagnostics)
@@ -322,11 +323,21 @@ function hidesSelectedSubcommand(command: CommandSemantics, rules: readonly Comm
 export async function resolveInvocationCommands(
   command: string,
   dialect: CommandDialect
-): Promise<{ commands: CommandSemantics[]; redirections: CommandRedirection[]; complete: boolean }> {
+): Promise<{
+  commands: CommandSemantics[]
+  redirections: CommandRedirection[]
+  complete: boolean
+  hasPowerShellAssignment: boolean
+}> {
   await initializeCommandParser()
   const analysis: CommandAnalysis = { sources: [], commands: [], redirections: [], heredocs: [], diagnostics: [] }
   const commands = appendSource(analysis, command, dialect, 0)
-  return { commands, redirections: analysis.redirections, complete: analysis.diagnostics.length === 0 }
+  return {
+    commands,
+    redirections: analysis.redirections,
+    complete: analysis.diagnostics.length === 0,
+    hasPowerShellAssignment: !!analysis.hasPowerShellAssignment
+  }
 }
 
 /** Folds the whole invocation before callers may execute any constituent command. */
