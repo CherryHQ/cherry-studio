@@ -175,8 +175,15 @@ describe('WordFilePreview', () => {
     })
     rerender(view(2))
     await screen.findByText('Shortened document')
-    expect(screen.getByText('1 / 1')).toBeInTheDocument()
+    expect(screen.queryByTestId('docx-preview-page-indicator')).not.toBeInTheDocument()
     expect(screen.getByText('110%')).toBeInTheDocument()
+
+    mocks.renderAsync.mockImplementation(async (_data: Uint8Array, body: HTMLElement) => {
+      body.innerHTML = '<section>Expanded page 1</section><section>Expanded page 2</section>'
+    })
+    rerender(view(3))
+    await screen.findByText('Expanded page 2')
+    expect(screen.getByTestId('docx-preview-page-indicator')).toHaveTextContent('1 / 2')
   })
 
   /** Puts a paragraph into the rendered body the way docx-preview would, and returns it for clicking. */
@@ -435,6 +442,27 @@ describe('WordFilePreview', () => {
 
     expect(paragraph).not.toHaveAttribute('data-docx-picked')
     expect(screen.getByTestId('docx-preview-content')).not.toHaveAttribute('data-picker')
+  })
+
+  it('keeps zoom controls without displaying a page count for continuous DOCX content', async () => {
+    mocks.renderAsync.mockImplementationOnce(async (_data: Uint8Array, body: HTMLElement) => {
+      body.innerHTML = '<section><p>Continuous document content</p></section>'
+    })
+    render(
+      <WordFilePreview
+        sourceId={filePath}
+        fileName="report.docx"
+        document={previewTestDocument(22, 1, mocks.fsRead, 0)}
+      />
+    )
+
+    expect(await screen.findByText('Continuous document content')).toBeVisible()
+    expect(screen.queryByTestId('docx-preview-page-indicator')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.previous' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.next' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'preview.zoom_in' }))
+    expect(screen.getByTestId('docx-preview-zoom-value')).toHaveTextContent('110%')
   })
 
   it('loads and renders DOCX pages', async () => {
