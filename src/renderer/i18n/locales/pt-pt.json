@@ -5644,6 +5644,8 @@
   "settings.messages.keep_intermediate_text.hint": "Mostrar na resposta o texto do assistente entre chamadas de ferramentas; as ferramentas e o raciocínio permanecem recolhidos.",
   "settings.messages.keep_intermediate_text.label": "Mostrar texto intermédio do assistente",
   "settings.messages.markdown_rendering_input_message": "Renderização de markdown na entrada de mensagens",
+  "settings.messages.narrow_mode_resizable.hint": "Arraste a borda esquerda ou direita da área de conversa para ajustar a largura (clique duplo para repor).",
+  "settings.messages.narrow_mode_resizable.label": "Arrastar bordas para redimensionar a largura da conversa",
   "settings.messages.navigation.anchor": "Ancoragem de conversa",
   "settings.messages.navigation.label": "Botão de navegação de conversa",
   "settings.messages.navigation.none": "Não mostrar",

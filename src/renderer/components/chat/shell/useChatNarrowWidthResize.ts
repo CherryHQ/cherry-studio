@@ -66,6 +66,7 @@ function getMaxAvailableWidth(stageRef: RefObject<HTMLDivElement | null>): numbe
 }
 
 interface UseChatNarrowWidthResizeOptions {
+  enabled?: boolean
   onLiveWidthChange?: (width: number) => void
 }
 
@@ -73,6 +74,7 @@ export function useChatNarrowWidthResize(
   stageRef: RefObject<HTMLDivElement | null>,
   options?: UseChatNarrowWidthResizeOptions
 ) {
+  const enabled = options?.enabled ?? true
   const [storedWidth, setStoredWidth] = useWindowScopedPersistCache(
     CHAT_NARROW_WIDTH_CACHE_KEY,
     CHAT_NARROW_WIDTH_WINDOW_CACHE_KEY
@@ -97,8 +99,13 @@ export function useChatNarrowWidthResize(
   }, [options?.onLiveWidthChange])
 
   useLayoutEffect(() => {
+    if (!enabled) {
+      document.documentElement.style.removeProperty(CHAT_NARROW_WIDTH_CSS_VAR)
+      delete document.documentElement.dataset.chatNarrowResizing
+      return
+    }
     document.documentElement.style.setProperty(CHAT_NARROW_WIDTH_CSS_VAR, `${narrowWidth}px`)
-  }, [narrowWidth])
+  }, [enabled, narrowWidth])
 
   useEffect(() => {
     return () => {

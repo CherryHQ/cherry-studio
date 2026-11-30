@@ -5648,6 +5648,8 @@
   "settings.messages.keep_intermediate_text.hint": "Afișează în răspuns textul asistentului dintre apelurile instrumentelor; instrumentele și raționamentul rămân restrânse.",
   "settings.messages.keep_intermediate_text.label": "Afișează textul intermediar al asistentului",
   "settings.messages.markdown_rendering_input_message": "Randare Markdown mesaj intrare",
+  "settings.messages.narrow_mode_resizable.hint": "Trage marginea stângă sau dreaptă a zonei de conversație pentru a-i ajusta lățimea (dublu clic pentru resetare).",
+  "settings.messages.narrow_mode_resizable.label": "Trage marginile pentru a redimensiona lățimea conversației",
   "settings.messages.navigation.anchor": "Ancoră mesaj",
   "settings.messages.navigation.label": "Bară navigare",
   "settings.messages.navigation.none": "Niciunul",

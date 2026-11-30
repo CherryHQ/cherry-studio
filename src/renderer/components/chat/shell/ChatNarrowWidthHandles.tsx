@@ -48,9 +48,13 @@ export function ChatNarrowWidthHandles({ stageRef, visible }: ChatNarrowWidthHan
     setBadgeInward((prev) => (prev === nextInward ? prev : nextInward))
   }, [])
 
-  const { isResizing, activeSide, narrowWidth, startResizing, setNarrowWidth, resetNarrowWidth } =
-    useChatNarrowWidthResize(stageRef, { onLiveWidthChange: handleLiveWidthChange })
   const [narrowMode] = usePreference('chat.narrow_mode')
+  const [narrowModeResizable] = usePreference('chat.narrow_mode.resizable')
+  const { isResizing, activeSide, narrowWidth, startResizing, setNarrowWidth, resetNarrowWidth } =
+    useChatNarrowWidthResize(stageRef, {
+      enabled: narrowModeResizable,
+      onLiveWidthChange: handleLiveWidthChange
+    })
   const { forceWideLayout, railGutterPx, sidePaddingPx } = useChatLayoutMode()
   const [stageWidth, setStageWidth] = useState<number | null>(null)
   const [hoveredSide, setHoveredSide] = useState<ChatNarrowResizeSide | null>(null)
@@ -107,7 +111,7 @@ export function ChatNarrowWidthHandles({ stageRef, visible }: ChatNarrowWidthHan
 
   const hasRoom =
     stageWidth === null || stageWidth === 0 || stageWidth > CHAT_NARROW_MIN_WIDTH + CHAT_NARROW_SIDE_PADDING_TOTAL + 16
-  if (!visible || !narrowMode || forceWideLayout || !hasRoom) return null
+  if (!visible || !narrowMode || !narrowModeResizable || forceWideLayout || !hasRoom) return null
 
   const effectiveMaxWidth =
     stageWidth && stageWidth > 0

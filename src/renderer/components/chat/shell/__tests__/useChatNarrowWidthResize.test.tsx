@@ -62,9 +62,13 @@ function Harness({
       setTick((n) => n + 1)
     )
     const unsubPref = MockUsePreferenceUtils.addSubscriber('chat.narrow_mode', () => setTick((n) => n + 1))
+    const unsubResizable = MockUsePreferenceUtils.addSubscriber('chat.narrow_mode.resizable', () =>
+      setTick((n) => n + 1)
+    )
     return () => {
       unsubPersist()
       unsubPref()
+      unsubResizable()
     }
   }, [])
 
@@ -96,6 +100,7 @@ describe('useChatNarrowWidthResize & ChatNarrowWidthHandles', () => {
     MockUseCacheUtils.resetMocks()
     MockUsePreferenceUtils.resetMocks()
     MockUsePreferenceUtils.setPreferenceValue('chat.narrow_mode', true)
+    MockUsePreferenceUtils.setPreferenceValue('chat.narrow_mode.resizable', true)
     MockUseCacheUtils.setPersistCacheValue(CHAT_NARROW_WIDTH_CACHE_KEY, CHAT_NARROW_DEFAULT_WIDTH)
     document.documentElement.style.removeProperty(CHAT_NARROW_WIDTH_CSS_VAR)
     delete document.documentElement.dataset.chatNarrowResizing
@@ -283,5 +288,26 @@ describe('useChatNarrowWidthResize & ChatNarrowWidthHandles', () => {
       observerCallback?.([{ contentRect: { width: 640 } } as ResizeObserverEntry], {} as ResizeObserver)
     })
     expect(narrowRender.container.querySelector('[data-chat-narrow-resize-overlay]')).toBeNull()
+  })
+
+  it('keeps handles hidden and clears custom CSS width until chat.narrow_mode.resizable is enabled', () => {
+    MockUseCacheUtils.setPersistCacheValue(CHAT_NARROW_WIDTH_CACHE_KEY, 1040)
+    MockUsePreferenceUtils.setPreferenceValue('chat.narrow_mode.resizable', false)
+    const { container } = render(<Harness stageWidth={1400} />)
+
+    expect(container.querySelector('[data-chat-narrow-resize-overlay]')).toBeNull()
+    expect(document.documentElement.style.getPropertyValue(CHAT_NARROW_WIDTH_CSS_VAR)).toBe('')
+
+    act(() => {
+      MockUsePreferenceUtils.setPreferenceValue('chat.narrow_mode.resizable', true)
+    })
+    expect(container.querySelector('[data-chat-narrow-resize-overlay]')).not.toBeNull()
+    expect(document.documentElement.style.getPropertyValue(CHAT_NARROW_WIDTH_CSS_VAR)).toBe('1040px')
+
+    act(() => {
+      MockUsePreferenceUtils.setPreferenceValue('chat.narrow_mode.resizable', false)
+    })
+    expect(container.querySelector('[data-chat-narrow-resize-overlay]')).toBeNull()
+    expect(document.documentElement.style.getPropertyValue(CHAT_NARROW_WIDTH_CSS_VAR)).toBe('')
   })
 })
