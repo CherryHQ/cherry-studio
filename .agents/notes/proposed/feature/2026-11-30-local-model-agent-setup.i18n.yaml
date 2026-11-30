@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-11-30-local-model-agent-setup.md
+2026-11-30-local-model-agent-setup.md: b11ced5b526cce4c9569a6deba8cf62cd1e299b4
+2026-11-30-local-model-agent-setup.zh.md: 1a02f4aa28daba31e03d8576e08cdc557eae8ec2
