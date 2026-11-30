@@ -121,7 +121,14 @@ export function UserProfileEditor() {
           if (file) void handleUploadAvatar(file)
         }}
       />
-      <Popover open={emojiPickerOpen} onOpenChange={setEmojiPickerOpen}>
+      <Popover
+        open={emojiPickerOpen}
+        onOpenChange={(open) => {
+          // Reopening inside the exit animation keeps the old content mounted, so onCloseAutoFocus never ran
+          // to clear this flag. A new picker session starts without a stale outside-dismiss.
+          if (open) closedByOutsideRef.current = false
+          setEmojiPickerOpen(open)
+        }}>
         <PopoverAnchor asChild>
           <div className="relative size-20 shrink-0">
             <DropdownMenu open={avatarMenuOpen} onOpenChange={setAvatarMenuOpen}>
@@ -164,6 +171,7 @@ export function UserProfileEditor() {
                 <DropdownMenuItem
                   onSelect={() => {
                     emojiPickerPendingRef.current = true
+                    closedByOutsideRef.current = false
                     setEmojiPickerOpen(true)
                   }}>
                   <Smile aria-hidden />
