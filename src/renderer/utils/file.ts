@@ -54,7 +54,7 @@ export function formatFileSize(bytes: number | null | undefined): string {
   const units = ['KB', 'MB', 'GB', 'TB'] as const
   let value = bytes / 1024
   let unitIndex = 0
-  while (value >= 1024 && unitIndex < units.length - 1) {
+  while (Math.round(value) >= 1024 && unitIndex < units.length - 1) {
     value /= 1024
     unitIndex += 1
   }
