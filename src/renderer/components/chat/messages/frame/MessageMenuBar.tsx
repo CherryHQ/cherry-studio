@@ -108,6 +108,7 @@ const MessageMenuBar: FC<Props> = (props) => {
         cachedMainTextContent ??= getComposerTextFromParts(messageParts)
         return cachedMainTextContent
       },
+      singleDollarMath: renderConfig.mathEnableSingleDollar,
       selection,
       menuConfig,
       copied,
@@ -150,6 +151,7 @@ const MessageMenuBar: FC<Props> = (props) => {
     onStartEditing,
     onSelectContext,
     priorCitationParts,
+    renderConfig.mathEnableSingleDollar,
     selection,
     setCopied,
     t,
@@ -164,13 +166,9 @@ const MessageMenuBar: FC<Props> = (props) => {
 
   const executeAction = useCallback(
     async (action: MessageMenuBarResolvedAction) => {
-      const context =
-        action.id === 'export.share-image'
-          ? { ...actionContext, singleDollarMath: renderConfig.mathEnableSingleDollar }
-          : actionContext
-      await executeMessageMenuBarAction(action.id, context)
+      await executeMessageMenuBarAction(action.id, actionContext)
     },
-    [actionContext, renderConfig.mathEnableSingleDollar]
+    [actionContext]
   )
 
   return (

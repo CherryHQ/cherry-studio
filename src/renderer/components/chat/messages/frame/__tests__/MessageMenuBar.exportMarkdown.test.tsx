@@ -2,13 +2,14 @@ import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
-import type { MouseEvent, ReactElement, ReactNode, RefObject } from 'react'
+import { type MouseEvent, type ReactElement, type ReactNode, type RefObject, useMemo } from 'react'
 import { I18nextProvider } from 'react-i18next'
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { preferenceService } from '@data/PreferenceService'
 import en from '@renderer/i18n/locales/en-us.json'
 import { messageProjectionService } from '@renderer/services/aiTransport'
+import { exportService } from '@renderer/services/ExportService'
 import type { Topic } from '@renderer/types/topic'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -112,60 +113,70 @@ beforeAll(async () => {
   })
 })
 
+const exportToObsidian = vi.fn()
+const messageContainerRef = { current: null } as unknown as RefObject<HTMLDivElement>
+
 function MenuBarExportHarness({
   topicId,
   message,
-  parts
+  parts,
+  mathEnableSingleDollar = defaultMessageRenderConfig.mathEnableSingleDollar
 }: {
   topicId: string
   message: MessageListItem
   parts: CherryMessagePart[]
+  mathEnableSingleDollar?: boolean
 }) {
   const exportActions = useMessageExportActions({
     topicName: 'Export Topic',
-    exportToObsidian: vi.fn()
+    exportToObsidian
   })
-  const value: MessageListProviderValue = {
-    state: {
-      topic: { id: topicId, name: 'Export Topic', messages: [] } as unknown as Topic,
-      messages: [message],
-      partsByMessageId: { [message.id]: parts },
-      hasOlder: false,
-      messageNavigation: 'none',
-      estimateSize: 0,
-      overscan: 0,
-      loadOlderDelayMs: 0,
-      loadingResetDelayMs: 0,
-      renderConfig: defaultMessageRenderConfig,
-      selection: { enabled: false, isMultiSelectMode: false, selectedMessageIds: [] },
-      menuConfig: {
-        ...defaultMessageMenuConfig,
-        exportMenuOptions: {
-          ...defaultMessageMenuConfig.exportMenuOptions,
-          markdown: true,
-          markdown_reason: true
-        }
+  const value = useMemo<MessageListProviderValue>(
+    () => ({
+      state: {
+        topic: { id: topicId, name: 'Export Topic', messages: [] } as unknown as Topic,
+        messages: [message],
+        partsByMessageId: { [message.id]: parts },
+        hasOlder: false,
+        messageNavigation: 'none',
+        estimateSize: 0,
+        overscan: 0,
+        loadOlderDelayMs: 0,
+        loadingResetDelayMs: 0,
+        renderConfig: defaultMessageRenderConfig,
+        selection: { enabled: false, isMultiSelectMode: false, selectedMessageIds: [] },
+        menuConfig: {
+          ...defaultMessageMenuConfig,
+          exportMenuOptions: {
+            ...defaultMessageMenuConfig.exportMenuOptions,
+            image: true,
+            markdown: true,
+            markdown_reason: true
+          }
+        },
+        getMessageUiState: () => ({}),
+        translationLanguages: []
       },
-      getMessageUiState: () => ({}),
-      translationLanguages: []
-    },
-    actions: {
-      ...exportActions,
-      copyText: vi.fn()
-    },
-    meta: { selectionLayer: false }
-  }
+      actions: {
+        ...exportActions,
+        copyText: vi.fn()
+      },
+      meta: { selectionLayer: false }
+    }),
+    [exportActions, message, parts, topicId]
+  )
 
+  const renderConfig = { ...value.state.renderConfig, mathEnableSingleDollar }
   return (
     <I18nextProvider i18n={i18n}>
-      <MessageListProvider value={value}>
+      <MessageListProvider value={{ ...value, state: { ...value.state, renderConfig } }}>
         <MessageMenuBar
           message={message}
           isLastMessage
           forceVisible
           isAssistantMessage
           isProcessing={false}
-          messageContainerRef={{ current: null } as unknown as RefObject<HTMLDivElement>}
+          messageContainerRef={messageContainerRef}
         />
       </MessageListProvider>
     </I18nextProvider>
@@ -178,7 +189,7 @@ async function selectExportMenuOption(optionLabel: string) {
   await user.click(await screen.findByRole('button', { name: optionLabel }))
 }
 
-describe('MessageMenuBar Markdown export', () => {
+describe('MessageMenuBar exports', () => {
   const saveFile = vi.fn<typeof window.api.file.save>(async (fileName) => `/tmp/${fileName}`)
 
   beforeEach(async () => {
@@ -284,5 +295,50 @@ describe('MessageMenuBar Markdown export', () => {
     const standardMarkdown = saveFile.mock.calls[1]?.[1]
     expect(standardMarkdown).not.toContain('Chat mode reasoning')
     expect(standardMarkdown).toContain('Chat mode answer')
+  })
+
+  it('uses the current single-dollar math setting when saving a share PNG from the menu', async () => {
+    const topicId = 'share-image-topic'
+    const message: MessageListItem = {
+      id: 'share-image-reply',
+      role: 'assistant',
+      topicId,
+      parentId: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    }
+    const text = 'Example with $x^2$.'
+    const parts: CherryMessagePart[] = [{ type: 'text', text, state: 'done' }]
+    const png = 'data:image/png;base64,AAAA'
+    const saved = vi.fn<typeof window.api.file.saveImage>().mockResolvedValue(true)
+    const originalSaveImage = window.api.file.saveImage
+    window.api.file.saveImage = saved
+    onTestFinished(() => {
+      window.api.file.saveImage = originalSaveImage
+    })
+    const captured: { text: string | null; formula: string | null }[] = []
+    vi.spyOn(exportService, 'captureScrollableAsDataUrl').mockImplementation(async ({ current }) => {
+      if (!current) throw new Error('Expected a rendered share card')
+      captured.push({
+        text: current.textContent,
+        formula: current.querySelector('math annotation')?.textContent ?? null
+      })
+      return png
+    })
+
+    const { rerender } = render(
+      <MenuBarExportHarness topicId={topicId} message={message} parts={parts} mathEnableSingleDollar={false} />
+    )
+    await selectExportMenuOption(en['chat.topics.export.share_image'])
+    await waitFor(() => expect(saved).toHaveBeenCalledTimes(1))
+    expect(captured[0]).toEqual({ text: expect.stringContaining(text), formula: null })
+
+    rerender(<MenuBarExportHarness topicId={topicId} message={message} parts={parts} mathEnableSingleDollar />)
+    await selectExportMenuOption(en['chat.topics.export.share_image'])
+    await waitFor(() => expect(saved).toHaveBeenCalledTimes(2))
+    expect(captured[1]?.formula).toBe('x^2')
+
+    expect(saved).toHaveBeenNthCalledWith(1, 'share-image', png, { rejectOnFailure: true })
+    expect(saved).toHaveBeenNthCalledWith(2, 'share-image', png, { rejectOnFailure: true })
   })
 })
