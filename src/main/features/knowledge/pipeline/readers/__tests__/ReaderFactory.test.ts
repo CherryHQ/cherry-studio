@@ -208,7 +208,6 @@ describe('loadKnowledgeItemDocuments', () => {
   )
 
   it('can read a processed artifact path while preserving source metadata', async ({ onTestFinished }) => {
-
     const item = {
       ...createFileItem('.pdf', resolvePath('/tmp/source.pdf')),
       data: {
