@@ -13,7 +13,7 @@ import { LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
 
 import { artifactPlatformFiles } from './acquisition/tarballArtifact'
 import { capabilityHooksFor } from './capabilities/capabilityHooks'
-import { chatModelMemoryFit } from './capabilities/llm/memoryFit'
+import { type ChatModelHost, chatModelMemoryFit } from './capabilities/llm/memoryFit'
 import { ALL_MODEL_BUNDLE_IDS, defaultBundleForCapability, getModelBundle, getSharedArtifact } from './catalog/catalog'
 import type { ModelBundle, SharedArtifactId } from './catalog/types'
 import { BundleInstaller, type ResolveDownloadSourcePreference } from './installation/BundleInstaller'
@@ -86,11 +86,11 @@ export class LocalModelService extends BaseService {
   }
 
   listModels() {
-    const host = {
+    const host: ChatModelHost = {
       availableBytes: process.availableMemory(),
       totalBytes: os.totalmem(),
       cpu: os.cpus()[0]?.model ?? '',
-      backend: (process.platform === 'darwin' ? 'metal' : 'cpu') as 'metal' | 'cpu',
+      backend: process.platform === 'darwin' ? 'metal' : 'cpu',
       engineVersion: getSharedArtifact('node-llama-cpp').version
     }
     return ALL_MODEL_BUNDLE_IDS.map((id) => {
@@ -196,7 +196,7 @@ export class LocalModelService extends BaseService {
       const runtimeSizes = bundle.requires
         .filter((item) => !localModelStorageService.isArtifactReady(item))
         .map((item) => artifactPlatformFiles(getSharedArtifact(item))?.downloadBytes)
-      const sizes = [...pending.map((file) => file.sizeBytes), ...runtimeSizes]
+      const sizes = [...pending.map((file) => ('sizeBytes' in file ? file.sizeBytes : undefined)), ...runtimeSizes]
       if (sizes.every((size): size is number => size !== undefined)) {
         snapshot = { ...snapshot, remainingDownloadBytes: sizes.reduce((total, size) => total + size, 0) }
       }
