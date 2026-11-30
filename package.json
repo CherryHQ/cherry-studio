@@ -179,7 +179,7 @@
     "ai": "6.0.185",
     "better-sqlite3": "13.0.3",
     "cross-spawn": "7.0.6",
-    "font-list": "2.0.0",
+    "font-list": "2.1.0",
     "graceful-fs": "4.2.11",
     "jsdom": "26.1.0",
     "node-screenshots": "^0.2.8",
