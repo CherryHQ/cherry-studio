@@ -95,9 +95,12 @@ const claudeCodeWarmQueryManager = { prewarmAgentSession: vi.fn() }
 const agentSessionRuntimeService = { listSessionCommands: vi.fn(), forkSession: vi.fn() }
 const agentLifecycleService = {
   archiveSessions: vi.fn(),
+  deleteActiveSessionsPermanently: vi.fn(),
   restoreSession: vi.fn(),
+  restoreAgent: vi.fn(),
   reuseOrCreateSession: vi.fn(),
   archiveAgent: vi.fn(),
+  deleteActiveAgentPermanently: vi.fn(),
   archiveAgentSessions: vi.fn(),
   deleteWorkspace: vi.fn()
 }
@@ -199,12 +202,27 @@ describe('aiHandlers', () => {
   })
 
   it('delegates mixed-effect Session deletion to the delivery owner', async () => {
-    agentLifecycleService.archiveSessions.mockResolvedValue({ deletedIds: ['session-1'] })
+    agentLifecycleService.archiveSessions.mockResolvedValue({
+      deletedIds: ['session-1'],
+      deferredWorkspacePaths: ['/data/feature.agents.system_workspaces/session-1']
+    })
 
     await expect(aiHandlers['ai.agent.session.delete']({ sessionIds: ['session-1'] }, ctx)).resolves.toEqual({
       deletedIds: ['session-1']
     })
     expect(agentLifecycleService.archiveSessions).toHaveBeenCalledWith(['session-1'])
+  })
+
+  it('projects internal cleanup details out of permanent Session deletion', async () => {
+    agentLifecycleService.deleteActiveSessionsPermanently.mockResolvedValue({
+      deletedIds: ['session-1'],
+      deferredWorkspacePaths: ['/data/feature.agents.system_workspaces/session-1']
+    })
+
+    await expect(
+      aiHandlers['ai.agent.session.delete_permanently']({ sessionIds: ['session-1'] }, ctx)
+    ).resolves.toEqual({ deletedIds: ['session-1'] })
+    expect(agentLifecycleService.deleteActiveSessionsPermanently).toHaveBeenCalledWith(['session-1'])
   })
 
   it('delegates Session restoration to the delivery owner', async () => {
@@ -223,14 +241,31 @@ describe('aiHandlers', () => {
     })
   })
 
-  it('delegates mixed-effect Agent deletion to the delivery owner', async () => {
-    agentLifecycleService.archiveAgent.mockResolvedValue({ deleted: true, deletedSessionIds: ['session-1'] })
+  it('projects strict output fields on Agent deletion routes', async () => {
+    agentLifecycleService.archiveAgent.mockResolvedValue({
+      deleted: true,
+      deletedSessionIds: ['session-1'],
+      deferredWorkspacePaths: ['/data/feature.agents.system_workspaces/session-1']
+    })
 
     await expect(aiHandlers['ai.agent.delete']({ agentId: 'agent-1', deleteSessions: true }, ctx)).resolves.toEqual({
       deleted: true,
       deletedSessionIds: ['session-1']
     })
     expect(agentLifecycleService.archiveAgent).toHaveBeenCalledWith('agent-1', { archiveSessions: true })
+
+    agentLifecycleService.deleteActiveAgentPermanently.mockResolvedValue({
+      deleted: true,
+      deletedSessionIds: ['session-1'],
+      deferredWorkspacePaths: ['/data/feature.agents.system_workspaces/session-1']
+    })
+    await expect(
+      aiHandlers['ai.agent.delete_permanently']({ agentId: 'agent-1', deleteSessions: true }, ctx)
+    ).resolves.toEqual({
+      deleted: true,
+      deletedSessionIds: ['session-1']
+    })
+    expect(agentLifecycleService.deleteActiveAgentPermanently).toHaveBeenCalledWith('agent-1', true)
   })
 
   it('delegates mixed-effect Agent Session deletion to the delivery owner', async () => {

@@ -45,7 +45,16 @@ const rateLimitSnapshot = z.object({
   primary: rateLimitWindow.nullish(),
   secondary: rateLimitWindow.nullish()
 })
-export const goalSchema = z.object({ threadId: z.string(), objective: z.string(), status: z.string() })
+export const goalSchema = z.object({
+  threadId: z.string(),
+  objective: z.string(),
+  status: z.string(),
+  createdAt: z.number().optional(),
+  tokensUsed: z.number().optional(),
+  tokenBudget: z.number().nullish()
+})
+export type CodexThreadGoal = z.infer<typeof goalSchema>
+
 export const responses = {
   'model/list': z.looseObject({ data: z.array(model), nextCursor: z.string().nullish() }),
   'skills/list': z.looseObject({ data: z.array(z.looseObject({ skills: z.array(skill) })) }),
