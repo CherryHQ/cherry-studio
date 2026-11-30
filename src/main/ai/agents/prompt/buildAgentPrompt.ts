@@ -45,7 +45,7 @@ export interface AgentRuntimePrompt {
 export interface BuildAgentPromptOptions {
   workspacePath: string
   agentDataPath: string
-  agent: Pick<AgentEntity, 'instructions' | 'configuration' | 'modelName'> & Partial<Pick<AgentEntity, 'id'>>
+  agent: Pick<AgentEntity, 'instructions' | 'configuration' | 'modelName' | 'name'> & Partial<Pick<AgentEntity, 'id'>>
   /** Formats a model-facing call reference when the session can reach the tool. */
   referenceTool?: (server: string, tool: string) => string | undefined
   toolCallHint?: string
@@ -107,6 +107,7 @@ export async function buildAgentPrompt({
     agent.configuration,
     hasAgentInstructions,
     agentDataPath,
+    agent.name,
     !migrated
   )
 
