@@ -12,6 +12,7 @@
   },
   "files": [
     "dist/**/*",
+    "USAGE.zh.md",
     "LICENSE"
   ],
   "type": "module",

@@ -2,6 +2,12 @@
 
 Portable shared and Agent-private memory for Cherry Studio. The package reads Markdown, validates model evidence, applies approved changes, organizes topics and recovers interrupted writes. Hosts own the physical files, chat history, models, permissions and wakeups.
 
+Install the tarball from the consuming application. See the [Chinese API and integration guide](./USAGE.zh.md) for host ports, a controlled edit, background processing, recovery and recall.
+
+```sh
+npm install ./cherrystudio-memory-0.1.0.tgz
+```
+
 ```ts
 import { createMemoryEngine, type MemoryEnginePorts, type ScopedAccess } from '@cherrystudio/memory'
 
@@ -10,7 +16,7 @@ export async function readEntry(ports: MemoryEnginePorts, access: ScopedAccess) 
   try {
     return await engine.open(access).entry()
   } finally {
-    engine.dispose()
+    await engine.dispose()
   }
 }
 ```
