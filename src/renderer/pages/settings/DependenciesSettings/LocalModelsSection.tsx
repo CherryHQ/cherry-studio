@@ -420,6 +420,7 @@ const ModelCard: FC<ModelCardProps> = ({
 const LocalModelsSection: FC = () => {
   const accelerationId = useId()
   const { t } = useTranslation()
+  const accelerationId = useId()
   const navigate = useNavigate()
   const [agentModel, setAgentModel] = useState<UniqueModelId | null>(null)
   const [hardwareAccelerationEnabled, setHardwareAccelerationEnabled] = usePreference(
@@ -495,13 +496,15 @@ const LocalModelsSection: FC = () => {
           {t('settings.dependencies.localModels.unsupported')}
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
           {groups.map(({ capability, models: groupModels }) => (
-            <section key={capability}>
+            <section key={capability} className={cn('flex min-w-0 flex-col', capability === 'llm' && 'col-span-full')}>
               <h3 className="mb-2 font-medium text-muted-foreground text-xs leading-5">
                 {t(GROUP_TITLE_KEYS[capability])}
               </h3>
-              <div role="list" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div
+                role="list"
+                className={cn('grid flex-1 grid-cols-1 gap-3', capability === 'llm' && 'sm:grid-cols-2')}>
                 {groupModels.map((model) => (
                   <ModelCard
                     key={model.id}

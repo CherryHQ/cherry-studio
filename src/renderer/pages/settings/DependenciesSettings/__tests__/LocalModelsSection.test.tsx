@@ -4,10 +4,8 @@ import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type * as CherryStudioUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import type * as DataApiModule from '@data/DataApiService'
 import {
@@ -45,37 +43,6 @@ function publishLocalModelStatus(id: LocalModelBundleId, snapshot: LocalModelSta
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
-}))
-
-vi.mock('@cherrystudio/ui', async (importOriginal) => ({
-  PageHeader: (await importOriginal<typeof CherryStudioUi>()).PageHeader,
-  HelpTooltip: () => null,
-  Badge: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
-  Button: ({
-    children,
-    onClick,
-    disabled,
-    'aria-label': ariaLabel
-  }: {
-    children?: ReactNode
-    onClick?: () => void
-    disabled?: boolean
-    'aria-label'?: string
-  }) => (
-    <button type="button" disabled={disabled} onClick={onClick} aria-label={ariaLabel}>
-      {children}
-    </button>
-  ),
-  Label: ({ children, ...props }: React.LabelHTMLAttributes<HTMLLabelElement>) => <label {...props}>{children}</label>,
-  Switch: ({
-    checked,
-    onCheckedChange,
-    id
-  }: {
-    checked: boolean
-    id?: string
-    onCheckedChange: (checked: boolean) => void
-  }) => <input id={id} type="checkbox" checked={checked} onChange={(event) => onCheckedChange(event.target.checked)} />
 }))
 
 const EMBEDDING = 'qwen3-embedding-0.6b'
@@ -127,7 +94,7 @@ describe('LocalModelsSection', () => {
 
     render(<LocalModelsSection />)
 
-    const acceleration = await screen.findByRole('checkbox', {
+    const acceleration = await screen.findByRole('switch', {
       name: /settings\.dependencies\.localModels\.acceleration\.label/
     })
     expect(acceleration).not.toBeChecked()
@@ -147,7 +114,7 @@ describe('LocalModelsSection', () => {
 
     await waitFor(() => expect(mockRequest).toHaveBeenCalledWith('local_model.get_acceleration_capability'))
     expect(
-      screen.queryByRole('checkbox', { name: /settings\.dependencies\.localModels\.acceleration\.label/ })
+      screen.queryByRole('switch', { name: /settings\.dependencies\.localModels\.acceleration\.label/ })
     ).not.toBeInTheDocument()
   })
 
@@ -165,7 +132,7 @@ describe('LocalModelsSection', () => {
       expect(warnSpy).toHaveBeenCalledWith('Failed to detect local inference hardware acceleration', error)
     )
     expect(
-      screen.queryByRole('checkbox', { name: /settings\.dependencies\.localModels\.acceleration\.label/ })
+      screen.queryByRole('switch', { name: /settings\.dependencies\.localModels\.acceleration\.label/ })
     ).not.toBeInTheDocument()
   })
 
