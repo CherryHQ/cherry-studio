@@ -579,6 +579,8 @@ const AddCustomLanguageForm: FC<{ languages: TranslateLanguage[]; onAdded?: () =
     // Keys bubbling through the React tree from the EmojiPicker portal belong to the picker.
     if (event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return
     if (event.key === 'Enter') {
+      // Enter on a button (the emoji trigger, Cancel) activates that button natively; it must not also submit.
+      if ((event.target as HTMLElement).closest('button')) return
       event.preventDefault()
       void handleAdd()
     } else if (event.key === 'Escape') {
@@ -685,6 +687,7 @@ const CustomLanguageRow: FC<{ language: TranslateLanguage }> = ({ language }) =>
     // Keys bubbling through the React tree from the EmojiPicker portal belong to the picker.
     if (event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return
     if (event.key === 'Enter') {
+      if ((event.target as HTMLElement).closest('button')) return
       event.preventDefault()
       void handleSave()
     } else if (event.key === 'Escape') {
