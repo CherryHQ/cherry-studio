@@ -560,25 +560,49 @@ describe('CherryCloudService', () => {
     expect(mocks.netFetch).not.toHaveBeenCalled()
   })
 
-  it.each(['cn', 'global'] as const)('restores a %s session in its original region', async (edition) => {
-    mocks.appEdition = edition
-    const origin = edition === 'cn' ? 'https://cloud.cherryai.com.cn' : 'https://cloud.cherryai.com'
-    const service = await createSignedInService()
-    await service._doStop()
-    mocks.takeStartupCredentials.mockReturnValueOnce(cherryAccountCredentialStore.get())
-    mocks.savedDevice = null
-    mocks.appEdition = edition === 'cn' ? 'global' : 'cn'
-    mockCloudRoute('/api/v1/product-sessions/refresh', jsonResponse(refreshedTokenSet()))
-    mockModelSync({ ...accountSnapshot, entitlements: [] }, { data: [] })
-    CherryCloudService.resetInstances()
+  it.each(['cn', 'global'] as const)(
+    'restores a %s session and its paid subscription in the original region',
+    async (edition) => {
+      mocks.appEdition = edition
+      const origin = edition === 'cn' ? 'https://cloud.cherryai.com.cn' : 'https://cloud.cherryai.com'
+      const service = await createSignedInService()
+      await service._doStop()
+      mocks.takeStartupCredentials.mockReturnValueOnce(cherryAccountCredentialStore.get())
+      mocks.savedDevice = null
+      mocks.appEdition = edition === 'cn' ? 'global' : 'cn'
+      mockCloudRoute('/api/v1/product-sessions/refresh', jsonResponse(refreshedTokenSet()))
+      mockModelSync({ ...accountSnapshot, entitlements: [] }, { data: [] })
+      CherryCloudService.resetInstances()
 
-    const restarted = await createService()
+      const restarted = await createService()
 
-    expect(await restarted.getStatus()).toMatchObject({ phase: 'signed-in', accountId })
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(3))
-    expect(mocks.netFetch.mock.calls.map(([url]) => new URL(String(url)).origin)).toEqual([origin, origin, origin])
-    expect(mocks.savedSession?.apiOrigin).toBe(origin)
-  })
+      expect(await restarted.getStatus()).toMatchObject({ phase: 'signed-in', accountId })
+      await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(3))
+      const entitlementId = '00000000-0000-4000-8000-000000000050'
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([entitlementId]))
+
+      await expect(
+        restarted.refreshAccount({ scopeId: restarted.getCurrentScopeId(), reason: 'initial' })
+      ).resolves.toMatchObject({
+        outcome: 'refreshed',
+        receipt: {
+          status: { phase: 'signed-in', accountId },
+          plans: {
+            freshness: 'fresh',
+            value: { entitlements: [{ id: entitlementId, state: 'active', plan: { is_free: false } }] }
+          },
+          models: {
+            freshness: 'fresh',
+            value: { entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'] }
+          }
+        }
+      })
+      expect(new Set(mocks.netFetch.mock.calls.map(([url]) => new URL(String(url)).origin))).toEqual(new Set([origin]))
+      expect(requestCalls('/api/v1/product-sessions/refresh')).toHaveLength(1)
+      expect(mocks.savedSession?.apiOrigin).toBe(origin)
+    }
+  )
 
   it('authorizes and restores a development session on the configured backend', async () => {
     const origin = 'http://127.0.0.1:8084'
