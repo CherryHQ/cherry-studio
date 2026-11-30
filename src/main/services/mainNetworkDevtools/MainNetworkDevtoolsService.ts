@@ -88,7 +88,7 @@ export function redactUrl(rawUrl: string): string {
 }
 
 export function redactHeaders(
-  headers: Headers | Record<string, unknown> | string[] | undefined
+  headers: Headers | Record<string, unknown> | readonly string[] | undefined
 ): Record<string, string> | undefined {
   if (!headers) return undefined
 
@@ -97,11 +97,9 @@ export function redactHeaders(
 
   if (Array.isArray(headers)) {
     // Node accepts a flat raw-header array; array.forEach's numeric index is not a name.
-    for (let index = 0; index + 1 < headers.length; index += 2) {
-      entries.push([headers[index], headers[index + 1]])
-    }
-  } else if (typeof (headers as Headers).forEach === 'function') {
-    ;(headers as Headers).forEach((value, key) => entries.push([key, value]))
+    for (let index = 0; index + 1 < headers.length; index += 2) entries.push([headers[index], headers[index + 1]])
+  } else if (headers instanceof Headers) {
+    headers.forEach((value, key) => entries.push([key, value]))
   } else {
     entries.push(...Object.entries(headers))
   }
@@ -144,7 +142,7 @@ export function describeHttpRequest(source: 'http' | 'https', args: unknown[]): 
   const normalizedPath =
     path.startsWith('/') || path.startsWith('http://') || path.startsWith('https://') ? path : `/${path}`
 
-  const requestHeaders = redactHeaders(options.headers as Record<string, unknown> | undefined)
+  const requestHeaders = redactHeaders(options.headers)
 
   return {
     ...(effectiveOptions.socketPath
