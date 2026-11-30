@@ -395,6 +395,7 @@ export function ModelSelectorFilterTags({
           size={FILTER_TAG_SIZE}
           showLabel
           inactive={!tagSelection[tag]}
+          aria-pressed={Boolean(tagSelection[tag])}
           onClick={() => onToggleTag(tag)}
           className="h-5 shrink-0 items-center transition-colors"
         />

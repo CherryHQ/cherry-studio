@@ -37,6 +37,13 @@ Stop if authentication, installation, or the final verification fails. Do not in
    - Automation-authored PRs (repository workflows and Dependabot) are exempt from these metadata fields. Do not make their bodies imitate a human-authored PR.
 4. For an implementation PR, complete the stack tooling preflight, then run `gh stack view --json`. If it exits 2, follow the `gh-stack` skill's remote-discovery procedure; missing local metadata does not prove the PR is standalone. Inspect every downstack implementation PR and aggregate only ACs backed by actual verification. Keep the note proposed on intermediate layers. If the current PR is the final layer and cumulative evidence covers the complete current Spec, move the bilingual triplet to `implemented/` and run `pnpm agent-notes:check-transition --base <verified-spec-ref>` before publishing.
 5. Fill `Verification` with commands and scenarios actually run. Never present a planned, pending, skipped, or CI-only check as passed.
+   A user-visible change also needs before and after captures a reader compares at a glance, made with the `capture-ui` skill:
+   - For "before", use the capture taken before the edit, or the linked issue's capture when it shows the same scene. With neither, revert the change temporarily to take one.
+   - Reach the change in the fewest steps, in the scene where it stands out most: a gap under a button with a strong border reads at once, under a pale card it barely does. Adjust the scene (window size, data) rather than open more UI.
+   - Keep the pair identical except for the change: window size, theme, data, and region. Frame the region where the change shows, plus whatever it is measured against.
+   - When the change is seen only in motion (an animation, flicker, timing, or the order in which things happen), record the same steps for both. Capture a state that steps end in as a still, with what proves it in frame, such as the scrollbar thumb at the end of its track.
+   - When the change is not visible on screen (keyboard focus without a focus ring, the keys pressed), mark it with an annotation in both and say in the body that it was added for the capture.
+   - Place a still or GIF pair side by side in a two-column table, and look at each at about 450 px wide, the width a cell shows it. A video in a table cell turns into a link, so give each MP4 a paragraph of its own under a "Before" or "After" line.
 6. Check if the current branch has been pushed to remote. If not, push it first:
    - Default remote is `origin`, but ask the user if they want to use a different remote.
    ```bash
@@ -70,6 +77,8 @@ Stop if authentication, installation, or the final verification fails. Do not in
    ```
    Fill content using the template structure exactly (keep section order,
    headings, checkbox formatting). If not applicable, write `N/A` or `None`.
+   If the PR should carry images or videos, follow the `gh-attach` skill from
+   here through creation.
 9. Inspect the temp file content via Bash `cat "$pr_body_file"` (the `Read`
    tool can fail on `/tmp/...` paths on Windows). If the user requests a preview
    or confirmation, show the full body and follow that request; otherwise,

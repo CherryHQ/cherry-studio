@@ -91,8 +91,8 @@ describe('Nightly CI repair', () => {
   })
 })
 
-describe('nine-runner full validation', () => {
-  it('uses seven Linux runners and one runner per native platform', () => {
+describe('eleven-runner full validation', () => {
+  it('uses eight Linux runners, macOS, Windows Server contracts and Windows 11 acceptance', () => {
     const jobs = Object.values<{
       'runs-on': string
       steps: { uses?: string }[]
@@ -114,7 +114,9 @@ describe('nine-runner full validation', () => {
       'ubuntu-latest',
       'ubuntu-latest',
       'ubuntu-latest',
-      'windows-2022'
+      'ubuntu-latest',
+      'windows-11-arm',
+      'windows-2025'
     ])
   })
 
@@ -221,6 +223,52 @@ describe('CI preparation and preflight', () => {
 })
 
 describe('CI validation planning', () => {
+  it('requires Linux namespace preflight and native sandbox acceptance', () => {
+    const job = workflow.jobs['platform-test']
+    expect(job.strategy.matrix.os).toContain('ubuntu-latest')
+    const steps = job.steps.filter(
+      (step: { if?: string }) =>
+        !step.if || new Function('matrix', 'runner', `return (${step.if})`)({ os: 'ubuntu-latest' }, { os: 'Linux' })
+    )
+    const commands = steps.map((step: { run?: string }) => step.run ?? '').join('\n')
+    expect(commands).toContain('bwrap --unshare-user --unshare-pid --unshare-net')
+    expect(commands).toContain('tests/acceptance/linux.test.ts')
+    expect(commands).toContain('tests/acceptance/cli.test.ts')
+    expect(
+      steps.find((step: { name?: string }) => step.name === 'Linux sandbox contracts and RPC').env.SANDBOX_LINUX_TESTS
+    ).toBe('1')
+    expect(workflow.jobs['general-test'].needs).toContain('platform-test')
+  })
+
+  it('keeps Windows native acceptance required on Windows 11 and off the Server contract runner', () => {
+    const job = workflow.jobs['platform-test']
+    expect(job.strategy.matrix.os).toEqual(expect.arrayContaining(['windows-2025', 'windows-11-arm']))
+    expect(workflow.jobs['general-test'].needs).toContain('platform-test')
+    const commands = (os: string) =>
+      job.steps
+        .filter(
+          (step: { if?: string }) =>
+            !step.if || new Function('matrix', 'runner', `return (${step.if})`)({ os }, { os: 'Windows' })
+        )
+        .map((step: { run?: string }) => step.run ?? '')
+        .join('\n')
+    const server = commands('windows-2025')
+    expect(server).toContain('pnpm check --group platform')
+    expect(server).not.toMatch(/setup:windows|host-prep|tests\/acceptance|tests\/windows\.test/)
+    const native = commands('windows-11-arm')
+    for (const file of [
+      'tests/cli.test.ts',
+      'tests/rpc.test.ts',
+      'tests/windows.test.ts',
+      'tests/acceptance/cli.test.ts',
+      'tests/acceptance/windowsHost.test.ts'
+    ])
+      expect(native).toContain(file)
+    expect(native).not.toMatch(/setup:windows|host-prep/)
+    expect(job['continue-on-error']).toBeUndefined()
+    expect(job.steps.some((step: Record<string, unknown>) => step['continue-on-error'])).toBe(false)
+  })
+
   it('runs full validation for release pushes, nightly and manual runs while scoping PR and main checks', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-plan-'))
     directories.push(cwd)

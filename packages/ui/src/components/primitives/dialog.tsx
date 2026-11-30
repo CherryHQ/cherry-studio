@@ -178,7 +178,12 @@ function DialogContent({
           onPointerDownOutside?.(event)
           if (guardDismiss) event.preventDefault()
         }}
-        style={style}
+        style={{
+          // Radix re-enables pointer events only on the layer whose effect registered last; a tab
+          // hidden by <Activity> re-runs nested effects child-first, so the inner dialog loses its hit area.
+          pointerEvents: 'auto',
+          ...style
+        }}
         {...props}>
         <KeyboardLayer
           releaseAfterFocusRestore={layer.releaseAfterFocusRestore}

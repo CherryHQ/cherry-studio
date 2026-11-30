@@ -351,7 +351,7 @@ export default defineConfig({
     },
     optimizeDeps: {
       exclude: ['pyodide'],
-      include: ['@plantuml/mcp-js/engine.js', 'pdfjs-dist/build/pdf.worker.mjs'],
+      include: ['@plantuml/mcp-js/engine.js', 'pdfjs-dist/build/pdf.worker.mjs', '@pierre/diffs/worker/worker.js'],
       rolldownOptions: {
         transform: {
           target: 'esnext' // for dev

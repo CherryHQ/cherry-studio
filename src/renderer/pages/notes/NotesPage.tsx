@@ -635,7 +635,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           throw fileError
         }
 
-        await prepared.finish()
+        await prepared.finish({ supersededPaths: [nodeToDelete.externalPath] })
 
         const normalizedActivePath = activeFilePath ? normalizePathValue(activeFilePath) : undefined
         const normalizedDeletePath = normalizePathValue(nodeToDelete.externalPath)
@@ -736,7 +736,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           return result
         }
 
-        await prepared.finish()
+        await prepared.finish({ supersededPaths: [oldPath] })
 
         if (nextActivePath) {
           setActiveFilePath(AbsoluteFilePathSchema.parse(nextActivePath))
@@ -929,7 +929,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           }
         }
 
-        await prepared.finish()
+        await prepared.finish({ supersededPaths: [sourceNode.externalPath] })
 
         if (nextActivePath) {
           setActiveFilePath(AbsoluteFilePathSchema.parse(nextActivePath))

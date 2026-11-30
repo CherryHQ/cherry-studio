@@ -57,6 +57,14 @@ describe('formatErrorDetails', () => {
     expect(result).toContain('"status": "Internal Server Error"')
   })
 
+  it('preserves large integer diagnostic values without throwing', () => {
+    const result = formatErrorDetails({ cause: { offset: 9_007_199_254_740_993n } })
+
+    expect(JSON.parse(result.slice('Error Details:'.length))).toEqual({
+      cause: { offset: '9007199254740993' }
+    })
+  })
+
   it('returns an empty string for falsy/empty errors without throwing', () => {
     expect(formatErrorDetails(null)).toBe('')
     expect(formatErrorDetails(undefined)).toBe('')

@@ -45,7 +45,7 @@ export function getTitleFromString(str: string, length: number = 80): string {
  */
 export const processCitations = (content: string, mode: 'remove' | 'normalize' = 'remove'): string => {
   // 使用正则表达式匹配Markdown代码块
-  const codeBlockRegex = /(```[a-zA-Z]*\n[\s\S]*?\n```)/g
+  const codeBlockRegex = /(```[\w+#.-]*[ \t]*\r?\n[\s\S]*?\r?\n```)/g
   const parts = content.split(codeBlockRegex)
 
   const processedParts = parts.map((part, index) => {

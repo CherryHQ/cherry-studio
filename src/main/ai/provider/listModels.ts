@@ -65,6 +65,7 @@ import {
 import {
   AIHubMixModelsResponseSchema,
   AnthropicModelsResponseSchema,
+  CommandCodeModelsResponseSchema,
   CopilotModelsResponseSchema,
   GeminiModelsResponseSchema,
   LMStudioModelsResponseSchema,
@@ -1028,6 +1029,73 @@ function resolvePoeChatEndpointTypes(
   return preferred?.length ? [...new Set(preferred)] : declared
 }
 
+function resolveCommandCodeChatEndpointTypes(
+  supportedEndpoints: readonly string[] | undefined,
+  registryEndpointTypes?: readonly EndpointType[]
+): EndpointType[] | undefined {
+  if (!supportedEndpoints?.length) {
+    return registryEndpointTypes?.length ? [...registryEndpointTypes] : [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+  }
+
+  const routeToEndpointType = (route: string): EndpointType | undefined => {
+    // Live catalog advertises short routes (`/messages`, `/chat/completions`,
+    // `/responses`); accept the `/v1`-prefixed and bare forms too so a
+    // catalog or proxy variant cannot silently fall back to chat.
+    const normalized = route.trim().toLowerCase().replace(/\/+$/, '')
+    if (normalized === '/messages' || normalized === '/v1/messages' || normalized === 'messages') {
+      return ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    }
+    if (normalized === '/responses' || normalized === '/v1/responses' || normalized === 'responses') {
+      return ENDPOINT_TYPE.OPENAI_RESPONSES
+    }
+    if (
+      normalized === '/chat/completions' ||
+      normalized === '/v1/chat/completions' ||
+      normalized === 'chat/completions'
+    ) {
+      return ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    }
+    return undefined
+  }
+
+  // Preserve the catalog's advertised order (chat first for multi-endpoint
+  // models) so only Messages-only models move off the provider default.
+  const declared = dedup(
+    supportedEndpoints.map(routeToEndpointType).filter((endpoint): endpoint is EndpointType => Boolean(endpoint)),
+    (endpoint) => endpoint
+  )
+  if (!declared.length) return undefined
+
+  const preferred = registryEndpointTypes?.filter((endpoint) => declared.includes(endpoint))
+  return preferred?.length ? [...new Set(preferred)] : declared
+}
+
+const commandCodeFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.commandcode),
+  fetch: async (provider, signal) => {
+    const modelsUrl =
+      provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ??
+      `${formatApiHost(getBaseUrl(provider))}/models`
+    const response = await getFromApi({
+      url: modelsUrl,
+      headers: defaultHeaders(provider),
+      responseSchema: CommandCodeModelsResponseSchema,
+      abortSignal: signal
+    })
+    return listing(
+      dedup(response.data, (m) => m.id).map((m) => {
+        const { registryOverride } = providerRegistryService.resolveModel(provider, m.id)
+        return toModel(m.id, provider, {
+          name: m.name || m.id,
+          ownedBy: m.owned_by,
+          ...(m.context_length ? { contextWindow: m.context_length } : {}),
+          endpointTypes: resolveCommandCodeChatEndpointTypes(m.supported_endpoints, registryOverride?.endpointTypes)
+        })
+      })
+    )
+  }
+}
+
 const poeFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.poe),
   fetch: async (provider, signal) => {
@@ -1241,6 +1309,7 @@ const fetchers: ModelFetcher[] = [
   huggingFaceFetcher,
   openAIFetcher,
   poeFetcher,
+  commandCodeFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 
