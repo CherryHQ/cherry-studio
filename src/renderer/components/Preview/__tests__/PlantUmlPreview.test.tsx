@@ -1,4 +1,5 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
+import i18next from 'i18next'
 import { Activity } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -87,7 +88,7 @@ describe('PlantUmlPreview', () => {
     await reply({ svgs: missingSvg === undefined ? [] : [missingSvg] })
     expect(getHost(container).shadowRoot?.querySelector('svg')).toBeFalsy()
     expect(onImageReadyChange).not.toHaveBeenCalledWith(true)
-    expect(screen.getByRole('alert')).toBeVisible()
+    expect(screen.getByText(i18next.t('error.render.block'))).toBeInTheDocument()
   })
 
   it('keeps the attached diagram and render job stable across preview layout switches', async () => {
