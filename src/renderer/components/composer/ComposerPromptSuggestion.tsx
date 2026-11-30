@@ -22,7 +22,7 @@ export function ComposerPromptSuggestion({
       )}
       style={{ padding: compact ? undefined : '6px 15px 0', fontSize, lineHeight: 1.4 }}>
       <span className="min-w-0 truncate">{text}</span>
-      <span className="flex shrink-0 items-center gap-1 text-xs">
+      <span className={cn('flex shrink-0 items-center gap-2 text-xs', compact && 'gap-1')}>
         <Kbd className={cn('bg-muted text-muted-foreground', compact && 'py-0.5')}>Tab</Kbd>
         {t('agent.input.suggestions.accept')}
       </span>

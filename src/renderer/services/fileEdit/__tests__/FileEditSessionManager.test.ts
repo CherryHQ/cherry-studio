@@ -369,6 +369,42 @@ describe('file editing lifetime', () => {
     expect(new TextDecoder().decode(disk.data)).toBe('new instance')
   })
 
+  it('does not re-read or publish a read error for a session the mutation moved or removed', async () => {
+    const lease = await manager.acquire('notes', handle)
+    const prepared = await manager.prepareMutation()
+    // The mutation renamed the active note away; reading the old path would fail.
+    const original = vi.mocked(ipcApi.request).getMockImplementation()!
+    vi.mocked(ipcApi.request).mockImplementation(async (route, ...args) => {
+      if (route === 'file.edit.read') throw new Error('missing after rename')
+      return original(route, ...args)
+    })
+    const readCalls = () => vi.mocked(ipcApi.request).mock.calls.filter(([route]) => route === 'file.edit.read').length
+    const before = readCalls()
+    await prepared.finish({ supersededPaths: [path] })
+    expect(readCalls()).toBe(before)
+    expect(lease.getSnapshot()).toMatchObject({ sealed: false })
+    expect(lease.getSnapshot().readError).toBeUndefined()
+    // A later observation invalidation of the old path is ignored as well.
+    mockFileObservationService.get(handle).invalidate()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(readCalls()).toBe(before)
+    expect(lease.getSnapshot().readError).toBeUndefined()
+    vi.mocked(ipcApi.request).mockImplementation(original)
+  })
+
+  it('treats sessions under a moved folder as superseded', async () => {
+    const lease = await manager.acquire('notes', handle)
+    const prepared = await manager.prepareMutation()
+    const original = vi.mocked(ipcApi.request).getMockImplementation()!
+    vi.mocked(ipcApi.request).mockImplementation(async (route, ...args) => {
+      if (route === 'file.edit.read') throw new Error('missing after folder move')
+      return original(route, ...args)
+    })
+    await prepared.finish({ supersededPaths: [AbsoluteFilePathSchema.parse('/notes')] })
+    expect(lease.getSnapshot().readError).toBeUndefined()
+    vi.mocked(ipcApi.request).mockImplementation(original)
+  })
+
   it('retries an acquisition interrupted by a mutation without publishing its stale read', async () => {
     const reading = Promise.withResolvers<void>()
     const gate = Promise.withResolvers<FileEditRead>()

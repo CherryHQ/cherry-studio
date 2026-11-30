@@ -1,4 +1,5 @@
 import agentsIcon from '@renderer/assets/images/apps/launchpad-agents.svg'
+import apiGatewayIcon from '@renderer/assets/images/apps/launchpad-api-gateway.svg'
 import assistantsIcon from '@renderer/assets/images/apps/launchpad-assistants.svg'
 import codeToolsIcon from '@renderer/assets/images/apps/launchpad-code-tools.svg'
 import filesIcon from '@renderer/assets/images/apps/launchpad-files.svg'
@@ -22,5 +23,6 @@ export const LAUNCHPAD_APP_ICONS: Record<SidebarAppId, string> = {
   knowledge: knowledgeIcon,
   files: filesIcon,
   code_tools: codeToolsIcon,
-  notes: notesIcon
+  notes: notesIcon,
+  api_gateway: apiGatewayIcon
 }

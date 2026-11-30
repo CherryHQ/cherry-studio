@@ -21,6 +21,7 @@ export interface ConversationShellProps {
   paneOpen?: boolean
   panePosition?: ChatPanePosition
   renderMainHeader?: (topBar: ReactNode) => ReactNode
+  hideLeftPane?: boolean
   topBar?: ReactNode
   topRightTool?: ReactNode
   showTopRightToolWhenPaneOpen?: boolean
@@ -48,6 +49,7 @@ export default function ConversationShell({
   paneOpen,
   panePosition,
   renderMainHeader,
+  hideLeftPane,
   topBar,
   topRightTool,
   showTopRightToolWhenPaneOpen = false,
@@ -96,6 +98,7 @@ export default function ConversationShell({
             pane={pane}
             paneOpen={paneOpen}
             panePosition={panePosition}
+            hideLeftPane={hideLeftPane}
             topBar={renderMainHeader ? undefined : resolvedTopBar}
             centerContent={center}
             sidePanel={sidePanel}

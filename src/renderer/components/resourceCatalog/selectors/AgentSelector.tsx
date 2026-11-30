@@ -2,6 +2,7 @@ import { lazy, type ReactElement, Suspense, useCallback, useMemo, useState } fro
 import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
+import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import {
   ResourceCreateWizard,
   type ResourceCreateWizardValues
@@ -106,10 +107,12 @@ export function AgentSelector(props: AgentSelectorProps) {
     () => [
       ...(data?.items ?? [])
         .filter((agent) => !minimalMode || AgentTypeSchema.safeParse(agent.type).success)
+        .filter((agent) => agent.type !== 'local' || agent.localRuntime?.enabled)
         .map((agent) => ({
           id: agent.id,
           name: agent.name,
           description: getAgentDescriptionForDisplay(agent, t),
+          icon: agent.localRuntime ? <LocalAgentIcon presetId={agent.localRuntime.presetId} size={20} /> : undefined,
           emoji: getAgentAvatarFromConfiguration(agent.configuration),
           avatarSrc: agent.avatarSrc
         })),

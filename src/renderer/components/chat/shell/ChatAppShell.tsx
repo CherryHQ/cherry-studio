@@ -31,6 +31,7 @@ interface ChatAppShellBaseProps {
   pane?: ReactNode
   paneOpen?: boolean
   panePosition?: ChatPanePosition
+  hideLeftPane?: boolean
   sidePanel?: ReactNode
   centerOverlay?: ReactNode
   /** Overlay scoped to the center area but rendered above the center's transform/stacking layer. */
@@ -281,6 +282,7 @@ export function ChatAppShell({
   pane,
   paneOpen,
   panePosition = 'left',
+  hideLeftPane,
   main,
   centerContent,
   bottomComposer,
@@ -304,6 +306,7 @@ export function ChatAppShell({
   const fullHeightRightPane = Boolean(minimalMode && mainHeader && rightPane)
   const hasCenterContent = centerContent !== undefined
   const leftPaneOpen = Boolean(paneOpen && panePosition === 'left')
+  const rightPaneOpen = Boolean(paneOpen && panePosition === 'right')
   const rightPanelState = useOptionalRightPanelState()
   const reserveLeadingToolbar =
     fullHeightRightPane &&
@@ -318,6 +321,16 @@ export function ChatAppShell({
   const mainRegionRef = useRef<HTMLDivElement>(null)
   const mainHeaderRef = useRef<HTMLDivElement>(null)
   const [listResizing, setListResizing] = useState(false)
+  const centerLayoutDependency = [
+    leftPaneOpen,
+    rightPaneOpen,
+    listResizing,
+    rightPanelState?.presentationOpen,
+    rightPanelState?.presentationMaximized,
+    rightPanelState?.layoutAnimationPending,
+    rightPanelState?.fullWidthActive,
+    rightPanelState?.activePaneWidth?.cacheKey
+  ].join(':')
 
   useLayoutEffect(() => {
     if (!reserveLeadingToolbar) return
@@ -356,7 +369,11 @@ export function ChatAppShell({
       id={rootId}
       className={cn('relative flex min-w-0 flex-1 flex-col overflow-hidden', rootClassName)}>
       <div id={contentId} className="flex min-w-0 flex-1 shrink flex-row overflow-hidden">
-        <PageSidebar open={leftPaneOpen} onPaneCollapse={onPaneCollapse} onResizingChange={setListResizing}>
+        <PageSidebar
+          open={leftPaneOpen}
+          hidden={hideLeftPane}
+          onPaneCollapse={onPaneCollapse}
+          onResizingChange={setListResizing}>
           {panePosition === 'left' ? pane : undefined}
         </PageSidebar>
 
@@ -377,7 +394,8 @@ export function ChatAppShell({
                 data-ui="part:conversation-main"
                 data-chat-app-shell-center
                 id={centerId}
-                layout={!listResizing}
+                layout={!listResizing && !hideLeftPane}
+                layoutDependency={centerLayoutDependency}
                 transition={centerTransition}
                 className={cn(
                   'relative flex min-w-0 flex-1 flex-col overflow-hidden bg-chat-message-well',
@@ -411,7 +429,7 @@ export function ChatAppShell({
           </div>
         </div>
 
-        <RightPaneHost open={Boolean(paneOpen && panePosition === 'right')}>{pane}</RightPaneHost>
+        <RightPaneHost open={rightPaneOpen}>{pane}</RightPaneHost>
       </div>
 
       {sidePanel && (
