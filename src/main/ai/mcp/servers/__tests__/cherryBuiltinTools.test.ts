@@ -642,6 +642,34 @@ describe('cherry-tools builtin tools', () => {
     expect(textOf(after)).toContain('image-1.png')
   })
 
+  it('generates after switching from an edit-only model to a generation model mid-session', async () => {
+    const editOnly = {
+      modes: { edit: { supports: { quality: { type: 'enum', options: ['low', 'high'] } } } }
+    } satisfies ImageGenerationSupport
+    const generateOnly = {
+      modes: { generate: { supports: { size: { type: 'enum', options: ['1024x1024'] } } } }
+    } satisfies ImageGenerationSupport
+    getPreference.mockReturnValue('dashscope::qwen-image-edit')
+    getImageGenerationSupport.mockReturnValue(editOnly)
+    const client = await connectCherryTools()
+
+    // The schema is registered once for the edit-only model, so it must not require `image_ids`.
+    const tool = (await client.listTools()).tools.find(({ name }) => name === 'generate_image')!
+    expect((tool.inputSchema as { required?: string[] }).required ?? []).not.toContain('image_ids')
+
+    getPreference.mockReturnValue('dashscope::qwen-image')
+    getImageGenerationSupport.mockReturnValue(generateOnly)
+    generateImage.mockResolvedValue({ files: [{ id: 'f1', name: 'image-1.png' }] })
+    fileRead.mockResolvedValue({ content: 'BASE64DATA', mime: 'image/png', version: 1 })
+
+    const result = (await client.callTool({ name: 'generate_image', arguments: { prompt: 'a cat' } })) as Result
+    expect(result.isError).toBeFalsy()
+    expect(generateImage).toHaveBeenCalledWith(
+      expect.objectContaining({ uniqueModelId: 'dashscope::qwen-image', mode: 'generate' })
+    )
+    expect(textOf(result)).toContain('image-1.png')
+  })
+
   it('steers the model to configure a painting model when none is set', async () => {
     getPreference.mockReturnValue(null)
 

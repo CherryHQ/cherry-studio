@@ -115,7 +115,10 @@ function registerBuiltinTools(server: McpServer, context: ReportArtifactsContext
   const configuredModel = resolveConfiguredPaintingModel()
   server.registerTool(
     GENERATE_IMAGE_TOOL_NAME,
-    { description: GENERATE_IMAGE_DESCRIPTION, inputSchema: buildGenerateImageToolSchema(configuredModel?.support) },
+    {
+      description: GENERATE_IMAGE_DESCRIPTION,
+      inputSchema: buildGenerateImageToolSchema(configuredModel?.support, { reconfigurable: true })
+    },
     async (input, ctx) => {
       const signal = ctx.mcpReq.signal
       const result = await generateImageFromPrompt(input as GenerateImageToolInput, signal)
