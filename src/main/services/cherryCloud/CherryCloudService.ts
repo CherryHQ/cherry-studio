@@ -18,7 +18,7 @@ import {
   Signal
 } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
-import { getAppEdition, usesRuntimeAppEdition } from '@main/utils/appEdition'
+import { getAppEdition } from '@main/utils/appEdition'
 import { CHERRY_CLOUD_MODEL_GROUP, CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import {
   createUniqueModelId,
@@ -391,8 +391,8 @@ export class CherryCloudService extends BaseService {
     if (current.phase !== 'signed-out') return current
 
     const configuredOrigin = resolveConfiguredCloudOrigin()
-    let apiOrigin = configuredOrigin ?? CLOUD_API_ORIGINS[getAppEdition()]
-    if (!configuredOrigin && usesRuntimeAppEdition()) {
+    let apiOrigin = configuredOrigin
+    if (!apiOrigin) {
       const edition = await application.get('DesktopRegionService').resolveLoginEdition(operation.controller.signal)
       this.assertLifecycleGeneration(lifecycleGeneration)
       this.assertAuthorizationOperation(operation)
@@ -1579,12 +1579,10 @@ export class CherryCloudService extends BaseService {
     this.invalidateAccountRefreshes()
     this.resetAccountFacts()
     this.clearSessionExpiryTimer()
-    if (usesRuntimeAppEdition()) {
-      try {
-        application.get('DesktopRegionService').resetToSystemEdition()
-      } catch (error) {
-        logger.warn('Failed to reset the desktop region after sign-out', { error })
-      }
+    try {
+      application.get('DesktopRegionService').resetToSystemEdition()
+    } catch (error) {
+      logger.warn('Failed to reset the desktop region after sign-out', { error })
     }
     this.finishSessionCleanup()
   }
@@ -1669,19 +1667,14 @@ export class CherryCloudService extends BaseService {
   }
 
   private async restoreSession(): Promise<void> {
-    const stored = usesRuntimeAppEdition()
-      ? application.get('DesktopRegionService').takeStartupCredentials()
-      : cherryAccountCredentialStore.get()
+    const stored = application.get('DesktopRegionService').takeStartupCredentials()
     if (!stored) return
 
     const device = { publicKey: stored.devicePublicKey, privateKey: stored.devicePrivateKey }
     let apiOrigin = stored.session?.apiOrigin
     if (apiOrigin) {
       const configuredOrigin = resolveConfiguredCloudOrigin()
-      const trusted =
-        usesRuntimeAppEdition() && !configuredOrigin
-          ? getAccountEdition(apiOrigin) !== undefined
-          : apiOrigin === (configuredOrigin ?? CLOUD_API_ORIGINS[getAppEdition()])
+      const trusted = configuredOrigin ? apiOrigin === configuredOrigin : getAccountEdition(apiOrigin) !== undefined
       if (!trusted) apiOrigin = undefined
     }
     const session = apiOrigin ? stored.session : null
@@ -1710,7 +1703,6 @@ export class CherryCloudService extends BaseService {
   }
 
   private applyAccountRegion(origin: string): void {
-    if (!usesRuntimeAppEdition()) return
     const edition = getAccountEdition(origin)
     if (!edition) return
     try {

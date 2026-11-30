@@ -9,7 +9,6 @@ import type * as AccountCredentialStore from '../CherryAccountCredentialStore'
 import { cherryAccountCredentialStore } from '../CherryAccountCredentialStore'
 
 const mocks = vi.hoisted(() => ({
-  unified: false,
   setEdition: vi.fn(),
   resetToSystemEdition: vi.fn(),
   takeStartupCredentials: vi.fn(),
@@ -106,8 +105,7 @@ vi.mock('@application', async () => {
 })
 
 vi.mock('@main/utils/appEdition', () => ({
-  getAppEdition: () => mocks.appEdition,
-  usesRuntimeAppEdition: () => mocks.unified
+  getAppEdition: () => mocks.appEdition
 }))
 
 vi.mock('electron', () => ({
@@ -376,12 +374,12 @@ async function createSignedInService(): Promise<CherryCloudService> {
 
 describe('CherryCloudService', () => {
   beforeEach(() => {
-    mocks.unified = false
     vi.stubEnv('MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET', 'cloud-login-test-secret')
     vi.stubEnv('MAIN_VITE_CHERRY_CLOUD_API_ORIGIN', '')
     CherryCloudService.resetInstances()
     vi.clearAllMocks()
     mocks.takeStartupCredentials.mockReset().mockImplementation(() => cherryAccountCredentialStore.get())
+    mocks.resolveLoginEdition.mockReset().mockImplementation(async () => mocks.appEdition)
     installCloudRouteFixture()
     mocks.appEdition = 'global'
     mocks.appIsPackaged = false
@@ -565,14 +563,13 @@ describe('CherryCloudService', () => {
     expect(mocks.netFetch).not.toHaveBeenCalled()
   })
 
-  it.each(['cn', 'global'] as const)('restores a unified %s session in its original region', async (edition) => {
+  it.each(['cn', 'global'] as const)('restores a %s session in its original region', async (edition) => {
     mocks.appEdition = edition
     const origin = edition === 'cn' ? 'https://cloud.cherryai.com.cn' : 'https://cloud.cherryai.com'
     const service = await createSignedInService()
     await service._doStop()
     mocks.takeStartupCredentials.mockReturnValueOnce(cherryAccountCredentialStore.get())
     mocks.savedDevice = null
-    mocks.unified = true
     mocks.appEdition = edition === 'cn' ? 'global' : 'cn'
     mockCloudRoute('/api/v1/product-sessions/refresh', jsonResponse(refreshedTokenSet()))
     mockModelSync({ ...accountSnapshot, entitlements: [] }, { data: [] })
@@ -586,8 +583,7 @@ describe('CherryCloudService', () => {
     expect(mocks.savedSession?.apiOrigin).toBe(origin)
   })
 
-  it('authorizes and restores a unified development session on the configured backend', async () => {
-    mocks.unified = true
+  it('authorizes and restores a development session on the configured backend', async () => {
     const origin = 'http://127.0.0.1:8084'
     vi.stubEnv('MAIN_VITE_CHERRY_CLOUD_API_ORIGIN', `${origin}/`)
     const service = await createSignedInService()
@@ -603,8 +599,7 @@ describe('CherryCloudService', () => {
     expect(requestCalls('/api/v1/product-sessions/refresh')[0]?.[0]).toBe(`${origin}/api/v1/product-sessions/refresh`)
   })
 
-  it('uses the resolved region for unified login and resets it at sign-out', async () => {
-    mocks.unified = true
+  it('uses the resolved region for login and resets it at sign-out', async () => {
     mocks.appEdition = 'cn'
     mocks.resolveLoginEdition.mockResolvedValueOnce('global')
 
@@ -625,7 +620,6 @@ describe('CherryCloudService', () => {
     const previous = await createSignedInService()
     await previous._doStop()
     delete mocks.savedSession!.apiOrigin
-    mocks.unified = true
     mocks.appEdition = 'global'
     CherryCloudService.resetInstances()
 

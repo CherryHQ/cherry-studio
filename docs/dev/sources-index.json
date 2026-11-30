@@ -3,7 +3,7 @@
   "documents": [
     {
       "path": "docs/dev/contrib/app-upgrade.md",
-      "sources": ["dev-app-update.yml","electron-builder.cn.config.cjs","electron-builder.yml","package.json","resources/cherry-studio/release-history.json","src/main/services/AppUpdaterService.ts"]
+      "sources": ["dev-app-update.yml","electron-builder.yml","package.json","resources/cherry-studio/release-history.json","src/main/services/AppUpdaterService.ts"]
     },
     {
       "path": "docs/dev/contrib/feishu-notify.md",
@@ -15,7 +15,7 @@
     },
     {
       "path": "docs/dev/contrib/release-workflow.md",
-      "sources": [".agents/skills/prepare-release/SKILL.md",".github/workflows/auto-release-build.yml",".github/workflows/backport-release-fixes.yml",".github/workflows/ci.yml",".github/workflows/deploy-release-sync-scf.yml",".github/workflows/nightly-build.yml",".github/workflows/post-release.yml",".github/workflows/prepare-release.yml",".github/workflows/preview-release.yml",".github/workflows/release-target.yml",".github/workflows/release.yml","electron-builder.cn.config.cjs","scripts/release/gitcode-scf.py","scripts/release/release-cos.py","scripts/release/sync-gitcode.sh","scripts/release/validate-release-state.js"]
+      "sources": [".agents/skills/prepare-release/SKILL.md",".github/workflows/auto-release-build.yml",".github/workflows/backport-release-fixes.yml",".github/workflows/ci.yml",".github/workflows/deploy-release-sync-scf.yml",".github/workflows/nightly-build.yml",".github/workflows/post-release.yml",".github/workflows/prepare-release.yml",".github/workflows/preview-release.yml",".github/workflows/release-target.yml",".github/workflows/release.yml","scripts/release/gitcode-scf.py","scripts/release/js-bundle.js","scripts/release/release-cos.py","scripts/release/sync-gitcode.sh","scripts/release/validate-release-state.js"]
     },
     {
       "path": "docs/dev/references/ai/adapter-family.md",

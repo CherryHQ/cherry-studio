@@ -4,13 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import type * as LifecycleModule from '@main/core/lifecycle'
-import { getConditions } from '@main/core/lifecycle/decorators'
-import type { ConditionContext } from '@main/core/lifecycle/types'
 import { t } from '@main/i18n'
 import type { CherryCloudStatus } from '@shared/ipc/schemas/cherryCloud'
 
 const edition = vi.hoisted(() => ({ current: 'cn' as 'cn' | 'global' }))
-vi.mock('@main/utils/appEdition', () => ({ getAppEdition: () => edition.current, usesRuntimeAppEdition: () => false }))
+vi.mock('@main/utils/appEdition', () => ({ getAppEdition: () => edition.current }))
 
 const { publish } = vi.hoisted(() => ({
   publish: vi.fn<(input: unknown, options?: { recordOnly?: boolean }) => Promise<boolean>>(async () => true)
@@ -102,6 +100,7 @@ async function start() {
 beforeEach(() => {
   MockMainCacheServiceUtils.resetMocks()
   vi.clearAllMocks()
+  edition.current = 'cn'
   status = signedIn('account-1')
   statusListener = null
   routes = new Map()
@@ -123,15 +122,16 @@ afterEach(() => {
 })
 
 describe('CherryCloudNotificationService', () => {
-  it.each([
-    ['cn', true],
-    ['global', false]
-  ] as const)('is registered in the %s edition: %s', (appEdition, registered) => {
-    edition.current = appEdition
-    const conditions = getConditions(CherryCloudNotificationService) ?? []
+  it('starts notifications when a GLOBAL account signs in again in CN', async () => {
+    edition.current = 'global'
+    reply('/api/v1/notifications/stream', eventStream().response)
+    await start()
+    expect(requestedPaths()).toEqual([])
 
-    expect(conditions.every((condition) => condition.matches({} as ConditionContext))).toBe(registered)
     edition.current = 'cn'
+    status = signedIn('account-2')
+    statusListener?.(status)
+    await vi.waitFor(() => expect(requestedPaths()).toEqual(['/api/v1/notifications/stream']))
   })
 
   it('builds a baseline on the first connection and refreshes the account on ready', async () => {

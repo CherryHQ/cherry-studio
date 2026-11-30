@@ -2,9 +2,9 @@ import { EventSourceParserStream } from '@ai-sdk/provider-utils'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { BaseService, Conditional, DependsOn, Injectable, Phase, ServicePhase, when } from '@main/core/lifecycle'
+import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
-import { getAppEdition, usesRuntimeAppEdition } from '@main/utils/appEdition'
+import { getAppEdition } from '@main/utils/appEdition'
 import type { CherryCloudStatus } from '@shared/ipc/schemas/cherryCloud'
 
 import {
@@ -137,7 +137,6 @@ async function errorCode(response: Response): Promise<string | null> {
 @Injectable('CherryCloudNotificationService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['CherryCloudService', 'NotificationService'])
-@Conditional(when(() => usesRuntimeAppEdition() || getAppEdition() === 'cn', 'Runtime region or China edition'))
 export class CherryCloudNotificationService extends BaseService {
   private connection: { accountId: string; scopeId: string; controller: AbortController } | null = null
   private readonly seenIds = new Set<string>()

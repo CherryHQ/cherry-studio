@@ -35,7 +35,7 @@ records the preservation boundary, deliberate fixes and offline verification lim
 
 ## Desktop region
 
-Unified builds derive the effective region from an existing account's trusted
+The desktop client derives the effective region from an existing account's trusted
 stored API origin. A signed request stays bound to that session's origin.
 An older session without an origin requires sign-in. Signed-out startup
 and sign-out infer the region from current system settings. Each sign-in asks

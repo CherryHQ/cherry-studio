@@ -11,7 +11,7 @@ import {
   cherryAccountCredentialStore,
   getAccountEdition
 } from '@main/services/cherryCloud/CherryAccountCredentialStore'
-import { getAppEdition, setRuntimeAppEdition, usesRuntimeAppEdition } from '@main/utils/appEdition'
+import { getAppEdition, setRuntimeAppEdition } from '@main/utils/appEdition'
 import type { AppEdition } from '@shared/types/appEdition'
 
 const logger = loggerService.withContext('DesktopRegionService')
@@ -58,8 +58,6 @@ export class DesktopRegionService extends BaseService {
   private startupCredentials: CherryAccountCredentials | null | undefined
 
   protected onInit(): void {
-    if (!usesRuntimeAppEdition()) return
-
     this.startupCredentials = cherryAccountCredentialStore.get()
     this.registerDisposable(() => {
       this.startupCredentials = undefined

@@ -21,7 +21,6 @@ describe('DesktopRegionService', () => {
   const db = setupTestDatabase()
 
   beforeEach(() => {
-    vi.stubEnv('CHERRY_UNIFIED_RELEASE', '1')
     MockApplicationUtils.setService('ProxyService', { getAppliedSnapshot: async () => ({ converged: true }) })
     vi.spyOn(cherryAccountCredentialStore, 'get').mockReturnValue(null)
     const localeOptions = new Intl.DateTimeFormat().resolvedOptions()
