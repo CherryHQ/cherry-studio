@@ -180,6 +180,7 @@
   "agent.import.source_status": "Original export status: {{status}}",
   "agent.import.summary": "{{conversations}} conversations · {{messages}} messages",
   "agent.import.title": "Import DeepSeek",
+  "agent.input.goal_mode.blocked": "Blocked",
   "agent.input.goal_mode.title": "Goal Mode",
   "agent.input.placeholder": "Type a message. Type / to search paths or commands, @ for files and sessions.",
   "agent.input.placeholder_steering": "Add a note — delivered after the current step",

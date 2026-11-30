@@ -182,6 +182,7 @@
   "agent.import.source_status": "Stan w oryginalnym eksporcie: {{status}}",
   "agent.import.summary": "Rozmowy: {{conversations}} · Wiadomości: {{messages}}",
   "agent.import.title": "Importuj DeepSeek",
+  "agent.input.goal_mode.blocked": "Zablokowany",
   "agent.input.goal_mode.title": "Tryb celu",
   "agent.input.placeholder": "Wpisz wiadomość. Wpisz /, aby wyszukać ścieżki lub polecenia, @ dla plików i sesji.",
   "agent.input.placeholder_steering": "Dodaj notatkę — zostanie dostarczona po bieżącym kroku",

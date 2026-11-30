@@ -180,6 +180,7 @@
   "agent.import.source_status": "สถานะในการส่งออกต้นฉบับ: {{status}}",
   "agent.import.summary": "{{conversations}} การสนทนา · {{messages}} ข้อความ",
   "agent.import.title": "นำเข้า DeepSeek",
+  "agent.input.goal_mode.blocked": "ติดขัด",
   "agent.input.goal_mode.title": "โหมดเป้าหมาย",
   "agent.input.placeholder": "พิมพ์ข้อความ พิมพ์ / เพื่อค้นหาพาธหรือคำสั่ง @ เพื่ออ้างอิงไฟล์และเซสชัน",
   "agent.input.placeholder_steering": "เพิ่มหมายเหตุ — จะส่งถึงหลังขั้นตอนปัจจุบัน",

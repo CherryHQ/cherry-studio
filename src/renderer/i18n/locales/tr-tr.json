@@ -180,6 +180,7 @@
   "agent.import.source_status": "Orijinal dışa aktarma durumu: {{status}}",
   "agent.import.summary": "{{conversations}} konuşma · {{messages}} mesaj",
   "agent.import.title": "DeepSeek içe aktar",
+  "agent.input.goal_mode.blocked": "Engellendi",
   "agent.input.goal_mode.title": "Hedef modu",
   "agent.input.placeholder": "Bir mesaj yazın. Yolları veya komutları aramak için /, dosyalar ve oturumlar için @ yazın.",
   "agent.input.placeholder_steering": "Not ekleyin — mevcut adımdan sonra iletilecek",
