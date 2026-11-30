@@ -26,7 +26,7 @@ import {
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { encodeReasoningInvocation, resolveReasoningInvocation } from '@main/ai/utils/reasoningSerializers'
-import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
+import { createAiUsageCaptureContext, resolveUsageFreeQuota } from '@main/ai/utils/usageCapture'
 import {
   createAgentProxyEnvironmentFingerprint,
   isAgentProxyEnvironmentKey,
@@ -209,7 +209,12 @@ function buildUsageModels(
                 resolveEffectiveEndpoint(ref.provider, ref.model, ENDPOINT_TYPE.ANTHROPIC_MESSAGES).baseUrl
               )
             : undefined),
-        invocationStartedAt: null
+        invocationStartedAt: null,
+        isFreeQuota: resolveUsageFreeQuota({
+          providerId: ref.providerId,
+          modelId: ref.modelId,
+          hasCustomPricing: ref.model?.hasCustomPricing
+        })
       }).pricingSnapshot,
       aliases: new Set<string>()
     }
