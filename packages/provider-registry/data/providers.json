@@ -2999,7 +2999,29 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "OpenRelay - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://inference.openrelay.inc/v1"
+        }
+      },
+      "id": "openrelay",
+      "metadata": {
+        "website": {
+          "apiKey": "https://app.openrelay.inc",
+          "docs": "https://docs.openrelay.inc/docs/inference/quickstart",
+          "models": "https://docs.openrelay.inc/docs/inference/models",
+          "official": "https://openrelay.inc"
+        }
+      },
+      "modelListSource": "registry",
+      "name": "OpenRelay"
     }
   ],
-  "version": "838dd44dfad6e333"
+  "version": "2514192837dab310"
 }

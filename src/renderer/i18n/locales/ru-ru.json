@@ -3992,6 +3992,7 @@
   "provider.openai": "OpenAI",
   "provider.openai-codex": "OpenAI Codex",
   "provider.opencode": "OpenCode Go",
+  "provider.openrelay": "OpenRelay",
   "provider.openrouter": "OpenRouter",
   "provider.ovms": "Intel OVMS",
   "provider.ovocr": "Intel OV(NPU) OCR",
