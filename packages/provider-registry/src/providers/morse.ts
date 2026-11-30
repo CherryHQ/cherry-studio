@@ -10,7 +10,6 @@ type ServedModel = {
 }
 
 const SERVED_MODELS: ServedModel[] = [
-  { id: 'deepseek/deepseek-r1', price: [0.875, 3.125, 0.875], context: 64000, maxOutput: 16000 },
   { id: 'deepseek/deepseek-v3', price: [0.32, 1.1, 0.32], context: 163840, maxOutput: 16384 },
   { id: 'deepseek/deepseek-v3.1', price: [0.56, 1.68, 0.13], context: 163840, maxOutput: 147456 },
   { id: 'deepseek/deepseek-v3.2', price: [0.28, 0.42, 0.13], context: 163840, maxOutput: 147456 },
@@ -41,10 +40,8 @@ const SERVED_MODELS: ServedModel[] = [
   { id: 'meta-llama/llama-3.3-70b-instruct', price: [0.125, 0.4, 0.125], context: 131072, maxOutput: 16384 },
   { id: 'meta-llama/llama-4-scout', price: [0.125, 0.375, 0.125], context: 327680, maxOutput: 16384, vision: true },
   { id: 'meta/muse-glimmer-30b', price: [0.375, 1.5, 0.05], context: 131072, maxOutput: 16384, vision: true },
-  { id: 'minimax/minimax-m2.5', price: [0.375, 1.5, 0.0375], context: 204800, maxOutput: 131100 },
-  { id: 'minimax/minimax-m2.7', price: [0.375, 1.5, 0.075], context: 204800, maxOutput: 131072 },
   { id: 'minimax/minimax-m3', price: [0.3, 1.2, 0.06], context: 524288, maxOutput: 131072, vision: true },
-  { id: 'minimax/minimax-m3.1-flash', price: [0.15, 0.6, 0.015], context: 1000000, maxOutput: 943718, vision: true },
+  { id: 'minimax/minimax-m3.1-flash', price: [0.15, 0.6, 0.015], context: 1048576, maxOutput: 943718, vision: true },
   { id: 'mistralai/mistral-nemo', price: [0.03625, 0.0375, 0.03625], context: 131072, maxOutput: 16384, tools: false },
   {
     id: 'mistralai/mistral-small-24b-instruct-2501',
@@ -63,7 +60,6 @@ const SERVED_MODELS: ServedModel[] = [
   { id: 'moonshotai/kimi-k2', price: [0.6, 2.5, 0.57], context: 131072, maxOutput: 98304 },
   { id: 'moonshotai/kimi-k2.5', price: [0.75, 3.75, 0.125], context: 262144, maxOutput: 262144, vision: true },
   { id: 'moonshotai/kimi-k2.6', price: [0.95, 4, 0.16], context: 262144, maxOutput: 262144, vision: true },
-  { id: 'moonshotai/kimi-k2.7-code', price: [0.95, 4, 0.19], context: 262144, maxOutput: 262144, vision: true },
   { id: 'moonshotai/kimi-k3', price: [3, 15, 0.3], context: 1048576, maxOutput: 1048576, vision: true },
   { id: 'moonshotai/kimi-k3.1-pro', price: [2, 10, 0.2], context: 1048576, maxOutput: 1048576, vision: true },
   {
@@ -87,7 +83,6 @@ const SERVED_MODELS: ServedModel[] = [
   { id: 'qwen/qwen3-next-80b-a3b-instruct', price: [0.15, 1.2, 0.15], context: 262144, maxOutput: 16384 },
   { id: 'qwen/qwen3-vl-235b-a22b-instruct', price: [0.4, 1.6, 0.4], context: 262144, maxOutput: 16384, vision: true },
   { id: 'qwen/qwen3-vl-30b-a3b-instruct', price: [0.2, 0.8, 0.2], context: 262144, maxOutput: 16384, vision: true },
-  { id: 'qwen/qwen3.5-122b-a10b', price: [0.4, 3.2, 0.4], context: 262144, maxOutput: 65536, vision: true },
   { id: 'qwen/qwen3.5-27b', price: [0.3, 2.4, 0.3], context: 262144, maxOutput: 65536, vision: true },
   { id: 'qwen/qwen3.5-35b-a3b', price: [0.25, 2, 0.25], context: 262144, maxOutput: 81920, vision: true },
   { id: 'qwen/qwen3.5-397b-a17b', price: [0.6, 3.6, 0.6], context: 262144, maxOutput: 81920, vision: true },
@@ -111,11 +106,8 @@ const SERVED_MODELS: ServedModel[] = [
   { id: 'xiaomi/mimo-v2.6-flash', price: [0.14, 0.28, 0.0028], context: 1048576, maxOutput: 943718, vision: true },
   { id: 'xiaomi/mimo-v2.6-pro', price: [0.435, 0.87, 0.0036], context: 1048576, maxOutput: 943718, vision: true },
   { id: 'z-ai/glm-4.5-air', price: [0.2, 1.1, 0.03], context: 131072, maxOutput: 98304 },
-  { id: 'z-ai/glm-4.5v', price: [0.6, 1.8, 0.11], context: 65536, maxOutput: 16384, vision: true },
   { id: 'z-ai/glm-4.6', price: [0.6, 2.2, 0.11], context: 202752, maxOutput: 131072 },
-  { id: 'z-ai/glm-4.6v', price: [0.3, 0.9, 0.055], context: 131072, maxOutput: 32768, vision: true },
   { id: 'z-ai/glm-4.7', price: [0.6, 2.2, 0.11], context: 202752, maxOutput: 131072 },
-  { id: 'z-ai/glm-4.7-flash', price: [0.0875, 0.5, 0.0125], context: 200000, maxOutput: 128000 },
   { id: 'z-ai/glm-5', price: [1, 3.2, 0.2], context: 202800, maxOutput: 131072 },
   { id: 'z-ai/glm-5.1', price: [1.4, 4.4, 0.26], context: 204800, maxOutput: 131072 },
   { id: 'z-ai/glm-5.2', price: [1.4, 4.4, 0.26], context: 1048576, maxOutput: 1048575 },
@@ -125,14 +117,16 @@ const SERVED_MODELS: ServedModel[] = [
 
 const usd = (perMillionTokens: number) => ({ currency: 'USD' as const, perMillionTokens })
 
-type Capability = 'function-call' | 'image-recognition'
+type Capability = 'function-call' | 'image-recognition' | 'audio-recognition' | 'video-recognition'
 
 const capabilities = (vision: boolean, tools: boolean): ProviderModelOffer['capabilities'] => {
   const remove: Capability[] = [
     ...(vision ? [] : ['image-recognition' as const]),
+    'audio-recognition',
+    'video-recognition',
     ...(tools ? [] : ['function-call' as const])
   ]
-  return { ...(vision ? { add: ['image-recognition'] } : {}), ...(remove.length ? { remove } : {}) }
+  return { ...(vision ? { add: ['image-recognition'] } : {}), remove }
 }
 
 const toOffer = ({ id, price, context, maxOutput, vision = false, tools = true }: ServedModel): ProviderModelOffer => ({

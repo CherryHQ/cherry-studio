@@ -20882,36 +20882,9 @@
       "providerId": "moonshot-global"
     },
     {
-      "apiModelId": "deepseek/deepseek-r1",
-      "capabilities": {
-        "remove": ["image-recognition"]
-      },
-      "inputModalities": ["text"],
-      "limits": {
-        "contextWindow": 64000,
-        "maxOutputTokens": 16000
-      },
-      "modelId": "deepseek-r1",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.875
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.875
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 3.125
-        }
-      },
-      "providerId": "morse"
-    },
-    {
       "apiModelId": "deepseek/deepseek-v3",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -20938,7 +20911,7 @@
     {
       "apiModelId": "deepseek/deepseek-v3.1",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -20965,7 +20938,7 @@
     {
       "apiModelId": "deepseek/deepseek-v3.2",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -20992,7 +20965,8 @@
     {
       "apiModelId": "deepseek/deepseek-v4.1-flash",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -21019,7 +20993,7 @@
     {
       "apiModelId": "deepseek/deepseek-v4-flash",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -21046,7 +21020,8 @@
     {
       "apiModelId": "deepseek/deepseek-v4-flash-vision-exp",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -21073,7 +21048,7 @@
     {
       "apiModelId": "deepseek/deepseek-v4-pro",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -21100,7 +21075,8 @@
     {
       "apiModelId": "google/gemma-3-12b-it",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -21127,7 +21103,8 @@
     {
       "apiModelId": "google/gemma-3-27b-it",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -21154,7 +21131,8 @@
     {
       "apiModelId": "google/gemma-3-4b-it",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -21181,7 +21159,8 @@
     {
       "apiModelId": "google/gemma-4-26b-a4b-it",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -21208,7 +21187,8 @@
     {
       "apiModelId": "google/gemma-4-31b-it",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -21235,7 +21215,7 @@
     {
       "apiModelId": "z-ai/glm-4.5-air",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -21260,36 +21240,9 @@
       "providerId": "morse"
     },
     {
-      "apiModelId": "z-ai/glm-4.5v",
-      "capabilities": {
-        "add": ["image-recognition"]
-      },
-      "inputModalities": ["text", "image"],
-      "limits": {
-        "contextWindow": 65536,
-        "maxOutputTokens": 16384
-      },
-      "modelId": "glm-4-5v",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.11
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.6
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 1.8
-        }
-      },
-      "providerId": "morse"
-    },
-    {
       "apiModelId": "z-ai/glm-4.6",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -21314,36 +21267,9 @@
       "providerId": "morse"
     },
     {
-      "apiModelId": "z-ai/glm-4.6v",
-      "capabilities": {
-        "add": ["image-recognition"]
-      },
-      "inputModalities": ["text", "image"],
-      "limits": {
-        "contextWindow": 131072,
-        "maxOutputTokens": 32768
-      },
-      "modelId": "glm-4-6v",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.055
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.3
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0.9
-        }
-      },
-      "providerId": "morse"
-    },
-    {
       "apiModelId": "z-ai/glm-4.7",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -21368,36 +21294,9 @@
       "providerId": "morse"
     },
     {
-      "apiModelId": "z-ai/glm-4.7-flash",
-      "capabilities": {
-        "remove": ["image-recognition"]
-      },
-      "inputModalities": ["text"],
-      "limits": {
-        "contextWindow": 200000,
-        "maxOutputTokens": 128000
-      },
-      "modelId": "glm-4-7-flash",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.0125
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.0875
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0.5
-        }
-      },
-      "providerId": "morse"
-    },
-    {
       "apiModelId": "z-ai/glm-5",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -21424,7 +21323,7 @@
     {
       "apiModelId": "z-ai/glm-5.1",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -21451,7 +21350,7 @@
     {
       "apiModelId": "z-ai/glm-5.2",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -21478,7 +21377,7 @@
     {
       "apiModelId": "z-ai/glm-5.3",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -21505,7 +21404,8 @@
     {
       "apiModelId": "z-ai/glm-5.3-flash",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -21532,7 +21432,7 @@
     {
       "apiModelId": "openai/gpt-oss-120b",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -21559,7 +21459,7 @@
     {
       "apiModelId": "openai/gpt-oss-20b",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -21586,7 +21486,7 @@
     {
       "apiModelId": "tencent/hy3",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -21613,7 +21513,8 @@
     {
       "apiModelId": "tencent/hy4",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -21640,7 +21541,8 @@
     {
       "apiModelId": "tencent/hy4-flash",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -21667,7 +21569,8 @@
     {
       "apiModelId": "thinkingmachines/inkling-small",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -21694,7 +21597,7 @@
     {
       "apiModelId": "moonshotai/kimi-k2",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -21721,7 +21624,8 @@
     {
       "apiModelId": "moonshotai/kimi-k2.5",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -21748,7 +21652,8 @@
     {
       "apiModelId": "moonshotai/kimi-k2.6",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -21773,36 +21678,10 @@
       "providerId": "morse"
     },
     {
-      "apiModelId": "moonshotai/kimi-k2.7-code",
-      "capabilities": {
-        "add": ["image-recognition"]
-      },
-      "inputModalities": ["text", "image"],
-      "limits": {
-        "contextWindow": 262144,
-        "maxOutputTokens": 262144
-      },
-      "modelId": "kimi-k2-7-code",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.19
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.95
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 4
-        }
-      },
-      "providerId": "morse"
-    },
-    {
       "apiModelId": "moonshotai/kimi-k3",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -21829,7 +21708,8 @@
     {
       "apiModelId": "moonshotai/kimi-k3.1-pro",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -21856,7 +21736,7 @@
     {
       "apiModelId": "inclusionai/ling-3.0-flash",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -21883,7 +21763,7 @@
     {
       "apiModelId": "inclusionai/ling-3.0-flash-fin",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -21910,7 +21790,7 @@
     {
       "apiModelId": "meta-llama/llama-3.1-8b-instruct",
       "capabilities": {
-        "remove": ["image-recognition", "function-call"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "function-call"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -21937,7 +21817,7 @@
     {
       "apiModelId": "meta-llama/llama-3.3-70b-instruct",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -21964,7 +21844,8 @@
     {
       "apiModelId": "meta-llama/llama-4-scout",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -21991,7 +21872,8 @@
     {
       "apiModelId": "xiaomi/mimo-v2.6-flash",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -22018,7 +21900,8 @@
     {
       "apiModelId": "xiaomi/mimo-v2.6-pro",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -22043,63 +21926,10 @@
       "providerId": "morse"
     },
     {
-      "apiModelId": "minimax/minimax-m2.5",
-      "capabilities": {
-        "remove": ["image-recognition"]
-      },
-      "inputModalities": ["text"],
-      "limits": {
-        "contextWindow": 204800,
-        "maxOutputTokens": 131100
-      },
-      "modelId": "minimax-m2-5",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.0375
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.375
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 1.5
-        }
-      },
-      "providerId": "morse"
-    },
-    {
-      "apiModelId": "minimax/minimax-m2.7",
-      "capabilities": {
-        "remove": ["image-recognition"]
-      },
-      "inputModalities": ["text"],
-      "limits": {
-        "contextWindow": 204800,
-        "maxOutputTokens": 131072
-      },
-      "modelId": "minimax-m2-7",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.075
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.375
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 1.5
-        }
-      },
-      "providerId": "morse"
-    },
-    {
       "apiModelId": "minimax/minimax-m3",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -22126,11 +21956,12 @@
     {
       "apiModelId": "minimax/minimax-m3.1-flash",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
-        "contextWindow": 1000000,
+        "contextWindow": 1048576,
         "maxOutputTokens": 943718
       },
       "modelId": "minimax-m3-1-flash",
@@ -22153,7 +21984,7 @@
     {
       "apiModelId": "mistralai/mistral-nemo",
       "capabilities": {
-        "remove": ["image-recognition", "function-call"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "function-call"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -22180,7 +22011,7 @@
     {
       "apiModelId": "mistralai/mistral-small-24b-instruct-2501",
       "capabilities": {
-        "remove": ["image-recognition", "function-call"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "function-call"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -22207,7 +22038,8 @@
     {
       "apiModelId": "mistralai/mistral-small-3.2-24b-instruct",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -22234,7 +22066,8 @@
     {
       "apiModelId": "meta/muse-glimmer-30b",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -22261,7 +22094,7 @@
     {
       "apiModelId": "nvidia/nemotron-3.5-lightning",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -22288,7 +22121,7 @@
     {
       "apiModelId": "nvidia/nemotron-3-super-120b-a12b",
       "capabilities": {
-        "remove": ["image-recognition", "function-call"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "function-call"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -22315,7 +22148,7 @@
     {
       "apiModelId": "nvidia/nemotron-3-ultra-550b-a55b",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -22342,7 +22175,7 @@
     {
       "apiModelId": "qwen/qwen-2.5-72b-instruct",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -22369,7 +22202,7 @@
     {
       "apiModelId": "qwen/qwen-2.5-7b-instruct",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -22396,7 +22229,7 @@
     {
       "apiModelId": "qwen/qwen3-14b",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -22423,7 +22256,7 @@
     {
       "apiModelId": "qwen/qwen3-235b-a22b-2507",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -22450,7 +22283,7 @@
     {
       "apiModelId": "qwen/qwen3-30b-a3b",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -22477,7 +22310,7 @@
     {
       "apiModelId": "qwen/qwen3-32b",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -22502,36 +22335,10 @@
       "providerId": "morse"
     },
     {
-      "apiModelId": "qwen/qwen3.5-122b-a10b",
-      "capabilities": {
-        "add": ["image-recognition"]
-      },
-      "inputModalities": ["text", "image"],
-      "limits": {
-        "contextWindow": 262144,
-        "maxOutputTokens": 65536
-      },
-      "modelId": "qwen3-5-122b-a10b",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.4
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.4
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 3.2
-        }
-      },
-      "providerId": "morse"
-    },
-    {
       "apiModelId": "qwen/qwen3.5-27b",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -22558,7 +22365,8 @@
     {
       "apiModelId": "qwen/qwen3.5-35b-a3b",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -22585,7 +22393,8 @@
     {
       "apiModelId": "qwen/qwen3.5-397b-a17b",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -22612,7 +22421,8 @@
     {
       "apiModelId": "qwen/qwen3.5-9b",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -22639,7 +22449,8 @@
     {
       "apiModelId": "qwen/qwen3.6-27b",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -22666,7 +22477,7 @@
     {
       "apiModelId": "qwen/qwen3.6-35b-a3b",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -22693,7 +22504,7 @@
     {
       "apiModelId": "qwen/qwen3.8-2.4t-a95b",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -22720,7 +22531,7 @@
     {
       "apiModelId": "qwen/qwen3.8-27b",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -22747,7 +22558,7 @@
     {
       "apiModelId": "qwen/qwen3-coder",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -22774,7 +22585,7 @@
     {
       "apiModelId": "qwen/qwen3-next-80b-a3b-instruct",
       "capabilities": {
-        "remove": ["image-recognition"]
+        "remove": ["image-recognition", "audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text"],
       "limits": {
@@ -22801,7 +22612,8 @@
     {
       "apiModelId": "qwen/qwen3-vl-235b-a22b-instruct",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -22828,7 +22640,8 @@
     {
       "apiModelId": "qwen/qwen3-vl-30b-a3b-instruct",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -22855,7 +22668,8 @@
     {
       "apiModelId": "stepfun/step-3.7-flash",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -22882,7 +22696,8 @@
     {
       "apiModelId": "stepfun/step-5-preview",
       "capabilities": {
-        "add": ["image-recognition"]
+        "add": ["image-recognition"],
+        "remove": ["audio-recognition", "video-recognition"]
       },
       "inputModalities": ["text", "image"],
       "limits": {
@@ -48451,5 +48266,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "17faf73141cec854"
+  "version": "dd198d3d771a2c1a"
 }
