@@ -285,9 +285,9 @@ describe('desktop Pi Durable connection', () => {
     snapshot.model.contextWindow = 100
     snapshot.compactionPercent = 60
     const { connection, events, handle } = await connect()
-    const reading = Promise.withResolvers<void>()
+    const reading = gate()
     vi.spyOn(handle, 'contextUsage').mockImplementationOnce(async () => {
-      await reading.promise
+      await reading.wait(undefined)
       return {
         status: 'confirmed',
         value: {
@@ -303,9 +303,10 @@ describe('desktop Pi Durable connection', () => {
     const compact = vi.spyOn(handle.durable, 'compact')
     const sending = connection.send({ message: message('Pending task input') })
     try {
+      await reading.reached
       await connection.interrupt()
     } finally {
-      reading.resolve()
+      reading.open()
     }
     await sending
     await expect.poll(() => events.some((event) => event.type === 'stop-confirmed')).toBe(true)
