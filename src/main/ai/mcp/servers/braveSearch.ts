@@ -46,62 +46,42 @@ function checkRateLimit() {
   requestCount.month++
 }
 
-interface BraveWeb {
-  web?: {
-    results?: Array<{
-      title: string
-      description: string
-      url: string
-      language?: string
-      published?: string
-      rank?: number
-    }>
-  }
-  locations?: {
-    results?: Array<{
-      id: string // Required by API
-      title?: string
-    }>
-  }
+interface BraveSearchResults {
+  web?: { results?: Array<{ title?: string; description?: string; url?: string }> }
+  locations?: { results?: BraveLocation[] }
+}
+
+interface OpeningHoursEntry {
+  full_name: string
+  opens: string
+  closes: string
 }
 
 interface BraveLocation {
-  id: string
-  name: string
-  address: {
+  title: string
+  description?: string
+  postal_address?: {
+    displayAddress?: string
     streetAddress?: string
     addressLocality?: string
     addressRegion?: string
     postalCode?: string
   }
-  coordinates?: {
-    latitude: number
-    longitude: number
-  }
-  phone?: string
-  rating?: {
-    ratingValue?: number
-    ratingCount?: number
-  }
-  openingHours?: string[]
-  priceRange?: string
+  contact?: { telephone?: string }
+  rating?: { ratingValue?: number; reviewCount?: number }
+  price_range?: string
+  opening_hours?: { days?: OpeningHoursEntry[][]; current_day?: OpeningHoursEntry[] }
 }
 
-interface BravePoiResponse {
-  results: BraveLocation[]
-}
-
-interface BraveDescription {
-  descriptions: { [id: string]: string }
-}
-
-async function performWebSearch(apiKey: string, query: string, count: number = 10, offset: number = 0) {
+async function fetchSearchResults(
+  apiKey: string,
+  query: string,
+  count: number,
+  params: Record<string, string>
+): Promise<BraveSearchResults> {
   checkRateLimit()
   const url = new URL('https://api.search.brave.com/res/v1/web/search')
-  url.searchParams.set('q', query)
-  url.searchParams.set('count', Math.min(count, 20).toString()) // API limit
-  url.searchParams.set('offset', offset.toString())
-
+  url.search = new URLSearchParams({ q: query, count: String(Math.min(count, 20)), ...params }).toString()
   const response = await net.fetch(url.toString(), {
     headers: {
       Accept: 'application/json',
@@ -109,124 +89,35 @@ async function performWebSearch(apiKey: string, query: string, count: number = 1
       'X-Subscription-Token': apiKey
     }
   })
-
   if (!response.ok) {
     throw new Error(`Brave API error: ${response.status} ${response.statusText}\n${await response.text()}`)
   }
-
-  const data = (await response.json()) as BraveWeb
-
-  // Extract just web results
-  const results = (data.web?.results || []).map((result) => ({
-    title: result.title || '',
-    description: result.description || '',
-    url: result.url || ''
-  }))
-
-  return results.map((r) => `Title: ${r.title}\nDescription: ${r.description}\nURL: ${r.url}`).join('\n\n')
+  return response.json()
 }
 
-async function performLocalSearch(apiKey: string, query: string, count: number = 5) {
-  checkRateLimit()
-  // Initial search to get location IDs
-  const webUrl = new URL('https://api.search.brave.com/res/v1/web/search')
-  webUrl.searchParams.set('q', query)
-  webUrl.searchParams.set('search_lang', 'en')
-  webUrl.searchParams.set('result_filter', 'locations')
-  webUrl.searchParams.set('count', Math.min(count, 20).toString())
-
-  const webResponse = await net.fetch(webUrl.toString(), {
-    headers: {
-      Accept: 'application/json',
-      'Accept-Encoding': 'gzip',
-      'X-Subscription-Token': apiKey
-    }
-  })
-
-  if (!webResponse.ok) {
-    throw new Error(`Brave API error: ${webResponse.status} ${webResponse.statusText}\n${await webResponse.text()}`)
-  }
-
-  const webData = (await webResponse.json()) as BraveWeb
-  const locationIds =
-    webData.locations?.results?.filter((r): r is { id: string; title?: string } => r.id != null).map((r) => r.id) || []
-
-  if (locationIds.length === 0) {
-    return performWebSearch(apiKey, query, count) // Fallback to web search
-  }
-
-  // Get POI details and descriptions in parallel
-  const [poisData, descriptionsData] = await Promise.all([
-    getPoisData(apiKey, locationIds),
-    getDescriptionsData(apiKey, locationIds)
-  ])
-
-  return formatLocalResults(poisData, descriptionsData)
+function formatWebResults(data: BraveSearchResults): string {
+  return (data.web?.results ?? [])
+    .map((r) => `Title: ${r.title || ''}\nDescription: ${r.description || ''}\nURL: ${r.url || ''}`)
+    .join('\n\n')
 }
 
-async function getPoisData(apiKey: string, ids: string[]): Promise<BravePoiResponse> {
-  checkRateLimit()
-  const url = new URL('https://api.search.brave.com/res/v1/local/pois')
-  ids.filter(Boolean).forEach((id) => url.searchParams.append('ids', id))
-  const response = await net.fetch(url.toString(), {
-    headers: {
-      Accept: 'application/json',
-      'Accept-Encoding': 'gzip',
-      'X-Subscription-Token': apiKey
-    }
-  })
+function formatLocation(poi: BraveLocation): string {
+  const address = poi.postal_address
+  const addressText =
+    address?.displayAddress ||
+    [address?.streetAddress, address?.addressLocality, address?.addressRegion, address?.postalCode]
+      .filter(Boolean)
+      .join(', ')
+  const week = poi.opening_hours?.days?.flat()
+  const hours = week?.length ? week : poi.opening_hours?.current_day
 
-  if (!response.ok) {
-    throw new Error(`Brave API error: ${response.status} ${response.statusText}\n${await response.text()}`)
-  }
-
-  return (await response.json()) as BravePoiResponse
-}
-
-async function getDescriptionsData(apiKey: string, ids: string[]): Promise<BraveDescription> {
-  checkRateLimit()
-  const url = new URL('https://api.search.brave.com/res/v1/local/descriptions')
-  ids.filter(Boolean).forEach((id) => url.searchParams.append('ids', id))
-  const response = await net.fetch(url.toString(), {
-    headers: {
-      Accept: 'application/json',
-      'Accept-Encoding': 'gzip',
-      'X-Subscription-Token': apiKey
-    }
-  })
-
-  if (!response.ok) {
-    throw new Error(`Brave API error: ${response.status} ${response.statusText}\n${await response.text()}`)
-  }
-
-  return (await response.json()) as BraveDescription
-}
-
-function formatLocalResults(poisData: BravePoiResponse, descData: BraveDescription): string {
-  return (
-    (poisData.results || [])
-      .map((poi) => {
-        const address =
-          [
-            poi.address?.streetAddress ?? '',
-            poi.address?.addressLocality ?? '',
-            poi.address?.addressRegion ?? '',
-            poi.address?.postalCode ?? ''
-          ]
-            .filter((part) => part !== '')
-            .join(', ') || 'N/A'
-
-        return `Name: ${poi.name}
-Address: ${address}
-Phone: ${poi.phone || 'N/A'}
-Rating: ${poi.rating?.ratingValue ?? 'N/A'} (${poi.rating?.ratingCount ?? 0} reviews)
-Price Range: ${poi.priceRange || 'N/A'}
-Hours: ${(poi.openingHours || []).join(', ') || 'N/A'}
-Description: ${descData.descriptions[poi.id] || 'No description available'}
-`
-      })
-      .join('\n---\n') || 'No local results found'
-  )
+  return `Name: ${poi.title}
+Address: ${addressText || 'N/A'}
+Phone: ${poi.contact?.telephone || 'N/A'}
+Rating: ${poi.rating?.ratingValue ?? 'N/A'} (${poi.rating?.reviewCount ?? 0} reviews)
+Price Range: ${poi.price_range || 'N/A'}
+Hours: ${hours?.map((day) => `${day.full_name} ${day.opens}-${day.closes}`).join(', ') || 'N/A'}
+Description: ${poi.description || 'No description available'}`
 }
 
 export function createBraveSearchServer(apiKey: string): McpServer {
@@ -236,18 +127,24 @@ export function createBraveSearchServer(apiKey: string): McpServer {
   server.registerTool(
     'brave_web_search',
     { description: WEB_SEARCH_DESCRIPTION, inputSchema: WebSearchArgsSchema },
-    // offset is advertised but has never been forwarded to the API.
-    async ({ query, count }) => ({
-      content: [{ type: 'text', text: await performWebSearch(apiKey, query, count) }]
-    })
+    async ({ query, count, offset }) => {
+      const results = await fetchSearchResults(apiKey, query, count, { offset: String(offset) })
+      return { content: [{ type: 'text', text: formatWebResults(results) }] }
+    }
   )
 
   server.registerTool(
     'brave_local_search',
     { description: LOCAL_SEARCH_DESCRIPTION, inputSchema: LocalSearchArgsSchema },
-    async ({ query, count }) => ({
-      content: [{ type: 'text', text: await performLocalSearch(apiKey, query, count) }]
-    })
+    async ({ query, count }) => {
+      const results = await fetchSearchResults(apiKey, query, count, {
+        search_lang: 'en',
+        result_filter: 'locations,web'
+      })
+      const locations = results.locations?.results?.slice(0, Math.min(count, 20))
+      const text = locations?.length ? locations.map(formatLocation).join('\n---\n') : formatWebResults(results)
+      return { content: [{ type: 'text', text }] }
+    }
   )
   return server
 }
