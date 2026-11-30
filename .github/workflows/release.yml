@@ -67,7 +67,6 @@ jobs:
       tag: ${{ steps.release-ref.outputs.tag }}
       targets: ${{ steps.release-ref.outputs.targets }}
       draft-id: ${{ steps.draft.outputs.id }}
-      mac-bridge-electron: ${{ steps.bridge.outputs.mac-bridge-electron }}
     steps:
       - name: Validate release selection
         shell: bash
@@ -84,30 +83,6 @@ jobs:
           if [ "$BRANCH_SHA" != "$RELEASE_SHA" ]; then
             echo "Release branch moved away from $RELEASE_SHA" >&2
             exit 1
-          fi
-
-      - name: Select the CN macOS bridge
-        id: bridge
-        env:
-          TAG: ${{ inputs.tag }}
-          MAC_BRIDGE_TAG: ${{ vars.CHERRY_MAC_CN_REGION_BRIDGE_TAG }}
-          MAC_BRIDGE_ELECTRON_ASSETS: ${{ vars.CHERRY_MAC_BRIDGE_ELECTRON_ASSETS }}
-        run: |
-          if [[ -n "$MAC_BRIDGE_TAG" && "$TAG" == "$MAC_BRIDGE_TAG" ]]; then
-            if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-              echo "The CN macOS bridge requires a stable release" >&2
-              exit 1
-            fi
-            if ! assets="$(jq -ces '
-              select(length == 1) | .[0] | select(.version | type == "string") |
-              select(all(.x64, .arm64;
-                (.url | test("^https://[^[:space:]]+$")) and (.sha256 | test("^[a-f0-9]{64}$"))
-              ))' <<< "$MAC_BRIDGE_ELECTRON_ASSETS")"; then
-              echo "Set CHERRY_MAC_BRIDGE_ELECTRON_ASSETS with an Electron version and HTTPS ZIP URLs and SHA-256 values for x64 and arm64" >&2
-              exit 1
-            fi
-            echo "mac-bridge-electron=$assets" >> "$GITHUB_OUTPUT"
-            echo "CN macOS bridge enabled for $TAG" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Check out workflow scripts
@@ -130,19 +105,15 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
           PLATFORM: ${{ inputs.platform }}
-          MAC_BRIDGE_ELECTRON: ${{ steps.bridge.outputs.mac-bridge-electron }}
         run: |
           PACKAGE_VERSION="$(node -p "JSON.parse(require('node:fs').readFileSync('release-source/package.json', 'utf8')).version")"
           if [ "$TAG" != "v$PACKAGE_VERSION" ]; then
             echo "Tag $TAG does not match package.json version $PACKAGE_VERSION" >&2
             exit 1
           fi
-          node -e 'const { scripts } = require("./release-source/package.json"); for (const name of ["build:release", "build:release:cn"]) { if (!scripts[name]) throw new Error(`Release source does not support ${name}`) }'
+          node scripts/release/js-bundle.js check-source release-source
           node -e 'require("node:fs").accessSync("release-source/scripts/release/js-bundle.js")'
           node -e 'const tools = require("./release-source/scripts/download-binaries.js"); if (tools.PACKAGING_DOWNLOAD_VERSION !== 1) throw new Error("Release source does not support packaging tool assets v1"); require("node:fs").accessSync("release-source/scripts/release/prepare-tools.js")'
-          if [[ -n "$MAC_BRIDGE_ELECTRON" ]]; then
-            node -e 'const { devDependencies } = require("./release-source/package.json"); if (JSON.parse(process.env.MAC_BRIDGE_ELECTRON).version !== devDependencies.electron) throw new Error("The bridge Electron distribution must match the release Electron version"); require("node:fs").accessSync("release-source/electron-builder.region-bridge.config.cjs")'
-          fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "targets=$(node scripts/release/targets.js "$PLATFORM")" >> "$GITHUB_OUTPUT"
 
@@ -153,6 +124,7 @@ jobs:
         run: |
           CI_RUN="$(gh api --method GET \
             "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f branch="$RELEASE_BRANCH" \
             -f head_sha="$RELEASE_SHA" \
             -f event=push \
             -f status=completed \
@@ -160,11 +132,12 @@ jobs:
             --jq '[.workflow_runs[] | select(.conclusion == "success")][0] // empty')"
 
           if [ -z "$CI_RUN" ]; then
-            echo "No successful CI push run found for release commit $RELEASE_SHA" >&2
+            echo "No successful CI push run found for $RELEASE_BRANCH at $RELEASE_SHA" >&2
             exit 1
           fi
 
           if [ "$(jq -r '.head_sha' <<< "$CI_RUN")" != "$RELEASE_SHA" ] || \
+             [ "$(jq -r '.head_branch' <<< "$CI_RUN")" != "$RELEASE_BRANCH" ] || \
              [ "$(jq -r '.event' <<< "$CI_RUN")" != "push" ] || \
              [ "$(jq -r '.status' <<< "$CI_RUN")" != "completed" ] || \
              [ "$(jq -r '.conclusion' <<< "$CI_RUN")" != "success" ]; then
@@ -233,14 +206,10 @@ jobs:
           python scripts/release/release-cos.py begin-draft
 
   bundle:
-    name: Build JS ${{ matrix.edition }}
+    name: Build JS bundle
     needs: prepare
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        edition: [global]
-      fail-fast: false
-    steps: &bundle-steps
+    steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -265,7 +234,7 @@ jobs:
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
       - name: Build JS bundle
-        run: pnpm run ${{ matrix.edition == 'cn' && 'build:release:cn' || 'build:release' }}
+        run: pnpm run build:release
         env:
           NODE_OPTIONS: --max-old-space-size=8192
           MAIN_VITE_CHERRYAI_CLIENT_SECRET: ${{ secrets.MAIN_VITE_CHERRYAI_CLIENT_SECRET }}
@@ -280,7 +249,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: release-js-${{ matrix.edition }}
+          name: release-js
           path: |
             out/
             release-bundle.json
@@ -289,83 +258,30 @@ jobs:
           retention-days: 3
 
       - name: Save pnpm dependencies
-        if: matrix.edition == 'global' && steps.dependencies.outputs.cache-hit != 'true'
+        if: steps.dependencies.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
           key: ${{ steps.dependencies.outputs.cache-primary-key }}
 
-  bundle-cn:
-    name: Build JS ${{ matrix.edition }}
-    needs: prepare
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        edition: [cn]
-      fail-fast: false
-    steps: *bundle-steps
-
   release:
-    name: Build ${{ matrix.edition }} (${{ matrix.target.platform }}-${{ matrix.target.arch }})
+    name: Build (${{ matrix.target.platform }}-${{ matrix.target.arch }})
     needs: [prepare, bundle]
     permissions:
       contents: write
     strategy:
       matrix:
-        edition: [global]
         target: ${{ fromJSON(needs.prepare.outputs.targets) }}
       fail-fast: false
     uses: ./.github/workflows/release-target.yml
-    with: &target-inputs
+    with:
       target: ${{ toJSON(matrix.target) }}
-      edition: ${{ matrix.edition }}
       source-sha: ${{ inputs.expected_sha }}
       control-sha: ${{ github.workflow_sha }}
       tag: ${{ needs.prepare.outputs.tag }}
       draft-id: ${{ needs.prepare.outputs.draft-id }}
       clean: ${{ inputs.clean }}
-      mac-bridge-electron: ${{ needs.prepare.outputs.mac-bridge-electron }}
     secrets: inherit
-
-  release-cn:
-    name: Build ${{ matrix.edition }} (${{ matrix.target.platform }}-${{ matrix.target.arch }})
-    needs: [prepare, bundle-cn]
-    permissions:
-      contents: write
-    strategy:
-      matrix:
-        edition: [cn]
-        target: ${{ fromJSON(needs.prepare.outputs.targets) }}
-      fail-fast: false
-    uses: ./.github/workflows/release-target.yml
-    with: *target-inputs
-    secrets: inherit
-
-  downloads:
-    name: CN installer downloads
-    needs: [prepare, release, release-cn]
-    if: always() && needs.prepare.result == 'success'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          ref: ${{ github.workflow_sha }}
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-
-      - name: Install Tencent COS SDK
-        run: python -m pip install cos-python-sdk-v5==1.9.44
-
-      - name: Summarize CN installers
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-          TENCENT_CLOUD_SECRET_ID: ${{ secrets.TENCENT_CLOUD_SECRET_ID }}
-          TENCENT_CLOUD_SECRET_KEY: ${{ secrets.TENCENT_CLOUD_SECRET_KEY }}
-        run: python scripts/release/release-cos.py summary
 
   finalize-build:
     name: Update draft release
@@ -373,7 +289,7 @@ jobs:
       group: release-state
       cancel-in-progress: false
       queue: max
-    needs: [prepare, release, release-cn]
+    needs: [prepare, release]
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -420,7 +336,6 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
           TENCENT_CLOUD_SECRET_ID: ${{ secrets.TENCENT_CLOUD_SECRET_ID }}
           TENCENT_CLOUD_SECRET_KEY: ${{ secrets.TENCENT_CLOUD_SECRET_KEY }}
-          MAC_CN_REGION_BRIDGE: ${{ needs.prepare.outputs.mac-bridge-electron != '' }}
           PLATFORM: ${{ inputs.platform }}
         run: |
           node -e 'process.stdout.write(require("yaml").parse(require("node:fs").readFileSync("release-source/electron-builder.yml", "utf8")).releaseInfo.releaseNotes)' > release_body.txt
@@ -450,11 +365,6 @@ jobs:
           REMOTE_TAG_SHA="$REMOTE_TAG_SHA" TAG="$TAG" WORKFLOW_SHA="$RELEASE_SHA" \
             node scripts/release/validate-release-state.js build-start
           python scripts/release/release-cos.py check-build
-          if [ -n "$RELEASE" ]; then
-            while IFS= read -r asset_id; do
-              gh api --method DELETE "repos/$REPO/releases/assets/$asset_id"
-            done < <(jq -r '.assets[] | select((.name | startswith("Cherry-Studio-CN-")) or (.name | test("-cn([.-]|$)"))) | .id' <<< "$RELEASE")
-          fi
 
       - name: Prepare release body
         shell: bash
@@ -629,7 +539,7 @@ jobs:
 
   performance:
     name: Release build performance
-    needs: [prepare, release, release-cn, finalize-build]
+    needs: [prepare, release, finalize-build]
     if: always() && needs.prepare.result == 'success'
     runs-on: ubuntu-latest
     steps:
@@ -661,7 +571,7 @@ jobs:
 
   approve:
     name: Approve production release
-    needs: [prepare, release, release-cn, finalize-build]
+    needs: [prepare, finalize-build]
     if: inputs.platform == 'all'
     runs-on: ubuntu-latest
     environment: release
@@ -671,7 +581,7 @@ jobs:
 
   publish:
     name: Publish approved release
-    needs: [prepare, release, release-cn, finalize-build, approve]
+    needs: [prepare, finalize-build, approve]
     runs-on: ubuntu-latest
     concurrency:
       group: release-state
@@ -808,7 +718,7 @@ jobs:
           fi
 
   sync-to-gitcode:
-    name: Sync both editions to GitCode
+    name: Sync release to GitCode
     needs: [prepare, publish]
     if: >-
       !cancelled() && github.repository == 'CherryHQ/cherry-studio' && github.ref == 'refs/heads/main' &&
@@ -880,7 +790,7 @@ jobs:
 
   notify:
     runs-on: ubuntu-latest
-    needs: [prepare, bundle, bundle-cn, release, release-cn, finalize-build, approve, publish, sync-to-gitcode]
+    needs: [prepare, bundle, release, finalize-build, approve, publish, sync-to-gitcode]
     if: >-
       always() && !(inputs.mode == 'sync-only' && inputs.dry_run) &&
       (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
