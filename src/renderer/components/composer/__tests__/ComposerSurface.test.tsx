@@ -2006,7 +2006,10 @@ describe('ComposerSurface', () => {
   })
 
   it('completes only declared first arguments and keeps the draft on dismiss', async () => {
-    const commands = [{ command: '/goal', subcommands: ['pause', 'resume', 'clear'] }, { command: '/deploy' }]
+    const commands = [
+      { command: '/goal', subcommands: ['pause', 'resume', 'clear', 'edit', 'rounds', 'budget'] },
+      { command: '/deploy' }
+    ]
     const view = render(<ComposerSurface {...baseProps} quickPanelEnabled agentSlashCommands={[]} />)
     const { createComposerEditorPreset } = await vi.importActual<typeof ComposerPreset>('../composerPreset')
     const editor = new Editor({ extensions: createComposerEditorPreset(mocks.editorPresetOptions) })
@@ -2019,7 +2022,10 @@ describe('ComposerSurface', () => {
       expect(mocks.quickPanelOpen.mock.lastCall?.[0].list.map((item: QuickPanelListItem) => item.label)).toEqual([
         'pause',
         'resume',
-        'clear'
+        'clear',
+        'edit',
+        'rounds',
+        'budget'
       ])
       await act(async () => {
         editor.commands.insertContent('pa')

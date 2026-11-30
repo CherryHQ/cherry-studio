@@ -390,7 +390,8 @@ const AgentComposerRoot = ({
           builtin: true,
           description: command.command === '/goal' ? t('chat.input.slash_commands.commands.goal') : command.description
         })))
-    if (!compact || catalog?.some(({ command }) => command === '/compact')) return catalog
+    // The editor initializes slash argument matching before the Agent and its catalog can load.
+    if (!compact || catalog?.some(({ command }) => command === '/compact')) return catalog ?? []
     return [
       ...(catalog ?? []),
       {
