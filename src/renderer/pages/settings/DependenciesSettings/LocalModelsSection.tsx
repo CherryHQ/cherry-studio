@@ -160,7 +160,7 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, onStatusChange }) => {
                 href={`https://huggingface.co/${source}`}
                 target="_blank"
                 rel="noreferrer"
-                className="truncate text-muted-foreground hover:text-link hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+                className="truncate text-muted-foreground hover:text-link hover:underline focus-visible:rounded-sm"
                 title={source}>
                 {source}
               </a>
