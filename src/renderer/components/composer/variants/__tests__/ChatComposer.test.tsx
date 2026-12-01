@@ -25,6 +25,7 @@ import { QuickPanelProvider } from '@renderer/components/QuickPanel'
 import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuotaExhaustion'
 import type * as UseProviderModule from '@renderer/hooks/useProvider'
 import en from '@renderer/i18n/locales/en-us.json'
+import { messageEditingSessionService } from '@renderer/services/MessageEditingSessionService'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
 import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
@@ -768,6 +769,7 @@ describe('ChatComposer', () => {
   beforeEach(() => {
     mocks.contextUsageFormat = getDefaultValue('chat.input.context_usage_format')
     mocks.contextWindow = 100
+    messageEditingSessionService.clearAll()
     mocks.quotaExhaustion = null
     mocks.exhaustedTargets.clear()
     mocks.availabilityRevision = 1
@@ -6371,7 +6373,7 @@ describe('ChatComposer', () => {
     await waitFor(() => expect(mocks.selectedKnowledgeBases).toEqual([base]))
   })
 
-  it('clears an active message edit across A -> B -> A topic switches so returning to A sends a new turn', async () => {
+  it('preserves an active message edit across in-place A -> B -> A topic switches and restores the pre-edit draft on cancel', async () => {
     const drafts = new Map<string, unknown>([
       [
         'chat.composer_draft.topic-1',
@@ -6442,13 +6444,22 @@ describe('ChatComposer', () => {
     act(() => mocks.surfaceProps?.onTextChange('half-edited prompt'))
     await waitFor(() => expect(mocks.surfaceProps?.text).toBe('half-edited prompt'))
 
-    // Switch A -> B, then return B -> A.
+    // Switch A -> B in place: topic B shows its own draft, topic A's normal draft cache stays unpolluted.
     view.rerender(renderScoped(topicTwo, false))
     expect(mocks.surfaceProps?.editingState).toBeUndefined()
     expect(mocks.surfaceProps?.text).toBe('draft B')
+    expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({ text: 'pre-edit draft A' })
 
+    // Return B -> A in place: active edit mode and unsent edit draft are restored.
     view.rerender(renderScoped(topic, false))
-    expect(mocks.surfaceProps?.editingState).toBeUndefined()
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+    expect(mocks.surfaceProps?.text).toBe('half-edited prompt')
+
+    // Cancelling edit restores pre-edit draft A so sending creates a new turn instead of forking.
+    act(() => {
+      mocks.surfaceProps?.editingState?.onCancel()
+    })
+    await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
     expect(mocks.surfaceProps?.text).toBe('pre-edit draft A')
 
     await act(async () => {
@@ -6764,5 +6775,766 @@ describe('ChatComposer', () => {
       )
       expect(screen.getByText(entryText)).toBeVisible()
     })
+  })
+
+  it('preserves unsent message edit draft and edit mode across topic remounts and restores original draft on cancel', async () => {
+    const forkAndResend = vi.fn().mockResolvedValue(undefined)
+    mocks.chatWrite = { pause: vi.fn(), editMessage: vi.fn(), resend: vi.fn(), forkAndResend }
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({
+      text: props?.text ?? '',
+      tokens: props?.draftTokens ?? []
+    }))
+    const drafts = new Map<string, any>([
+      [
+        'chat.composer_draft.topic-1',
+        {
+          text: 'regular draft 1',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ],
+      [
+        'chat.composer_draft.topic-2',
+        {
+          text: 'topic 2 draft',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: any) => {
+      drafts.set(key, value)
+    })
+
+    const message = {
+      id: 'message-1',
+      role: 'user',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    } as const
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const onSend = vi.fn().mockResolvedValue(undefined)
+
+    const firstView = render(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <StartEditingOnMount message={message as any} parts={[{ type: 'text', text: 'Hello' }] as any} />
+        <ChatComposer topic={topic} onSend={onSend} />
+      </MessageEditingProvider>
+    )
+
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+    expect(mocks.surfaceProps?.text).toBe('Hello')
+
+    act(() => {
+      mocks.surfaceProps?.onTextChange('Unsent edit draft 123')
+    })
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('Unsent edit draft 123'))
+
+    firstView.unmount()
+    mocks.files = undefined
+    mocks.selectedKnowledgeBases = undefined
+
+    expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({ text: 'regular draft 1' })
+
+    const secondView = render(
+      <MessageEditingProvider scopeKey={topicTwo.id}>
+        <ChatComposer topic={topicTwo} onSend={onSend} />
+      </MessageEditingProvider>
+    )
+
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('topic 2 draft'))
+    expect(mocks.surfaceProps?.editingState).toBeUndefined()
+
+    secondView.unmount()
+
+    const returnedView = render(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <ChatComposer topic={topic} onSend={onSend} />
+      </MessageEditingProvider>
+    )
+
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+    expect(mocks.surfaceProps?.text).toBe('Unsent edit draft 123')
+
+    act(() => {
+      mocks.surfaceProps?.editingState?.onCancel()
+    })
+
+    await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
+    expect(mocks.surfaceProps?.text).toBe('regular draft 1')
+
+    returnedView.unmount()
+
+    render(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <ChatComposer topic={topic} onSend={onSend} />
+      </MessageEditingProvider>
+    )
+
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('regular draft 1'))
+    expect(mocks.surfaceProps?.editingState).toBeUndefined()
+  })
+
+  it('restores unsent edit draft and allows resending with preserved file metadata after returning to the topic', async () => {
+    const forkAndResend = vi.fn().mockResolvedValue(undefined)
+    mocks.chatWrite = { pause: vi.fn(), editMessage: vi.fn(), resend: vi.fn(), forkAndResend }
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({
+      text: props?.text ?? '',
+      tokens: props?.draftTokens ?? []
+    }))
+    const message = {
+      id: 'message-1',
+      role: 'user',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    } as const
+    const filePart = {
+      type: 'file',
+      url: 'file:///stored/report.pdf',
+      mediaType: 'application/pdf',
+      filename: 'report.pdf',
+      providerMetadata: {
+        cherry: {
+          fileEntryId: 'entry-1',
+          fileTokenSourceId: 'source-1'
+        }
+      }
+    } as const
+
+    const firstView = render(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <StartEditingOnMount message={message as any} parts={[{ type: 'text', text: 'old text' }, filePart] as any} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+
+    act(() => {
+      mocks.surfaceProps?.onTextChange('edited after switch')
+    })
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('edited after switch'))
+
+    firstView.unmount()
+
+    const returnedView = render(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+    expect(mocks.surfaceProps?.text).toBe('edited after switch')
+    const fileTokens = (mocks.surfaceProps?.tokens ?? []).map(serializeComposerToken)
+    expect(fileTokens).toHaveLength(1)
+
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'edited after switch', tokens: fileTokens })
+    })
+
+    expect(forkAndResend).toHaveBeenCalledWith(
+      'message-1',
+      [
+        expect.objectContaining({ type: 'text', text: 'edited after switch' }),
+        expect.objectContaining({
+          type: 'file',
+          url: 'file:///stored/report.pdf',
+          providerMetadata: {
+            cherry: expect.objectContaining({
+              fileEntryId: 'entry-1',
+              fileTokenSourceId: 'source-1'
+            })
+          }
+        })
+      ],
+      expect.any(Object)
+    )
+    await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
+
+    returnedView.unmount()
+
+    render(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+
+    expect(mocks.surfaceProps?.editingState).toBeUndefined()
+  })
+
+  it('preserves modified assistant reasoning draft across topic remounts', async () => {
+    mocks.chatWrite = { pause: vi.fn(), editMessage: vi.fn(), resend: vi.fn(), forkAndResend: vi.fn() }
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({
+      text: props?.text ?? '',
+      tokens: props?.draftTokens ?? []
+    }))
+    const assistantMessage = {
+      id: 'assistant-msg-1',
+      role: 'assistant',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    } as const
+    const parts = [
+      { type: 'reasoning', text: 'original reasoning' },
+      { type: 'text', text: 'original reply' }
+    ] as const
+
+    const firstView = render(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <StartEditingOnMount message={assistantMessage as any} parts={parts as any} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('assistant-msg-1'))
+    expect(mocks.surfaceProps?.editingState?.reasoning?.value).toBe('original reasoning')
+
+    act(() => {
+      mocks.surfaceProps?.onTextChange('edited reply')
+      mocks.surfaceProps?.editingState?.reasoning?.onChange('edited reasoning')
+    })
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.reasoning?.value).toBe('edited reasoning'))
+
+    firstView.unmount()
+
+    render(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('assistant-msg-1'))
+    expect(mocks.surfaceProps?.text).toBe('edited reply')
+    expect(mocks.surfaceProps?.editingState?.reasoning?.value).toBe('edited reasoning')
+  })
+
+  it('preserves the pre-preview message edit draft and tool state when switching topics during input history preview', async () => {
+    seedInputHistory(['previous sent prompt'])
+    mocks.chatWrite = { pause: vi.fn(), editMessage: vi.fn(), resend: vi.fn(), forkAndResend: vi.fn() }
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({
+      text: props?.text ?? '',
+      tokens: props?.draftTokens ?? []
+    }))
+    const drafts = new Map<string, any>([
+      [
+        'chat.composer_draft.topic-1',
+        {
+          text: 'regular draft 1',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: any) => {
+      drafts.set(key, value)
+    })
+
+    const message = {
+      id: 'message-1',
+      role: 'user',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    } as const
+    const filePart = {
+      type: 'file',
+      url: 'file:///stored/report.pdf',
+      mediaType: 'application/pdf',
+      filename: 'report.pdf',
+      providerMetadata: {
+        cherry: {
+          fileEntryId: 'entry-1',
+          fileTokenSourceId: 'source-1'
+        }
+      }
+    } as const
+
+    const firstView = render(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <StartEditingOnMount message={message as any} parts={[{ type: 'text', text: 'Hello' }, filePart] as any} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+
+    act(() => {
+      mocks.surfaceProps?.onTextChange('Unsent edit draft 123')
+    })
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('Unsent edit draft 123'))
+    expect(mocks.surfaceProps?.filesCount).toBe(1)
+
+    act(() => {
+      mocks.surfaceProps?.onInputHistoryNavigate?.('up')
+    })
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('previous sent prompt'))
+    expect(mocks.surfaceProps?.isInputHistoryActive).toBe(true)
+
+    firstView.unmount()
+    mocks.files = undefined
+    mocks.selectedKnowledgeBases = undefined
+
+    expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({ text: 'regular draft 1' })
+
+    render(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+    expect(mocks.surfaceProps?.text).toBe('Unsent edit draft 123')
+    expect(mocks.surfaceProps?.filesCount).toBe(1)
+  })
+
+  it('keeps repeat edit submission disabled and exits edit mode on completion after remounting while a save is pending', async () => {
+    const deferredSave = createDeferred<void>()
+    const forkAndResend = vi.fn(() => deferredSave.promise)
+    mocks.chatWrite = { pause: vi.fn(), editMessage: vi.fn(), resend: vi.fn(), forkAndResend }
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({
+      text: props?.text ?? '',
+      tokens: props?.draftTokens ?? []
+    }))
+    const drafts = new Map<string, any>([
+      [
+        'chat.composer_draft.topic-1',
+        {
+          text: 'regular draft 1',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: any) => {
+      drafts.set(key, value)
+    })
+
+    const message = {
+      id: 'message-1',
+      role: 'user',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    } as const
+
+    const firstView = render(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <StartEditingOnMount message={message as any} parts={[{ type: 'text', text: 'Hello' }] as any} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+
+    act(() => {
+      mocks.surfaceProps?.onTextChange('Edited while saving')
+    })
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('Edited while saving'))
+
+    let firstSubmitPromise: void | Promise<void>
+    act(() => {
+      firstSubmitPromise = mocks.surfaceProps!.onSendDraft({ text: 'Edited while saving', tokens: [] })
+    })
+    await waitFor(() => expect(forkAndResend).toHaveBeenCalledTimes(1))
+
+    firstView.unmount()
+
+    render(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+    expect(mocks.surfaceProps?.sendDisabled).toBe(true)
+    expect(mocks.surfaceProps?.editable).toBe(false)
+
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'Edited while saving', tokens: [] })
+    })
+    expect(forkAndResend).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      deferredSave.resolve()
+      await firstSubmitPromise
+    })
+
+    await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
+    expect(mocks.surfaceProps?.text).toBe('regular draft 1')
+  })
+
+  it('returns to normal compose mode when the edited message is deleted by clearing topic messages', async () => {
+    mocks.chatWrite = { pause: vi.fn(), editMessage: vi.fn(), resend: vi.fn(), forkAndResend: vi.fn() }
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({
+      text: props?.text ?? '',
+      tokens: props?.draftTokens ?? []
+    }))
+    const drafts = new Map<string, any>([
+      [
+        'chat.composer_draft.topic-1',
+        {
+          text: 'regular draft 1',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: any) => {
+      drafts.set(key, value)
+    })
+
+    const message = {
+      id: 'message-1',
+      role: 'user',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    } as const
+
+    const firstView = render(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <StartEditingOnMount message={message as any} parts={[{ type: 'text', text: 'Hello' }] as any} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+
+    act(() => {
+      mocks.surfaceProps?.onTextChange('Unsent edit draft 123')
+    })
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('Unsent edit draft 123'))
+
+    firstView.unmount()
+
+    messageEditingSessionService.invalidateMessages(['message-1'], topic.id)
+
+    render(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('regular draft 1'))
+    expect(mocks.surfaceProps?.editingState).toBeUndefined()
+  })
+
+  it('preserves a knowledge base selected during message editing across topic switches and sends it on resend', async () => {
+    const kb = { id: 'kb-edit-1', name: 'Edit KB', documentCount: 1 } as KnowledgeBase
+    mocks.knowledgeBases = [kb]
+    mocks.assistant = { ...mocks.assistant, knowledgeBaseIds: ['kb-edit-1'] }
+    const forkAndResend = vi.fn().mockResolvedValue(undefined)
+    mocks.chatWrite = { pause: vi.fn(), editMessage: vi.fn(), resend: vi.fn(), forkAndResend }
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({
+      text: props?.text ?? '',
+      tokens: props?.tokens.map(serializeComposerToken) ?? []
+    }))
+    const drafts = new Map<string, any>([
+      [
+        'chat.composer_draft.topic-1',
+        {
+          text: 'regular draft without kb',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: any) => {
+      drafts.set(key, value)
+    })
+
+    const topic2 = { ...topic, id: 'topic-2' }
+    const message = {
+      id: 'message-kb-1',
+      role: 'user',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    } as const
+
+    const view = render(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <StartEditingOnMount message={message} parts={[{ type: 'text', text: 'Original' }]} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-kb-1'))
+
+    // Select a knowledge base during editing (regular draft had none).
+    mocks.selectedKnowledgeBases = [kb]
+    view.rerender(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <StartEditingOnMount enabled={false} message={message} parts={[{ type: 'text', text: 'Original' }]} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    await waitFor(() =>
+      expect(mocks.surfaceProps?.tokens).toEqual([expect.objectContaining({ id: 'knowledge:kb-edit-1' })])
+    )
+
+    // Switch in-place to topic-2 (empty draft under the same assistant) and return to topic-1.
+    view.rerender(
+      <MessageEditingProvider scopeKey={topic2.id}>
+        <StartEditingOnMount enabled={false} message={message} parts={[{ type: 'text', text: 'Original' }]} />
+        <ChatComposer topic={topic2} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
+    expect(messageEditingSessionService.getSession(topic.id)?.draft?.knowledgeBaseIds).toEqual(['kb-edit-1'])
+
+    view.rerender(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <StartEditingOnMount enabled={false} message={message} parts={[{ type: 'text', text: 'Original' }]} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-kb-1'))
+    await waitFor(() => expect(mocks.selectedKnowledgeBases?.map((base) => base.id)).toEqual(['kb-edit-1']))
+
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({
+        text: 'Original',
+        tokens: mocks.surfaceProps?.tokens.map(serializeComposerToken) ?? []
+      })
+    })
+    expect(forkAndResend).toHaveBeenCalledWith(
+      'message-kb-1',
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'data-knowledge-scope',
+          data: expect.objectContaining({ baseIds: ['kb-edit-1'] })
+        })
+      ]),
+      expect.any(Object)
+    )
+  })
+
+  it('preserves assistant-excluded knowledge base IDs when switching away during input history preview', async () => {
+    seedInputHistory(['recalled history'])
+    const kbVisible = { id: 'kb-visible', name: 'Visible KB', documentCount: 1 } as KnowledgeBase
+    const kbExcluded = { id: 'kb-excluded', name: 'Excluded KB', documentCount: 1 } as KnowledgeBase
+    mocks.knowledgeBases = [kbVisible, kbExcluded]
+    mocks.assistant = { ...mocks.assistant, knowledgeBaseIds: ['kb-visible'] }
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({
+      text: props?.text ?? '',
+      tokens: props?.tokens.map(serializeComposerToken) ?? []
+    }))
+    const drafts = new Map<string, any>([
+      [
+        'chat.composer_draft.topic-1',
+        {
+          text: 'regular with excluded kb',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: ['kb-excluded', 'kb-visible'],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: any) => {
+      drafts.set(key, value)
+    })
+
+    const topic2 = { ...topic, id: 'topic-2' }
+    const view = render(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+
+    await waitFor(() => expect(mocks.selectedKnowledgeBases?.map((base) => base.id)).toEqual(['kb-visible']))
+
+    act(() => {
+      expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true)
+    })
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('recalled history'))
+
+    // Switch away to a conversation whose assistant exposes kb-excluded while previewing history:
+    // unresolved kb-excluded must remain persisted in the outgoing regular draft.
+    const exposingAssistant = {
+      ...mocks.assistant,
+      id: 'assistant-exposing',
+      knowledgeBaseIds: ['kb-visible', 'kb-excluded']
+    }
+    const excludingAssistant = mocks.assistant
+    mocks.assistant = exposingAssistant
+    view.rerender(
+      <MessageEditingProvider scopeKey={topic2.id}>
+        <ChatComposer topic={topic2} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    expect(drafts.get('chat.composer_draft.topic-1')?.knowledgeBaseIds).toEqual(
+      expect.arrayContaining(['kb-excluded', 'kb-visible'])
+    )
+
+    // Now test a parked edit with an excluded KB reopened under the excluding assistant, previewed,
+    // switched to an assistant that exposes kb-excluded, then returned and restored once allowed again.
+    mocks.assistant = excludingAssistant
+    const message = {
+      id: 'message-hist-kb',
+      role: 'user',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    } as const
+    const snapshot = messageEditingSessionService.startSession(message as any, [{ type: 'text', text: 'Edit' }] as any)
+    messageEditingSessionService.updateDraft(topic.id, snapshot.editingSessionId, {
+      draft: {
+        text: 'Parked edit text',
+        draftTokens: [],
+        files: [],
+        knowledgeBaseIds: ['kb-excluded', 'kb-visible'],
+        reasoningDraft: '',
+        originalFilePartsByTokenId: new Map()
+      },
+      savedDraftBeforeEditing: null
+    })
+
+    view.rerender(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-hist-kb'))
+    await waitFor(() => expect(mocks.selectedKnowledgeBases?.map((base) => base.id)).toEqual(['kb-visible']))
+
+    act(() => {
+      expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true)
+    })
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('recalled history'))
+
+    mocks.assistant = exposingAssistant
+    view.rerender(
+      <MessageEditingProvider scopeKey={topic2.id}>
+        <ChatComposer topic={topic2} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    expect(messageEditingSessionService.getSession(topic.id)?.draft?.knowledgeBaseIds).toEqual(
+      expect.arrayContaining(['kb-excluded', 'kb-visible'])
+    )
+
+    // Return to topic-1 once kb-excluded is allowed again: both knowledge bases are restored.
+    view.rerender(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-hist-kb'))
+    await waitFor(() =>
+      expect(mocks.selectedKnowledgeBases?.map((base) => base.id)).toEqual(
+        expect.arrayContaining(['kb-visible', 'kb-excluded'])
+      )
+    )
+  })
+
+  it('restores the pre-edit knowledge base persistence snapshot on cancel so an edit-only base does not leak into the regular draft', async () => {
+    const kbEditOnly = { id: 'kb-edit-only', name: 'Edit Only KB', documentCount: 1 } as KnowledgeBase
+    mocks.knowledgeBases = [kbEditOnly]
+    mocks.assistant = { ...mocks.assistant, knowledgeBaseIds: ['kb-edit-only'] }
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({
+      text: props?.text ?? '',
+      tokens: props?.tokens.map(serializeComposerToken) ?? []
+    }))
+    const drafts = new Map<string, any>([
+      [
+        'chat.composer_draft.topic-1',
+        {
+          text: 'regular without edit kb',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: any) => {
+      drafts.set(key, value)
+    })
+
+    const topic2 = { ...topic, id: 'topic-2' }
+    const message = {
+      id: 'message-cancel-kb',
+      role: 'user',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    } as const
+
+    const view = render(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <StartEditingOnMount message={message} parts={[{ type: 'text', text: 'Original' }]} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-cancel-kb'))
+
+    // Select kb-edit-only during edit, then park by switching to topic-2.
+    mocks.selectedKnowledgeBases = [kbEditOnly]
+    view.rerender(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <StartEditingOnMount enabled={false} message={message} parts={[{ type: 'text', text: 'Original' }]} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    view.rerender(
+      <MessageEditingProvider scopeKey={topic2.id}>
+        <ChatComposer topic={topic2} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    expect(messageEditingSessionService.getSession(topic.id)?.draft?.knowledgeBaseIds).toEqual(['kb-edit-only'])
+
+    // Reopen topic-1 under an assistant that excludes kb-edit-only, then cancel editing.
+    mocks.assistant = { ...mocks.assistant, id: 'assistant-excluding', knowledgeBaseIds: [] }
+    view.rerender(
+      <MessageEditingProvider scopeKey={topic.id}>
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-cancel-kb'))
+
+    act(() => {
+      mocks.surfaceProps?.editingState?.onCancel()
+    })
+    await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
+    expect(mocks.surfaceProps?.text).toBe('regular without edit kb')
+
+    // Switch away and check regular draft cache: kb-edit-only must NOT leak into the regular draft.
+    view.rerender(
+      <MessageEditingProvider scopeKey={topic2.id}>
+        <ChatComposer topic={topic2} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    expect(drafts.get('chat.composer_draft.topic-1')?.knowledgeBaseIds).toEqual([])
   })
 })
