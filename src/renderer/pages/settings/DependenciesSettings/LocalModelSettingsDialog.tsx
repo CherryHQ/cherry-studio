@@ -2,7 +2,17 @@ import { Trash2 } from 'lucide-react'
 import { type FormEvent, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, Input, Label } from '@cherrystudio/ui'
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Label,
+  Slider
+} from '@cherrystudio/ui'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { localChatSettingsSchema } from '@shared/data/presets/localLlm'
@@ -18,11 +28,81 @@ interface Props {
 }
 
 const fields = [
-  { key: 'contextSize', label: 'models.detail.context_window', min: 1, step: 1 },
-  { key: 'temperature', label: 'library.config.basic.temperature', min: 0, step: 'any' },
-  { key: 'topK', label: 'library.config.basic.top_k', min: 0, step: 1 },
-  { key: 'topP', label: 'library.config.basic.top_p', min: 0, step: 'any' }
+  { key: 'contextSize', label: 'models.detail.context_window', min: 1, sliderStep: 1, inputStep: 1 },
+  {
+    key: 'temperature',
+    label: 'library.config.basic.temperature',
+    min: 0,
+    sliderStep: 0.05,
+    inputStep: 'any',
+    sliderMax: 2
+  },
+  { key: 'topK', label: 'library.config.basic.top_k', min: 0, sliderStep: 1, inputStep: 1, sliderMax: 100 },
+  { key: 'topP', label: 'library.config.basic.top_p', min: 0, sliderStep: 0.01, inputStep: 'any', sliderMax: 1 }
 ] as const
+
+function ParameterSlider({
+  field,
+  initialValue,
+  contextLimit
+}: {
+  field: (typeof fields)[number]
+  initialValue: number
+  contextLimit: number
+}) {
+  const { t } = useTranslation()
+  const id = useId()
+  const label = t(field.label)
+  const [draft, setDraft] = useState(String(initialValue))
+  const [sliderMax, setSliderMax] = useState(
+    Math.max('sliderMax' in field ? field.sliderMax : contextLimit, initialValue)
+  )
+  const limit =
+    field.key === 'contextSize' ? contextLimit : (localChatSettingsSchema.shape[field.key].maxValue ?? undefined)
+  const number = draft === '' ? initialValue : Number(draft)
+  const value = Math.max(field.min, Math.min(sliderMax, Number.isFinite(number) ? number : initialValue))
+  const useContextSteps = field.key === 'contextSize' && value >= 512
+  const sliderMin = useContextSteps ? 512 : field.min
+
+  return (
+    <div className="grid gap-1">
+      <div className="flex items-center justify-between gap-3">
+        <Label htmlFor={id}>{label}</Label>
+        <Input
+          id={id}
+          className="relative h-7 w-22 px-2 text-center tabular-nums [&::-webkit-inner-spin-button]:absolute [&::-webkit-inner-spin-button]:end-1"
+          name={field.key}
+          type="number"
+          required
+          min={field.min}
+          max={limit}
+          step={field.inputStep}
+          value={draft}
+          onChange={({ currentTarget }) => {
+            setDraft(currentTarget.value)
+            if (currentTarget.validity.valid && currentTarget.valueAsNumber > sliderMax) {
+              setSliderMax(currentTarget.valueAsNumber)
+            }
+          }}
+        />
+      </div>
+      <Slider
+        className="py-2"
+        size="sm"
+        min={sliderMin}
+        max={sliderMax}
+        step={useContextSteps ? 512 : field.sliderStep}
+        value={[value]}
+        getThumbAriaLabel={() => label}
+        onValueChange={([next]) => setDraft(String(next))}
+      />
+      <div aria-hidden="true" className="flex justify-between text-xs text-muted-foreground tabular-nums">
+        <span>{sliderMin}</span>
+        <span>{sliderMax}</span>
+      </div>
+    </div>
+  )
+}
 
 export function LocalModelSettingsDialog({ modelId, name, capability, onClose, onRemove }: Props) {
   const { t } = useTranslation()
@@ -90,30 +170,19 @@ export function LocalModelSettingsDialog({ modelId, name, capability, onClose, o
       onOpenChange={(open) => {
         if (!open && !busy) onClose()
       }}>
-      <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{name}</DialogTitle>
         </DialogHeader>
         {config && (
-          <form id={formId} onSubmit={save} className="grid grid-cols-2 gap-4">
-            {fields.map(({ key, label, min, step }) => (
-              <div key={key} className="grid gap-2">
-                <Label htmlFor={`${formId}-${key}`}>{t(label)}</Label>
-                <Input
-                  id={`${formId}-${key}`}
-                  name={key}
-                  type="number"
-                  required
-                  min={min}
-                  max={
-                    key === 'contextSize'
-                      ? config.defaults.contextSize
-                      : (localChatSettingsSchema.shape[key].maxValue ?? undefined)
-                  }
-                  step={step}
-                  defaultValue={config.settings[key]}
-                />
-              </div>
+          <form id={formId} onSubmit={save} className="grid gap-4">
+            {fields.map((field) => (
+              <ParameterSlider
+                key={field.key}
+                field={field}
+                initialValue={config.settings[field.key]}
+                contextLimit={config.maxContextSize}
+              />
             ))}
           </form>
         )}

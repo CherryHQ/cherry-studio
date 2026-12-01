@@ -29,7 +29,11 @@ const bundleInput = z.object({ id: z.enum(LOCAL_MODEL_BUNDLE_IDS) })
 export const localModelRequestSchemas = {
   'local_model.get_chat_settings': defineRoute({
     input: bundleInput,
-    output: z.object({ settings: localChatSettingsSchema, defaults: localChatSettingsSchema })
+    output: z.object({
+      settings: localChatSettingsSchema,
+      defaults: localChatSettingsSchema,
+      maxContextSize: z.int32().positive()
+    })
   }),
   'local_model.set_chat_settings': defineRoute({
     input: bundleInput.extend({ settings: localChatSettingsSchema }),
@@ -41,7 +45,7 @@ export const localModelRequestSchemas = {
   }),
   // Everything installable, in catalog order. `capability` is what the cards render
   // their name/icon from, so a new bundle needs no component change. Chat models add the
-  // estimated memory for their full context and how that fits this machine.
+  // estimated memory at the default context size and how that fits this machine.
   'local_model.list': defineRoute({
     input: z.void(),
     output: z.object({

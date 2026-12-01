@@ -32,12 +32,13 @@ export interface LocalLlmModel {
 }
 
 export const LOCAL_LLM_MODELS = [
-  { bundleId: 'qwen3.5-4b-q4_k_m', name: 'Qwen3.5 4B', group: 'Qwen', contextWindow: 65_536, thinkingToggle: true },
-  { bundleId: 'qwen3.5-9b-q4_k_m', name: 'Qwen3.5 9B', group: 'Qwen', contextWindow: 65_536, thinkingToggle: true },
+  { bundleId: 'qwen3.5-4b-q4_k_m', name: 'Qwen3.5 4B', group: 'Qwen', contextWindow: 262_144, thinkingToggle: true },
+  { bundleId: 'qwen3.5-9b-q4_k_m', name: 'Qwen3.5 9B', group: 'Qwen', contextWindow: 262_144, thinkingToggle: true },
+  // LiquidAI supports 32,768 tokens even though the GGUF header allows 128,000 positions.
   { bundleId: 'lfm2.5-1.2b-q4_k_m', name: 'LFM2.5-1.2B-Instruct', group: 'LiquidAI', contextWindow: 32_768 },
-  { bundleId: 'gemma-4-e4b-it-q4_0', name: 'Gemma 4 E4B IT', group: 'Gemma', contextWindow: 65_536 },
-  { bundleId: 'gpt-oss-20b-mxfp4', name: 'gpt-oss-20b', group: 'OpenAI', contextWindow: 65_536 },
-  { bundleId: 'qwen3.8-flash-next-iq4_nl', name: 'Qwen3.8-Flash-Next', group: 'Qwen', contextWindow: 65_536 }
+  { bundleId: 'gemma-4-e4b-it-q4_0', name: 'Gemma 4 E4B IT', group: 'Gemma', contextWindow: 131_072 },
+  { bundleId: 'gpt-oss-20b-mxfp4', name: 'gpt-oss-20b', group: 'OpenAI', contextWindow: 131_072 },
+  { bundleId: 'qwen3.8-flash-next-iq4_nl', name: 'Qwen3.8-Flash-Next', group: 'Qwen', contextWindow: 262_144 }
 ] as const satisfies readonly LocalLlmModel[]
 
 export function localLlmUniqueModelId(bundleId: LocalModelBundleId): UniqueModelId {

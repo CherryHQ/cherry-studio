@@ -113,6 +113,6 @@ describe('LocalModelSeeder', () => {
       expect.arrayContaining([MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.REASONING])
     )
     expect(model.reasoning).toEqual({ controls: [{ kind: 'toggle', default: false }] })
-    expect(model.contextWindow).toBe(65_536)
+    expect(model.contextWindow).toBe(262_144)
   })
 })

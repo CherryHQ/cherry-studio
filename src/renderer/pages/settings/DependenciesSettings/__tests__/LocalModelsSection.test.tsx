@@ -31,6 +31,7 @@ vi.mock('@renderer/components/resourceCatalog/dialogs/AgentCreateDialog', () => 
 }))
 
 vi.unmock('@data/hooks/useCache')
+vi.unmock('@cherrystudio/ui')
 
 vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: (...args: unknown[]) => mockRequest(...args) }
@@ -90,7 +91,7 @@ describe('LocalModelsSection', () => {
     const defaults = { contextSize: 65536, temperature: 1, topK: 20, topP: 0.95 }
     mockRequest.mockImplementation(async (route) => {
       if (route === 'local_model.list') return { models: [{ id, capability: 'llm' }] }
-      if (route === 'local_model.get_chat_settings') return { defaults, settings: defaults }
+      if (route === 'local_model.get_chat_settings') return { defaults, settings: defaults, maxContextSize: 262_144 }
       return undefined
     })
     publishLocalModelStatus(id, { status: 'ready', percent: 100 })
@@ -99,16 +100,29 @@ describe('LocalModelsSection', () => {
     await user.click(await screen.findByRole('button', { name: /common.settings/ }))
     const dialog = within(await screen.findByRole('dialog'))
     const context = await dialog.findByRole('spinbutton', { name: 'models.detail.context_window' })
+    expect(dialog.getAllByRole('slider')).toHaveLength(4)
     await user.clear(context)
-    await user.type(context, '4096')
+    await user.type(context, '131072')
+    const contextSlider = dialog.getByRole('slider', { name: 'models.detail.context_window' })
+    expect(context).toHaveAttribute('max', '262144')
+    expect(contextSlider).toHaveAttribute('aria-valuemax', '262144')
+    expect(contextSlider).toHaveAttribute('aria-valuenow', '131072')
+    contextSlider.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(context).toHaveValue(131584)
     const topK = dialog.getByRole('spinbutton', { name: 'library.config.basic.top_k' })
     await user.clear(topK)
-    await user.type(topK, '0')
+    await user.type(topK, '250')
+    expect(dialog.getByRole('slider', { name: 'library.config.basic.top_k' })).toHaveAttribute('aria-valuenow', '250')
+    const temperature = dialog.getByRole('slider', { name: 'library.config.basic.temperature' })
+    temperature.focus()
+    await user.keyboard('{Home}{ArrowRight}')
+    expect(dialog.getByRole('spinbutton', { name: 'library.config.basic.temperature' })).toHaveValue(0.05)
     expect(dialog.getByRole('button', { name: 'settings.models.manage.remove_model' })).toBeInTheDocument()
     await user.click(dialog.getByRole('button', { name: 'common.save' }))
     expect(mockRequest).toHaveBeenCalledWith('local_model.set_chat_settings', {
       id,
-      settings: { ...defaults, contextSize: 4096, topK: 0 }
+      settings: { ...defaults, contextSize: 131584, temperature: 0.05, topK: 250 }
     })
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.remove', { id })
   })

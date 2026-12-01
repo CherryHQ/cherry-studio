@@ -148,6 +148,7 @@ export interface ModelBundle {
 /** How a local chat model runs: the context it may grow to and its publisher's recommended
  * sampling. Request parameters override the sampling; without them small models loop. */
 export interface ChatModelRuntime {
+  /** Context budget for inference. Catalog entries provide the default, which users can override. */
   maxContextSize: number
   sampling: { temperature: number; topP: number; topK: number; presencePenalty: number }
   /** Memory the weights plus context need with {@link maxContextSize} and with an 8k context, as

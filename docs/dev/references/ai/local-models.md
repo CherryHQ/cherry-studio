@@ -392,10 +392,12 @@ are long:
   `allOf` parts merged, …), since unknown shapes otherwise compile to `null`. The grammar requires
   every declared property, so an optional one also accepts `null`, and those nulls are removed
   before the call reaches the tool. Tool results attach to their call in the model turn.
-- The context grows to 64k tokens. A prompt that still does not fit fails as a non-retryable
+- Users can set the context window up to the model's published native limit. Local inference
+  defaults to 32,768 tokens for LFM2.5 and 65,536 for the other chat models. The runtime can
+  allocate a smaller context to fit available memory. A prompt that still does not fit fails as a non-retryable
   `400`, so retry layers and agents stop instead of resending it.
 
-The catalog estimates the Qwen3.5 4B and 9B Metal memory requirements at 64k and 8k context from the pinned weights. The main process compares these estimates with available unified memory when listing models. A full-context tool-loop trial on matching hardware makes a model eligible for **Usable**. **Recommended** additionally requires at least 20% headroom, a median resident-model time to first token of at most five seconds and generation of at least ten tokens per second. A machine with insufficient memory even for the smaller context is **Incompatible**. Missing device or performance evidence leaves the fit **Unverified**.
+The catalog estimates the Qwen3.5 4B and 9B Metal memory requirements at 64k and 8k context from the pinned weights. The main process compares these estimates with available unified memory when listing models. A tool-loop trial at the default context size on matching hardware makes a model eligible for **Usable**. **Recommended** additionally requires at least 20% headroom, a median resident-model time to first token of at most five seconds and generation of at least ten tokens per second. A machine with insufficient memory even for the smaller context is **Incompatible**. Missing device or performance evidence leaves the fit **Unverified**.
 
 The 4B trial reported in [#21882](https://github.com/CherryHQ/cherry-studio/pull/21882) covers an Apple M5 with 24 GiB. Its reported agent prompt was about 35k tokens. The 8k estimate provides a lower bound on memory consumption. Suitability for shorter agent tasks requires a separate trial.
 

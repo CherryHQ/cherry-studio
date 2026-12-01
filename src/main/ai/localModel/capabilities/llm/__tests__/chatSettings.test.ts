@@ -5,6 +5,21 @@ import { getLocalChatSettings, setLocalChatSettings } from '../chatSettings'
 
 beforeEach(() => MockMainPreferenceServiceUtils.resetMocks())
 
+it.each([
+  ['qwen3.5-4b-q4_k_m', 262_144],
+  ['qwen3.5-9b-q4_k_m', 262_144],
+  ['qwen3.8-flash-next-iq4_nl', 262_144],
+  ['gemma-4-e4b-it-q4_0', 131_072],
+  ['gpt-oss-20b-mxfp4', 131_072],
+  ['lfm2.5-1.2b-q4_k_m', 32_768]
+] as const)('accepts the native context window for %s and rejects one token more', async (id, limit) => {
+  const settings = { ...getLocalChatSettings(id).defaults, contextSize: limit }
+  await setLocalChatSettings(id, settings)
+  expect(getLocalChatSettings(id).settings.contextSize).toBe(limit)
+  await expect(setLocalChatSettings(id, { ...settings, contextSize: limit + 1 })).rejects.toThrow(RangeError)
+  expect(getLocalChatSettings(id).settings.contextSize).toBe(limit)
+})
+
 it('keeps chat defaults separate across models and rejects context sizes beyond the selected model limit', async () => {
   const small = 'lfm2.5-1.2b-q4_k_m'
   const large = 'qwen3.5-4b-q4_k_m'

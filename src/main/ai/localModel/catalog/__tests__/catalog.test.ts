@@ -205,10 +205,10 @@ describe('local model catalog', () => {
     expect(chatBundles.length).toBeGreaterThan(0)
     for (const bundle of chatBundles) {
       expect(bundle.requires).toContain('node-llama-cpp')
-      expect(bundle.runtime?.chat?.maxContextSize).toBeGreaterThan(0)
-      expect(LOCAL_LLM_MODELS.find((model) => model.bundleId === bundle.id)?.contextWindow).toBe(
-        bundle.runtime?.chat?.maxContextSize
-      )
+      const defaultContextSize = bundle.runtime?.chat?.maxContextSize ?? 0
+      expect(defaultContextSize).toBeGreaterThan(0)
+      const model = LOCAL_LLM_MODELS.find((entry) => entry.bundleId === bundle.id)
+      expect(model?.contextWindow).toBeGreaterThanOrEqual(defaultContextSize)
       expect(bundleFile(bundle, 'weights').relPath).toMatch(/\.gguf$/)
     }
   })
