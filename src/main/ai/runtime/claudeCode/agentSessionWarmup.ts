@@ -660,7 +660,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
 
   options.promptSuggestions = !headless && application.get('PreferenceService').get('agent.input.suggestions.enabled')
 
-  return {
+  const request: Omit<ClaudeCodeAgentSessionQueryRequest, 'usageCapture'> = {
     connectionConfig,
     key: settings.warmQueryKey ?? session.id,
     options,
@@ -669,12 +669,10 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     credentialsFingerprint: route.credentialsFingerprint,
     knowledgeBaseIds: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
     settings,
-    sdkModelId,
-    ...(route.branch === 'gateway' && contextWindow
-      ? { contextWindow: { model: sdkModelId, tokens: contextWindow } }
-      : {}),
-    usageCapture: route.usageCapture
+    sdkModelId
   }
+  if (route.branch === 'gateway' && contextWindow) request.contextWindow = { model: sdkModelId, tokens: contextWindow }
+  return { ...request, usageCapture: route.usageCapture }
 }
 
 /** Encode reasoning for CLI subscriptions, whose requests bypass Cherry's provider execution. */
@@ -927,31 +925,28 @@ function mergeRuntimeSettings(
     route.customHeaders,
     requestHeaders
   )
-  const env = mergeAgentLoopbackProxyBypass(
-    {
-      ...settings.env,
-      ...(route.branch === 'gateway'
-        ? {
-            API_TIMEOUT_MS: settings.env?.API_TIMEOUT_MS ?? String(DEFAULT_TIMEOUT),
-            API_FORCE_IDLE_TIMEOUT: settings.env?.API_FORCE_IDLE_TIMEOUT ?? '0',
-            CLAUDE_STREAM_IDLE_TIMEOUT_MS: settings.env?.CLAUDE_STREAM_IDLE_TIMEOUT_MS ?? String(DEFAULT_TIMEOUT)
-          }
-        : {}),
-      // Auto-mode permission classifier (SDK 0.3.284+, see anthropics/claude-code#101083 and
-      // CherryHQ/cherry-studio#21325): the CLI resolves it from ANTHROPIC_DEFAULT_SONNET_MODEL when set
-      // (else the main model) and no longer consults ANTHROPIC_DEFAULT_HAIKU_MODEL, which only serves
-      // background titles/summaries. CLAUDE_CODE_AUTO_MODE_MODEL and
-      // CLAUDE_INTERNAL_FC_OVERRIDES.tengu_auto_mode_config are currently unread — re-measure on SDK upgrades.
-      ANTHROPIC_MODEL: route.modelIds.primary,
-      ANTHROPIC_DEFAULT_OPUS_MODEL: route.modelIds.opus,
-      ANTHROPIC_DEFAULT_SONNET_MODEL: route.modelIds.sonnet,
-      ANTHROPIC_DEFAULT_HAIKU_MODEL: route.modelIds.haiku,
-      ...(route.apiKey ? { ANTHROPIC_API_KEY: route.apiKey, ANTHROPIC_AUTH_TOKEN: route.apiKey } : {}),
-      ...(route.baseUrl ? { ANTHROPIC_BASE_URL: route.baseUrl } : {}),
-      ...(customHeaders ? { ANTHROPIC_CUSTOM_HEADERS: customHeaders } : {})
-    },
-    { additionalBypassRule: gatewayBypassRule(route) }
-  )
+  const runtimeEnv: NonNullable<ClaudeCodeSettings['env']> = { ...settings.env }
+  if (route.branch === 'gateway') {
+    runtimeEnv.API_TIMEOUT_MS = settings.env?.API_TIMEOUT_MS ?? String(DEFAULT_TIMEOUT)
+    runtimeEnv.API_FORCE_IDLE_TIMEOUT = settings.env?.API_FORCE_IDLE_TIMEOUT ?? '0'
+    runtimeEnv.CLAUDE_STREAM_IDLE_TIMEOUT_MS = settings.env?.CLAUDE_STREAM_IDLE_TIMEOUT_MS ?? String(DEFAULT_TIMEOUT)
+  }
+  // Auto-mode permission classifier (SDK 0.3.284+, see anthropics/claude-code#101083 and
+  // CherryHQ/cherry-studio#21325): the CLI resolves it from ANTHROPIC_DEFAULT_SONNET_MODEL when set
+  // (else the main model) and no longer consults ANTHROPIC_DEFAULT_HAIKU_MODEL, which only serves
+  // background titles/summaries. CLAUDE_CODE_AUTO_MODE_MODEL and
+  // CLAUDE_INTERNAL_FC_OVERRIDES.tengu_auto_mode_config are currently unread — re-measure on SDK upgrades.
+  runtimeEnv.ANTHROPIC_MODEL = route.modelIds.primary
+  runtimeEnv.ANTHROPIC_DEFAULT_OPUS_MODEL = route.modelIds.opus
+  runtimeEnv.ANTHROPIC_DEFAULT_SONNET_MODEL = route.modelIds.sonnet
+  runtimeEnv.ANTHROPIC_DEFAULT_HAIKU_MODEL = route.modelIds.haiku
+  if (route.apiKey) {
+    runtimeEnv.ANTHROPIC_API_KEY = route.apiKey
+    runtimeEnv.ANTHROPIC_AUTH_TOKEN = route.apiKey
+  }
+  if (route.baseUrl) runtimeEnv.ANTHROPIC_BASE_URL = route.baseUrl
+  if (customHeaders) runtimeEnv.ANTHROPIC_CUSTOM_HEADERS = customHeaders
+  const env = mergeAgentLoopbackProxyBypass(runtimeEnv, { additionalBypassRule: gatewayBypassRule(route) })
   if (route.branch === 'gateway' && !env.CLAUDE_CODE_SUBAGENT_MODEL?.trim()) {
     env.CLAUDE_CODE_SUBAGENT_MODEL = route.modelIds.primary
   }

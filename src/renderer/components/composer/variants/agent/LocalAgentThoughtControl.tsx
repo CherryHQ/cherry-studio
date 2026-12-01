@@ -55,12 +55,12 @@ export function LocalAgentThoughtControl({
   const currentValue = pending?.selectionKey === selectionKey ? pending.value : selection.currentValue
 
   const dispatchSelection = async (value: string) => {
-    await ipcApi.request('ai.local_agents.set_thought_level', {
-      sessionId,
-      configId: selection.id,
-      value,
-      ...(selection.modelId ? { modelId: selection.modelId } : {})
-    })
+    await ipcApi.request(
+      'ai.local_agents.set_thought_level',
+      selection.modelId
+        ? { sessionId, configId: selection.id, value, modelId: selection.modelId }
+        : { sessionId, configId: selection.id, value }
+    )
   }
 
   const handleChange = (nextValue: string) => {

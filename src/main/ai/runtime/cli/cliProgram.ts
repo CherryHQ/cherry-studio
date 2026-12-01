@@ -21,6 +21,7 @@ import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
 import { readModelProfile, type CliModelBinding, type CliModelProfile } from './cliModelProfile'
 import { getClaudeSdkFallback, type InstalledBinary, selectAvailableInstallation } from './installedCli'
+import type { LaunchModelBinding } from './launchBinding'
 import { bindLaunchModel } from './launchBinding'
 import { resolveRequiredRuntime } from './runtimeDependency'
 
@@ -28,6 +29,13 @@ type LaunchPurpose = 'session' | 'chat' | 'models' | 'account' | 'terminal-accou
 
 type CliCommand = { executable: string; args: string[]; env: Record<string, string> }
 export type PrepareCliCommand = (command: CliCommand) => Promise<CliCommand & { source: InstalledBinary['source'] }>
+type JsonConfigObject = Parameters<Extract<CliModelProfile, { format: 'json' }>['readModel']>[0]
+type CliProgramResult = CliCommand & {
+  installation: InstalledBinary | undefined
+  nativeModel?: string
+  source: InstalledBinary['source']
+  modelBinding?: LaunchModelBinding
+}
 
 type CliLaunchPolicy = CliModelBinding & {
   componentId?: string
@@ -39,7 +47,7 @@ type CliLaunchPolicy = CliModelBinding & {
     target: CliConfigTarget
     merge(
       base: Record<string, string>,
-      settings: Record<string, unknown> | undefined,
+      settings: JsonConfigObject | undefined,
       overrides: Record<string, string>,
       merge: typeof mergeEnvironment
     ): Record<string, string>
@@ -47,12 +55,10 @@ type CliLaunchPolicy = CliModelBinding & {
 }
 export type LaunchConfigFiles = Readonly<Partial<Record<CliConfigTarget, string | null>>>
 
-function parseJsonRecord(content: string | null | undefined): Record<string, unknown> | undefined {
+function parseJsonRecord(content: string | null | undefined): JsonConfigObject | undefined {
   if (!content) return undefined
   const parsed = parse(content, [], { allowTrailingComma: true })
-  return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-    ? (parsed as Record<string, unknown>)
-    : undefined
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as JsonConfigObject) : undefined
 }
 
 function injectPresetConfigEnv(
@@ -324,12 +330,13 @@ export async function resolveCliProgram(
     }
     const prepared = !terminal && !config.executableOverride ? await policy?.prepareCommand?.(command) : undefined
     const launch = prepared ?? command
-    return {
+    const result: CliProgramResult = {
       ...launch,
       installation: prepared ? undefined : installed,
-      ...(nativeModel ? { nativeModel } : {}),
-      source: prepared?.source ?? source,
-      ...(modelBinding && { modelBinding })
+      source: prepared?.source ?? source
     }
+    if (nativeModel) result.nativeModel = nativeModel
+    if (modelBinding) result.modelBinding = modelBinding
+    return result
   }
 }

@@ -233,11 +233,12 @@ export class LocalAgentMcpBridgeService extends BaseService {
       }
     }
 
-    const webRequest = new Request(url, {
+    const requestInit: RequestInit = {
       method,
-      headers: toWebHeaders(req.headers),
-      ...(body !== undefined ? { body } : {})
-    })
+      headers: toWebHeaders(req.headers)
+    }
+    if (body !== undefined) requestInit.body = body
+    const webRequest = new Request(url, requestInit)
     const response = await lease.handler.fetch(webRequest)
     const responseHeaders: Record<string, string | string[]> = {}
     response.headers.forEach((value, key) => {

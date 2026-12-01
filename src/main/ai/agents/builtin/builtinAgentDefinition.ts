@@ -12,17 +12,17 @@ const logger = loggerService.withContext('BuiltinAgentDefinition')
 /** Canonical Claude plugin name declared by the bundled Cherry Assistant manifest. */
 export const BUILTIN_AGENT_PLUGIN_NAME = 'cherry-assistant-builtin'
 
-const TEMPLATE_NAME_BY_ROLE: Record<string, string> = {
-  [BUILTIN_AGENT_ROLE.ASSISTANT]: 'cherry-assistant',
-  [BUILTIN_AGENT_ROLE.SUPPORT]: 'cherry-support',
-  [BUILTIN_AGENT_ROLE.DOCTOR]: 'cherry-doctor'
-}
+const TEMPLATE_NAME_BY_ROLE: ReadonlyMap<string, string> = new Map([
+  [BUILTIN_AGENT_ROLE.ASSISTANT, 'cherry-assistant'],
+  [BUILTIN_AGENT_ROLE.SUPPORT, 'cherry-support'],
+  [BUILTIN_AGENT_ROLE.DOCTOR, 'cherry-doctor']
+])
 
-const PLUGIN_TEMPLATE_NAME_BY_ROLE: Record<string, string> = {
-  [BUILTIN_AGENT_ROLE.ASSISTANT]: 'cherry-assistant',
-  [BUILTIN_AGENT_ROLE.SUPPORT]: 'cherry-assistant',
-  [BUILTIN_AGENT_ROLE.DOCTOR]: 'cherry-assistant'
-}
+const PLUGIN_TEMPLATE_NAME_BY_ROLE: ReadonlyMap<string, string> = new Map([
+  [BUILTIN_AGENT_ROLE.ASSISTANT, 'cherry-assistant'],
+  [BUILTIN_AGENT_ROLE.SUPPORT, 'cherry-assistant'],
+  [BUILTIN_AGENT_ROLE.DOCTOR, 'cherry-assistant']
+])
 
 // No `description` here: the builtin agent's display/search description is owned by i18n
 // (`agent.builtin.cherry_assistant.description`), not the bundle — a bundle copy would be a
@@ -31,7 +31,7 @@ export interface BuiltinAgentDefinition {
   name?: string
   type?: unknown
   instructions?: string
-  configuration?: Record<string, unknown>
+  configuration?: unknown
   skills?: string[]
   /** Core tools the bundle opts out of; narrowing only, so it may live in the data file. */
   disabledTools?: string[]
@@ -40,9 +40,13 @@ export interface BuiltinAgentDefinition {
 /** Resolve a localized field: string passes through; locale-keyed object resolves by language. */
 function resolveLocalizedField(value: unknown, language: string): string | undefined {
   if (typeof value === 'string') return value
-  if (typeof value !== 'object' || value === null) return undefined
 
-  const map = value as Record<string, string>
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+
+  const map = Object.fromEntries(
+    Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+  )
+
   const prefix = language.split('-')[0]
   const prefixKey = Object.keys(map).find((key) => key.startsWith(prefix))
 
@@ -50,9 +54,11 @@ function resolveLocalizedField(value: unknown, language: string): string | undef
 }
 
 export function getBuiltinAgentTemplateDirectory(builtinRole: string): string | undefined {
-  const templateName = TEMPLATE_NAME_BY_ROLE[builtinRole]
+  const templateName = TEMPLATE_NAME_BY_ROLE.get(builtinRole)
+
   if (!templateName) {
     logger.warn('Unknown builtin role, skipping provisioning', { builtinRole })
+
     return undefined
   }
 
@@ -60,9 +66,11 @@ export function getBuiltinAgentTemplateDirectory(builtinRole: string): string | 
 }
 
 export function getBuiltinAgentPluginTemplateDirectory(builtinRole: string): string | undefined {
-  const templateName = PLUGIN_TEMPLATE_NAME_BY_ROLE[builtinRole]
+  const templateName = PLUGIN_TEMPLATE_NAME_BY_ROLE.get(builtinRole)
+
   if (!templateName) {
     logger.warn('Unknown builtin role, skipping plugin provisioning', { builtinRole })
+
     return undefined
   }
 
@@ -74,22 +82,28 @@ export function loadBuiltinAgentDefinition(
   language: string = getAppLanguage()
 ): BuiltinAgentDefinition | undefined {
   const templateDir = getBuiltinAgentTemplateDirectory(builtinRole)
+
   if (!templateDir) return undefined
 
   const agentJsonPath = path.join(templateDir, 'agent.json')
+
   if (!fs.existsSync(agentJsonPath)) {
     logger.error('Builtin agent definition not found', { agentJsonPath, builtinRole })
+
     return undefined
   }
 
   try {
     const agentConfig = JSON.parse(fs.readFileSync(agentJsonPath, 'utf-8'))
+
     for (const field of ['skills', 'disabled_tools'] as const) {
       const value = agentConfig[field]
+
       if (value !== undefined && (!Array.isArray(value) || value.some((item: unknown) => typeof item !== 'string'))) {
         throw new Error(`Builtin agent ${field} must be a string array`)
       }
     }
+
     return {
       name: resolveLocalizedField(agentConfig.name, language),
       type: agentConfig.type,
@@ -104,12 +118,14 @@ export function loadBuiltinAgentDefinition(
       agentJsonPath,
       error: error instanceof Error ? error.message : String(error)
     })
+
     return undefined
   }
 }
 
 export function loadBuiltinAgentDefaults(builtinRole: BuiltinAgentRole, language?: string): BuiltinAgentDefaults {
   const definition = loadBuiltinAgentDefinition(builtinRole, language)
+
   if (!definition) {
     throw new Error(`Builtin Agent package definition is unavailable: ${builtinRole}`)
   }

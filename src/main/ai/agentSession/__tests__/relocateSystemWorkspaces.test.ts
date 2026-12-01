@@ -7,6 +7,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import {
+  type AgentSessionMessageFixture,
   insertAgentSessionMessages,
   linkSessionMessageChain,
   setupTestDatabase,
@@ -1035,6 +1036,12 @@ describe('system workspace relocation', () => {
       const workspace = await createWorkspace('dsh')
       const oldToken = randomUUID()
       const messageId = randomUUID()
+      const data: AgentSessionMessageFixture['data'] = {
+        parts: [{ type: 'text', text: 'Preserved DSH answer' }]
+      }
+      if (evidence === 'checkpoint') {
+        data.runtimeAnchor = { checkpoint: { runtime: 'dsh', runtimeSessionId: oldToken, boundary: 1 } }
+      }
       insertAgentSessionMessages(dbh.db, {
         id: messageId,
         parentId: seedSessionRoot(dbh.db, workspace.sessionId),
@@ -1042,12 +1049,7 @@ describe('system workspace relocation', () => {
         role: 'assistant',
         status: 'success',
         runtimeResumeToken: oldToken,
-        data: {
-          parts: [{ type: 'text', text: 'Preserved DSH answer' }],
-          ...(evidence === 'checkpoint'
-            ? { runtimeAnchor: { checkpoint: { runtime: 'dsh', runtimeSessionId: oldToken, boundary: 1 } } }
-            : {})
-        }
+        data
       })
       linkSessionMessageChain(dbh.db, workspace.sessionId, [messageId])
       queueRetiredAgentRuntimeMigration(dbh.db)
@@ -1148,12 +1150,15 @@ describe('system workspace relocation', () => {
         }
       })
       if (evidence === 'edited') agentSessionMessageService.setEditRuntimeTx(dbh.db, workspace.sessionId, userId, token)
-      agentSessionMessageService.saveMessage({
+      const resume: Omit<Parameters<typeof agentSessionMessageService.saveMessage>[0], 'message'> = {
         sessionId: workspace.sessionId,
-        runtimeResumeToken: token,
-        ...(evidence === 'checkpoint'
-          ? { runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: token, leafId: 'saved-leaf' } } }
-          : {}),
+        runtimeResumeToken: token
+      }
+      if (evidence === 'checkpoint') {
+        resume.runtimeAnchor = { checkpoint: { runtime: 'pi', runtimeSessionId: token, leafId: 'saved-leaf' } }
+      }
+      agentSessionMessageService.saveMessage({
+        ...resume,
         message: {
           id: randomUUID(),
           role: 'assistant',
@@ -1176,16 +1181,15 @@ describe('system workspace relocation', () => {
   ] as const)('blocks missing %s history required by a %s', async (runtime, evidence) => {
     const workspace = await createWorkspace(runtime)
     const id = randomUUID()
+    const data: AgentSessionMessageFixture['data'] = { parts: [] }
+    if (evidence === 'checkpoint') data.runtimeAnchor = { checkpoint: { runtime, runtimeSessionId: id } }
     insertAgentSessionMessages(dbh.db, {
       parentId: seedSessionRoot(dbh.db, workspace.sessionId),
       sessionId: workspace.sessionId,
       role: 'assistant',
       status: 'success',
       runtimeResumeToken: evidence === 'token' ? id : null,
-      data: {
-        parts: [],
-        ...(evidence === 'checkpoint' ? { runtimeAnchor: { checkpoint: { runtime, runtimeSessionId: id } } } : {})
-      }
+      data
     })
 
     expect(await relocateSystemWorkspaces()).toEqual(new Set([workspace.sessionId]))

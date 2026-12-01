@@ -1,7 +1,7 @@
 import type { ItemId, JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
 
 import { booleanField, fieldsOf, stringField } from '../args'
-import { type Effect, type Step, type TurnInput, turnInput, type TxOp } from '../decisions'
+import { type ChildSpec, type Effect, type Step, type TurnInput, turnInput, type TxOp } from '../decisions'
 import { sha256Hex } from '../digest'
 import { ensureDriver, ensureReport, type ReportInput } from '../driver/jobs'
 import type {
@@ -126,15 +126,19 @@ export function decideSpawn(facts: Facts, inputs: CallInputs, call: CallKey): St
   // S9: the named model; a fork keeps the parent's model, which shares its prompt cache; otherwise the host's default.
   const modelKey = model?.key ?? (fork ? models.parentModelKey : models.defaultChildModelKey)
   const origin: SubagentOrigin = { parentToolCallId: call, fork, description, modelKey }
+  const spec: Pick<ChildSpec, 'boundary' | 'fork'> = { boundary: background ? 'background' : 'foreground' }
+  if (fork && at) Object.assign(spec, { fork: { from: facts.thread, at } })
+  const record: ChildSpec['record'] = {
+    ...origin,
+    ...goalForCall(facts.history, call),
+    background,
+    run: 1,
+    status: 'running'
+  }
   const ops: TxOp[] = [
     {
       type: 'spawn-child',
-      spec: {
-        boundary: background ? 'background' : 'foreground',
-        ...(fork && at ? { fork: { from: facts.thread, at } } : {}),
-        origin,
-        record: { ...origin, ...goalForCall(facts.history, call), background, run: 1, status: 'running' }
-      },
+      spec: Object.assign(spec, { origin, record }),
       key
     }
   ]
@@ -279,11 +283,13 @@ function steer(
   owner: Pick<SubagentRunRecord, 'goalId' | 'goalRoundId'>
 ): Step<MessageDecision> {
   const key = keys.subagentSteer(call, run)
+  const ownership: Pick<SteerRecord, 'goalId' | 'goalRoundId'> = {}
+  if (owner.goalId !== undefined) Object.assign(ownership, { goalId: owner.goalId })
+  if (owner.goalRoundId !== undefined) Object.assign(ownership, { goalRoundId: owner.goalRoundId })
   const value: SteerRecord = {
     sessionId: child,
     run,
-    ...(owner.goalId === undefined ? {} : { goalId: owner.goalId }),
-    ...(owner.goalRoundId === undefined ? {} : { goalRoundId: owner.goalRoundId }),
+    ...ownership,
     digest: sha256Hex(message),
     withdrawn: false
   }
@@ -301,14 +307,16 @@ export function decideMessageStarted(facts: Facts, call: CallKey, run: number, t
   const ledger = readSubagents(facts.history).find(({ child }) => child === sent.sessionId)
   if (!ledger || ledger.runs.has(run)) return refuse(null)
   const { parentToolCallId, fork, description, modelKey } = ledger.latest
+  const ownership: Pick<SubagentRunRecord, 'goalId' | 'goalRoundId'> = {}
+  if (sent.goalId !== undefined) Object.assign(ownership, { goalId: sent.goalId })
+  if (sent.goalRoundId !== undefined) Object.assign(ownership, { goalRoundId: sent.goalRoundId })
   const record: SubagentRunRecord = {
     parentToolCallId,
     fork,
     description,
     modelKey,
     sessionId: sent.sessionId,
-    ...(sent.goalId === undefined ? {} : { goalId: sent.goalId }),
-    ...(sent.goalRoundId === undefined ? {} : { goalRoundId: sent.goalRoundId }),
+    ...ownership,
     background: true,
     run,
     status: 'running'
@@ -369,9 +377,9 @@ function stopRun(
   const { sessionId: child, run } = record
   const value: SubagentRunRecord = {
     ...record,
-    stoppedBy: record.stoppedBy === 'user' ? 'user' : by,
-    ...(by === 'model' ? { modelStopped: true } : {})
+    stoppedBy: record.stoppedBy === 'user' ? 'user' : by
   }
+  if (by === 'model') Object.assign(value, { modelStopped: true })
   if (runStarted(facts, child, run) || facts.children.get(child)?.running === true)
     return {
       ops: [
@@ -451,15 +459,18 @@ export function decideUserStopSubagent(
   child: ThreadId,
   requestKey: string
 ): Step<boolean> {
-  const request = (run?: number): TxOp => ({
-    type: 'append-record',
-    thread: facts.thread,
-    record: {
-      type: 'subagent-user-stop',
-      value: { sessionId: child, ...(run === undefined ? {} : { run }), at: inputs.now }
-    },
-    key: keys.subagentUserStop(requestKey)
-  })
+  const request = (run?: number): TxOp => {
+    const target: Pick<Extract<PolicyRecord, { type: 'subagent-user-stop' }>['value'], 'sessionId' | 'run'> = {
+      sessionId: child
+    }
+    if (run !== undefined) Object.assign(target, { run })
+    return {
+      type: 'append-record',
+      thread: facts.thread,
+      record: { type: 'subagent-user-stop', value: { ...target, at: inputs.now } },
+      key: keys.subagentUserStop(requestKey)
+    }
+  }
   const ledger = readSubagents(facts.history).find((candidate) => candidate.child === child)
   if (!ledger?.latest.background || !isLive(facts, ledger.latest))
     return { ops: [request()], effects: [], result: false }
@@ -514,7 +525,8 @@ export function decideRunEnd(
   if (!record) return refuse({ text: `No run ${run} of subagent ${child} is recorded.`, isError: true })
   const outcome = record.stoppedBy ? 'stopped' : answer.outcome
   const usage = facts.children.get(child)?.runUsage[run - 1]
-  const ended: SubagentRunRecord = { ...record, status: 'finished', outcome, ...report, ...(usage ? { usage } : {}) }
+  const ended: SubagentRunRecord = { ...record, status: 'finished', outcome, ...report }
+  if (usage) Object.assign(ended, { usage })
   const key = keys.subagentEnd(child, run)
   const ops: TxOp[] = facts.keysSeen.has(key)
     ? []

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useDataChange, useInfiniteFlatItems, useInfiniteQuery, useQuery } from '@renderer/data/hooks/useDataApi'
 import type {
   AiUsageRecordGroupFilter,
+  AiUsageRecordListQuery,
   AiUsageRecordListSortBy,
   AiUsageRecordSortOrder,
   AiUsageRecordStatsBucket
@@ -162,16 +163,11 @@ export function useUsageEntriesData({
   groupFilter
 }: UseUsageEntriesDataOptions) {
   const queryCurrency = currency ?? CURRENCY.USD
-  const entriesQuery = useMemo(
-    () => ({
-      sortBy,
-      sortOrder,
-      ...(sortBy === 'cost' ? { costCurrency: queryCurrency } : {}),
-      ...groupFilter,
-      ...toQueryRange(windowRange)
-    }),
-    [groupFilter, queryCurrency, sortBy, sortOrder, windowRange]
-  )
+  const entriesQuery = useMemo(() => {
+    const query: Pick<AiUsageRecordListQuery, 'sortBy' | 'sortOrder' | 'costCurrency'> = { sortBy, sortOrder }
+    if (sortBy === 'cost') query.costCurrency = queryCurrency
+    return { ...query, ...groupFilter, ...toQueryRange(windowRange) }
+  }, [groupFilter, queryCurrency, sortBy, sortOrder, windowRange])
   const { pages, isLoading, isRefreshing, error, hasNext, loadNext, refresh, reset } = useInfiniteQuery(
     '/ai-usage-records',
     {

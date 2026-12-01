@@ -4,6 +4,12 @@ export type AcpPermissionRequest = RequestPermissionRequest
 export type AcpPermissionOption = AcpPermissionRequest['options'][number]
 export type AcpPermissionOptionDetails = { scope?: 'session'; warning?: string }
 
+interface AcpPermissionOptionBase {
+  optionId: string
+  name: string
+  warning?: string
+}
+
 export function mapAcpPermissionOptions(
   options: readonly AcpPermissionOption[],
   describe?: (option: AcpPermissionOption) => AcpPermissionOptionDetails
@@ -12,7 +18,8 @@ export function mapAcpPermissionOptions(
     const { kind, name, optionId } = option
     const trimmed = name.trim()
     const details = kind === 'allow_once' || kind === 'allow_always' ? describe?.(option) : undefined
-    const base = { optionId, name, ...(details?.warning ? { warning: details.warning } : {}) }
+    const base: AcpPermissionOptionBase = { optionId, name }
+    if (details?.warning) base.warning = details.warning
     if (kind === 'allow_once') {
       return {
         ...base,

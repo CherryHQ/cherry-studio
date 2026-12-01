@@ -15,9 +15,11 @@ export enum CodeCli {
 }
 
 export const DEEPSEEK_HARNESS_AGENT_PRESETS = ['inherit', 'standard', 'code', 'minimal'] as const
+
 export type DeepSeekHarnessAgentPreset = (typeof DEEPSEEK_HARNESS_AGENT_PRESETS)[number]
 
 export const DEEPSEEK_HARNESS_PERMISSION_MODES = ['read-only', 'workspace-write', 'danger-full-access'] as const
+
 export type DeepSeekHarnessPermissionMode = (typeof DEEPSEEK_HARNESS_PERMISSION_MODES)[number]
 
 export interface DeepSeekHarnessSettings {
@@ -33,15 +35,17 @@ export const DEFAULT_DEEPSEEK_HARNESS_SETTINGS: Readonly<DeepSeekHarnessSettings
 })
 
 export function isDeepSeekHarnessAgentPreset(value: unknown): value is DeepSeekHarnessAgentPreset {
-  return DEEPSEEK_HARNESS_AGENT_PRESETS.includes(value as DeepSeekHarnessAgentPreset)
+  return DEEPSEEK_HARNESS_AGENT_PRESETS.some((preset) => preset === value)
 }
 
 export function isDeepSeekHarnessPermissionMode(value: unknown): value is DeepSeekHarnessPermissionMode {
-  return DEEPSEEK_HARNESS_PERMISSION_MODES.includes(value as DeepSeekHarnessPermissionMode)
+  return DEEPSEEK_HARNESS_PERMISSION_MODES.some((mode) => mode === value)
 }
 
-export function normalizeDeepSeekHarnessSettings(value: unknown): DeepSeekHarnessSettings {
+export function normalizeDeepSeekHarnessSettings(value: unknown) {
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- SAFETY: The object container is checked; each supported preset and permission value is validated before output.
   const settings = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+
   return {
     agentPreset: isDeepSeekHarnessAgentPreset(settings.agentPreset)
       ? settings.agentPreset
@@ -49,7 +53,7 @@ export function normalizeDeepSeekHarnessSettings(value: unknown): DeepSeekHarnes
     permissionMode: isDeepSeekHarnessPermissionMode(settings.permissionMode)
       ? settings.permissionMode
       : DEFAULT_DEEPSEEK_HARNESS_SETTINGS.permissionMode
-  }
+  } satisfies DeepSeekHarnessSettings
 }
 
 /**

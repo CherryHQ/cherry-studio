@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { buildPptdChartOption } from './pptdChart'
-import type { PptdBorder, PptdChart, PptdFill, PptdShadow } from './pptdFormat'
+import { pptdBorderSchema, pptdFillSchema, pptdShadowSchema, type PptdChart } from './pptdFormat'
 import { pptdColorToCss, pptdFillToCss, type PptdStyleContext } from './pptdStyle'
 
 export function PptdChartElement({
@@ -20,28 +20,27 @@ export function PptdChartElement({
   const [supported] = useState(() => buildPptdChartOption(element, context) !== null)
 
   // The chart schema is loose; the frame fields follow the shared schemas.
-  const frame = element as unknown as { fill?: PptdFill; border?: PptdBorder; shadow?: PptdShadow }
-  const border = frame.border
-  const shadow = frame.shadow
-  const frameStyle: React.CSSProperties = {
+  const fillResult = pptdFillSchema.safeParse(element.fill)
+  const borderResult = pptdBorderSchema.safeParse(element.border)
+  const shadowResult = pptdShadowSchema.safeParse(element.shadow)
+  const fill = fillResult.success ? fillResult.data : undefined
+  const border = borderResult.success ? borderResult.data : undefined
+  const shadow = shadowResult.success ? shadowResult.data : undefined
+  const frameStyle: CSSProperties = {
     width: '100%',
     height: '100%',
     overflow: 'hidden',
-    ...pptdFillToCss(frame.fill, context),
-    ...(border
-      ? {
-          border: `${border.width ?? 1}px ${border.style === 'dash' ? 'dashed' : border.style === 'dot' ? 'dotted' : 'solid'} ${
-            pptdColorToCss(border.color ?? '#000000', context) ?? '#000000'
-          }`
-        }
-      : {}),
-    ...(shadow
-      ? {
-          filter: `drop-shadow(${shadow.offset?.[0] ?? 2}px ${shadow.offset?.[1] ?? 2}px ${shadow.blur}px ${
-            pptdColorToCss(shadow.color, context) ?? 'rgba(0,0,0,0.4)'
-          })`
-        }
-      : {})
+    ...pptdFillToCss(fill, context)
+  }
+  if (border) {
+    frameStyle.border = `${border.width ?? 1}px ${border.style === 'dash' ? 'dashed' : border.style === 'dot' ? 'dotted' : 'solid'} ${
+      pptdColorToCss(border.color ?? '#000000', context) ?? '#000000'
+    }`
+  }
+  if (shadow) {
+    frameStyle.filter = `drop-shadow(${shadow.offset?.[0] ?? 2}px ${shadow.offset?.[1] ?? 2}px ${shadow.blur}px ${
+      pptdColorToCss(shadow.color, context) ?? 'rgba(0,0,0,0.4)'
+    })`
   }
 
   useEffect(() => {
@@ -70,10 +69,15 @@ export function PptdChartElement({
   }
 
   if (!supported) {
-    const types = ((element as unknown as { series?: { type?: string }[] }).series ?? [])
-      .map((series) => series.type)
-      .filter(Boolean)
-      .join(', ')
+    const types = Array.isArray(element.series)
+      ? element.series
+          .flatMap((series) =>
+            series && typeof series === 'object' && 'type' in series && typeof series.type === 'string' && series.type
+              ? [series.type]
+              : []
+          )
+          .join(', ')
+      : ''
     return (
       <div
         role="note"

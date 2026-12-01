@@ -1,5 +1,5 @@
 import { omit, pick } from 'es-toolkit'
-import { stringify as stringifyToml } from 'smol-toml'
+import { stringify as stringifyToml, type TomlTable, type TomlValue } from 'smol-toml'
 import { type Document, stringify as stringifyYaml } from 'yaml'
 
 import {
@@ -11,8 +11,10 @@ import { gooseCli } from '@cherrystudio/agent-runtime-goose-acp/cli'
 import { setGrokAuxiliaryModels } from '@cherrystudio/agent-runtime-grok-acp/cli'
 import type { EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import type { Serializable } from '@shared/types/serializable'
 import { formatApiHost, withoutTrailingApiVersion, withoutTrailingSlash } from '@shared/utils/api'
 import { GROK_SESSION_SUMMARY_PATH } from '@shared/utils/apiGateway'
+import { isSerializable } from '@shared/utils/serializable'
 
 import type { CliConfigAdapter } from './adapters'
 import { CHERRY_PROVIDER_PREFIX, PI_ENDPOINTS } from './constants'
@@ -78,7 +80,33 @@ function readYamlDocumentOrNull(target: CliConfigTarget, read: CliConfigReadFile
   return content === null ? null : parseYamlDocumentOrThrow(content)
 }
 
-function readYamlMappingOrNull(target: CliConfigTarget, read: CliConfigReadFiles): Record<string, any> | null {
+type JsonObject = Record<string, Serializable>
+
+type GrokModelEntry = {
+  model: string
+  base_url: string
+  name: string
+  api_key: string
+  api_backend?: 'responses'
+  context_window?: number
+  max_completion_tokens?: number
+}
+
+type OmpModelEntry = {
+  id: string
+  name: string
+  reasoning?: true
+  input: string[]
+  contextWindow?: number
+  maxTokens?: number
+}
+
+type ZcodeModelEntry = {
+  name: string
+  limit?: Record<string, number>
+}
+
+function readYamlMappingOrNull(target: CliConfigTarget, read: CliConfigReadFiles) {
   const { content } = requireReadFile(target, read)
   return content === null ? null : parseYamlOrThrow(content)
 }
@@ -102,19 +130,21 @@ export const grokBuildAdapter: CliConfigAdapter = {
     const providerKey = `${CHERRY_PROVIDER_PREFIX}${cliProviderKeyName(provider)}`
     const read = await readConfigFilesForDraft(reader, this.targets, args.files)
     const existing = readAndParseDraftFile('grok-config', parseTomlOrThrow, args.files, read)
-    const models: Record<string, unknown> = { ...asRecord(existing.models), default: providerKey }
+    // SAFETY: Existing models table entries come from parsed TOML and preserve native TOML values.
+    const models: TomlTable = { ...(asRecord(existing.models) as TomlTable), default: providerKey }
     const summaryKey = args.gateway ? `${providerKey}-session-summary` : providerKey
     setGrokAuxiliaryModels(models, providerKey, summaryKey)
     const modelTable = omitKeysByPrefix(asRecord(existing.model), CHERRY_PROVIDER_PREFIX)
-    modelTable[providerKey] = {
+    const modelEntry: GrokModelEntry = {
       model,
       base_url: baseUrl,
       name: modelLabel ?? model,
-      api_key: apiKey,
-      ...(endpoint === 'openai-responses' ? { api_backend: 'responses' } : {}),
-      ...(modelRecord?.contextWindow ? { context_window: modelRecord.contextWindow } : {}),
-      ...(modelRecord?.maxOutputTokens ? { max_completion_tokens: modelRecord.maxOutputTokens } : {})
+      api_key: apiKey
     }
+    if (endpoint === 'openai-responses') modelEntry.api_backend = 'responses'
+    if (modelRecord?.contextWindow) modelEntry.context_window = modelRecord.contextWindow
+    if (modelRecord?.maxOutputTokens) modelEntry.max_completion_tokens = modelRecord.maxOutputTokens
+    modelTable[providerKey] = modelEntry
     if (args.gateway && models.session_summary === summaryKey) {
       modelTable[summaryKey] = {
         model,
@@ -137,10 +167,12 @@ export const grokBuildAdapter: CliConfigAdapter = {
     const existing = readValidatedTomlOrNull('grok-config', read, 'Grok config')
     if (!existing) return []
     const next = { ...existing }
-    const modelTable = omitKeysByPrefix(asRecord(existing.model), CHERRY_PROVIDER_PREFIX)
+    // SAFETY: Existing model/models sections come from parsed TOML and preserve native TOML values.
+    const modelTable = omitKeysByPrefix(asRecord(existing.model) as Record<string, TomlValue>, CHERRY_PROVIDER_PREFIX)
     if (Object.keys(modelTable).length > 0) next.model = modelTable
     else delete next.model
-    const models = { ...asRecord(existing.models) }
+    // SAFETY: Existing models table entries come from parsed TOML and preserve native TOML values.
+    const models = { ...(asRecord(existing.models) as Record<string, TomlValue>) }
     setGrokAuxiliaryModels(models, undefined)
     if (typeof models.default === 'string' && models.default.startsWith(CHERRY_PROVIDER_PREFIX)) {
       delete models.default
@@ -154,7 +186,7 @@ export const grokBuildAdapter: CliConfigAdapter = {
     if (!content) return null
     const parsed = parseTomlOrThrow(content)
     const modelTable = asRecord(parsed.model)
-    const defaultKey = stringValue(parsed.models?.default)
+    const defaultKey = stringValue(asRecord(parsed.models).default)
     const cherryKey =
       defaultKey?.startsWith(CHERRY_PROVIDER_PREFIX) && modelTable[defaultKey]
         ? defaultKey
@@ -194,20 +226,19 @@ export const ompAdapter: CliConfigAdapter = {
     settingsDoc.setIn(['defaultModel'], model)
     const modelsYaml = readAndParseDraftFile('omp-models', parseYamlOrThrow, args.files, read)
     const providers = omitKeysByPrefix(asRecord(modelsYaml.providers), CHERRY_PROVIDER_PREFIX)
+    const ompModel: OmpModelEntry = {
+      id: model,
+      name: modelLabel ?? model,
+      input: modelRecord?.inputModalities?.includes('image') ? ['text', 'image'] : ['text']
+    }
+    if (modelRecord?.reasoning) ompModel.reasoning = true
+    if (modelRecord?.contextWindow) ompModel.contextWindow = modelRecord.contextWindow
+    if (modelRecord?.maxOutputTokens) ompModel.maxTokens = modelRecord.maxOutputTokens
     providers[providerKey] = {
       baseUrl: piInfo.baseUrl,
       api: piInfo.api,
       apiKey,
-      models: [
-        {
-          id: model,
-          name: modelLabel ?? model,
-          ...(modelRecord?.reasoning ? { reasoning: true } : {}),
-          input: modelRecord?.inputModalities?.includes('image') ? ['text', 'image'] : ['text'],
-          ...(modelRecord?.contextWindow ? { contextWindow: modelRecord.contextWindow } : {}),
-          ...(modelRecord?.maxOutputTokens ? { maxTokens: modelRecord.maxOutputTokens } : {})
-        }
-      ]
+      models: [ompModel]
     }
     return [
       makeDraftFile('omp-models', stringifyYaml({ ...modelsYaml, providers }), read),
@@ -308,10 +339,10 @@ export const gooseAdapter: CliConfigAdapter = {
   extractConfig: () => ({})
 }
 
-function stripLegacyCherryJsonFields(config: Record<string, any>): Record<string, any> {
+function stripLegacyCherryJsonFields(config: JsonObject) {
   const next = { ...config }
   if (next.providers && typeof next.providers === 'object' && !Array.isArray(next.providers)) {
-    const cleanedProviders = omitKeysByPrefix(asRecord(next.providers), CHERRY_PROVIDER_PREFIX)
+    const cleanedProviders = omitKeysByPrefix(next.providers, CHERRY_PROVIDER_PREFIX)
     if (Object.keys(cleanedProviders).length > 0) next.providers = cleanedProviders
     else delete next.providers
   }
@@ -323,7 +354,7 @@ function stripLegacyCherryJsonFields(config: Record<string, any>): Record<string
 }
 
 function extractLegacyCherryJsonConnection(
-  registry: Record<string, any>
+  registry: JsonObject
 ): { baseUrl?: string; apiKey?: string; model?: string } | null {
   const providers = asRecord(registry.providers)
   const cherryKey = findCherryProviderKey(providers)
@@ -404,12 +435,21 @@ export const clineAdapter: CliConfigAdapter = {
     const files: CliConfigWriteFile[] = []
     const registry = readValidatedJsonOrNull('cline-providers', read, 'Cline providers')
     if (registry) {
-      const providers = omitKeysByPrefix(asRecord(registry.providers), CHERRY_PROVIDER_PREFIX)
+      let rawProviders: Record<string, Serializable> = {}
+
+      if (registry.providers && typeof registry.providers === 'object' && !Array.isArray(registry.providers)) {
+        rawProviders = registry.providers
+      }
+
+      const providers = omitKeysByPrefix(rawProviders, CHERRY_PROVIDER_PREFIX)
       const compat = asRecord(providers['openai-compatible'])
       const previous = asRecord(compat.cherryPrevious)
       if (compat.cherryManaged === true) {
-        if (Object.hasOwn(previous, 'provider')) providers['openai-compatible'] = previous.provider
-        else delete providers['openai-compatible']
+        if (Object.hasOwn(previous, 'provider') && isSerializable(previous.provider)) {
+          providers['openai-compatible'] = previous.provider
+        } else {
+          delete providers['openai-compatible']
+        }
       }
       const next = { ...registry }
       if (Object.keys(providers).length > 0) next.providers = providers
@@ -419,7 +459,7 @@ export const clineAdapter: CliConfigAdapter = {
         (typeof next.lastUsedProvider === 'string' && next.lastUsedProvider.startsWith(CHERRY_PROVIDER_PREFIX))
       ) {
         const fallback = compat.cherryPrevious ? previous.lastUsedProvider : Object.keys(providers)[0]
-        if (fallback) next.lastUsedProvider = fallback
+        if (fallback && isSerializable(fallback)) next.lastUsedProvider = fallback
         else delete next.lastUsedProvider
       }
       files.push({ target: 'cline-providers', content: renderJsonFile(next) })
@@ -474,6 +514,8 @@ export const zcodeAdapter: CliConfigAdapter = {
     const limit: Record<string, number> = {}
     if (modelRecord?.contextWindow) limit.context = modelRecord.contextWindow
     if (modelRecord?.maxOutputTokens) limit.output = modelRecord.maxOutputTokens
+    const zcodeModel: ZcodeModelEntry = { name: modelLabel ?? model }
+    if (Object.keys(limit).length > 0) zcodeModel.limit = limit
     providerMap[providerKey] = {
       name: providerKey,
       kind: endpoint === 'anthropic-messages' ? 'anthropic' : 'openai-compatible',
@@ -481,10 +523,7 @@ export const zcodeAdapter: CliConfigAdapter = {
       enabled: true,
       options: { baseURL, apiKey },
       models: {
-        [model]: {
-          name: modelLabel ?? model,
-          ...(Object.keys(limit).length > 0 ? { limit } : {})
-        }
+        [model]: zcodeModel
       }
     }
     const drafts: CliConfigFileDraft[] = [
@@ -512,7 +551,7 @@ export const zcodeAdapter: CliConfigAdapter = {
     if (config) {
       const next = stripLegacyCherryJsonFields(config)
       if (next.provider && typeof next.provider === 'object' && !Array.isArray(next.provider)) {
-        const cleaned = omitKeysByPrefix(asRecord(next.provider), CHERRY_PROVIDER_PREFIX)
+        const cleaned = omitKeysByPrefix(next.provider, CHERRY_PROVIDER_PREFIX)
         if (Object.keys(cleaned).length > 0) next.provider = cleaned
         else delete next.provider
       }
@@ -597,11 +636,18 @@ export const snowAdapter: CliConfigAdapter = {
     if (!config) return []
     const next = stripLegacyCherryJsonFields(config)
     if (next.cherryManaged === true) {
-      const snowcfg = {
-        ...omit(asRecord(next.snowcfg), SNOW_CONNECTION_FIELDS),
-        ...pick(asRecord(next.cherryPrevious), SNOW_CONNECTION_FIELDS)
+      const snowcfgEntries = new Map<string, Serializable>()
+      if (next.snowcfg && typeof next.snowcfg === 'object' && !Array.isArray(next.snowcfg)) {
+        for (const [key, value] of Object.entries(omit(next.snowcfg, SNOW_CONNECTION_FIELDS))) {
+          if (value !== undefined) snowcfgEntries.set(key, value)
+        }
       }
-      if (Object.keys(snowcfg).length > 0) next.snowcfg = snowcfg
+      if (next.cherryPrevious && typeof next.cherryPrevious === 'object' && !Array.isArray(next.cherryPrevious)) {
+        for (const [key, value] of Object.entries(pick(next.cherryPrevious, SNOW_CONNECTION_FIELDS))) {
+          if (value !== undefined) snowcfgEntries.set(key, value)
+        }
+      }
+      if (snowcfgEntries.size > 0) next.snowcfg = Object.fromEntries(snowcfgEntries)
       else delete next.snowcfg
       delete next.cherryManaged
       delete next.cherryPrevious

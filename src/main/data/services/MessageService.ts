@@ -1178,15 +1178,21 @@ export class MessageService {
         }
 
         const createdAt = Date.now()
+        const message: Pick<
+          typeof messageTable.$inferInsert,
+          'topicId' | 'parentId' | 'role' | 'data' | 'status' | 'siblingsGroupId'
+        > = {
+          topicId: input.topicId,
+          parentId: resolvedParentId,
+          role: dto.role,
+          data: dto.data,
+          status: dto.status ?? 'pending'
+        }
+        if (dto.siblingsGroupId !== undefined) message.siblingsGroupId = dto.siblingsGroupId
         const [row] = tx
           .insert(messageTable)
           .values({
-            topicId: input.topicId,
-            parentId: resolvedParentId,
-            role: dto.role,
-            data: dto.data,
-            status: dto.status ?? 'pending',
-            ...(dto.siblingsGroupId !== undefined ? { siblingsGroupId: dto.siblingsGroupId } : {}),
+            ...message,
             modelId: dto.modelId,
             messageSnapshot: dto.messageSnapshot,
             createdAt,
@@ -1221,15 +1227,9 @@ export class MessageService {
         }
 
         const activityTimestamp = Date.now()
-        const [updatedRow] = tx
-          .update(messageTable)
-          .set({
-            data: input.userMessage.data,
-            ...(input.userMessage.modelId ? { modelId: input.userMessage.modelId } : {})
-          })
-          .where(eq(messageTable.id, row.id))
-          .returning()
-          .all()
+        const updates: Pick<typeof messageTable.$inferInsert, 'data' | 'modelId'> = { data: input.userMessage.data }
+        if (input.userMessage.modelId) updates.modelId = input.userMessage.modelId
+        const [updatedRow] = tx.update(messageTable).set(updates).where(eq(messageTable.id, row.id)).returning().all()
         replaceChatMessageFileRefsTx(tx, row.id, input.userMessage.data, row.messageSnapshot)
         userMessage = rowToMessage(updatedRow)
         latestActivityAt = activityTimestamp
@@ -1248,16 +1248,22 @@ export class MessageService {
       for (const p of input.placeholders) {
         const status = p.status ?? 'pending'
         const createdAt = Date.now()
+        const placeholder: Pick<
+          typeof messageTable.$inferInsert,
+          'id' | 'topicId' | 'parentId' | 'role' | 'data' | 'status' | 'siblingsGroupId'
+        > = {
+          ...(p.id && { id: p.id }),
+          topicId: input.topicId,
+          parentId: userMessage.id,
+          role: p.role,
+          data: p.data,
+          status
+        }
+        if (input.siblingsGroupId !== undefined) placeholder.siblingsGroupId = input.siblingsGroupId
         const [row] = tx
           .insert(messageTable)
           .values({
-            ...(p.id && { id: p.id }),
-            topicId: input.topicId,
-            parentId: userMessage.id,
-            role: p.role,
-            data: p.data,
-            status,
-            ...(input.siblingsGroupId !== undefined ? { siblingsGroupId: input.siblingsGroupId } : {}),
+            ...placeholder,
             modelId: p.modelId,
             messageSnapshot: p.messageSnapshot,
             createdAt,
@@ -1505,10 +1511,10 @@ export class MessageService {
         delete stats.timeThinkingMs
       }
       const data: MessageData = {
-        parts: [],
-        ...(row.data?.modelSelection ? { modelSelection: row.data.modelSelection } : {}),
-        ...(row.data?.turnOptions ? { turnOptions: row.data.turnOptions } : {})
+        parts: []
       }
+      if (row.data?.modelSelection) data.modelSelection = row.data.modelSelection
+      if (row.data?.turnOptions) data.turnOptions = row.data.turnOptions
       const descendantIds = this.getDescendantIdsTx(tx, id)
       this.clearContextAnchorsTx(tx, descendantIds)
       const [updated] = tx
@@ -2311,18 +2317,14 @@ export class MessageService {
     let copiedActiveNodeId = ''
 
     for (const sourceMessage of rows) {
-      const copiedStats: MessageStats = {
-        ...(sourceMessage.stats?.timeFirstTokenMs !== undefined
-          ? { timeFirstTokenMs: sourceMessage.stats.timeFirstTokenMs }
-          : {}),
-        ...(sourceMessage.stats?.timeCompletionMs !== undefined
-          ? { timeCompletionMs: sourceMessage.stats.timeCompletionMs }
-          : {}),
-        ...(sourceMessage.stats?.timeThinkingMs !== undefined
-          ? { timeThinkingMs: sourceMessage.stats.timeThinkingMs }
-          : {}),
-        ...(sourceMessage.stats?.runtimeTiming ? { runtimeTiming: sourceMessage.stats.runtimeTiming } : {})
-      }
+      const copiedStats: MessageStats = {}
+      if (sourceMessage.stats?.timeFirstTokenMs !== undefined)
+        copiedStats.timeFirstTokenMs = sourceMessage.stats.timeFirstTokenMs
+      if (sourceMessage.stats?.timeCompletionMs !== undefined)
+        copiedStats.timeCompletionMs = sourceMessage.stats.timeCompletionMs
+      if (sourceMessage.stats?.timeThinkingMs !== undefined)
+        copiedStats.timeThinkingMs = sourceMessage.stats.timeThinkingMs
+      if (sourceMessage.stats?.runtimeTiming) copiedStats.runtimeTiming = sourceMessage.stats.runtimeTiming
       let copiedParentId: string
       if (sourceMessage.parentId && copiedMessageIds.has(sourceMessage.parentId)) {
         copiedParentId = copiedMessageIds.get(sourceMessage.parentId)!

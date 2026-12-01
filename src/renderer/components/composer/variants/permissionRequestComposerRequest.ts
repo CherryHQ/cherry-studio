@@ -82,8 +82,9 @@ function getCommandPolicy(part: PermissionToolPart): CommandApprovalDetails | un
       !Array.isArray(policy.rules)
     )
       continue
-    return {
-      ...(typeof policy.cwd === 'string' ? { cwd: policy.cwd } : {}),
+    const details: Pick<CommandApprovalDetails, 'cwd'> = {}
+    if (typeof policy.cwd === 'string') details.cwd = policy.cwd
+    return Object.assign(details, {
       reason: policy.reason,
       revision: policy.revision,
       rules: policy.rules.flatMap((rule) =>
@@ -96,7 +97,7 @@ function getCommandPolicy(part: PermissionToolPart): CommandApprovalDetails | un
           ? [{ ruleId: rule.ruleId, reasonCode: rule.reasonCode, evidence: rule.evidence }]
           : []
       )
-    }
+    })
   }
   return undefined
 }
@@ -145,8 +146,7 @@ export function findNextPendingPermissionRequest(
       if (!toolResponse) continue
 
       const parentToolCallId = getPartParentToolCallId(part)
-      return {
-        ...(parentToolCallId && { source: permissionSource(sourcePartsByMessageId, parentToolCallId) }),
+      const request: PermissionRequestComposerRequest = {
         commandPolicy: getCommandPolicy(toolPart),
         messageId,
         toolCallId: toolPart.toolCallId,
@@ -162,6 +162,8 @@ export function findNextPendingPermissionRequest(
           input: toolPart.input
         }
       }
+      if (parentToolCallId) request.source = permissionSource(sourcePartsByMessageId, parentToolCallId)
+      return request
     }
   }
 

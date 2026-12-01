@@ -1,8 +1,9 @@
-import { stringify as stringifyToml } from 'smol-toml'
+import { stringify as stringifyToml, type TomlTable } from 'smol-toml'
 import { type Document, isMap, isScalar } from 'yaml'
 
 import type { Provider } from '@shared/data/types/provider'
 import { CodeCli, normalizeDeepSeekHarnessSettings } from '@shared/types/codeCli'
+import type { Serializable } from '@shared/types/serializable'
 import { formatApiHost } from '@shared/utils/api'
 
 import {
@@ -95,12 +96,18 @@ import {
   sanitizeOpenCodeConfigBlob,
   sanitizeQwenConfigBlob
 } from './sanitize'
-import { type CliConfigWriteFile, type ModelConfiguredCli, getCliConfigTargets } from './targets'
+import {
+  type CliConfigWriteFile,
+  type ModelConfiguredCli,
+  MODEL_CONFIGURED_CLI_TOOL_IDS,
+  getCliConfigTargets
+} from './targets'
 import type {
   CliConfigConnection,
   CliConfigDraftBuildArgs,
   CliConfigFileDraft,
   CliConfigTarget,
+  CliConfigWriteArgs,
   ResolvedCliConfigContext
 } from './types'
 import {
@@ -131,7 +138,7 @@ export interface CliConfigAdapter {
   /** Candidate provider base URLs a stored connection may legitimately match. */
   providerBaseUrls(provider: Provider): string[]
   /** Strip a user-edited config blob down to the tool params this CLI persists. */
-  sanitize(configBlob: Record<string, unknown> | undefined): Record<string, any>
+  sanitize(configBlob: CliConfigWriteArgs['configBlob']): NonNullable<CliConfigWriteArgs['configBlob']>
   /** Build the managed config file draft(s) from resolved credentials + tool params. */
   buildDraft(
     args: CliConfigDraftBuildArgs,
@@ -144,12 +151,15 @@ export interface CliConfigAdapter {
    * Build the "own login" tool-param file draft (no credentials/model). Absent for
    * tools that expose no own-login config panel (OpenCode); the dispatcher throws.
    */
-  buildOwnLoginDraft?(configBlob: Record<string, any>, reader: CliConfigFileReader): Promise<CliConfigFileDraft[]>
+  buildOwnLoginDraft?(
+    configBlob: NonNullable<CliConfigWriteArgs['configBlob']>,
+    reader: CliConfigFileReader
+  ): Promise<CliConfigFileDraft[]>
   /** Re-render the draft files for an edited tool-param blob, keeping the existing connection. */
   updateDraftConfig(
     files: CliConfigFileDraft[],
     connection: CliConfigConnection,
-    configBlob: Record<string, any>
+    configBlob: NonNullable<CliConfigWriteArgs['configBlob']>
   ): CliConfigFileDraft[]
   /**
    * Build the rewrites that strip every Cherry-managed key from the on-disk
@@ -160,7 +170,7 @@ export interface CliConfigAdapter {
   /** Read the connection (baseUrl/apiKey/model) back out of the draft files. */
   extractConnection(files: CliConfigFileDraft[]): CliConfigConnection | null
   /** Read the persisted tool params back out of the draft files. */
-  extractConfig(files: CliConfigFileDraft[]): Record<string, unknown> | null
+  extractConfig(files: CliConfigFileDraft[]): NonNullable<CliConfigWriteArgs['configBlob']> | null
 }
 
 const HERMES_API_KEY_ENV = 'CHERRY_HERMES_API_KEY'
@@ -178,18 +188,21 @@ function requireDraftValue(value: string | undefined, label: string): string {
   if (!value) {
     throw new Error(`Cannot update CLI config draft: missing ${label}`)
   }
+
   return value
 }
 
 function providerNameFromKey(providerKey: string | undefined, label: string): string {
   const key = requireDraftValue(providerKey, label)
+
   if (!key.startsWith(CHERRY_PROVIDER_PREFIX)) {
     throw new Error(`Cannot update CLI config draft: ${label} is not managed by Cherry Studio`)
   }
+
   return key.slice(CHERRY_PROVIDER_PREFIX.length)
 }
 
-function cherryProviderKeyFrom(providers: Record<string, any>): string {
+function cherryProviderKeyFrom<T>(providers: Record<string, T>): string {
   return requireDraftValue(findCherryProviderKey(providers), 'OpenCode provider')
 }
 
@@ -204,6 +217,7 @@ function writeHermesConfig(
   resolved: { apiKeyEnv: string; apiMode: HermesApiMode; baseUrl: string; model: string }
 ): string {
   const existingModel = document.get('model', true)
+
   // A bare `model:` parses to a null scalar node, not a missing key — an empty
   // section is a valid starting point, not a malformed mapping.
   if (existingModel == null || (isScalar(existingModel) && existingModel.value == null)) {
@@ -211,25 +225,32 @@ function writeHermesConfig(
   } else if (!isMap(existingModel)) {
     throw new Error('invalid Hermes model config: expected an object')
   }
+
   document.setIn(['model', 'provider'], 'custom')
   document.setIn(['model', 'default'], resolved.model)
   document.setIn(['model', 'base_url'], normalizeUrl(resolved.baseUrl))
   document.setIn(['model', 'api_key'], resolved.apiKeyEnv)
   document.setIn(['model', 'api_mode'], resolved.apiMode)
+
   return document.toString()
 }
 
 function clearHermesConfig(content: string): string | null {
   const document = parseYamlDocumentOrThrow(content)
+
   if (document.getIn(['model', 'api_key']) !== HERMES_API_KEY_ENV_REFERENCE) return null
+
   for (const key of HERMES_MANAGED_MODEL_KEYS) document.deleteIn(['model', key])
   const model = document.get('model', true)
+
   if (isMap(model) && model.items.length === 0) document.delete('model')
+
   return document.toString()
 }
 
 function minimaxManagedProviderKey(document: Document): string | undefined {
   const providers = document.getIn(['custom_provider'])
+
   return isMap(providers)
     ? providers.items
         .map((item) => (isScalar(item.key) ? String(item.key.value) : ''))
@@ -239,6 +260,7 @@ function minimaxManagedProviderKey(document: Document): string | undefined {
 
 function minimaxManagedApi(document: Document, providerKey: string): MinimaxApi {
   const api = document.getIn(['custom_provider', providerKey, 'api'])
+
   return api === 'openai-completions' || api === 'openai-responses' ? api : 'anthropic-messages'
 }
 
@@ -246,11 +268,13 @@ function minimaxManagedApi(document: Document, providerKey: string): MinimaxApi 
 function deleteMinimaxManagedProviders(document: Document): string[] {
   const deletedKeys: string[] = []
   let providerKey = minimaxManagedProviderKey(document)
+
   while (providerKey) {
     document.deleteIn(['custom_provider', providerKey])
     deletedKeys.push(providerKey)
     providerKey = minimaxManagedProviderKey(document)
   }
+
   return deletedKeys
 }
 
@@ -272,22 +296,27 @@ function writeMinimaxConfig(
     })
   )
   document.set('defaultModel', `custom_provider:${resolved.providerKey}/${resolved.model}`)
+
   return document.toString()
 }
 
 function clearMinimaxConfig(content: string): string | null {
   const document = parseYamlDocumentOrThrow(content)
   const deletedKeys = deleteMinimaxManagedProviders(document)
+
   if (deletedKeys.length === 0) return null
   const nextProviders = document.getIn(['custom_provider'])
+
   if (isMap(nextProviders) && nextProviders.items.length === 0) document.delete('custom_provider')
   const defaultModel = document.get('defaultModel')
+
   if (
     typeof defaultModel === 'string' &&
     deletedKeys.some((key) => defaultModel.startsWith(`custom_provider:${key}/`))
   ) {
     document.delete('defaultModel')
   }
+
   return document.toString()
 }
 
@@ -300,6 +329,7 @@ const claudeAdapter: CliConfigAdapter = {
     const read = await readConfigFilesForDraft(reader, this.targets, args.files)
     const existing = readAndParseDraftFile('claude-settings', parseJsonOrThrow, args.files, read)
     const baseUrl = resolveClaudeBaseUrl(provider)
+
     return [
       makeDraftFile(
         'claude-settings',
@@ -321,6 +351,7 @@ const claudeAdapter: CliConfigAdapter = {
   async buildOwnLoginDraft(configBlob, reader) {
     const read = await reader(['claude-settings'])
     const existing = readAndParseDraftFile('claude-settings', parseJsonOrThrow, undefined, read)
+
     return [
       makeDraftFile(
         'claude-settings',
@@ -333,6 +364,7 @@ const claudeAdapter: CliConfigAdapter = {
   },
   updateDraftConfig(files, connection, configBlob) {
     const settings = parseJsonOrThrow(getDraftFile(files, 'claude-settings')?.content ?? '')
+
     return replaceDraftContent(
       files,
       'claude-settings',
@@ -348,25 +380,35 @@ const claudeAdapter: CliConfigAdapter = {
   async buildClearFiles(reader) {
     const read = await reader(this.targets)
     const existing = readValidatedJsonOrNull('claude-settings', read, 'Claude Code settings')
+
     if (!existing) return []
-    const next: Record<string, any> = { ...existing }
+    const next = { ...existing }
     for (const key of CLAUDE_MANAGED_TOP_LEVEL_KEYS) delete next[key]
+
     if (next.permissions && typeof next.permissions === 'object') {
-      const permissions = { ...(next.permissions as Record<string, any>) }
+      // SAFETY: The JSONC parser owns these values and the object container is checked above.
+      const permissions = { ...(next.permissions as Record<string, Serializable>) }
+
       for (const key of CLAUDE_MANAGED_PERMISSION_KEYS) delete permissions[key]
+
       if (Object.keys(permissions).length > 0) next.permissions = permissions
       else delete next.permissions
     }
+
     if (next.env && typeof next.env === 'object') {
-      const env = { ...(next.env as Record<string, any>) }
+      // SAFETY: The JSONC parser owns these values and the object container is checked above.
+      const env = { ...(next.env as Record<string, Serializable>) }
+
       for (const key of CLAUDE_MANAGED_ENV_KEYS) delete env[key]
       next.env = env
     }
+
     return [{ target: 'claude-settings', content: renderJsonFile(next) }]
   },
   extractConnection(files) {
     const settings = parseJsonOrThrow(getDraftFile(files, 'claude-settings')?.content ?? '')
     const env = asRecord(settings.env)
+
     return {
       baseUrl: stringValue(env.ANTHROPIC_BASE_URL),
       apiKey: stringValue(env.ANTHROPIC_AUTH_TOKEN) ?? stringValue(env.ANTHROPIC_API_KEY),
@@ -375,25 +417,32 @@ const claudeAdapter: CliConfigAdapter = {
   },
   extractConfig(files) {
     const settings = parseJsonOrThrow(getDraftFile(files, 'claude-settings')?.content ?? '')
-    const out: Record<string, any> = {}
+    const out: NonNullable<CliConfigWriteArgs['configBlob']> = {}
+
     for (const key of CLAUDE_MANAGED_TOP_LEVEL_KEYS) {
       if (key === 'effortLevel') {
         if (isClaudeReasoningEffort(settings[key])) out[key] = settings[key]
       } else if (settings[key] !== undefined) out[key] = settings[key]
     }
+
     const permissions = asRecord(settings.permissions)
+
     for (const key of CLAUDE_MANAGED_PERMISSION_KEYS) {
       if (key === 'defaultMode' && isClaudePermissionMode(permissions[key])) {
         out.permissions = { ...asRecord(out.permissions), [key]: permissions[key] }
       }
     }
+
     const env = { ...asRecord(settings.env) }
+
     for (const key of ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL']) {
       delete env[key]
     }
+
     for (const key of CLAUDE_MANAGED_ENV_KEYS) {
       if (env[key] !== undefined) out.env = { ...asRecord(out.env), [key]: env[key] }
     }
+
     return out
   }
 }
@@ -405,6 +454,7 @@ const codexAdapter: CliConfigAdapter = {
   async buildDraft(args, context, reader) {
     const { provider, apiKey, model, modelRecord, configBlob } = context
     const responsesUrl = resolveCodexBaseUrl(provider)
+
     if (!responsesUrl) {
       throw new Error('Codex requires an OpenAI Responses API endpoint, which this provider does not expose')
     }
@@ -412,6 +462,7 @@ const codexAdapter: CliConfigAdapter = {
     const config = readAndParseDraftFile('codex-config', parseTomlOrThrow, args.files, read)
     const auth = readAndParseDraftFile('codex-auth', parseJsonOrThrow, args.files, read)
     const providerName = cliProviderKeyName(provider)
+
     return [
       makeDraftFile(
         'codex-config',
@@ -436,6 +487,7 @@ const codexAdapter: CliConfigAdapter = {
   async buildOwnLoginDraft(configBlob, reader) {
     const read = await reader(['codex-config'])
     const config = readAndParseDraftFile('codex-config', parseTomlOrThrow, undefined, read)
+
     return [makeDraftFile('codex-config', stringifyToml(buildCodexOwnLoginConfig(config, configBlob)), read)]
   },
   updateDraftConfig(files, connection, configBlob) {
@@ -443,6 +495,7 @@ const codexAdapter: CliConfigAdapter = {
     const auth = parseJsonOrThrow(getDraftFile(files, 'codex-auth')?.content ?? '')
     const providerKey = stringValue(config.model_provider)
     const providerName = providerNameFromKey(providerKey, 'Codex model_provider')
+
     const nextConfig = buildCodexConfig(
       config,
       {
@@ -452,6 +505,7 @@ const codexAdapter: CliConfigAdapter = {
       },
       configBlob
     )
+
     return replaceDraftContent(
       replaceDraftContent(files, 'codex-config', stringifyToml(nextConfig)),
       'codex-auth',
@@ -463,8 +517,10 @@ const codexAdapter: CliConfigAdapter = {
     const existing = readValidatedTomlOrNull('codex-config', read, 'Codex config')
     const existingAuth = readValidatedJsonOrNull('codex-auth', read, 'Codex auth')
     const files: CliConfigWriteFile[] = []
+
     if (existing) {
-      const next: Record<string, any> = {}
+      const next: TomlTable = {}
+
       for (const [key, value] of Object.entries(existing)) {
         if (key !== 'model' && key !== 'model_provider') {
           next[key] = value
@@ -472,16 +528,19 @@ const codexAdapter: CliConfigAdapter = {
       }
       for (const key of CODEX_CHERRY_MODEL_KEYS) delete next[key]
       if (next.model_providers && typeof next.model_providers === 'object') {
-        next.model_providers = omitKeysByPrefix(next.model_providers as Record<string, any>, CHERRY_PROVIDER_PREFIX)
+        // SAFETY: This checked container retains native values from the TOML parser.
+        next.model_providers = omitKeysByPrefix(next.model_providers as TomlTable, CHERRY_PROVIDER_PREFIX)
       }
       files.push({ target: 'codex-config', content: stringifyToml(next) })
     }
+
     if (existingAuth && (existingAuth.OPENAI_API_KEY !== undefined || existingAuth.auth_mode === 'apikey')) {
       const nextAuth = clearCodexApiKeyAuth(existingAuth)
       files.push(
         nextAuth ? { target: 'codex-auth', content: renderJsonFile(nextAuth) } : { target: 'codex-auth', delete: true }
       )
     }
+
     return files
   },
   extractConnection(files) {
@@ -489,6 +548,7 @@ const codexAdapter: CliConfigAdapter = {
     const auth = parseJsonOrThrow(getDraftFile(files, 'codex-auth')?.content ?? '')
     const providerKey = stringValue(config.model_provider)
     const provider = providerKey ? asRecord(asRecord(config.model_providers)[providerKey]) : {}
+
     return {
       baseUrl: stringValue(provider.base_url),
       apiKey: stringValue(auth.OPENAI_API_KEY),
@@ -497,15 +557,21 @@ const codexAdapter: CliConfigAdapter = {
   },
   extractConfig(files) {
     const config = parseTomlOrThrow(getDraftFile(files, 'codex-config')?.content ?? '')
-    const out: Record<string, any> = {}
+    const out: NonNullable<CliConfigWriteArgs['configBlob']> = {}
+
     if (asRecord(config.features).goals === true) out.goalMode = true
+
     if (config.disable_response_storage === true) out.disableResponseStorage = true
     const permissionMode = codexConfigToPermissionMode(config)
+
     if (permissionMode) out.permissionMode = permissionMode
+
     if (isCodexReasoningEffort(config.model_reasoning_effort)) out.reasoningEffort = config.model_reasoning_effort
     const providerKey = stringValue(config.model_provider)
     const provider = providerKey ? asRecord(asRecord(config.model_providers)[providerKey]) : {}
+
     if (provider.name === 'OpenAI') out.remoteCompaction = true
+
     return out
   }
 }
@@ -517,6 +583,7 @@ function createOpenCodeAdapter(tool: CodeCli.OPEN_CODE | 'kilo'): CliConfigAdapt
     providerBaseUrls: (provider) =>
       OPEN_CODE_ENDPOINTS.flatMap((endpoint) => {
         const baseUrl = normalizeUrl(formatApiHost(provider.endpointConfigs?.[endpoint]?.baseUrl))
+
         return baseUrl ? [baseUrl] : []
       }),
     sanitize: sanitizeOpenCodeConfigBlob,
@@ -532,6 +599,7 @@ function createOpenCodeAdapter(tool: CodeCli.OPEN_CODE | 'kilo'): CliConfigAdapt
       const existing = readAndParseDraftFile(target, parseJsonOrThrow, args.files, read)
       if (tool === 'kilo' && !existing.$schema) existing.$schema = 'https://app.kilo.ai/config.json'
       const env = asRecord(configBlob.env)
+
       return [
         makeDraftFile(
           target,
@@ -558,6 +626,7 @@ function createOpenCodeAdapter(tool: CodeCli.OPEN_CODE | 'kilo'): CliConfigAdapt
     assertCredentials(context) {
       const npmInfo = resolveOpenCodeNpmInfo(context.provider, context.modelRecord?.endpointTypes)
       const baseUrl = formatApiHost(context.provider.endpointConfigs?.[npmInfo.endpointType]?.baseUrl ?? '')
+
       if (!context.apiKey || !baseUrl) throw new Error('OpenCode config is missing required fields (apiKey/baseUrl)')
     },
     updateDraftConfig(files, connection, configBlob) {
@@ -571,6 +640,7 @@ function createOpenCodeAdapter(tool: CodeCli.OPEN_CODE | 'kilo'): CliConfigAdapt
       const providerName = providerNameFromKey(providerKey, 'OpenCode provider')
       const env = asRecord(configBlob.env)
       const model = requireDraftValue(connection.model, 'OpenCode model')
+
       const nextConfig = buildOpenCodeConfig(
         existing,
         { id: providerName, name: providerName },
@@ -598,7 +668,7 @@ function createOpenCodeAdapter(tool: CodeCli.OPEN_CODE | 'kilo'): CliConfigAdapt
       const read = await reader(this.targets)
       const existing = readValidatedJsonOrNull(target, read, 'OpenCode config')
       if (!existing) return []
-      const next: Record<string, any> = { ...existing }
+      const next = { ...existing }
       delete next.autoCompact
       delete next.maxTurns
       // Only drop the top-level model when it points at a cherry-* provider (about to be
@@ -607,8 +677,10 @@ function createOpenCodeAdapter(tool: CodeCli.OPEN_CODE | 'kilo'): CliConfigAdapt
       if (typeof next.model === 'string' && next.model.startsWith(CHERRY_PROVIDER_PREFIX)) {
         delete next.model
       }
-      if (next.provider && typeof next.provider === 'object') {
-        next.provider = omitKeysByPrefix(next.provider as Record<string, any>, CHERRY_PROVIDER_PREFIX)
+
+      if (next.provider && typeof next.provider === 'object' && !Array.isArray(next.provider)) {
+        // SAFETY: The JSONC parser owns these values and the object container is checked above.
+        next.provider = omitKeysByPrefix(next.provider as Record<string, Serializable>, CHERRY_PROVIDER_PREFIX)
       }
       return [{ target: target, content: renderJsonFile(next) }]
     },
@@ -621,6 +693,7 @@ function createOpenCodeAdapter(tool: CodeCli.OPEN_CODE | 'kilo'): CliConfigAdapt
       // The models map KEY is the addressing id (what gateway matching compares against);
       // `name` is only the display label and may differ from it.
       const model = Object.keys(models)[0]
+
       return {
         baseUrl: stringValue(asRecord(provider.options).baseURL),
         apiKey: stringValue(asRecord(provider.options).apiKey),
@@ -629,14 +702,16 @@ function createOpenCodeAdapter(tool: CodeCli.OPEN_CODE | 'kilo'): CliConfigAdapt
     },
     extractConfig(files) {
       const config = parseJsonOrThrow(getDraftFile(files, target)?.content ?? '')
-      const out: Record<string, any> = {}
+      const out: NonNullable<CliConfigWriteArgs['configBlob']> = {}
       if (typeof asRecord(config.compaction).auto === 'boolean') out.autoCompact = asRecord(config.compaction).auto
       if (isOpenCodePermissionMode(config.permission)) out.permissionMode = config.permission
       const providers = asRecord(config.provider)
       const providerKey = findCherryProviderKey(providers)
       const provider = asRecord(providerKey ? providers[providerKey] : undefined)
       const model = asRecord(Object.entries(asRecord(provider.models))[0]?.[1])
+
       if (model.reasoning === true) out.env = { OPENCODE_REASONING: 'true' }
+
       return out
     }
   }
@@ -651,6 +726,7 @@ const qwenAdapter: CliConfigAdapter = {
     const baseUrl = resolveOpenAIBaseUrl(provider)
     const read = await readConfigFilesForDraft(reader, this.targets, args.files)
     const existing = readAndParseDraftFile('qwen-settings', parseJsonOrThrow, args.files, read)
+
     return [
       makeDraftFile(
         'qwen-settings',
@@ -663,6 +739,7 @@ const qwenAdapter: CliConfigAdapter = {
   },
   assertCredentials(context) {
     if (!context.apiKey) throw new Error('Qwen Code config is missing the API key')
+
     if (!resolveOpenAIBaseUrl(context.provider)) {
       throw new Error('Qwen Code config is missing the OpenAI endpoint base URL')
     }
@@ -670,11 +747,13 @@ const qwenAdapter: CliConfigAdapter = {
   async buildOwnLoginDraft(configBlob, reader) {
     const read = await reader(['qwen-settings'])
     const existing = readAndParseDraftFile('qwen-settings', parseJsonOrThrow, undefined, read)
+
     return [makeDraftFile('qwen-settings', renderJsonFile(buildQwenOwnLoginConfig(existing, configBlob)), read)]
   },
   updateDraftConfig(files, connection, configBlob) {
     const existing = parseJsonOrThrow(getDraftFile(files, 'qwen-settings')?.content ?? '')
     const model = requireDraftValue(connection.model, 'Qwen model')
+
     return replaceDraftContent(
       files,
       'qwen-settings',
@@ -695,25 +774,35 @@ const qwenAdapter: CliConfigAdapter = {
   async buildClearFiles(reader) {
     const read = await reader(this.targets)
     const existing = readValidatedJsonOrNull('qwen-settings', read, 'Qwen Code config')
+
     if (!existing) return []
-    const next: Record<string, any> = { ...existing }
+    const next = { ...existing }
     if (next.env && typeof next.env === 'object') {
-      next.env = omitKeysByPrefix(next.env as Record<string, any>, 'CHERRY_')
+      // SAFETY: The JSONC parser owns these values and the object container is checked above.
+      next.env = omitKeysByPrefix(next.env as Record<string, Serializable>, 'CHERRY_')
     }
-    if (Array.isArray(next.modelProviders?.openai)) {
-      const filtered = next.modelProviders.openai.filter((model: any) => !isCherryManagedModel(model))
-      next.modelProviders = { ...next.modelProviders, openai: filtered }
+
+    // SAFETY: The container helper retains the JSONC parser's value domain.
+    const modelProviders = asRecord(next.modelProviders) as Record<string, Serializable>
+
+    if (Array.isArray(modelProviders.openai)) {
+      const filtered = modelProviders.openai.filter((model) => !isCherryManagedModel(model))
+      next.modelProviders = { ...modelProviders, openai: filtered }
     }
+
     applyManagedJsonSettings(next, {}, QWEN_MANAGED_SETTINGS_KEYS)
     dropSecurityAuthSelectedTypeIfEmpty(next)
     delete next.model
+
     return [{ target: 'qwen-settings', content: renderJsonFile(next) }]
   },
   extractConnection(files) {
     const settings = parseJsonOrThrow(getDraftFile(files, 'qwen-settings')?.content ?? '')
-    const models = Array.isArray(settings.modelProviders?.openai) ? settings.modelProviders.openai : []
+    const providers = asRecord(settings.modelProviders)
+    const models = Array.isArray(providers.openai) ? providers.openai : []
     const modelEntry = models.find((item: any) => isCherryManagedModel(item))
     const envKey = stringValue(modelEntry?.envKey)
+
     return {
       baseUrl: stringValue(modelEntry?.baseUrl),
       apiKey: envKey ? stringValue(asRecord(settings.env)[envKey]) : undefined,
@@ -722,6 +811,7 @@ const qwenAdapter: CliConfigAdapter = {
   },
   extractConfig(files) {
     const settings = parseJsonOrThrow(getDraftFile(files, 'qwen-settings')?.content ?? '')
+
     return sanitizeQwenConfigBlob(settings)
   }
 }
@@ -736,6 +826,7 @@ const kimiAdapter: CliConfigAdapter = {
     const read = await readConfigFilesForDraft(reader, this.targets, args.files)
     const existing = readAndParseDraftFile('kimi-config', parseTomlOrThrow, args.files, read)
     const providerName = cliProviderKeyName(provider)
+
     return [
       makeDraftFile(
         'kimi-config',
@@ -758,6 +849,7 @@ const kimiAdapter: CliConfigAdapter = {
   },
   assertCredentials(context) {
     if (!context.apiKey) throw new Error('Kimi CLI config is missing the API key')
+
     if (!resolveOpenAIBaseUrl(context.provider)) {
       throw new Error('Kimi CLI config is missing the OpenAI endpoint base URL')
     }
@@ -765,12 +857,14 @@ const kimiAdapter: CliConfigAdapter = {
   async buildOwnLoginDraft(configBlob, reader) {
     const read = await reader(['kimi-config'])
     const existing = readAndParseDraftFile('kimi-config', parseTomlOrThrow, undefined, read)
+
     return [makeDraftFile('kimi-config', stringifyToml(buildKimiOwnLoginConfig(existing, configBlob)), read)]
   },
   updateDraftConfig(files, connection, configBlob) {
     const existing = parseTomlOrThrow(getDraftFile(files, 'kimi-config')?.content ?? '')
     const modelKey = requireDraftValue(stringValue(existing.default_model), 'Kimi default model')
     const maxContextSize = numberValue(asRecord(asRecord(existing.models)[modelKey]).max_context_size)
+
     return replaceDraftContent(
       files,
       'kimi-config',
@@ -792,15 +886,19 @@ const kimiAdapter: CliConfigAdapter = {
   async buildClearFiles(reader) {
     const read = await reader(this.targets)
     const existing = readValidatedTomlOrNull('kimi-config', read, 'Kimi Code config')
+
     if (!existing) return []
-    const next: Record<string, any> = { ...existing }
+    const next: TomlTable = { ...existing }
     for (const table of ['providers', 'models'] as const) {
       if (next[table] && typeof next[table] === 'object') {
-        next[table] = omitKeysByPrefix(next[table] as Record<string, any>, CHERRY_PROVIDER_PREFIX)
+        // SAFETY: This checked container retains native values from the TOML parser.
+        next[table] = omitKeysByPrefix(next[table] as TomlTable, CHERRY_PROVIDER_PREFIX)
       }
     }
+
     applyManagedTomlSettings(next, {})
     delete next.default_model
+
     return [{ target: 'kimi-config', content: stringifyToml(next) }]
   },
   extractConnection(files) {
@@ -809,6 +907,7 @@ const kimiAdapter: CliConfigAdapter = {
     const model = modelKey ? asRecord(asRecord(config.models)[modelKey]) : {}
     const providerKey = stringValue(model.provider) ?? modelKey
     const provider = providerKey ? asRecord(asRecord(config.providers)[providerKey]) : {}
+
     return {
       baseUrl: stringValue(provider.base_url),
       apiKey: stringValue(provider.api_key),
@@ -817,6 +916,7 @@ const kimiAdapter: CliConfigAdapter = {
   },
   extractConfig(files) {
     const config = parseTomlOrThrow(getDraftFile(files, 'kimi-config')?.content ?? '')
+
     return sanitizeKimiConfigBlob(config)
   }
 }
@@ -827,6 +927,7 @@ const hermesAdapter: CliConfigAdapter = {
     HERMES_ENDPOINTS.flatMap((endpoint) => {
       if (!provider.endpointConfigs?.[endpoint]?.baseUrl) return []
       const baseUrl = normalizeUrl(resolveHermesProviderInfo(provider, [endpoint]).baseUrl)
+
       return baseUrl ? [baseUrl] : []
     }),
   sanitize: () => ({}),
@@ -836,6 +937,7 @@ const hermesAdapter: CliConfigAdapter = {
     const read = await readConfigFilesForDraft(reader, this.targets, args.files)
     const document = readAndParseDraftFile('hermes-config', parseYamlDocumentOrThrow, args.files, read)
     const envText = readDraftFileText('hermes-env', args.files, read)
+
     return [
       makeDraftFile(
         'hermes-config',
@@ -852,6 +954,7 @@ const hermesAdapter: CliConfigAdapter = {
   },
   assertCredentials(context) {
     const { baseUrl } = resolveHermesProviderInfo(context.provider, context.modelRecord?.endpointTypes)
+
     if (!context.apiKey || !baseUrl) throw new Error('Hermes config is missing required fields (apiKey/baseUrl)')
   },
   updateDraftConfig(files, connection) {
@@ -859,6 +962,7 @@ const hermesAdapter: CliConfigAdapter = {
     const envText = getDraftFile(files, 'hermes-env')?.content ?? ''
     const existingApiMode = document.getIn(['model', 'api_mode'])
     const apiMode = isHermesApiMode(existingApiMode) ? existingApiMode : 'chat_completions'
+
     return replaceDraftContent(
       replaceDraftContent(
         files,
@@ -880,9 +984,11 @@ const hermesAdapter: CliConfigAdapter = {
     const read = await reader(this.targets)
     const files: CliConfigWriteFile[] = []
     const config = requireReadFile('hermes-config', read)
+
     if (config.content !== null) {
       try {
         const content = clearHermesConfig(config.content)
+
         if (content !== null) files.push({ target: 'hermes-config', content })
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
@@ -891,18 +997,22 @@ const hermesAdapter: CliConfigAdapter = {
     }
 
     const env = requireReadFile('hermes-env', read)
+
     if (env.content !== null) {
       const envMap = parseDotenv(env.content)
       envMap.delete(HERMES_API_KEY_ENV)
       files.push({ target: 'hermes-env', content: renderDotenvFile(envMap, env.content) })
     }
+
     return files
   },
   extractConnection(files) {
     const config = parseYamlOrThrow(getDraftFile(files, 'hermes-config')?.content ?? '')
     const model = asRecord(config.model)
+
     if (model.api_key !== HERMES_API_KEY_ENV_REFERENCE) return null
     const env = parseDotenv(getDraftFile(files, 'hermes-env')?.content ?? '')
+
     return {
       baseUrl: stringValue(model.base_url),
       apiKey: stringValue(env.get(HERMES_API_KEY_ENV)),
@@ -920,6 +1030,7 @@ const piAdapter: CliConfigAdapter = {
     PI_ENDPOINTS.flatMap((endpoint) => {
       if (!provider.endpointConfigs?.[endpoint]?.baseUrl) return []
       const baseUrl = normalizeUrl(resolvePiProviderInfo(provider, [endpoint]).baseUrl)
+
       return baseUrl ? [baseUrl] : []
     }),
   sanitize: () => ({}),
@@ -930,9 +1041,11 @@ const piAdapter: CliConfigAdapter = {
     const read = await readConfigFilesForDraft(reader, this.targets, args.files)
     const models = readAndParseDraftFile('pi-models', parseJsonOrThrow, args.files, read)
     const settings = readAndParseDraftFile('pi-settings', parseJsonOrThrow, args.files, read)
+
     const input: Array<'image' | 'text'> = modelRecord?.inputModalities?.includes('image')
       ? ['text', 'image']
       : ['text']
+
     return [
       makeDraftFile(
         'pi-models',
@@ -958,6 +1071,7 @@ const piAdapter: CliConfigAdapter = {
   },
   assertCredentials(context) {
     const { baseUrl } = resolvePiProviderInfo(context.provider, context.modelRecord?.endpointTypes)
+
     if (!context.apiKey || !baseUrl) throw new Error('Pi config is missing required fields (apiKey/baseUrl)')
   },
   updateDraftConfig(files) {
@@ -967,6 +1081,7 @@ const piAdapter: CliConfigAdapter = {
     const read = await reader(this.targets)
     const files: CliConfigWriteFile[] = []
     const models = readValidatedJsonOrNull('pi-models', read, 'Pi models config')
+
     if (models) {
       files.push({
         target: 'pi-models',
@@ -978,14 +1093,18 @@ const piAdapter: CliConfigAdapter = {
     }
 
     const settings = readValidatedJsonOrNull('pi-settings', read, 'Pi settings config')
+
     if (settings) {
       const next = { ...settings }
+
       if (stringValue(next.defaultProvider)?.startsWith(CHERRY_PROVIDER_PREFIX)) {
         delete next.defaultProvider
         delete next.defaultModel
       }
+
       files.push({ target: 'pi-settings', content: renderJsonFile(next) })
     }
+
     return files
   },
   extractConnection(files) {
@@ -993,13 +1112,16 @@ const piAdapter: CliConfigAdapter = {
     const settings = parseJsonOrThrow(getDraftFile(files, 'pi-settings')?.content ?? '')
     const providers = asRecord(models.providers)
     const providerKey = findCherryProviderKey(providers)
+
     if (!providerKey) return null
     const provider = asRecord(providers[providerKey])
     const configuredModels = Array.isArray(provider.models) ? provider.models : []
+
     const defaultModel =
       settings.defaultProvider === providerKey
         ? stringValue(settings.defaultModel)
         : stringValue(configuredModels[0]?.id)
+
     return {
       baseUrl: stringValue(provider.baseUrl),
       apiKey: stringValue(provider.apiKey),
@@ -1017,6 +1139,7 @@ const minimaxAdapter: CliConfigAdapter = {
     MINIMAX_ENDPOINTS.flatMap((endpoint) => {
       if (!provider.endpointConfigs?.[endpoint]?.baseUrl) return []
       const baseUrl = normalizeUrl(resolveMinimaxProviderInfo(provider, [endpoint]).baseUrl)
+
       return baseUrl ? [baseUrl] : []
     }),
   sanitize: () => ({}),
@@ -1026,6 +1149,7 @@ const minimaxAdapter: CliConfigAdapter = {
     const providerKey = `${CHERRY_PROVIDER_PREFIX}${cliProviderKeyName(provider)}`
     const read = await readConfigFilesForDraft(reader, this.targets, args.files)
     const document = readAndParseDraftFile('minimax-config', parseYamlDocumentOrThrow, args.files, read)
+
     return [
       makeDraftFile(
         'minimax-config',
@@ -1042,11 +1166,13 @@ const minimaxAdapter: CliConfigAdapter = {
   },
   assertCredentials(context) {
     const { baseUrl } = resolveMinimaxProviderInfo(context.provider, context.modelRecord?.endpointTypes)
+
     if (!context.apiKey || !baseUrl) throw new Error('MiniMax Code config is missing required fields (apiKey/baseUrl)')
   },
   updateDraftConfig(files, connection) {
     const document = parseDraftFileOrThrow('minimax-config', files, parseYamlDocumentOrThrow)
     const providerKey = requireDraftValue(minimaxManagedProviderKey(document), 'MiniMax provider key')
+
     return replaceDraftContent(
       files,
       'minimax-config',
@@ -1062,16 +1188,20 @@ const minimaxAdapter: CliConfigAdapter = {
   async buildClearFiles(reader) {
     const read = await reader(this.targets)
     const config = requireReadFile('minimax-config', read)
+
     if (config.content === null) return []
     const content = clearMinimaxConfig(config.content)
+
     return content === null ? [] : [{ target: 'minimax-config', content }]
   },
   extractConnection(files) {
     const config = parseYamlOrThrow(getDraftFile(files, 'minimax-config')?.content ?? '')
     const providerKey = findCherryProviderKey(asRecord(config.custom_provider))
+
     if (!providerKey) return null
     const provider = asRecord(asRecord(config.custom_provider)[providerKey])
     const defaultModel = stringValue(config.defaultModel)
+
     return {
       baseUrl: stringValue(asRecord(provider.options).baseURL),
       apiKey: stringValue(asRecord(provider.options).apiKey),
@@ -1112,25 +1242,31 @@ export const CLI_CONFIG_ADAPTERS: Record<ModelConfiguredCli, CliConfigAdapter> =
   'glm-acp-agent': glmAcpAgentAdapter
 }
 
+const MODEL_CONFIGURED_CLI_TOOLS: ReadonlySet<string> = new Set(MODEL_CONFIGURED_CLI_TOOL_IDS)
+
+function isModelConfiguredCli(cliTool: string): cliTool is ModelConfiguredCli {
+  return MODEL_CONFIGURED_CLI_TOOLS.has(cliTool)
+}
+
 export function getAdapter(cliTool: string): CliConfigAdapter | undefined {
-  // Raw-file-only and provider-less tools have no model configuration adapter.
-  return (CLI_CONFIG_ADAPTERS as Record<string, CliConfigAdapter | undefined>)[cliTool]
+  return isModelConfiguredCli(cliTool) ? CLI_CONFIG_ADAPTERS[cliTool] : undefined
 }
 
 /** Strip a user-edited config blob to the tool params `cliTool` persists (no-op passthrough for unknown tools). */
 export function sanitizeCliConfigBlob(
   cliTool: string,
-  configBlob: Record<string, unknown> | undefined
-): Record<string, any> {
+  configBlob: CliConfigWriteArgs['configBlob']
+): NonNullable<CliConfigWriteArgs['configBlob']> {
   if (cliTool === CodeCli.DEEPSEEK_HARNESS) return normalizeDeepSeekHarnessSettings(configBlob)
+
   return getAdapter(cliTool)?.sanitize(configBlob) ?? asRecord(configBlob)
 }
 
 export function resolveCliConfigOptionChanges(
   cliTool: string,
   files: CliConfigFileDraft[],
-  next: Record<string, any>
-): Record<string, any> {
+  next: NonNullable<CliConfigWriteArgs['configBlob']>
+): NonNullable<CliConfigWriteArgs['configBlob']> {
   // Only options represented in the editor can be reset by removing a field.
   const previous = getAdapter(cliTool)?.extractConfig(files) ?? {}
   return { ...Object.fromEntries(Object.keys(previous).map((key) => [key, undefined])), ...next }

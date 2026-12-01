@@ -96,7 +96,6 @@ export function validateSpec(spec: SandboxSpec): SandboxSpec {
       denyRead: [...spec.filesystem.denyRead],
       denyWrite: [...spec.filesystem.denyWrite]
     },
-    ...(spec.mounts ? { mounts: spec.mounts.map(({ source, target, access }) => ({ source, target, access })) } : {}),
     network:
       spec.network.mode === 'proxy'
         ? { mode: 'proxy', targets: spec.network.targets.map(({ host, port }) => ({ host, port })) }
@@ -104,6 +103,7 @@ export function validateSpec(spec: SandboxSpec): SandboxSpec {
     channel: spec.channel,
     limits: { ...spec.limits }
   }
+  if (spec.mounts) copy.mounts = spec.mounts.map(({ source, target, access }) => ({ source, target, access }))
   type Freezable =
     | SandboxSpec
     | SandboxSpec['command']

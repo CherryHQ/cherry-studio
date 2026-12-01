@@ -184,22 +184,20 @@ export async function createExternalMcpConnection({
       }
       const type = typeOverride ?? server.type ?? 'sse'
       if (type === 'streamableHttp') {
-        return wrapOAuthTransport(
-          new StreamableHTTPClientTransport(serverUrl, {
-            fetch: fetchUrl,
-            requestInit: { headers: requestHeaders },
-            ...(useOAuth ? { authProvider } : {})
-          })
-        )
+        const options: NonNullable<ConstructorParameters<typeof StreamableHTTPClientTransport>[1]> = {
+          fetch: fetchUrl,
+          requestInit: { headers: requestHeaders }
+        }
+        if (useOAuth) options.authProvider = authProvider
+        return wrapOAuthTransport(new StreamableHTTPClientTransport(serverUrl, options))
       }
       if (type === 'sse') {
-        return wrapOAuthTransport(
-          new SSEClientTransport(serverUrl, {
-            fetch: fetchUrl,
-            requestInit: { headers: requestHeaders },
-            ...(useOAuth ? { authProvider } : {})
-          })
-        )
+        const options: NonNullable<ConstructorParameters<typeof SSEClientTransport>[1]> = {
+          fetch: fetchUrl,
+          requestInit: { headers: requestHeaders }
+        }
+        if (useOAuth) options.authProvider = authProvider
+        return wrapOAuthTransport(new SSEClientTransport(serverUrl, options))
       }
       throw new Error(`Unsupported URL transport: ${type}`)
     }
@@ -224,9 +222,9 @@ export async function createExternalMcpConnection({
       command: launch.command,
       args: launch.args,
       env: buildStdioEnvironment(loginShellEnv, serverEnv),
-      stderr: 'pipe',
-      ...(server.dxtPath ? { cwd: server.dxtPath } : {})
+      stderr: 'pipe'
     }
+    if (server.dxtPath) parameters.cwd = server.dxtPath
     const transport = new StdioClientTransport(parameters)
     transport.stderr?.on('data', (data) => log.stdio(data.toString().trim()))
     return transport

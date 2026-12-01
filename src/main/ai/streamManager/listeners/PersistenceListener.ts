@@ -21,6 +21,7 @@ import type { SerializedError } from '@shared/types/error'
 import {
   dropEmptyContentParts,
   finalizeInterruptedParts,
+  type PersistAssistantInput,
   type PersistenceBackend,
   stripTransientStatusParts
 } from '../persistence/PersistenceBackend'
@@ -124,12 +125,13 @@ export class PersistenceListener implements StreamListener {
     const runtimeStats: MessageRuntimeStatsInput | undefined = runtimeTiming ? { runtimeTiming } : undefined
 
     try {
-      const saved = await this.opts.backend.persistAssistant({
+      const input: PersistAssistantInput = {
         finalMessage: finalMessageForPersistence,
         status,
-        modelId: this.opts.modelId ? getProviderModelId(this.opts.modelId) : undefined,
-        ...(runtimeStats ? { runtimeStats } : {})
-      })
+        modelId: this.opts.modelId ? getProviderModelId(this.opts.modelId) : undefined
+      }
+      if (runtimeStats) input.runtimeStats = runtimeStats
+      const saved = await this.opts.backend.persistAssistant(input)
       if (saved) result.persistence = { status: 'saved', message: saved }
       logger.info('Assistant message persisted', {
         backend: this.opts.backend.kind,
@@ -199,10 +201,11 @@ function mergeErrorIntoMessage(
 ): CherryUIMessage {
   const baseParts = (base?.parts ?? []) as CherryMessagePart[]
   const errorPart: CherryMessagePart = { type: 'data-error', data: { ...error, executionFailure: failure } }
-  return {
+  const message: CherryUIMessage = {
     id: base?.id ?? anchorMessageId ?? crypto.randomUUID(),
     role: 'assistant',
-    parts: [...baseParts, errorPart],
-    ...(base?.metadata ? { metadata: base.metadata } : {})
+    parts: [...baseParts, errorPart]
   }
+  if (base?.metadata) message.metadata = base.metadata
+  return message
 }

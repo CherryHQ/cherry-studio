@@ -74,8 +74,11 @@ const PaintingSettings: FC<PaintingSettingsProps> = ({
   const updateParams = (updates: Record<string, unknown>) => {
     const params = {
       ...paintingParams,
-      ...updates,
-      ...(transparentAsset ? { background: 'transparent', outputFormat: 'png' } : {})
+      ...updates
+    }
+    if (transparentAsset) {
+      params.background = 'transparent'
+      params.outputFormat = 'png'
     }
     onConfigChange({ params: isTarget ? normalizeSeedreamSize(params) : params })
   }

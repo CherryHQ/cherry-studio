@@ -6,7 +6,12 @@ import path from 'node:path'
 
 import type { FinishReason } from 'ai'
 
-import { runtimeId, type OperationResult, type RuntimeCommandInvocation } from '@cherrystudio/agent-runtime'
+import {
+  runtimeId,
+  type OperationResult,
+  type RuntimeCommandInvocation,
+  type ThreadContextUsage
+} from '@cherrystudio/agent-runtime'
 import {
   acpEffortOption,
   acpHostError,
@@ -30,6 +35,7 @@ import {
   type AgentPermissionMode
 } from '@cherrystudio/agent-runtime/cli'
 import { loggerService } from '@logger'
+import type { DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { t } from '@main/i18n'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
 import { crossPlatformSpawn } from '@main/utils/processRunner'
@@ -51,7 +57,7 @@ import {
   type LocalAgentSelection,
   type LocalPermissionOption
 } from '@shared/ai/localAgent'
-import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
+import { type LocalAgentTurnUsage, LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
 import type { ToolTerminalDelta } from '@shared/ai/messageProjection'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
 
@@ -102,7 +108,7 @@ const HOST_SCOPED_PERMISSION_OPTIONS: LocalPermissionOption[] = [
   { optionId: 'deny', decision: 'decline', label: 'deny', name: 'Deny' }
 ]
 
-function selectedQuestionAnswer(input?: Record<string, unknown>): string | undefined {
+function selectedQuestionAnswer(input?: DispatchDecision['updatedInput']): string | undefined {
   if (!input) return undefined
   const parsed = NativeQuestionReplySchema.safeParse(input)
   if (parsed.success && parsed.data.action === 'submit') {
@@ -127,6 +133,12 @@ function describeAcpSelection(option: Extract<LocalAgentConfigOption, { type: 's
       .map((choice) => ({ ...choice, description: choice.description ?? undefined }))
   }
 }
+type AcpTerminalOutput = {
+  output: string
+  truncated: boolean
+  exitStatus?: Terminal['exitStatus']
+}
+
 type Terminal = {
   child: ChildProcess
   tools: Set<string>
@@ -734,14 +746,15 @@ export class AcpConnection extends LocalConnection {
           if (needsPrompt) this.result(id, { terminalId })
           return { terminalId }
         },
-        output: async (params) => {
+        output: async (params): Promise<AcpTerminalOutput> => {
           this.requireSession(params.sessionId)
           const terminal = this.terminal(params.terminalId)
-          return {
+          const result: AcpTerminalOutput = {
             output: terminal.output,
-            truncated: terminal.truncated,
-            ...(terminal.exitStatus ? { exitStatus: terminal.exitStatus } : {})
+            truncated: terminal.truncated
           }
+          if (terminal.exitStatus) result.exitStatus = terminal.exitStatus
+          return result
         },
         waitForExit: async (params, { signal }) => {
           this.requireSession(params.sessionId)
@@ -919,22 +932,26 @@ export class AcpConnection extends LocalConnection {
                 : control === 'allow_all' || control === 'sandbox'
                   ? ('security' as const)
                   : undefined
-          const base = {
+          const base: Pick<
+            LocalAgentConfigOption,
+            'id' | 'name' | 'description' | 'category' | 'role' | 'application'
+          > = {
             id,
             name,
             description,
-            category,
-            ...(role ? { role } : {}),
-            ...(control ? { application: 'session' as const } : {})
+            category
           }
+          if (role) base.role = role
+          if (control) base.application = 'session'
           if (option.type === 'boolean') {
-            return {
+            const booleanOption: Extract<LocalAgentConfigOption, { type: 'boolean' }> = {
               ...base,
-              type: 'boolean' as const,
-              currentValue: option.currentValue,
-              ...(control === 'allow_all' ? { confirmationValue: true } : {}),
-              ...(control === 'sandbox' ? { confirmationValue: false } : {})
+              type: 'boolean',
+              currentValue: option.currentValue
             }
+            if (control === 'allow_all') booleanOption.confirmationValue = true
+            if (control === 'sandbox') booleanOption.confirmationValue = false
+            return booleanOption
           }
           const describe = (choice: { value: string; name: string; description?: string | null }) =>
             acpPermissionChoice(choice, control, this.permissionModes)
@@ -1128,17 +1145,26 @@ export class AcpConnection extends LocalConnection {
             ? this.gatewayContextWindow
             : undefined
       this.hasContextUsageReading = true
+      const usageValue: ThreadContextUsage =
+        contextWindow === undefined
+          ? {
+              model,
+              revision: model,
+              basis: 'current-context',
+              used: { tokens: used, precision: 'reported' }
+            }
+          : {
+              model,
+              revision: model,
+              contextWindow,
+              basis: 'current-context',
+              used: { tokens: used, precision: 'reported' }
+            }
       this.events.push({
         type: 'context-usage',
         result: {
           status: 'confirmed',
-          value: {
-            model,
-            revision: model,
-            ...(contextWindow === undefined ? {} : { contextWindow }),
-            basis: 'current-context',
-            used: { tokens: used, precision: 'reported' }
-          }
+          value: usageValue
         }
       })
     },
@@ -1372,20 +1398,21 @@ export class AcpConnection extends LocalConnection {
     // ACP totals already include cached tokens.
     const cachedRead = usage.cachedReadTokens ?? 0
     const cachedWrite = usage.cachedWriteTokens ?? 0
+    const turnUsage: LocalAgentTurnUsage['usage'] = {
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      totalTokens: usage.totalTokens,
+      noCacheTokens: Math.max(0, usage.inputTokens - cachedRead - cachedWrite)
+    }
+    if (usage.thoughtTokens != null) turnUsage.reasoningTokens = usage.thoughtTokens
+    if (usage.cachedReadTokens != null) turnUsage.cacheReadTokens = usage.cachedReadTokens
+    if (usage.cachedWriteTokens != null) turnUsage.cacheWriteTokens = usage.cachedWriteTokens
     const summary = LocalAgentTurnUsageSchema.safeParse({
       nativeSessionId,
       model,
       reportedAt: Date.now(),
       correlation: this.gatewayLease ? 'gateway' : 'unknown',
-      usage: {
-        inputTokens: usage.inputTokens,
-        outputTokens: usage.outputTokens,
-        totalTokens: usage.totalTokens,
-        noCacheTokens: Math.max(0, usage.inputTokens - cachedRead - cachedWrite),
-        ...(usage.thoughtTokens != null ? { reasoningTokens: usage.thoughtTokens } : {}),
-        ...(usage.cachedReadTokens != null ? { cacheReadTokens: usage.cachedReadTokens } : {}),
-        ...(usage.cachedWriteTokens != null ? { cacheWriteTokens: usage.cachedWriteTokens } : {})
-      }
+      usage: turnUsage
     })
     if (summary.success) this.events.push({ type: 'local-turn-usage', summary: summary.data })
   }

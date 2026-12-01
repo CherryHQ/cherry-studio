@@ -111,17 +111,14 @@ function documentBlockToFilePart(block: DocumentBlockParam): FileUIPart {
         functionality: 'Anthropic document source; supply PDF URL/base64 or plain text'
       })
   }
+  const anthropic: ProviderOptions[string] = { ...cacheProviderOptions(block)?.anthropic }
+  if (block.title != null) anthropic.title = block.title
+  if (block.context != null) anthropic.context = block.context
   return {
     type: 'file',
     mediaType,
     url,
-    providerMetadata: {
-      anthropic: {
-        ...cacheProviderOptions(block)?.anthropic,
-        ...(block.title != null && { title: block.title }),
-        ...(block.context != null && { context: block.context })
-      }
-    }
+    providerMetadata: { anthropic }
   }
 }
 

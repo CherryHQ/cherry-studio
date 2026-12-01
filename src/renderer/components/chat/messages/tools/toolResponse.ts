@@ -231,11 +231,12 @@ function normalizePiFileInput(name: string, input: Record<string, unknown>): Rec
       )
     }
   }
-  return {
+  const normalized = {
     ...input,
-    file_path: input.path,
-    ...(name === 'edit' ? { old_string: input.oldText, new_string: input.newText } : {})
+    file_path: input.path
   }
+  if (name === 'edit') Object.assign(normalized, { old_string: input.oldText, new_string: input.newText })
+  return normalized
 }
 
 export function buildToolResponseFromPart(part: CherryMessagePart, fallbackId?: string): ToolResponseLike | null {
@@ -245,13 +246,11 @@ export function buildToolResponseFromPart(part: CherryMessagePart, fallbackId?: 
   const toolCallId = toolPart.toolCallId || fallbackId
   if (!toolCallId) return null
   const toolName = normalizeToolName(toolPart)
-  const approval =
-    typeof toolPart.approval?.approved === 'boolean'
-      ? {
-          approved: toolPart.approval.approved,
-          ...(typeof toolPart.approval.reason === 'string' ? { reason: toolPart.approval.reason } : {})
-        }
-      : undefined
+  let approval: ToolResponseLike['approval']
+  if (typeof toolPart.approval?.approved === 'boolean') {
+    approval = { approved: toolPart.approval.approved }
+    if (typeof toolPart.approval.reason === 'string') approval.reason = toolPart.approval.reason
+  }
   const status =
     toolPart.state === 'output-available' && toolPart.preliminary
       ? 'invoking'
@@ -266,6 +265,11 @@ export function buildToolResponseFromPart(part: CherryMessagePart, fallbackId?: 
 
   const partialArguments =
     (status === 'streaming' || status === 'invoking') && typeof toolPart.input === 'string' ? toolPart.input : undefined
+  const approvalFields: Pick<ToolResponseLike, 'approval'> = {}
+  if (approval) approvalFields.approval = approval
+  const callFields: Pick<NormalToolResponse, 'toolCallId' | 'parentToolUseId' | 'partialArguments'> = { toolCallId }
+  if (parentToolUseId) callFields.parentToolUseId = parentToolUseId
+  if (partialArguments) callFields.partialArguments = partialArguments
 
   if (toolType === 'mcp') {
     const piResult = toolPart.state === 'output-error' ? toolPart.resultProviderMetadata?.pi?.result : toolPart.output
@@ -285,10 +289,8 @@ export function buildToolResponseFromPart(part: CherryMessagePart, fallbackId?: 
       arguments: toolPart.input as McpToolResponse['arguments'],
       status,
       response: mcpResult.success ? mcpResult.data : response,
-      ...(approval ? { approval } : {}),
-      toolCallId,
-      ...(parentToolUseId ? { parentToolUseId } : {}),
-      ...(partialArguments ? { partialArguments } : {})
+      ...approvalFields,
+      ...callFields
     }
     return mcpResponse
   }
@@ -305,10 +307,8 @@ export function buildToolResponseFromPart(part: CherryMessagePart, fallbackId?: 
     arguments: normalizedInput as NormalToolResponse['arguments'],
     status,
     response,
-    ...(approval ? { approval } : {}),
-    toolCallId,
-    ...(parentToolUseId ? { parentToolUseId } : {}),
-    ...(partialArguments ? { partialArguments } : {})
+    ...approvalFields,
+    ...callFields
   }
   return normalResponse
 }

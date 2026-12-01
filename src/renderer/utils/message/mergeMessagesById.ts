@@ -19,11 +19,11 @@ export function mergeMessagesById(...sources: CherryUIMessage[][]): CherryUIMess
 }
 
 function mergeMessage(saved: CherryUIMessage, live: CherryUIMessage): CherryUIMessage {
-  return {
-    ...saved,
-    ...live,
-    ...(saved.metadata || live.metadata ? { metadata: { ...saved.metadata, ...live.metadata } } : {})
+  const merged: CherryUIMessage = { ...saved, ...live }
+  if (saved.metadata || live.metadata) {
+    merged.metadata = { ...saved.metadata, ...live.metadata }
   }
+  return merged
 }
 
 /** Each projected reply has a unique ID. Only rows on the selected path have a display index. */

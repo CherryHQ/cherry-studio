@@ -25,7 +25,8 @@ import {
   type Observation,
   type OperationResult,
   type ProjectionEvents,
-  type Thread
+  type Thread,
+  type ThreadSnapshot
 } from '@cherrystudio/agent-runtime'
 
 import { readContextUsage } from './contextUsage'
@@ -35,11 +36,14 @@ function providerResult(value: unknown) {
 }
 
 type PiMessage = AgentSession['messages'][number]
+
 type PiContext = { message: PiMessage; id: string }[]
+
 type NativeDelta = Extract<
   Extract<AgentSessionEvent, { type: 'message_update' }>['assistantMessageEvent'],
   { contentIndex: number }
 >
+
 type CapturedDelta<T = NativeDelta> = T extends NativeDelta
   ? Omit<T, 'partial'> & { part: NativeDelta['partial']['content'][number] | undefined }
   : never
@@ -77,12 +81,16 @@ export class PiProjection {
     private readonly report: (error: unknown) => void,
     children: boolean
   ) {
+    const snapshot: Omit<ThreadSnapshot, 'activity'> = {
+      type: 'snapshot',
+      messages: [],
+      inputs: []
+    }
+
+    if (children) Object.assign(snapshot, { subagents: [] })
     this.feed = new ThreadFeed(
       {
-        type: 'snapshot',
-        messages: [],
-        inputs: [],
-        ...(children ? { subagents: [] } : {}),
+        ...snapshot,
         activity: { state: session.isIdle ? 'idle' : 'active' }
       },
       report
@@ -131,15 +139,19 @@ export class PiProjection {
       for (const part of changed) {
         if (part.type !== 'dynamic-tool' || part.toolName !== 'subagent' || completedCalls.has(part.toolCallId))
           continue
+
         const output =
           part.state === 'output-error'
             ? part.resultProviderMetadata?.pi?.result
             : part.state === 'output-available' && !part.preliminary
               ? part.output
               : undefined
+
         if (!output || typeof output !== 'object' || Array.isArray(output) || !('details' in output)) continue
         const details = output.details
+
         if (!details || typeof details !== 'object' || Array.isArray(details)) continue
+
         if (
           'background' in details &&
           details.background === false &&
@@ -155,7 +167,9 @@ export class PiProjection {
           completedCalls.add(part.toolCallId)
         }
       }
+
       const settled = delivery !== 'baseline' && this.settled
+
       return {
         value: {
           backgroundResults: this.backgroundResults,
@@ -206,6 +220,7 @@ export class PiProjection {
 
   private captureContext(): PiContext {
     const own = this.ownEntryIds()
+
     return this.session.sessionManager
       .buildSessionProjection()
       .entries.filter(({ sourceEntry }) => !own || own.has(sourceEntry.id))
@@ -235,37 +250,39 @@ export class PiProjection {
 
   private ownEntryIds(): Set<string> | undefined {
     const branch = this.session.sessionManager.getBranch()
+
     const origin = branch.findLastIndex(
       (entry) => entry.type === 'custom' && entry.customType === ENTRY_KINDS.subagentOrigin
     )
+
     return origin < 0 ? undefined : new Set(branch.slice(origin + 1).map((entry) => entry.id))
   }
 
   /** Committed native entries and their proven live identities; copied parent context is excluded. */
-  archive(): {
-    messages: RuntimeMessage[]
-    responseIds: Record<string, string>
-    aliases: Record<string, string>
-    legacy: Record<string, { messageId: string; parts: number[] }>
-  } {
+  archive() {
     const branch = this.session.sessionManager.getBranch()
+
     const start = branch.findLastIndex(
       (entry) => entry.type === 'custom' && entry.customType === ENTRY_KINDS.subagentOrigin
     )
+
     const calls = this.calls
     this.calls = new Map()
     this.snapshotMessages = new Map()
     const aliases: Record<string, string> = {}
     const responseIds: Record<string, string> = {}
+
     try {
       for (const entry of branch.slice(start + 1)) {
         if (entry.type !== 'message' && entry.type !== 'custom_message') continue
         const message = sessionEntryToContextMessages(entry)[0]
+
         if (message.role === 'assistant' && message.responseId) responseIds[message.responseId] = entry.id
         this.restoreCommitted({ message, id: entry.id })
         const live = this.ids.get(message)
         if (live && this.snapshotMessages.has(entry.id)) aliases[entry.id] = live
       }
+
       const legacy: Record<string, { messageId: string; parts: number[] }> = {}
       for (const message of this.snapshotMessages.values()) {
         const parts: number[] = []
@@ -294,9 +311,11 @@ export class PiProjection {
         const id = this.active.get(native.message.role) ?? this.id(native.message)
         this.ids.set(native.message, id)
         const event = native.assistantMessageEvent
+
         if (!('contentIndex' in event)) return
         const { partial, ...delta } = event
         const part = partial.content[event.contentIndex]
+
         const captured = {
           ...delta,
           part:
@@ -310,7 +329,9 @@ export class PiProjection {
                 }
               : part && { ...part }
         }
+
         this.enqueue(() => this.delta(captured, id))
+
         return
       }
       // Capture non-delta native facts before queueing without copying image data; published parts reuse the frozen values.
@@ -322,14 +343,18 @@ export class PiProjection {
         this.ids.set(message, id)
         this.ids.set(event.message, id)
         this.originals.set(event.message, message)
+
         if (native.type === 'message_start') this.active.set(slot, id)
+
         if (native.type === 'message_end') this.active.delete(slot)
+
         if (native.type === 'input_placed') {
           const inputId = runtimeId<'input'>(native.inputId)
           this.inputIds.set(message, inputId)
           this.inputIds.set(event.message, inputId)
         }
       }
+
       const context =
         event.type === 'entry_appended' &&
         (event.entry.type === 'custom_message' ||
@@ -337,6 +362,7 @@ export class PiProjection {
           event.entry.type === 'compaction')
           ? this.captureContext()
           : undefined
+
       this.enqueue(() => this.event(event, context))
     })
   }
@@ -377,9 +403,11 @@ export class PiProjection {
 
   private id(message: PiMessage): string {
     const known = this.ids.get(message)
+
     if (known) return known
     const id = this.session.getCommittedEntryId(message) ?? `live:${randomUUID()}`
     this.ids.set(message, id)
+
     return id
   }
 
@@ -475,6 +503,7 @@ export class PiProjection {
     replaces?: readonly ItemRef[]
   ): void {
     if (!('content' in message)) return
+
     if (message.role === 'toolResult') {
       for (const record of message.nestedCalls?.calls ?? []) {
         this.nested(message.toolCallId, projectNestedTool(record, providerResult))
@@ -482,6 +511,7 @@ export class PiProjection {
       this.result(message)
       return
     }
+
     if (
       message.role !== 'user' &&
       message.role !== 'assistant' &&
@@ -498,7 +528,9 @@ export class PiProjection {
         inputId: this.inputIds.get(message) ?? this.feed.messageInputId(id)
       }
     }
+
     const state = completeness === 'complete' ? 'done' : 'streaming'
+
     if (typeof message.content === 'string') value.parts.push({ type: 'text', text: message.content, state })
     else
       for (const part of message.content) {
@@ -510,6 +542,7 @@ export class PiProjection {
             ...('textSignature' in part &&
               part.textSignature && { providerMetadata: { pi: { textSignature: part.textSignature } } })
           })
+
         if (part.type === 'thinking')
           value.parts.push({
             type: 'reasoning',
@@ -517,8 +550,10 @@ export class PiProjection {
             state,
             ...(part.thinkingSignature && { providerMetadata: { pi: { thinkingSignature: part.thinkingSignature } } })
           })
+
         if (part.type === 'image')
           value.parts.push({ type: 'file', mediaType: part.mimeType, url: `data:${part.mimeType};base64,${part.data}` })
+
         if (part.type === 'toolCall') {
           this.calls.set(part.id, { id, index: value.parts.length })
           value.parts.push({
@@ -594,9 +629,11 @@ export class PiProjection {
       event.type === 'model_select'
     )
       this.feed.publish({ type: 'context.changed', result: readContextUsage(this.session) })
+
     if (event.type === 'input_settled') {
       const reason = event.aborted ? 'aborted' : event.message.stopReason
       const completed = reason === 'stop' && !event.message.content.some((part) => part.type === 'toolCall')
+
       for (const inputId of event.inputIds) {
         this.recordInput({
           inputId: runtimeId(inputId),
@@ -625,32 +662,38 @@ export class PiProjection {
         })
       }
     }
+
     if (event.type === 'input_placed') {
       const inputId = runtimeId<'input'>(event.inputId)
       this.inputIds.set(event.message, inputId)
       this.finish(event.message, this.id(event.message), event.entryId)
       this.recordInput({ inputId, nativeInput: { session: this.ref, id: runtimeId(event.entryId) }, facts: ['placed'] })
     }
+
     if (event.type === 'input_handled') {
-      this.recordInput({
+      const input: InputState & { readonly inputId: InputId } = {
         inputId: runtimeId(event.inputId),
-        facts: ['locally-handled'],
-        ...(event.errorMessage === undefined
-          ? {}
-          : {
-              outcome: 'failed',
-              error: { operation: 'input', code: 'command-failed', message: event.errorMessage }
-            })
-      })
+        facts: ['locally-handled']
+      }
+
+      if (event.errorMessage !== undefined)
+        Object.assign(input, {
+          outcome: 'failed',
+          error: { operation: 'input', code: 'command-failed', message: event.errorMessage }
+        } satisfies Pick<InputState, 'outcome' | 'error'>)
+      this.recordInput(input)
     }
+
     if (
       (event.type === 'compaction_end' && event.result) ||
       (event.type === 'entry_appended' && (event.entry.type === 'compaction' || event.entry.type === 'context_edit'))
     )
       this.reset(this.session, context)
+
     if (event.type === 'entry_appended' && event.entry.type === 'custom_message') {
       for (const source of context ?? []) if (source.id === event.entry.id) this.restoreCommitted(source)
     }
+
     if (event.type === 'message_start' || event.type === 'message_end') {
       const message = event.message
       const id = this.id(message)
@@ -660,6 +703,7 @@ export class PiProjection {
       if (event.type === 'message_end' && message.role === 'assistant')
         for (const part of message.content) if (part.type === 'toolCall') this.partialArguments.delete(part.id)
     }
+
     if (event.type === 'tool_execution_start' && 'parentToolCallId' in event && event.parentToolCallId) {
       this.nested(event.parentToolCallId, {
         type: 'dynamic-tool',
@@ -670,6 +714,7 @@ export class PiProjection {
         callProviderMetadata: { pi: { parentToolCallId: event.parentToolCallId, nested: true } }
       })
     }
+
     if (event.type === 'tool_execution_end' && 'parentToolCallId' in event && event.parentToolCallId)
       this.nested(
         event.parentToolCallId,

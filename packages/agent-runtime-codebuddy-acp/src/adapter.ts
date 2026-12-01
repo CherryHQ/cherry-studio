@@ -4,25 +4,70 @@ import { codeBuddyCli } from './cli'
 
 const owner = 'x-cherry-studio'
 
-function modelEntries(doc: Record<string, unknown>): unknown[] {
-  if (doc.models === undefined) return []
-  if (!Array.isArray(doc.models)) throw new Error('CodeBuddy models must be an array')
-  return doc.models
+type CodeBuddyJsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | readonly CodeBuddyJsonValue[]
+  | { readonly [key: string]: CodeBuddyJsonValue }
+
+type CodeBuddyModelsDoc = Record<string, CodeBuddyJsonValue>
+
+interface CodeBuddyModelRecord {
+  id?: unknown
+  url?: unknown
+  api?: unknown
+  apiKey?: unknown
+  [owner]?: unknown
 }
 
-function findModel(entries: readonly unknown[], matches: (model: Record<string, unknown>) => boolean) {
-  for (const entry of entries) {
-    const model = acpConfigRecord(entry)
-    if (model && matches(model)) return model
+type CodeBuddyManagedModel = {
+  id: string
+  name: string
+  vendor: string
+  apiKey: string
+  url: string
+  api: 'openai-responses' | 'openai-completions'
+  supportsToolCall: true
+  supportsImages: boolean
+  supportsReasoning: boolean
+  maxInputTokens?: number
+  maxOutputTokens?: number
+  [owner]: true
+}
+
+function asCodeBuddyModel(entry: unknown): CodeBuddyModelRecord | undefined {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return undefined
+  return {
+    id: 'id' in entry ? entry.id : undefined,
+    url: 'url' in entry ? entry.url : undefined,
+    api: 'api' in entry ? entry.api : undefined,
+    apiKey: 'apiKey' in entry ? entry.apiKey : undefined,
+    [owner]: owner in entry ? entry[owner] : undefined
   }
 }
 
-export function clearCodeBuddyModels(doc: Record<string, unknown>) {
-  return { ...doc, models: modelEntries(doc).filter((entry) => acpConfigRecord(entry)?.[owner] !== true) }
+function modelEntries(doc: CodeBuddyModelsDoc): CodeBuddyJsonValue[] {
+  if (doc.models === undefined) return []
+  if (!Array.isArray(doc.models)) throw new Error('CodeBuddy models must be an array')
+  return [...doc.models]
+}
+
+function findModel(entries: readonly unknown[], matches: (model: CodeBuddyModelRecord) => boolean) {
+  for (const entry of entries) {
+    const model = asCodeBuddyModel(entry)
+    if (model && matches(model)) return model
+  }
+  return undefined
+}
+
+export function clearCodeBuddyModels(doc: CodeBuddyModelsDoc) {
+  return { ...doc, models: modelEntries(doc).filter((entry) => asCodeBuddyModel(entry)?.[owner] !== true) }
 }
 
 export function writeCodeBuddyModel(
-  doc: Record<string, unknown>,
+  doc: CodeBuddyModelsDoc,
   input: {
     id: string
     name: string
@@ -40,7 +85,7 @@ export function writeCodeBuddyModel(
   if (findModel(retained.models, (model) => model.id === input.id)) {
     throw new Error('CodeBuddy already has a custom model with this ID. Edit its CLI configuration first.')
   }
-  retained.models.push({
+  const entry: CodeBuddyManagedModel = {
     id: input.id,
     name: input.name,
     vendor: input.vendor,
@@ -50,14 +95,15 @@ export function writeCodeBuddyModel(
     supportsToolCall: true,
     supportsImages: input.supportsImages,
     supportsReasoning: input.supportsReasoning,
-    ...(input.maxInputTokens ? { maxInputTokens: input.maxInputTokens } : {}),
-    ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}),
     [owner]: true
-  })
+  }
+  if (input.maxInputTokens) entry.maxInputTokens = input.maxInputTokens
+  if (input.maxOutputTokens) entry.maxOutputTokens = input.maxOutputTokens
+  retained.models.push(entry)
   return retained
 }
 
-export function readCodeBuddyConnection(doc: Record<string, unknown>, id: unknown) {
+export function readCodeBuddyConnection(doc: CodeBuddyModelsDoc, id: unknown) {
   const entry = findModel(modelEntries(doc), (model) => model.id === id)
   if (!entry) return
   return {
@@ -68,7 +114,7 @@ export function readCodeBuddyConnection(doc: Record<string, unknown>, id: unknow
   }
 }
 
-function activeModel(settings: Record<string, unknown>) {
+function activeModel(settings: { model?: unknown }) {
   return typeof settings.model === 'string' && settings.model ? settings.model : undefined
 }
 

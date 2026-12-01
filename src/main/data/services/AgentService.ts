@@ -102,6 +102,11 @@ export interface EnsureBuiltinAgentResult {
   restored: boolean
 }
 
+export interface RestoredAgentResult {
+  agent: AgentEntity
+  restoredSessionIds: string[]
+}
+
 function getAgentDescription(id: string, description: string, configuration: unknown): string {
   if (description) return description
   if (typeof configuration === 'object' && configuration !== null) {
@@ -225,9 +230,10 @@ function rowToAgent(
   localRuntime?: LocalAgentRuntime
 ): AgentEntity {
   const clean = nullsToUndefined(row)
+  if (avatarFileId)
+    Object.assign(clean, { avatarFileId, avatarSrc: application.get('FileManager').getUrl(avatarFileId) })
   return {
     ...clean,
-    ...(avatarFileId ? { avatarFileId, avatarSrc: application.get('FileManager').getUrl(avatarFileId) } : {}),
     mcps,
     knowledgeBaseIds,
     type: (row.type === 'cherry-claw' ? 'claude-code' : row.type) as AgentType,
@@ -613,13 +619,9 @@ export class AgentService {
       existing.configuration && typeof existing.configuration === 'object' && !Array.isArray(existing.configuration)
         ? { ...existing.configuration, builtin_role: BUILTIN_AGENT_ROLE.SUPPORT }
         : { builtin_role: BUILTIN_AGENT_ROLE.SUPPORT }
-    tx.update(agentsTable)
-      .set({
-        configuration,
-        ...(shouldRestore ? { deletedAt: null } : {})
-      })
-      .where(eq(agentsTable.id, CHERRY_SUPPORT_AGENT_ID))
-      .run()
+    const updates: Pick<typeof agentsTable.$inferInsert, 'configuration' | 'deletedAt'> = { configuration }
+    if (shouldRestore) updates.deletedAt = null
+    tx.update(agentsTable).set(updates).where(eq(agentsTable.id, CHERRY_SUPPORT_AGENT_ID)).run()
 
     const [claimed] = tx.select().from(agentsTable).where(eq(agentsTable.id, CHERRY_SUPPORT_AGENT_ID)).limit(1).all()
     return claimed ?? null
@@ -1116,12 +1118,13 @@ export class AgentService {
     if (updated) {
       this.notifyReadModelChange([id], 'projection')
       if (taskScheduleIds.length > 0) agentTaskService.notifyReadModelChange(taskScheduleIds, 'membership')
-      this._onAgentUpdated.fire({
+      const event: AgentUpdatedEvent = {
         agentId: id,
         updates,
-        agent: updated,
-        ...(taskScheduleIds.length > 0 ? { taskScheduleIds } : {})
-      })
+        agent: updated
+      }
+      if (taskScheduleIds.length > 0) event.taskScheduleIds = taskScheduleIds
+      this._onAgentUpdated.fire(event)
     }
     return updated
   }
@@ -1133,10 +1136,11 @@ export class AgentService {
   deleteAgent(id: string, options: { deleteSessions?: boolean; permanent?: boolean } = {}) {
     const impact = application.get('DbService').withWriteTx((tx) => this.deleteAgentStateTx(tx, id, options))
     this.notifyDeleted(id, impact)
-    return {
-      deleted: impact.deleted,
-      ...(impact.deletedSessionIds ? { deletedSessionIds: impact.deletedSessionIds } : {})
+    const result: Pick<typeof impact, 'deleted'> & Partial<Pick<typeof impact, 'deletedSessionIds'>> = {
+      deleted: impact.deleted
     }
+    if (impact.deletedSessionIds) result.deletedSessionIds = impact.deletedSessionIds
+    return result
   }
 
   deleteAgentStateTx(
@@ -1276,7 +1280,7 @@ export class AgentService {
     tx: DbOrTx,
     id: string,
     launchSettings?: LocalAgentLaunchSettings & { encryptedEnv?: string | null }
-  ): { agent: AgentEntity; restoredSessionIds: string[] } {
+  ): RestoredAgentResult {
     const [target] = tx
       .select({
         deletedAt: agentsTable.deletedAt,

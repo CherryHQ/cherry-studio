@@ -30,7 +30,7 @@ export const kiroCli = {
         )
           return { status: 'unknown' }
         const email = 'email' in account && typeof account.email === 'string' ? account.email : undefined
-        return { status: 'signed-in', ...(email ? { account: { email } } : {}) }
+        return email ? { status: 'signed-in', account: { email } } : { status: 'signed-in' }
       } catch {
         return { status: 'unknown' }
       }

@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { PptdChartElement } from './PptdChartElement'
@@ -93,6 +94,18 @@ export function PptdSlideCanvas({ presentation, page, zoom, readProjectFile, thu
   const [width, height] = presentation.size
   const scale = zoom / 100
   const context: PptdStyleContext = { theme: presentation.theme }
+  const slideStyle: CSSProperties = {
+    width,
+    height,
+    transform: `scale(${scale})`,
+    transformOrigin: 'top left',
+    position: 'relative',
+    overflow: 'hidden',
+    boxShadow: '0 1px 4px rgba(0,0,0,0.2)'
+  }
+  if (page.status === 'ok') {
+    Object.assign(slideStyle, pptdFillToCss(page.page.background, context) ?? { background: '#FFFFFF' })
+  }
 
   return (
     <div
@@ -102,17 +115,7 @@ export function PptdSlideCanvas({ presentation, page, zoom, readProjectFile, thu
         height: height * scale,
         flexShrink: 0
       }}>
-      <div
-        style={{
-          width,
-          height,
-          transform: `scale(${scale})`,
-          transformOrigin: 'top left',
-          position: 'relative',
-          overflow: 'hidden',
-          boxShadow: '0 1px 4px rgba(0,0,0,0.2)',
-          ...(page.status === 'ok' ? (pptdFillToCss(page.page.background, context) ?? { background: '#FFFFFF' }) : {})
-        }}>
+      <div style={slideStyle}>
         {page.status !== 'ok' && (
           <div
             role="alert"

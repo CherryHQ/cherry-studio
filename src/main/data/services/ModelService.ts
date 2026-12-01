@@ -480,12 +480,11 @@ function customRowToRuntimeModel(row: UserModelRow): Model {
 }
 
 function applyStoredModelState(model: Model, row: UserModelRow): Model {
-  return {
-    ...model,
-    hasCustomPricing: row.pricing != null,
-    ...(model.reasoning && row.reasoning?.defaultEffort !== undefined
-      ? { reasoning: { ...model.reasoning, defaultEffort: row.reasoning.defaultEffort } }
-      : {}),
+  const result: Model = { ...model, hasCustomPricing: row.pricing != null }
+  if (model.reasoning && row.reasoning?.defaultEffort !== undefined) {
+    result.reasoning = { ...model.reasoning, defaultEffort: row.reasoning.defaultEffort }
+  }
+  return Object.assign(result, {
     userDefaultReasoningEffort: row.reasoning?.defaultEffort,
     id: createUniqueModelId(row.providerId, row.modelId),
     providerId: row.providerId,
@@ -495,7 +494,7 @@ function applyStoredModelState(model: Model, row: UserModelRow): Model {
     isHidden: row.isHidden,
     isDeprecated: row.isDeprecated,
     notes: row.notes ?? undefined
-  }
+  })
 }
 
 function createPresetFallback(
@@ -857,12 +856,10 @@ class ModelService {
             declaredReasoning: model.capabilities.includes(MODEL_CAPABILITY.REASONING)
           })
         }
-        if (reasoning)
-          updates.reasoning = {
-            ...reasoning,
-            ...(row.reasoning?.defaultEffort !== undefined ? { defaultEffort: row.reasoning.defaultEffort } : {})
-          }
-        else if (model.reasoning) updates.reasoning = undefined
+        if (reasoning) {
+          updates.reasoning = { ...reasoning }
+          if (row.reasoning?.defaultEffort !== undefined) updates.reasoning.defaultEffort = row.reasoning.defaultEffort
+        } else if (model.reasoning) updates.reasoning = undefined
         return Object.keys(updates).length > 0 ? { ...model, ...updates } : model
       } catch (error) {
         // A registry-lookup failure must not silently strip a model's

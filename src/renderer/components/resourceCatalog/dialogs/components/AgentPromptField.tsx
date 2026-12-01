@@ -32,7 +32,7 @@ const logger = loggerService.withContext('AgentPromptField')
 const PREVIEW_DEBOUNCE_MS = 300
 const fixedTextClassName = 'whitespace-pre-wrap break-words font-mono text-[11px] text-muted-foreground leading-5'
 
-const BLOCK_TITLES: Record<string, string> = {
+const BLOCK_TITLES = {
   cwd: 'agent.toolPermission.workingDirectory',
   agent_identity: 'library.config.agent.prompt.block.agent_identity',
   project_context: 'library.config.agent.prompt.block.project_context',
@@ -46,15 +46,17 @@ const BLOCK_TITLES: Record<string, string> = {
   memories: 'library.config.agent.prompt.block.memories',
   citations: 'library.config.agent.prompt.block.citations',
   language: 'library.config.agent.prompt.block.language'
-}
+} as const satisfies Record<string, string>
+const BLOCK_TITLE_BY_KEY = new Map<string, string>(Object.entries(BLOCK_TITLES))
 /** What keeps each live or setting block current. */
-const BLOCK_CAPTIONS: Record<string, string> = {
+const BLOCK_CAPTIONS = {
   agent_identity: 'library.config.agent.prompt.caption.agent_identity',
   project_context: 'library.config.agent.prompt.caption.project_context',
   skills: 'library.config.agent.prompt.caption.skills',
   workspace_system: 'library.config.agent.prompt.caption.workspace_system',
   language: 'library.config.agent.prompt.caption.language'
-}
+} as const satisfies Record<string, string>
+const BLOCK_CAPTION_BY_KEY = new Map<string, string>(Object.entries(BLOCK_CAPTIONS))
 
 /** Everything besides the instructions that changes the assembled prompt. */
 export type AgentPromptDraft = Omit<AgentSystemPromptDraft, 'instructions' | 'language'> & {
@@ -107,10 +109,12 @@ function useAgentPromptPreview(draft: AgentPromptDraft, instructions: string, li
     sessionId,
     agentType,
     claudeCodeNativePromptEnabled,
-    ...(language === undefined ? {} : { language }),
     skillIds,
     disabledTools,
     knowledgeBaseIds
+  }
+  if (language !== undefined) {
+    request.language = language
   }
   // The assembly only depends on whether instructions exist; their text sits in the editable slot.
   const requestKey = JSON.stringify([request, Boolean(instructions.trim())])
@@ -187,7 +191,7 @@ function useResolvedAgentInstructions(
 
 /** The title key of a prompt block, for a page header that shows one block. */
 export function getPromptBlockTitleKey(key: string): string | undefined {
-  return BLOCK_TITLES[key]
+  return BLOCK_TITLE_BY_KEY.get(key)
 }
 
 /**
@@ -293,7 +297,7 @@ export function AgentPromptField({
     const editable = Boolean(overrides) && isEditablePromptSection(opened.key)
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-3">
-        {backButton(t(BLOCK_TITLES[opened.key] ?? '') || opened.key)}
+        {backButton(t(BLOCK_TITLE_BY_KEY.get(opened.key) ?? '') || opened.key)}
         {editable ? (
           <BlockEditor
             block={opened}
@@ -359,7 +363,8 @@ export function AgentPromptField({
           <div className="px-1 text-muted-foreground text-xs">{t('library.config.agent.prompt.runtime_sections')}</div>
           <div className="flex flex-col rounded-xl border border-border-subtle p-1">
             {others.map((block) => {
-              const label = BLOCK_TITLES[block.key] ? t(BLOCK_TITLES[block.key]) : block.key
+              const titleKey = BLOCK_TITLE_BY_KEY.get(block.key)
+              const label = titleKey ? t(titleKey) : block.key
               // Only what the user needs to notice: their own edits, and blocks they cannot change here.
               const note =
                 overrideOf(block.key) !== undefined
@@ -412,7 +417,7 @@ export function AgentPromptField({
 /** Live data or a setting's output, shown as sent. */
 function BlockViewer({ block, action }: { block: AgentPromptBlockPreview; action?: ReactNode }) {
   const { t } = useTranslation()
-  const caption = BLOCK_CAPTIONS[block.key]
+  const caption = BLOCK_CAPTION_BY_KEY.get(block.key)
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       {caption || action ? (
@@ -459,10 +464,11 @@ function BlockEditor({
 }) {
   const { t } = useTranslation()
   const text = override ?? block.text
-  const label = BLOCK_TITLES[block.key] ? t(BLOCK_TITLES[block.key]) : block.key
+  const titleKey = BLOCK_TITLE_BY_KEY.get(block.key)
+  const label = titleKey ? t(titleKey) : block.key
   const status =
     override === undefined
-      ? t(BLOCK_CAPTIONS[block.key] ?? 'library.config.agent.prompt.summary.generated')
+      ? t(BLOCK_CAPTION_BY_KEY.get(block.key) ?? 'library.config.agent.prompt.summary.generated')
       : t(
           block.kind === 'guidance' ? 'library.config.agent.prompt.edited' : 'library.config.agent.prompt.edited_frozen'
         )

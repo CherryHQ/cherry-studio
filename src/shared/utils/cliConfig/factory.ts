@@ -1,4 +1,5 @@
 import type { EndpointType } from '@shared/data/types/model'
+import type { Serializable } from '@shared/types/serializable'
 import { formatApiHost } from '@shared/utils/api'
 
 import type { CliConfigAdapter } from './adapters'
@@ -11,14 +12,27 @@ import { asRecord, stringValue } from './values'
 const ENDPOINTS: EndpointType[] = ['anthropic-messages', 'openai-responses', 'openai-chat-completions']
 const LABEL_PREFIX = '[Cherry Studio] '
 
-function modelEntries(config: Record<string, any>): Record<string, any>[] {
+type FactoryConfigObject = Record<string, Serializable>
+
+interface FactoryCustomModelEntry {
+  model: string
+  displayName: string
+  baseUrl: string
+  apiKey: string
+  provider: 'anthropic' | 'openai' | 'generic-chat-completion-api'
+  maxOutputTokens?: number
+  maxContextLimit?: number
+}
+
+function modelEntries(config: FactoryConfigObject): FactoryConfigObject[] {
   if (config.customModels === undefined) return []
   if (!Array.isArray(config.customModels))
     throw new CliConfigError('code.cli_config.invalid_model_list', { tool: 'Droid', field: 'customModels' })
-  return config.customModels
+  // SAFETY: Checked customModels JSONC array items are objects validated per field by callers.
+  return config.customModels as FactoryConfigObject[]
 }
 
-function managed(entry: Record<string, any>): boolean {
+function managed(entry: FactoryConfigObject): boolean {
   return typeof entry.displayName === 'string' && entry.displayName.startsWith(LABEL_PREFIX)
 }
 
@@ -42,7 +56,7 @@ export const factoryAdapter: CliConfigAdapter = {
     if (retained.some((entry) => entry.model === model)) {
       throw new CliConfigError('code.cli_config.model_conflict', { tool: 'Droid' })
     }
-    const entry = {
+    const entry: FactoryCustomModelEntry = {
       model,
       displayName: `${LABEL_PREFIX}${modelLabel ?? model}`,
       baseUrl,
@@ -52,10 +66,10 @@ export const factoryAdapter: CliConfigAdapter = {
           ? 'anthropic'
           : endpoint === 'openai-responses'
             ? 'openai'
-            : 'generic-chat-completion-api',
-      ...(modelRecord?.maxOutputTokens ? { maxOutputTokens: modelRecord.maxOutputTokens } : {}),
-      ...(modelRecord?.maxInputTokens ? { maxContextLimit: modelRecord.maxInputTokens } : {})
+            : 'generic-chat-completion-api'
     }
+    if (modelRecord?.maxOutputTokens) entry.maxOutputTokens = modelRecord.maxOutputTokens
+    if (modelRecord?.maxInputTokens) entry.maxContextLimit = modelRecord.maxInputTokens
     return [
       makeDraftFile(
         'factory-settings',

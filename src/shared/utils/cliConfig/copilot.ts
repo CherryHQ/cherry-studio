@@ -1,5 +1,6 @@
 import { MODEL_CAPABILITY, type EndpointType } from '@shared/data/types/model'
 import { CodeCli } from '@shared/types/codeCli'
+import type { Serializable } from '@shared/types/serializable'
 import { formatApiHost } from '@shared/utils/api'
 
 import type { CliConfigAdapter } from './adapters'
@@ -12,11 +13,41 @@ import { cliProviderKeyName, stringValue } from './values'
 
 const ENDPOINTS: EndpointType[] = ['anthropic-messages', 'openai-responses', 'openai-chat-completions']
 
-function entries(config: Record<string, any>, key: 'providers' | 'models'): Record<string, any>[] {
-  if (config[key] === undefined) return []
-  if (!Array.isArray(config[key]))
+type CopilotConfigObject = Record<string, Serializable>
+
+interface CopilotProviderEntry {
+  name: string
+  baseUrl: string
+  apiKey: string
+  type: 'anthropic' | 'openai'
+  wireApi: 'responses' | 'completions'
+  headers?: Record<string, string>
+}
+
+interface CopilotModelEntry {
+  id: string
+  provider: string
+  name: string
+  modelId?: string
+  maxContextWindowTokens?: number
+  maxPromptTokens?: number
+  maxOutputTokens?: number
+  capabilities?: {
+    supports: {
+      toolCalls: boolean
+      streaming: boolean
+      vision: boolean
+    }
+  }
+}
+
+function entries(config: CopilotConfigObject, key: 'providers' | 'models'): CopilotConfigObject[] {
+  const list = config[key]
+  if (list === undefined) return []
+  if (!Array.isArray(list))
     throw new CliConfigError('code.cli_config.invalid_model_list', { tool: 'Copilot', field: key })
-  return config[key]
+  // SAFETY: Checked array entries in providers/models JSONC are objects validated per field by callers.
+  return list as CopilotConfigObject[]
 }
 
 function managed(name: unknown): name is string {
@@ -41,45 +72,41 @@ export const copilotAdapter: CliConfigAdapter = {
     const read = await readConfigFilesForDraft(reader, ['copilot-settings', 'copilot-providers'], args.files)
     const registry = readAndParseDraftFile('copilot-providers', parseJsonOrThrow, args.files, read)
     const settings = readAndParseDraftFile('copilot-settings', parseJsonOrThrow, args.files, read)
+    const providerEntry: CopilotProviderEntry = {
+      name,
+      baseUrl,
+      apiKey,
+      type: endpoint === 'anthropic-messages' ? 'anthropic' : 'openai',
+      wireApi: endpoint === 'openai-responses' ? 'responses' : 'completions'
+    }
+    if (provider.settings?.extraHeaders) providerEntry.headers = provider.settings.extraHeaders
+
+    const modelEntry: CopilotModelEntry = {
+      id: model,
+      provider: name,
+      name: modelLabel ?? model
+    }
+    if (modelRecord?.apiModelId) modelEntry.modelId = modelRecord.apiModelId
+    if (modelRecord?.contextWindow) modelEntry.maxContextWindowTokens = modelRecord.contextWindow
+    if (modelRecord?.maxInputTokens) modelEntry.maxPromptTokens = modelRecord.maxInputTokens
+    if (modelRecord?.maxOutputTokens) modelEntry.maxOutputTokens = modelRecord.maxOutputTokens
+    if (modelRecord) {
+      modelEntry.capabilities = {
+        supports: {
+          toolCalls: modelRecord.capabilities.includes(MODEL_CAPABILITY.FUNCTION_CALL),
+          streaming: modelRecord.supportsStreaming,
+          vision: !!modelRecord.inputModalities?.includes('image')
+        }
+      }
+    }
+
     return [
       makeDraftFile(
         'copilot-providers',
         renderJsonFile({
           ...registry,
-          providers: [
-            ...entries(registry, 'providers').filter((entry) => !managed(entry.name)),
-            {
-              name,
-              baseUrl,
-              apiKey,
-              type: endpoint === 'anthropic-messages' ? 'anthropic' : 'openai',
-              wireApi: endpoint === 'openai-responses' ? 'responses' : 'completions',
-              ...(provider.settings?.extraHeaders ? { headers: provider.settings.extraHeaders } : {})
-            }
-          ],
-          models: [
-            ...entries(registry, 'models').filter((entry) => !managed(entry.provider)),
-            {
-              id: model,
-              provider: name,
-              name: modelLabel ?? model,
-              ...(modelRecord?.apiModelId ? { modelId: modelRecord.apiModelId } : {}),
-              ...(modelRecord?.contextWindow ? { maxContextWindowTokens: modelRecord.contextWindow } : {}),
-              ...(modelRecord?.maxInputTokens ? { maxPromptTokens: modelRecord.maxInputTokens } : {}),
-              ...(modelRecord?.maxOutputTokens ? { maxOutputTokens: modelRecord.maxOutputTokens } : {}),
-              ...(modelRecord
-                ? {
-                    capabilities: {
-                      supports: {
-                        toolCalls: modelRecord.capabilities.includes(MODEL_CAPABILITY.FUNCTION_CALL),
-                        streaming: modelRecord.supportsStreaming,
-                        vision: !!modelRecord.inputModalities?.includes('image')
-                      }
-                    }
-                  }
-                : {})
-            }
-          ]
+          providers: [...entries(registry, 'providers').filter((entry) => !managed(entry.name)), providerEntry],
+          models: [...entries(registry, 'models').filter((entry) => !managed(entry.provider)), modelEntry]
         }),
         read
       ),

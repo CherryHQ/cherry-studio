@@ -126,9 +126,11 @@ export class WebMcpTools {
       if (size > MAX_METADATA) break
       tools.push(tool)
     }
+    const capability = this.capability
+    const metadata: { capability: typeof capability; reason?: string } = { capability }
+    if (this.capability === 'unsupported') metadata.reason = 'Native WebMCP is unavailable in this document.'
     return {
-      capability: this.capability,
-      ...(this.capability === 'unsupported' ? { reason: 'Native WebMCP is unavailable in this document.' } : {}),
+      ...metadata,
       tools: this.capability === 'cdp' ? tools : [],
       truncated: this.truncated || tools.length < this.tools.size
     }

@@ -176,11 +176,12 @@ export function createSidebarShortcutTarget(
   resourceId: string,
   activationId?: string
 ): SidebarShortcutTarget {
-  return {
+  const target: SidebarShortcutTarget = {
     kind: 'resource',
-    locator: { providerId, resourceId },
-    ...(activationId === undefined ? {} : { activationId })
+    locator: { providerId, resourceId }
   }
+  if (activationId !== undefined) target.activationId = activationId
+  return target
 }
 
 const LEGACY_PROVIDER_BY_TYPE = {
@@ -216,14 +217,14 @@ function normalizeKnownSidebarShortcut(value: StoredSidebarItem): SidebarShortcu
   if (value.type === 'shortcut') {
     if (!isSidebarShortcutTarget(value.target)) return undefined
     if (RETIRED_SIDEBAR_SHORTCUT_PROVIDER_IDS.has(value.target.locator.providerId)) return undefined
-    return {
+    const item: SidebarShortcutItem = {
       type: 'shortcut',
       id: createSidebarShortcutId(value.target),
-      target: value.target,
-      ...(typeof value.fallbackLabel === 'string' && value.fallbackLabel.length > 0
-        ? { fallbackLabel: value.fallbackLabel }
-        : {})
+      target: value.target
     }
+    if (typeof value.fallbackLabel === 'string' && value.fallbackLabel.length > 0)
+      item.fallbackLabel = value.fallbackLabel
+    return item
   }
 
   if (typeof value.type !== 'string' || !Object.hasOwn(LEGACY_PROVIDER_BY_TYPE, value.type)) return undefined
@@ -232,14 +233,14 @@ function normalizeKnownSidebarShortcut(value: StoredSidebarItem): SidebarShortcu
 
   const providerId = LEGACY_PROVIDER_BY_TYPE[value.type as keyof typeof LEGACY_PROVIDER_BY_TYPE]
   const target = createSidebarShortcutTarget(providerId, value.id)
-  return {
+  const item: SidebarShortcutItem = {
     type: 'shortcut',
     id: createSidebarShortcutId(target),
-    target,
-    ...(typeof value.fallbackLabel === 'string' && value.fallbackLabel.length > 0
-      ? { fallbackLabel: value.fallbackLabel }
-      : {})
+    target
   }
+  if (typeof value.fallbackLabel === 'string' && value.fallbackLabel.length > 0)
+    item.fallbackLabel = value.fallbackLabel
+  return item
 }
 
 function isForwardCompatibleSidebarItem(value: StoredSidebarItem): boolean {
@@ -324,16 +325,9 @@ export function addSidebarShortcut(
         )
       : -1
   const insertIndex = chatIndex === -1 ? items.length : chatIndex + 1
-  return [
-    ...items.slice(0, insertIndex),
-    {
-      type: 'shortcut',
-      id,
-      target,
-      ...(fallbackLabel ? { fallbackLabel } : {})
-    },
-    ...items.slice(insertIndex)
-  ]
+  const item: SidebarShortcutItem = { type: 'shortcut', id, target }
+  if (fallbackLabel) item.fallbackLabel = fallbackLabel
+  return [...items.slice(0, insertIndex), item, ...items.slice(insertIndex)]
 }
 
 export function removeSidebarShortcut(

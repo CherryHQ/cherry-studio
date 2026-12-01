@@ -47,15 +47,18 @@ export function bindPiContextUsage(
           }
         }
       }
+      const base = {
+        model,
+        revision: model,
+        contextWindow: reading.contextWindow,
+        basis: 'current-context' as const
+      }
       return {
         status: 'confirmed',
-        value: {
-          model,
-          revision: model,
-          contextWindow: reading.contextWindow,
-          basis: 'current-context',
-          ...(reading.tokens === null ? {} : { used: { tokens: reading.tokens, precision: 'estimated' } })
-        }
+        value:
+          reading.tokens === null
+            ? base
+            : { ...base, used: { tokens: reading.tokens, precision: 'estimated' as const } }
       }
     }
   }

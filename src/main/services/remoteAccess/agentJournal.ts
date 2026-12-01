@@ -32,7 +32,7 @@ import type {
 } from '@main/ai/streamManager'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
-import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import type { CherryMessagePart, CherryUIMessage, MessageStats } from '@shared/data/types/message'
 
 import {
   contentOf,
@@ -459,16 +459,12 @@ export class SessionJournal {
           }
         : projected
     const previous = this.projection.parts[part.partId]
-    if (
-      previous &&
-      textOf(previous) === text &&
-      isDeepStrictEqual(previous, {
-        ...part,
-        revision: previous.revision,
-        ...('content' in previous ? { content: previous.content } : {})
-      })
-    ) {
-      return
+    if (previous && textOf(previous) === text) {
+      const candidate = { ...part, revision: previous.revision }
+      if ('content' in previous) Object.assign(candidate, { content: previous.content })
+      if (isDeepStrictEqual(previous, candidate)) {
+        return
+      }
     }
     if (text.length > INLINE_TEXT_LIMIT) this.pins.set(`${part.partId}:${part.revision}`, utf8(text))
     if (previous) this.append({ kind: 'part.replaced', payload: { messageId, baseRevision: previous.revision, part } })
@@ -678,12 +674,12 @@ export class SessionJournal {
               'host'
             )
     const stored = saved ? agentSessionMessageService.getSessionMessage(this.sessionId, messageId) : undefined
-    const stats = stored
-      ? stored.stats
-      : {
-          ...result.finalMessage?.metadata?.stats,
-          ...(result.runtimeTiming ? { runtimeTiming: result.runtimeTiming } : {})
-        }
+    let stats: MessageStats | null | undefined
+    if (stored) stats = stored.stats
+    else {
+      stats = { ...result.finalMessage?.metadata?.stats }
+      if (result.runtimeTiming) stats.runtimeTiming = result.runtimeTiming
+    }
     const model = toMessageModel(
       stored ?? {
         modelId: result.modelId ?? result.finalMessage?.metadata?.modelId,
@@ -693,34 +689,36 @@ export class SessionJournal {
     const usage = toMessageUsage(stats)
     const status = result.status === 'success' ? 'completed' : result.status === 'paused' ? 'cancelled' : 'failed'
     const message = this.projection.messages[messageId]
-    if (message)
+    if (message) {
+      const updated = { ...message, revision: this.next() }
+      if (usage) updated.usage = usage
+      if (model) updated.model = model
+      updated.status = result.status === 'error' ? 'error' : result.status === 'paused' ? 'paused' : 'success'
+      if (failure) updated.failure = failure
       this.append({
         kind: 'message.updated',
         payload: {
           baseRevision: message.revision,
-          message: {
-            ...message,
-            revision: this.next(),
-            ...(usage ? { usage } : {}),
-            ...(model ? { model } : {}),
-            status: result.status === 'error' ? 'error' : result.status === 'paused' ? 'paused' : 'success',
-            ...(failure ? { failure } : {})
-          }
+          message: updated
         }
       })
+    }
+    const executionUpdate: Extract<AgentEvent, { kind: 'execution.updated' }>['payload'] = {
+      executionId: execution.executionId,
+      status,
+      messageId,
+      durable: Boolean(saved)
+    }
+    if (saved)
+      executionUpdate.history = { messageRevision: saved.messageRevision, historyRevision: saved.historyRevision }
+    if (persistenceFailure) executionUpdate.persistenceFailure = persistenceFailure
+    if (failure) {
+      executionUpdate.failure = failure
+      executionUpdate.error = { reason: 'INTERNAL', message: safeSlice(failure.message, 512) }
+    }
     this.append({
       kind: 'execution.updated',
-      payload: {
-        executionId: execution.executionId,
-        status,
-        messageId,
-        durable: Boolean(saved),
-        ...(saved
-          ? { history: { messageRevision: saved.messageRevision, historyRevision: saved.historyRevision } }
-          : {}),
-        ...(persistenceFailure ? { persistenceFailure } : {}),
-        ...(failure ? { failure, error: { reason: 'INTERNAL', message: safeSlice(failure.message, 512) } } : {})
-      }
+      payload: executionUpdate
     })
     const committed = saved ? this.commitHistory() : new Set<string>()
     if (saved) committed.add(saved.messageId)
@@ -783,11 +781,12 @@ export class SessionJournal {
     const messages = agentSessionMessageService
       .listSessionMessages(this.sessionId, { limit: 50 })
       .items.filter((message) => Date.parse(message.updatedAt) > previous)
+    const history: Omit<Extract<AgentEvent, { kind: 'history.committed' }>['payload'], 'messages'> = { historyRevision }
+    if (this.execution) history.executionId = this.execution.executionId
     this.append({
       kind: 'history.committed',
       payload: {
-        historyRevision,
-        ...(this.execution ? { executionId: this.execution.executionId } : {}),
+        ...history,
         messages: messages.map((message) => ({ messageId: message.id, revision: revisionOf(message.updatedAt) }))
       }
     })
@@ -813,14 +812,15 @@ export class SessionJournal {
 
   private setStatus(execution: LiveExecution, status: AgentExecution['status']): void {
     execution.status = status
+    const update: Extract<AgentEvent, { kind: 'execution.updated' }>['payload'] = {
+      executionId: execution.executionId,
+      status,
+      durable: false
+    }
+    if (execution.messageId) update.messageId = execution.messageId
     this.append({
       kind: 'execution.updated',
-      payload: {
-        executionId: execution.executionId,
-        status,
-        durable: false,
-        ...(execution.messageId ? { messageId: execution.messageId } : {})
-      }
+      payload: update
     })
   }
 

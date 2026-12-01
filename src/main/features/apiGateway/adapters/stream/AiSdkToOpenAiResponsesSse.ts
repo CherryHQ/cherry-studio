@@ -33,13 +33,22 @@ const logger = loggerService.withContext('AiSdkToOpenAiResponsesSse')
  * Use SDK types for events
  */
 type Response = OpenAI.Responses.Response
+
 type ResponseStreamEvent = OpenAI.Responses.ResponseStreamEvent
+
 type ResponseUsage = OpenAI.Responses.ResponseUsage
+
 type ResponseStatus = OpenAI.Responses.ResponseStatus
 type ResponseOutputText = OpenAI.Responses.ResponseOutputText
 type ResponseOutputMessage = OpenAI.Responses.ResponseOutputMessage
+type PhasedResponseOutputMessage = ResponseOutputMessage & { phase?: 'commentary' | 'final_answer' }
+
 type ResponseFunctionToolCall = OpenAI.Responses.ResponseFunctionToolCall
+
+type NamespacedResponseFunctionToolCall = ResponseFunctionToolCall & { namespace?: string }
+
 type ResponseOutputItem = OpenAI.Responses.ResponseOutputItem
+
 type ResponseReasoningItem = OpenAI.Responses.ResponseReasoningItem
 
 /**
@@ -155,8 +164,7 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
   /**
    * Build base response object for streaming events.
    * Returns a partial response with only the fields needed for streaming.
-   * Cast to Response for SDK compatibility - streaming events intentionally
-   * omit fields that are not available until completion.
+   * The gateway emits its supported fields rather than the full SDK response.
    */
   private buildBaseResponse(status: ResponseStatus = 'in_progress'): PartialStreamingResponse {
     return {
@@ -177,26 +185,28 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
    * them — an absent breakdown stays absent rather than serializing as an explicit 0.
    */
   private buildUsage(): StreamingUsage {
-    return {
+    const usage: StreamingUsage = {
       input_tokens: this.state.inputTokens,
       output_tokens: this.state.outputTokens,
-      total_tokens: this.state.inputTokens + this.state.outputTokens,
-      ...(this.state.cacheReadTokens !== undefined || this.state.cacheWriteTokens !== undefined
-        ? {
-            input_tokens_details: {
-              ...(this.state.cacheReadTokens !== undefined ? { cached_tokens: this.state.cacheReadTokens } : {}),
-              ...(this.state.cacheWriteTokens !== undefined ? { cache_write_tokens: this.state.cacheWriteTokens } : {})
-            }
-          }
-        : {}),
-      ...(this.state.reasoningTokens !== undefined
-        ? { output_tokens_details: { reasoning_tokens: this.state.reasoningTokens } }
-        : {})
+      total_tokens: this.state.inputTokens + this.state.outputTokens
     }
+    if (this.state.cacheReadTokens !== undefined || this.state.cacheWriteTokens !== undefined) {
+      const inputDetails: NonNullable<StreamingUsage['input_tokens_details']> = {}
+      if (this.state.cacheReadTokens !== undefined) inputDetails.cached_tokens = this.state.cacheReadTokens
+      if (this.state.cacheWriteTokens !== undefined) inputDetails.cache_write_tokens = this.state.cacheWriteTokens
+      usage.input_tokens_details = inputDetails
+    }
+
+    if (this.state.reasoningTokens !== undefined) {
+      usage.output_tokens_details = { reasoning_tokens: this.state.reasoningTokens }
+    }
+
+    return usage
   }
 
   private buildIncompleteDetails(): Response['incomplete_details'] {
     const reason = this.finishReason
+
     return reason === 'max_output_tokens' || reason === 'content_filter' ? { reason } : null
   }
 
@@ -206,7 +216,7 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
 
   /**
    * Build base response and cast to Response for event emission.
-   * This is safe because streaming consumers expect partial data.
+   * SDK event declarations require the complete response despite this gateway's subset.
    */
   private buildResponseForEvent(status: ResponseStatus = 'in_progress'): Response {
     return this.buildBaseResponse(status) as Response
@@ -225,6 +235,7 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
       response: this.buildResponseForEvent('in_progress'),
       sequence_number: this.nextSequence()
     }
+
     this.emit(createdEvent)
 
     // Emit response.in_progress
@@ -233,6 +244,7 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
       response: this.buildResponseForEvent('in_progress'),
       sequence_number: this.nextSequence()
     }
+
     this.emit(inProgressEvent)
   }
 
@@ -251,17 +263,18 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
       phase
     }
     this.textItems.set(id, item)
+    const addedMessage: PhasedResponseOutputMessage = {
+      type: 'message',
+      id: item.id,
+      status: 'in_progress',
+      role: 'assistant',
+      content: []
+    }
+    if (phase) addedMessage.phase = phase
     this.emit({
       type: 'response.output_item.added',
       output_index: outputIndex,
-      item: {
-        type: 'message',
-        id: item.id,
-        status: 'in_progress',
-        role: 'assistant',
-        content: [],
-        ...(phase && { phase })
-      },
+      item: addedMessage,
       sequence_number: this.nextSequence()
     })
     this.emit({
@@ -308,6 +321,7 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
 
       case 'reasoning-end':
         this.ensureReasoningItem(chunk.providerMetadata)
+
         // Native summary parts share one item; the final part supplies its encrypted content.
         if (!this.reasoning?.native) this.closeReasoningItem()
         break
@@ -334,6 +348,7 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
         break
 
       case 'message-metadata':
+        // SAFETY: Gateway usage comes from the AI SDK observer's MessageStats projection; stream listeners erase its metadata type without changing the payload.
         this.applyUsageMetadata(chunk.messageMetadata as GatewayUsageMetadata | undefined)
         break
 
@@ -351,14 +366,18 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
   /** Track cumulative usage from the `message-metadata` projection. */
   private applyUsageMetadata(metadata: GatewayUsageMetadata | undefined): void {
     if (!metadata) return
+
     if (metadata.stats?.inputTokens !== undefined) this.state.inputTokens = metadata.stats.inputTokens
+
     if (metadata.stats?.outputTokens !== undefined) this.state.outputTokens = metadata.stats.outputTokens
+
     if (metadata.stats?.inputTokenDetails?.cacheReadTokens !== undefined) {
       this.state.cacheReadTokens = metadata.stats.inputTokenDetails.cacheReadTokens
     }
     if (metadata.stats?.inputTokenDetails?.cacheWriteTokens !== undefined) {
       this.state.cacheWriteTokens = metadata.stats.inputTokenDetails.cacheWriteTokens
     }
+
     if (metadata.stats?.outputTokenDetails?.reasoningTokens !== undefined) {
       this.state.reasoningTokens = metadata.stats.outputTokenDetails.reasoningTokens
     }
@@ -419,14 +438,14 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
       part,
       sequence_number: this.nextSequence()
     })
-    const message: ResponseOutputMessage = {
+    const message: PhasedResponseOutputMessage = {
       type: 'message',
       id: item.id,
       role: 'assistant',
       status,
-      content: [part],
-      ...(phase && { phase })
+      content: [part]
     }
+    if (phase) message.phase = phase
     this.outputItems.set(item.outputIndex, message)
     this.emit({
       type: 'response.output_item.done',
@@ -467,9 +486,12 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
   private ensureReasoningItem(metadata?: ProviderMetadata, hasText = false): void {
     const native = metadata?.openai ?? metadata?.azure ?? metadata?.xai
     const itemId = typeof native?.itemId === 'string' ? native.itemId : undefined
+
     const encryptedContent =
       typeof native?.reasoningEncryptedContent === 'string' ? native.reasoningEncryptedContent : undefined
+
     if (itemId && this.reasoning && this.reasoning.itemId !== itemId) this.closeReasoningItem()
+
     if (!this.reasoning && (hasText || itemId || encryptedContent)) {
       this.closeEndedTextItems()
       const outputIndex = this.nextOutputIndex++
@@ -544,6 +566,7 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
       ...(encryptedContent !== undefined && { encrypted_content: encryptedContent }),
       status: 'completed'
     }
+
     this.outputItems.set(outputIndex, item)
     this.emit({
       type: 'response.output_item.done',
@@ -580,15 +603,16 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
   }
 
   private toolItem(call: ToolCallState, status: ResponseFunctionToolCall['status']): ResponseFunctionToolCall {
-    return {
+    const item: NamespacedResponseFunctionToolCall = {
       type: 'function_call',
       id: call.itemId,
       call_id: call.callId,
       name: call.name,
-      ...(call.namespace ? { namespace: call.namespace } : {}),
       arguments: call.arguments,
       status
     }
+    if (call.namespace) item.namespace = call.namespace
+    return item
   }
 
   private appendToolArguments(toolCallId: string, delta: string): void {
@@ -640,6 +664,7 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
    * Handle finish event
    */
   private handleFinish(chunk: { finishReason?: FinishReason; messageMetadata?: unknown }): void {
+    // SAFETY: Gateway metadata is the observer-owned MessageStats projection or absent; the listener interface erases that type.
     this.applyUsageMetadata(chunk.messageMetadata as GatewayUsageMetadata | undefined)
 
     switch (chunk.finishReason) {
@@ -670,6 +695,7 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
     // open and never reach `output[]`.
     this.closeReasoningItem()
     const status = this.terminalStatus()
+
     for (const [id, item] of this.textItems) this.closeTextItem(id, item, status)
 
     const terminalEvent: ResponseStreamEvent = {
@@ -680,12 +706,12 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
       },
       sequence_number: this.nextSequence()
     }
+
     this.emit(terminalEvent)
   }
 
   /**
-   * Build a complete Response object for non-streaming responses.
-   * Returns a partial response cast to Response type.
+   * Build the gateway's response subset for non-streaming output.
    */
   buildNonStreamingResponse(): Response {
     const partialResponse: PartialStreamingResponse = {

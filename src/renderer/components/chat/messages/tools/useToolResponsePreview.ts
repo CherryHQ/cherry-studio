@@ -20,11 +20,14 @@ export function useToolOutputReference(response: unknown, toolCallId?: string): 
     if (isDeferredToolOutput(response)) return response
     if (isPersistedToolOutput(response) && topicId && scopeMessageId && toolCallId) {
       const ref = response.$persistedToolOutput
-      return {
+      const deferred: DeferredToolOutput = {
         $deferredToolResult: { topicId, messageId: scopeMessageId, toolCallId },
-        excerpt: envelopeDisplayExcerpt(ref),
-        ...(ref.shape === 'entities' ? { skeleton: ref.skeleton } : {})
+        excerpt: envelopeDisplayExcerpt(ref)
       }
+      if (ref.shape === 'entities') {
+        deferred.skeleton = ref.skeleton
+      }
+      return deferred
     }
     return undefined
   }, [response, scopeMessageId, toolCallId, topicId])

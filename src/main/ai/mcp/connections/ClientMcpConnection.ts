@@ -8,6 +8,7 @@ import {
   Client,
   CLIENT_CAPABILITIES_META_KEY,
   type ClientOptions,
+  type ClientCapabilities,
   type ConnectOptions,
   type CreateMessageRequestParamsBase,
   type GetPromptRequest,
@@ -215,11 +216,10 @@ export class ClientMcpConnection implements McpConnection {
   private async recoverCatalogSubscription(): Promise<void> {
     if (this.era !== 'modern') return
     const capabilities = this.serverCapabilities
-    const filter = {
-      ...(capabilities?.tools?.listChanged ? { toolsListChanged: true } : {}),
-      ...(capabilities?.prompts?.listChanged ? { promptsListChanged: true } : {}),
-      ...(capabilities?.resources?.listChanged ? { resourcesListChanged: true } : {})
-    }
+    const filter: NonNullable<Parameters<typeof this.client.listen>[0]> = {}
+    if (capabilities?.tools?.listChanged) filter.toolsListChanged = true
+    if (capabilities?.prompts?.listChanged) filter.promptsListChanged = true
+    if (capabilities?.resources?.listChanged) filter.resourcesListChanged = true
     if (!Object.keys(filter).length) return
     const signal = this.subscriptionAbort.signal
     let subscription = this.client.autoOpenedSubscription
@@ -318,18 +318,20 @@ export class ClientMcpConnection implements McpConnection {
   private paramsWithLogLevel<T extends { _meta?: Record<string, unknown> }>(params: T): T {
     if (this.era !== 'modern') return params
     const context = this.interactionStorage.getStore()?.context
-    return {
-      ...params,
+    const result = { ...params }
+    let metadata = {}
+    if (typeof params._meta === 'object' && params._meta !== null) metadata = { ...params._meta }
+    const capabilities: ClientCapabilities = {}
+    if (context?.requestElicitation) capabilities.elicitation = { form: {}, url: {} }
+    if (context?.model && context.sample) capabilities.sampling = {}
+    if (context?.roots && context.requestRoots) capabilities.roots = {}
+    return Object.assign(result, {
       _meta: {
-        ...(typeof params._meta === 'object' && params._meta !== null ? params._meta : {}),
+        ...metadata,
         [LOG_LEVEL_META_KEY]: 'info',
-        [CLIENT_CAPABILITIES_META_KEY]: {
-          ...(context?.requestElicitation ? { elicitation: { form: {}, url: {} } } : {}),
-          ...(context?.model && context.sample ? { sampling: {} } : {}),
-          ...(context?.roots && context.requestRoots ? { roots: {} } : {})
-        }
+        [CLIENT_CAPABILITIES_META_KEY]: capabilities
       }
-    }
+    })
   }
 
   private get supportsSkills(): boolean {

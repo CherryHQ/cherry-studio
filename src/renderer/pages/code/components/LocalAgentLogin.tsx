@@ -46,7 +46,7 @@ import {
   type LocalAgentModelCatalog
 } from '@shared/ai/localAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
-import type { OutputFor } from '@shared/ipc/types'
+import type { InputFor, OutputFor } from '@shared/ipc/types'
 
 const loginIcons = { browser: CircleUserRound, enterprise: Building2, 'api-key': KeyRound, cloud: Cloud }
 
@@ -109,17 +109,20 @@ export function LocalAgentLogin({
   const account = preset?.account
   const methods: readonly LocalAgentAuthMethod[] | undefined =
     account?.methods ?? authMethods ?? (discovered?.signature === signature ? discovered.methods : undefined)
-  const methodNames: Record<string, Record<string, string>> = {
-    'codebuddy-code': {
-      iOA: 'iOA',
-      external: 'Google / GitHub',
-      internal: t('agent.channels.wechat.title'),
-      selfhosted: t('local_agents.auth_enterprise_domain')
-    },
-    opencode: { 'opencode-login': `OpenCode · ${t('local_agents.sign_in')}` },
-    kilo: { 'kilo-login': `Kilo · ${t('local_agents.sign_in')}` },
-    hermes: { custom: t('local_agents.auth_runtime_credentials') }
-  }
+  const methodNames = new Map<string, Map<string, string>>([
+    [
+      'codebuddy-code',
+      new Map([
+        ['iOA', 'iOA'],
+        ['external', 'Google / GitHub'],
+        ['internal', t('agent.channels.wechat.title')],
+        ['selfhosted', t('local_agents.auth_enterprise_domain')]
+      ])
+    ],
+    ['opencode', new Map([['opencode-login', `OpenCode · ${t('local_agents.sign_in')}`]])],
+    ['kilo', new Map([['kilo-login', `Kilo · ${t('local_agents.sign_in')}`]])],
+    ['hermes', new Map([['custom', t('local_agents.auth_runtime_credentials')]])]
+  ])
   const loginMethod = (id: string | undefined) =>
     account?.methods?.find((method) => method.id === id) ?? preset?.auth?.methods.find((method) => method.id === id)
   const usableMethods = methods
@@ -132,7 +135,7 @@ export function LocalAgentLogin({
           : declared && 'clearEnv' in declared
             ? `${declared.name} · ${t('local_agents.sign_in')}`
             : declared?.name
-      return { ...method, name: name ?? methodNames[config.presetId ?? '']?.[method.id] ?? method.name }
+      return { ...method, name: name ?? methodNames.get(config.presetId ?? '')?.get(method.id) ?? method.name }
     })
   const cliOptions = preset?.cliLogin
   const providerLogin = !usableMethods?.length ? preset?.providerLogin : undefined
@@ -371,14 +374,15 @@ export function LocalAgentLogin({
     setBusy(true)
     setError(undefined)
     try {
-      const account = await ipcApi.request('ai.local_agents.authenticate', {
+      const authInput: InputFor<'ai.local_agents.authenticate'> = {
         requestId,
         config: nextConfig,
-        methodId,
-        ...(agent && { agentId: agent.id }),
-        ...(secret ? { secret } : {}),
-        ...(cliProvider ? { provider: cliProvider } : {})
-      })
+        methodId
+      }
+      if (agent) authInput.agentId = agent.id
+      if (secret) authInput.secret = secret
+      if (cliProvider) authInput.provider = cliProvider
+      const account = await ipcApi.request('ai.local_agents.authenticate', authInput)
       if (generation.current !== current) return
       request.current = undefined
       await onAuthenticated(nextConfig, account)

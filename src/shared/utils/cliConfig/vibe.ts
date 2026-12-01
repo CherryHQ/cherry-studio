@@ -1,4 +1,4 @@
-import { stringify } from 'smol-toml'
+import { stringify, type TomlTable } from 'smol-toml'
 
 import type { EndpointType } from '@shared/data/types/model'
 import { formatApiHost } from '@shared/utils/api'
@@ -21,11 +21,31 @@ import { cliProviderKeyName, stringValue } from './values'
 const ENDPOINTS: EndpointType[] = ['anthropic-messages', 'openai-responses', 'openai-chat-completions']
 const API_KEY_ENV = 'CHERRY_VIBE_API_KEY'
 
-function entries(config: Record<string, any>, key: 'providers' | 'models'): Record<string, any>[] {
+type VibeProviderEntry = {
+  name: string
+  backend: 'generic'
+  api_style: 'anthropic' | 'openai-responses' | 'openai'
+  api_base: string
+  api_key_env_var: string
+  extra_headers?: Record<string, string>
+}
+
+type VibeModelEntry = {
+  name: string
+  provider: string
+  alias: string
+  display_name: string
+  max_context_length?: number
+  max_output_tokens?: number
+  supports_images?: boolean
+}
+
+function entries(config: TomlTable, key: 'providers' | 'models'): TomlTable[] {
   if (config[key] === undefined) return []
   if (!Array.isArray(config[key]))
     throw new CliConfigError('code.cli_config.invalid_model_list', { tool: 'Vibe', field: key })
-  return config[key]
+  // SAFETY: Checked array entries in providers/models TOML tables are objects validated per field by callers.
+  return config[key] as TomlTable[]
 }
 
 function managed(value: unknown): value is string {
@@ -48,43 +68,41 @@ export const vibeAdapter: CliConfigAdapter = {
     const envText = readDraftFileText('vibe-env', args.files, read)
     const env = parseDotenv(envText)
     env.set(API_KEY_ENV, apiKey)
+    const providerEntry: VibeProviderEntry = {
+      name,
+      backend: 'generic',
+      api_style:
+        endpoint === 'anthropic-messages'
+          ? 'anthropic'
+          : endpoint === 'openai-responses'
+            ? 'openai-responses'
+            : 'openai',
+      api_base:
+        endpoint === 'anthropic-messages'
+          ? resolveClaudeBaseUrl(provider)
+          : formatApiHost(provider.endpointConfigs?.[endpoint]?.baseUrl),
+      api_key_env_var: API_KEY_ENV
+    }
+    if (provider.settings?.extraHeaders) providerEntry.extra_headers = provider.settings.extraHeaders
+
+    const modelEntry: VibeModelEntry = {
+      name: model,
+      provider: name,
+      alias: name,
+      display_name: modelLabel ?? model
+    }
+    if (modelRecord?.contextWindow) modelEntry.max_context_length = modelRecord.contextWindow
+    if (modelRecord?.maxOutputTokens) modelEntry.max_output_tokens = modelRecord.maxOutputTokens
+    if (modelRecord) modelEntry.supports_images = !!modelRecord.inputModalities?.includes('image')
+
     return [
       makeDraftFile(
         'vibe-config',
         stringify({
           ...config,
           active_model: name,
-          providers: [
-            ...entries(config, 'providers').filter((entry) => !managed(entry.name)),
-            {
-              name,
-              backend: 'generic',
-              api_style:
-                endpoint === 'anthropic-messages'
-                  ? 'anthropic'
-                  : endpoint === 'openai-responses'
-                    ? 'openai-responses'
-                    : 'openai',
-              api_base:
-                endpoint === 'anthropic-messages'
-                  ? resolveClaudeBaseUrl(provider)
-                  : formatApiHost(provider.endpointConfigs?.[endpoint]?.baseUrl),
-              api_key_env_var: API_KEY_ENV,
-              ...(provider.settings?.extraHeaders ? { extra_headers: provider.settings.extraHeaders } : {})
-            }
-          ],
-          models: [
-            ...entries(config, 'models').filter((entry) => !managed(entry.provider)),
-            {
-              name: model,
-              provider: name,
-              alias: name,
-              display_name: modelLabel ?? model,
-              ...(modelRecord?.contextWindow ? { max_context_length: modelRecord.contextWindow } : {}),
-              ...(modelRecord?.maxOutputTokens ? { max_output_tokens: modelRecord.maxOutputTokens } : {}),
-              ...(modelRecord ? { supports_images: !!modelRecord.inputModalities?.includes('image') } : {})
-            }
-          ]
+          providers: [...entries(config, 'providers').filter((entry) => !managed(entry.name)), providerEntry],
+          models: [...entries(config, 'models').filter((entry) => !managed(entry.provider)), modelEntry]
         }),
         read
       ),

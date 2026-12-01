@@ -20,12 +20,22 @@ export function normalizeAntigravityModelPath(model: string): string {
   return `${providerId}:${apiModelId}`
 }
 
-export function antigravityGeminiSettings(settings: Record<string, unknown>) {
+type GeminiSettingValue =
+  | null
+  | boolean
+  | number
+  | string
+  | readonly GeminiSettingValue[]
+  | { readonly [key: string]: GeminiSettingValue | undefined }
+
+export function antigravityGeminiSettings(settings: Readonly<Record<string, GeminiSettingValue | undefined>>) {
   return JSON.stringify({ ...settings, modelProvider: 'gemini' }, null, 2) + '\n'
 }
 
 export function antigravityGeminiEnvironment(apiKey: string, baseUrl: string): Record<string, string> {
-  return { GEMINI_API_KEY: apiKey, ...(baseUrl ? { GOOGLE_GEMINI_BASE_URL: baseUrl } : {}) }
+  const entries: [string, string][] = [['GEMINI_API_KEY', apiKey]]
+  if (baseUrl) entries.push(['GOOGLE_GEMINI_BASE_URL', baseUrl])
+  return Object.fromEntries(entries)
 }
 
 export function antigravityTerminalArgs(geminiDir: string, model: string) {

@@ -48,14 +48,14 @@ function splitFileLocation(value: string): FileLinkTarget {
   const valid =
     [line, column, endLine].every((n) => n === undefined || (Number.isSafeInteger(n) && n > 0)) &&
     (endLine === undefined || endLine >= line)
-  return {
-    path: value.slice(0, match.index),
-    ...(valid
-      ? {
-          location: { line, ...(column === undefined ? {} : { column }), ...(endLine === undefined ? {} : { endLine }) }
-        }
-      : {})
+  const target: FileLinkTarget = { path: value.slice(0, match.index) }
+  if (valid) {
+    const location: FileLocation = { line }
+    if (column !== undefined) location.column = column
+    if (endLine !== undefined) location.endLine = endLine
+    target.location = location
   }
+  return target
 }
 
 export function parseInlineFileTarget(

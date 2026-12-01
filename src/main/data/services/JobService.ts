@@ -294,17 +294,13 @@ export class JobService {
           return [[scheduleId, { kind: 'terminal', status: 'cancelled', finishedAt: cancellingAt }]]
         }
         if (!terminal || !isTerminalJobStatus(terminal.status)) return []
-        return [
-          [
-            scheduleId,
-            {
-              kind: 'terminal',
-              status: terminal.status,
-              finishedAt: terminal.finishedAt,
-              ...(typeof terminal.outputKind === 'string' ? { outputKind: terminal.outputKind } : {})
-            }
-          ]
-        ]
+        const terminalState: JobScheduleRunState = {
+          kind: 'terminal',
+          status: terminal.status,
+          finishedAt: terminal.finishedAt
+        }
+        if (typeof terminal.outputKind === 'string') terminalState.outputKind = terminal.outputKind
+        return [[scheduleId, terminalState]]
       })
     )
   }

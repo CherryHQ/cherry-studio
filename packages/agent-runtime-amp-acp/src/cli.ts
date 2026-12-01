@@ -26,7 +26,7 @@ export const ampCli = {
         if (account.active) {
           const id = 'userID' in account && typeof account.userID === 'string' ? account.userID : undefined
           const email = 'email' in account && typeof account.email === 'string' ? account.email : undefined
-          return { status: 'signed-in', ...(id || email ? { account: { id, email } } : {}) }
+          return id || email ? { status: 'signed-in', account: { id, email } } : { status: 'signed-in' }
         }
       }
       return { status: 'signed-out' }

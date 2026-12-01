@@ -319,12 +319,13 @@ export class McpRuntimeService extends BaseService {
     if (current && current.state === state && current.lastError === lastError && current.authorizing === authorizing)
       return
 
-    cacheService.setShared(key, {
+    const snapshot: McpRuntimeStatus = {
       state,
-      lastCheckedAt: Date.now(),
-      ...(lastError !== undefined ? { lastError } : {}),
-      ...(authorizing ? { authorizing } : {})
-    } satisfies McpRuntimeStatus)
+      lastCheckedAt: Date.now()
+    }
+    if (lastError !== undefined) Object.assign(snapshot, { lastError })
+    if (authorizing) Object.assign(snapshot, { authorizing })
+    cacheService.setShared(key, snapshot)
   }
 
   public getServerKey(server: McpServer): string {
@@ -833,7 +834,8 @@ export class McpRuntimeService extends BaseService {
           maxTotalTimeoutMs: policy.maxTotalTimeout,
           interactionContext: host,
           onProgress: (progress, total) => {
-            const update: Progress = { progress, ...(total === undefined ? {} : { total }) }
+            const update: Progress = { progress }
+            if (total !== undefined) update.total = total
             application.get('IpcApiService').broadcastToType(WindowType.Main, 'mcp.tool.call_progress', {
               callId: toolCallId,
               progress: progress / (total || 1)
@@ -1155,32 +1157,27 @@ export class McpRuntimeService extends BaseService {
         payload,
         signal
       })
-    return {
+    const result: McpInteractionContext = {
       ...host,
       requestElicitation: async (request, signal) => {
         const response = await authorize('elicitation', request, signal)
-        return ElicitResultSchema.parse({
-          action: response.decision,
-          ...(response.decision === 'accept' && request.params.mode !== 'url' ? { content: response.value ?? {} } : {})
-        })
-      },
-      ...(host.model
-        ? ({
-            sample: async (request, signal) => {
-              const response = await authorize('sampling', request, signal)
-              if (response.decision !== 'accept') throw new Error(`MCP sampling ${response.decision}`)
-              return application
-                .get('AiService')
-                .generateMcpSampling(UniqueModelIdSchema.parse(host.model), request, signal)
-            }
-          } satisfies Partial<McpInteractionContext>)
-        : {}),
-      ...(host.roots
-        ? ({
-            requestRoots: async (roots, signal) => (await authorize('roots', { roots }, signal)).decision === 'accept'
-          } satisfies Partial<McpInteractionContext>)
-        : {})
+        const result = { action: response.decision }
+        if (response.decision === 'accept' && request.params.mode !== 'url')
+          Object.assign(result, { content: response.value ?? {} })
+        return ElicitResultSchema.parse(result)
+      }
     }
+    if (host.model) {
+      result.sample = async (request, signal) => {
+        const response = await authorize('sampling', request, signal)
+        if (response.decision !== 'accept') throw new Error(`MCP sampling ${response.decision}`)
+        return application.get('AiService').generateMcpSampling(UniqueModelIdSchema.parse(host.model), request, signal)
+      }
+    }
+    if (host.roots) {
+      result.requestRoots = async (roots, signal) => (await authorize('roots', { roots }, signal)).decision === 'accept'
+    }
+    return result
   }
 
   public requestInteraction({

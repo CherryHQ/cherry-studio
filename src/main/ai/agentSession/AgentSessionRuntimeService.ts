@@ -44,6 +44,7 @@ import {
 import {
   AGENT_SESSION_COMPACTION_CACHE_KEY,
   type AgentSessionCompactionAnchorData,
+  type AgentSessionCompactionState,
   type AgentSessionCompactionTrigger
 } from '@shared/ai/agentSessionCompaction'
 import {
@@ -144,7 +145,7 @@ import {
   TraceFlushListener
 } from '../streamManager'
 import { type AbortedApproval, type DispatchDecision, toolApprovalRegistry } from '../toolApproval/ToolApprovalRegistry'
-import type { ApprovalRequestedEvent, InProcessUsageContext } from '../types'
+import type { AiStreamRequest, ApprovalRequestedEvent, InProcessUsageContext } from '../types'
 import {
   type AgentSessionRuntimeConnectionTarget,
   type AgentSessionRuntimeLaunchTarget,
@@ -1096,15 +1097,19 @@ export class AgentSessionRuntimeService extends BaseService {
     const attribution = (entry.usageAttribution ??= new AgentSessionUsageAttribution())
     const correlation = responseId ?? turn?.turnId
     if (turn && correlation && !responseId) this.bindUsage(entry, correlation, turn)
-    return {
+    const identity: Omit<InProcessUsageContext, 'source'> = {
       agentSessionId: sessionId,
-      traceContext: this.sessionTraceContext(entry, turn?.modelId),
-      ...(turn ? { assistantMessageId: turn.runId } : {}),
+      traceContext: this.sessionTraceContext(entry, turn?.modelId)
+    }
+    if (turn) identity.assistantMessageId = turn.runId
+    const context: InProcessUsageContext = {
+      ...identity,
       source:
         sourceSnapshotFromMessageSnapshot(turn?.messageSnapshot ?? entry.messageSnapshot) ??
-        (entry.messageSnapshot ? null : this.captureUsageSource(entry.agentId)),
-      ...(correlation ? { recordInvocation: attribution.capture(correlation) } : {})
+        (entry.messageSnapshot ? null : this.captureUsageSource(entry.agentId))
     }
+    if (correlation) context.recordInvocation = attribution.capture(correlation)
+    return context
   }
 
   private bindUsage(entry: AgentSessionRuntimeEntry, responseId: string, turn: AgentSessionRun): void {
@@ -1672,12 +1677,12 @@ export class AgentSessionRuntimeService extends BaseService {
       serviceTier,
       knowledgeBaseIds,
       fastMode,
-      steer: !opts.followUp,
-      ...(headless ? { headless } : {}),
-      ...(opts.permissionModeOverride ? { permissionModeOverride: opts.permissionModeOverride } : {}),
-      ...(trustedNotifyChannels !== undefined ? { trustedNotifyChannels } : {}),
-      ...(messageSnapshot ? { messageSnapshot } : {})
+      steer: !opts.followUp
     }
+    if (headless) nextTurn.headless = headless
+    if (opts.permissionModeOverride) nextTurn.permissionModeOverride = opts.permissionModeOverride
+    if (trustedNotifyChannels !== undefined) nextTurn.trustedNotifyChannels = trustedNotifyChannels
+    if (messageSnapshot) nextTurn.messageSnapshot = messageSnapshot
     const canSteer =
       interactive &&
       !opts.followUp &&
@@ -1696,9 +1701,9 @@ export class AgentSessionRuntimeService extends BaseService {
         // oxlint-disable-next-line no-restricted-globals -- Native placement can mutate its submitted message.
         message: structuredClone(message),
         systemReminder: !opts.followUp,
-        headless,
-        ...(messageSnapshot ? { messageSnapshot } : {})
+        headless
       }
+      if (messageSnapshot) input.messageSnapshot = messageSnapshot
       bindNativeInput(sessionId, contextId, message)
       const pending = (entry.pendingInputs ??= new Map())
       pending.set(message.id, { input, nextTurn: { ...nextTurn, message: input.message }, generation, contextId })
@@ -2530,29 +2535,34 @@ export class AgentSessionRuntimeService extends BaseService {
       (this.isTurnLive(entry, turn) ||
         isAgentSessionRuntimeTransitioning(entry.runtimeState) ||
         hasAgentSessionRuntimeBackgroundWork(entry.runtimeState))
-    return live
-      ? {
-          localWorkingDirectory,
-          ...(localPermissionMode && !turn.headless && !turn.permissionModeOverride ? { localPermissionMode } : {}),
-          modelId: turn.modelId,
-          reasoningEffort: turn.reasoningEffort,
-          serviceTier: turn.serviceTier,
-          knowledgeBaseIds: turn.knowledgeBaseIds,
-          fastMode: turn.fastMode,
-          headless: turn.headless === true,
-          ...(turn.permissionModeOverride ? { permissionModeOverride: turn.permissionModeOverride } : {}),
-          trustedNotifyChannels: turn.trustedNotifyChannels
-        }
-      : {
-          localWorkingDirectory,
-          ...(localPermissionMode ? { localPermissionMode } : {}),
-          modelId: entry.modelId,
-          reasoningEffort: agent?.configuration?.reasoning_effort ?? 'default',
-          serviceTier: 'standard',
-          knowledgeBaseIds: [],
-          fastMode: false,
-          trustedNotifyChannels: undefined
-        }
+    if (live) {
+      const target: AgentSessionConnectionTarget = {
+        localWorkingDirectory,
+        modelId: turn.modelId,
+        reasoningEffort: turn.reasoningEffort,
+        serviceTier: turn.serviceTier,
+        knowledgeBaseIds: turn.knowledgeBaseIds,
+        fastMode: turn.fastMode,
+        headless: turn.headless === true,
+        trustedNotifyChannels: turn.trustedNotifyChannels
+      }
+      if (localPermissionMode && !turn.headless && !turn.permissionModeOverride) {
+        target.localPermissionMode = localPermissionMode
+      }
+      if (turn.permissionModeOverride) target.permissionModeOverride = turn.permissionModeOverride
+      return target
+    }
+    const target: AgentSessionConnectionTarget = {
+      localWorkingDirectory,
+      modelId: entry.modelId,
+      reasoningEffort: agent?.configuration?.reasoning_effort ?? 'default',
+      serviceTier: 'standard',
+      knowledgeBaseIds: [],
+      fastMode: false,
+      trustedNotifyChannels: undefined
+    }
+    if (localPermissionMode) target.localPermissionMode = localPermissionMode
+    return target
   }
 
   private connectionTargetEquals(entry: AgentSessionRuntimeEntry, target: AgentSessionConnectionTarget): boolean {
@@ -2740,14 +2750,14 @@ export class AgentSessionRuntimeService extends BaseService {
       knowledgeBaseIds: target.knowledgeBaseIds,
       fastMode: target.fastMode,
       headless: target.headless,
-      ...(target.localPermissionMode ? { localPermissionMode: target.localPermissionMode } : {}),
-      ...(target.permissionModeOverride ? { permissionModeOverride: target.permissionModeOverride } : {}),
       resumeToken: entry.lastResumeToken,
       trace: this.sessionTraceContext(entry, target.modelId),
       nativeSessionId: agentSessionMessageService.getNativeSessionId(entry.sessionId, entry.branchHead),
       branchHead: entry.branchHead,
       ...this.inputCallbacks(entry, attemptId)
     }
+    if (target.localPermissionMode) request.localPermissionMode = target.localPermissionMode
+    if (target.permissionModeOverride) request.permissionModeOverride = target.permissionModeOverride
     const connection = await driver.connect(request).catch((error: unknown) => {
       if (error instanceof LocalAgentSessionRestoreError)
         this.publishLocalSessionInfo(entry, null, { restoreUnavailable: true })
@@ -3328,7 +3338,7 @@ export class AgentSessionRuntimeService extends BaseService {
             ? agentSessionMessageService.getSessionMessage(entry.sessionId, assistantMessageId)
             : undefined
         const modelId = saved?.modelId ? UniqueModelIdSchema.parse(saved.modelId) : (source?.modelId ?? entry.modelId)
-        const turn = createSessionRun({
+        const turnInput: Parameters<typeof createSessionRun>[0] = {
           ...this.connectionTarget(entry),
           modelId: background ? modelId : entry.modelId,
           taskIds: recoveredInput ? [recoveredInput] : [],
@@ -3340,9 +3350,10 @@ export class AgentSessionRuntimeService extends BaseService {
             ? (saved?.messageSnapshot ?? source?.messageSnapshot ?? entry.messageSnapshot)
             : entry.messageSnapshot,
           headless,
-          origin: event.origin,
-          ...(background ? { runId: assistantMessageId } : {})
-        })
+          origin: event.origin
+        }
+        if (background) turnInput.runId = assistantMessageId
+        const turn = createSessionRun(turnInput)
         if (background) turn.projection = projection
         this.clearIdleTimer(entry)
         this.applyRuntimeStateEvent(entry, {
@@ -3698,11 +3709,13 @@ export class AgentSessionRuntimeService extends BaseService {
       data: { status: 'compacting', phase: 'agent-session', trigger, startedAt: new Date().toISOString() }
     })
     this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'compaction', active: true })
-    application.get('CacheService').setShared(AGENT_SESSION_COMPACTION_CACHE_KEY(entry.sessionId), {
+    const cache = application.get('CacheService')
+    const state: Extract<AgentSessionCompactionState, { status: 'compacting' }> = {
       status: 'compacting',
-      startedAt: new Date().toISOString(),
-      ...(trigger ? { trigger } : {})
-    })
+      startedAt: new Date().toISOString()
+    }
+    if (trigger) state.trigger = trigger
+    cache.setShared(AGENT_SESSION_COMPACTION_CACHE_KEY(entry.sessionId), state)
   }
 
   private recordRuntimeUsage(
@@ -3939,14 +3952,13 @@ export class AgentSessionRuntimeService extends BaseService {
   ): void {
     if (!this.isCurrentEntry(entry) || (connection && this.currentConnection(entry) !== connection)) return
     const turn = this.currentTurn(entry)
-    this.applyRuntimeStateEvent(entry, {
+    const event: Extract<RuntimeStateEvent, { type: 'connection-occupancy' }> = {
       type: 'connection-occupancy',
       occupancy: 'background',
-      active,
-      ...(active
-        ? { responder: turn && turn.headless !== true ? ('interactive' as const) : ('headless' as const) }
-        : {})
-    })
+      active
+    }
+    if (active) event.responder = turn && turn.headless !== true ? 'interactive' : 'headless'
+    this.applyRuntimeStateEvent(entry, event)
     if (active) {
       this.clearIdleTimer(entry)
     } else {
@@ -4064,29 +4076,32 @@ export class AgentSessionRuntimeService extends BaseService {
           (!hasBufferedInput &&
             !turn.activeToolIds.has(request.toolCallId) &&
             !turn.projection?.toolCallMessageId(request.toolCallId)))
-      )
-        this.deliverRuntimeChunk(entry, {
+      ) {
+        const chunk: Extract<AgentControlChunk, { type: 'tool-input-available' }> = {
           type: 'tool-input-available',
           toolCallId: request.toolCallId,
           toolName: request.toolName,
           input: request.input,
-          providerExecuted: true,
-          ...(request.providerMetadata ? { providerMetadata: request.providerMetadata } : {})
-        })
+          providerExecuted: true
+        }
+        if (request.providerMetadata) chunk.providerMetadata = request.providerMetadata
+        this.deliverRuntimeChunk(entry, chunk)
+      }
       const contextId = this.currentConnection(entry)?.contextId
       if (turn) {
         const projection = turn.projection ?? (contextId ? this.rootProjection(entry, contextId) : undefined)
         if (projection) {
           turn.projection = projection
-          projection.control(turn.runId, {
+          const chunk: Extract<AgentControlChunk, { type: 'tool-input-available' }> = {
             type: 'tool-input-available',
             toolCallId: request.toolCallId,
             toolName: request.toolName,
             input: request.input,
             providerExecuted: true,
-            dynamic: true,
-            ...(request.providerMetadata ? { providerMetadata: request.providerMetadata } : {})
-          })
+            dynamic: true
+          }
+          if (request.providerMetadata) chunk.providerMetadata = request.providerMetadata
+          projection.control(turn.runId, chunk)
         }
       }
       const chunk: AgentControlChunk = {
@@ -4110,14 +4125,14 @@ export class AgentSessionRuntimeService extends BaseService {
     // The requesting agent outlived its parent turn. Persist a settled assistant row containing the
     // pending interaction instead of reopening a streaming turn: user follow-ups remain admissible,
     // and several subagents can wait independently without overwriting one shared live message.
-    const part = {
+    const part: Extract<CherryMessagePart, { state: 'approval-requested' }> = {
       type: `tool-${request.toolName}`,
       toolCallId: request.toolCallId,
       state: 'approval-requested',
       input: request.input,
-      approval: { id: request.approvalId },
-      ...(request.providerMetadata ? { callProviderMetadata: request.providerMetadata } : {})
-    } as CherryMessagePart
+      approval: { id: request.approvalId }
+    }
+    if (request.providerMetadata) part.callProviderMetadata = request.providerMetadata
 
     try {
       agentSessionMessageService.saveMessage(
@@ -4687,19 +4702,23 @@ export class AgentSessionRuntimeService extends BaseService {
           messages
         })
       this.applyRuntimeStateEvent(entry, { type: 'turn-stream-attaching', turn })
-      application.get('AiStreamManager').startRuntimeTurn({
+      const streamManager = application.get('AiStreamManager')
+      const request: Omit<AiStreamRequest, 'runtime'> = {
+        conversation: { id: entry.sessionId, topicId: entry.topicId },
+        trigger: 'submit-message',
+        messageId: turn.runId,
+        messages,
+        reasoningEffort: turn.reasoningEffort,
+        serviceTier: turn.serviceTier
+      }
+      if (turn.fastMode) request.fastMode = true
+      streamManager.startRuntimeTurn({
         taskIds: turn.taskIds,
         topicId: entry.topicId,
         modelId: turn.modelId,
         rootSpan,
         request: {
-          conversation: { id: entry.sessionId, topicId: entry.topicId },
-          trigger: 'submit-message',
-          messageId: turn.runId,
-          messages,
-          reasoningEffort: turn.reasoningEffort,
-          serviceTier: turn.serviceTier,
-          ...(turn.fastMode ? { fastMode: true } : {}),
+          ...request,
           runtime: { kind: 'agent-session', sessionId: entry.sessionId, turnId: turn.turnId }
         },
         abortController: turn.abortController,
@@ -4851,15 +4870,12 @@ export class AgentSessionRuntimeService extends BaseService {
       const existing = store[sessionId]
       const nextEntry: LocalAgentSessionOverrides = {
         thoughtLevel: patch.thoughtLevel ?? existing?.thoughtLevel,
-        configOptions: existing?.configOptions,
-        ...(patch.configOption
+        configOptions: patch.configOption
           ? {
-              configOptions: {
-                ...existing?.configOptions,
-                [patch.configOption.configId]: patch.configOption.value
-              }
+              ...existing?.configOptions,
+              [patch.configOption.configId]: patch.configOption.value
             }
-          : {}),
+          : existing?.configOptions,
         updatedAt: Date.now()
       }
       const entries: Array<[string, LocalAgentSessionOverrides]> = [
