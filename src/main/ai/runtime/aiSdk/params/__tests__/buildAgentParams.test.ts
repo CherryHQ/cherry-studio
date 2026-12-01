@@ -899,8 +899,9 @@ describe('buildAgentParams provider resolution', () => {
     }
   )
 
-  it('preserves assistant custom parameters unchanged in the final provider request body', async () => {
+  it('preserves assistant custom parameters while keeping one Chat output budget on the wire', async () => {
     const firstCustomParameters = [
+      { name: 'max_completion_tokens', type: 'json' as const, value: '8192' },
       { name: 'reasoning_effort', type: 'json' as const, value: '"high"' },
       { name: 'tool_choice', type: 'json' as const, value: '"auto"' },
       { name: 'enable_search', type: 'json' as const, value: 'true' },
@@ -971,12 +972,13 @@ describe('buildAgentParams provider resolution', () => {
         signal: undefined,
         provider,
         model,
-        assistant: makeAssistant({ settings: { customParameters } })
+        assistant: makeAssistant({ settings: { customParameters, enableMaxTokens: true, maxTokens: 4096 } })
       })
       requestFetches.push(result.sdkConfig.providerSettings.fetch as typeof globalThis.fetch)
       await aiCoreGenerateText<AppProviderSettingsMap>(result.sdkConfig.providerId, result.sdkConfig.providerSettings, {
         model: result.sdkConfig.modelId,
         prompt: 'hello',
+        maxOutputTokens: result.options.maxOutputTokens,
         providerOptions: result.options.providerOptions
       })
     }
@@ -984,11 +986,47 @@ describe('buildAgentParams provider resolution', () => {
     const receivedCustomParameterSets = expectedCustomParameterSets.map((expectedCustomParameters, index) =>
       Object.fromEntries(Object.keys(expectedCustomParameters).map((name) => [name, receivedBodies[index]?.[name]]))
     )
+    expect(receivedBodies[0]).not.toHaveProperty('max_tokens')
+    expect(receivedBodies[1]).toHaveProperty('max_tokens', 4096)
+    expect(receivedBodies[1]).not.toHaveProperty('max_completion_tokens')
     expect(receivedCustomParameterSets).toEqual(expectedCustomParameterSets)
   })
 })
 
 describe('buildAgentParams standard model parameters', () => {
+  it('keeps disabled stream usage off when a saved custom parameter supplies stream_options', async () => {
+    const bodies: unknown[] = []
+    const fetch: typeof globalThis.fetch = async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return Response.json({ error: { message: 'fixture rejection' } }, { status: 400 })
+    }
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: { providerId: 'openai-chat', providerSettings: { apiKey: 'test-key', fetch } },
+      credentialReceipt: { attribution: 'auth', method: 'api-key' }
+    })
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider: makeProvider({
+        id: 'openai',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'openai', dialect: { streamOptions: false } }
+        }
+      }),
+      model: makeModel({ id: 'openai::gpt-4o', providerId: 'openai', apiModelId: 'gpt-4o' }),
+      assistant: makeAssistant({
+        settings: { customParameters: [{ name: 'stream_options', type: 'json', value: '{"include_usage":true}' }] }
+      })
+    })
+    const model = createOpenAI({ apiKey: 'test-key', fetch: result.sdkConfig.providerSettings.fetch }).chat('gpt-4o')
+    await expect(model.doStream({ prompt: [], providerOptions: result.options.providerOptions })).rejects.toThrow(
+      'fixture rejection'
+    )
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]).not.toHaveProperty('stream_options')
+  })
+
   function makeSetup(endpointType: EndpointType, maxOutputTokens?: number) {
     const providerId = endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ? 'anthropic' : 'openai-compatible'
     resolveProviderAiSdkConfigMock.mockResolvedValue({

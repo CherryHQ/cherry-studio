@@ -424,19 +424,50 @@ const CodeViewer = ({
   const listRef = useRef<HTMLDivElement>(null)
   const [scrollParent, setScrollParent] = useState<HTMLElement | null>(null)
   const [scrollMargin, setScrollMargin] = useState(0)
+  const hasMeasuredScrollMarginRef = useRef(false)
+  const resolvedScrollParentRef = useRef<HTMLElement | null | undefined>(undefined)
   useLayoutEffect(() => {
     if (!expanded) {
+      hasMeasuredScrollMarginRef.current = false
+      resolvedScrollParentRef.current = undefined
       setScrollMargin(0)
       return
     }
-    let parent = scrollerRef.current?.parentElement ?? null
-    while (parent && !/(auto|scroll|overlay)/.test(getComputedStyle(parent).overflowY)) parent = parent.parentElement
-    if (parent === document.body || parent === document.documentElement) parent = null
+    let parent: HTMLElement | null
+    const cachedParent = resolvedScrollParentRef.current
+    if (
+      hasMeasuredScrollMarginRef.current &&
+      cachedParent !== undefined &&
+      (cachedParent === null
+        ? scrollerRef.current?.isConnected === true
+        : cachedParent.isConnected && Boolean(scrollerRef.current && cachedParent.contains(scrollerRef.current)))
+    ) {
+      parent = cachedParent
+    } else {
+      parent = null
+      for (
+        let candidate = scrollerRef.current?.parentElement ?? null;
+        candidate && candidate !== document.body && candidate !== document.documentElement;
+        candidate = candidate.parentElement
+      ) {
+        const overflowY =
+          candidate.dataset.slot === 'scroll-area-viewport' && candidate.style.overflowY
+            ? candidate.style.overflowY
+            : getComputedStyle(candidate).overflowY
+        if (/(auto|scroll|overlay)/.test(overflowY)) {
+          parent = candidate
+          break
+        }
+      }
+      resolvedScrollParentRef.current = parent
+    }
     setScrollParent(parent)
     let previousMargin: number | undefined
+    let marginRafId = 0
     const updateMargin = () => {
       const list = listRef.current
       if (!list) return
+      hasMeasuredScrollMarginRef.current = true
       const nextMargin =
         list.getBoundingClientRect().top -
         (parent?.getBoundingClientRect().top ?? 0) +
@@ -446,11 +477,22 @@ const CodeViewer = ({
       previousMargin = nextMargin
       setScrollMargin(nextMargin)
     }
-    updateMargin()
-    const resizeObserver = new ResizeObserver(updateMargin)
+    const scheduleUpdateMargin = () => {
+      if (marginRafId !== 0) return
+      marginRafId = requestAnimationFrame(() => {
+        marginRafId = 0
+        updateMargin()
+      })
+    }
+    if (hasMeasuredScrollMarginRef.current) {
+      scheduleUpdateMargin()
+    } else {
+      updateMargin()
+    }
+    const resizeObserver = new ResizeObserver(scheduleUpdateMargin)
     const mutationObserver = new MutationObserver((records) => {
       if (records.some((record) => record.type === 'childList')) observeLayout()
-      updateMargin()
+      scheduleUpdateMargin()
     })
     const observeLayout = () => {
       resizeObserver.disconnect()
@@ -471,6 +513,10 @@ const CodeViewer = ({
     const target = parent ?? window
     target.addEventListener('scroll', handleScroll, { passive: true })
     return () => {
+      if (marginRafId !== 0) {
+        cancelAnimationFrame(marginRafId)
+        marginRafId = 0
+      }
       resizeObserver.disconnect()
       mutationObserver.disconnect()
       target.removeEventListener('scroll', handleScroll)
@@ -598,7 +644,13 @@ const CodeViewer = ({
 
   useLayoutEffect(() => {
     const signature = `${wrapped}:${lineNumbers}:${gutterDigits}:${fontSize}:${Boolean(json)}`
-    if (previousWrapLayoutSignatureRef.current === signature) return
+    if (previousWrapLayoutSignatureRef.current === null) {
+      previousWrapLayoutSignatureRef.current = signature
+      // Unwrapped rows share fixed rowHeight; skip synchronous initial remeasurement until wrap/layout changes.
+      if (!wrapped) return
+    } else if (previousWrapLayoutSignatureRef.current === signature) {
+      return
+    }
     previousWrapLayoutSignatureRef.current = signature
     remeasureRows()
   }, [expanded, fontSize, gutterDigits, json, lineNumbers, remeasureRows, wrapped])
@@ -903,10 +955,15 @@ const VirtualizedRow = memo(
         : [...tokens, { content: rawLine.slice(length), offset: length }]
     }, [rawLine, tokenLine])
     const indent = jsonIndent ? jsonIndentColumns(rawLine) : 0
+    // Keep most of the row available for text even when the JSON is deeply nested.
+    const guideWidth = wrapped ? `min(${indent}ch, 33cqi)` : `${indent}ch`
 
     return (
       <div
-        className="line flex min-h-(--line-height) w-full items-start leading-[var(--line-height)]"
+        className={cn(
+          'line flex min-h-(--line-height) w-full items-start leading-[var(--line-height)]',
+          wrapped && indent > 0 && '@container'
+        )}
         style={{
           contain: wrapped ? 'content' : 'none',
           willChange: !wrapped && !expanded ? 'transform' : 'auto'
@@ -949,7 +1006,8 @@ const VirtualizedRow = memo(
               ? {
                   backgroundImage: `repeating-linear-gradient(to right, color-mix(in srgb, currentColor 24%, transparent) 0 1px, transparent 1px ${jsonIndent}ch)`,
                   backgroundRepeat: 'no-repeat',
-                  backgroundSize: `${indent}ch 100%`
+                  backgroundSize: `${guideWidth} 100%`,
+                  ...(wrapped && { paddingLeft: guideWidth, textIndent: `calc(-1 * ${guideWidth})` })
                 }
               : undefined
           }>
