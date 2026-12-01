@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-agent-message-persist-size-cap.md
+2026-12-01-agent-message-persist-size-cap.md: 322bcf4b0d332a1cc3aff3edcffa6097753b8cf3
+2026-12-01-agent-message-persist-size-cap.zh.md: 0fe624b42b931704f0b820b4d09f96b61e641d2e
