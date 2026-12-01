@@ -1,9 +1,10 @@
-import { isEmpty } from 'es-toolkit/compat'
 /**
  * `Provider + Model` → `ProviderConfig` for `@cherrystudio/ai-core`.
  * Resolves the serving credential and its safe identity in one step so billing
  * can attribute the request without consulting mutable rotation state later.
  */
+
+import { isEmpty } from 'es-toolkit/compat'
 
 import { application } from '@application'
 import { formatPrivateKey, hasProviderConfig, type StringKeys } from '@cherrystudio/ai-core/provider'

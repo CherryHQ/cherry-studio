@@ -1,8 +1,9 @@
-import { readFileSync } from 'node:fs'
 /**
  * Tests for ProviderRegistryService.
  * Uses setupTestDatabase() per CLAUDE.md testing guidelines.
  */
+
+import { readFileSync } from 'node:fs'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'

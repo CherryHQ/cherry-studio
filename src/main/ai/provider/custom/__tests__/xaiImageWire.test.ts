@@ -69,7 +69,7 @@ async function captureRequest(
       prompt: 'a fox',
       n: 1,
       size: structured.size as ImageModelV3CallOptions['size'],
-      aspectRatio: structured.aspectRatio as ImageModelV3CallOptions['aspectRatio'],
+      aspectRatio: structured.aspectRatio,
       seed: structured.seed,
       providerOptions,
       files,

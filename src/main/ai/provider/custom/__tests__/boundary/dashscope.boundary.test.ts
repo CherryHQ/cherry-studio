@@ -426,8 +426,8 @@ describe('DashScope newly registered and dated image models', () => {
       ...sharedInput,
       modelDescriptor: {
         id: 'qwen-image-plus',
-        endpoint: catalogTransport!.endpoint,
-        isSync: catalogTransport!.isSync
+        endpoint: catalogTransport.endpoint,
+        isSync: catalogTransport.isSync
       }
     })
     expect(catalogReq.url).toBe(`${host}${syncEndpoint}`)

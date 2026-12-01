@@ -1,4 +1,3 @@
-import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 /**
  * Integration tests for durable compaction in PersistentChatContextProvider.
  * Verifies resolveCompactedHistory behaviour at the four key boundaries:
@@ -7,6 +6,8 @@ import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
  *   3. existing marker, under budget → apply marker, no new summarization
  *   4. multiple markers on path → deepest wins
  */
+
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { MockLanguageModelV3 } from 'ai/test'
 import { estimateTokenCount } from 'tokenx'

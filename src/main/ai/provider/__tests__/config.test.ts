@@ -1114,7 +1114,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         })
         if (target.kind !== 'custom') throw new Error('Expected a native QwenCloud image target')
         const transport = await createNativeImageTransport(bindNativeImageTarget(target.target, config))
-        const result = await transport!.submit({
+        const result = await transport.submit({
           modelId: 'qwen-image-3.0',
           prompt: 'a red circle',
           files: undefined,
@@ -1235,7 +1235,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       })
       if (target.kind !== 'custom') throw new Error('Expected a native DashScope image target')
       const transport = await createNativeImageTransport(bindNativeImageTarget(target.target, config))
-      const result = await transport!.submit({
+      const result = await transport.submit({
         modelId: wireModelId,
         prompt: 'a red circle',
         files: undefined,
@@ -2445,7 +2445,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         prompt: 'a banana',
         n: 1,
         size: undefined,
-        aspectRatio: structured.aspectRatio as `${number}:${number}` | undefined,
+        aspectRatio: structured.aspectRatio,
         seed: undefined,
         files: undefined,
         mask: undefined,
