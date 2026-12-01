@@ -545,7 +545,6 @@ export default defineConfig({
     'quality/no-reflect-get': 'off',
     'quality/no-unknown-returns': 'off',
     'quality/no-unsafe-dictionary-type': 'off',
-    'quality/no-widen-then-assert': 'off',
     'copy/no-json-roundtrip': 'error',
     'import/first': 'error',
     'import-layout/no-block-comments-between-imports': 'error',

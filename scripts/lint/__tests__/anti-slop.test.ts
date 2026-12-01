@@ -52,7 +52,11 @@ describe('available @cloudflare/oxlint-config quality rules', () => {
       'no-reduce-accumulator-copy',
       'export const result = [1, 2].reduce((acc, item) => acc.concat([item]), [] as number[])'
     ],
-    ['no-unknown-type-aliases', 'export type Boundary = unknown']
+    ['no-unknown-type-aliases', 'export type Boundary = unknown'],
+    [
+      'no-widen-then-assert',
+      'const known = "value"; const broad: unknown = known; export const result = broad as string'
+    ]
   ])('enforces %s in the repository gate', (rule, source) => {
     const result = lint(source)
     expect(result.status).toBe(1)
