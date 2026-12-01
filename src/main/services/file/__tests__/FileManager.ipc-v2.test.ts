@@ -46,7 +46,7 @@ describe('FileManager v2 IPC handler registration', () => {
       if (key === 'feature.files.intakes') {
         return path.join(tmp, 'intakes', filename ?? '')
       }
-      return filename ? `/mock/${key}/${filename}` : `/mock/${key}`
+      return path.join(tmp, key, filename ?? '')
     })
     BaseService.resetInstances()
     danglingCache.clear()

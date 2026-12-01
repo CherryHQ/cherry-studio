@@ -105,9 +105,6 @@ const FIND_MUTATING_ARGS = new Set([
   '-execdir',
   '-ok',
   '-okdir',
-  '-x',
-  '--exec',
-  '--exec-batch',
   '-fprint',
   '-fprint0',
   '-fprintf',
@@ -246,7 +243,10 @@ function isReadOnlyCommandSemantics(command: CommandSemantics, dialect: CommandD
   if (name === 'sort') return args.every((arg) => SIMPLE_INPUT_PATH.test(arg))
   if (name === 'tree') return !hasShortOrLongFlag(args, 'o', '--output')
   if (name === 'sed') return isReadOnlySedCommand(args)
-  if (name === 'find' || name === 'fd') return !args.some((arg) => FIND_MUTATING_ARGS.has(arg))
+  if (name === 'find') return !args.some((arg) => FIND_MUTATING_ARGS.has(arg))
+  if (name === 'fd') {
+    return !hasShortOrLongFlag(args, 'x', '--exec') && !hasShortOrLongFlag(args, 'X', '--exec-batch')
+  }
   return false
 }
 
