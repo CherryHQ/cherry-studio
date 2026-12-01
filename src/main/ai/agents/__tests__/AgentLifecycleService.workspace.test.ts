@@ -448,7 +448,7 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     })
 
     const restore = () => (mode === 'agent' ? lifecycle.restoreAgent('agent') : lifecycle.restoreSession('system'))
-    await expect(restore()).rejects.toThrow('cannot safely restore')
+    await expect(restore()).rejects.toThrow('occupies this session storage path')
     expect(await readFile(path.join(nested, 'keep.txt'), 'utf8')).toBe('created after archival')
     expect(await readFile(`${parent}.tar.gz`)).toEqual(originalArchive)
     expect(
@@ -560,7 +560,7 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     const release = agentWorkspaceStorageService.reserveWorkspaceStorage([parent], parent)
     if (typeof release !== 'function') throw new Error('expected a storage reservation')
     try {
-      await expect(lifecycle.restoreSession('system')).rejects.toThrow('cannot safely restore')
+      await expect(lifecycle.restoreSession('system')).rejects.toThrow('Workspace storage is in use')
       expect(existsSync(parent)).toBe(false)
       expect(
         dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'system')).get()?.deletedAt
@@ -574,6 +574,39 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
       dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'system')).get()?.deletedAt
     ).toBeNull()
   })
+
+  it.each(['session', 'agent'] as const)(
+    'allows %s archive and restore when an ancestor user workspace like home is registered',
+    async (mode) => {
+      const ancestor = path.dirname(root)
+      await registerWorkspace(ancestor)
+      const systemDir = workspacePath(root, 'system')
+      const release = agentWorkspaceStorageService.reserveWorkspaceStorage([systemDir], systemDir)
+      if (typeof release !== 'function') throw new Error('expected a storage reservation')
+      try {
+        await expect(registerWorkspace(ancestor)).resolves.toMatchObject({ path: ancestor })
+      } finally {
+        release()
+      }
+
+      if (mode === 'agent') {
+        await lifecycle.archiveAgent('agent', { archiveSessions: true })
+        await flushArchiveJobs()
+        expect(existsSync(`${systemDir}.tar.gz`)).toBe(true)
+        await lifecycle.restoreAgent('agent')
+        expect(dbh.db.select().from(agentTable).where(eq(agentTable.id, 'agent')).get()?.deletedAt).toBeNull()
+      } else {
+        await lifecycle.archiveSessions(['system'])
+        await flushArchiveJobs()
+        expect(existsSync(`${systemDir}.tar.gz`)).toBe(true)
+        await lifecycle.restoreSession('system')
+      }
+      expect(await readFile(path.join(systemDir, 'output.txt'), 'utf8')).toBe('system output')
+      expect(
+        dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'system')).get()?.deletedAt
+      ).toBeNull()
+    }
+  )
   it.each([false, true])(
     'archives agent conversations while preserving a background session (busy=%s)',
     async (busy) => {
@@ -936,6 +969,7 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     expect(await readFile(path.join(second, 'output.txt'), 'utf8')).toBe('second output')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- Linux CI covers this Linux-only case.
   it.runIf(process.platform === 'linux')(
     'permits distinct case-sensitive workspaces throughout archive and restore',
     async () => {

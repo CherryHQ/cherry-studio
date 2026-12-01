@@ -202,6 +202,7 @@ describe('clipboard target availability', () => {
   })
 
   // chmod cannot strip read permission on Windows.
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires POSIX mode bits.
   it.skipIf(process.platform === 'win32')('checks unreadable files (POSIX)', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'clipboard-test-'))
     const path = join(dir, 'file.cmd') as AbsoluteFilePath
