@@ -1230,7 +1230,7 @@ describe('useAgentMessageListProviderValue', () => {
         timeline: { pos: 2 },
         parts: [{ type: 'text', text: 'Steer' }]
       }
-      const deleteMessage = vi.fn(async () => {})
+      const deleteMessage = vi.fn<(messageId: string) => Promise<void>>(async () => {})
       // Bulk action visibility derives from the current multi-select cache;
       // the default ['user-1'] fixture matches no row in this split timeline
       // and would hide the action. Start from an empty selection so the
