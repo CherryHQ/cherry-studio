@@ -10,6 +10,7 @@ import * as z from 'zod'
 import { AGENT_PERMISSION_MODES } from '@cherrystudio/agent-runtime/cli'
 import { MAX_HEARTBEAT_TIMEOUT_MINUTES } from '@shared/ai/agentHeartbeat'
 import { AgentPromptOverridesPatchSchema, AgentPromptOverridesSchema } from '@shared/ai/agentPromptSections'
+import { AgentSandboxConfigSchema } from '@shared/ai/agentSandbox'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { LocalAgentAccountSchema, LocalAgentConfigurationSchema, LocalAgentRuntimeSchema } from '@shared/ai/localAgent'
 import { AgentLanguageSchema } from '@shared/data/types/agentLanguage'
@@ -89,7 +90,9 @@ export const AgentConfigurationSchema = z
     language: AgentLanguageSchema.nullable().optional(),
     claude_code_native_prompt_enabled: z.boolean().optional(),
     /** The Agent's own text for editable blocks of its System Prompt. */
-    prompt_overrides: AgentPromptOverridesSchema.optional()
+    prompt_overrides: AgentPromptOverridesSchema.optional(),
+    /** Optional container isolation configuration for Pi Durable tool execution. */
+    sandbox: AgentSandboxConfigSchema.optional()
   })
   // .loose() (passthrough) is intentional: the configuration object is stored as a JSON blob
   // and may contain keys written by older or newer versions of the app. Unknown fields must

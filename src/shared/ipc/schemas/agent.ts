@@ -40,6 +40,12 @@ export type AgentMemorySnapshot = z.infer<typeof AgentMemorySnapshotSchema>
 
 const AgentIdInputSchema = z.strictObject({ agentId: z.string().min(1).max(200) })
 
+const ContainerRuntimeAvailabilitySchema = z.strictObject({
+  available: z.boolean(),
+  version: z.string().optional(),
+  error: z.string().optional()
+})
+
 /** An Agent's prompt-relevant settings as currently edited; `agentId` is absent while creating one. */
 export const AgentSystemPromptDraftSchema = z.strictObject({
   agentId: z.string().min(1).max(200).optional(),
@@ -115,5 +121,16 @@ export const agentRequestSchemas = {
   'agent.system_prompt.resolve_instructions': defineRoute({
     input: AgentPromptInstructionsDraftSchema,
     output: z.string()
+  }),
+  'agent.podman.status': defineRoute({
+    input: z.strictObject({ force: z.boolean().optional() }).optional(),
+    output: ContainerRuntimeAvailabilitySchema
+  }),
+  'agent.sandbox.status': defineRoute({
+    input: z.strictObject({ force: z.boolean().optional() }).optional(),
+    output: z.strictObject({
+      podman: ContainerRuntimeAvailabilitySchema,
+      docker: ContainerRuntimeAvailabilitySchema
+    })
   })
 }

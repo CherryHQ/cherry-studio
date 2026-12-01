@@ -51,6 +51,7 @@ const KNOWN_NAVIGATION_ROUTES = [
   '/settings/general',
   '/settings/provider',
   '/settings/model',
+  '/settings/runtime',
   '/settings/local-models',
   '/settings/local-agents',
   '/settings/appearance',

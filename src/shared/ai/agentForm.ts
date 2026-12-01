@@ -9,6 +9,13 @@ import {
   type AgentPromptOverridesPatch,
   EDITABLE_PROMPT_SECTIONS
 } from '@shared/ai/agentPromptSections'
+import {
+  type AgentSandboxMount,
+  buildContainerSandboxConfig,
+  type ContainerSandboxProvider,
+  DEFAULT_SANDBOX_IMAGE,
+  isContainerSandboxEnabled
+} from '@shared/ai/agentSandbox'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import {
   type AgentEntity,
@@ -65,6 +72,12 @@ export interface AgentFormState {
   /** Pi Durable only: the Agent's own text for guidance blocks of its System Prompt. */
   claudeCodeNativePromptEnabled: boolean
   promptOverrides: AgentPromptOverrides
+  /** Pi Durable only: run tool execution inside an isolated container (Podman or Docker). */
+  podmanSandboxEnabled: boolean
+  sandboxProvider: ContainerSandboxProvider
+  podmanImage: string
+  podmanNetwork: 'none' | 'default'
+  podmanMounts: AgentSandboxMount[]
 }
 
 function asString(value: unknown): string {
@@ -134,7 +147,12 @@ export function buildInitialAgentFormState(agent?: AgentEntity | null, skillIds:
     heartbeatTimeoutMinutes: normalizeHeartbeatTimeoutMinutes(cfg.heartbeat_timeout_minutes),
     ...initialLanguageFields(cfg.language),
     claudeCodeNativePromptEnabled: cfg.claude_code_native_prompt_enabled !== false,
-    promptOverrides: { ...cfg.prompt_overrides }
+    promptOverrides: { ...cfg.prompt_overrides },
+    podmanSandboxEnabled: isContainerSandboxEnabled(cfg.sandbox),
+    sandboxProvider: cfg.sandbox?.provider ?? 'podman',
+    podmanImage: cfg.sandbox?.image ?? DEFAULT_SANDBOX_IMAGE,
+    podmanNetwork: cfg.sandbox?.network ?? 'default',
+    podmanMounts: (cfg.sandbox?.mounts ?? []).map((m) => ({ ...m }))
   }
 }
 
@@ -279,6 +297,22 @@ export function diffAgentUpdate(baseline: AgentFormState, next: AgentFormState):
     cfgPatch.language = languagePatch.value
     cfgDirty = true
   }
+  if (
+    baseline.podmanSandboxEnabled !== next.podmanSandboxEnabled ||
+    baseline.sandboxProvider !== next.sandboxProvider ||
+    baseline.podmanImage !== next.podmanImage ||
+    baseline.podmanNetwork !== next.podmanNetwork ||
+    !mountsEqual(baseline.podmanMounts, next.podmanMounts)
+  ) {
+    cfgPatch.sandbox = buildContainerSandboxConfig({
+      provider: next.sandboxProvider,
+      enabled: next.podmanSandboxEnabled,
+      image: next.podmanImage.trim() || DEFAULT_SANDBOX_IMAGE,
+      network: next.podmanNetwork,
+      mounts: next.podmanMounts.filter((m) => m.hostPath.trim().length > 0)
+    })
+    cfgDirty = true
+  }
 
   if (cfgDirty) {
     dto.configuration = cfgPatch
@@ -300,7 +334,17 @@ export type AgentCreateSettings = Pick<
   | 'heartbeatTimeoutMinutes'
   | 'envVarsText'
 > &
-  Partial<Pick<AgentFormState, 'claudeCodeNativePromptEnabled'>>
+  Partial<
+    Pick<
+      AgentFormState,
+      | 'claudeCodeNativePromptEnabled'
+      | 'podmanSandboxEnabled'
+      | 'sandboxProvider'
+      | 'podmanImage'
+      | 'podmanNetwork'
+      | 'podmanMounts'
+    >
+  >
 
 /**
  * The configuration a new Agent's advanced settings produce: the keys that differ from a blank Agent,
@@ -308,8 +352,17 @@ export type AgentCreateSettings = Pick<
  */
 export function buildAgentSettingsConfiguration(settings: AgentCreateSettings): AgentConfiguration {
   const blank = buildInitialAgentFormState()
+  const cfg: Record<string, unknown> = {
+    ...(diffAgentUpdate(blank, { ...blank, ...settings })?.dto.configuration ?? {})
+  }
+  if (settings.podmanSandboxEnabled === false) {
+    cfg.sandbox = buildContainerSandboxConfig({
+      provider: settings.sandboxProvider ?? 'podman',
+      enabled: false
+    })
+  }
   // A blank Agent has no prompt block to restore, so the patch parses as a stored configuration.
-  return AgentConfigurationSchema.parse(diffAgentUpdate(blank, { ...blank, ...settings })?.dto.configuration ?? {})
+  return AgentConfigurationSchema.parse(cfg)
 }
 
 export function normalizeAgentLanguageInput(raw: unknown): string | null {
@@ -338,6 +391,20 @@ function diffLanguageUpdate(
 function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+function mountsEqual(a: readonly AgentSandboxMount[], b: readonly AgentSandboxMount[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].hostPath !== b[i].hostPath ||
+      a[i].containerPath !== b[i].containerPath ||
+      Boolean(a[i].readOnly) !== Boolean(b[i].readOnly)
+    ) {
+      return false
+    }
+  }
   return true
 }
 

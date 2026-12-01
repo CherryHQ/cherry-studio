@@ -15,6 +15,7 @@ import {
 } from '@main/ai/agents/agentDataDirectory'
 import { withAgentMemoryFileLock } from '@main/ai/agents/agentMemoryFileLock'
 import { previewAgentSystemPrompt, resolveAgentPromptInstructions } from '@main/ai/runtime/agentPromptPreview'
+import { detectPodmanAvailability, detectSandboxRuntimes } from '@main/ai/runtime/piDurable/podman/detectPodman'
 import { logFailure } from '@main/core/logger/logFailure'
 import { agentAvatarService } from '@main/services/AgentAvatarService'
 import type { AgentMemoryFile, agentRequestSchemas } from '@shared/ipc/schemas/agent'
@@ -249,5 +250,7 @@ export const agentHandlers: IpcHandlersFor<typeof agentRequestSchemas> = {
     if (errorMessage) throw new Error(`Failed to open agent memory folder: ${errorMessage}`)
   },
   'agent.system_prompt.preview': (draft) => previewAgentSystemPrompt(draft),
-  'agent.system_prompt.resolve_instructions': (draft) => resolveAgentPromptInstructions(draft)
+  'agent.system_prompt.resolve_instructions': (draft) => resolveAgentPromptInstructions(draft),
+  'agent.podman.status': (input) => detectPodmanAvailability(input),
+  'agent.sandbox.status': (input) => detectSandboxRuntimes(input)
 }

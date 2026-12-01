@@ -122,6 +122,7 @@ import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { prepareAgentConfigApproval } from '../agents/agentConfigTool'
 import { applyTurnInputAttributes, deriveRootSpanId, startAiChildTurnSpan } from '../observability'
 import { LocalAgentSessionRestoreError } from '../runtime/LocalAgentSessionRestoreError'
+import { cleanupAllOrphanedSandboxContainers } from '../runtime/piDurable/podman/PodmanExecutionEnv'
 import { recoverDurableReplies } from '../runtime/piDurable/recoverDurableReplies'
 import { normalizePromptSuggestion } from '../runtime/promptSuggestion'
 import { registerRuntimeDrivers } from '../runtime/registerDrivers'
@@ -669,6 +670,7 @@ export class AgentSessionRuntimeService extends BaseService {
     // Populate the AI runtime driver registry at a controlled lifecycle point (WhenReady, before
     // any agent session runs) instead of relying on an import-time side effect.
     registerRuntimeDrivers()
+    void cleanupAllOrphanedSandboxContainers()
     this.blockedRecovery = await relocateSystemWorkspaces()
     await this.forks.recover()
 

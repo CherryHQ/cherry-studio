@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Dialog, DialogContent, DialogTitle, Form, MenuItem, ScrollArea } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
+import { usePreference } from '@data/hooks/usePreference'
 import { toAgentChannelDraft } from '@renderer/components/channel/channelDraft'
 import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import { type ModelSelectorFilter } from '@renderer/components/ModelSelector'
@@ -26,6 +27,13 @@ import {
   DEFAULT_HEARTBEAT_TIMEOUT_MINUTES
 } from '@shared/ai/agentHeartbeat'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import {
+  DEFAULT_SANDBOX_IMAGE,
+  type ContainerSandboxProvider,
+  type DefaultSandboxMode,
+  type DefaultWorkAgentRuntime,
+  type SandboxRuntimesStatus
+} from '@shared/ai/agentSandbox'
 import { DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
@@ -86,9 +94,14 @@ export function getResourceCreateDefaultAvatar(kind: ResourceCreateWizardKind) {
 function getDefaultValues(
   kind: ResourceCreateWizardKind,
   initialName = '',
-  initialValues: ResourceCreateWizardProps['initialValues'] = {}
+  initialValues: ResourceCreateWizardProps['initialValues'] = {},
+  defaults?: {
+    agentRuntime?: DefaultWorkAgentRuntime
+    sandboxImage?: string
+    disableNetworkByDefault?: boolean
+  }
 ): ResourceCreateWizardFormValues {
-  const agentType = kind === 'agent' ? 'pi-durable' : 'claude-code'
+  const agentType = kind === 'agent' ? (defaults?.agentRuntime ?? 'pi-durable') : 'claude-code'
   return {
     avatar: getResourceCreateDefaultAvatar(kind),
     avatarImage: null,
@@ -111,6 +124,11 @@ function getDefaultValues(
     heartbeatInterval: DEFAULT_HEARTBEAT_INTERVAL_MINUTES,
     heartbeatTimeoutMinutes: DEFAULT_HEARTBEAT_TIMEOUT_MINUTES,
     envVarsText: '',
+    podmanSandboxEnabled: false,
+    sandboxProvider: 'podman',
+    podmanImage: defaults?.sandboxImage?.trim() || DEFAULT_SANDBOX_IMAGE,
+    podmanNetwork: defaults?.disableNetworkByDefault ? 'none' : 'default',
+    podmanMounts: [],
     ...initialValues
   }
 }
@@ -295,8 +313,16 @@ export function ResourceCreateWizard({
 }: ResourceCreateWizardProps) {
   const { t } = useTranslation()
   const invalidate = useInvalidateCache()
+  const [defaultWorkAgentRuntime] = usePreference('agent.default_runtime')
+  const [defaultSandboxProvider] = usePreference('agent.sandbox.default_provider')
+  const [defaultSandboxImage] = usePreference('agent.sandbox.default_image')
+  const [disableNetworkByDefault] = usePreference('agent.sandbox.disable_network_by_default')
   const form = useForm<ResourceCreateWizardFormValues>({
-    defaultValues: getDefaultValues(kind, initialName, initialValues)
+    defaultValues: getDefaultValues(kind, initialName, initialValues, {
+      agentRuntime: defaultWorkAgentRuntime,
+      sandboxImage: defaultSandboxImage,
+      disableNetworkByDefault
+    })
   })
   const agentType = form.watch('agentType')
   const agentModelFilter = useAgentModelFilter(kind === 'agent' ? agentType : undefined)
@@ -328,6 +354,7 @@ export function ResourceCreateWizard({
   const [autoProgress, setAutoProgress] = useState<AutoConfigProgressView | null>(null)
   const [dialogContentElement, setDialogContentElement] = useState<HTMLDivElement | null>(null)
   const [dialogKey, setDialogKey] = useState(0)
+  const [runtimesStatus, setRuntimesStatus] = useState<SandboxRuntimesStatus | undefined>(undefined)
   const pendingCloseActionRef = useRef<(() => void) | null>(null)
 
   // Combine the parent's async-submit flag with RHF's own isSubmitting so close
@@ -376,7 +403,13 @@ export function ResourceCreateWizard({
   // user is already filling in — the shared wizard has five callers and a comment would not hold them.
   const resetForOpen = useEffectEvent(() => {
     autoSelectedDefaultModelIdRef.current = null
-    form.reset(getDefaultValues(kind, initialName, initialValues))
+    form.reset(
+      getDefaultValues(kind, initialName, initialValues, {
+        agentRuntime: defaultWorkAgentRuntime,
+        sandboxImage: defaultSandboxImage,
+        disableNetworkByDefault
+      })
+    )
     form.clearErrors()
     setMcpInstallPending(false)
     setStepIndex(0)
@@ -401,6 +434,54 @@ export function ResourceCreateWizard({
 
     resetForOpen()
   }, [kind, open])
+
+  // Detect Podman and Docker when creating an agent so Pi Durable defaults follow the Default Runtime preferences.
+  useEffect(() => {
+    if (!open || kind !== 'agent') return
+    let cancelled = false
+    const resolveDefaultSandbox = (
+      mode: DefaultSandboxMode,
+      status: SandboxRuntimesStatus
+    ): { enabled: boolean; provider: ContainerSandboxProvider } => {
+      if (mode === 'none') {
+        return {
+          enabled: false,
+          provider: status.podman.available ? 'podman' : status.docker.available ? 'docker' : 'podman'
+        }
+      }
+      if (mode === 'podman') {
+        return { enabled: status.podman.available, provider: 'podman' }
+      }
+      if (mode === 'docker') {
+        return { enabled: status.docker.available, provider: 'docker' }
+      }
+      // 'auto': prefer Podman, fall back to Docker
+      if (status.podman.available) return { enabled: true, provider: 'podman' }
+      if (status.docker.available) return { enabled: true, provider: 'docker' }
+      return { enabled: false, provider: 'podman' }
+    }
+    void ipcApi
+      .request('agent.sandbox.status', undefined)
+      .then((status) => {
+        if (cancelled) return
+        setRuntimesStatus(status)
+        const resolved = resolveDefaultSandbox(defaultSandboxProvider, status)
+        if (!form.getFieldState('sandboxProvider').isDirty) {
+          form.setValue('sandboxProvider', resolved.provider, { shouldDirty: false, shouldTouch: false })
+        }
+        if (!form.getFieldState('podmanSandboxEnabled').isDirty) {
+          form.setValue('podmanSandboxEnabled', resolved.enabled, { shouldDirty: false, shouldTouch: false })
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRuntimesStatus({ podman: { available: false }, docker: { available: false } })
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [defaultSandboxProvider, form, kind, open])
 
   // Preference/model/provider hydration may finish after the dialog opens. Seed only an
   // empty field, and retract only a value that this effect auto-selected if it
@@ -540,7 +621,16 @@ export function ResourceCreateWizard({
         heartbeatEnabled: values.heartbeatEnabled,
         heartbeatInterval: values.heartbeatInterval,
         heartbeatTimeoutMinutes: values.heartbeatTimeoutMinutes,
-        envVarsText: values.envVarsText
+        envVarsText: values.envVarsText,
+        ...(values.agentType === 'pi-durable'
+          ? {
+              podmanSandboxEnabled: values.podmanSandboxEnabled,
+              sandboxProvider: values.sandboxProvider,
+              podmanImage: values.podmanImage,
+              podmanNetwork: values.podmanNetwork,
+              podmanMounts: values.podmanMounts
+            }
+          : {})
       }
     }
     try {
@@ -823,7 +913,11 @@ export function ResourceCreateWizard({
                         <ChannelsStep form={form} portalContainer={dialogContentElement} />
                       ) : null}
                       {currentStep.id === 'advanced' ? (
-                        <AdvancedStep form={form} portalContainer={dialogContentElement} />
+                        <AdvancedStep
+                          form={form}
+                          portalContainer={dialogContentElement}
+                          runtimesStatus={runtimesStatus}
+                        />
                       ) : null}
                     </ScrollArea>
                   </div>
