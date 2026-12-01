@@ -59,6 +59,7 @@ const mocks = vi.hoisted(() => ({
   selectedKnowledgeBases: undefined as KnowledgeBase[] | undefined,
   knowledgeBases: [] as KnowledgeBase[],
   knowledgeBasesLoading: false,
+  knowledgeBasesOnlyWhenEnabled: false,
   assistant: undefined as any,
   model: undefined as Model | undefined,
   assistantLoading: false,
@@ -537,6 +538,10 @@ vi.mock('@renderer/hooks/useAssistant', () => ({
 vi.mock('@renderer/hooks/useKnowledgeBase', () => ({
   useKnowledgeBases: (...args: unknown[]) => {
     mocks.knowledgeBaseHookArgs.push(args)
+    const enabled = (args[0] as { enabled?: boolean } | undefined)?.enabled ?? true
+    if (mocks.knowledgeBasesOnlyWhenEnabled && !enabled) {
+      return { bases: [], isLoading: false }
+    }
     return { bases: mocks.knowledgeBases, isLoading: mocks.knowledgeBasesLoading }
   }
 }))
@@ -855,6 +860,7 @@ describe('ChatComposer', () => {
     mocks.topicLayout = undefined
     mocks.assistantHookArgs = []
     mocks.knowledgeBaseHookArgs = []
+    mocks.knowledgeBasesOnlyWhenEnabled = false
     mocks.modelHookArgs = []
     mocks.providerHookArgs = []
     mocks.speedControlProps = undefined
@@ -2990,16 +2996,19 @@ describe('ChatComposer', () => {
     }))
     const topicTwo = { ...topic, id: 'topic-2' }
     const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    const composerControlsNode = screen.getByTestId('composer-below-controls')
 
     act(() => mocks.surfaceProps?.onTextChange('topic one draft'))
     await waitFor(() => expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({ text: 'topic one draft' }))
 
     view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    expect(screen.getByTestId('composer-below-controls')).toBe(composerControlsNode)
     expect(mocks.surfaceProps?.text).toBe('')
     act(() => mocks.surfaceProps?.onTextChange('topic two draft'))
     await waitFor(() => expect(drafts.get('chat.composer_draft.topic-2')).toMatchObject({ text: 'topic two draft' }))
 
     view.rerender(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    expect(screen.getByTestId('composer-below-controls')).toBe(composerControlsNode)
     expect(mocks.surfaceProps?.text).toBe('topic one draft')
   })
 
@@ -5490,6 +5499,231 @@ describe('ChatComposer', () => {
     })
     expect(onSend).toHaveBeenCalledTimes(2)
     expect(dock()?.props.items ?? []).toEqual([])
+  })
+
+  it('clears only the originating topic draft cache when an in-flight direct send resolves after switching topics', async () => {
+    const drafts = new Map<string, unknown>([
+      [
+        'chat.composer_draft.topic-2',
+        {
+          text: 'topic 2 draft',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: ['kb-2'],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+
+    const deferredSend = createDeferred<boolean>()
+    const onSend = vi.fn(() => deferredSend.promise)
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={onSend} />)
+
+    act(() => mocks.surfaceProps?.onTextChange('topic 1 pending send'))
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('topic 1 pending send'))
+
+    let sendPromise!: Promise<void>
+    act(() => {
+      sendPromise = mocks.surfaceProps!.onSendDraft({ text: 'topic 1 pending send', tokens: [] }) as Promise<void>
+    })
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1))
+    expect(mocks.surfaceProps?.editable).toBe(false)
+
+    // Switch in place to topic-2 while topic-1's send is still in flight.
+    view.rerender(<ChatComposer topic={topicTwo} onSend={onSend} />)
+    expect(mocks.surfaceProps?.text).toBe('topic 2 draft')
+    expect(mocks.surfaceProps?.editable).toBe(true)
+
+    await act(async () => {
+      deferredSend.resolve(true)
+      await sendPromise
+    })
+
+    expect(mocks.surfaceProps?.text).toBe('topic 2 draft')
+    expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({
+      text: '',
+      tokens: [],
+      files: []
+    })
+  })
+
+  it('routes a delayed ADD_CHAT_COMPOSER_IMAGE_REFERENCE attachment to the originating topic draft cache after switching topics', async () => {
+    mocks.model = { ...model, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }
+    const drafts = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+
+    const deferredRead = createDeferred<{ content: Uint8Array; mime: string }>()
+    ipcRequestMock.mockImplementation((route: string) => {
+      if (route === 'file.read') return deferredRead.promise
+      return Promise.resolve({})
+    })
+
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.eventListeners.has('ADD_CHAT_COMPOSER_IMAGE_REFERENCE')).toBe(true))
+    const addReference = mocks.eventListeners.get('ADD_CHAT_COMPOSER_IMAGE_REFERENCE')! as (
+      payload: unknown
+    ) => Promise<void>
+
+    let addPromise!: Promise<void>
+    act(() => {
+      addPromise = addReference({
+        topicId: 'topic-1',
+        url: 'file:///tmp/generated.png',
+        name: 'generated.png'
+      })
+    })
+
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    expect(mocks.files).toEqual([])
+
+    await act(async () => {
+      deferredRead.resolve({ content: new Uint8Array([137, 80, 78, 71]), mime: 'image/png' })
+      await addPromise
+    })
+
+    expect(mocks.files).toEqual([])
+    expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({
+      files: [expect.objectContaining({ origin_name: 'generated.png', type: 'image' })],
+      tokens: [expect.objectContaining({ kind: 'file', label: 'generated.png' })]
+    })
+
+    view.rerender(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    expect(mocks.files).toMatchObject([expect.objectContaining({ origin_name: 'generated.png', type: 'image' })])
+  })
+
+  it('enables knowledge base loading and hydrates saved knowledgeBaseIds after an in-place topic switch', async () => {
+    const base = { id: 'base-1', name: 'Base 1' } as KnowledgeBase
+    mocks.knowledgeBases = [base]
+    mocks.knowledgeBasesOnlyWhenEnabled = true
+    const drafts = new Map<string, unknown>([
+      [
+        'chat.composer_draft.topic-2',
+        {
+          text: 'topic 2 kb draft',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: ['base-1'],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    expect(mocks.selectedKnowledgeBases).toEqual([])
+
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.selectedKnowledgeBases).toEqual([base]))
+  })
+
+  it('clears an active message edit across A -> B -> A topic switches so returning to A sends a new turn', async () => {
+    const drafts = new Map<string, unknown>([
+      [
+        'chat.composer_draft.topic-1',
+        {
+          text: 'pre-edit draft A',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ],
+      [
+        'chat.composer_draft.topic-2',
+        {
+          text: 'draft B',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+    const forkAndResend = vi.fn().mockResolvedValue(undefined)
+    mocks.chatWrite = {
+      editMessage: vi.fn(),
+      forkAndResend,
+      pause: vi.fn(),
+      startNewContext: vi.fn(),
+      canStartNewContext: true
+    }
+
+    const message = {
+      id: 'message-1',
+      role: 'user',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    } as const
+    const parts = [{ type: 'text', text: 'old sent prompt' }]
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const onSend = vi.fn().mockResolvedValue(true)
+
+    const renderScoped = (activeTopic: typeof topic, startEdit = false) => (
+      <MessageEditingProvider scopeKey={activeTopic.id}>
+        <StartEditingOnMount enabled={startEdit} message={message} parts={parts} />
+        <ChatComposer topic={activeTopic} onSend={onSend} />
+      </MessageEditingProvider>
+    )
+
+    const view = render(renderScoped(topic, false))
+    expect(mocks.surfaceProps?.text).toBe('pre-edit draft A')
+
+    // Start editing message-1 in topic A and modify the text.
+    view.rerender(renderScoped(topic, true))
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+    expect(mocks.surfaceProps?.text).toBe('old sent prompt')
+    view.rerender(renderScoped(topic, false))
+    act(() => mocks.surfaceProps?.onTextChange('half-edited prompt'))
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('half-edited prompt'))
+
+    // Switch A -> B, then return B -> A.
+    view.rerender(renderScoped(topicTwo, false))
+    expect(mocks.surfaceProps?.editingState).toBeUndefined()
+    expect(mocks.surfaceProps?.text).toBe('draft B')
+
+    view.rerender(renderScoped(topic, false))
+    expect(mocks.surfaceProps?.editingState).toBeUndefined()
+    expect(mocks.surfaceProps?.text).toBe('pre-edit draft A')
+
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'pre-edit draft A', tokens: [] })
+    })
+    expect(onSend).toHaveBeenCalledWith('pre-edit draft A', expect.anything())
+    expect(forkAndResend).not.toHaveBeenCalled()
   })
 })
 

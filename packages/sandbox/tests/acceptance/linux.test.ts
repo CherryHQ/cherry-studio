@@ -10,6 +10,7 @@ import { expect, it } from 'vitest'
 import { SandboxManager } from '../../src/host/SandboxManager.js'
 import { readAll, spec } from '../fixtures.js'
 
+// oxlint-disable-next-line native-platform/explicit-tags -- The Sandbox suite has a dedicated test entry point.
 it.skipIf(process.platform !== 'linux')('denies access to a reachable host loopback listener', async () => {
   const server = createServer((socket) => socket.end())
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -40,6 +41,7 @@ it.skipIf(process.platform !== 'linux')('denies access to a reachable host loopb
   }
 })
 
+// oxlint-disable-next-line native-platform/explicit-tags -- The Sandbox suite has a dedicated test entry point.
 it.skipIf(process.platform !== 'linux').each(['executable', 'cwd'] as const)(
   'launches a direct API request through a symlinked %s without granting its parent',
   async (kind) => {

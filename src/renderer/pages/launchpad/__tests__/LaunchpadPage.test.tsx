@@ -533,6 +533,16 @@ describe('LaunchpadPage', () => {
     expect(screen.queryByRole('button', { name: 'Scratch' })).not.toBeInTheDocument()
   })
 
+  it('hides the mini apps section when only opened-but-unpinned apps exist', () => {
+    const scratch = createMiniApp('scratch', { orderKey: 'b', status: 'enabled' })
+    mocks.pinnedMiniApps = []
+    mocks.openedMiniApps = [scratch]
+
+    render(<LaunchpadPage />)
+
+    expect(screen.queryByRole('button', { name: 'Scratch' })).not.toBeInTheDocument()
+  })
+
   it('adds an app icon to the sidebar from the context menu', async () => {
     const user = userEvent.setup()
 

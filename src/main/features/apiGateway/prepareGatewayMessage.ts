@@ -1,8 +1,14 @@
+import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 
 import { loggerService } from '@logger'
-import { resolveAiSdkProviderId, resolveEndpointProviderOptionsKey } from '@main/ai/provider/endpoint'
-import { ToolContinuationRouteError } from '@main/ai/provider/replayRoute'
+import { resolveMediaCapabilities } from '@main/ai/messages/messageCapabilities'
+import {
+  resolveAiSdkProviderId,
+  resolveEffectiveEndpoint,
+  resolveEndpointProviderOptionsKey
+} from '@main/ai/provider/endpoint'
+import { needsPlainToolReasoning, ToolContinuationRouteError } from '@main/ai/provider/replayRoute'
 import type { CallOverrides, InProcessUsageContext } from '@main/ai/types'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
@@ -15,6 +21,7 @@ import { appendInternalAgentContinuation } from './utils/agentContinuation'
 import { stripAnthropicBillingHeader } from './utils/anthropicBillingHeader'
 import { normalizeAnthropicToolHistory } from './utils/anthropicToolHistory'
 import { positionInlineSystemMessages } from './utils/inlineSystemMessages'
+import { resolveGatewayModelAddress } from './utils/models'
 import { applyAgentPromptCacheKey } from './utils/promptCacheKey'
 
 const logger = loggerService.withContext('GatewayMessage')
@@ -45,8 +52,24 @@ export async function prepareGatewayMessage(config: MessageConfig) {
 
   const claudeCodeSession =
     isInternalAnthropicAgentRequest && outputFormat === 'anthropic' && !config.agentContext ? agentSessionId : undefined
+  let requirePlainReasoning = true
+  if (claudeCodeSession) {
+    const target = await resolveGatewayModelAddress(incoming.modelString, incoming.isInternalRequest).catch(
+      () => undefined
+    )
+    if (target) {
+      const targetEndpoint = resolveEffectiveEndpoint(
+        config.provider ?? target.provider,
+        target.model,
+        incoming.isInternalAnthropicAgentRequest ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES : undefined
+      )
+      requirePlainReasoning = needsPlainToolReasoning(targetEndpoint.endpointType, target.model)
+    }
+  }
   const replay = claudeCodeSession
-    ? readClaudeCodeReplay(claudeCodeSession, (effectiveParams as MessageCreateParams).messages)
+    ? readClaudeCodeReplay(claudeCodeSession, (effectiveParams as MessageCreateParams).messages, {
+        requirePlainReasoning
+      })
     : undefined
   const request = await resolveGatewayRequest(config, incoming, replay?.continuation).catch((error: unknown) => {
     if (replay?.continuation) throw asClientError(new ToolContinuationRouteError())
@@ -78,10 +101,9 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     replay ? { getReplayMetadata: replay.getMetadata } : { googleReasoningCache, openRouterReasoningCache }
   )
 
+  const adapter = resolveAiSdkProviderId(provider, endpoint.endpointType)
   // These adapters derive instructions from messages and ignore the provider option.
-  const instructionsInMessages = ['open-responses', 'xai-responses'].includes(
-    resolveAiSdkProviderId(provider, endpoint.endpointType)
-  )
+  const instructionsInMessages = adapter === 'open-responses' || adapter === 'xai-responses'
   const responsesInstructions =
     inputFormat === 'openai-responses' &&
     !instructionsInMessages &&
@@ -112,18 +134,38 @@ export async function prepareGatewayMessage(config: MessageConfig) {
       }
     }
   }
-  // Leaving inline system messages in place is what keeps the prompt prefix cacheable
-  // across turns; targets that reject them get a downgrade 400 or a fold.
   const positionedMessages = positionInlineSystemMessages(
     convertedMessages,
     endpoint.endpointType,
-    config.requestHeaders
+    config.requestHeaders,
+    claudeCodeSession !== undefined,
+    adapter
   )
   const messages = isInternalAnthropicAgentRequest
     ? appendInternalAgentContinuation(positionedMessages)
     : positionedMessages
   const tools = converter.toAiSdkTools?.(effectiveParams, endpoint.endpointType)
   const streamOptions = converter.extractStreamOptions(effectiveParams)
+  if (endpoint.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES && streamOptions.stopSequences?.length) {
+    throw new UnsupportedFunctionalityError({ functionality: 'Stop sequences on a Responses upstream' })
+  }
+  if (
+    streamOptions.output?.name === 'json' &&
+    resolveAiSdkProviderId(provider, endpoint.endpointType) === 'open-responses'
+  ) {
+    throw new UnsupportedFunctionalityError({
+      functionality: 'JSON object mode on a generic Responses upstream; supply a JSON schema'
+    })
+  }
+  if (
+    inputFormat === 'openai' &&
+    !resolveMediaCapabilities(model).audio &&
+    convertedMessages.some(({ parts }) =>
+      parts.some((part) => part.type === 'file' && part.mediaType.startsWith('audio/'))
+    )
+  ) {
+    throw new UnsupportedFunctionalityError({ functionality: 'Audio input for the selected model' })
+  }
   if (streamOptions.maxOutputTokens !== undefined && model.maxOutputTokens !== undefined) {
     streamOptions.maxOutputTokens = Math.min(streamOptions.maxOutputTokens, model.maxOutputTokens)
   }
@@ -154,6 +196,13 @@ export async function prepareGatewayMessage(config: MessageConfig) {
 
   const adapterOptions: StreamAdapterOptions = {
     model: `${provider.id}:${modelId}`,
+    includeUsage:
+      inputFormat === 'openai' &&
+      'stream_options' in params &&
+      !!params.stream_options &&
+      typeof params.stream_options === 'object' &&
+      'include_usage' in params.stream_options &&
+      params.stream_options.include_usage === true,
     ...(claudeCodeSession && {
       captureReplay: (blocks) => saveClaudeCodeReplay(claudeCodeSession, modelAddress, endpoint.endpointType, blocks)
     }),

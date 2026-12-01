@@ -2838,6 +2838,54 @@ describe('AgentComposer', () => {
     }
   )
 
+  it('configures command completion at composer mount before the first agent catalog resolves', () => {
+    const props = {
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      sendMessage: mocks.sendMessage,
+      stop: mocks.stop,
+      isStreaming: false
+    }
+    const view = render(<AgentComposer {...props} resolvedAgent={undefined} />)
+    expect(mocks.surfaceProps?.agentSlashCommands).toEqual([])
+    view.rerender(<AgentComposer {...props} resolvedAgent={{ ...createControlledAgent(), type: 'pi-durable' }} />)
+    expect(mocks.surfaceProps?.agentSlashCommands?.find(({ command }) => command === '/goal')?.subcommands).toContain(
+      'pause'
+    )
+  })
+
+  it.each([
+    { goalEntries: [] },
+    { goalEntries: [{ name: 'goal', description: 'Goal mode', argumentHint: '', builtin: true }] }
+  ])(
+    'keeps native goal controls discoverable after an incomplete Pi Durable catalog replaces the fallback',
+    ({ goalEntries }) => {
+      MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('session-1'), [
+        ...goalEntries,
+        { name: 'skill:review', description: 'Review changes', argumentHint: '' }
+      ])
+      render(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          resolvedAgent={{ ...createControlledAgent(), type: 'pi-durable' }}
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming
+        />
+      )
+      expect(mocks.surfaceProps?.agentSlashCommands).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ command: '/skill:review' }),
+          expect.objectContaining({
+            command: '/goal',
+            subcommands: ['pause', 'resume', 'clear', 'edit', 'rounds', 'budget']
+          })
+        ])
+      )
+    }
+  )
+
   it('routes a goal control outside the message queue and input history while streaming', async () => {
     seedInputHistory(['previous message'])
     mocks.ipcApiRequest.mockResolvedValue({ accepted: true })
