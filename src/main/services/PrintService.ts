@@ -162,6 +162,7 @@ export function buildPrintableHtml({ title, markdown, sourcePath }: PrintableDoc
       font-family: ${PRINT_TEXT_FONT_FAMILY};
       font-size: 12pt;
       line-height: 1.55;
+      overflow-wrap: anywhere;
     }
 
     main {
@@ -221,7 +222,6 @@ export function buildPrintableHtml({ title, markdown, sourcePath }: PrintableDoc
 
     pre {
       break-inside: avoid;
-      overflow-wrap: anywhere;
       white-space: pre-wrap;
       border: 1px solid #d8dee4;
       border-radius: 6px;

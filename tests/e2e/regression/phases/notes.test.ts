@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile, mkdir, stat, utimes, readFile, readdir } from 'node:fs/promises'
 import { join, basename, dirname } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
@@ -398,11 +398,13 @@ test(...caseDefinition('MP-77'), async ({ app, mainWindow: page }, testInfo) => 
   await mkdir(notesDirectory, { recursive: true })
   const title = 'MP-77 中文导出核对'
   const code = 'const greeting = "你好，世界";'
+  const checksum = createHash('sha512').update(code).digest('hex')
   const markdown = [
     '# 中文标题',
     '中文段落：笔记导出应保留清晰的文字与正确顺序。',
     '```typescript\n' + code + '\nconsole.log(greeting);\n```',
     '| 项目 | 数量 |\n| --- | --- |\n| 苹果 | 12 |\n| 香蕉 | 34 |',
+    `| File | SHA-512 |\n| --- | --- |\n| greeting.ts | ${checksum} |`,
     ...Array.from({ length: 70 }, (_, index) => `分页段落 ${index + 1}：检查跨页后的中文内容与段落顺序。`),
     'MP77_END'
   ].join('\n\n')
@@ -454,7 +456,7 @@ test(...caseDefinition('MP-77'), async ({ app, mainWindow: page }, testInfo) => 
     expect(codeFonts).not.toHaveLength(0)
     for (const family of codeFonts) expect(family).toMatch(/monospace/i)
     const pdfText = texts.join(' ')
-    for (const expected of ['中文标题', '苹果', '12', '香蕉', '34', code, 'MP77_END']) {
+    for (const expected of ['中文标题', '苹果', '12', '香蕉', '34', code, checksum, 'MP77_END']) {
       expect(pdfText).toContain(expected)
     }
     if (app.record.platform === 'macos') {
