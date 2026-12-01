@@ -107,11 +107,9 @@ describe('TrashService', () => {
 
     const result = await new TrashService().purgeNow()
 
-    // The confirmation time travels with the job so a post-restart retry keeps
-    // the confirmed deletion scope (issue #21645 review).
+    // Persisted job.createdAt bounds Empty Archive scope across restart retries.
     expect(jobManager.enqueue).toHaveBeenCalledExactlyOnceWith('trash.purge', {
-      emptyAll: true,
-      cutoffMs: expect.any(Number)
+      emptyAll: true
     })
     expect(result).toEqual({
       status: 'completed',

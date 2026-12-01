@@ -89,13 +89,19 @@ describe('listModels - Gemini pagination token compatibility', () => {
     { token: null, expected: undefined },
     { token: undefined, expected: undefined },
     { token: '', expected: '' },
-    { token: 'next-page', expected: 'next-page' }
+    { token: 'page/2+=', expected: 'page/2+=' }
   ])('lists models with nextPageToken=$token', async ({ token, expected }) => {
     const body = { models, nextPageToken: token }
     const port = await listen(
-      createServer((_request, response) => {
+      createServer((request, response) => {
+        const pageToken = new URL(request.url!, 'http://localhost').searchParams.get('pageToken')
         response.setHeader('content-type', 'application/json')
-        response.end(JSON.stringify(body))
+        if (pageToken === null) return response.end(JSON.stringify(body))
+        if (pageToken !== token) {
+          response.writeHead(400)
+          return response.end('{}')
+        }
+        return response.end(JSON.stringify({ models: [...models, { name: 'models/gemini-second' }] }))
       })
     )
     const provider = makeProvider({
@@ -114,7 +120,8 @@ describe('listModels - Gemini pagination token compatibility', () => {
         id: 'custom-gemini::gemini-test',
         apiModelId: 'gemini-test',
         name: 'Gemini Test'
-      })
+      }),
+      ...(token ? [expect.objectContaining({ apiModelId: 'gemini-second' })] : [])
     ])
     expect(GeminiModelsResponseSchema.parse(body).nextPageToken).toBe(expected)
   })
