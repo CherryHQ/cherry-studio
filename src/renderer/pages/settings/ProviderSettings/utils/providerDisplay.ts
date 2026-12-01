@@ -5,6 +5,8 @@ import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { EndpointConfig, Provider } from '@shared/data/types/provider'
 import { isLoginBasedProvider } from '@shared/utils/provider'
 
+export { getProviderInstanceDisplayName as getFancyProviderName } from '@renderer/utils/naming'
+
 export function isCanonicalPresetProvider(provider: Provider): boolean {
   return provider.presetProviderId != null && provider.id === provider.presetProviderId
 }
@@ -31,17 +33,6 @@ export function isProviderPresetInstanceSource(provider: Provider): boolean {
   return (
     provider.presetProviderId === 'new-api' && provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] != null
   )
-}
-
-export function getFancyProviderName(provider: Provider): string {
-  if (isCanonicalPresetProvider(provider)) {
-    const presetProviderId = provider.presetProviderId
-    if (presetProviderId) {
-      return i18n.t(getProviderLabelKey(presetProviderId))
-    }
-  }
-
-  return provider.name
 }
 
 export function getProviderSearchString(provider: Provider): string {

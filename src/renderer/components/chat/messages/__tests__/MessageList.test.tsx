@@ -1,9 +1,11 @@
+import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import type { HTMLAttributes, ReactNode, Ref } from 'react'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import { exportService } from '@renderer/services/ExportService'
 
 import type { MessageVirtualListHandle } from '../list/MessageVirtualList'
@@ -48,6 +50,8 @@ const chatLayoutModeMock = vi.hoisted(() => ({
   setRailGutterPx: vi.fn()
 }))
 const originalLanguage = i18n.language
+
+vi.unmock('@data/hooks/useDataApi')
 
 beforeAll(async () => {
   await i18n.changeLanguage('en-US')
@@ -103,25 +107,6 @@ vi.mock('@renderer/services/ExportService', () => ({
   }
 }))
 
-vi.mock('@renderer/utils/style', () => ({
-  classNames: (value: unknown) => {
-    if (Array.isArray(value)) {
-      return value
-        .flatMap((item) => {
-          if (typeof item === 'string') return [item]
-          if (item && typeof item === 'object') {
-            return Object.entries(item as Record<string, boolean>)
-              .filter(([, enabled]) => enabled)
-              .map(([className]) => className)
-          }
-          return []
-        })
-        .join(' ')
-    }
-    return ''
-  }
-}))
-
 vi.mock('@renderer/utils/file', () => ({
   removeSpecialCharactersForFileName: (value: string) => value
 }))
@@ -166,6 +151,7 @@ vi.mock('../list/MessageGroup', async () => {
   const { useHtmlArtifactPopupContext } = await import('@renderer/components/chat/HtmlArtifactPopupContext')
   const { useOptionalMessageMountLease } = await import('../list/MessageMountLeaseContext')
   const { exportService } = await import('@renderer/services/ExportService')
+  const { default: MessageHeader } = await import('../frame/MessageHeader')
   const ArtifactLifecycleControl = () => {
     const popupContext = useHtmlArtifactPopupContext()
     const artifactId = 'artifact-1'
@@ -251,8 +237,9 @@ vi.mock('../list/MessageGroup', async () => {
               key={`${message.id}-${messageVirtualListMocks.renderVersion}`}
               ref={setRef}
               className="fold"
-              data-testid={`message-node-${message.id}`}
-            />
+              data-testid={`message-node-${message.id}`}>
+              {message.model && <MessageHeader showModelIdentity message={message} />}
+            </div>
           )
         })}
         {messages.map((message) => (
@@ -427,6 +414,8 @@ describe('MessageList', () => {
   })
 
   beforeEach(() => {
+    MockDataApiUtils.resetMocks()
+    MockDataApiUtils.setCustomResponse('/providers', 'GET', [])
     scrollToBottom.mockClear()
     scrollToTop.mockClear()
     scrollToKey.mockReset()
@@ -659,8 +648,11 @@ describe('MessageList', () => {
     expect(scrollToKey).toHaveBeenCalledWith('assistantassistant-1', 'start')
   })
 
-  it('exports topic image from a complete non-virtualized capture surface', async () => {
+  it('exports the provider name of a reply outside the virtualized list', async () => {
     messageVirtualListMocks.renderItemLimit = 1
+    const providers = Promise.withResolvers<{ id: string; name: string }[]>()
+    MockDataApiUtils.setCustomResponse('/providers', 'GET', providers.promise)
+    const { Wrapper } = createSWRTestWrapper()
     const captureScrollableAsDataUrlMock = vi.mocked(exportService.captureScrollableAsDataUrl)
     const saveImage = vi.fn().mockResolvedValue(true)
     let runtime: MessageListRuntime | undefined
@@ -679,19 +671,28 @@ describe('MessageList', () => {
       expect(capturedText).toContain('user-1')
       expect(capturedText).toContain('assistant-1')
       expect(capturedText).toContain('user-2')
+      expect(capturedText).toContain('Model A | Offscreen relay')
       return 'data:image/png;base64,topic'
     })
 
     render(
       <MessageListProvider
         value={createValue(
-          [createMessage('user-1', 'user'), createMessage('assistant-1', 'assistant'), createMessage('user-2', 'user')],
+          [
+            createMessage('user-1', 'user'),
+            {
+              ...createMessage('assistant-1', 'assistant'),
+              model: { id: 'model-a', name: 'Model A', provider: 'relay' }
+            },
+            createMessage('user-2', 'user')
+          ],
           undefined,
           actions,
           { imageExportFileName: 'Topic' }
         )}>
         <MessageList />
-      </MessageListProvider>
+      </MessageListProvider>,
+      { wrapper: Wrapper }
     )
 
     expect(screen.queryByText(/user-2/)).toBeNull()
@@ -702,9 +703,48 @@ describe('MessageList', () => {
     })
 
     await act(async () => {
+      await new Promise(requestAnimationFrame)
+      await new Promise(requestAnimationFrame)
+    })
+    expect(saveImage).not.toHaveBeenCalled()
+
+    await act(async () => {
+      providers.resolve([{ id: 'relay', name: 'Offscreen relay' }])
+    })
+    await act(async () => {
       await exportPromise
     })
     expect(saveImage).toHaveBeenCalledWith('Topic', 'data:image/png;base64,topic')
+  })
+
+  it('refreshes renamed providers and drops deleted names even when the reply is offscreen', async () => {
+    const preset = { id: 'zai', presetProviderId: 'zhipu' }
+    MockDataApiUtils.setCustomResponse('/providers', 'GET', [{ ...preset, name: 'My Z.ai' }])
+    const { Wrapper } = createSWRTestWrapper()
+    const value = createValue([
+      { ...createMessage('reply', 'assistant'), model: { id: 'glm-5', name: 'GLM-5', provider: preset.id } }
+    ])
+    const tree = () => (
+      <MessageListProvider value={value}>
+        <MessageList />
+      </MessageListProvider>
+    )
+    const { rerender } = render(tree(), { wrapper: Wrapper })
+    expect(await screen.findByText('GLM-5 | My Z.ai')).toBeVisible()
+
+    MockDataApiUtils.setCustomResponse('/providers', 'GET', [{ ...preset, name: 'Renamed Z.ai' }])
+    act(() => MockDataApiUtils.emitDataChange([{ endpoint: '/providers', kind: 'projection' }]))
+    expect(await screen.findByText('GLM-5 | Renamed Z.ai')).toBeVisible()
+
+    messageVirtualListMocks.renderItemLimit = 0
+    rerender(tree())
+    expect(screen.queryByText('GLM-5 | Renamed Z.ai')).not.toBeInTheDocument()
+    MockDataApiUtils.setCustomResponse('/providers', 'GET', [])
+    await act(async () => MockDataApiUtils.emitDataChange([{ endpoint: '/providers', kind: 'membership' }]))
+
+    messageVirtualListMocks.renderItemLimit = 1
+    rerender(tree())
+    expect(await screen.findByTitle('GLM-5')).toBeVisible()
   })
 
   it('copies topic image from a complete non-virtualized capture surface', async () => {
