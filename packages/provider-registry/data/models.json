@@ -7084,7 +7084,7 @@
             "maxInputImages": 10,
             "supports": {
               "addWatermark": {
-                "default": true,
+                "default": false,
                 "type": "switch"
               },
               "background": {
@@ -7115,7 +7115,7 @@
             "maxInputImages": 10,
             "supports": {
               "addWatermark": {
-                "default": true,
+                "default": false,
                 "type": "switch"
               },
               "background": {
@@ -25104,5 +25104,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "36cb08a3f0bb47ba"
+  "version": "dc37b4aaa96df773"
 }
