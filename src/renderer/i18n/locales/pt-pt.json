@@ -351,6 +351,7 @@
   "agent.right_pane.tabs.details": "Detalhes da sessão",
   "agent.right_pane.tabs.files": "Ficheiros",
   "agent.runtime_download.downloading": "A transferir o ambiente…",
+  "agent.runtime_download.errors.cancelled": "Transferência cancelada.",
   "agent.runtime_download.errors.installation": "A instalação do ambiente falhou. Tente novamente.",
   "agent.runtime_download.errors.integrity": "A verificação da transferência falhou. Tente novamente.",
   "agent.runtime_download.errors.network": "A transferência falhou. Verifique a ligação e tente novamente.",

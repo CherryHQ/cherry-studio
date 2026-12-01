@@ -351,6 +351,7 @@
   "agent.right_pane.tabs.details": "Podrobnosti relace",
   "agent.right_pane.tabs.files": "Soubory",
   "agent.runtime_download.downloading": "Stahování běhového prostředí…",
+  "agent.runtime_download.errors.cancelled": "Stahování bylo zrušeno.",
   "agent.runtime_download.errors.installation": "Instalace běhového prostředí selhala. Zkuste to znovu.",
   "agent.runtime_download.errors.integrity": "Ověření stahování selhalo. Zkuste to znovu.",
   "agent.runtime_download.errors.network": "Stahování selhalo. Zkontrolujte připojení a zkuste to znovu.",

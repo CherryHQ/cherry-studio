@@ -351,6 +351,7 @@
   "agent.right_pane.tabs.details": "Λεπτομέρειες συνεδρίας",
   "agent.right_pane.tabs.files": "Αρχεία",
   "agent.runtime_download.downloading": "Λήψη περιβάλλοντος…",
+  "agent.runtime_download.errors.cancelled": "Η λήψη ακυρώθηκε.",
   "agent.runtime_download.errors.installation": "Η εγκατάσταση του περιβάλλοντος απέτυχε. Δοκιμάστε ξανά.",
   "agent.runtime_download.errors.integrity": "Η επαλήθευση της λήψης απέτυχε. Δοκιμάστε ξανά.",
   "agent.runtime_download.errors.network": "Η λήψη απέτυχε. Ελέγξτε τη σύνδεση και δοκιμάστε ξανά.",

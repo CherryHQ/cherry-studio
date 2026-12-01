@@ -357,6 +357,7 @@
   "agent.right_pane.tabs.details": "Szczegóły sesji",
   "agent.right_pane.tabs.files": "Pliki",
   "agent.runtime_download.downloading": "Pobieranie środowiska wykonawczego…",
+  "agent.runtime_download.errors.cancelled": "Pobieranie anulowane.",
   "agent.runtime_download.errors.installation": "Instalacja środowiska wykonawczego nie powiodła się. Spróbuj ponownie.",
   "agent.runtime_download.errors.integrity": "Weryfikacja pobranego pliku nie powiodła się. Spróbuj ponownie.",
   "agent.runtime_download.errors.network": "Pobieranie nie powiodło się. Sprawdź połączenie i spróbuj ponownie.",

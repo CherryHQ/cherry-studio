@@ -351,6 +351,7 @@
   "agent.right_pane.tabs.details": "工作階段詳細資訊",
   "agent.right_pane.tabs.files": "檔案",
   "agent.runtime_download.downloading": "正在下載執行環境…",
+  "agent.runtime_download.errors.cancelled": "下載已取消。",
   "agent.runtime_download.errors.installation": "執行環境安裝失敗，請重試。",
   "agent.runtime_download.errors.integrity": "下載驗證失敗，請重試。",
   "agent.runtime_download.errors.network": "下載失敗，請檢查網路後重試。",

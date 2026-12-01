@@ -357,6 +357,7 @@
   "agent.right_pane.tabs.details": "Сведения о сеансе",
   "agent.right_pane.tabs.files": "Файлы",
   "agent.runtime_download.downloading": "Загрузка среды выполнения…",
+  "agent.runtime_download.errors.cancelled": "Загрузка отменена.",
   "agent.runtime_download.errors.installation": "Не удалось установить среду выполнения. Повторите попытку.",
   "agent.runtime_download.errors.integrity": "Ошибка проверки загрузки. Повторите попытку.",
   "agent.runtime_download.errors.network": "Не удалось загрузить. Проверьте подключение и повторите попытку.",

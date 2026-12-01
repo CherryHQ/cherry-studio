@@ -351,6 +351,7 @@
   "agent.right_pane.tabs.details": "Dettagli della sessione",
   "agent.right_pane.tabs.files": "File",
   "agent.runtime_download.downloading": "Download del runtime…",
+  "agent.runtime_download.errors.cancelled": "Download annullato.",
   "agent.runtime_download.errors.installation": "Installazione del runtime non riuscita. Riprova.",
   "agent.runtime_download.errors.integrity": "Verifica del download non riuscita. Riprova.",
   "agent.runtime_download.errors.network": "Download non riuscito. Controlla la connessione e riprova.",
