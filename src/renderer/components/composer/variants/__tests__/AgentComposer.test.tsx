@@ -4665,7 +4665,7 @@ describe('AgentComposer', () => {
     }
   )
 
-  it('persists edits to the restored ordinary draft while the launch is still queued', async () => {
+  const setupQueuedLaunchWithRestoredOrdinaryDraft = async () => {
     const draftCacheKey = 'agent.composer_draft.session_feedback-session'
     const drafts = new Map<string, unknown>([
       [
@@ -4687,6 +4687,7 @@ describe('AgentComposer', () => {
     const initialDraft = { text: 'Use the issue-reporter skill.', tokens: [] }
     const Harness = ({ sessionId }: { sessionId: string }) => {
       const [queuedItemId, setQueuedItemId] = useState<string | undefined>()
+      const [sent, setSent] = useState(false)
       return (
         <AgentComposer
           agentId="agent-1"
@@ -4695,12 +4696,12 @@ describe('AgentComposer', () => {
           stop={mocks.stop}
           isStreaming={sessionId === 'feedback-session'}
           launchOptions={
-            sessionId === 'feedback-session'
+            sessionId === 'feedback-session' && !sent
               ? {
                   initialDraft,
                   queuedItemId,
                   onQueued: setQueuedItemId,
-                  onSent: vi.fn()
+                  onSent: () => setSent(true)
                 }
               : undefined
           }
@@ -4722,6 +4723,12 @@ describe('AgentComposer', () => {
 
     view.rerender(<Harness sessionId="feedback-session" />)
     await waitFor(() => expect(mocks.surfaceProps?.text).toBe('ordinary draft'))
+    return { draftCacheKey, drafts, Harness, initialDraft, queuedItemId, view }
+  }
+
+  it('persists edits to the restored ordinary draft while the launch is still queued', async () => {
+    const { draftCacheKey, drafts, Harness, queuedItemId, view } = await setupQueuedLaunchWithRestoredOrdinaryDraft()
+
     act(() => {
       mocks.surfaceProps?.onTextChange('ordinary draft edited')
     })
@@ -4734,6 +4741,55 @@ describe('AgentComposer', () => {
 
     view.rerender(<Harness sessionId="feedback-session" />)
     await waitFor(() => expect(mocks.surfaceProps?.text).toBe('ordinary draft edited'))
+  })
+
+  it('preserves the ordinary draft when switching away while a queued launch edit owns the editor', async () => {
+    const { draftCacheKey, drafts, Harness, initialDraft, queuedItemId, view } =
+      await setupQueuedLaunchWithRestoredOrdinaryDraft()
+
+    const dock = getQueueDock()
+    await act(async () => {
+      await dock.props.onEdit(queuedItemId)
+    })
+    expect(mocks.surfaceProps?.text).toBe(initialDraft.text)
+
+    view.rerender(<Harness sessionId="other-session" />)
+    expect(drafts.get(draftCacheKey), 'the queue edit must not overwrite the ordinary draft cache').toMatchObject({
+      text: 'ordinary draft'
+    })
+    expect(followupQueue.snapshot('agent-session:feedback-session')?.items.map((item) => item.id)).toContain(
+      queuedItemId
+    )
+
+    view.rerender(<Harness sessionId="feedback-session" />)
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('ordinary draft'))
+  })
+
+  it('restores the ordinary draft after resubmitting a queued launch edit', async () => {
+    const { draftCacheKey, drafts, initialDraft, queuedItemId } = await setupQueuedLaunchWithRestoredOrdinaryDraft()
+
+    const dock = getQueueDock()
+    await act(async () => {
+      await dock.props.onEdit(queuedItemId)
+    })
+    expect(mocks.surfaceProps?.text).toBe(initialDraft.text)
+    const revisedText = 'Use the issue-reporter skill, revised.'
+    act(() => {
+      mocks.surfaceProps?.onTextChange(revisedText)
+    })
+
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: revisedText, tokens: [] })
+    })
+
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('ordinary draft'))
+    expect(drafts.get(draftCacheKey), 'resubmitting the queue edit must not clear the ordinary draft').toMatchObject({
+      text: 'ordinary draft'
+    })
+    const items = followupQueue.snapshot('agent-session:feedback-session')?.items ?? []
+    expect(items).toHaveLength(1)
+    expect(items[0].id).not.toBe(queuedItemId)
+    expect(items[0].draft.text).toBe(revisedText)
   })
 
   it('carries an edited launch draft across a workspace change instead of re-seeding the template', () => {
@@ -5826,7 +5882,7 @@ describe('AgentComposer', () => {
     expect(getQueueDock()).toBeFalsy()
   })
 
-  it('atomically restores same-text queued tokens and the skill cache from a history preview', async () => {
+  it('atomically restores same-text queued tokens from a history preview without caching the queued draft', async () => {
     seedInputHistory(['queued agent draft'])
     mocks.availableSkills = [pdfSkill]
     mocks.files = [file]
@@ -5904,21 +5960,10 @@ describe('AgentComposer', () => {
       expect.objectContaining({ id: 'quote:queued-agent', kind: 'quote' }),
       expect.objectContaining({ id: `file:${file.fileTokenSourceId}`, kind: 'file' })
     ])
-    expect(cacheService.set).toHaveBeenCalledWith(
+    expect(cacheService.set).not.toHaveBeenCalledWith(
       'agent.composer_draft.session_session-1',
-      {
-        text: 'queued agent draft',
-        tokens: [
-          expect.objectContaining({ id: 'skill:pdf', kind: 'skill' }),
-          expect.objectContaining({ id: 'quote:queued-agent', kind: 'quote' }),
-          expect.objectContaining({ id: `file:${file.fileTokenSourceId}`, kind: 'file' })
-        ],
-        files: [file],
-        knowledgeBaseIds: [],
-        workspaceKey: 'workspace-1\0/workspace',
-        agentId: 'agent-1'
-      },
-      86400000
+      expect.objectContaining({ text: 'queued agent draft' }),
+      expect.anything()
     )
 
     act(() => {

@@ -501,6 +501,11 @@ interface InputHistoryToolSnapshot {
   selectedKnowledgeBases: KnowledgeBase[]
 }
 
+interface QueuedEditOwnership {
+  itemId: string
+  ordinaryDraft: RestoredAgentComposerDraftCache
+}
+
 interface InnerProps {
   agent?: AgentEntity
   model?: Model
@@ -963,6 +968,10 @@ const AgentComposerInner = ({
   const { isInputHistoryActive, navigateHistory, resetHistoryIndex, saveHistory } = useInputHistory({
     applyDraft: applyHistoryDraft
   })
+  const [queuedEditOwnership, setQueuedEditOwnership] = useState<QueuedEditOwnership | null>(null)
+  const queuedEditOwnershipRef = useRef<QueuedEditOwnership | null>(null)
+  const queueEditConsumptionPendingRef = useRef(false)
+  const ordinaryDraftPersistenceEnabled = draftPersistenceEnabled && !queuedEditOwnership
   const handleTextChange = useCallback(
     (nextText: string) => {
       resetHistoryIndex()
@@ -1003,7 +1012,7 @@ const AgentComposerInner = ({
 
   const persistedOnceRef = useRef(false)
   useEffect(() => {
-    if (!draftPersistenceEnabled || isInputHistoryActive || !isKnowledgeBaseDraftHydrated) return
+    if (!ordinaryDraftPersistenceEnabled || isInputHistoryActive || !isKnowledgeBaseDraftHydrated) return
     if (!persistedOnceRef.current) {
       persistedOnceRef.current = true
       return
@@ -1026,7 +1035,7 @@ const AgentComposerInner = ({
     agentId,
     commandIntentFor,
     draftCacheKey,
-    draftPersistenceEnabled,
+    ordinaryDraftPersistenceEnabled,
     draftTokens,
     files,
     isInputHistoryActive,
@@ -1039,7 +1048,7 @@ const AgentComposerInner = ({
   ])
 
   const persistFinalDraft = useEffectEvent(() => {
-    if (!draftPersistenceEnabled || isInputHistoryActive) return
+    if (!ordinaryDraftPersistenceEnabled || isInputHistoryActive) return
     // Managed-sync token changes never reach `draftTokens` (isSyncingTokensRef suppresses
     // onTokensChange), so the cache must come from one surface serialization, not the shadow state.
     const draft = actionsRef.current.getDraft()
@@ -1054,7 +1063,7 @@ const AgentComposerInner = ({
       shouldValidateSkills
     })
   })
-  useEffect(() => () => persistFinalDraft(), [draftCacheKey, draftPersistenceEnabled, workspaceKey])
+  useEffect(() => () => persistFinalDraft(), [draftCacheKey, ordinaryDraftPersistenceEnabled, workspaceKey])
 
   const tokens = useMemo(
     () => [
@@ -1643,25 +1652,74 @@ const AgentComposerInner = ({
     ]
   )
 
-  const clearCurrentDraft = useCallback(() => {
-    consumeFollowupEditRef.current()
-    setText('')
-    setFiles([])
-    setSelectedSkills([])
-    setShouldValidateSkills(false)
-    setDraftTokens([])
-    draftTokensRef.current = []
-    if (draftPersistenceEnabled) {
-      writeAgentDraftCache(draftCacheKey, {
-        text: '',
-        tokens: [],
-        files: [],
-        knowledgeBaseIds: knowledgeBaseIdsRef.current,
-        workspaceKey,
-        agentId
-      })
+  const captureOrdinaryDraft = useCallback((): RestoredAgentComposerDraftCache => {
+    if (isInputHistoryActive) return readAgentDraftCache(draftCacheKey, { workspaceKey, agentId })
+    const draft = actionsRef.current.getDraft()
+    return {
+      text: draft.text,
+      tokens: getAgentDraftTokens(draft.tokens),
+      commandIntent: commandIntentFor(draft.text),
+      files: filesRef.current,
+      knowledgeBaseIds: knowledgeBaseIdsRef.current,
+      workspaceKey,
+      agentId,
+      shouldValidateSkills
     }
-    setTimeoutTimer('agentComposerSendMessage', () => setText(''), 500)
+  }, [
+    actionsRef,
+    agentId,
+    commandIntentFor,
+    draftCacheKey,
+    filesRef,
+    isInputHistoryActive,
+    knowledgeBaseIdsRef,
+    shouldValidateSkills,
+    workspaceKey
+  ])
+
+  const applyOrdinaryDraft = useCallback(
+    (draft: RestoredAgentComposerDraftCache) => {
+      const nextDraftTokens = getAgentDraftTokens(draft.tokens)
+      resetHistoryIndex()
+      inputHistoryToolsRef.current = null
+      actionsRef.current.replaceDraft({ text: draft.text, tokens: nextDraftTokens })
+      setDraftTokens(nextDraftTokens)
+      draftTokensRef.current = nextDraftTokens
+      setText(draft.text)
+      setFiles(draft.files)
+      setSelectedSkills(getCachedSkillTokens(nextDraftTokens).map(getSkillFromCachedToken))
+      restoreKnowledgeBaseSelection(draft.knowledgeBaseIds)
+      setShouldValidateSkills(draft.shouldValidateSkills)
+      commandIntentRef.current = draft.commandIntent
+    },
+    [actionsRef, resetHistoryIndex, restoreKnowledgeBaseSelection, setFiles, setText]
+  )
+
+  const clearCurrentDraft = useCallback(() => {
+    const ownership = queuedEditOwnershipRef.current
+    consumeFollowupEditRef.current()
+    if (ownership) {
+      applyOrdinaryDraft(ownership.ordinaryDraft)
+      setTimeoutTimer('agentComposerSendMessage', () => setText(ownership.ordinaryDraft.text), 500)
+    } else {
+      setText('')
+      setFiles([])
+      setSelectedSkills([])
+      setShouldValidateSkills(false)
+      setDraftTokens([])
+      draftTokensRef.current = []
+      if (ordinaryDraftPersistenceEnabled) {
+        writeAgentDraftCache(draftCacheKey, {
+          text: '',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: knowledgeBaseIdsRef.current,
+          workspaceKey,
+          agentId
+        })
+      }
+      setTimeoutTimer('agentComposerSendMessage', () => setText(''), 500)
+    }
     // Drop the input-history nav state so a recalled draft that gets sent/queued
     // does not leave useInputHistory pointing at it; otherwise the next
     // ArrowDown would restore the already-sent draft and ArrowUp would resume
@@ -1670,8 +1728,9 @@ const AgentComposerInner = ({
     inputHistoryToolsRef.current = null
   }, [
     agentId,
+    applyOrdinaryDraft,
     draftCacheKey,
-    draftPersistenceEnabled,
+    ordinaryDraftPersistenceEnabled,
     knowledgeBaseIdsRef,
     resetHistoryIndex,
     setFiles,
@@ -1697,8 +1756,26 @@ const AgentComposerInner = ({
     scopeKey: launchOptions?.editing ? `${sessionTopicId}:edit:${launchOptions.editing.messageId}` : sessionTopicId,
     statusTopicId: sendDisabled || launchOptions?.editing ? undefined : runtimeTopicId
   })
-  releaseFollowupEditRef.current = releaseEdit
-  consumeFollowupEditRef.current = consumeEdit
+  const clearQueuedEditOwnership = useCallback(() => {
+    queuedEditOwnershipRef.current = null
+    setQueuedEditOwnership(null)
+  }, [])
+  const releaseFollowupEditWithOwnership = useCallback(() => {
+    clearQueuedEditOwnership()
+    releaseEdit()
+  }, [clearQueuedEditOwnership, releaseEdit])
+  const consumeFollowupEditWithOwnership = useCallback(() => {
+    clearQueuedEditOwnership()
+    consumeEdit()
+  }, [clearQueuedEditOwnership, consumeEdit])
+  releaseFollowupEditRef.current = releaseFollowupEditWithOwnership
+  consumeFollowupEditRef.current = consumeFollowupEditWithOwnership
+  useEffect(() => {
+    if (!queuedEditOwnership) return
+    const ownedItem = queuedFollowups.find((item) => item.id === queuedEditOwnership.itemId)
+    if (ownedItem?.editing || queueEditConsumptionPendingRef.current) return
+    clearQueuedEditOwnership()
+  }, [clearQueuedEditOwnership, queuedEditOwnership, queuedFollowups])
   const launchQueuedItemPending = launchQueuedItemId
     ? queuedFollowups.some((item) => item.id === launchQueuedItemId)
     : false
@@ -1785,6 +1862,7 @@ const AgentComposerInner = ({
         return
       }
       const edited = createEditableMessageDraft(data.parts, data.messageId)
+      releaseFollowupEditRef.current()
       restoreFollowupDraft({
         id: data.messageId,
         draft: { text: edited.text, tokens: edited.draftTokens },
@@ -1856,7 +1934,9 @@ const AgentComposerInner = ({
       // A runtime with a durable native queue receives the follow-up at once so it survives a crash.
       const followUp = isStreaming && !options?.steer && !steerWhileBusy
       if (followUp && !hasDurableFollowUp) {
+        queueEditConsumptionPendingRef.current = queuedEditOwnershipRef.current !== null
         const queued = await enqueueFollowup(draft, payload)
+        queueEditConsumptionPendingRef.current = false
         if (queued) {
           if (launchOnSent) {
             setLocalLaunchQueuedItemId(queued.id)
@@ -2167,13 +2247,33 @@ const AgentComposerInner = ({
                   onSteer={sendFollowup}
                   onEdit={(id) => {
                     if (directSendInFlightRef.current) return
+                    const priorOwnership = queuedEditOwnershipRef.current
+                    const ordinaryDraft = priorOwnership?.ordinaryDraft ?? captureOrdinaryDraft()
+                    let restored = false
                     void editFollowup(id, {
                       editingMessage: Boolean(launchOptions?.editing),
                       getDraft: () => actionsRef.current.getDraft(),
                       buildPayload: buildQueuedPayload,
                       hasFiles: files.length > 0,
-                      restore: restoreFollowupDraft
-                    })
+                      restore: (item) => {
+                        restored = true
+                        if (!launchOptions?.editing) {
+                          const ownership = { itemId: item.id, ordinaryDraft }
+                          queuedEditOwnershipRef.current = ownership
+                          setQueuedEditOwnership(ownership)
+                        } else {
+                          clearQueuedEditOwnership()
+                        }
+                        restoreFollowupDraft(item)
+                      }
+                    }).then(
+                      () => {
+                        if (!restored && priorOwnership) clearQueuedEditOwnership()
+                      },
+                      () => {
+                        if (priorOwnership) clearQueuedEditOwnership()
+                      }
+                    )
                   }}
                   onRemove={removeFollowup}
                   onReorder={reorderFollowups}
