@@ -5,6 +5,9 @@ sources:
   - packages/provider-registry/src/schemas/imageParamCatalog.ts
   - packages/provider-registry/src/providers
   - src/main/ai/AiService.ts
+  - src/main/ai/provider/imageConnection.ts
+  - src/main/ai/provider/custom/imageTransport.ts
+  - src/main/ai/provider/custom/imageTransportRuntime.ts
   - src/main/ai/provider/custom/tasks/imageGenerationJobHandler.ts
   - src/main/data/services/PaintingService.ts
 ---

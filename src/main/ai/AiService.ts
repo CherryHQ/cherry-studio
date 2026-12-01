@@ -54,7 +54,7 @@ import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { type Assistant } from '@shared/data/types/assistant'
 import type { CleanupPolicy, FileEntry } from '@shared/data/types/file'
-import type { ImageGenerationMode, ListedModels } from '@shared/data/types/model'
+import type { ImageGenerationMode, ImageGenerationSupport, ListedModels } from '@shared/data/types/model'
 import { type Model, type UniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { Base64String, CreateInternalEntryIpcParams, UrlString } from '@shared/types/file'
@@ -75,12 +75,24 @@ import { prepareChatMessages } from './messages/attachmentRouting'
 import { resolveMediaCapabilities, resolveToolResultMediaCapabilities } from './messages/messageCapabilities'
 import { applyHttpTrace } from './observability'
 import { resolveProviderAiSdkConfig } from './provider/config'
-import { hasImageTransport, resolveImageTransport } from './provider/custom/imageTransportRegistry'
+import { resolveDmxapiImageBinding } from './provider/custom/dmxapi/dmxapiImageRouting'
+import type { ImageTransportDescriptor } from './provider/custom/imageTransport'
+import {
+  bindNativeImageTarget,
+  createNativeImageTransport,
+  type NativeImageTarget,
+  resolveNativeImageTarget
+} from './provider/custom/imageTransportRegistry'
 import { deleteImageInputEntries, imageGenerationJobHandler } from './provider/custom/tasks/imageGenerationJobHandler'
-import type { ImageGenerationJobOutput, ImageGenerationJobPayload } from './provider/custom/tasks/jobTypes'
+import {
+  imageGenerationJobOutputSchema,
+  type ImageGenerationJobPayload,
+  type ImageJobInput
+} from './provider/custom/tasks/jobTypes'
 import { buildVendorProviderOptions } from './provider/custom/wire/buildImageRequest'
-import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from './provider/custom/wire/wireProfile'
-import { resolveEffectiveEndpoint, resolveWireModelId } from './provider/endpoint'
+import { resolveWireRegistration } from './provider/custom/wire/wireProfile'
+import { resolveEffectiveEndpoint, resolveProviderOptionsKey, resolveWireModelId } from './provider/endpoint'
+import { imageConnectionKey } from './provider/imageConnection'
 import { listModels as listModelsFromProvider, probeOllamaModel } from './provider/listModels'
 import { ToolContinuationRouteError } from './provider/replayRoute'
 import { resolveSdkConfig } from './provider/sdkConfig'
@@ -115,7 +127,7 @@ import type {
   ListModelsRequest
 } from './types'
 import { installProviderUserAgentInterceptor } from './utils/customFetch'
-import { type SplitImageParams, splitParamValues } from './utils/imageOptions'
+import { splitParamValues } from './utils/imageOptions'
 import { assertImageRequestActive, discardImageResults, stageImageResults } from './utils/imageResults'
 import { normalizeImageEditInputs } from './utils/normalizeImageEditInputs'
 import { routeToEndpoint } from './utils/provider'
@@ -1200,6 +1212,39 @@ export class AiService extends BaseService {
     return params
   }
 
+  #resolveV4NativeImageTarget(
+    provider: Provider,
+    model: Model,
+    wireModelId: string,
+    mode: ImageGenerationMode,
+    resolvedSupport?: ImageGenerationSupport | null
+  ) {
+    const transportProviderId = provider.presetProviderId ?? provider.id
+    const support =
+      resolvedSupport !== undefined
+        ? resolvedSupport
+        : providerRegistryService.getImageGenerationSupport(provider.id, model.apiModelId ?? model.id)
+    const vendorTransport = support?.modes?.[mode]?.vendorTransport
+    const modelDescriptor: ImageTransportDescriptor | undefined = vendorTransport?.endpoint
+      ? { id: wireModelId, endpoint: vendorTransport.endpoint, isSync: vendorTransport.isSync }
+      : undefined
+    if (transportProviderId === 'dmxapi') {
+      const binding = resolveDmxapiImageBinding(wireModelId)
+      if (binding.kind === 'custom') {
+        return {
+          kind: 'custom' as const,
+          modelDescriptor,
+          target: { providerId: 'dmxapi' as const, binding: binding.binding, modelDescriptor }
+        }
+      }
+      return { kind: 'adapter' as const, modelDescriptor }
+    }
+    return {
+      ...resolveNativeImageTarget(transportProviderId, wireModelId, modelDescriptor),
+      modelDescriptor
+    }
+  }
+
   async generateImage(request: AsInProcess<AiImageRequest>, deliver?: ImageResultDelivery): Promise<AiImageResult> {
     logger.info('generateImage started', { assistantId: request.assistantId, uniqueModelId: request.uniqueModelId })
     const signal = request.requestOptions?.signal
@@ -1235,26 +1280,26 @@ export class AiService extends BaseService {
       }
     }
 
-    // Async custom-provider transports (ppio / dashscope / modelscope /
-    // dmxapi-bespoke) run the submit/poll loop on the job system so it survives
-    // a restart. Decide this before `resolveTransportFor` selects a serving key:
-    // the job handler is the single selection owner for this path. A transport
-    // builds its own request envelope per model, so it receives the canonical
-    // camelCase `vendorBag` directly (native n/size/seed travel via the job
-    // payload → `input.*`). No wire-naming, no casing probes. Keyed by preset,
-    // not `provider.id`: a user-added instance carries a UUID id and would fall
-    // through to the direct image model, which never passes `modelDescriptor`.
-    const transportProviderId = provider.presetProviderId ?? provider.id
-    // Assistant-bound models resolve here without the caller spelling out
-    // `uniqueModelId` — fall back to the assistant's model so transport providers
-    // keep their native routing instead of dropping to the generic image path.
     const effectiveUniqueModelId = request.uniqueModelId ?? assistant?.modelId
-    if (effectiveUniqueModelId && hasImageTransport(transportProviderId, model.apiModelId ?? model.id)) {
+    const endpoint = resolveEffectiveEndpoint(provider, model)
+    const wireModelId = resolveWireModelId(model, endpoint.endpointType)
+    const nativeTargetResolution = this.#resolveV4NativeImageTarget(
+      provider,
+      model,
+      wireModelId,
+      request.mode ?? 'generate'
+    )
+    if (effectiveUniqueModelId && nativeTargetResolution.kind === 'unavailable') {
+      throw new Error(nativeTargetResolution.message)
+    }
+    if (effectiveUniqueModelId && nativeTargetResolution.kind === 'custom') {
       return await deliverStaged(() =>
         this.generateImageViaJob(
           { ...request, uniqueModelId: effectiveUniqueModelId, inputImages },
-          structured,
-          vendorBag,
+          wireModelId,
+          imageConnectionKey(provider, model),
+          nativeTargetResolution.target,
+          params,
           signal,
           source
         )
@@ -1264,22 +1309,16 @@ export class AiService extends BaseService {
     return await deliverStaged(async () => {
       const { sdkConfig, credentialReceipt } = await this.resolveTransportFor(request)
       const imageDownloadSettings =
-        sdkConfig.providerId === 'openai-compatible'
-          ? (sdkConfig.providerSettings as AppProviderSettingsMap['openai-compatible'])
-          : undefined
+        sdkConfig.providerId === 'openai-compatible' ? sdkConfig.providerSettings : undefined
       const promptParam = inputImages
         ? { text: request.prompt, images: inputImages, ...(request.mask && { mask: request.mask }) }
         : request.prompt
 
-      // Vendor body (`providerOptions[providerId]`): the WireProfile engine maps the
-      // canonical bag to each provider's wire — a registered profile for the
-      // OpenAI / google / dashscope / aihubmix / dmxapi families, else the diffusion
-      // catch-all (DEFAULT_DIFFUSION_REGISTRATION).
       const wireProviderId =
         sdkConfig.providerId === 'newapi' && sdkConfig.providerOptionsKey === 'google' ? 'google' : sdkConfig.providerId
-      const registration = WIRE_REGISTRY[wireProviderId] ?? DEFAULT_DIFFUSION_REGISTRATION
-      // OpenAI-compatible models read providerOptions[actualProviderId], not the adapter id.
-      const deliveryKey = sdkConfig.providerId === 'openai-compatible' ? sdkConfig.providerOptionsKey : wireProviderId
+      const registration = resolveWireRegistration(wireProviderId, sdkConfig.modelId)
+      const deliveryKey =
+        sdkConfig.providerOptionsKey ?? resolveProviderOptionsKey(wireProviderId, { actualProviderId: provider.id })
       const imageProviderOptions = buildVendorProviderOptions(deliveryKey, params, registration, vendorBag)
 
       // `structured.aspectRatio` is already normalized to `X:Y` by the aspectRatio
@@ -1300,7 +1339,7 @@ export class AiService extends BaseService {
         maxRetries: request.requestOptions?.maxRetries ?? 0,
         ...(requestSize !== undefined && { size: requestSize as `${number}x${number}` }),
         ...(structured.seed !== undefined ? { seed: structured.seed } : {}),
-        ...(structured.aspectRatio ? { aspectRatio: structured.aspectRatio as `${number}:${number}` } : {}),
+        ...(structured.aspectRatio ? { aspectRatio: structured.aspectRatio } : {}),
         ...(Object.keys(imageProviderOptions).length > 0 ? { providerOptions: imageProviderOptions } : {}),
         ...(signal ? { abortSignal: signal } : {}),
         experimental_download: async (downloads) => {
@@ -1406,8 +1445,10 @@ export class AiService extends BaseService {
    */
   private async generateImageViaJob(
     request: AsInProcess<AiImageRequest>,
-    structured: SplitImageParams['structured'],
-    providerParams: Record<string, unknown>,
+    wireModelId: string,
+    connectionKey: string,
+    target: NativeImageTarget,
+    paramValues: ParamValues,
     signal: AbortSignal | undefined,
     source: SourceSnapshot | undefined
   ): Promise<AiImageResult> {
@@ -1418,10 +1459,11 @@ export class AiService extends BaseService {
     const jobManager = application.get('JobManager')
 
     const createdEntryIds: string[] = []
-    const persistInputImage = async (value: string): Promise<string> => {
+    const persistInputImage = async (value: string): Promise<ImageJobInput> => {
+      if (!value.startsWith('data:')) return { type: 'url', url: value }
       const entry = await fileManager.createInternalEntry(imageInputEntryParams(value))
       createdEntryIds.push(entry.id)
-      return entry.id
+      return { type: 'file', fileId: entry.id }
     }
 
     let handle: JobHandle
@@ -1431,35 +1473,20 @@ export class AiService extends BaseService {
       const settled = await Promise.allSettled((request.inputImages ?? []).map(persistInputImage))
       const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')
       if (rejected) throw rejected.reason
-      const inputFileIds = settled.length ? settled.map((r) => (r as PromiseFulfilledResult<string>).value) : undefined
-      const maskFileId = request.mask ? await persistInputImage(request.mask) : undefined
-      const requestSize = resolveImageRequestSize(structured.size)
-
-      // Per-model transport routing, derived from the registry (main hosts it) —
-      // NOT laundered through paramValues. Carried in the payload so the handler
-      // reaches the right endpoint / response family without re-resolving it.
-      const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
-      const mode = request.mode ?? 'generate'
-      const support = providerRegistryService.getImageGenerationSupport(providerId, modelId)
-      const vendorTransport = support?.modes?.[mode]?.vendorTransport
-      const modelDescriptor = vendorTransport?.endpoint
-        ? { id: modelId, endpoint: vendorTransport.endpoint, isSync: vendorTransport.isSync, mode }
-        : undefined
+      const inputImages = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
+      const mask = request.mask ? await persistInputImage(request.mask) : undefined
 
       const payload: ImageGenerationJobPayload = {
         uniqueModelId,
+        modelId: wireModelId,
+        connectionKey,
         prompt: request.prompt,
-        n: structured.n ?? 1,
-        ...(requestSize !== undefined && { size: requestSize }),
-        ...(structured.aspectRatio && { aspectRatio: structured.aspectRatio }),
-        seed: structured.seed,
-        ...(inputFileIds && { inputFileIds }),
-        ...(maskFileId && { maskFileId }),
-        ...(modelDescriptor && { modelDescriptor }),
+        paramValues,
+        inputImages,
+        mask,
+        target,
         ...(request.requestTimeoutMs && { requestTimeoutMs: request.requestTimeoutMs }),
-        ...(source && { source }),
-        providerParams,
-        cleanupPolicy: request.cleanupPolicy
+        ...(source && { source })
       }
       // Image generation owns the resource contract for its scratch inputs:
       // their ids live in `job.input` JSON, which the file cleanup anti-join
@@ -1468,12 +1495,20 @@ export class AiService extends BaseService {
       handle = application.get('DbService').withWriteTx((tx) => {
         const jobHandle = jobManager.enqueueTx(tx, 'image-generation.generate', payload)
         jobService.addFileRefsTx(tx, [
-          ...(inputFileIds ?? []).map((fileEntryId) => ({
-            fileEntryId,
-            sourceId: jobHandle.id,
-            role: 'input' as const
-          })),
-          ...(maskFileId ? [{ fileEntryId: maskFileId, sourceId: jobHandle.id, role: 'mask' as const }] : [])
+          ...inputImages.flatMap((image) =>
+            image.type === 'file'
+              ? [
+                  {
+                    fileEntryId: image.fileId,
+                    sourceId: jobHandle.id,
+                    role: 'input' as const
+                  }
+                ]
+              : []
+          ),
+          ...(mask?.type === 'file'
+            ? [{ fileEntryId: mask.fileId, sourceId: jobHandle.id, role: 'mask' as const }]
+            : [])
         ])
         return jobHandle
       })
@@ -1497,8 +1532,7 @@ export class AiService extends BaseService {
     }
 
     if (snapshot.status === 'completed') {
-      const output = snapshot.output as ImageGenerationJobOutput | null
-      return { files: output?.files ?? [] }
+      return imageGenerationJobOutputSchema.parse(snapshot.output)
     }
     if (snapshot.status === 'cancelled') {
       throw new DOMException('Image generation aborted', 'AbortError')
@@ -1742,46 +1776,50 @@ export class AiService extends BaseService {
           }
         }
         const gatedProbeParams = this.#applySeedream5xGate(probeParams, model, provider)
-        const transportProviderId = provider.presetProviderId ?? provider.id
-        if (request.uniqueModelId && hasImageTransport(transportProviderId, model.apiModelId ?? model.id)) {
-          // Transport models run their submit/poll loop on the job system, whose
-          // handler re-selects a serving key — dropping the health check's
-          // `apiKeyOverride` and possibly probing a different rotated credential
-          // than the one being reported. A check needs no restart survival, so
-          // probe inline: one submit (accepted = credential + endpoint + model OK)
-          // with the caller's key, no job row, no result download.
-          const vendorTransport = imageSupport?.modes?.[probeMode]?.vendorTransport
+        const wireModelId = resolveWireModelId(model, resolveEffectiveEndpoint(provider, model).endpointType)
+        const nativeTargetResolution = this.#resolveV4NativeImageTarget(
+          provider,
+          model,
+          wireModelId,
+          probeMode,
+          imageSupport
+        )
+        if (nativeTargetResolution.kind === 'unavailable') {
+          throw new Error(nativeTargetResolution.message)
+        }
+        if (request.uniqueModelId && nativeTargetResolution.kind === 'custom') {
+          const target = nativeTargetResolution.target
+          const modelDescriptor = nativeTargetResolution.modelDescriptor
           probe = (async () => {
             const { config } = await resolveProviderAiSdkConfig(provider, model, {
-              apiKeyOverride: request.apiKeyOverride
+              apiKeyOverride: request.apiKeyOverride,
+              nativeImageTarget: target
             })
-            const wireModelId = resolveWireModelId(model, resolveEffectiveEndpoint(provider, model).endpointType)
-            const transport = resolveImageTransport(config.providerId, wireModelId, config.providerSettings)
-            if (!transport) {
-              throw new Error(`Image health check: no transport for '${config.providerId}' (model '${wireModelId}')`)
-            }
-            const { taskId } = await transport.submit({
+            const transport = await createNativeImageTransport(bindNativeImageTarget(target, config))
+            const submission = await transport.submit({
               modelId: wireModelId,
               prompt: 'a red circle',
-              n: 1,
-              size: undefined,
-              seed: undefined,
               files: editOnly ? [{ type: 'file', mediaType: 'image/png', data: PROBE_INPUT_IMAGE_BASE64 }] : undefined,
               mask: undefined,
-              modelDescriptor: vendorTransport
-                ? {
-                    id: wireModelId,
-                    endpoint: vendorTransport.endpoint,
-                    isSync: vendorTransport.isSync,
-                    mode: probeMode
-                  }
-                : undefined,
-              providerParams: gatedProbeParams,
+              modelDescriptor,
+              paramValues: gatedProbeParams,
+              headers: undefined,
               signal
             })
             // A successful submission proves connectivity; cancel to avoid a full probe generation.
-            if (taskId && transport.cancel) {
-              await transport.cancel(taskId).catch(() => undefined)
+            if (
+              submission.kind === 'submitted' &&
+              transport.task.kind === 'supported' &&
+              transport.task.cancel.kind === 'supported'
+            ) {
+              await transport.task.cancel
+                .cancelRemote(submission.taskId, {
+                  signal: undefined,
+                  modelDescriptor,
+                  headers: undefined,
+                  paramValues: gatedProbeParams
+                })
+                .catch(() => undefined)
             }
           })()
         } else {

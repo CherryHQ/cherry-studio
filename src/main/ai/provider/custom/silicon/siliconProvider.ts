@@ -4,6 +4,7 @@ import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
 import { SiliconImageModel } from './SiliconImageModel'
+import { createSiliconTransport } from './siliconTransport'
 
 export const SILICON_PROVIDER_NAME = 'silicon' as const
 
@@ -24,7 +25,7 @@ export interface SiliconProvider extends ProviderV3 {
   imageModel(modelId: string): ImageModelV3
 }
 
-export function createSiliconProvider(settings: SiliconProviderSettings = {}): SiliconProvider {
+function createSiliconHttpConfig(settings: SiliconProviderSettings = {}) {
   const { baseURL = 'https://api.siliconflow.cn/v1', fetch: customFetch } = settings
   const url = ({ path }: { path: string; modelId: string }) => `${withoutTrailingSlash(baseURL)}${path}`
   const headers = () => ({
@@ -35,6 +36,17 @@ export function createSiliconProvider(settings: SiliconProviderSettings = {}): S
     })}`,
     ...settings.headers
   })
+  return { url, headers, fetch: customFetch }
+}
+
+/** Build SiliconFlow direct image transport for direct canonical execution. */
+export function buildSiliconTransport(settings: SiliconProviderSettings = {}) {
+  return createSiliconTransport(createSiliconHttpConfig(settings))
+}
+
+export function createSiliconProvider(settings: SiliconProviderSettings = {}): SiliconProvider {
+  const { includeUsage } = settings
+  const { url, headers, fetch: customFetch } = createSiliconHttpConfig(settings)
 
   const createChatModel = (modelId: string) =>
     new OpenAICompatibleChatLanguageModel(modelId, {
@@ -42,7 +54,7 @@ export function createSiliconProvider(settings: SiliconProviderSettings = {}): S
       url,
       headers,
       fetch: customFetch,
-      includeUsage: settings.includeUsage
+      includeUsage
     })
 
   const createEmbeddingModel = (modelId: string) =>

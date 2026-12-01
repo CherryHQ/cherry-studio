@@ -36,6 +36,14 @@ export interface OvmsProvider extends ProviderV3 {
  * single-shot behavior via `createImageGenerationModel + createOvmsTransport`
  * aimed at `settings.imageBaseURL`.
  */
+export function buildOvmsTransport(settings: OvmsProviderSettings = {}) {
+  return createOvmsTransport({
+    baseURL: settings.imageBaseURL || DEFAULT_OVMS_BASE_URL,
+    headers: settings.headers,
+    fetch: settings.fetch
+  })
+}
+
 export function createOvmsProvider(settings: OvmsProviderSettings = {}): OvmsProvider {
   const { baseURL, fetch: customFetch } = settings
   if (!baseURL) {
@@ -56,9 +64,7 @@ export function createOvmsProvider(settings: OvmsProviderSettings = {}): OvmsPro
       fetch: customFetch
     })
 
-  const transport = createOvmsTransport({
-    baseURL: settings.imageBaseURL || DEFAULT_OVMS_BASE_URL
-  })
+  const transport = buildOvmsTransport(settings)
 
   const provider = (modelId: string) => createChatModel(modelId)
   provider.specificationVersion = 'v3' as const
@@ -71,7 +77,7 @@ export function createOvmsProvider(settings: OvmsProviderSettings = {}): OvmsPro
       fetch: customFetch
     })
   provider.imageModel = (modelId: string) =>
-    createImageGenerationModel(modelId, { provider: OVMS_PROVIDER_NAME, transport })
+    createImageGenerationModel(modelId, { modelDescriptor: undefined, provider: OVMS_PROVIDER_NAME, transport })
 
   return provider
 }

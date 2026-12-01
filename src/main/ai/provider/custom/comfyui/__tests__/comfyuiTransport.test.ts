@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { APICallError } from '@ai-sdk/provider'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { downloadImageAsBase64 } from '@main/utils/downloadAsBase64'
 import { PaintingGenerateError } from '@shared/ai/paintingGenerateError'
 
 import { createComfyuiTransport, parseVersion } from '../comfyuiTransport'
@@ -7,6 +9,7 @@ import type { ObjectInfo } from '../uiToApiPrompt'
 import { respond, stallingResponse } from './comfyuiTransport.harness'
 
 vi.mock('@main/i18n', () => ({ t: (key: string) => key }))
+vi.mock('@main/utils/downloadAsBase64', () => ({ downloadImageAsBase64: vi.fn() }))
 
 const objectInfo: ObjectInfo = {
   CLIPTextEncode: { input: { required: { text: ['STRING', { multiline: true }], clip: ['CLIP'] } } },
@@ -110,12 +113,10 @@ const imageWorkflow = {
 const submitInput = {
   modelId: 'flow',
   prompt: 'a cat',
-  n: 1,
-  size: undefined,
-  seed: 42,
+
   files: [] as never[],
   mask: undefined,
-  providerParams: {}
+  paramValues: { numImages: 1, size: undefined, seed: 42 }
 }
 
 describe('ComfyuiTransport', () => {
@@ -147,17 +148,15 @@ describe('ComfyuiTransport', () => {
       .submit({
         modelId: 'flow',
         prompt: 'a cat',
-        n: 1,
-        size: undefined,
-        seed: 1,
+
         files: [],
         mask: undefined,
-        providerParams: {}
+        paramValues: { numImages: 1, size: undefined, seed: 1 }
       })
       .catch((e) => e)
 
-    expect(error).toBeInstanceOf(PaintingGenerateError)
-    expect((error as PaintingGenerateError).code).toBe('REMOTE_ERROR')
+    expect(error).toBeInstanceOf(APICallError)
+    expect(error.statusCode).toBe(400)
     // The body the server sent is the message; nothing waited on the phone-home.
     expect(String((error as Error).message)).toContain('workflow rejected')
     expect(posts.map((post) => post.url)).toContain('http://localhost:8188/queue')
@@ -191,12 +190,10 @@ describe('ComfyuiTransport', () => {
     const submission = transport.submit({
       modelId: 'flow',
       prompt: 'a cat',
-      n: 1,
-      size: undefined,
-      seed: 1,
+
       files: [],
       mask: undefined,
-      providerParams: {}
+      paramValues: { numImages: 1, size: undefined, seed: 1 }
     })
     const rejected = expect(submission).rejects.toThrow(/request_timeout/)
     await vi.advanceTimersByTimeAsync(60_000)
@@ -213,7 +210,7 @@ describe('ComfyuiTransport', () => {
 
   it('routes every request through the configured fetch and headers', async () => {
     const doFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      expect(init?.headers).toMatchObject({ 'X-Test': '1' })
+      expect(new Headers(init?.headers).get('x-test')).toBe('1')
       const url = String(input)
       if (url.includes('/object_info')) return respond(objectInfo)
       if (url.includes('/userdata/')) return respond(workflow)
@@ -228,12 +225,10 @@ describe('ComfyuiTransport', () => {
     const result = await transport.submit({
       modelId: 'flow',
       prompt: 'a cat',
-      n: 1,
-      size: undefined,
-      seed: 42,
+
       files: [],
       mask: undefined,
-      providerParams: {}
+      paramValues: { numImages: 1, size: undefined, seed: 42 }
     })
 
     expect(result.taskId).toBe('pid-1')
@@ -291,6 +286,43 @@ describe('ComfyuiTransport', () => {
       .filter((node) => node.class_type === 'LoadImage')
       .map((node) => node.inputs.image)
     expect(images).toEqual(['edits/uploaded-first.png', 'uploaded-second.jpg'])
+  })
+
+  it('downloads URL inputs before uploading them to /upload/image', async () => {
+    const uploads: FormData[] = []
+    let prompt: Record<string, any> | undefined
+    vi.mocked(downloadImageAsBase64).mockResolvedValueOnce({ data: 'AQID', media_type: 'image/png' })
+    const doFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/object_info')) return respond(objectInfo)
+      if (url.includes('/userdata/')) return respond(imageWorkflow)
+      if (url.endsWith('/upload/image')) {
+        uploads.push(init?.body as FormData)
+        return respond({ name: 'downloaded-input.png', subfolder: '' })
+      }
+      prompt = JSON.parse(String(init?.body)).prompt as Record<string, any>
+      return respond({ prompt_id: 'pid-1' })
+    })
+    const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
+
+    const controller = new AbortController()
+    await transport.submit({
+      ...submitInput,
+      signal: controller.signal,
+      files: [{ type: 'url', url: 'https://cdn.example.com/reference.png' }]
+    })
+
+    expect(downloadImageAsBase64).toHaveBeenCalledWith('https://cdn.example.com/reference.png', {
+      signal: controller.signal
+    })
+    expect(uploads).toHaveLength(1)
+    const image = uploads[0].get('image') as Blob
+    expect(image.type).toBe('image/png')
+    expect(new Uint8Array(await image.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+    const images = Object.values(prompt ?? {})
+      .filter((node) => node.class_type === 'LoadImage')
+      .map((node) => node.inputs.image)
+    expect(images).toEqual(['downloaded-input.png', 'saved-second.png'])
   })
 
   it('hands a Comfy API key to partner nodes in extra_data, and never as a header', async () => {
@@ -366,9 +398,9 @@ describe('ComfyuiTransport', () => {
     const random = vi.spyOn(Math, 'random').mockReturnValueOnce(0.25).mockReturnValueOnce(0.5)
 
     try {
-      await transport.submit({ ...submitInput, seed: undefined })
-      await transport.submit({ ...submitInput, seed: undefined })
-      await transport.submit({ ...submitInput, seed: 42 })
+      await transport.submit({ ...submitInput, paramValues: { seed: undefined } })
+      await transport.submit({ ...submitInput, paramValues: { seed: undefined } })
+      await transport.submit({ ...submitInput, paramValues: { seed: 42 } })
     } finally {
       random.mockRestore()
     }

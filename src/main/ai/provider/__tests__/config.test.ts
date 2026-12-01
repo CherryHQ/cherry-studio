@@ -28,11 +28,11 @@ import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 import { customFetch } from '../../utils/customFetch'
 import { splitParamValues } from '../../utils/imageOptions'
-import { resolveImageTransport } from '../custom/imageTransportRegistry'
+import { bindNativeImageTarget, createNativeImageTransport } from '../custom/imageTransportRegistry'
 import { createNewApi, type NewApiProviderSettings } from '../custom/newapiProvider'
 import { buildVendorProviderOptions } from '../custom/wire/buildImageRequest'
 import { WIRE_REGISTRY } from '../custom/wire/wireProfile'
-import { resolveEffectiveEndpoint, resolveWireModelId } from '../endpoint'
+import { resolveEffectiveEndpoint, resolveProviderOptionsKey, resolveWireModelId } from '../endpoint'
 import { resolveSdkConfig } from '../sdkConfig'
 
 // Key-backed builders resolve their serving API key lazily; Vertex/Bedrock read
@@ -1090,30 +1090,36 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
             })
           )
         )
-        const transport = resolveImageTransport(config.providerId, 'qwen-image-3.0', settings)
-        expect(transport).not.toBeNull()
-        const result = await transport!.submit({
+        const modelDescriptor = {
+          id: 'qwen-image-3.0',
+          endpoint: '/api/v1/services/aigc/multimodal-generation/generation',
+          isSync: true
+        }
+        const transport = await createNativeImageTransport(
+          bindNativeImageTarget({ providerId: 'qwencloud', modelDescriptor }, config)
+        )
+        const result = await transport.submit({
           modelId: 'qwen-image-3.0',
           prompt: 'a red circle',
-          n: 1,
-          size: undefined,
-          seed: undefined,
           files: undefined,
           mask: undefined,
-          modelDescriptor: {
-            id: 'qwen-image-3.0',
-            endpoint: '/api/v1/services/aigc/multimodal-generation/generation',
-            isSync: true,
-            mode: 'generate'
-          },
-          providerParams: {}
+          modelDescriptor,
+          paramValues: {}
         })
-        expect(result.imageUrls).toEqual(['https://image.example/result.png'])
+        expect(result.kind === 'completed' ? result.imageUrls : []).toEqual(['https://image.example/result.png'])
         const [url, request] = vi.mocked(net.fetch).mock.calls[0]
         expect(String(url)).toBe(
           'https://ap-southeast-1.maas.qwencloudapi.com/api/v1/services/aigc/multimodal-generation/generation'
         )
         expect(JSON.parse(String(request?.body)).model).toBe('qwen-image-3.0')
+
+        const targetResolution = await resolveProviderAiSdkConfig(provider, model, {
+          nativeImageTarget: { providerId: 'qwencloud', modelDescriptor }
+        })
+        expect(targetResolution.config.providerId).toBe('qwencloud')
+        expect((targetResolution.config.providerSettings as { imageBinding?: unknown }).imageBinding).toEqual(
+          modelDescriptor
+        )
       }
     )
 
@@ -1198,7 +1204,6 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       config: Awaited<ReturnType<typeof providerToAiSdkConfig>>,
       expectedBaseURL: string
     ) {
-      const settings = config.providerSettings as Record<string, unknown>
       const wireModelId = resolveWireModelId(imageModel, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
       expect(config.providerId).toBe('dashscope')
       vi.mocked(net.fetch).mockResolvedValue(
@@ -1208,20 +1213,19 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
           })
         )
       )
-      const transport = resolveImageTransport(config.providerId, wireModelId, settings)
-      expect(transport).not.toBeNull()
-      const result = await transport!.submit({
+      const modelDescriptor = { id: wireModelId, endpoint, isSync: true }
+      const transport = await createNativeImageTransport(
+        bindNativeImageTarget({ providerId: 'dashscope', modelDescriptor }, config)
+      )
+      const result = await transport.submit({
         modelId: wireModelId,
         prompt: 'a red circle',
-        n: 1,
-        size: undefined,
-        seed: undefined,
         files: undefined,
         mask: undefined,
-        modelDescriptor: { id: wireModelId, endpoint, isSync: true, mode: 'generate' },
-        providerParams: {}
+        modelDescriptor,
+        paramValues: {}
       })
-      expect(result.imageUrls).toEqual(['https://image.example/result.png'])
+      expect(result.kind === 'completed' ? result.imageUrls : []).toEqual(['https://image.example/result.png'])
       const [url, request] = vi.mocked(net.fetch).mock.calls[0]
       expect(String(url)).toBe(`${expectedBaseURL}${endpoint}`)
       expect(new Headers(request?.headers).get('Authorization')).toBe('Bearer sk-test-key')
@@ -2266,7 +2270,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
               : undefined,
           mask: undefined,
           providerOptions: buildVendorProviderOptions(
-            config.providerId,
+            resolveProviderOptionsKey(config.providerId),
             paramValues,
             WIRE_REGISTRY[config.providerId],
             vendorBag
@@ -2378,12 +2382,17 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         }
       })
       const { structured, vendorBag } = splitParamValues(params)
-      const options = buildVendorProviderOptions('google', params, WIRE_REGISTRY.google, vendorBag)
+      const options = buildVendorProviderOptions(
+        resolveProviderOptionsKey('google'),
+        params,
+        WIRE_REGISTRY.google,
+        vendorBag
+      )
       await api.imageModel('nano-banana-2').doGenerate({
         prompt: 'a banana',
         n: 1,
         size: undefined,
-        aspectRatio: structured.aspectRatio as `${number}:${number}` | undefined,
+        aspectRatio: structured.aspectRatio,
         seed: undefined,
         files: undefined,
         mask: undefined,
