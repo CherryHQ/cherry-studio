@@ -63,6 +63,7 @@ afterEach(() => vi.useRealTimers())
 
 it.skipIf(process.platform === 'win32')(
   'times out an unfinished native command and reaps its child after output',
+  { tags: ['native/macos'] },
   async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const started = Promise.withResolvers<number>()
@@ -94,6 +95,7 @@ it.skipIf(process.platform === 'win32')(
 
 it.skipIf(process.platform === 'win32')(
   'honors longer explicit deadlines and returns successful native output',
+  { tags: ['native/macos'] },
   async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const ready = Promise.withResolvers<void>()
@@ -115,16 +117,20 @@ it.skipIf(process.platform === 'win32')(
   }
 )
 
-it.skipIf(process.platform === 'win32')('retains native validation and explicit short deadlines', async () => {
-  const { api, env } = executionApi(() => {})
-  try {
-    await expect(tool().execute({ command: 'echo invalid', timeout: 0 }, api, BACKGROUND_CONTEXT)).rejects.toThrow(
-      'Invalid timeout'
-    )
-    await expect(tool().execute({ command: 'sleep 600', timeout: 0.05 }, api, BACKGROUND_CONTEXT)).rejects.toThrow(
-      'timed out after 0.05 seconds'
-    )
-  } finally {
-    await env.cleanup(BACKGROUND_CONTEXT)
+it.skipIf(process.platform === 'win32')(
+  'retains native validation and explicit short deadlines',
+  { tags: ['native/macos'] },
+  async () => {
+    const { api, env } = executionApi(() => {})
+    try {
+      await expect(tool().execute({ command: 'echo invalid', timeout: 0 }, api, BACKGROUND_CONTEXT)).rejects.toThrow(
+        'Invalid timeout'
+      )
+      await expect(tool().execute({ command: 'sleep 600', timeout: 0.05 }, api, BACKGROUND_CONTEXT)).rejects.toThrow(
+        'timed out after 0.05 seconds'
+      )
+    } finally {
+      await env.cleanup(BACKGROUND_CONTEXT)
+    }
   }
-})
+)

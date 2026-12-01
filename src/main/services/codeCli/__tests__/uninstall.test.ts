@@ -84,6 +84,7 @@ describe('local agent uninstall ownership', () => {
     expect(await fs.readFile(path.join(unrelated, 'keep'), 'utf8')).toBe('unowned')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32')('does not follow a retired bundle replaced by a symlink', async () => {
     const entry = await install('example')
     const rootPath = path.join(root, 'agents')
@@ -108,6 +109,7 @@ describe('local agent uninstall ownership', () => {
     expect((await fs.lstat(oldBundle)).isSymbolicLink()).toBe(true)
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32')('refuses a replaced executable pointing outside the bundle', async () => {
     const entry = await install('example')
     const bundle = (await fs.readdir(path.join(root, 'agents')))[0]
@@ -121,6 +123,7 @@ describe('local agent uninstall ownership', () => {
     expect(await fs.stat(entry)).toBeDefined()
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32')(
     'requires the detected npm command to resolve to a declared package bin',
     async () => {
@@ -153,6 +156,7 @@ describe('local agent uninstall ownership', () => {
     expect(await ownsNpmExecutable(path.join(root, 'node_modules'), 'agent', entry)).toBe(false)
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32')('requires both a uv receipt and the original executable', async () => {
     const directory = path.join(root, 'example', 'bin')
     await fs.mkdir(directory, { recursive: true })
@@ -170,6 +174,7 @@ describe('local agent uninstall ownership', () => {
     await fs.writeFile(entry, 'replacement')
     expect(await ownsUvExecutable(root, 'example', entry)).toBe(false)
   })
+  // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32')('does not follow a replaced executable into another bundle', async () => {
     const entry = await install('example')
     await fs.unlink(entry)

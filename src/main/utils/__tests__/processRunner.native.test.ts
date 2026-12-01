@@ -40,6 +40,7 @@ describe('executeCommand', () => {
 describe('terminateProcessTree', () => {
   it.skipIf(process.platform === 'win32')(
     'ignores a reclaimed process group only after the owned child has exited',
+    { tags: ['native/macos'] },
     async () => {
       const error = Object.assign(new Error('kill EPERM'), { code: 'EPERM' })
       const kill = vi.spyOn(process, 'kill').mockImplementation(() => {

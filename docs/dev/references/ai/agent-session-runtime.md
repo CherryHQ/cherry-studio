@@ -1138,7 +1138,7 @@ disabled. Disabling recall does not disable compaction.
 
 The previous pi-vcc dependency, patch, ESM bundle and configuration override are
 removed. There is no `/pi-vcc` command or separate compaction toggle. Tests in
-`PiRuntimeConnection.test.ts` cover instruction forwarding and product input
+`PiRuntimeConnection.native.test.ts` cover instruction forwarding and product input
 boundaries, while the package behavior tests cover summary failures and
 reopening native compaction history. Electron acceptance is checked separately.
 
@@ -1590,7 +1590,7 @@ Focused tests:
 - `src/main/ai/runtime/claudeCode/__tests__/ClaudeRuntimeState.test.ts`
 - `src/main/ai/runtime/claudeCode/__tests__/transcriptReplay.test.ts`
 - `src/main/ai/runtime/claudeCode/__tests__/ClaudeCodeWarmQueryManager.test.ts`
-- `src/main/ai/runtime/pi/PiRuntimeConnection.test.ts`
+- `src/main/ai/runtime/pi/PiRuntimeConnection.native.test.ts`
 
 Cross-Session delivery acceptance tests additionally pin these crash and security boundaries:
 

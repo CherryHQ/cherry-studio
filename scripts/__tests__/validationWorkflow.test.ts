@@ -91,8 +91,8 @@ describe('Nightly CI repair', () => {
   })
 })
 
-describe('eleven-runner full validation', () => {
-  it('uses eight Linux runners, macOS, Windows Server contracts and Windows 11 acceptance', () => {
+describe('full CI validation', () => {
+  it('uses eight Linux runners and two dedicated Windows sandbox runners', () => {
     const jobs = Object.values<{
       'runs-on': string
       steps: { uses?: string }[]
@@ -106,7 +106,6 @@ describe('eleven-runner full validation', () => {
       })
 
     expect(runners.sort()).toEqual([
-      'macos-latest',
       'ubuntu-latest',
       'ubuntu-latest',
       'ubuntu-latest',
@@ -242,7 +241,8 @@ describe('CI validation planning', () => {
 
   it('keeps Windows native acceptance required on Windows 11 and off the Server contract runner', () => {
     const job = workflow.jobs['platform-test']
-    expect(job.strategy.matrix.os).toEqual(expect.arrayContaining(['windows-2025', 'windows-11-arm']))
+    expect(job.strategy.matrix.os).toEqual(['ubuntu-latest', 'windows-2025', 'windows-11-arm'])
+    expect(job.steps.some((step: { run?: string }) => step.run?.includes('pnpm check --group platform'))).toBe(false)
     expect(workflow.jobs['general-test'].needs).toContain('platform-test')
     const commands = (os: string) =>
       job.steps
@@ -253,7 +253,7 @@ describe('CI validation planning', () => {
         .map((step: { run?: string }) => step.run ?? '')
         .join('\n')
     const server = commands('windows-2025')
-    expect(server).toContain('pnpm check --group platform')
+    expect(server).toContain('pnpm --dir packages/sandbox exec vitest run --config vitest.config.ts tests/contracts/')
     expect(server).not.toMatch(/setup:windows|host-prep|tests\/acceptance|tests\/windows\.test/)
     const native = commands('windows-11-arm')
     for (const file of [
@@ -269,7 +269,7 @@ describe('CI validation planning', () => {
     expect(job.steps.some((step: Record<string, unknown>) => step['continue-on-error'])).toBe(false)
   })
 
-  it('runs full validation for release pushes, nightly and manual runs while scoping PR and main checks', () => {
+  it('runs every Linux test project and sandbox acceptance for release, nightly and manual CI', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-plan-'))
     directories.push(cwd)
     const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
@@ -416,6 +416,20 @@ describe('CI validation planning', () => {
 
 describe('basic checks in one runner', () => {
   const job = workflow.jobs['basic-checks']
+  it('runs affected Vitest files against the PR base without starting tests for docs or pushes', () => {
+    const test = job.steps.find((step: { id?: string }) => step.id === 'pr-affected-tests')
+    expect(test?.run).toBe('pnpm exec vitest run --changed HEAD^1')
+    expect(
+      job.steps.find((step: { uses?: string }) => step.uses?.startsWith('actions/checkout@')).with['fetch-depth']
+    ).toBeGreaterThanOrEqual(2)
+    const selected = new Function('github', 'needs', `return (${test.if})`)
+    const runsOn = (event_name: string, lint: boolean) =>
+      selected({ event_name }, { changes: { outputs: { lint: String(lint) } } })
+    expect(runsOn('pull_request', true)).toBe(true)
+    expect(runsOn('pull_request', false)).toBe(false)
+    for (const event of ['push', 'schedule', 'workflow_dispatch']) expect(runsOn(event, true)).toBe(false)
+  })
+
   it('shares one install and verifies outcomes in the same required job without suppressing failures', () => {
     expect(job.needs).toBe('changes')
     expect(
