@@ -45,6 +45,7 @@ describe('canonicalizePathForContainment', () => {
     ).resolves.toBeUndefined()
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses POSIX symlink or permission semantics.
   it.skipIf(process.platform === 'win32')('returns undefined for a dangling file symlink', async () => {
     await symlink(path.join(outside, 'missing.txt'), path.join(root, 'dangling'))
 
@@ -96,6 +97,7 @@ describe('isPathInside', () => {
 
   it.runIf(process.platform === 'darwin' || process.platform === 'win32')(
     'matches case-insensitively on darwin / win32 (filesystem default)',
+    { tags: ['native/windows', 'native/macos'] },
     () => {
       // Regression guard: a lexical containment check must not treat
       // differently-cased paths as unrelated on a case-insensitive host.
@@ -104,6 +106,7 @@ describe('isPathInside', () => {
     }
   )
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- Linux CI covers this Linux-only case.
   it.runIf(process.platform === 'linux')('stays case-sensitive on linux (filesystem default)', () => {
     // On case-sensitive POSIX filesystems `/Users` and `/users` are
     // genuinely different paths; the function MUST NOT collapse them.
@@ -125,6 +128,7 @@ describe('isSameOrInside', () => {
 
   it.runIf(process.platform === 'darwin' || process.platform === 'win32')(
     'matches equality case-insensitively on darwin / win32',
+    { tags: ['native/windows', 'native/macos'] },
     () => {
       expect(isSameOrInside('/Users/me/Data/Files', '/users/me/data/files')).toBe(true)
     }
@@ -178,6 +182,7 @@ describe('canWrite', () => {
     expect(await canWrite(path.join(tmp, 'nope', String(Date.now())) as AbsoluteFilePath)).toBe(false)
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses POSIX symlink or permission semantics.
   it.skipIf(process.platform === 'win32')('returns false for a chmod-stripped directory (POSIX)', async () => {
     await chmod(tmp, 0o500)
     expect(await canWrite(tmp as AbsoluteFilePath)).toBe(false)

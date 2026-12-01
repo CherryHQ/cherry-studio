@@ -733,6 +733,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ).resolves.toBeUndefined()
     })
 
+    // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates a dangling file symlink without special permissions.
     it.skipIf(process.platform === 'win32')('asks for a dangling symlink that points outside', async () => {
       const link = path.join(cwd, 'dangling-file')
       await symlink(path.join(root, 'missing.txt'), link)

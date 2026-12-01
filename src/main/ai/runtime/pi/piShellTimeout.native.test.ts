@@ -10,6 +10,7 @@ afterEach(() => vi.useRealTimers())
 
 it.skipIf(process.platform === 'win32')(
   'terminates a command that produced its result but left a child alive',
+  { tags: ['native/macos'] },
   async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const started = Promise.withResolvers<number>()
@@ -44,6 +45,7 @@ it.skipIf(process.platform === 'win32')(
 
 it.skipIf(process.platform === 'win32')(
   'honors an explicit longer deadline and preserves successful output',
+  { tags: ['native/macos'] },
   async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const ready = Promise.withResolvers<void>()
@@ -67,11 +69,15 @@ it.skipIf(process.platform === 'win32')(
   }
 )
 
-it.skipIf(process.platform === 'win32')('preserves native validation and explicit short timeouts', async () => {
-  await expect(
-    tool().execute('invalid', { command: 'echo invalid', timeout: 0 }, undefined, undefined, context)
-  ).rejects.toThrow('Invalid timeout')
-  await expect(
-    tool().execute('short', { command: 'sleep 600', timeout: 0.05 }, undefined, undefined, context)
-  ).rejects.toThrow('timed out after 0.05 seconds')
-})
+it.skipIf(process.platform === 'win32')(
+  'preserves native validation and explicit short timeouts',
+  { tags: ['native/macos'] },
+  async () => {
+    await expect(
+      tool().execute('invalid', { command: 'echo invalid', timeout: 0 }, undefined, undefined, context)
+    ).rejects.toThrow('Invalid timeout')
+    await expect(
+      tool().execute('short', { command: 'sleep 600', timeout: 0.05 }, undefined, undefined, context)
+    ).rejects.toThrow('timed out after 0.05 seconds')
+  }
+)
