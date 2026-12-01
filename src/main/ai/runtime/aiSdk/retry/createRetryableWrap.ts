@@ -34,6 +34,7 @@ import { getTerminalModelError } from '../../../utils/retryError'
 import { chatStreamOptionsRetry } from './chatStreamOptionsRetry'
 import { chatTokenFieldRetry } from './chatTokenFieldRetry'
 import { outputTokenRetry } from './outputTokenRetry'
+import { responsesDeveloperRoleRetry } from './responsesDeveloperRoleRetry'
 import { createModelRetryEvents } from './retryEvents'
 import type { RetryPolicy } from './retryPolicy'
 
@@ -75,6 +76,7 @@ export interface CreateRetryableWrapOptions {
   fallbacks: FallbackResolver[]
   retryPolicy: RetryPolicy
   requestRepairRetries?: number
+  repairResponsesDeveloperRole?: boolean
   /** Stable request identifiers attached to retry diagnostics. */
   diagnosticContext?: Readonly<Record<string, unknown>>
   /** Invoked when retry starts or settles (e.g. to reconcile a live UI status part). */
@@ -127,6 +129,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
     ? [
         chatTokenFieldRetry(options.requestRepairRetries),
         chatStreamOptionsRetry(options.requestRepairRetries),
+        ...(options.repairResponsesDeveloperRole ? [responsesDeveloperRoleRetry] : []),
         outputTokenRetry(options.requestRepairRetries)
       ]
     : []

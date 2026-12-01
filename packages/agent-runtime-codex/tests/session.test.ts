@@ -322,7 +322,7 @@ it('returns the selected label and notes under the native question ID, and the t
   }
 })
 
-it('keeps Goal in slash commands and uses native Plan and steer settings', async () => {
+it('observes the native goal and controls it during a Plan turn without losing steer receipts', async () => {
   const peer = createPeer()
   const events: CodexSessionEvent[] = []
   try {
@@ -357,10 +357,15 @@ it('keeps Goal in slash commands and uses native Plan and steer settings', async
     }
     const goal = await peer.read()
     expect(goal.method).toBe('thread/goal/get')
-    peer.send({ id: goal.id, result: { goal: null } })
+    const savedGoal = { threadId: 'thread', objective: 'Ship the release', status: 'paused', tokensUsed: 512 }
+    peer.send({ id: goal.id, result: { goal: savedGoal } })
     const session = await opened
     const commands = CodexSession.listBuiltinCommands(session)
-    expect(commands.find(({ name }) => name === 'goal')?.subcommands).toEqual(['pause', 'resume', 'clear'])
+    expect(commands.find(({ name }) => name === 'goal')).toMatchObject({
+      goalStatus: true,
+      subcommands: ['pause', 'resume', 'clear']
+    })
+    expect(events).toContainEqual({ type: 'goal-status', goal: savedGoal })
     expect(commands.find(({ name }) => name === 'plan')?.subcommands).toEqual(['off'])
     const setting = session.send([{ type: 'text', text: '/goal ship' }])
     const setGoal = await peer.read()
@@ -371,19 +376,6 @@ it('keeps Goal in slash commands and uses native Plan and steer settings', async
     peer.send({ id: setGoal.id, result: { goal: { threadId: 'thread', objective: 'ship', status: 'active' } } })
     await setting
     expect(session.info).not.toHaveProperty('configOptions')
-    for (const [command, status] of [
-      ['pause', 'paused'],
-      ['resume', 'active']
-    ] as const) {
-      const updated = session.executeCommand({ name: 'goal', args: command, inputId: runtimeId(command) })
-      const request = await peer.read()
-      expect(request).toMatchObject({
-        method: 'thread/goal/set',
-        params: { threadId: 'thread', origin: 'user', status }
-      })
-      peer.send({ id: request.id, result: { goal: { threadId: 'thread', objective: 'ship', status } } })
-      await expect(updated).resolves.toBe(`ship (${status})`)
-    }
     session.setMode('codex-mode', 'readOnly')
     const planned = session.send([{ type: 'text', text: 'review' }], 'first')
     const turn = await peer.read()
@@ -398,6 +390,47 @@ it('keeps Goal in slash commands and uses native Plan and steer settings', async
     })
     peer.send({ id: turn.id, result: { turn: { id: 'native' } } })
     await planned
+    const goalEventCount = events.filter(({ type }) => type === 'goal-status').length
+    peer.send({
+      method: 'thread/goal/updated',
+      params: { threadId: 'other-thread', goal: { ...savedGoal, threadId: 'other-thread' } }
+    })
+    peer.send({
+      method: 'thread/goal/updated',
+      params: { threadId: 'thread', goal: { ...savedGoal, threadId: 'other-thread' } }
+    })
+    expect(events.filter(({ type }) => type === 'goal-status')).toHaveLength(goalEventCount)
+    peer.send({
+      method: 'thread/goal/updated',
+      params: { threadId: 'thread', goal: { ...savedGoal, objective: 'ship', status: 'active', tokensUsed: 600 } }
+    })
+    expect(events.at(-1)).toMatchObject({ type: 'goal-status', goal: { objective: 'ship', tokensUsed: 600 } })
+    for (const [command, status] of [
+      ['pause', 'paused'],
+      ['resume', 'active']
+    ] as const) {
+      const updated = session.executeCommand({ name: 'goal', args: command, inputId: runtimeId(command) })
+      const request = await peer.read()
+      expect(request).toMatchObject({
+        method: 'thread/goal/set',
+        params: { threadId: 'thread', origin: 'user', status }
+      })
+      peer.send({ id: request.id, result: { goal: { threadId: 'thread', objective: 'ship', status } } })
+      await expect(updated).resolves.toBe(`ship (${status})`)
+    }
+    const blocked = session.executeCommand({ name: 'goal', args: 'resume', inputId: runtimeId('resume-limited') })
+    const rejected = expect(blocked).rejects.toThrow('Codex did not resume the goal')
+    const resume = await peer.read()
+    const limited = { ...savedGoal, status: 'budgetLimited' }
+    peer.send({ id: resume.id, result: { goal: limited } })
+    await rejected
+    expect(events.at(-1)).toEqual({ type: 'goal-status', goal: limited })
+    const clearing = session.executeCommand({ name: 'goal', args: 'clear', inputId: runtimeId('clear') })
+    const clear = await peer.read()
+    expect(clear).toMatchObject({ method: 'thread/goal/clear', params: { threadId: 'thread', origin: 'user' } })
+    peer.send({ id: clear.id, result: { cleared: true } })
+    await expect(clearing).resolves.toBe('Goal cleared.')
+    expect(events.at(-1)).toEqual({ type: 'goal-status', goal: null })
     const receipts: Promise<SubmitResult>[] = []
     for (const id of ['used', 'dropped']) {
       receipts.push(session.steer(runtimeId(id), async () => [{ type: 'text', text: id }]))
