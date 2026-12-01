@@ -1197,6 +1197,9 @@ importers:
       emoji-picker-react:
         specifier: ^4.19.1
         version: 4.19.1(patch_hash=ba04440e6cf4cbf02fe55453d84c4fcf318bc83f6481fc7e5e5b3d5e29af3649)(react@19.3.1)
+      encoding-sniffer:
+        specifier: ^0.2.1
+        version: 0.2.1
       epub:
         specifier: 2.1.1
         version: 2.1.1

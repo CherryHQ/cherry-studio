@@ -433,6 +433,7 @@
     "emittery": "^1.0.3",
     "emoji-picker-element-data": "1.8.0",
     "emoji-picker-react": "^4.19.1",
+    "encoding-sniffer": "^0.2.1",
     "epub": "2.1.1",
     "es-toolkit": "^1.49.0",
     "eslint": "^9.22.0",
