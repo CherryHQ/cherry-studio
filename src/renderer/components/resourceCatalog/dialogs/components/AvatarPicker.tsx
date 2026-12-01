@@ -180,6 +180,7 @@ export function AvatarPicker({
             </div>
           </div>
           <EmojiPicker
+            selectedEmoji={imageSrc ? undefined : emoji}
             onEmojiClick={(next) => {
               onEmojiChange(next)
               onOpenChange(false)

@@ -17,6 +17,7 @@ import type { LanguageVarious } from '@shared/data/preference/preferenceTypes'
 import { type EmojiData, loadEmojiData } from './emojiData'
 import type { EmojiPickerProps } from './EmojiPicker'
 import { detectEmojiSupportLevel, detectUnsupportedZwjEmojiIds } from './emojiSupport'
+import { useEmojiGridA11y } from './useEmojiGridA11y'
 import { useRecentEmojis } from './useRecentEmojis'
 
 const logger = loggerService.withContext('EmojiPicker')
@@ -90,13 +91,14 @@ const CATEGORY_ICONS: Record<(typeof CATEGORY_ORDER)[number], ReactNode> = {
   [Categories.FLAGS]: <Flag className={CATEGORY_ICON_CLASS} />
 }
 
-const EmojiPickerContent: FC<EmojiPickerProps> = ({ onEmojiClick }) => {
+const EmojiPickerContent: FC<EmojiPickerProps> = ({ selectedEmoji, onEmojiClick }) => {
   const { t, i18n } = useTranslation()
   const locale = i18n.language as LanguageVarious
   const [emojiData, setEmojiData] = useState<EmojiData | undefined>()
   const [emojiVersion, setEmojiVersion] = useState<string | undefined>()
   const [hiddenEmojis, setHiddenEmojis] = useState<string[]>([])
   const { recent, pushRecent } = useRecentEmojis()
+  const gridContainerRef = useEmojiGridA11y(selectedEmoji)
 
   useEffect(() => {
     let cancelled = false
@@ -161,7 +163,9 @@ const EmojiPickerContent: FC<EmojiPickerProps> = ({ onEmojiClick }) => {
   }
 
   return (
-    <div className="h-88 max-h-[min(22rem,calc(100vh-6rem))] w-80 max-w-[calc(100vw-2rem)] rounded-lg bg-popover text-popover-foreground">
+    <div
+      ref={gridContainerRef}
+      className="h-88 max-h-[min(22rem,calc(100vh-6rem))] w-80 max-w-[calc(100vw-2rem)] rounded-lg bg-popover text-popover-foreground">
       <EmojiPickerReact
         autoFocusSearch
         categories={categories}

@@ -200,7 +200,7 @@ export function UserProfileEditor() {
             closedByOutsideRef.current = false
             if (!closedByOutside) avatarButtonRef.current?.focus()
           }}>
-          <EmojiPicker onEmojiClick={handleEmojiClick} />
+          <EmojiPicker selectedEmoji={isEmoji(avatar) ? avatar : undefined} onEmojiClick={handleEmojiClick} />
         </PopoverContent>
       </Popover>
       {isEditingUserName ? (
