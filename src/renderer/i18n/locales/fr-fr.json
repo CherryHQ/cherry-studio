@@ -5144,7 +5144,7 @@
   "settings.dependencies.localModels.chat.qwen3_5_4b": "Qwen3.5 4B Modèle de discussion (Q4_K_M)",
   "settings.dependencies.localModels.chat.qwen3_5_9b": "Qwen3.5 9B Modèle de discussion (Q4_K_M)",
   "settings.dependencies.localModels.deployAgent": "Installer et créer un agent",
-  "settings.dependencies.localModels.description": "Les modèles qui s'exécutent localement sur votre appareil — téléchargez une fois, puis utilisez hors ligne sans clé API.",
+  "settings.dependencies.localModels.description": "Les modèles qui s'exécutent localement sur votre appareil — téléchargez une fois, puis utilisez hors ligne sans clé API. La mémoire vive et la mémoire graphique disponibles servent à estimer quels modèles de dialogue conviennent. Cette vérification reste locale et ne transmet aucune donnée matérielle.",
   "settings.dependencies.localModels.download": "Télécharger",
   "settings.dependencies.localModels.embedding.name": "Modèle d'embedding local",
   "settings.dependencies.localModels.embedding.subtitle": "Qwen3 Embedding 0.6B · ~614 Mo",

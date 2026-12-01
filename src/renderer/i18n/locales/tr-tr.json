@@ -5144,7 +5144,7 @@
   "settings.dependencies.localModels.chat.qwen3_5_4b": "Qwen3.5 4B Sohbet Modeli (Q4_K_M)",
   "settings.dependencies.localModels.chat.qwen3_5_9b": "Qwen3.5 9B Sohbet Modeli (Q4_K_M)",
   "settings.dependencies.localModels.deployAgent": "Kur ve ajan oluştur",
-  "settings.dependencies.localModels.description": "Cihazda yerel olarak çalışan modeller — bir kez indirin, ardından API anahtarı olmadan çevrimdışı kullanın.",
+  "settings.dependencies.localModels.description": "Cihazda yerel olarak çalışan modeller — bir kez indirin, ardından API anahtarı olmadan çevrimdışı kullanın. Sohbet modellerinin uygunluğu, kullanılabilir RAM ve GPU belleğine göre de tahmin edilir. Bu denetim cihazda çalışır ve donanım bilgilerini göndermez.",
   "settings.dependencies.localModels.download": "İndir",
   "settings.dependencies.localModels.embedding.name": "Yerel Gömme",
   "settings.dependencies.localModels.embedding.subtitle": "Qwen3 Embedding 0.6B · ~614 MB",

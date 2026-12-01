@@ -5144,7 +5144,7 @@
   "settings.dependencies.localModels.chat.qwen3_5_4b": "Qwen3.5 4B Μοντέλο συνομιλίας (Q4_K_M)",
   "settings.dependencies.localModels.chat.qwen3_5_9b": "Qwen3.5 9B Μοντέλο συνομιλίας (Q4_K_M)",
   "settings.dependencies.localModels.deployAgent": "Εγκατάσταση και δημιουργία πράκτορα",
-  "settings.dependencies.localModels.description": "Μοντέλα που εκτελούνται τοπικά στη συσκευή σας — κατεβάστε μία φορά, στη συνέχεια χρησιμοποιήστε τα εκτός σύνδεσης χωρίς κλειδί API.",
+  "settings.dependencies.localModels.description": "Μοντέλα που εκτελούνται τοπικά στη συσκευή σας — κατεβάστε μία φορά, στη συνέχεια χρησιμοποιήστε τα εκτός σύνδεσης χωρίς κλειδί API. Η καταλληλότητα των μοντέλων συνομιλίας εκτιμάται και από τη διαθέσιμη RAM και τη μνήμη της GPU. Ο έλεγχος γίνεται στη συσκευή χωρίς αποστολή στοιχείων υλικού.",
   "settings.dependencies.localModels.download": "Λήψη",
   "settings.dependencies.localModels.embedding.name": "Τοπική Ενσωμάτωση",
   "settings.dependencies.localModels.embedding.subtitle": "Qwen3 Embedding 0.6B · περίπου 614 MB",

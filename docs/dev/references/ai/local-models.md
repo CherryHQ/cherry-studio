@@ -397,7 +397,9 @@ are long:
   allocate a smaller context to fit available memory. A prompt that still does not fit fails as a non-retryable
   `400`, so retry layers and agents stop instead of resending it.
 
-The catalog estimates the Qwen3.5 4B and 9B Metal memory requirements at 64k and 8k context from the pinned weights. The main process compares these estimates with available unified memory when listing models. A tool-loop trial at the default context size on matching hardware makes a model eligible for **Usable**. **Recommended** additionally requires at least 20% headroom, a median resident-model time to first token of at most five seconds and generation of at least ten tokens per second. A machine with insufficient memory even for the smaller context is **Incompatible**. Missing device or performance evidence leaves the fit **Unverified**.
+The main process checks available RAM and GPU memory locally when listing chat models. This check makes no network requests. For Qwen3.5 4B and 9B on Metal, the catalog includes memory estimates at 64k and 8k context. A matching tool-loop trial takes precedence. Its **Recommended** rating requires 20% free headroom, median time to first token at most five seconds and generation of at least ten tokens per second.
+
+Without a matching trial, the rating estimates capacity. When no backend-specific estimate exists, the budget includes the GGUF file sizes plus the larger of 2 GiB or half the weight size for context and working buffers. A GPU fit with 20% headroom is **Recommended**. A CPU or split RAM/VRAM fit is **Usable**. Dedicated GPU backends also reserve 2 GiB of host RAM. Shared GPU memory counts once. A model whose weights cannot fit in the available pools is **Incompatible**. If only total VRAM is known, it supplies an upper bound for ruling out oversized models. Insufficient information or uncertain headroom leaves the rating **Unverified**.
 
 The 4B trial reported in [#21882](https://github.com/CherryHQ/cherry-studio/pull/21882) covers an Apple M5 with 24 GiB. Its reported agent prompt was about 35k tokens. The 8k estimate provides a lower bound on memory consumption. Suitability for shorter agent tasks requires a separate trial.
 
@@ -405,7 +407,10 @@ LFM2.5-1.2B-Instruct Q4_K_M, Gemma 4 E4B IT Q4_0, gpt-oss-20b MXFP4, and Qwen3.8
 
 Settings shows one localized use case per model and the rating as an icon and text. The remaining download size includes missing weights and the selected runtime archives. Before a transfer the installer checks available disk space for both the compressed archives and their extracted contents. On a shared volume it accounts for the archives being discarded before the weights arrive. Choosing a ready chat model opens the agent creation wizard with the local model selected.
 
-The settings button on an installed card opens its controls, including removal. Chat models also
+The settings button on an installed card opens a side panel, including a confirmed removal action.
+Chat models have a read-only model ID, editable display name and group, and a streaming switch.
+Turning streaming off delivers the completed reply at once. The panel saves each field when
+editing finishes. Chat models also
 expose the context window, input and output token limits, temperature, Top-K and Top-P. Both
 token limits default to zero, which leaves the model without an additional per-request cap.
 An input limit counts the formatted prompt, including history and tool definitions, before generation.
@@ -421,7 +426,7 @@ enables a row once the bundle is installed and disables it after removal, and
 enabled rows appear in the model selector and under **Local Models** in provider settings.
 The provider appears after the first chat model is installed. Its standard provider header and
 grouped model list support search and filtering. The settings button on each row opens the
-same parameter and removal dialog as the local model card, directly over the provider list.
+same settings side panel as the local model card, directly over the provider list.
 Removing the last installed chat model hides the provider.
 
 ## Known limits

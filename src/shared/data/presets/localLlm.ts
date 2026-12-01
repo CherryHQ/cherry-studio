@@ -13,13 +13,19 @@ import type { LocalModelBundleId } from './localModel'
 export const LOCAL_LLM_PROVIDER_ID = 'local-llm' as const
 export const LOCAL_LLM_PROVIDER_NAME = 'Local Models' as const
 
-export const localChatSettingsSchema = z.object({
+const chatSettingsFields = z.object({
   contextSize: z.int32().positive(),
-  maxInputTokens: z.int32().nonnegative().default(0),
-  maxOutputTokens: z.int32().nonnegative().default(0),
+  maxInputTokens: z.int32().nonnegative(),
+  maxOutputTokens: z.int32().nonnegative(),
   temperature: z.number().nonnegative(),
   topK: z.int32().nonnegative(),
   topP: z.number().min(0).max(1)
+})
+
+export const localChatSettingsPatchSchema = chatSettingsFields.partial()
+export const localChatSettingsSchema = chatSettingsFields.extend({
+  maxInputTokens: chatSettingsFields.shape.maxInputTokens.default(0),
+  maxOutputTokens: chatSettingsFields.shape.maxOutputTokens.default(0)
 })
 
 export type LocalChatSettings = z.infer<typeof localChatSettingsSchema>

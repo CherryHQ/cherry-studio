@@ -89,12 +89,15 @@ describe('LocalModelSeeder', () => {
     const seeder = new LocalModelSeeder()
     seeder.run(dbh.db)
     const id = localLlmUniqueModelId('qwen3.5-4b-q4_k_m')
-    await dbh.db.update(userModelTable).set({ isEnabled: true }).where(eq(userModelTable.id, id))
+    await dbh.db
+      .update(userModelTable)
+      .set({ isEnabled: true, name: 'My model', group: 'Local', supportsStreaming: false })
+      .where(eq(userModelTable.id, id))
 
     seeder.run(dbh.db)
 
     const [model] = await dbh.db.select().from(userModelTable).where(eq(userModelTable.id, id))
-    expect(model.isEnabled).toBe(true)
+    expect(model).toMatchObject({ isEnabled: true, name: 'My model', group: 'Local', supportsStreaming: false })
   })
 
   it('gives a chat model row from an earlier release the current tool support, reasoning toggle and context window', async () => {

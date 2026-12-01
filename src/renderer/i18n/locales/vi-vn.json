@@ -5144,7 +5144,7 @@
   "settings.dependencies.localModels.chat.qwen3_5_4b": "Qwen3.5 4B Mô hình trò chuyện (Q4_K_M)",
   "settings.dependencies.localModels.chat.qwen3_5_9b": "Qwen3.5 9B Mô hình trò chuyện (Q4_K_M)",
   "settings.dependencies.localModels.deployAgent": "Cài đặt và tạo tác tử",
-  "settings.dependencies.localModels.description": "Các mô hình chạy trực tiếp trên thiết bị của bạn — tải xuống một lần, sau đó sử dụng ngoại tuyến không cần khóa API.",
+  "settings.dependencies.localModels.description": "Các mô hình chạy trực tiếp trên thiết bị của bạn — tải xuống một lần, sau đó sử dụng ngoại tuyến không cần khóa API. Dung lượng RAM và bộ nhớ GPU còn trống cũng được dùng để ước tính mức phù hợp của mô hình trò chuyện. Việc kiểm tra diễn ra trên thiết bị và không gửi thông tin phần cứng.",
   "settings.dependencies.localModels.download": "Tải xuống",
   "settings.dependencies.localModels.embedding.name": "Nhúng cục bộ",
   "settings.dependencies.localModels.embedding.subtitle": "Qwen3 Embedding 0.6B · ~614 MB",

@@ -88,6 +88,7 @@ describe('LocalModelsSection', () => {
 
   it('opens settings for the installed model and saves its sampling and context values without removing it', async () => {
     const id = 'qwen3.5-4b-q4_k_m'
+    getModelOrProvider.mockResolvedValueOnce({ name: 'Qwen3.5 4B', group: 'Qwen', supportsStreaming: true })
     const defaults = { contextSize: 65536, maxInputTokens: 0, maxOutputTokens: 0, temperature: 1, topK: 20, topP: 0.95 }
     mockRequest.mockImplementation(async (route) => {
       if (route === 'local_model.list') return { models: [{ id, capability: 'llm' }] }
@@ -132,18 +133,16 @@ describe('LocalModelsSection', () => {
     await user.keyboard('{Home}{ArrowRight}')
     expect(dialog.getByRole('spinbutton', { name: 'library.config.basic.temperature' })).toHaveValue(0.05)
     expect(dialog.getByRole('button', { name: 'settings.models.manage.remove_model' })).toBeInTheDocument()
-    await user.click(dialog.getByRole('button', { name: 'common.save' }))
-    expect(mockRequest).toHaveBeenCalledWith('local_model.set_chat_settings', {
-      id,
-      settings: {
-        ...defaults,
-        contextSize: 131584,
-        maxInputTokens: 4096,
-        maxOutputTokens: 128,
-        temperature: 0.05,
-        topK: 250
-      }
-    })
+    expect(dialog.queryByRole('button', { name: 'common.save' })).not.toBeInTheDocument()
+    for (const [field, value] of Object.entries({
+      contextSize: 131584,
+      maxInputTokens: 4096,
+      maxOutputTokens: 128,
+      temperature: 0.05,
+      topK: 250
+    })) {
+      expect(mockRequest).toHaveBeenCalledWith('local_model.set_chat_settings', { id, settings: { [field]: value } })
+    }
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.remove', { id })
   })
 

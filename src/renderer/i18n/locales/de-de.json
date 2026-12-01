@@ -5144,7 +5144,7 @@
   "settings.dependencies.localModels.chat.qwen3_5_4b": "Qwen3.5 4B Chatmodell (Q4_K_M)",
   "settings.dependencies.localModels.chat.qwen3_5_9b": "Qwen3.5 9B Chatmodell (Q4_K_M)",
   "settings.dependencies.localModels.deployAgent": "Einrichten und Agent erstellen",
-  "settings.dependencies.localModels.description": "Modelle, die lokal auf Ihrem Gerät laufen — einmal herunterladen, dann offline ohne API-Schlüssel nutzbar.",
+  "settings.dependencies.localModels.description": "Modelle, die lokal auf Ihrem Gerät laufen — einmal herunterladen, dann offline ohne API-Schlüssel nutzbar. Die Eignung von Chatmodellen wird unter anderem anhand des freien Arbeits- und Grafikspeichers geschätzt. Diese Prüfung erfolgt lokal, ohne Hardwaredaten hochzuladen.",
   "settings.dependencies.localModels.download": "Herunterladen",
   "settings.dependencies.localModels.embedding.name": "Lokale Einbettung",
   "settings.dependencies.localModels.embedding.subtitle": "Qwen3 Embedding 0.6B · ~614 MB",

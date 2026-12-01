@@ -1,10 +1,10 @@
 import type React from 'react'
 import { useCallback, useEffect, useState } from 'react'
 
-import { LocalModelSettingsDialog } from '@renderer/pages/settings/DependenciesSettings/LocalModelSettingsDialog'
 import { LOCAL_LLM_MODELS, LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 
 import { useProviderMeta } from '../hooks/providerSetting/useProviderMeta'
+import { LocalModelSettingsDrawer } from '../LocalModelSettingsDrawer'
 import { modelListClasses } from '../primitives/ProviderSettingsPrimitives'
 import { EditModelDrawer } from './ModelDrawer'
 import ModelListHeader from './ModelListHeader'
@@ -107,7 +107,7 @@ const ProviderModelList: React.FC<ProviderModelListProps> = ({
         />
       </div>
       {localModel && (
-        <LocalModelSettingsDialog
+        <LocalModelSettingsDrawer
           key={localModel.bundleId}
           modelId={localModel.bundleId}
           name={localModel.name}

@@ -1,6 +1,8 @@
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, expect, it } from 'vitest'
 
+import { localChatSettingsPatchSchema } from '@shared/data/presets/localLlm'
+
 import { getLocalChatSettings, setLocalChatSettings } from '../chatSettings'
 
 beforeEach(() => MockMainPreferenceServiceUtils.resetMocks())
@@ -13,6 +15,8 @@ it('preserves older preferences and applies independent token limits only to the
   const settings = { ...legacy, maxInputTokens: 1024, maxOutputTokens: 64 }
   await setLocalChatSettings(id, settings)
   expect(getLocalChatSettings(id).settings).toEqual(settings)
+  await setLocalChatSettings(id, localChatSettingsPatchSchema.parse({ temperature: 0.7 }))
+  expect(getLocalChatSettings(id).settings).toEqual({ ...settings, temperature: 0.7 })
   for (const field of ['maxInputTokens', 'maxOutputTokens']) {
     await expect(setLocalChatSettings(id, { ...settings, [field]: 32769 })).rejects.toThrow(RangeError)
   }

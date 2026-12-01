@@ -29,9 +29,19 @@ export async function readLlamaGpuMemory(backend: LlamaAcceleration | undefined)
     if (matching.length !== 1) return undefined
     const [gpu] = matching
     if (gpu.vramDynamic) return { kind: 'shared' }
-    if (typeof gpu.memoryFree === 'number' && gpu.memoryFree >= 0) {
-      return { kind: 'dedicated', freeBytes: gpu.memoryFree * 1024 ** 2 }
-    }
+    const totalMiB = gpu.memoryTotal ?? gpu.vram ?? 0
+    const totalBytes = Number.isFinite(totalMiB) && totalMiB > 0 ? totalMiB * 1024 ** 2 : undefined
+    const usedMiB = gpu.memoryUsed
+    const freeMiB =
+      gpu.memoryFree ??
+      (totalBytes !== undefined && usedMiB !== undefined && usedMiB >= 0 && usedMiB <= totalMiB
+        ? totalMiB - usedMiB
+        : undefined)
+    const freeBytes =
+      freeMiB !== undefined && Number.isFinite(freeMiB) && freeMiB >= 0
+        ? Math.min(totalBytes ?? Infinity, freeMiB * 1024 ** 2)
+        : undefined
+    if (totalBytes !== undefined || freeBytes !== undefined) return { kind: 'dedicated', freeBytes, totalBytes }
   } catch {
     // Hardware inventories can be absent in VMs and on headless Linux.
   }

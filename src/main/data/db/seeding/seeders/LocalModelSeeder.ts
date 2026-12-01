@@ -133,7 +133,7 @@ export class LocalModelSeeder implements ISeeder {
         for (const model of models.filter((row) => existing.has(row.id))) {
           tx.update(userModelTable)
             .set({
-              name: model.name,
+              name: model.providerId === LOCAL_LLM_PROVIDER_ID ? undefined : model.name,
               capabilities: model.capabilities,
               reasoning: model.reasoning,
               contextWindow: model.contextWindow

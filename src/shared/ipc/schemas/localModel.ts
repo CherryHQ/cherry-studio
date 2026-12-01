@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import { localChatSettingsSchema } from '@shared/data/presets/localLlm'
+import { localChatSettingsPatchSchema, localChatSettingsSchema } from '@shared/data/presets/localLlm'
 import {
   LOCAL_CHAT_MODEL_FITS,
   LOCAL_MODEL_BUNDLE_IDS,
@@ -36,7 +36,7 @@ export const localModelRequestSchemas = {
     })
   }),
   'local_model.set_chat_settings': defineRoute({
-    input: bundleInput.extend({ settings: localChatSettingsSchema }),
+    input: bundleInput.extend({ settings: localChatSettingsPatchSchema }),
     output: z.void()
   }),
   'local_model.get_acceleration_capability': defineRoute({

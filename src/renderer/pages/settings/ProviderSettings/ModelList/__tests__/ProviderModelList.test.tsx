@@ -1,3 +1,4 @@
+import { mockDataApiService } from '@test-mocks/renderer/DataApiService'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -119,10 +120,20 @@ describe('ProviderModelList', () => {
       topP: 1
     }
     ipcRequest.mockResolvedValue({ settings, defaults: settings, maxContextSize: 32768 })
+    mockDataApiService.get.mockResolvedValueOnce({
+      name: 'LFM2.5-1.2B-Instruct',
+      group: 'LiquidAI',
+      supportsStreaming: true
+    })
     render(<ProviderModelList providerId="local-llm" disabled={false} />)
 
-    expect(screen.getByRole('dialog', { name: 'LFM2.5-1.2B-Instruct' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'models.edit' })).toHaveAttribute('data-slot', 'page-side-panel')
     expect(await screen.findByRole('spinbutton', { name: 'models.detail.context_window' })).toHaveValue(8192)
+    expect(screen.getByRole('textbox', { name: 'settings.models.add.model_id.label' })).toHaveAttribute('readonly')
+    expect(screen.getByRole('textbox', { name: 'settings.models.add.model_name.label' })).toHaveValue(
+      'LFM2.5-1.2B-Instruct'
+    )
+    expect(screen.getByRole('switch', { name: 'settings.models.add.supported_text_delta.label' })).toBeChecked()
     expect(ipcRequest).toHaveBeenCalledWith('local_model.get_chat_settings', { id: 'lfm2.5-1.2b-q4_k_m' })
     expect(screen.getByText('settings.models.list_title')).toBeInTheDocument()
   })

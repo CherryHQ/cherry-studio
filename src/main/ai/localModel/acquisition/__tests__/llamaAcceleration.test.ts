@@ -2,14 +2,34 @@ import type * as FsModule from 'node:fs/promises'
 import { access } from 'node:fs/promises'
 import path from 'node:path'
 
+import { graphics } from 'systeminformation'
 import { expect, it, vi } from 'vitest'
 
-import { hasWindowsCudaLibraries } from '../llamaAcceleration'
+import { hasWindowsCudaLibraries, readLlamaGpuMemory } from '../llamaAcceleration'
+
+vi.mock('systeminformation', () => ({ graphics: vi.fn() }))
 
 vi.mock('node:fs/promises', async (original) => ({
   ...(await original<typeof FsModule>()),
   access: vi.fn()
 }))
+
+it('distinguishes free, total-only and shared GPU memory from the local graphics inventory', async () => {
+  const gpu = { vendor: 'NVIDIA', model: 'GPU', bus: 'PCIe', vram: 8192, vramDynamic: false }
+  const MiB = 1024 ** 2
+  vi.mocked(graphics).mockResolvedValueOnce({ controllers: [{ ...gpu, memoryUsed: 2048 }], displays: [] })
+  expect(await readLlamaGpuMemory('vulkan')).toEqual({
+    kind: 'dedicated',
+    totalBytes: 8192 * MiB,
+    freeBytes: 6144 * MiB
+  })
+  vi.mocked(graphics).mockResolvedValueOnce({ controllers: [gpu], displays: [] })
+  expect(await readLlamaGpuMemory('cuda')).toEqual({ kind: 'dedicated', totalBytes: 8192 * MiB, freeBytes: undefined })
+  vi.mocked(graphics).mockResolvedValueOnce({ controllers: [{ ...gpu, vramDynamic: true }], displays: [] })
+  expect(await readLlamaGpuMemory('vulkan')).toEqual({ kind: 'shared' })
+  vi.mocked(graphics).mockResolvedValueOnce({ controllers: [gpu, gpu], displays: [] })
+  expect(await readLlamaGpuMemory('cuda')).toBeUndefined()
+})
 
 it.each([
   { libraries: ['cublas64_11.dll', 'cublasLt64_11.dll', 'cudart64_110.dll'], supported: false },

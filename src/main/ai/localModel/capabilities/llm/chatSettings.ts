@@ -30,8 +30,9 @@ export function getLocalChatSettings(id: LocalModelBundleId) {
   return { settings, defaults, maxContextSize: model.contextWindow }
 }
 
-export async function setLocalChatSettings(id: LocalModelBundleId, settings: LocalChatSettings): Promise<void> {
-  const { defaults, maxContextSize } = getLocalChatSettings(id)
+export async function setLocalChatSettings(id: LocalModelBundleId, patch: Partial<LocalChatSettings>): Promise<void> {
+  const { defaults, maxContextSize, settings: current } = getLocalChatSettings(id)
+  const settings = localChatSettingsSchema.parse({ ...current, ...patch })
   if (!fitsModel(settings, maxContextSize)) throw new RangeError('Token limit exceeds the native context window')
   const preferences = application.get('PreferenceService')
   const all = { ...preferences.get(key) }

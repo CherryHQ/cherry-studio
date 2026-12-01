@@ -27,6 +27,7 @@ import { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/
 import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { ipcApi } from '@renderer/ipc'
+import { LocalModelSettingsDrawer } from '@renderer/pages/settings/ProviderSettings'
 import { formatFileSize } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
@@ -39,8 +40,6 @@ import {
 } from '@shared/data/presets/localModel'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { OutputFor } from '@shared/ipc/types'
-
-import { LocalModelSettingsDialog } from './LocalModelSettingsDialog'
 
 const logger = loggerService.withContext('LocalModelsSection')
 
@@ -268,7 +267,7 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange,
           )}>
           {icon}
         </div>
-        <div className="min-w-0 flex-1">
+        <div className={cn('min-w-0 flex-1', capability === 'llm' && 'flex flex-col gap-1.5')}>
           <div className="flex items-center gap-2">
             <span className="truncate text-foreground text-sm font-medium">{name}</span>
             {ready && (
@@ -277,21 +276,21 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange,
               </Badge>
             )}
           </div>
-          {description && <p className="mt-1 text-xs text-muted-foreground">{t(description)}</p>}
+          {description && <p className="text-xs leading-[18px] text-muted-foreground">{t(description)}</p>}
           {rating && (
-            <Badge variant="outline" className={cn('mt-1 gap-1', rating.className)}>
+            <Badge variant="outline" className={cn('self-start gap-1', rating.className)}>
               <rating.Icon className="size-3" aria-hidden="true" />
               {t(rating.labelKey)}
             </Badge>
           )}
           {!ready && remainingDownloadBytes !== undefined && remainingDownloadBytes > 0 && (
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className={cn('text-xs text-muted-foreground', capability !== 'llm' && 'mt-1')}>
               {t('settings.dependencies.localModels.remainingDownload', {
                 size: formatFileSize(remainingDownloadBytes)
               })}
             </p>
           )}
-          <div className="mt-1 flex flex-col text-[11px] leading-4">
+          <div className={cn('flex flex-col text-xs leading-5', capability !== 'llm' && 'mt-0.5')}>
             {sources.map((source) => (
               <a
                 key={source}
@@ -316,7 +315,7 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange,
           </Button>
         )}
         {settingsOpen && ready && (
-          <LocalModelSettingsDialog
+          <LocalModelSettingsDrawer
             modelId={id}
             name={name}
             capability={capability}
@@ -384,7 +383,6 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange,
  * grouped by what the model is for. Each is wired to its own download backend over IpcApi.
  */
 const LocalModelsSection: FC = () => {
-  const accelerationId = useId()
   const { t } = useTranslation()
   const accelerationId = useId()
   const navigate = useNavigate()
