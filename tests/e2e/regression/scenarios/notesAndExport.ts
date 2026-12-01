@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
@@ -211,6 +211,24 @@ export async function notesAndExport(app: RegressionApp, initialPage: Page, test
     await expect(editor()).toContainText('MP11 completed answer')
     await expect(editor().locator('pre')).toHaveText(code)
     await screenshot('MP-11 completed message saved to Notes')
+
+    const navigation = notes().locator('[data-ui~="notes.navigation"]')
+    const searchTerm = 'MP11 watched directory'
+    await writeFile(join(notesDirectory, 'Orchard plot.md'), searchTerm)
+    await expect(navigation.getByText('Orchard plot', { exact: true })).toBeVisible()
+    await navigation.getByRole('button', { name: 'Search', exact: true }).click()
+    const searchBox = navigation.getByRole('textbox')
+    await searchBox.fill(searchTerm)
+    await expect(navigation.getByRole('treeitem')).toHaveCount(1)
+    await expect(navigation.getByText('Orchard plot', { exact: true })).toBeVisible()
+
+    await rename(join(notesDirectory, 'Orchard plot.md'), join(notesDirectory, 'Meadow plot.md'))
+    await writeFile(join(notesDirectory, 'Canal plot.md'), searchTerm)
+    await expect(navigation.getByText('Meadow plot', { exact: true })).toBeVisible()
+    await expect(navigation.getByText('Canal plot', { exact: true })).toBeVisible()
+    await expect(navigation.getByText('Orchard plot', { exact: true })).toHaveCount(0)
+    await expect(searchBox).toHaveValue(searchTerm)
+    await navigation.getByRole('button', { name: 'Back', exact: true }).click()
 
     for (const [mode, label] of [
       ['embed', 'Embed in file (default)'],
