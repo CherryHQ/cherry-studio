@@ -2,6 +2,7 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { describe, expect, it } from 'vitest'
 
 import { logAiFailure } from '@main/ai/errorReporting'
+import { normalizeUpstreamTransportError } from '@main/ai/runtime/aiSdk'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
@@ -56,6 +57,21 @@ describe('runtime reporting decisions', () => {
     expect(classifyPiFailure(new TypeError('Cannot read network state')).kind).toBe('defect')
     expect(classifyPiFailure(new TypeError('Bad stream'), { stopReason: 'length' }).kind).toBe('defect')
     expect(shouldReportFailure(classifyPiFailure(new Error('Cannot read network state')))).toBe(true)
+  })
+
+  it('classifies a normalized upstream HTTP/2 interruption as expected stream', () => {
+    const raw = new Error('Upstream HTTP/2 stream failed')
+    expect(classifyPiFailure(raw)).toMatchObject({ source: 'provider', kind: 'expected', reason: 'stream' })
+    expect(shouldReportFailure(classifyPiFailure(raw))).toBe(false)
+    // The normalized replacement carries the actionable message with the raw
+    // text only in `cause`; it must still report as expected/stream, not unknown.
+    const normalized = normalizeUpstreamTransportError(raw)
+    expect(classifyPiFailure(normalized)).toMatchObject({
+      source: 'provider',
+      kind: 'expected',
+      reason: 'stream'
+    })
+    expect(shouldReportFailure(classifyPiFailure(normalized))).toBe(false)
   })
 
   it('retains a recovered SDK fault but excludes expected compaction cancellation', () => {

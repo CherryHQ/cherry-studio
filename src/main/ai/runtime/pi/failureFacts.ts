@@ -31,9 +31,15 @@ export function classifyPiFailure(
       ? providerFailureFacts(error)
       : undefined
   if (gated) return { ...facts, ...gated }
+  // A normalized upstream interruption carries the actionable replacement
+  // message (`Connection interrupted…`) with the raw text only in `cause`, so
+  // `providerFailureFacts` (message/status only) misses it. A positive
+  // transport match is itself expected/stream — return it directly instead of
+  // falling through to unknown.
   if (isUpstreamHttp2StreamFailure(error)) {
     const stream = providerFailureFacts(error)
     if (stream?.reason === 'stream') return { ...facts, ...stream }
+    return { ...facts, source: 'provider', kind: 'expected', reason: 'stream' }
   }
   return facts
 }
