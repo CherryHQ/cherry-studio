@@ -9,6 +9,7 @@ const isPlainObject = (value: unknown): value is ProviderOptionObject => {
 }
 
 function deepMergeObjects(target: ProviderOptionObject, source: ProviderOptionObject): ProviderOptionObject {
+  // oxlint-disable-next-line quality/no-known-value-widening -- This merge container preserves opaque SDK values; cloning it does not validate those fields as JSON or a closed shape.
   const result: ProviderOptionObject = { ...target }
   Object.entries(source).forEach(([key, value]) => {
     const merged =
@@ -17,6 +18,7 @@ function deepMergeObjects(target: ProviderOptionObject, source: ProviderOptionOb
         : value
     Object.defineProperty(result, key, { value: merged, enumerable: true, configurable: true, writable: true })
   })
+  // oxlint-disable-next-line quality/no-known-value-widening -- Merging preserves opaque nested SDK values; the result does not certify a closed or JSON-only shape.
   return result
 }
 

@@ -676,7 +676,8 @@ export class AiService extends BaseService {
     extraFeatures: readonly RequestFeature[],
     reportTransportFailure?: (error: unknown) => void
   ): Promise<AiStreamSource> {
-    const repairUsagePlugins: { current?: AiPlugin[] } = {}
+    // eslint-disable-next-line prefer-const -- The callback registered during parameter construction must see undefined until the usage plugin exists.
+    let repairUsagePlugins: AiPlugin[] | undefined
     const {
       sdkConfig,
       endpointType,
@@ -692,7 +693,7 @@ export class AiService extends BaseService {
       hookParts,
       nativeFileSupport,
       fileAttachments
-    } = await this.buildAgentParamsFor(request, signal, extraFeatures, () => repairUsagePlugins.current ?? [])
+    } = await this.buildAgentParamsFor(request, signal, extraFeatures, () => repairUsagePlugins ?? [])
     const usageContext = createCaptureContext({
       provider,
       model,
@@ -712,7 +713,7 @@ export class AiService extends BaseService {
           : null
     })
     const usagePlugin = createAiUsagePlugin(usageContext, request.usageContext?.recordInvocation)
-    repairUsagePlugins.current = [usagePlugin]
+    repairUsagePlugins = [usagePlugin]
 
     const mediaCapabilities = resolveMediaCapabilities(model)
 
@@ -746,7 +747,8 @@ export class AiService extends BaseService {
     if (request.resolvedModel?.replayRouteId && request.resolvedModel.replayRouteId !== primaryReplayRouteId) {
       throw new ToolContinuationRouteError()
     }
-    const agentRef: { current?: Agent } = {}
+    // eslint-disable-next-line prefer-const -- The retry callback is registered before Agent construction and must tolerate events before assignment.
+    let agent: Agent | undefined
     let activeRepairToolCall = options.repairToolCall
     const repairToolCall = options.repairToolCall
       ? (repairOptions: Parameters<NonNullable<typeof options.repairToolCall>>[0]) =>
@@ -757,7 +759,7 @@ export class AiService extends BaseService {
         ? createCallerRetryWrap(
             request.requestOptions?.maxRetries,
             request.repairRejectedRequest,
-            (event) => agentRef.current?.write({ type: 'data-retry', id: 'retry', data: event }),
+            (event) => agent?.write({ type: 'data-retry', id: 'retry', data: event }),
             !!reportTransportFailure
           )
         : undefined
@@ -824,7 +826,7 @@ export class AiService extends BaseService {
         // Stable `id` so repeated retries reconcile into one live status part (latest wins).
         // Not transient: it rides message.parts so the renderer can show it; the
         // PersistenceListener strips it before the message is saved.
-        onRetryEvent: (event) => agentRef.current?.write({ type: 'data-retry', id: 'retry', data: event })
+        onRetryEvent: (event) => agent?.write({ type: 'data-retry', id: 'retry', data: event })
       })
     } else if (request.contextOwner !== 'caller') {
       wrapModel = createRetryableWrap({
@@ -834,7 +836,7 @@ export class AiService extends BaseService {
       })
     }
 
-    const agent = new Agent({
+    agent = new Agent({
       contextOwner: request.contextOwner,
       endpointType,
       providerId: sdkConfig.providerId,
@@ -875,8 +877,6 @@ export class AiService extends BaseService {
         resolveModelTokenDialect(provider, model)
       )
     })
-    agentRef.current = agent
-
     return { kind: 'chunks', stream: agent.stream(preparedMessages, signal) }
   }
 
@@ -957,7 +957,8 @@ export class AiService extends BaseService {
     // Model messages go directly to generation, not the UI-message context scanner.
     const { messages, ...parameterRequest } = request
 
-    const repairUsagePlugins: { current?: AiPlugin[] } = {}
+    // eslint-disable-next-line prefer-const -- The callback registered during parameter construction must see undefined until the usage plugin exists.
+    let repairUsagePlugins: AiPlugin[] | undefined
     const {
       sdkConfig,
       replayRouteId: primaryReplayRouteId,
@@ -971,7 +972,7 @@ export class AiService extends BaseService {
       assistant,
       hookParts,
       nativeFileSupport
-    } = await this.buildAgentParamsFor(parameterRequest, signal, extraFeatures, () => repairUsagePlugins.current ?? [])
+    } = await this.buildAgentParamsFor(parameterRequest, signal, extraFeatures, () => repairUsagePlugins ?? [])
     const usageContext = createCaptureContext({
       provider,
       model,
@@ -981,7 +982,7 @@ export class AiService extends BaseService {
       messageRef: null
     })
     const usagePlugin = createAiUsagePlugin(usageContext)
-    repairUsagePlugins.current = [usagePlugin]
+    repairUsagePlugins = [usagePlugin]
     let activeRepairToolCall = options.repairToolCall
     const repairToolCall = options.repairToolCall
       ? (repairOptions: Parameters<NonNullable<typeof options.repairToolCall>>[0]) =>

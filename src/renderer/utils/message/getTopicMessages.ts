@@ -2,7 +2,7 @@ import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
 import type { MessageExportView } from '@renderer/types/messageExport'
 import { ErrorCode } from '@shared/data/api/errors'
-import { type BranchMessagesResponse, type Message as SharedMessage, toContentRole } from '@shared/data/types/message'
+import { type Message as SharedMessage, toContentRole } from '@shared/data/types/message'
 import { hasClearContextPart, isBlankUserTurn } from '@shared/data/types/uiParts'
 
 import { withPriorCitationParts } from './exportView'
@@ -53,9 +53,9 @@ export async function getTopicMessages(
     let collected = 0
 
     do {
-      const response = (await dataApiService.get(`/topics/${id}/messages`, {
+      const response = await dataApiService.get(`/topics/${id}/messages`, {
         query: { limit: MESSAGES_PAGE_SIZE, includeSiblings: true, cursor }
-      })) as BranchMessagesResponse
+      })
 
       // Topic-level fields are stable across pages; first response wins.
       if (!cursor) assistantId = response.assistantId ?? ''

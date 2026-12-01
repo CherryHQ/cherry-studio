@@ -109,7 +109,7 @@ export abstract class BaseStreamAdapter<TOutputEvent, TResponse> implements IStr
    * Push API: process one chunk while returning lazy opening scaffolding
    * separately from events produced by `chunk` itself.
    */
-  transformChunkWithOpening(chunk: UIMessageChunk): { opening: TOutputEvent[]; events: TOutputEvent[] } {
+  transformChunkWithOpening(chunk: UIMessageChunk) {
     if (chunk.type === 'finish' && chunk.finishReason === 'error') {
       throw Object.assign(new Error(`Upstream finished with a non-success finish reason: ${chunk.finishReason}`), {
         statusCode: 502

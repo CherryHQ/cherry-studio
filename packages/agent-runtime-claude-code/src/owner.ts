@@ -67,7 +67,7 @@ interface Compaction {
 
 // An implicit default and an explicit CLAUDE_CONFIG_DIR can select different macOS Keychain accounts.
 function childEnvironment(env: ClaudeSessionOptions['env'], configDir: string) {
-  const childEnv: Record<string, string | undefined> = { ...env, CLAUDE_CONFIG_DIR: configDir }
+  const childEnv: NodeJS.ProcessEnv = { ...env, CLAUDE_CONFIG_DIR: configDir }
   const home = (process.platform === 'win32' ? env?.USERPROFILE : env?.HOME) || homedir()
   if (!env?.CLAUDE_CONFIG_DIR && path.resolve(configDir) === path.join(home, '.claude'))
     delete childEnv.CLAUDE_CONFIG_DIR

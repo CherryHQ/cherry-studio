@@ -6,7 +6,12 @@ import type { ContainerRequest } from '@microsoft/mxc-sdk/v1'
 import { SandboxError } from '../../host/SandboxError.js'
 import type { EffectivePolicy, SandboxSpec } from '../../types.js'
 
-export function compilePolicy(spec: SandboxSpec): { request: ContainerRequest; effectivePolicy: EffectivePolicy } {
+export interface CompiledPolicy {
+  request: ContainerRequest
+  effectivePolicy: EffectivePolicy
+}
+
+export function compilePolicy(spec: SandboxSpec): CompiledPolicy {
   if (process.platform === 'win32' && (spec.filesystem.denyRead.length || spec.filesystem.denyWrite.length))
     throw new SandboxError(
       'POLICY_UNSUPPORTED',

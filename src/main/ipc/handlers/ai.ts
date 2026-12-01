@@ -89,13 +89,17 @@ function senderWebContents(senderId: WindowId | null): Electron.WebContents | un
   return application.get('WindowManager').getWindow(senderId)?.webContents
 }
 
-const followupEditors = new WeakMap<Electron.WebContents, { id?: string }>()
+interface FollowupEditorState {
+  id?: string
+}
+
+const followupEditors = new WeakMap<Electron.WebContents, FollowupEditorState>()
 const liveFollowupEditors = new Set<string>()
 
 function followupEditOwner(sender: Electron.WebContents) {
   let editor = followupEditors.get(sender)
   if (!editor) {
-    const windowEditor: { id?: string } = {}
+    const windowEditor: FollowupEditorState = {}
     const invalidate = () => {
       if (windowEditor.id) liveFollowupEditors.delete(windowEditor.id)
       windowEditor.id = undefined

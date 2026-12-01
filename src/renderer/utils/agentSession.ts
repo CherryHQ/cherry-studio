@@ -11,18 +11,18 @@ export const buildAgentFileWorkspaceKey = (workspaceId?: string | null, workspac
   return `${workspaceId ?? ''}\0${workspacePath ?? ''}`
 }
 
-const CHANNEL_TYPE_ICONS: Record<string, string> = {
-  telegram: telegramIcon,
-  feishu: feishuIcon,
-  qq: qqIcon,
-  wechat: wechatIcon,
-  wecom: wecomIcon,
-  dingtalk: dingtalkIcon,
-  discord: discordIcon,
-  slack: slackIcon
-}
+const CHANNEL_TYPE_ICONS: ReadonlyMap<string, string> = new Map([
+  ['telegram', telegramIcon],
+  ['feishu', feishuIcon],
+  ['qq', qqIcon],
+  ['wechat', wechatIcon],
+  ['wecom', wecomIcon],
+  ['dingtalk', dingtalkIcon],
+  ['discord', discordIcon],
+  ['slack', slackIcon]
+])
 
 export const getChannelTypeIcon = (channelType: string | undefined): string | undefined => {
   if (!channelType) return undefined
-  return CHANNEL_TYPE_ICONS[channelType]
+  return CHANNEL_TYPE_ICONS.get(channelType)
 }

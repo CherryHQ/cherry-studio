@@ -92,15 +92,17 @@ export function KeyboardLayer({
   )
 }
 
-export function useKeyboardLayerRef<T extends HTMLElement>(
-  forwardedRef: React.Ref<T> | undefined
-): {
+export interface KeyboardLayerRef<T extends HTMLElement> {
   element: T | null
   ref: React.RefCallback<T>
-} {
+}
+
+export function useKeyboardLayerRef<T extends HTMLElement>(
+  forwardedRef: React.Ref<T> | undefined
+): KeyboardLayerRef<T> {
   const [element, setElement] = React.useState<T | null>(null)
-  const ref = React.useCallback(
-    (node: T | null) => {
+  const ref = React.useCallback<React.RefCallback<T>>(
+    (node) => {
       setElement(node)
       if (typeof forwardedRef === 'function') return forwardedRef(node)
       if (forwardedRef) forwardedRef.current = node

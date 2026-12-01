@@ -154,6 +154,7 @@ function toCitationSkeleton(output: unknown) {
   const content = toCitationPayloadSkeleton(output.content)
   if (content === undefined) return undefined
 
+  // oxlint-disable-next-line quality/no-known-value-widening -- Publish only individually checked metadata fields, preserving omission of optional identifiers.
   const projectedMetadata: { type: 'mcp'; name?: string; serverId?: string; serverName?: string } = { type: 'mcp' }
   if (toolName) projectedMetadata.name = toolName
   if (typeof metadata.serverId === 'string') projectedMetadata.serverId = metadata.serverId
@@ -298,10 +299,15 @@ export function isAgentToolResult(part: CherryMessagePart): part is ToolResult {
   return part.type === 'dynamic-tool' && (part.state === 'output-available' || part.state === 'output-error')
 }
 
+export interface ProjectedAgentNonTextPart<P extends PartPlacement> {
+  patch: PublishedPartPatch<P>
+  ref?: DeferredToolResultRef
+}
+
 export function projectAgentNonTextPart<P extends PartPlacement>(
   topicId: string,
   change: NonTextPartWrite<P> & { partId: string; archiveMessageId: string; part: ToolResultPatch['part'] }
-): { patch: PublishedPartPatch<P>; ref?: DeferredToolResultRef } {
+): ProjectedAgentNonTextPart<P> {
   const { partId, part, archiveMessageId } = change
   const operation: NonTextPartWrite<P> =
     change.type === 'part-add' ? { type: 'part-add', placement: change.placement } : { type: 'part-put' }

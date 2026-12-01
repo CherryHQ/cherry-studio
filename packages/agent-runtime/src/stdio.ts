@@ -51,7 +51,9 @@ export async function withStartupSignal<T>(
 export async function runUsageCommand(launch: LaunchSpec, spawn: SpawnStdio, signal: AbortSignal) {
   signal.throwIfAborted()
   const child = spawn(launch)
-  const output: { stdout: Buffer[]; stderr: Buffer[] } = { stdout: [], stderr: [] }
+  const stdout: Buffer[] = []
+  const stderr: Buffer[] = []
+  const output = { stdout, stderr }
   let bytes = 0
   let tooLarge = false
   const stop = () => void child.closeAndJoin().catch(() => {})
