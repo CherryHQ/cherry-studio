@@ -5,6 +5,7 @@ import type { ContainerRequest } from '@microsoft/mxc-sdk/v1'
 
 import { SandboxError } from '../../host/SandboxError.js'
 import type { EffectivePolicy, SandboxSpec } from '../../types.js'
+import { redactProxyUrl } from './proxy.js'
 
 export function compilePolicy(spec: SandboxSpec): { request: ContainerRequest; effectivePolicy: EffectivePolicy } {
   if (process.platform === 'win32' && (spec.filesystem.denyRead.length || spec.filesystem.denyWrite.length))
@@ -82,7 +83,10 @@ export function compilePolicy(spec: SandboxSpec): { request: ContainerRequest; e
       runtimeProfile: { id: 'mxc-command-v1', version: '1' },
       filesystem,
       mounts: [],
-      network: spec.network,
+      network:
+        spec.network.mode === 'proxy' && spec.network.upstreamProxyUrl !== undefined
+          ? { ...spec.network, upstreamProxyUrl: redactProxyUrl(spec.network.upstreamProxyUrl) }
+          : spec.network,
       channel: spec.channel,
       limits: spec.limits,
       runtimeAccess: [
