@@ -463,6 +463,26 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntri
     ).rejects.toThrow(/Ripgrep failed with exit code 2/)
   })
 
+  it('tolerates macOS ELOOP (os error 62) without usable files (fuzzy mode)', async () => {
+    // Pinned ripgrep 14.1.1 emits `Too many levels of symbolic links
+    // (os error 62)` on macOS for nested symlink loops with empty stdout.
+    // Must degrade to an empty file list (directories still come from the
+    // walk) instead of rejecting the default Files search.
+    mockRipgrepResultOnce({
+      exitCode: 2,
+      stdoutChunks: [],
+      stderr: 'rg: ./nested/loop-a: Too many levels of symbolic links (os error 62)\n'
+    })
+
+    await expect(
+      listDirectory(tmp as AbsoluteFilePath, {
+        includeFiles: true,
+        includeDirectories: false,
+        searchPattern: 'query'
+      })
+    ).resolves.toEqual([])
+  })
+
   it('does not fuzzy-match candidates through the absolute search-root prefix', async () => {
     const searchRoot = path.join(tmp, 'target-root')
     await mkdir(path.join(searchRoot, 'unrelated-dir'), { recursive: true })

@@ -91,7 +91,10 @@ const EXCLUDED_DIRS = new Set([
 // `logs from os error 2`), so matching the whole line would misclassify a
 // permission error (`os error 13`) as recoverable. When no trailing code is
 // present, fall back to link-specific phrases and explicitly reject
-// permission diagnostics.
+// permission diagnostics. Unknown trailing codes also fall back to the phrase
+// check (after rejecting permission diagnostics) so platform ELOOP variants
+// beyond the known list are still tolerated when ripgrep phrases them as link
+// errors.
 const RECOVERABLE_LINK_ERROR_PATTERNS: RegExp[] = [
   /file system loop/i,
   /points to an ancestor/i,
@@ -100,7 +103,10 @@ const RECOVERABLE_LINK_ERROR_PATTERNS: RegExp[] = [
   /too many levels of symbolic links/i
 ]
 
-const RECOVERABLE_OS_ERROR_CODES = new Set([2, 40])
+// 2 = ENOENT (dangling link, all platforms), 40 = ELOOP on Linux,
+// 62 = ELOOP ("Too many levels of symbolic links") on macOS/BSD (ripgrep
+// 14.1.1 emits `os error 62` for nested symlink loops on macOS).
+const RECOVERABLE_OS_ERROR_CODES = new Set([2, 40, 62])
 
 function extractTrailingOsErrorCode(line: string): number | null {
   const match = line.match(/os error (\d+)\)?\s*\.?\s*$/i)
@@ -115,8 +121,8 @@ function isRecoverableLinkError(stderr: string): boolean {
   if (lines.length === 0) return false
   return lines.every((line) => {
     const code = extractTrailingOsErrorCode(line)
-    if (code !== null) {
-      return RECOVERABLE_OS_ERROR_CODES.has(code)
+    if (code !== null && RECOVERABLE_OS_ERROR_CODES.has(code)) {
+      return true
     }
     if (/permission denied|access is denied/i.test(line)) return false
     return RECOVERABLE_LINK_ERROR_PATTERNS.some((pattern) => pattern.test(line))
@@ -459,10 +465,21 @@ interface ScoredSearchEntry {
 }
 
 function parseRipgrepPaths(output: string, rootPath: string): string[] {
-  return output
-    .split('\n')
-    .filter((line) => line.trim())
-    .map((line) => path.resolve(rootPath, line).replace(/\\/g, '/'))
+  // Deduplicate exact lexical duplicates (cheap, contract-safe: unique results
+  // are preserved). Nested directory aliases can amplify `--follow` output
+  // into tens of thousands of rows; collapsing exact duplicates before
+  // scoring bounds some of that work without dropping eligible candidates
+  // (see directory-tree/fuzzy-search contracts — no pre-ranking truncation).
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const line of output.split('\n')) {
+    if (!line.trim()) continue
+    const resolved = path.resolve(rootPath, line).replace(/\\/g, '/')
+    if (seen.has(resolved)) continue
+    seen.add(resolved)
+    out.push(resolved)
+  }
+  return out
 }
 
 function scoreFuzzyPaths(
