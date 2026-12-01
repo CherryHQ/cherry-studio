@@ -5,7 +5,7 @@ description: Verify a Cherry Studio change from a reproducible scenario through 
 
 # Verification
 
-Use [pstack's project-local verification workflow](https://github.com/backnotprop/pstack/blob/main/skills/create-verification-skill/SKILL.md) with Cherry Studio's existing launch, control, and capture tools. In pstack, use `/verification` as the project-local verifier and use the installed pstack skills for the linked workflows when available. Start with the [replay scenarios](references/replay-examples.md) for a working command and a checkable result.
+Use this workflow with Cherry Studio's launch, control, and capture tools. Start with the [replay scenarios](references/replay-examples.md) for working commands and observable results.
 
 ## Plan the proof
 
@@ -33,11 +33,10 @@ Mock external systems at existing boundaries when needed for repeatability. Iden
 
 ### Benchmark protocol
 
-Apply pstack's [benchmark-checklist](https://github.com/backnotprop/pstack/blob/main/skills/benchmark-checklist/SKILL.md). Confirm the timed work ran and its outputs match, record machine load, and identify the limiting operation in a separate diagnostic run. Measure the full path when claiming an end-to-end improvement. Alternate at least five measured runs per side and report median, range, and errors. Label a shorter run as a smoke check. A difference within workload variation or a run with unchecked work or errors leaves the claim inconclusive.
-
-## Maintain a replay
-
-When an entry point, fixture, or runner changes, use pstack's [maintenance workflow](https://github.com/backnotprop/pstack/blob/main/skills/maintain-verification-skill/SKILL.md) with this skill and its replay scenarios as the scope. Read the owners of the affected path, run the affected scenario live, and decide whether the instructions drifted, the runner cannot drive it, or the application regressed. Rerun any changed recipe before relying on it. Record concrete prerequisites for a blocked replay.
+1. State the workload, metric, unit, and operation being timed. Read the runner to establish what it executes and what the timer includes. Use the same production-relevant settings, fixture, warm-up, and cache state on each revision. If the optimization changes the fixture alongside the code under test, hold the fixture fixed when measuring the isolated optimization.
+2. Check machine load and identify the limiting operation in a separate diagnostic run. Measure the full path a user or developer waits on for any end-to-end claim. Check that the claimed improvement is plausible given the measured cost of the changed operation.
+3. Alternate at least five measured runs per side. Record each measurement, completed work, output checks, and errors. Verify that the work ran inside the timed interval and produced equivalent results on both sides. Label a shorter run as a smoke check.
+4. Report median, range, sample count, delta, and any non-comparable conditions. Treat results within run-to-run variation as no measurable difference. Report the comparison as inconclusive when failures, unchecked work, or differing conditions prevent a fair comparison.
 
 ## Leave evidence another reviewer can replay
 
@@ -55,3 +54,11 @@ See [Replay examples](references/replay-examples.md) for an Electron regression 
 ## Replay during review
 
 Start from the actual diff and affected callers. Open the evidence and check that the setup, revisions, observations, and claim agree. When an important result is in doubt, rerun the smallest decisive scenario in an isolated environment using the same inputs. If the run cannot be repeated, state the missing prerequisite or evidence and continue the rest of the review. Follow [gh-pr-review](../gh-pr-review/SKILL.md) for review scope, existing CI, and reporting.
+
+## Maintain a replay
+
+When a verification entry point, fixture, or runner changes:
+
+1. Use the change scope to identify affected scenarios. Trace their entry points and prerequisites against the current code and owning docs. For a historical comparison, check that the pinned revisions still exhibit the expected difference and that the current capture tool can drive both.
+2. Run the affected scenario live, using its documented setup and checks. Classify any discrepancy by what failed: stale instructions, an unsupported runner action, a product regression, or a missing prerequisite. For a blocked run, record the attempted action and the missing prerequisite.
+3. Correct stale instructions or the runner in the owning file and repeat the affected scenario through cleanup. Report product regressions with the observed result and leave the expected behavior intact. Check that the evidence remains readable after cleanup.
