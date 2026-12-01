@@ -6,6 +6,12 @@ import { v4 as uuidv4 } from 'uuid'
 
 import { loggerService } from '@logger'
 import {
+  DIAGNOSTICS_ENABLED,
+  POST_BOOT_DIAGNOSTICS_FILENAME,
+  type PostBootDiagnosticsHandle,
+  startPostBootDiagnostics
+} from '@main/core/diagnostics'
+import {
   type Disposable,
   LifecycleManager,
   Phase,
@@ -45,6 +51,7 @@ export class Application {
   private quitGuardsPassed = false
   private readonly quitGuards = new Set<QuitGuard>()
   private quitPreventionHolds = new Map<string, string>()
+  private postBootDiagnostics: PostBootDiagnosticsHandle | null = null
 
   /**
    * Frozen path registry. `null` until `bootstrap()` is invoked, after
@@ -226,6 +233,9 @@ export class Application {
         }
         logger.error('Background phase failed:', err)
       })
+      if (DIAGNOSTICS_ENABLED) {
+        await this.startPostBootDiagnostics()
+      }
       this.lifecycleManager.allReady()
     } catch (error) {
       if (error instanceof ServiceInitError) {
@@ -269,6 +279,10 @@ export class Application {
       logger.warn('bootConfig flush error:', e as Error)
     }
 
+    if (this.postBootDiagnostics) {
+      await this.stopPostBootDiagnostics()
+    }
+
     // Stop all lifecycle-managed services (reverse init order)
     const stopSummary = await this.lifecycleManager.stopAll()
 
@@ -288,6 +302,32 @@ export class Application {
 
     // Close logger LAST — after this point, no more logging
     loggerService.finish()
+  }
+
+  private async startPostBootDiagnostics(): Promise<void> {
+    if (this.isShuttingDown || this._isQuitting) return
+    try {
+      const profilePath = this.getPath('app.logs', POST_BOOT_DIAGNOSTICS_FILENAME)
+      const handle = await startPostBootDiagnostics(profilePath)
+      if (this.isShuttingDown || this._isQuitting) {
+        await handle.stop()
+        return
+      }
+      this.postBootDiagnostics = handle
+    } catch (error) {
+      logger.warn('[Diagnostics/post-boot] Failed to start CPU profile capture', error as Error)
+    }
+  }
+
+  private async stopPostBootDiagnostics(): Promise<void> {
+    const handle = this.postBootDiagnostics
+    this.postBootDiagnostics = null
+    if (!handle) return
+    try {
+      await handle.stop()
+    } catch (error) {
+      logger.warn('[Diagnostics/post-boot] Failed to stop CPU profile capture', error as Error)
+    }
   }
 
   /**
