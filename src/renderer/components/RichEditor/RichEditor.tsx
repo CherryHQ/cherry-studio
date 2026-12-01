@@ -227,11 +227,12 @@ const RichEditor = ({
   const contentSearchFilter = useMemo<NodeFilter>(
     () => ({
       acceptNode(node) {
-        const inEditor = node.parentElement?.closest('.ProseMirror')
-        return inEditor ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT
+        const parent = node.parentElement
+        const inScope = parent?.closest('.ProseMirror') || (frontMatterHost && frontMatterHost.contains(parent))
+        return inScope ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT
       }
     }),
-    []
+    [frontMatterHost]
   )
   const deferredContentSearchQuery = useDeferredValue(contentSearchState.query).trim()
   const contentSearchCriteriaKey = `${deferredContentSearchQuery}\u0000${contentSearchState.caseSensitive ? '1' : '0'}${contentSearchState.wholeWord ? '1' : '0'}`
@@ -691,6 +692,8 @@ const RichEditor = ({
           </DragHandle>
           <div
             ref={setFrontMatterHost}
+            data-front-matter-host=""
+            data-readonly={editable ? undefined : 'true'}
             className="empty:hidden"
             style={{ padding: 'var(--editor-padding)', paddingBottom: 0 }}
           />

@@ -10,6 +10,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import { loggerService } from '@logger'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 
+import { RICH_EDITOR_USER_COMMAND_META } from '../userCommandIntent'
 import { FrontMatterHostContext } from './frontMatterHostContext'
 
 const logger = loggerService.withContext('YamlFrontMatterNodeView')
@@ -20,8 +21,9 @@ interface ParsedProperty {
   type: 'string' | 'array' | 'date' | 'number' | 'boolean'
 }
 
-const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes, editor, selected }) => {
+const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes, editor, selected, getPos }) => {
   const host = use(FrontMatterHostContext)
+  const shouldPortal = Boolean(host && typeof getPos === 'function' && getPos() === 0)
   const panelId = useId()
   const { t } = useTranslation()
   const [editingProperty, setEditingProperty] = useState<string | null>(null)
@@ -126,12 +128,22 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
 
         const yamlContent = stringify(yamlObject).trim()
         const contentWithFence = yamlContent + '\n---'
-        updateAttributes({ content: contentWithFence })
+        const pos = typeof getPos === 'function' ? getPos() : undefined
+        if (typeof pos === 'number') {
+          const attrs = editor.state.doc.nodeAt(pos)?.attrs ?? node.attrs
+          editor.view.dispatch(
+            editor.state.tr
+              .setNodeMarkup(pos, undefined, { ...attrs, content: contentWithFence })
+              .setMeta(RICH_EDITOR_USER_COMMAND_META, true)
+          )
+        } else {
+          updateAttributes({ content: contentWithFence })
+        }
       } catch (error) {
         logger.error('Failed to update YAML:', error as Error)
       }
     },
-    [updateAttributes]
+    [editor, getPos, node.attrs, updateAttributes]
   )
 
   // Handle property value change
@@ -523,10 +535,10 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
     </div>
   )
 
-  // Keep the YAML atom in the document, but put its controls before the body in native Tab order.
+  // Keep the leading YAML atom in the document, but put its controls before the body in native Tab order.
   return (
-    <NodeViewWrapper hidden={!!host} data-front-matter-panel={host ? panelId : undefined}>
-      {host ? createPortal(panel, host) : panel}
+    <NodeViewWrapper hidden={shouldPortal} data-front-matter-panel={shouldPortal ? panelId : undefined}>
+      {shouldPortal && host ? createPortal(panel, host) : panel}
     </NodeViewWrapper>
   )
 }

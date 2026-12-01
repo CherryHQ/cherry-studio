@@ -100,4 +100,102 @@ describe('RichEditor toolbar focus', () => {
     expect(changes).toContain('**hello** world')
     expect(editingSurface).toHaveFocus()
   })
+
+  it('persists a checkbox-only YAML front-matter edit without focusing the body', async () => {
+    const user = userEvent.setup()
+    let savedMarkdown = '---\npublished: false\n---\n\nBody'
+    const { unmount } = render(
+      <>
+        <button type="button">Before editor</button>
+        <RichEditor
+          initialContent={savedMarkdown}
+          autoFocus={false}
+          ariaLabel="Body"
+          onMarkdownChange={(markdown) => {
+            savedMarkdown = markdown
+          }}
+        />
+      </>
+    )
+    const before = screen.getByRole('button', { name: 'Before editor' })
+    const checkbox = await screen.findByRole('checkbox')
+    expect(checkbox).not.toBeChecked()
+
+    await user.click(before)
+    await user.tab()
+    await user.keyboard('{End}')
+    await user.tab()
+    expect(checkbox).toHaveFocus()
+    await user.keyboard(' ')
+
+    expect(checkbox).toBeChecked()
+    await waitFor(() => expect(savedMarkdown).toContain('published: true'))
+    unmount()
+
+    render(<RichEditor initialContent={savedMarkdown} autoFocus={false} ariaLabel="Body" />)
+    expect(await screen.findByRole('checkbox')).toBeChecked()
+  })
+
+  it('includes the portaled front-matter panel in Find scope', async () => {
+    const user = userEvent.setup()
+    const { container } = render(
+      <RichEditor
+        initialContent={'---\nstatus: zephyr\n---\n\nBody'}
+        enableContentSearch
+        autoFocus={false}
+        ariaLabel="Body"
+      />
+    )
+    const valueButton = await screen.findByRole('button', { name: 'zephyr' })
+    const host = container.querySelector<HTMLElement>('[data-front-matter-host]')!
+    expect(host).toContainElement(valueButton)
+
+    fireEvent.keyDown(container.querySelector('.RichEditorWrapper')!, { key: 'f', ctrlKey: true })
+    const findInput = await screen.findByRole('textbox')
+    await user.type(findInput, 'zephyr')
+
+    await waitFor(() => expect(screen.getByRole('button', { name: t('common.next') })).toBeEnabled())
+    expect(screen.getByText((_, node) => node?.textContent === '1/1')).toBeInTheDocument()
+  })
+
+  it('keeps non-leading YAML front-matter atoms inline instead of portaling to the top host', async () => {
+    const { container } = render(
+      <RichEditor initialContent={'First paragraph\n\nSecond paragraph'} autoFocus={false} ariaLabel="Body" />
+    )
+    const { editor } = screen.getByLabelText<TiptapEditorHTMLElement>('Body')
+    expect.assert(editor)
+
+    act(() => {
+      editor
+        .chain()
+        .setTextSelection(editor.state.doc.content.size)
+        .insertContent({ type: 'yamlFrontMatter', attrs: { content: 'status: inline\n---' } })
+        .run()
+    })
+
+    const inlineValue = await screen.findByRole('button', { name: 'inline' })
+    const host = container.querySelector<HTMLElement>('[data-front-matter-host]')!
+    const proseMirror = container.querySelector<HTMLElement>('.ProseMirror')!
+    expect(host).not.toContainElement(inlineValue)
+    expect(proseMirror).toContainElement(inlineValue)
+  })
+
+  it('applies read-mode text selection styles to the portaled front-matter host', async () => {
+    const { container } = render(
+      <RichEditor
+        initialContent={'---\nstatus: draft\n---\n\nBody'}
+        editable={false}
+        autoFocus={false}
+        ariaLabel="Body"
+      />
+    )
+    await screen.findByRole('button', { name: 'draft' })
+    const host = container.querySelector<HTMLElement>('[data-front-matter-host]')!
+    expect(host).toHaveAttribute('data-readonly', 'true')
+
+    const css = Array.from(document.styleSheets)
+      .flatMap((sheet) => Array.from(sheet.cssRules).map((rule) => rule.cssText))
+      .join('\n')
+    expect(css).toMatch(/\[data-front-matter-host\]\[data-readonly=["']true["']\][^{]*\{[^}]*user-select:\s*text/)
+  })
 })
