@@ -24,13 +24,13 @@
     "@agentclientprotocol/sdk": "2.4.0",
     "@cherrystudio/agent-runtime": "workspace:*",
     "@cherrystudio/agent-runtime-acp": "workspace:*",
-    "zod": "4.4.3"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@types/node": "^24.10.4",
     "pi-acp": "0.0.34",
     "tsdown": "^0.22.14",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "vitest": "^5.0.1"
+    "vitest": "^5.1.2"
   }
 }

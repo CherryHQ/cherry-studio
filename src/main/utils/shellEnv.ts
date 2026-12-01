@@ -1,4 +1,5 @@
 import { spawn } from 'child_process'
+import { StringDecoder } from 'node:string_decoder'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -219,6 +220,8 @@ function getLoginShellEnvironment(signal?: AbortSignal, interactive = false): Pr
 
     let output = ''
     let errorOutput = ''
+    const stdoutDecoder = new StringDecoder('utf8')
+    const stderrDecoder = new StringDecoder('utf8')
 
     // Protects against shells that wait for user input or hang during profile sourcing.
     timeoutId = setTimeout(() => {
@@ -230,12 +233,12 @@ function getLoginShellEnvironment(signal?: AbortSignal, interactive = false): Pr
       rejectOnce(new Error(errorMessage))
     }, SHELL_ENV_TIMEOUT_MS)
 
-    child.stdout.on('data', (data) => {
-      output += data.toString()
+    child.stdout.on('data', (data: Buffer | string) => {
+      output += typeof data === 'string' ? data : stdoutDecoder.write(data)
     })
 
-    child.stderr.on('data', (data) => {
-      errorOutput += data.toString()
+    child.stderr.on('data', (data: Buffer | string) => {
+      errorOutput += typeof data === 'string' ? data : stderrDecoder.write(data)
     })
 
     child.on('error', (error) => {
@@ -247,6 +250,8 @@ function getLoginShellEnvironment(signal?: AbortSignal, interactive = false): Pr
       if (settled) {
         return
       }
+      output += stdoutDecoder.end()
+      errorOutput += stderrDecoder.end()
 
       if (code !== 0) {
         const errorMessage = `Shell process exited with code ${code}. Shell: ${shellPath}. Args: ${commandArgs.join(' ')}. CWD: ${homeDirectory}. Stderr: ${errorOutput.trim()}`

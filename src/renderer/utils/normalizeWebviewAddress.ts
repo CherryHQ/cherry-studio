@@ -15,6 +15,9 @@ export function normalizeWebviewAddress(value: string): string | null {
 
   try {
     const url = new URL(candidate)
+    if (trimmedValue.startsWith('[') && url.hostname === '[::1]' && url.protocol === 'https:') {
+      return new URL(`http://${trimmedValue}`).toString()
+    }
     return ALLOWED_PROTOCOLS.has(url.protocol) ? url.toString() : null
   } catch {
     return null

@@ -14,7 +14,7 @@ export {
   resolveNativeFileSupport,
   resolveFallbackNativeFileSupport,
   type NativeFileSupport
-} from '../../messages/nativeFileSupport'
+} from './params/nativeFileSupport'
 export { buildApiKeyFallbackModels, hasApiKeyFallbackCandidates } from './retry/buildApiKeyFallbackModels'
 export { buildFallbackModels } from './retry/buildFallbackModels'
 export { createRetryableWrap } from './retry/createRetryableWrap'

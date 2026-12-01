@@ -47,6 +47,10 @@ const RecallSearchBar = () => {
           onFocus={() => setHistoryOpen(hasHistory)}
           onBlur={closeHistoryOnInputBlur}
           onKeyDown={(event) => {
+            // Some browsers only identify IME keydowns by key code 229.
+            // oxlint-disable-next-line no-deprecated
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return
+
             if (event.key === 'Enter' && canSearch) {
               runSearch()
               setHistoryOpen(false)
@@ -72,14 +76,14 @@ const RecallSearchBar = () => {
         ) : null}
 
         {hasHistory && isHistoryOpen ? (
-          <ScrollArea
-            type="auto"
+          <div
             data-recall-history
-            className="absolute top-full right-0 left-0 z-300 mt-1 max-h-45 rounded-lg border border-border bg-popover shadow-lg"
-            contentProps={{ className: 'p-1' }}
+            className="absolute top-full right-0 left-0 z-300 mt-1 rounded-lg border border-border bg-popover shadow-lg"
             onMouseDown={keepInputFocus}>
-            <RecallHistoryList />
-          </ScrollArea>
+            <ScrollArea type="auto" className="max-h-45" contentProps={{ className: 'p-1' }}>
+              <RecallHistoryList />
+            </ScrollArea>
+          </div>
         ) : null}
       </div>
 
