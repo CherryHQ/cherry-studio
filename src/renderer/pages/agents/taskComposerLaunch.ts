@@ -2,7 +2,7 @@ import type { AgentComposerLaunchOptions } from '@renderer/components/composer/v
 
 export const TASK_INTENT_GUARD_TTL_MS = 5 * 60 * 1000
 
-export type TaskComposerLaunch = Omit<AgentComposerLaunchOptions, 'onSent'> & { sessionId: string }
+export type TaskComposerLaunch = Omit<AgentComposerLaunchOptions, 'onQueued' | 'onSent'> & { sessionId: string }
 
 export function getTaskIntentGuardCacheKey(tabId: string): string {
   return `agent-task-intent-${tabId}`

@@ -80,8 +80,13 @@ import { createComposerUserMessageParts, trimComposerDraftBoundaryBlankLines } f
 import type { InputHistoryDirection } from '../inputHistoryNavigation'
 import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock'
-import type { ComposerDraftToken, ComposerSerializedDraft, ComposerSerializedToken } from '../tokens'
-import { type FollowupQueueItem, useFollowupQueue } from '../useFollowupQueue'
+import {
+  isSameComposerSerializedDraft,
+  type ComposerDraftToken,
+  type ComposerSerializedDraft,
+  type ComposerSerializedToken
+} from '../tokens'
+import { type FollowupEditLease, type FollowupQueueItem, useFollowupQueue } from '../useFollowupQueue'
 import { useInputHistory } from '../useInputHistory'
 import {
   type ChatComposerControlsRenderer,
@@ -457,12 +462,13 @@ const ChatComposerInner = ({
   useEffect(() => {
     setReasoningDraft(editingReasoning?.text ?? '')
   }, [editingMessageForCurrentTopic?.editingSessionId, editingReasoning?.index, editingReasoning?.text])
-  const { isPending, status: streamStatus, lastCompletedAt } = useTopicStreamStatus(streamScopeKey)
+  const { isPending } = useTopicStreamStatus(streamScopeKey)
   const [sendingScopeKeys, setSendingScopeKeys] = useState<string[]>([])
   const [directSendingScopeKeys, setDirectSendingScopeKeys] = useState<string[]>([])
   const inFlightDirectSendScopeKeysRef = useRef(new Set<string>())
   const draftCacheScopeKeyRef = useLatest(draftCacheScopeKey)
   const releaseFollowupEditRef = useRef<() => void>(() => {})
+  const consumeFollowupEditRef = useRef<() => void>(() => {})
   const [startingNewContextScopeKeys, setStartingNewContextScopeKeys] = useState<string[]>([])
   const isSending = sendingScopeKeys.includes(draftCacheScopeKey)
   const isDirectSending = directSendingScopeKeys.includes(draftCacheScopeKey)
@@ -957,6 +963,7 @@ const ChatComposerInner = ({
   // persistable change is observed through text, files, knowledge bases, model selection, or the editor token revision.
   // The revision covers token-only edits whose serialized text stays unchanged.
   const activeDraftScopeKeyRef = useRef(draftCacheScopeKey)
+  const composerMountedRef = useRef(true)
   const persistedOnceRef = useRef(false)
   useEffect(() => {
     if (activeDraftScopeKeyRef.current !== draftCacheScopeKey) return
@@ -1011,7 +1018,13 @@ const ChatComposerInner = ({
         savedDraft?.mentionedModelMultiSelectMode ?? mentionedModelDraftRef.current.modelMultiSelectMode
     })
   })
-  useEffect(() => () => persistFinalDraft(activeDraftScopeKeyRef.current), [])
+  useEffect(() => {
+    composerMountedRef.current = true
+    return () => {
+      composerMountedRef.current = false
+      persistFinalDraft(activeDraftScopeKeyRef.current)
+    }
+  }, [])
 
   const applyDraftScopeSwitch = useEffectEvent((nextScopeKey: string) => {
     const prevScopeKey = activeDraftScopeKeyRef.current
@@ -1537,7 +1550,7 @@ const ChatComposerInner = ({
       setSendingScopeKeys((prev) => (prev.includes(targetScopeKey) ? prev : [...prev, targetScopeKey]))
 
       try {
-        const attachments = (payload.attachments as ComposerAttachment[] | undefined) ?? []
+        const attachments = payload.attachments ?? []
         const fileParts = await buildFilePartsForAttachments(attachments)
         const sent = await onSend(payload.text, {
           mentionedModels: payload.mentionedModels,
@@ -1561,18 +1574,38 @@ const ChatComposerInner = ({
     [draftCacheScopeKeyRef, onSend, saveHistory, t]
   )
 
-  const clearPersistedDraftCache = useCallback((targetScopeKey: string) => {
+  const clearPersistedDraftRevision = useCallback((targetScopeKey: string, submittedDraft: ComposerSerializedDraft) => {
     const cachedDraft = readChatDraftCache(targetScopeKey)
+    let submittedTokenCursor = 0
+    for (const token of cachedDraft.tokens) {
+      if (submittedDraft.tokens[submittedTokenCursor]?.id === token.id) submittedTokenCursor += 1
+    }
+    // A diverged cache belongs to a newer draft revision, so the accepted send must leave it intact.
+    if (cachedDraft.text !== submittedDraft.text || submittedTokenCursor !== submittedDraft.tokens.length) return
+
+    const submittedTokenCounts = new Map<string, number>()
+    for (const token of submittedDraft.tokens) {
+      submittedTokenCounts.set(token.id, (submittedTokenCounts.get(token.id) ?? 0) + 1)
+    }
+    const tokens = cachedDraft.tokens.filter((token) => {
+      const remaining = submittedTokenCounts.get(token.id) ?? 0
+      if (remaining === 0) return true
+      submittedTokenCounts.set(token.id, remaining - 1)
+      return false
+    })
+    const submittedFileTokenIds = new Set(
+      submittedDraft.tokens.filter((token) => token.kind === 'file').map((token) => token.id)
+    )
     writeChatDraftCache(targetScopeKey, {
       ...cachedDraft,
       text: '',
-      tokens: [],
-      files: []
+      tokens,
+      files: cachedDraft.files.filter((file) => !submittedFileTokenIds.has(chatComposerTokenId.file(file)))
     })
   }, [])
 
   const clearCurrentDraft = useCallback(() => {
-    releaseFollowupEditRef.current()
+    consumeFollowupEditRef.current()
     actionsRef.current.replaceDraft({ text: '', tokens: [] }, { emitUpdate: false })
     setText('')
     setDraftTokens(undefined)
@@ -1587,6 +1620,11 @@ const ChatComposerInner = ({
     inputHistoryToolsRef.current = null
   }, [actionsRef, resetHistoryIndex, setFiles, setText])
 
+  const isActiveQueueScope = useCallback(
+    (targetScopeKey: string) => composerMountedRef.current && activeDraftScopeKeyRef.current === targetScopeKey,
+    []
+  )
+
   // Queue mode: while a turn streams, follow-ups go here instead of sending; the head auto-drains
   // (normal send) when the topic goes idle, and the dock steers/edits/removes individual items.
   const {
@@ -1597,15 +1635,23 @@ const ChatComposerInner = ({
     reorder: reorderFollowups,
     editItem: editFollowup,
     releaseEdit,
+    consumeEdit,
+    retainEdit: retainFollowupEdit,
+    getActiveEditLease: getActiveFollowupEditLease,
+    settleRetainedEdit: settleRetainedFollowupEdit,
     paused: followupPaused,
     setPaused: setFollowupPaused
-  } = useFollowupQueue({
-    scopeKey: selectedKnowledgeBasesScopeKey,
-    status: streamStatus,
-    lastCompletedAt,
-    onDrain: sendQueuedPayload
-  })
+  } = useFollowupQueue({ scopeKey: streamScopeKey, isScopeActive: isActiveQueueScope })
   releaseFollowupEditRef.current = releaseEdit
+  consumeFollowupEditRef.current = consumeEdit
+
+  const settleFailedRetainedEdit = useCallback(
+    (lease: FollowupEditLease | null) => {
+      if (!lease) return
+      settleRetainedFollowupEdit(lease, isActiveQueueScope(lease.scopeKey) ? 'restore' : 'release')
+    },
+    [isActiveQueueScope, settleRetainedFollowupEdit]
+  )
 
   const queuedFollowupModelsDataEnabled = queuedFollowups.some(
     (item) => (item.payload.mentionedModels?.length ?? 0) > 0
@@ -1626,7 +1672,7 @@ const ChatComposerInner = ({
       actionsRef.current.replaceDraft(item.draft)
       setText(item.draft.text)
       setDraftTokens(item.draft.tokens.length ? [...item.draft.tokens] : undefined)
-      setFiles((item.payload.attachments as ComposerAttachment[] | undefined) ?? [])
+      setFiles(item.payload.attachments ?? [])
       restoreKnowledgeBaseSelection(getKnowledgeBaseIdsFromParts(item.payload.userMessageParts) ?? [])
       const queuedModels = (item.payload.mentionedModels ?? [])
         .map((modelId) => allModels.find((candidate) => candidate.id === modelId))
@@ -1839,11 +1885,27 @@ const ChatComposerInner = ({
       // Busy (streaming, not awaiting approval) → queue the follow-up instead of sending now. The
       // dock lets the user steer/edit/remove it; the head auto-drains when the turn goes idle.
       if (canSteer) {
-        enqueueFollowup(draft, payload)
-        clearCurrentDraft()
+        const retainedEdit = retainFollowupEdit()
+        const queued = await enqueueFollowup(draft, payload, { retainedEdit })
+        if (queued) {
+          const ownsSubmittedDraft =
+            isActiveQueueScope(sendScopeKey) &&
+            !getActiveFollowupEditLease() &&
+            isSameComposerSerializedDraft(actionsRef.current.getDraft(), draft)
+          if (ownsSubmittedDraft) {
+            clearCurrentDraft()
+          }
+          if (ownsSubmittedDraft || !isActiveQueueScope(sendScopeKey)) {
+            clearPersistedDraftRevision(sendScopeKey, draft)
+          }
+        } else {
+          settleFailedRetainedEdit(retainedEdit)
+        }
         return
       }
 
+      const retainedEdit = retainFollowupEdit()
+      let sent = false
       inFlightDirectSendScopeKeysRef.current.add(sendScopeKey)
       setDirectSendingScopeKeys((prev) => (prev.includes(sendScopeKey) ? prev : [...prev, sendScopeKey]))
       try {
@@ -1851,14 +1913,22 @@ const ChatComposerInner = ({
           await handleModelSelect(selectedModelForMissingAssistantDefault)
         }
 
-        const sent = await sendQueuedPayload(payload, sendScopeKey)
+        sent = await sendQueuedPayload(payload, sendScopeKey)
         if (sent) {
-          if (activeDraftScopeKeyRef.current === sendScopeKey) {
+          if (retainedEdit) settleRetainedFollowupEdit(retainedEdit, 'consume')
+          const ownsSubmittedDraft =
+            isActiveQueueScope(sendScopeKey) &&
+            !getActiveFollowupEditLease() &&
+            isSameComposerSerializedDraft(actionsRef.current.getDraft(), draft)
+          if (ownsSubmittedDraft) {
             clearCurrentDraft()
           }
-          clearPersistedDraftCache(sendScopeKey)
+          if (ownsSubmittedDraft || !isActiveQueueScope(sendScopeKey)) {
+            clearPersistedDraftRevision(sendScopeKey, draft)
+          }
         }
       } finally {
+        if (!sent) settleFailedRetainedEdit(retainedEdit)
         inFlightDirectSendScopeKeysRef.current.delete(sendScopeKey)
         setDirectSendingScopeKeys((prev) => prev.filter((key) => key !== sendScopeKey))
       }
@@ -1867,12 +1937,14 @@ const ChatComposerInner = ({
       buildQueuedPayload,
       canSteer,
       clearCurrentDraft,
-      clearPersistedDraftCache,
+      clearPersistedDraftRevision,
       commitEditedMessage,
       draftCacheScopeKey,
       editingMessageForCurrentTopic,
       enqueueFollowup,
+      getActiveFollowupEditLease,
       handleModelSelect,
+      isActiveQueueScope,
       loading,
       missingAssistantMessage,
       missingSelectedModelMessage,
@@ -1884,6 +1956,9 @@ const ChatComposerInner = ({
       sendDisabled,
       selectAssistantMessage,
       sendQueuedPayload,
+      settleFailedRetainedEdit,
+      settleRetainedFollowupEdit,
+      retainFollowupEdit,
       staleEditingMessage,
       stopEditing,
       restoreSavedDraft,
@@ -1980,7 +2055,7 @@ const ChatComposerInner = ({
         onSteer={sendFollowup}
         onEdit={(id) => {
           if (inFlightDirectSendScopeKeysRef.current.has(draftCacheScopeKey)) return
-          editFollowup(id, {
+          void editFollowup(id, {
             editingMessage: Boolean(editingMessageForCurrentTopic),
             getDraft: () => actionsRef.current.getDraft(),
             buildPayload: buildQueuedPayload,

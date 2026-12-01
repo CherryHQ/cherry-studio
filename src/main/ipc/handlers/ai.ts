@@ -267,6 +267,36 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     await application.get('AiStreamManager').abortAndDrain(topicId, 'user-requested')
   },
 
+  // ── Composer follow-up queue — main memory is the authority; windows are editors/viewers. ──
+  'ai.followups.enqueue': async (input, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.enqueue requires a managed window')
+    return application.get('ComposerFollowupQueueService').enqueue(input, senderId)
+  },
+  'ai.followups.remove': async ({ topicId, id }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.remove requires a managed window')
+    return application.get('ComposerFollowupQueueService').remove(topicId, id)
+  },
+  'ai.followups.reorder': async ({ topicId, before, after }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.reorder requires a managed window')
+    return application.get('ComposerFollowupQueueService').reorder(topicId, before, after)
+  },
+  'ai.followups.set_paused': async ({ topicId, paused }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.set_paused requires a managed window')
+    return application.get('ComposerFollowupQueueService').setPaused(topicId, paused)
+  },
+  'ai.followups.send': ({ topicId, id }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.send requires a managed window')
+    return application.get('ComposerFollowupQueueService').send(topicId, id)
+  },
+  'ai.followups.begin_edit': async ({ topicId, id, outgoing }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.begin_edit requires a managed window')
+    return application.get('ComposerFollowupQueueService').beginEdit(topicId, id, senderId, outgoing)
+  },
+  'ai.followups.release_edit': async ({ topicId, id, consume }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.release_edit requires a managed window')
+    return application.get('ComposerFollowupQueueService').releaseEdit(topicId, id, senderId, { consume })
+  },
+
   // ── Tool calls — deferred output lookup + approval decisions. ──
   'ai.tool.get_result': readToolResult,
   // The continuation dispatch streams to the caller window, so it needs that window's WebContents.
@@ -424,11 +454,6 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     return exposeAiStreamAdmission(() =>
       application.get('AgentSessionRuntimeService').changeFollowups(topicId, change, editor)
     )
-  },
-  'ai.agent.session.set_pending_input_count': async ({ sessionId, count }, { senderId }) => {
-    const wc = senderWebContents(senderId)
-    if (!wc) return
-    application.get('AgentSessionRuntimeService').setPendingInputCount(wc, sessionId, count)
   },
   'ai.agent.session.edit_resend': ({ sessionId, target, ...input }, { senderId }) =>
     exposeAiStreamAdmission(async () => {
