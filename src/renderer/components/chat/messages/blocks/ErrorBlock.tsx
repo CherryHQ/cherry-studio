@@ -79,7 +79,7 @@ const ErrorMessage: React.FC<{ error: Props['error']; category: ErrorCategory }>
             provider: navigateToRoute ? (
               <button
                 type="button"
-                className="cursor-pointer text-link hover:underline focus-visible:underline focus-visible:outline-none"
+                className="cursor-pointer rounded-sm text-link hover:underline focus-visible:underline"
                 onClick={(event) => {
                   event.stopPropagation()
                   void navigateToRoute({ path: '/settings/provider', query: { id: providerId } })
@@ -281,7 +281,7 @@ const MessageErrorInfo: React.FC<{
       {canRemoveErrorPart && (
         <button
           type="button"
-          className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-error/12 hover:text-error"
+          className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-error/12 hover:text-error focus-visible:opacity-100"
           onClick={onRemoveErrorPart}
           aria-label="close"
           title={t('common.close')}>
@@ -299,9 +299,9 @@ const MessageErrorInfo: React.FC<{
         </div>
       </div>
 
-      {/* Description */}
+      {/* Description; padding keeps a flush link's halo inside the clamp's clip, the margins cancel it */}
       <div
-        className="ml-5.75 line-clamp-3 text-xs leading-normal [overflow-wrap:anywhere] [&_a]:text-link"
+        className="-my-[3px] -mr-[3px] ml-5 line-clamp-3 p-[3px] text-xs leading-normal [overflow-wrap:anywhere] [&_a]:text-link"
         style={{ color: ERROR_DESCRIPTION_COLOR }}>
         {cherryCloudQuotaText || <ErrorMessage error={error} category={classification.category} />}
       </div>

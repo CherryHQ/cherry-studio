@@ -39,7 +39,10 @@ export const actionClasses = {
 } as const
 
 const providerListItemFrame =
-  'relative flex h-8 w-full items-center justify-between rounded-[10px] border border-transparent py-0 pr-2.5 pl-0.5 text-left shadow-none outline-none transition-[color,border-color] focus-visible:ring-0'
+  'relative flex h-8 w-full items-center justify-between rounded-[10px] border border-transparent py-0 pr-2.5 pl-0.5 text-left shadow-none transition-[color,border-color]'
+
+/** The sortable row wrapper is the keyboard drag stop; keep its focus halo on the frame's rounded-[10px]. */
+export const providerListSortableItemStyle = { borderRadius: 10 } as const
 
 /** Provider list rows + detached menus. */
 export const providerListClasses = {
@@ -49,13 +52,16 @@ export const providerListClasses = {
   searchInlineAddButton:
     'flex size-[22px] shrink-0 items-center justify-center rounded-md transition-colors hover:bg-accent/40 disabled:pointer-events-none disabled:opacity-30',
   searchRow: 'flex items-center gap-1.5 px-2.5 pt-2.5',
-  searchWrap: 'flex h-8 items-center gap-1 rounded-[10px] border border-input bg-background py-1 pl-2.5 pr-1',
+  // Lifted while focused: the positioned rows scrolling under it would otherwise paint over the halo.
+  searchWrap:
+    'flex h-8 items-center gap-1 rounded-[10px] border border-input bg-background py-1 pl-2.5 pr-1 has-[input:focus-visible]:border-ring has-[input:focus-visible]:outline-3 has-[input:focus-visible]:relative has-[input:focus-visible]:z-10',
   searchIcon: 'mr-0.5 size-3.5 shrink-0 text-muted-foreground',
   searchInput:
     'min-w-0 flex-1 bg-transparent text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground',
   searchClearButton:
     'flex size-[22px] shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground disabled:pointer-events-none disabled:opacity-30',
-  scrollViewport: 'px-2.5 pt-2',
+  // The bottom padding keeps the last row's halo inside the scroll clip; the scroll area's margin cancels it.
+  scrollViewport: 'px-2.5 pt-2 pb-[3px]',
   sectionStack: 'flex flex-col gap-2',
   section: 'space-y-2',
   sectionHeader: 'pb-0.5 pl-2 pr-2 pt-1.5',
@@ -101,7 +107,7 @@ export const providerListClasses = {
   groupAddRow:
     'flex w-full items-center gap-2 rounded-[10px] border border-dashed border-border-subtle bg-transparent px-2 py-[6px] text-xs leading-[1.35] text-muted-foreground shadow-none transition-colors hover:border-border hover:bg-accent/40 hover:text-foreground',
   disclosureToggle:
-    'flex w-full items-center gap-1.5 rounded-md bg-transparent px-1 py-1 text-left text-xs leading-none text-muted-foreground shadow-none outline-none transition-colors hover:text-foreground focus-visible:ring-0',
+    'flex w-full items-center gap-1.5 rounded-md bg-transparent px-1 py-1 text-left text-xs leading-none text-muted-foreground shadow-none transition-colors hover:text-foreground focus-visible:ring-0',
   disclosureChevron: 'size-3 shrink-0 text-muted-foreground transition-transform duration-150',
   disclosureChevronOpen: 'rotate-90',
   disclosureBody: 'mt-2 flex flex-col gap-3 pl-1'
@@ -114,7 +120,7 @@ export const customHeaderDrawerClasses = {
   bodyScroll: 'flex flex-col gap-4',
   /** JSON mode — matches structured monospace block for custom headers. */
   headersJsonEditor:
-    'min-h-[120px] w-full resize-y rounded-xl border border-border-subtle bg-muted/50 px-3 py-2.5 font-mono text-xs leading-relaxed text-foreground shadow-none outline-none focus-visible:border-ring placeholder:text-muted-foreground',
+    'min-h-[120px] w-full resize-y rounded-xl border border-border-subtle bg-muted/50 px-3 py-2.5 font-mono text-xs leading-relaxed text-foreground shadow-none focus-visible:border-ring placeholder:text-muted-foreground',
   /** Header rows stack; each row is `[name] [value] [delete]` on a single line. */
   headerList: 'flex flex-col gap-2',
   headerRow: 'grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] items-center gap-2',
@@ -134,7 +140,7 @@ export const drawerClasses = {
   field: 'space-y-1.5',
   fieldTitle: 'text-sm leading-5 text-muted-foreground',
   input:
-    'h-8 min-h-8 w-full rounded-md border border-input bg-background px-3 py-1 text-sm leading-5 text-foreground shadow-none outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60 focus-visible:border-ring',
+    'h-8 min-h-8 w-full rounded-md border border-input bg-background px-3 py-1 text-sm leading-5 text-foreground shadow-none transition-[border-color,box-shadow] placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60 focus-visible:border-ring',
   inputDisabled: 'bg-muted text-foreground-disabled',
   selectTrigger:
     'h-auto w-full rounded-md border-input bg-background px-3 py-2 text-sm leading-5 text-foreground shadow-none data-[placeholder]:text-muted-foreground focus-visible:border-ring',
@@ -372,7 +378,7 @@ export const modelSyncClasses = {
   manageRowTitleLine: 'flex min-w-0 items-center gap-1.5',
   manageRowTitle: 'truncate text-sm leading-5 text-foreground select-text',
   manageRowDescriptionHelp:
-    'inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground outline-none transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:bg-accent/40 focus-visible:text-foreground',
+    'inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:bg-accent/40 focus-visible:text-foreground',
   manageStaleBadge:
     'h-4 shrink-0 rounded-md border border-error-border bg-error-subtle px-1.5 py-0 text-[10px] leading-4 text-error-subtle-foreground tabular-nums',
   manageRowAction: 'size-8 rounded-lg text-muted-foreground shadow-none hover:bg-accent/40 hover:text-foreground'

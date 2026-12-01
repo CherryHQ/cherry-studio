@@ -78,7 +78,7 @@ const tabsTriggerVariants = cva(
   [
     'inline-flex items-center justify-center text-sm font-medium whitespace-nowrap',
     'disabled:pointer-events-none disabled:opacity-50',
-    'transition-[color,border-color] outline-none',
+    'transition-[color,border-color]',
     '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4'
   ],
   {
@@ -88,14 +88,14 @@ const tabsTriggerVariants = cva(
           'h-[calc(100%-1px)] flex-1 gap-1.5 rounded-md px-2 py-1',
           'border border-transparent text-foreground',
           'dark:text-muted-foreground',
-          'focus-visible:border-primary focus-visible:bg-accent',
+          'focus-visible:border-ring focus-visible:bg-accent',
           'data-[state=active]:bg-background data-[state=active]:shadow-sm',
           'dark:data-[state=active]:border-input dark:data-[state=active]:bg-input/30 dark:data-[state=active]:text-foreground'
         ],
         line: [
           'relative gap-2 px-2 py-2',
           'font-normal text-muted-foreground hover:text-foreground',
-          'focus-visible:text-foreground focus-visible:underline focus-visible:underline-offset-4',
+          'rounded-sm focus-visible:text-foreground focus-visible:underline focus-visible:underline-offset-4',
           'data-[state=active]:text-primary',
           'after:absolute after:rounded-full after:bg-transparent',
           'data-[state=active]:after:bg-primary'
@@ -103,7 +103,7 @@ const tabsTriggerVariants = cva(
         underline: [
           'relative gap-1.5 px-2.5 py-2',
           'font-normal text-muted-foreground hover:text-foreground',
-          'focus-visible:text-foreground focus-visible:underline focus-visible:underline-offset-4',
+          'rounded-sm focus-visible:text-foreground focus-visible:underline focus-visible:underline-offset-4',
           'data-[state=active]:text-foreground',
           'after:absolute after:rounded-none after:bg-transparent',
           'data-[state=active]:after:bg-primary'
@@ -164,7 +164,16 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
 }
 
 function TabsContent({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.Content>) {
-  return <TabsPrimitive.Content data-slot="tabs-content" className={cn('flex-1 outline-none', className)} {...props} />
+  // Without a tabindex the browser makes a panel a Tab stop only when it scrolls with nothing focusable
+  // inside, and a click no longer parks focus on a panel that cannot scroll; the radius shapes that halo.
+  return (
+    <TabsPrimitive.Content
+      data-slot="tabs-content"
+      tabIndex={undefined}
+      className={cn('flex-1 rounded-lg', className)}
+      {...props}
+    />
+  )
 }
 
 export { Tabs, TabsContent, TabsList, TabsTrigger }

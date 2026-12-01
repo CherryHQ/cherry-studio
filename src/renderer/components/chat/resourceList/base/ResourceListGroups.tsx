@@ -40,6 +40,9 @@ const EMPTY_GROUP_HEADER_ITEMS: ResourceListItemBase[] = []
  */
 const GROUP_HEADER_CHEVRON_SLOT_CLASS =
   '-ml-1.5 hidden size-6 shrink-0 items-center justify-center text-muted-foreground group-hover/resource-list-group:flex group-has-[:focus-visible]/resource-list-group:flex group-has-data-[state=open]/resource-list-group:flex no-hover:flex'
+// The chevron button hides with opacity, not display: Tab moving onto a display:none target drops focus to body.
+const GROUP_HEADER_CHEVRON_BUTTON_CLASS =
+  '-ml-1.5 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover/resource-list-group:opacity-100 group-has-[:focus-visible]/resource-list-group:opacity-100 group-has-data-[state=open]/resource-list-group:opacity-100 no-hover:opacity-100'
 
 function stopEventPropagation(event: { stopPropagation: () => void }) {
   event.stopPropagation()
@@ -169,7 +172,9 @@ export function SectionHeader({ section, className, ref, style, ...props }: Sect
           'flex w-full items-center gap-1.5 px-2.5 text-muted-foreground transition-colors duration-150',
           RESOURCE_LIST_VISUAL_ROW_CLASS,
           RESOURCE_LIST_INTERACTIVE_ROW_CLASS,
-          RESOURCE_LIST_DESCENDANT_FOCUS_ROW_CLASS
+          RESOURCE_LIST_DESCENDANT_FOCUS_ROW_CLASS,
+          // The toggle spans the row, so the row draws its halo; actions sit in a wrapper and keep their own.
+          'has-[>button:focus-visible]:outline-3'
         )}>
         <button
           type="button"
@@ -313,6 +318,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
         RESOURCE_LIST_INTERACTIVE_ROW_CLASS,
         !showsSelectedSurface && RESOURCE_LIST_DESCENDANT_FOCUS_ROW_CLASS,
         showsSelectedSurface && 'has-[:focus-visible]:bg-resource-list-row-selected',
+        isCollapsible && !chevronIsOwnButton && 'has-[>button:focus-visible]:outline-3',
         isBucketHeader && 'text-muted-foreground',
         showsSelectedSurface && RESOURCE_LIST_SELECTED_ROW_CLASS
       )}>
@@ -332,7 +338,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
             type="button"
             aria-current={showsSelectedSurface ? 'true' : undefined}
             data-dnd-row-control
-            className="flex h-full min-w-0 items-center gap-1.5 text-left text-inherit outline-none"
+            className="flex h-full min-w-0 items-center gap-1.5 rounded-lg text-left text-inherit"
             onClick={handleClick}>
             {groupHeaderIcon && (
               <ResourceListLeadingSlot aria-hidden="true" variant="groupHeader">
@@ -348,7 +354,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
             type="button"
             aria-expanded={!collapsed}
             aria-label={collapsed ? t('common.expand') : t('common.collapse')}
-            className={cn(GROUP_HEADER_CHEVRON_SLOT_CLASS, 'outline-none')}
+            className={GROUP_HEADER_CHEVRON_BUTTON_CLASS}
             onClick={handleChevronClick}>
             {chevron}
           </button>
@@ -409,7 +415,8 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
           onContextMenu={stopEventPropagation}
           onPointerDown={stopEventPropagation}
           onPointerUp={stopEventPropagation}>
-          <div className="flex min-w-0 items-center overflow-hidden">{groupHeaderAction}</div>
+          {/* The cancelled 3px padding keeps focus halos inside the clip the reveal animation needs. */}
+          <div className="-m-[3px] flex min-w-0 items-center overflow-hidden p-[3px]">{groupHeaderAction}</div>
         </div>
       )}
     </div>
@@ -504,7 +511,7 @@ export function GroupShowMore({ groupId, className, ref, style, ...props }: Grou
       <button
         type="button"
         className={cn(
-          'flex h-5 min-w-0 items-center justify-start rounded-sm px-0 text-left text-foreground-tertiary transition-colors duration-150 hover:text-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:outline-none',
+          '-mx-1 flex h-5 min-w-0 items-center justify-start rounded-sm px-1 text-left text-foreground-tertiary transition-colors duration-150 hover:text-foreground focus-visible:bg-accent focus-visible:text-accent-foreground',
           RESOURCE_LIST_LABEL_CLASS
         )}
         onClick={() => {

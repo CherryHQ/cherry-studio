@@ -175,7 +175,11 @@ const SpanDetail: FC<SpanDetailProps> = ({ node, onShowList }) => {
         </div>
       )}
 
-      <Tabs value={safeTab} onValueChange={setActiveTab} className="min-h-0 flex-1 gap-2 overflow-hidden">
+      {/* Clip with a margin so the panel's and copy button's focus halos stay visible at the edges. */}
+      <Tabs
+        value={safeTab}
+        onValueChange={setActiveTab}
+        className="min-h-0 flex-1 gap-2 overflow-clip [overflow-clip-margin:3px]">
         <div className="flex min-w-0 shrink-0 items-center gap-2">
           <div className="min-w-0 flex-1 overflow-x-auto">
             <TabsList className="h-8">

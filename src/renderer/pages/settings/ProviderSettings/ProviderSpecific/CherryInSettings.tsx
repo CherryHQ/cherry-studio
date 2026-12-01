@@ -62,7 +62,10 @@ const CherryInSettings: FC<CherryInSettingsProps> = ({ providerId }) => {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
-        className={cn(fieldClasses.inputGroupBlock, 'group cursor-pointer justify-between text-left outline-none')}>
+        className={cn(
+          fieldClasses.inputGroupBlock,
+          'group cursor-pointer justify-between text-left focus-visible:border-ring'
+        )}>
         <span
           className={cn(
             fieldClasses.input,

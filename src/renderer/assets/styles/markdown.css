@@ -631,7 +631,9 @@
 }
 
 .markdown a:hover,
-.markdown .link:hover {
+.markdown .link:hover,
+.markdown a:focus-visible,
+.markdown .link:focus-visible {
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 0.18em;
@@ -639,9 +641,7 @@
 
 .markdown a:focus-visible,
 .markdown .link:focus-visible {
-  border-radius: 2px;
-  outline: none;
-  box-shadow: 0 0 0 2px var(--ring);
+  border-radius: var(--radius-sm);
 }
 
 /* Streamdown renders bold as `<span data-streamdown="strong">` (not a `<strong>`
@@ -864,10 +864,6 @@
 /* CodeMirror 相关样式 */
 .cm-editor {
   border-radius: inherit;
-}
-
-.cm-editor.cm-focused {
-  outline: none;
 }
 
 .code-editor .cm-editor .cm-scroller {

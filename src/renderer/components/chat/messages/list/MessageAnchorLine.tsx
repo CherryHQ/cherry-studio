@@ -471,7 +471,7 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
                 aria-current={isActive ? 'true' : undefined}
                 // Preflight already zeroes button padding/background/border, so
                 // the layout classes alone keep the visuals unchanged.
-                className="flex w-full shrink-0 cursor-pointer items-center justify-end rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                className="flex w-full shrink-0 cursor-pointer items-center justify-end rounded-sm focus-visible:outline-hidden"
                 style={{ height: RAIL_TICK_PITCH_PX }}
                 onFocus={() => setKeyboardAnchorId(turn.anchorId)}
                 onBlur={() => setKeyboardAnchorId((current) => (current === turn.anchorId ? null : current))}

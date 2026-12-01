@@ -400,7 +400,10 @@ const ArchiveSettings: FC = () => {
           <div className="flex items-center justify-between gap-4 border-border border-b">
             <div
               hidden={isBatchMode}
-              className={isBatchMode ? 'hidden' : '-mb-px flex min-w-0 items-center overflow-x-auto'}>
+              // Padding keeps tab halos inside the scroll clip; the margins cancel it and keep the 1px border overlap.
+              className={
+                isBatchMode ? 'hidden' : '-mx-[3px] -mt-[3px] -mb-1 flex min-w-0 items-center overflow-x-auto p-[3px]'
+              }>
               <TabsList aria-label={t('settings.data.trash.title')}>
                 {CATEGORIES.map(({ id, labelKey }) => (
                   <TabsTrigger key={id} value={id} className="py-3">

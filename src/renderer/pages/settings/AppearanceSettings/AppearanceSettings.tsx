@@ -536,9 +536,10 @@ const AppearanceSettings: FC = () => {
         {hasV1CustomCssMarker(customCss) && (
           <SettingDescription>{t('settings.display.custom.css.migration_notice')}</SettingDescription>
         )}
+        {/* The frame clips the editor, so it draws the editor's focus border and halo. */}
         <div
           id="setting-appearance-custom-css"
-          className="mt-4 scroll-mt-6 overflow-hidden rounded-lg border border-border-subtle">
+          className="mt-4 scroll-mt-6 overflow-hidden rounded-lg border border-border-subtle has-[.cm-content:focus-visible]:border-ring has-[.cm-content:focus-visible]:outline-3">
           <LazyCodeEditor
             fontSize={fontSize - 1}
             value={customCss}
@@ -636,10 +637,11 @@ const ThemePreviewSelector = ({
           aria-pressed={value === option.value}
           onClick={() => onChange(option.value)}
           className="group min-w-0 cursor-pointer rounded-lg pb-1.5 text-foreground outline-none">
+          {/* The preview frame draws the focus halo for the whole card. */}
           <div
             className={cn(
               'rounded-lg border bg-background-subtle p-1.5 transition-colors',
-              'group-focus-visible:border-ring group-focus-visible:bg-accent',
+              'group-focus-visible:border-ring group-focus-visible:bg-accent group-focus-visible:outline-3',
               value === option.value
                 ? 'border-primary ring-2 ring-primary/20'
                 : 'border-border group-hover:border-border-strong group-hover:bg-accent'

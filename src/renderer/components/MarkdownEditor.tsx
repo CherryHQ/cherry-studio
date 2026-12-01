@@ -38,7 +38,10 @@ const MarkdownEditor: FC<MarkdownEditorProps> = ({
   const deferredValue = useDeferredValue(value)
 
   return (
-    <div className="flex w-full overflow-hidden rounded-lg border border-border" style={{ height }}>
+    // The frame clips the textarea, so it draws the textarea's focus border and halo.
+    <div
+      className="flex w-full overflow-hidden rounded-lg border border-border has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:outline-3"
+      style={{ height }}>
       <textarea
         className="flex-1 resize-none border-0 border-border border-r bg-background p-3 font-[var(--font-family)] text-foreground text-sm leading-[1.5] outline-none placeholder:text-muted-foreground focus:outline-none"
         value={value}

@@ -677,7 +677,11 @@ function VirtualizedResourceGrid({
 
   return (
     <div
-      className={cn(isSkillList && 'overflow-hidden rounded-lg border border-border')}
+      // The inline height covers only the rows, so the border sits outside it (box-content); the clip
+      // margin lets a focused row's halo pass the border, and that row lifts above the next one.
+      className={cn(
+        isSkillList && 'box-content overflow-clip rounded-lg border border-border [overflow-clip-margin:3px]'
+      )}
       style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}>
       {rowVirtualizer.getVirtualItems().map((virtualRow) => {
         const row = rows[virtualRow.index] ?? []
@@ -688,8 +692,12 @@ function VirtualizedResourceGrid({
             data-index={virtualRow.index}
             className={cn(
               'grid gap-3 pb-3',
-              isSkillList && 'gap-0 border-b border-border-subtle pb-0',
-              isSkillList && virtualRow.index === rows.length - 1 && 'border-b-0'
+              isSkillList && 'gap-0 border-b border-border-subtle pb-0 has-[:focus-visible]:z-10',
+              // End rows take the list's inner radius so their fill and halo follow its corners.
+              isSkillList && virtualRow.index === 0 && '*:rounded-t-[calc(var(--radius-lg)-1px)]',
+              isSkillList &&
+                virtualRow.index === rows.length - 1 &&
+                'border-b-0 *:rounded-b-[calc(var(--radius-lg)-1px)]'
             )}
             style={{
               position: 'absolute',

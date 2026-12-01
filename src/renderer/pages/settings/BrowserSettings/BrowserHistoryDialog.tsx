@@ -209,7 +209,7 @@ function BrowserHistoryContent({ onOpenPage }: { onOpenPage: () => void }) {
                   <Tooltip asChild content={<p className="max-w-sm break-all text-xs">{visit.url}</p>}>
                     <Button
                       variant="ghost"
-                      className="h-10 min-w-0 flex-1 justify-start gap-3 px-2 text-start font-normal hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-ring"
+                      className="h-10 min-w-0 flex-1 justify-start gap-3 px-2 text-start font-normal hover:bg-transparent focus-visible:bg-transparent"
                       aria-label={title}
                       aria-description={t('common.open_in_new_tab')}
                       disabled={busy || isRefreshing}
@@ -246,7 +246,7 @@ function BrowserHistoryContent({ onOpenPage }: { onOpenPage: () => void }) {
                         aria-label={t('common.more')}
                         aria-describedby={`browser-history-title-${visit.id}`}
                         disabled={busy || isRefreshing}
-                        className="shrink-0 text-muted-foreground hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-ring">
+                        className="shrink-0 text-muted-foreground hover:bg-transparent focus-visible:bg-transparent">
                         <MoreHorizontal aria-hidden="true" className="size-4" />
                       </Button>
                     </DropdownMenuTrigger>
