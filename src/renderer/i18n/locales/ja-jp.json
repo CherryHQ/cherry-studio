@@ -5143,7 +5143,6 @@
   "settings.dependencies.localModels.cancel": "キャンセル",
   "settings.dependencies.localModels.chat.qwen3_5_4b": "Qwen3.5 4B チャットモデル（Q4_K_M）",
   "settings.dependencies.localModels.chat.qwen3_5_9b": "Qwen3.5 9B チャットモデル（Q4_K_M）",
-  "settings.dependencies.localModels.deployAgent": "インストールしてエージェントを作成",
   "settings.dependencies.localModels.description": "デバイス上でローカルに動作するモデル — 一度ダウンロードすれば、APIキーなしでオフラインで使用できます。チャットモデルの適合度は、空きメモリと空きGPUメモリからも推定します。確認は端末内で行い、ハードウェア情報は送信しません。",
   "settings.dependencies.localModels.download": "ダウンロード",
   "settings.dependencies.localModels.embedding.name": "ローカル埋め込み",

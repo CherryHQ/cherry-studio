@@ -425,7 +425,7 @@ describe('LocalModelsSection', () => {
     render(<LocalModelsSection />)
     await userEvent.click(
       await screen.findByRole('button', {
-        name: installed ? 'settings.dependencies.localModels.use' : 'settings.dependencies.localModels.deployAgent'
+        name: installed ? 'settings.dependencies.localModels.use' : 'settings.dependencies.localModels.download'
       })
     )
     expect(await screen.findByRole('dialog')).toHaveTextContent('local-llm::' + chat)
@@ -450,7 +450,7 @@ describe('LocalModelsSection', () => {
     const [card, cached] = await screen.findAllByRole('listitem')
     expect(within(card).getByText('LFM2.5-1.2B-Instruct')).toBeInTheDocument()
     expect(within(card).getByText('settings.dependencies.localModels.fit.unverified')).toBeInTheDocument()
-    expect(within(card).getByRole('button', { name: 'settings.dependencies.localModels.deployAgent' })).toBeEnabled()
+    expect(within(card).getByRole('button', { name: 'settings.dependencies.localModels.download' })).toBeEnabled()
     expect(within(cached).getByRole('button', { name: 'settings.dependencies.localModels.use' })).toBeEnabled()
   })
 

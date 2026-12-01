@@ -361,11 +361,9 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange,
                   <Download className="size-3.5" />
                 )}
                 {t(
-                  capability === 'llm'
-                    ? ready
-                      ? 'settings.dependencies.localModels.use'
-                      : 'settings.dependencies.localModels.deployAgent'
-                    : retrying
+                  ready
+                    ? 'settings.dependencies.localModels.use'
+                    : retrying && capability !== 'llm'
                       ? 'common.retry'
                       : 'settings.dependencies.localModels.download'
                 )}

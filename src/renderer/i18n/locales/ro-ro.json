@@ -5147,7 +5147,6 @@
   "settings.dependencies.localModels.cancel": "Anulare",
   "settings.dependencies.localModels.chat.qwen3_5_4b": "Qwen3.5 4B Model de chat (Q4_K_M)",
   "settings.dependencies.localModels.chat.qwen3_5_9b": "Qwen3.5 9B Model de chat (Q4_K_M)",
-  "settings.dependencies.localModels.deployAgent": "Instalează și creează un agent",
   "settings.dependencies.localModels.description": "Modele care rulează local pe dispozitivul tău — descarcă o dată, apoi folosește offline fără cheie API. Compatibilitatea modelelor de conversație se estimează și pe baza memoriei RAM și GPU disponibile. Verificarea se face pe dispozitiv, fără a transmite date despre hardware.",
   "settings.dependencies.localModels.download": "Descărcare",
   "settings.dependencies.localModels.embedding.name": "Embedding local",

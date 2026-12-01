@@ -5147,7 +5147,6 @@
   "settings.dependencies.localModels.cancel": "Zrušit",
   "settings.dependencies.localModels.chat.qwen3_5_4b": "Qwen3.5 4B Chat (Q4_K_M)",
   "settings.dependencies.localModels.chat.qwen3_5_9b": "Qwen3.5 9B Chat (Q4_K_M)",
-  "settings.dependencies.localModels.deployAgent": "Stáhnout model a vytvořit agenta",
   "settings.dependencies.localModels.description": "Tyto modely běží přímo na zařízení. Po stažení fungují offline bez klíče API. Vhodnost chatovacího modelu lze odhadnout podle volné operační a grafické paměti. Kontrola probíhá na zařízení a neodesílá údaje o hardwaru.",
   "settings.dependencies.localModels.download": "Stáhnout",
   "settings.dependencies.localModels.embedding.name": "Lokální vkládání",

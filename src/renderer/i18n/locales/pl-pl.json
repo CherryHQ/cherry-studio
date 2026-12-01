@@ -5215,7 +5215,6 @@
   "settings.dependencies.localModels.cancel": "Anuluj",
   "settings.dependencies.localModels.chat.qwen3_5_4b": "Qwen3.5 4B Chat (Q4_K_M)",
   "settings.dependencies.localModels.chat.qwen3_5_9b": "Qwen3.5 9B Chat (Q4_K_M)",
-  "settings.dependencies.localModels.deployAgent": "Pobierz model i utwórz agenta",
   "settings.dependencies.localModels.description": "Te modele działają na urządzeniu. Po pobraniu można z nich korzystać offline bez klucza API. Dostępna pamięć RAM i pamięć GPU pozwalają ocenić przydatność modeli do rozmów. Sprawdzenie odbywa się lokalnie, bez wysyłania informacji o sprzęcie.",
   "settings.dependencies.localModels.download": "Pobierz",
   "settings.dependencies.localModels.embedding.name": "Lokalne embeddingi",

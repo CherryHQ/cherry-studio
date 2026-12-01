@@ -5143,7 +5143,6 @@
   "settings.dependencies.localModels.cancel": "Cancel",
   "settings.dependencies.localModels.chat.qwen3_5_4b": "Qwen3.5 4B Chat (Q4_K_M)",
   "settings.dependencies.localModels.chat.qwen3_5_9b": "Qwen3.5 9B Chat (Q4_K_M)",
-  "settings.dependencies.localModels.deployAgent": "Deploy and create agent",
   "settings.dependencies.localModels.description": "Models that run locally on your device — download once, then use offline with no API key. Chat model ratings can be estimated from available RAM and GPU memory. This check runs on your device and does not upload hardware information.",
   "settings.dependencies.localModels.download": "Download",
   "settings.dependencies.localModels.embedding.name": "Local Embedding",

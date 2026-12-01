@@ -5143,7 +5143,6 @@
   "settings.dependencies.localModels.cancel": "ยกเลิก",
   "settings.dependencies.localModels.chat.qwen3_5_4b": "โมเดลแชต Qwen3.5 4B (Q4_K_M)",
   "settings.dependencies.localModels.chat.qwen3_5_9b": "โมเดลแชต Qwen3.5 9B (Q4_K_M)",
-  "settings.dependencies.localModels.deployAgent": "ติดตั้งและสร้างเอเจนต์",
   "settings.dependencies.localModels.description": "โมเดลที่ทำงานบนอุปกรณ์ของคุณ — ดาวน์โหลดครั้งเดียว ใช้ออฟไลน์โดยไม่ต้องใช้ API Key ระบบใช้ RAM และหน่วยความจำ GPU ที่ว่างเพื่อประเมินความเหมาะสมของโมเดลแชต โดยตรวจสอบบนอุปกรณ์เท่านั้นและไม่ส่งข้อมูลฮาร์ดแวร์",
   "settings.dependencies.localModels.download": "ดาวน์โหลด",
   "settings.dependencies.localModels.embedding.name": "Embedding ในเครื่อง",

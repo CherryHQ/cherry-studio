@@ -5143,7 +5143,6 @@
   "settings.dependencies.localModels.cancel": "Annulla",
   "settings.dependencies.localModels.chat.qwen3_5_4b": "Qwen3.5 4B Chat (Q4_K_M)",
   "settings.dependencies.localModels.chat.qwen3_5_9b": "Qwen3.5 9B Chat (Q4_K_M)",
-  "settings.dependencies.localModels.deployAgent": "Scarica il modello e crea un agente",
   "settings.dependencies.localModels.description": "Questi modelli funzionano sul dispositivo. Dopo il download puoi usarli offline senza chiave API. La memoria RAM e la memoria video disponibili permettono di stimare l’idoneità dei modelli di chat. Il controllo avviene sul dispositivo senza inviare dati sull’hardware.",
   "settings.dependencies.localModels.download": "Scarica",
   "settings.dependencies.localModels.embedding.name": "Embedding locale",

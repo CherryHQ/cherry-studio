@@ -5143,7 +5143,6 @@
   "settings.dependencies.localModels.cancel": "取消",
   "settings.dependencies.localModels.chat.qwen3_5_4b": "Qwen3.5 4B 對話模型（Q4_K_M）",
   "settings.dependencies.localModels.chat.qwen3_5_9b": "Qwen3.5 9B 對話模型（Q4_K_M）",
-  "settings.dependencies.localModels.deployAgent": "部署並建立智慧體",
   "settings.dependencies.localModels.description": "在本機執行的模型，下載後即可離線使用，無需 API Key。對話模型的適配程度會參考本機可用的記憶體與顯示記憶體。檢測在本機進行，硬體資訊不會上傳。",
   "settings.dependencies.localModels.download": "下載",
   "settings.dependencies.localModels.embedding.name": "本機嵌入模型",
