@@ -16,6 +16,8 @@ import { inspectAgentInstallation, selectAvailableInstallation } from '@main/ai/
 import { readInstalledPackageVersion, resolveInstalledExecutable } from '@main/ai/runtime/cli/installedVersion'
 import { resolveRequiredRuntime } from '@main/ai/runtime/cli/runtimeDependency'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { stripInheritedCherryProxyMarkers } from '@main/services/proxy/agentProxyEnvironment'
+import { getProxyEnvironment } from '@main/services/proxy/proxyEnv'
 import { regionService } from '@main/services/RegionService'
 import { isManagedBinaryPath } from '@main/utils/binaryResolver'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
@@ -56,6 +58,36 @@ type InstallTarget = Pick<
 }
 
 const REGISTRY_URL = 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'
+const PROXY_ENDPOINT_KEYS = new Set(['http_proxy', 'https_proxy', 'all_proxy', 'socks_proxy', 'grpc_proxy'])
+
+export function mergeInstallProxyEnv(
+  shellEnv: Record<string, string>,
+  processEnv: NodeJS.ProcessEnv = process.env
+): Record<string, string> {
+  const hasShellProxy = Object.entries(shellEnv).some(
+    ([key, value]) => PROXY_ENDPOINT_KEYS.has(key.toLowerCase()) && value.trim() !== ''
+  )
+  if (hasShellProxy) return shellEnv
+  const appProxyEnv = stripInheritedCherryProxyMarkers(getProxyEnvironment(processEnv))
+  const entries = Object.entries(appProxyEnv).filter(([, value]) => typeof value === 'string' && value.trim() !== '')
+  if (!entries.length) return shellEnv
+  const merged = { ...shellEnv }
+  const lowerToOriginal = new Map(Object.keys(merged).map((key) => [key.toLowerCase(), key]))
+  for (const [key, value] of entries) {
+    const existingKey = lowerToOriginal.get(key.toLowerCase())
+    if (existingKey && existingKey !== key && merged[existingKey].trim() === '') delete merged[existingKey]
+    merged[key] = value!
+  }
+  return merged
+}
+
+export function formatInstallErrorDetail(raw: string): string {
+  const redacted = redactSecretText(raw)
+  const lines = redacted.split(/\r?\n/)
+  const hasNpmError = lines.some((line) => /^npm (?:error|ERR!)\b/.test(line.trimStart()))
+  const filtered = hasNpmError ? lines.filter((line) => !/^npm warn cleanup\b/.test(line.trimStart())) : lines
+  return filtered.join('\n').trim().slice(-2000)
+}
 
 @Injectable('LocalAgentInstallService')
 @ServicePhase(Phase.Background)
@@ -511,8 +543,7 @@ export class LocalAgentInstallService extends BaseService {
       this.abort.signal.throwIfAborted()
       await refreshShellEnv()
       const existing = await this.detect(preset, { systemOnly, includeIncompatible: !!targetVersion })
-      const reused = existing.source !== 'none'
-      let env = await getRawShellEnv(this.abort.signal)
+      let env = mergeInstallProxyEnv(await getRawShellEnv(this.abort.signal))
       const executableDependencies = [
         ...(preset.requiredRuntime ? [{ executable: preset.requiredRuntime.executable, package: 'bun' }] : []),
         ...(preset.terminalCli?.npmPackage
@@ -523,25 +554,32 @@ export class LocalAgentInstallService extends BaseService {
         const target = { id: presetId, executable: dependency.executable }
         const runtime =
           preset.requiredRuntime?.executable === dependency.executable ? preset.requiredRuntime : undefined
-        const available = async () =>
-          runtime
-            ? !!(await resolveRequiredRuntime(runtime, env))
-            : (await this.detect(target, { systemOnly })).source !== 'none'
-        if (await available()) continue
+        const detectRunnableDependency = async () => {
+          if (runtime) return !!(await resolveRequiredRuntime(runtime, env))
+          const detected = await this.detect(target, { systemOnly })
+          return detected.source !== 'none' && (await this.isRunnableExecutable(detected.path, env))
+        }
+        if (await detectRunnableDependency()) continue
         const failure = await this.installPackage(
           { manager: 'npm', package: dependency.package, args: ['install', '--global', dependency.package] },
           env
         )
         if (failure) return failure
         await refreshShellEnv()
-        env = await getRawShellEnv(this.abort.signal)
-        if (!(await available())) return { ok: false, reason: 'not_detected' }
+        env = mergeInstallProxyEnv(await getRawShellEnv(this.abort.signal))
+        if (runtime) {
+          if (!(await resolveRequiredRuntime(runtime, env))) return { ok: false, reason: 'not_detected' }
+        } else {
+          const detected = await this.detect(target, { systemOnly })
+          if (detected.source === 'none') return { ok: false, reason: 'not_detected' }
+          await this.verifyInstalledExecutable(detected.path, env)
+        }
       }
-      if (existing.source !== 'none' && !targetVersion) {
+      if (existing.source !== 'none' && !targetVersion && (await this.isRunnableExecutable(existing.path, env))) {
         const failure = await this.ensureModelDependencies(preset, existing.path, env)
         if (failure) return failure
         application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
-        return { ok: true, reused, path: existing.path }
+        return { ok: true, reused: true, path: existing.path }
       }
       let recipe: Awaited<ReturnType<LocalAgentInstallService['recipe']>>
       try {
@@ -569,6 +607,7 @@ export class LocalAgentInstallService extends BaseService {
           targetVersion && existing.source !== 'none' ? existing.path : undefined
         )
         application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
+        await this.verifyInstalledExecutable(installedPath, env)
         return { ok: true, reused: false, path: installedPath }
       }
       if (recipe.manager === 'script') {
@@ -578,9 +617,9 @@ export class LocalAgentInstallService extends BaseService {
         await refreshShellEnv()
         const installed = await this.detect(preset, { systemOnly })
         application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
-        return installed.source === 'none'
-          ? { ok: false, reason: 'not_detected' }
-          : { ok: true, reused: false, path: installed.path }
+        if (installed.source === 'none') return { ok: false, reason: 'not_detected' }
+        await this.verifyInstalledExecutable(installed.path, env)
+        return { ok: true, reused: false, path: installed.path }
       }
       const failure = await this.installPackage(recipe, env)
       if (failure) return failure
@@ -588,14 +627,33 @@ export class LocalAgentInstallService extends BaseService {
       const detected = await this.detect(preset, { systemOnly })
       application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
       if (detected.source === 'none') return { ok: false, reason: 'not_detected', manager: recipe.manager }
+      await this.verifyInstalledExecutable(detected.path, env)
       const dependencyFailure = await this.ensureModelDependencies(preset, detected.path, env)
       if (dependencyFailure) return dependencyFailure
       return { ok: true, reused: false, path: detected.path }
     } catch (error) {
       if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
-      const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
+      const detail = formatInstallErrorDetail(error instanceof Error ? error.message : String(error))
       logger.warn('System agent installation failed', { presetId, detail })
       return { ok: false, reason: 'failed', detail }
+    }
+  }
+
+  private async verifyInstalledExecutable(executablePath: string, env: Record<string, string>): Promise<void> {
+    try {
+      await this.run(executablePath, ['--version'], env, 15_000, true)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      throw new Error(`Installed executable failed verification (--version): ${detail}`)
+    }
+  }
+
+  private async isRunnableExecutable(executablePath: string, env: Record<string, string>): Promise<boolean> {
+    try {
+      await this.verifyInstalledExecutable(executablePath, env)
+      return true
+    } catch {
+      return false
     }
   }
 

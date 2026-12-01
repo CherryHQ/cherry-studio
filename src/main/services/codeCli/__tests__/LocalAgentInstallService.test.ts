@@ -18,7 +18,7 @@ import { BaseService } from '@main/core/lifecycle'
 import type { LocalAgentConfiguration, LocalAgentRuntime } from '@shared/ai/localAgent'
 
 import { detectLocalAgents } from '../localAgentCli'
-import { LocalAgentInstallService } from '../LocalAgentInstallService'
+import { formatInstallErrorDetail, LocalAgentInstallService, mergeInstallProxyEnv } from '../LocalAgentInstallService'
 
 vi.mock('@main/ai/runtime/cli/runtimeDependency', () => ({ resolveRequiredRuntime: vi.fn() }))
 
@@ -153,6 +153,7 @@ else if (process.argv[2] === 'config') { process.stdout.write(process.env.INSTAL
 else if (process.argv[2] === 'root' || process.argv[2] === 'prefix') { process.stdout.write(process.env.INSTALL_TARGET); }
 else {
 fs.appendFileSync(root + '/sources', (process.env.NPM_CONFIG_REGISTRY || process.env.UV_DEFAULT_INDEX || 'original') + '\\n');
+fs.appendFileSync(root + '/proxy-env', JSON.stringify({ HTTP_PROXY: process.env.HTTP_PROXY, HTTPS_PROXY: process.env.HTTPS_PROXY, NO_PROXY: process.env.NO_PROXY, CHERRY_STUDIO_NODE_PROXY_RULES: process.env.CHERRY_STUDIO_NODE_PROXY_RULES }) + '\\n');
 if (process.env.FAIL_MIRROR && (process.env.NPM_CONFIG_REGISTRY || process.env.UV_DEFAULT_INDEX)) process.exit(1);
 fs.appendFileSync(root + '/calls', JSON.stringify(process.argv.slice(2)) + '\\n');
 if (process.argv[2] === 'uninstall') { const pkg = process.argv[4]; if (process.env.KEEP_PACKAGE !== pkg) { const meta = JSON.parse(fs.readFileSync(process.env.INSTALL_TARGET + '/' + pkg + '/package.json')); for (const name of Object.keys(meta.bin)) fs.unlinkSync(root + '/' + name); if (process.env.KEEP_PACKAGE_FILES !== pkg) fs.rmSync(process.env.INSTALL_TARGET + '/' + pkg, {recursive:true}); } }
@@ -161,7 +162,7 @@ else if (process.env.INSTALL_EXIT === '0') {
 const dependencies = {'bun':'bun','@ampcode/cli':'amp','@earendil-works/pi-coding-agent':'pi'};
 const dependency = process.argv.find(arg => dependencies[arg]);
 const native = dependency ? dependencies[dependency] : process.argv.some(arg => arg.includes('https://antigravity.google/cli/install')) ? 'agy' : undefined;
-if (!native || !process.env.SKIP_NATIVE) fs.writeFileSync(root + '/' + (native || process.env.INSTALL_NAME), 'installed');
+if (!native || !process.env.SKIP_NATIVE) { const target = root + '/' + (native || process.env.INSTALL_NAME); if (process.env.BROKEN_STUB) { fs.writeFileSync(target, 'x'.repeat(500)); } else { fs.writeFileSync(target, '#!/usr/bin/env node\\nprocess.exit(0)\\n'); fs.chmodSync(target, 0o755); } }
 for (const name of ['@langchain/anthropic', '@langchain/openai']) if (process.argv.includes(name)) {
 const directory = root + '/node_modules/' + name; fs.mkdirSync(directory, {recursive:true}); fs.writeFileSync(directory + '/package.json', '{}'); fs.writeFileSync(directory + '/index.js', 'module.exports = {}');
 }
@@ -190,6 +191,13 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     vi.unstubAllGlobals()
     await rm(state.root, { recursive: true, force: true })
   })
+
+  async function writeRunnableStub(filePath: string, body = '#!/usr/bin/env node\nprocess.exit(0)\n') {
+    await mkdir(path.dirname(filePath), { recursive: true })
+    await writeFile(filePath, body)
+    await chmod(filePath, 0o755)
+    return filePath
+  }
 
   function createLocalSession(agentId: string, presetId: string) {
     agentService.createAgentWithId(agentId, {
@@ -241,7 +249,7 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
 
   it('installs the missing native CLI when reusing an Amp adapter', async () => {
     state.name = 'amp-acp'
-    await writeFile(path.join(state.root, state.name), 'adapter')
+    await writeRunnableStub(path.join(state.root, state.name))
     expect(await new LocalAgentInstallService().install('amp-acp')).toMatchObject({ ok: true, reused: true })
     expect(await installCalls()).toEqual([['install', '--global', '@ampcode/cli']])
     expect(fs.existsSync(path.join(state.root, 'amp'))).toBe(true)
@@ -285,9 +293,9 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
 
   it.each(['system', 'mise'])('reuses the %s native Pi without reinstalling it', async (source) => {
     state.name = 'pi-acp'
-    await writeFile(path.join(state.root, state.name), 'adapter')
-    if (source === 'system') await writeFile(path.join(state.root, 'pi'), 'native')
-    else state.managed.pi = '/managed/pi'
+    await writeRunnableStub(path.join(state.root, state.name))
+    if (source === 'system') await writeRunnableStub(path.join(state.root, 'pi'))
+    else state.managed.pi = await writeRunnableStub(path.join(state.root, 'managed-pi'))
     expect(await new LocalAgentInstallService().install('pi-acp')).toMatchObject({ ok: true, reused: true })
     expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
   })
@@ -320,7 +328,7 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
 
   it('repairs missing DeepAgents model providers without reinstalling the adapter', async () => {
     state.name = 'deepagents-acp'
-    await writeFile(path.join(state.root, state.name), 'adapter')
+    await writeRunnableStub(path.join(state.root, state.name))
     const service = new LocalAgentInstallService()
     expect(await service.install('deepagents')).toMatchObject({ ok: true, reused: true })
     expect(await readFile(path.join(state.root, 'calls'), 'utf8')).toBe(
@@ -388,10 +396,12 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
   it('reuses an installed Hermes CLI without running the bootstrap or changing its configuration', async () => {
     state.name = 'hermes'
     state.manager = ''
-    const executable = path.join(state.root, 'hermes')
-    await writeFile(executable, 'existing source launcher')
+    const executable = await writeRunnableStub(
+      path.join(state.root, 'hermes'),
+      '#!/usr/bin/env node\n// existing source launcher\nprocess.exit(0)\n'
+    )
     expect(await new LocalAgentInstallService().install('hermes')).toEqual({ ok: true, reused: true, path: executable })
-    expect(await readFile(executable, 'utf8')).toBe('existing source launcher')
+    expect(await readFile(executable, 'utf8')).toContain('existing source launcher')
     expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
   })
 
@@ -511,7 +521,7 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
   })
 
   it('reuses a managed installation without downloading or invoking an installer', async () => {
-    state.existing = '/managed/kilo'
+    state.existing = await writeRunnableStub(path.join(state.root, 'managed-kilo'))
     expect(await new LocalAgentInstallService().install('kilo')).toEqual({
       ok: true,
       reused: true,
@@ -982,5 +992,82 @@ else process.exit(1);
       reason: 'failed'
     })
     expect(await readFile(state.existing, 'utf8')).toBe('managed')
+  })
+
+  it.each([
+    ['claude', 'claude'],
+    ['antigravity-acp', 'agy']
+  ] as const)(
+    'rejects %s installation when the resulting binary fails --version verification',
+    async (presetId, binName) => {
+      state.name = binName
+      state.env = { BROKEN_STUB: '1' }
+      const result = await new LocalAgentInstallService().install(presetId)
+      expect(result).toMatchObject({
+        ok: false,
+        reason: 'failed',
+        detail: expect.stringContaining('--version')
+      })
+    }
+  )
+
+  it('reinstalls instead of reusing an existing broken placeholder executable', async () => {
+    state.name = 'claude'
+    await writeFile(path.join(state.root, 'claude'), 'x'.repeat(500))
+    const result = await new LocalAgentInstallService().install('claude')
+    expect(result).toEqual({
+      ok: true,
+      reused: false,
+      path: path.join(state.root, 'claude')
+    })
+    expect(await installCalls()).toEqual([['install', '--global', '@anthropic-ai/claude-code']])
+  })
+
+  it.each(['codebuddy-code', 'antigravity-acp'] as const)(
+    'forwards Cherry Studio active proxy env to %s installer when shell env lacks a proxy',
+    async (presetId) => {
+      state.name = presetId === 'antigravity-acp' ? 'agy' : 'codebuddy'
+      vi.stubEnv('HTTP_PROXY', 'http://127.0.0.1:7890')
+      vi.stubEnv('HTTPS_PROXY', 'http://127.0.0.1:7890')
+      vi.stubEnv('NO_PROXY', 'localhost,127.0.0.1')
+      vi.stubEnv('CHERRY_STUDIO_NODE_PROXY_RULES', 'http://127.0.0.1:7890')
+      try {
+        expect(await new LocalAgentInstallService().install(presetId)).toMatchObject({ ok: true })
+      } finally {
+        vi.unstubAllEnvs()
+      }
+      const proxyLogs = (await readFile(path.join(state.root, 'proxy-env'), 'utf8'))
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+      expect(proxyLogs.at(-1)).toEqual({
+        HTTP_PROXY: 'http://127.0.0.1:7890',
+        HTTPS_PROXY: 'http://127.0.0.1:7890',
+        NO_PROXY: 'localhost,127.0.0.1'
+      })
+    }
+  )
+
+  it('preserves explicit shell proxy variables over app proxy env', () => {
+    const merged = mergeInstallProxyEnv(
+      { PATH: '/usr/bin', HTTPS_PROXY: 'http://shell-proxy:8080' },
+      { HTTP_PROXY: 'http://app-proxy:7890', HTTPS_PROXY: 'http://app-proxy:7890' }
+    )
+    expect(merged).toEqual({ PATH: '/usr/bin', HTTPS_PROXY: 'http://shell-proxy:8080' })
+  })
+
+  it('drops npm warn cleanup noise when npm error lines are present and keeps other errors intact', () => {
+    const noisyNpmFailure = [
+      'npm warn cleanup Failed to remove some directories [',
+      "npm warn cleanup   [Error: EPERM: operation not permitted, rmdir 'C:\\\\Users\\\\demo\\\\@tencent-ai']",
+      'npm warn cleanup ]',
+      'npm error code ECONNRESET',
+      'npm error syscall read',
+      'npm error network request failed'
+    ].join('\n')
+    const formatted = formatInstallErrorDetail(noisyNpmFailure)
+    expect(formatted).not.toContain('npm warn cleanup')
+    expect(formatted).toContain('npm error code ECONNRESET')
+    expect(formatInstallErrorDetail('npm warn cleanup only\nplain failure')).toContain('npm warn cleanup only')
   })
 })
