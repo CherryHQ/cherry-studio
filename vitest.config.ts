@@ -215,7 +215,8 @@ export default defineConfig({
           include: [
             'packages/ui/scripts/**/*.{test,spec}.{ts,tsx}',
             'packages/ui/src/**/*.{test,spec}.{ts,tsx}',
-            'packages/ui/src/**/__tests__/**/*.{test,spec}.{ts,tsx}'
+            'packages/ui/src/**/__tests__/**/*.{test,spec}.{ts,tsx}',
+            'packages/ui/stories/**/__tests__/**/*.{test,spec}.{ts,tsx}'
           ]
         }
       },

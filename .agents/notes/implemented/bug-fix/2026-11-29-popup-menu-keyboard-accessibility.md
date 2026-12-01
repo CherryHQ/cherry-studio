@@ -1,6 +1,6 @@
 # Agent Note: Popup menu and popup select keyboard accessibility
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-11-29-popup-menu-keyboard-accessibility.zh.md)
 
@@ -8,7 +8,7 @@ English | [中文](2026-11-29-popup-menu-keyboard-accessibility.zh.md)
 
 Popup menus built from `Popover` + `MenuList` lost their keyboard behavior in the v2 UI migration ([#25724](https://github.com/CherryHQ/cherry-studio/issues/25724)). `MenuList` is a styled `div` and `MenuItem` a plain `button`: no `menu`/`menuitem` roles, no arrow-key, Home/End or typeahead navigation, no roving focus. Only Tab moves between items. Several of these menus were keyboard-usable before the migration through antd `Dropdown`/`Menu` (rc-menu provides the roles and navigation), so this is partly a regression (#15186, #14940, #14567). The issue enumerates the affected sites on current main: twelve `MenuList`-inside-`PopoverContent` menus, three `PopoverContent` menus with plain buttons, one hand-rendered floating menu, and six popup selects with the same keyboard gap under the listbox pattern. `DataSourcePanelHeader.tsx` is worse than missing: it sets `aria-haspopup="menu"` and menu roles by hand, so assistive technology announces a menu whose keyboard behavior does not exist, and it cancels Popover's auto-focus handling. The `CompactMenu` story presents the semantics-free `Popover` + `MenuList` pairing as the recommended pattern, which is how it keeps spreading.
 
-## Proposal
+## Decision
 
 Fix the primitives first, then migrate the exceptions. Menus and selects are different patterns and stay separate: menus get the WAI-ARIA menu pattern, selects get the listbox pattern.
 
@@ -27,18 +27,18 @@ All keyboard behavior is covered by unit tests with jsdom focus assertions; no E
 - Leave Tab-only navigation and document it: rejected. This is a regression from antd behavior, and `DataSourcePanelHeader` already promises menu semantics to assistive technology.
 - Add the menu behavior to `MenuList` unconditionally: rejected. In-page lists must keep plain list semantics; unconditional roles would misannounce the settings sidebar as a menu.
 
-## Acceptance criteria
+## Verification
 
-- AC1 — Menu mode on `MenuList`/`MenuItem` provides `menu`/`menuitem` roles, roving tabindex, ArrowUp/ArrowDown, Home/End and typeahead, with unit tests; default in-page rendering is unchanged (verification: unit)
-- AC2 — Every `Popover` + `MenuList` popup menu listed in the issue opts into menu mode, and its trigger advertises `aria-haspopup="menu"` with any `aria-controls` resolving to the element that has `role="menu"`, not to a dialog wrapper (capture menu, conversation filter, add-source, server filter, add-endpoint, CherryIn settings; the code toolbar, open-target and Notes sidebar sort menus already use `DropdownMenu` and need no migration) (verification: unit, renderer)
-- AC3 — The two remaining plain-button popup menus (profile avatar actions, YAML front-matter) and `ActionMenu` use the fixed primitives, and the avatar trigger advertises and controls the menu while the emoji picker keeps its own dialog semantics; `YamlFrontMatterNodeView` shares `buildPropertyMenuItems` with the context menu (verification: unit, renderer)
-- AC4 — The account menu root and rows are a `DropdownMenu`, and `AppearanceMenu`/`HelpMenu` are its `DropdownMenuSub`s; `HeaderNavbar` nested items use `DropdownMenuSub`; single-choice menus announce and behave as radio items (verification: unit, renderer)
-- AC5 — `DataSourcePanelHeader` keyboard behavior matches its announced roles (verification: unit, renderer)
-- AC6 — `Selector` and `SelectDropdown` implement the listbox pattern (roles, aria-selected/activedescendant, arrows, Home/End, typeahead); their call sites, including `EnvironmentDependencies.tsx`'s `UrlPresetField` on `SelectDropdown`, need no changes (verification: unit)
-- AC7 — `LanguagePicker`, `VertexAiSettings`, `TerminalConfigPanel` history and the `EmojiPicker` grid support arrow navigation with correct roles (verification: unit, renderer)
-- AC8 — The `CompactMenu` story demonstrates menu mode with its roles and keyboard support, and applies AC2's trigger and control-target checks: the trigger advertises `aria-haspopup="menu"` and its `aria-controls` resolves to the element that has `role="menu"`, not to a dialog wrapper (verification: unit)
+- AC1 — Menu mode on `MenuList`/`MenuItem` provides `menu`/`menuitem` roles, roving tabindex, ArrowUp/ArrowDown, Home/End and typeahead, with unit tests; default in-page rendering is unchanged (verification: unit) (Verification evidence: `packages/ui/src/components/composites/menu-list/__tests__`: roles, roving tabindex, arrows, Home/End, typeahead, editable guard, and the real-Popover `aria-controls` pairing; default rendering unchanged)
+- AC2 — Every `Popover` + `MenuList` popup menu listed in the issue opts into menu mode, and its trigger advertises `aria-haspopup="menu"` with any `aria-controls` resolving to the element that has `role="menu"`, not to a dialog wrapper (capture menu, conversation filter, add-source, server filter, add-endpoint, CherryIn settings; the code toolbar, open-target and Notes sidebar sort menus already use `DropdownMenu` and need no migration) (verification: unit, renderer) (Verification evidence: `HtmlArtifacts` real-Popover test asserts `aria-controls` resolves to the `role=menu` element; the five call sites use `PopoverContent asChild`)
+- AC3 — The two remaining plain-button popup menus (profile avatar actions, YAML front-matter) and `ActionMenu` use the fixed primitives, and the avatar trigger advertises and controls the menu while the emoji picker keeps its own dialog semantics; `YamlFrontMatterNodeView` shares `buildPropertyMenuItems` with the context menu (verification: unit, renderer) (Verification evidence: `UserProfileEditor` real-UI test (avatar menu plus separate emoji dialog), `ActionMenu` Escape/Tab tests)
+- AC4 — The account menu root and rows are a `DropdownMenu`, and `AppearanceMenu`/`HelpMenu` are its `DropdownMenuSub`s; `HeaderNavbar` nested items use `DropdownMenuSub`; single-choice menus announce and behave as radio items (verification: unit, renderer) (Verification evidence: account-menu, `HelpMenu` and `NotificationCenter` tests; Sidebar tests cannot load in the sandbox (missing `og-crd`) and run in CI only)
+- AC5 — `DataSourcePanelHeader` keyboard behavior matches its announced roles (verification: unit, renderer) (Verification evidence: `DataSourcePanelHeader` tests assert menu roles, auto-focus and `aria-controls`)
+- AC6 — `Selector` and `SelectDropdown` implement the listbox pattern (roles, aria-selected/activedescendant, arrows, Home/End, typeahead); their call sites, including `EnvironmentDependencies.tsx`'s `UrlPresetField` on `SelectDropdown`, need no changes (verification: unit) (Verification evidence: `Selector` and `SelectDropdown` listbox tests: Delete/Backspace removes the active row; the Remove button is aria-hidden and unfocusable)
+- AC7 — `LanguagePicker`, `VertexAiSettings`, `TerminalConfigPanel` history and the `EmojiPicker` grid support arrow navigation with correct roles (verification: unit, renderer) (Verification evidence: `LanguagePicker`, `VertexAiSettings` (combobox), `TerminalConfigPanel`, `TranslateSettings` grid boundaries and `useEmojiGridA11y` tests. The shared emoji-picker-react grid keeps native buttons with `aria-pressed`, a single visible Tab stop and bounded row/column keys instead of grid roles it cannot own)
+- AC8 — The `CompactMenu` story demonstrates menu mode with its roles and keyboard support, and applies AC2's trigger and control-target checks: the trigger advertises `aria-haspopup="menu"` and its `aria-controls` resolves to the element that has `role="menu"`, not to a dialog wrapper (verification: unit) (Verification evidence: `packages/ui/stories/components/primitives/__tests__/compact-menu.story.test.tsx`: `aria-controls` resolves to the menu element, radio semantics for the Filter example)
 
-## Risks
+## Consequences
 
 - Focus regressions: Popover's open/close auto-focus interacts with roving tabindex. Menu mode must not fight Radix's focus return; AC2's renderer checks cover open, navigate, select, Escape.
 - Typeahead vs search inputs: filter menus that embed a search field (for example the server filter) must not have printable-key typeahead steal input. Menu-mode typeahead skips when focus is in an editable element.
