@@ -447,7 +447,8 @@ export function createMemoryEngine(ports: MemoryEnginePorts) {
           if (!eligible.length) return 'idle'
           try {
             const topics = eligible.filter((f) => f.path !== MEMORY_ENTRY)
-            const batch = fitDreamingInputs([reads[0], ...topics].slice(0, 10), model)
+            const stable = reads.filter((f) => f.path !== MEMORY_ENTRY && !dueFiles.includes(f))
+            const batch = fitDreamingInputs([reads[0], ...topics, ...stable].slice(0, 10), model)
             for (const file of batch.inputs) {
               const checked = await store.modelRead(guard, file.path, 'current', undefined, true)
               if (checked.hash !== file.hash || checked.content !== file.content)
@@ -482,9 +483,12 @@ export function createMemoryEngine(ports: MemoryEnginePorts) {
                 s.modelId = model.id
                 for (const file of batch.unfit) s.blocked[file.path] = file.hash
                 for (const f of batch.inputs) {
-                  const outcome = result.files.find((item) => item.path === f.path)
-                  s.processed[f.path] = outcome ? outcome.hash : f.hash
+                  s.processed[f.path] = f.hash
                   if (s.files) delete s.files[f.path]
+                }
+                for (const file of result.files) {
+                  s.processed[file.path] = file.hash
+                  if (s.files) delete s.files[file.path]
                 }
                 s.attempts = 0
                 s.retryAt = 0
