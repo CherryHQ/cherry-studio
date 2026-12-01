@@ -181,9 +181,9 @@ Request construction resolves the requested output limit in this order: explicit
 numeric custom parameter, assistant `maxTokens` when enabled, then `model.maxOutputTokens` only for
 the Anthropic Messages endpoint. The assistant default has `enableMaxTokens = false`, so an assistant
 that never enabled it contributes no reservation. Turn-start durable compaction resolves the
-assistant and endpoint limits itself and uses the largest reservation across a multi-model send; the
-in-loop hook additionally sees the call override. Neither compaction path passes the custom output
-parameter.
+assistant and endpoint limits itself and uses the largest reservation across a multi-model send.
+In-loop compaction uses the resolved request limit, including call overrides and numeric custom
+parameters.
 
 Turn-start compaction estimates the history selected for replay, including the effective summary.
 The estimate includes locally extracted attachment text within its inline cap and shapes cached
