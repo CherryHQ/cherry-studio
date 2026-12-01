@@ -96,7 +96,9 @@ export const mockJobManager = {
     snapshot: {},
     finished: Promise.resolve({})
   })),
-  cancel: vi.fn(async (_jobId: string, _reason?: string) => ({ outcome: 'cancelled' as const }))
+  cancel: vi.fn(async (_jobId: string, _reason?: string) => ({ outcome: 'cancelled' as const })),
+  suspendQueue: vi.fn(() => ({ dispose: vi.fn() })),
+  waitForLocalExecution: vi.fn(async () => true)
 }
 
 export const mockNotificationService = {
@@ -127,6 +129,7 @@ export const defaultServiceInstances = {
   FileManager: MockMainFileManagerExport.fileManager,
   FileIntakeService: mockFileIntakeService,
   AttachmentPresenceService: mockAttachmentPresenceService,
+  DesktopRegionService: { getEdition: vi.fn(() => 'global' as const) },
   MainWindowService: mockMainWindowService,
   WindowManager: mockWindowManager,
   IpcApiService: mockIpcApiService,
