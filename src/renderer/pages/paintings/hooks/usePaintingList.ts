@@ -55,7 +55,8 @@ export function usePaintingList({
 
   const saveCurrent = useCallback(async () => {
     const current = paintingRef.current
-    if (!current.persistedAt) {
+    // Never mutate the running receipt's prompt or model while completion is pending.
+    if (!current.persistedAt || current.generationStatus === 'running') {
       return true
     }
 

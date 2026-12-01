@@ -356,4 +356,27 @@ describe('usePaintingList', () => {
 
     await expect(showRecycleBinUndo.mock.calls.at(-1)?.[0].onUndo()).rejects.toBe(restoreError)
   })
+
+  it('does not overwrite a running painting receipt when prompt edits happen before add() or select()', async () => {
+    const running = makePainting({
+      id: 'running-id',
+      prompt: 'edited prompt while running',
+      persistedAt: '2026-01-01T00:00:00.000Z',
+      generationStatus: 'running'
+    })
+    const other = makePainting({ id: 'other-id', persistedAt: '2026-01-02T00:00:00.000Z' })
+    const { result, setCurrentPainting } = renderList({ painting: running, historyItems: [running, other] })
+
+    await act(async () => {
+      await result.current.add()
+    })
+    expect(updatePainting).not.toHaveBeenCalled()
+    expect(setCurrentPainting).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      await result.current.select(other)
+    })
+    expect(updatePainting).not.toHaveBeenCalled()
+    expect(setCurrentPainting).toHaveBeenLastCalledWith(other)
+  })
 })

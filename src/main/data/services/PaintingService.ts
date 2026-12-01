@@ -35,7 +35,7 @@ import type {
 } from '@shared/data/api/schemas/paintings'
 import { PAINTINGS_DEFAULT_LIMIT, PAINTINGS_MAX_LIMIT } from '@shared/data/api/schemas/paintings'
 import type { FileEntryId } from '@shared/data/types/file'
-import { createUniqueModelId, isUniqueModelId } from '@shared/data/types/model'
+import { createUniqueModelId } from '@shared/data/types/model'
 import type { Painting, PaintingFiles } from '@shared/data/types/painting'
 
 import { asStringKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
@@ -77,7 +77,7 @@ function rowToPainting(row: PaintingRow, files: PaintingFiles, fileDataFingerpri
 
 function normalizeModelId(providerId: string, modelId: string | null | undefined): string | null {
   if (!modelId) return null
-  return isUniqueModelId(modelId) ? modelId : createUniqueModelId(providerId, modelId)
+  return modelId.startsWith(`${providerId}::`) ? modelId : createUniqueModelId(providerId, modelId)
 }
 
 /**

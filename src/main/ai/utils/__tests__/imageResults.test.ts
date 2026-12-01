@@ -76,6 +76,17 @@ describe('generated image staging', () => {
     )
   })
 
+  it('strips extra MIME parameters from inline data URLs before schema validation', async () => {
+    const file = entry('comfyui')
+    manager.createInternalEntry.mockResolvedValue(file)
+    expect(await stageImageResults(['data:image/png; name=example.png;base64,AQID'], undefined)).toEqual([file])
+    expect(manager.createInternalEntry).toHaveBeenCalledWith({
+      source: 'base64',
+      data: DATA,
+      cleanupPolicy: 'delete_when_unreferenced'
+    })
+  })
+
   it('continues compensating the complete created set when one removal fails', async () => {
     manager.discardUnreferencedEntry.mockRejectedValueOnce(new Error('busy')).mockResolvedValueOnce(undefined)
     const files = [entry('first'), entry('second')]

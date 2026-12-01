@@ -3,6 +3,7 @@ import { loggerService } from '@logger'
 import { downloadImageAsBase64 } from '@main/utils/downloadAsBase64'
 import type { FileEntry } from '@shared/data/types/file'
 import { Base64StringSchema } from '@shared/types/file'
+import { parseDataUrl } from '@shared/utils/dataUrl'
 
 const logger = loggerService.withContext('imageResults')
 
@@ -31,7 +32,8 @@ export async function stageImageResults(
       assertImageRequestActive(signal)
       let data: string
       if (url.startsWith('data:')) {
-        data = url
+        const parsed = parseDataUrl(url)
+        data = parsed?.isBase64 ? `data:${parsed.mediaType ?? 'application/octet-stream'};base64,${parsed.data}` : url
       } else {
         // Omit fetch so Electron's net.request redirect handler follows 3xx hops with SSRF checks.
         const downloaded = await downloadImageAsBase64(url, { signal })

@@ -94,4 +94,22 @@ describe('painting delivery and output ownership', () => {
     await discardUnreferencedEntry(deps, output.id)
     expect(fileEntryService.getById(output.id).cleanupPolicy).toBe('manual')
   })
+
+  it('preserves double-colon custom model IDs under the provider prefix during receipt creation and completion', () => {
+    const customExpected = {
+      providerId: 'custom',
+      modelId: createUniqueModelId('custom', 'tenant::image'),
+      prompt: 'a fox'
+    }
+    const painting = paintingService.create({
+      providerId: 'custom',
+      modelId: 'tenant::image',
+      prompt: 'a fox',
+      files: { input: [], output: [] }
+    })
+    expect(painting.modelId).toBe('custom::tenant::image')
+    const output = file()
+    paintingService.completeGeneration(painting.id, customExpected, [output.id])
+    expect(paintingService.getById(painting.id).files.output).toEqual([output.id])
+  })
 })

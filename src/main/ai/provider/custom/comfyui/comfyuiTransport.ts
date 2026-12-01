@@ -603,7 +603,7 @@ class ComfyuiTransport implements ImageGenerationTransport {
             })
           }
           const buffer = Buffer.from(await response.arrayBuffer())
-          const contentType = response.headers.get('content-type') || 'image/png'
+          const contentType = response.headers.get('content-type')?.split(';')[0]?.trim() || 'image/png'
           return `data:${contentType};base64,${buffer.toString('base64')}`
         }
       )
