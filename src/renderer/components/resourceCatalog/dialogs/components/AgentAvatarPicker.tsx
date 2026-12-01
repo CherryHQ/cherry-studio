@@ -46,31 +46,39 @@ export function AgentAvatarPicker({
   const save = async (intent: InputFor<'agent.set_avatar'>['avatar'] | File, keepOpen = false) => {
     const id = agentId
     const session = sessionRef.current
+
     if (session.pending) return
     session.pending = true
     setPending(true)
+
     try {
       let avatar: InputFor<'agent.set_avatar'>['avatar']
+
       if (intent instanceof File) {
         const data = await prepareAvatarImage(intent, () => session.active)
+
         if (!data) return
         avatar = { kind: 'image', data }
       } else {
         avatar = intent
       }
+
       if (!session.active) return
       await ipcApi.request('agent.set_avatar', { agentId: id, avatar })
       await invalidate([`/agents/${id}`, '/agents'])
+
       if (!session.active) return
       if (!keepOpen) setOpen(false)
       if (onChanged) {
         const data = await dataApiService.get(`/agents/${id}`)
+
         if (session.active) onChanged({ avatarSrc: data.avatarSrc, emoji: data.configuration?.avatar ?? '🤖' })
       }
     } catch (error: any) {
       if (session.active) toast.error(error.message)
     } finally {
       session.pending = false
+
       if (session.active) setPending(false)
     }
   }

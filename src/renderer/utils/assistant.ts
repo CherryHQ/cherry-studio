@@ -7,5 +7,6 @@ import { isFunctionCallingModel } from '@shared/utils/model'
  */
 export function isSupportedToolUse(model: Model | undefined) {
   if (!model) return false
+
   return isFunctionCallingModel(model)
 }

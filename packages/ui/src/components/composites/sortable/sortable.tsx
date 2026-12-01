@@ -34,10 +34,12 @@ function createPlugins({ screenReaderInstructions, announcements }: SortableAcce
           : undefined,
       dragend: ({ operation: { source }, canceled }) => {
         if (!source) return undefined
+
         return (canceled ? announcements.onDragCancel : announcements.onDragEnd)({ activeId: source.id })
       }
     }
   }
+
   const configured = Accessibility.configure(options)
 
   return (defaults) => defaults.map((plugin) => (plugin === Accessibility ? configured : plugin))
@@ -140,6 +142,7 @@ function Sortable<T>({
     () =>
       previewIds?.flatMap((id) => {
         const item = itemById.get(id)
+
         return item === undefined ? [] : [item]
       }) ?? items,
     [itemById, items, previewIds]
@@ -163,11 +166,13 @@ function Sortable<T>({
     if (manager.dragOperation.controller?.signal.aborted) return
 
     const { source, target } = event.operation
+
     if (!source || !target || source.id === target.id) return
 
     const order = latestPreviewIds.current ?? itemIds
     const fromIndex = order.indexOf(source.id)
     const toIndex = order.indexOf(target.id)
+
     // The dragged row left `items` before the first dragover, e.g. the queue drained it.
     if (fromIndex === -1 || toIndex === -1) return
 
@@ -185,14 +190,17 @@ function Sortable<T>({
 
     if (canceled) {
       customOnDragCancel?.()
+
       return
     }
 
     customOnDragEnd?.()
+
     // Commit what the list shows: auto-scroll can carry the rows out from under the pointer before the drop.
     if (source && order) {
       const oldIndex = itemIds.indexOf(source.id)
       const newIndex = order.filter((id) => itemById.has(id)).indexOf(source.id)
+
       if (oldIndex !== newIndex) {
         onSortEnd({ oldIndex, newIndex })
       }
@@ -231,6 +239,7 @@ function Sortable<T>({
         style={{ ...listStyle, gap }}>
         {orderedItems.map((item, index) => {
           const id = getId(item)
+
           return (
             <SortableItem
               key={id}
@@ -255,6 +264,7 @@ function Sortable<T>({
           <DragOverlay>
             {(source) => {
               const item = itemById.get(source.id)
+
               return item === undefined ? null : (
                 <ItemRenderer item={item} renderItem={renderItem} itemStyle={itemStyle} dragOverlay />
               )

@@ -10,6 +10,7 @@ export const AutonomousTurnOriginSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('background-work') }),
   z.strictObject({ kind: z.literal('native-turn') })
 ])
+
 export type AutonomousTurnOrigin = z.infer<typeof AutonomousTurnOriginSchema>
 
 /** Live, per-message explanation for a runtime-started assistant turn. Shared cache, like the

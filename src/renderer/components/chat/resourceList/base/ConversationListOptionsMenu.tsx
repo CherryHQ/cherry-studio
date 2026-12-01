@@ -75,6 +75,7 @@ export function ConversationListOptionsMenu<TMode extends string>({
   const [open, setOpen] = useState(false)
   const [skipExitAnimation, setSkipExitAnimation] = useState(false)
   const selectedOption = options.find((option) => option.value === mode)
+
   const runAfterMenuClose = (action: () => void) => {
     setOpen(false)
     window.setTimeout(action, 0)

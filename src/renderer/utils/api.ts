@@ -25,11 +25,14 @@ export {
 export function formatVertexApiHost(input: { apiHost?: string; project: string; location: string }): string {
   const { apiHost, project, location } = input
   const trimmedHost = withoutTrailingSlash(trim(apiHost ?? ''))
+
   if (!trimmedHost || isBareVertexApiHost(trimmedHost)) {
     const host =
       location === 'global' ? 'https://aiplatform.googleapis.com' : `https://${location}-aiplatform.googleapis.com`
+
     return `${formatApiHost(host)}/projects/${project}/locations/${location}`
   }
+
   return formatApiHost(trimmedHost)
 }
 
@@ -44,12 +47,15 @@ export function validateApiHost(apiHost: string): boolean {
   if (!apiHost || !trim(apiHost)) {
     return true
   }
+
   try {
     const url = new URL(trim(apiHost))
+
     // 验证协议是否为 http 或 https
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
       return false
     }
+
     return true
   } catch {
     return false

@@ -20,6 +20,7 @@ export function useSortedSupportedProviders({
     const filtered = prependedProviders?.length
       ? [...prependedProviders, ...filterProviders(providers)]
       : filterProviders(providers)
+
     const entries = new Map(Object.entries(currentToolState.providers))
     return filtered
       .map((provider, index) => ({
@@ -31,8 +32,11 @@ export function useSortedSupportedProviders({
         if (a.sortIndex !== undefined && b.sortIndex !== undefined && a.sortIndex !== b.sortIndex) {
           return a.sortIndex - b.sortIndex
         }
+
         if (a.sortIndex !== undefined && b.sortIndex === undefined) return -1
+
         if (a.sortIndex === undefined && b.sortIndex !== undefined) return 1
+
         return a.index - b.index
       })
       .map(({ provider }) => provider)

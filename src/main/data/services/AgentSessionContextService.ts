@@ -78,6 +78,7 @@ class AgentSessionContextService {
         claudeCodeReplay[key] =
           !Object.hasOwn(claudeCodeReplay, key) || isDeepStrictEqual(claudeCodeReplay[key], state) ? state : 'ambiguous'
       }
+
       tx.update(contexts)
         .set({ checkpointMapping: { ...context.checkpoint, claudeCodeReplay } })
         .where(eq(contexts.id, context.id))
@@ -99,13 +100,16 @@ class AgentSessionContextService {
 
   saveRootProjectionTx(tx: DbOrTx, sessionId: string, checkpoint: RootProjectionCheckpoint): void {
     const context = tx.select().from(contexts).where(eq(contexts.id, checkpoint.contextId)).get()
+
     if (context?.sessionId !== sessionId) throw new Error('Projection belongs to another session')
     const removed = new Set([...(context.checkpointMapping?.root?.removed ?? []), ...checkpoint.root.removed])
+
     const root = {
       ...checkpoint.root,
       sources: Object.fromEntries(Object.entries(checkpoint.root.sources).filter(([id]) => !removed.has(id))),
       removed: [...removed]
     }
+
     tx.update(contexts)
       .set({ checkpointMapping: { ...context.checkpointMapping, root } })
       .where(eq(contexts.id, context.id))
@@ -114,10 +118,13 @@ class AgentSessionContextService {
 
   removeRootMessagesTx(tx: DbOrTx, sessionId: string, messageIds: readonly string[]): void {
     const removedMessages = new Set(messageIds)
+
     for (const context of tx.select().from(contexts).where(eq(contexts.sessionId, sessionId)).all()) {
       const root = context.checkpointMapping?.root
+
       if (!root) continue
       const deleted = Object.keys(root.sources).filter((id) => removedMessages.has(root.sources[id].messageId))
+
       if (!deleted.length) continue
       this.saveRootProjectionTx(tx, sessionId, {
         contextId: context.id,
@@ -162,6 +169,7 @@ class AgentSessionContextService {
       )
       .limit(2)
       .all()
+
     return rows.length === 1 ? rows[0].context : undefined
   }
 
@@ -217,19 +225,24 @@ class AgentSessionContextService {
   child(parentContextId: string, nativeThreadId: string, toolCallId: string, name: string): AgentSessionContextRow {
     return application.get('DbService').withWriteTx((tx) => {
       const parent = tx.select().from(contexts).where(eq(contexts.id, parentContextId)).get()
+
       if (!parent) throw new Error('Parent context is unavailable')
+
       const found = tx
         .select()
         .from(contexts)
         .where(and(eq(contexts.parentContextId, parentContextId), eq(contexts.nativeThreadId, nativeThreadId)))
         .get()
+
       if (found) return found
       const parentSession = tx.select().from(sessions).where(eq(sessions.id, parent.sessionId)).get()!
+
       const sessionId = agentSessionService.createChildArchiveTx(
         tx,
         parentSession.ownerSessionId ?? parent.sessionId,
         name
       )
+
       return tx
         .insert(contexts)
         .values({
@@ -313,8 +326,10 @@ class AgentSessionContextService {
       >
   ): AgentSessionContextRow {
     this.backendTx(tx, binding.backendId)
+
     if (!binding.anchorMessageId) throw new Error('Branch anchor is required')
     const nativeId = binding.nativeThreadId
+
     const existing = nativeId
       ? tx
           .select()
@@ -328,11 +343,14 @@ class AgentSessionContextService {
           )
           .get()
       : undefined
+
     if (existing) {
       if (existing.anchorMessageId && existing.anchorMessageId !== binding.anchorMessageId)
         throw new Error('Native context already belongs to another branch')
+
       return tx.update(contexts).set(binding).where(eq(contexts.id, existing.id)).returning().get()
     }
+
     return tx.insert(contexts).values(binding).returning().get()
   }
 
@@ -381,6 +399,7 @@ class AgentSessionContextService {
     checkpointMapping: NonNullable<AgentSessionCheckpoints['fork']>
   ): void {
     const context = this.branchTx(tx, sessionId, getAgentSessionHead(tx, sessionId)!)
+
     if (context?.nativeThreadId !== nativeId) throw new Error('Native edit identity does not match the selected branch')
     tx.update(contexts)
       .set({
@@ -394,8 +413,10 @@ class AgentSessionContextService {
 
   confirmBranchTx(tx: DbOrTx, contextId: string, sessionId: string, messageId: string, nativeId: string): void {
     const binding = this.contextTx(tx, contextId)
+
     if (binding.sessionId !== sessionId || this.branchTx(tx, sessionId, messageId)?.id !== contextId)
       throw new Error('Native output belongs to another branch')
+
     if (binding.nativeThreadId !== nativeId) throw new Error('Native context identity cannot change')
     tx.update(contexts).set({ nativeThreadId: nativeId, bindingState: 'bound' }).where(eq(contexts.id, contextId)).run()
   }
@@ -408,6 +429,7 @@ class AgentSessionContextService {
     const parsed = locatorSchema.parse(locator)
     if (parsed.kind === 'local') throw new Error('A local backend requires a provider')
     const existing = tx.select().from(backends).where(eq(backends.locator, parsed)).get()
+
     return existing ?? tx.insert(backends).values({ locator: parsed, state }).returning().get()
   }
 
@@ -429,7 +451,9 @@ class AgentSessionContextService {
 
   backendTx(tx: DbOrTx, id: string): AgentRuntimeBackendRow {
     const row = tx.select().from(backends).where(eq(backends.id, id)).get()
+
     if (!row) throw new Error('Runtime backend does not exist')
+
     return { ...row, locator: locatorSchema.parse(row.locator) }
   }
 
@@ -446,7 +470,9 @@ class AgentSessionContextService {
 
   contextTx(tx: DbOrTx, id: string): AgentSessionContextRow {
     const row = tx.select().from(contexts).where(eq(contexts.id, id)).get()
+
     if (!row) throw new Error('Native context does not exist')
+
     return row
   }
 
@@ -456,11 +482,14 @@ class AgentSessionContextService {
 
   bindContext(id: string, nativeThreadId: string): AgentSessionContextRow {
     if (!nativeThreadId.trim()) throw new Error('Native thread identity is empty')
+
     return application.get('DbService').withWriteTx((tx) => {
       const row = this.contextTx(tx, id)
+
       if (row.nativeThreadId && row.nativeThreadId !== nativeThreadId) {
         throw new Error('Native context identity cannot change')
       }
+
       return tx
         .update(contexts)
         .set({ nativeThreadId, bindingState: 'bound', updatedAt: Date.now() })

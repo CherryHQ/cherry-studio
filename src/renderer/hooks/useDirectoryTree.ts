@@ -28,6 +28,7 @@ export function useDirectoryTree(
 ): UseDirectoryTreeResult {
   const inputs = useRef({ rootPath, options, onMutation })
   inputs.current = { rootPath, options, onMutation }
+
   const session = useMemo(
     () =>
       rootPath
@@ -37,6 +38,7 @@ export function useDirectoryTree(
         : undefined,
     [rootPath]
   )
+
   const previous = useRef(session)
   useLayoutEffect(() => {
     if (previous.current !== session) previous.current?.dispose()

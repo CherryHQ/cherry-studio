@@ -43,6 +43,7 @@ export function createCustomParamsFetch(
   const serializedCustomParams = JSON.stringify(customParams) ?? '{}'
   const cacheKey = chatCompletions ? `chat:${serializedCustomParams}` : serializedCustomParams
   let cachedByParams = customParamsFetchCache.get(innerFetch)
+
   if (!cachedByParams) {
     cachedByParams = new Map()
     customParamsFetchCache.set(innerFetch, cachedByParams)
@@ -58,10 +59,12 @@ export function createCustomParamsFetch(
   // SAFETY: Parsed JSON is consumed only as an object-spread source, which also accepts scalar roots.
   // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- A top-level toJSON may return scalar JSON; preserve the existing spread semantics.
   const customParamsSnapshot = JSON.parse(serializedCustomParams) as Record<string, unknown>
+
   const wrappedFetch: typeof globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method?.toUpperCase() === 'POST' && typeof init.body === 'string') {
       if (!hasCustomParams && !init.body.includes('"max_tokens"')) return innerFetch(input, init)
       let body: JSONValue
+
       try {
         body = JSON.parse(init.body)
       } catch {
@@ -88,6 +91,7 @@ export function createCustomParamsFetch(
 
   if (cachedByParams.size >= CUSTOM_PARAMS_FETCH_CACHE_SIZE) {
     const oldestKey = cachedByParams.keys().next().value
+
     if (oldestKey !== undefined) cachedByParams.delete(oldestKey)
   }
   cachedByParams.set(cacheKey, wrappedFetch)

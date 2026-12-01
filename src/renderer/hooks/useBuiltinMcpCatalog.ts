@@ -16,6 +16,7 @@ export function useBuiltinMcpCatalog() {
   const { trigger: installPreset } = useMutation('POST', '/mcp-servers/install-preset', { refresh: ['/mcp-servers'] })
   const pending = useRef(new Map<string, Promise<McpServer>>())
   const [adding, setAdding] = useState<ReadonlySet<string>>(() => new Set())
+
   const findInstalled = useCallback(
     (preset: McpServerPreset) =>
       mcpServers.find((server) => server.name === preset.name && server.installSource === 'builtin'),
@@ -23,13 +24,16 @@ export function useBuiltinMcpCatalog() {
   )
   const install = (preset: McpServerPreset, activate: boolean): Promise<McpServer> => {
     const running = pending.current.get(preset.name)
+
     if (running) return running
     const task = installPreset({ body: { name: preset.name, activate } }).finally(() => {
       pending.current.delete(preset.name)
       setAdding(new Set(pending.current.keys()))
     })
+
     pending.current.set(preset.name, task)
     setAdding(new Set(pending.current.keys()))
+
     return task
   }
   // Featured: ready to use without configuration and not installed yet.

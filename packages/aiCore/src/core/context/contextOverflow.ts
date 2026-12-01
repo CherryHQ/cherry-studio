@@ -8,6 +8,7 @@ export function isContextOverflowError(error: unknown): boolean {
   if (APICallError.isInstance(error)) {
     if (error.statusCode !== undefined && error.statusCode !== 400) return false
     let data = ''
+
     try {
       data = JSON.stringify(error.data) ?? ''
     } catch {
@@ -32,5 +33,6 @@ export function isContextOverflowError(error: unknown): boolean {
       .join('\n')
   }
   if (/rate[_ -]?limit|too many requests|quota|billing|invalid[_ ]api[_ ]key|authentication/i.test(text)) return false
+
   return isContextOverflowMessage(text)
 }

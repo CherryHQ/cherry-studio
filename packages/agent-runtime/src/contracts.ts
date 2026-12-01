@@ -1,17 +1,25 @@
 import type { DynamicToolUIPart, UIMessage } from 'ai'
 
 declare const identity: unique symbol
+
 export type RuntimeId<K extends string> = string & { readonly [identity]: K }
+
 export type BackendId = RuntimeId<'backend'>
+
 export type ThreadId = RuntimeId<'thread'>
+
 export type InputId = RuntimeId<'input'>
+
 export type ItemId = RuntimeId<'item'>
+
 export type SubagentId = RuntimeId<'subagent'>
+
 export type NativeInputId = RuntimeId<'native-input'>
 
 /** Restore an opaque ID at a validated storage or transport boundary. */
 export function runtimeId<K extends string>(value: string): RuntimeId<K> {
   if (!value.trim()) throw new TypeError('Runtime IDs must not be empty')
+
   return value as RuntimeId<K>
 }
 
@@ -19,10 +27,12 @@ export interface Thread {
   readonly backendId: BackendId
   readonly id: ThreadId
 }
+
 export interface ItemRef {
   readonly session: Thread
   readonly id: ItemId
 }
+
 export interface NativeInputRef {
   readonly session: Thread
   readonly id: NativeInputId
@@ -31,15 +41,19 @@ export interface InputDraft {
   readonly inputId: InputId
   readonly text: string
 }
+
 export interface RuntimeError {
   readonly operation: string
   readonly code: string
   readonly message: string
 }
+
 export type OperationResult<T> =
   | { readonly status: 'confirmed'; readonly value: T }
   | { readonly status: 'rejected' | 'unsupported' | 'unknown'; readonly error: RuntimeError }
+
 export type InputFact = 'accepted' | 'queued' | 'dispatch-started' | 'locally-handled' | 'placed'
+
 export type SubmitResult =
   | {
       readonly status: 'acknowledged'
@@ -69,7 +83,9 @@ export type LookupInput = (
 ) => Promise<ProductInputState | undefined>
 export type InputLookup = { readonly found: false } | { readonly found: true; readonly input: ProductInputState }
 export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue }
+
 export type Completeness = 'partial' | 'complete' | 'unknown'
+
 /** One native conversation message; tools and their results remain in its ordered parts. */
 /** Observation result payloads are immutable snapshots; delivery containers are isolated per observer. */
 export type RuntimeMessage = UIMessage<{
@@ -77,6 +93,7 @@ export type RuntimeMessage = UIMessage<{
   inputId?: InputId
   error?: RuntimeError
 }>
+
 export interface Subagent {
   /** Stable within the parent's observed relationships, across child inputs and runs. */
   readonly id: SubagentId
@@ -85,10 +102,12 @@ export interface Subagent {
   /** Evidenced creation call, scoped to parent; continuation does not replace it. */
   readonly origin?: { readonly toolCallId: string; readonly description?: string }
 }
+
 export interface Activity {
   readonly state: 'active' | 'idle' | 'unknown'
   readonly modelRetry?: { readonly modelId: string; readonly attempt: number; readonly reason: string }
 }
+
 export type ContextCategoryKey =
   | 'messages'
   | 'system-prompt'
@@ -99,16 +118,19 @@ export type ContextCategoryKey =
   | 'skills'
   | 'agents'
   | 'other'
+
 export interface ContextTokenCount {
   readonly tokens: number
   readonly precision: 'reported' | 'estimated'
 }
+
 export interface ContextCategory extends ContextTokenCount {
   readonly id: string
   readonly key: ContextCategoryKey
   readonly label?: string
   readonly occupancy: 'included' | 'deferred'
 }
+
 export interface ContextResource {
   readonly id: string
   readonly category: ContextCategoryKey
@@ -117,6 +139,7 @@ export interface ContextResource {
   readonly count?: ContextTokenCount
   readonly state?: 'loaded' | 'deferred'
 }
+
 export interface ThreadContextUsage {
   readonly model: string
   readonly revision: string
@@ -128,6 +151,7 @@ export interface ThreadContextUsage {
   readonly breakdown?: { readonly coverage: 'partial' | 'complete'; readonly categories: readonly ContextCategory[] }
   readonly resources?: readonly ContextResource[]
 }
+
 export interface ThreadSnapshot {
   readonly type: 'snapshot'
   readonly contextUsage?: OperationResult<ThreadContextUsage>
@@ -206,6 +230,7 @@ export type ObservationPayload =
   | { readonly type: 'diagnostic'; readonly error: RuntimeError }
   | { readonly type: 'gap'; readonly reason: 'overflow' | 'disconnected' | 'mapping-reset' }
   | { readonly type: 'closed'; readonly reason: 'stopped' | 'released' | 'shutdown' | 'source-lost' | 'consumer-error' }
+
 export type ObservationSink = (event: ObservationPayload) => void | Promise<void>
 /** A live part batch preserves operation order. A reconciliation batch can install or retire sources. */
 export type LivePartInput = NativePartUpdate | Extract<MessageObservation, { type: 'message.parts' }>
@@ -242,6 +267,7 @@ export interface ThreadHandle {
   interrupt?: () => Promise<OperationResult<void>>
   release(): Promise<void>
 }
+
 export interface AgentRuntime {
   open(ref: Thread): Promise<OperationResult<ThreadHandle>>
   shutdown(): Promise<OperationResult<void>>

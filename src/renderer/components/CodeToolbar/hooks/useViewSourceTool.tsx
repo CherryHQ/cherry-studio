@@ -30,6 +30,7 @@ export const useViewSourceTool = ({
     if (viewMode === 'split') return
 
     const canEnterEdit = canEdit && !isStreaming
+
     if (canEnterEdit) {
       registerTool({
         ...TOOL_SPECS.edit,
@@ -60,6 +61,7 @@ export const useViewSourceTool = ({
       tooltip: showingSource ? t('preview.label') : t('preview.source'),
       onClick: () => onViewModeChange(showingSource ? 'special' : 'source')
     })
+
     return () => removeTool(TOOL_SPECS['view-source'].id)
   }, [canEdit, hasSpecialView, isStreaming, onViewModeChange, registerTool, removeTool, t, viewMode])
 }

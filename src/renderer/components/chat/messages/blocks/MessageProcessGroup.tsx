@@ -42,7 +42,9 @@ const PROCESS_CONTENT_CLASS_NAME =
 
 function getApprovalWaitDurationMs(runtimeTiming: MessageRuntimeTiming): number {
   const completedAt = runtimeTiming.completedAt
+
   if (completedAt === undefined) return 0
+
   const intervals = runtimeTiming.spans
     .filter((span) => span.kind === 'approval-wait')
     .map((span) => ({
@@ -55,6 +57,7 @@ function getApprovalWaitDurationMs(runtimeTiming: MessageRuntimeTiming): number 
   let durationMs = 0
   let mergedStart: number | undefined
   let mergedEnd: number | undefined
+
   for (const interval of intervals) {
     if (mergedStart === undefined || mergedEnd === undefined) {
       mergedStart = interval.startedAt
@@ -67,7 +70,9 @@ function getApprovalWaitDurationMs(runtimeTiming: MessageRuntimeTiming): number 
       mergedEnd = interval.completedAt
     }
   }
+
   if (mergedStart !== undefined && mergedEnd !== undefined) durationMs += mergedEnd - mergedStart
+
   return durationMs
 }
 
@@ -95,12 +100,15 @@ const ActiveProcessHeader = React.memo(function ActiveProcessHeader({
   toolItems: ToolRenderItem[]
 }) {
   const { t } = useTranslation()
+
   const effectiveCreatedAt = useMemo(() => {
     if (startedAtMs !== undefined && Number.isFinite(startedAtMs)) {
       return new Date(startedAtMs).toISOString()
     }
+
     return createdAt
   }, [createdAt, startedAtMs])
+
   const elapsedMs = usePlaceholderElapsedMs(true, effectiveCreatedAt, 1000)
   const elapsedText = formatPlaceholderElapsed(elapsedMs, t)
   const summary = t('message.processing').replace(/(?:\.{3}|…)\s*$/u, '')
@@ -130,18 +138,25 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
   }, [previousSyncTarget, setIsExpanded, setPreviousSyncTarget, syncTarget])
   const { anchorRef, withScrollAnchor } = useScrollAnchor<HTMLDivElement>()
   const runtimeTiming = message.stats?.runtimeTiming
+
   const completedElapsedMs = useMemo(() => {
     if (props.phase === 'active') return undefined
+
     if (runtimeTiming?.completedAt !== undefined) {
       const wallClockMs = Math.max(0, runtimeTiming.completedAt - runtimeTiming.startedAt)
+
       return Math.max(0, wallClockMs - getApprovalWaitDurationMs(runtimeTiming))
     }
+
     if (typeof message.stats?.timeCompletionMs === 'number') return message.stats.timeCompletionMs
+
     if (!message.updatedAt) return undefined
 
     const startedAt = Date.parse(message.createdAt)
     const finishedAt = Date.parse(message.updatedAt)
+
     if (!Number.isFinite(startedAt) || !Number.isFinite(finishedAt) || finishedAt < startedAt) return undefined
+
     return finishedAt - startedAt
   }, [message.createdAt, message.stats?.timeCompletionMs, message.updatedAt, props.phase, runtimeTiming])
 

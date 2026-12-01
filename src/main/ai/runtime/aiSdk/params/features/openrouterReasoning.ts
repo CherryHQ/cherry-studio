@@ -24,10 +24,12 @@ function getReplayMetadata(metadata: ProviderMetadata | undefined): ProviderMeta
  */
 function createOpenrouterReasoningMiddleware(): LanguageModelMiddleware {
   const REDACTED_BLOCK = '[REDACTED]'
+
   return {
     specificationVersion: 'v3',
     wrapGenerate: async ({ doGenerate }) => {
       const { content, ...rest } = await doGenerate()
+
       const modifiedContent = content.map((part) => {
         if (part.type === 'reasoning' && part.text.includes(REDACTED_BLOCK)) {
           return {
@@ -35,6 +37,7 @@ function createOpenrouterReasoningMiddleware(): LanguageModelMiddleware {
             text: part.text.replace(REDACTED_BLOCK, '')
           }
         }
+
         return part
       })
       if (!content.some((part) => part.type === 'reasoning' || part.type === 'tool-call')) {

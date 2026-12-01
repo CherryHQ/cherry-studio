@@ -64,6 +64,7 @@ const DEFAULT_IGNORE_PATTERNS: readonly string[] = [
  */
 export function defaultRipgrepGlobArgs(): string[] {
   const args: string[] = []
+
   for (const pattern of DEFAULT_IGNORE_PATTERNS) {
     if (pattern.endsWith('/')) {
       args.push('-g', `!**/${pattern.slice(0, -1)}/**`)
@@ -71,7 +72,9 @@ export function defaultRipgrepGlobArgs(): string[] {
       args.push('-g', `!**/${pattern}`)
     }
   }
+
   args.push('-g', '!**/.git/**')
+
   return args
 }
 
@@ -101,6 +104,7 @@ export interface GitignorePredicate {
 export async function loadGitignorePredicate(rootPath: string): Promise<GitignorePredicate | null> {
   const normalizedRoot = rootPath.replace(/\\/g, '/').replace(/\/+$/, '')
   let raw: string | null = null
+
   try {
     raw = await readFile(path.join(normalizedRoot, '.gitignore'), 'utf8')
   } catch (err) {
@@ -109,6 +113,7 @@ export async function loadGitignorePredicate(rootPath: string): Promise<Gitignor
     // worth logging so a confused operator (or a future incident) can
     // trace why `.gitignore` rules silently stopped applying.
     const code = (err as NodeJS.ErrnoException).code
+
     if (code !== 'ENOENT') {
       logger.warn(`Could not read .gitignore under ${normalizedRoot} (${code ?? 'unknown'})`, err as Error)
     }
@@ -116,20 +121,26 @@ export async function loadGitignorePredicate(rootPath: string): Promise<Gitignor
 
   const rules = [...DEFAULT_IGNORE_PATTERNS, ...(raw ? raw.split(/\r\n|\r|\n/) : []), '.git']
   let ig: Ignore
+
   try {
     ig = ignore()
     ig.add(rules)
   } catch (err) {
     logger.warn(`Failed to parse .gitignore under ${normalizedRoot}`, err as Error)
+
     return null
   }
 
   const predicate = (absPath: string) => {
     const normalized = absPath.replace(/\\/g, '/')
+
     if (normalized === normalizedRoot) return false
+
     if (!normalized.startsWith(`${normalizedRoot}/`)) return false
     const rel = normalized.slice(normalizedRoot.length + 1)
+
     if (!rel) return false
+
     return ig.ignores(rel)
   }
   return Object.assign(predicate, { rules })

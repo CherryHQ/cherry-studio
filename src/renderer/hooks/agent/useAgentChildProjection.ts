@@ -10,7 +10,9 @@ export function useAgentChildProjection(sessionId: string, toolCallId: string | 
     () => ({ kind: 'child' as const, sessionId, toolCallId: toolCallId ?? '' }),
     [sessionId, toolCallId]
   )
+
   const enabled = active && Boolean(toolCallId)
+
   const state = useSyncExternalStore(
     useCallback(
       (listener) => (enabled ? messageProjectionService.subscribe(target, listener) : () => {}),

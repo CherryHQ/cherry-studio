@@ -23,14 +23,17 @@ class ConsentRevokedError extends Error {
 function linkSignals(first: AbortSignal, second?: AbortSignal | null): AbortSignal {
   if (!second) return first
   const anySignals = (AbortSignal as typeof AbortSignal & { any?: (s: AbortSignal[]) => AbortSignal }).any
+
   if (typeof anySignals === 'function') return anySignals.call(AbortSignal, [first, second])
   const controller = new AbortController()
   const abort = () => controller.abort()
+
   if (first.aborted || second.aborted) abort()
   else {
     first.addEventListener('abort', abort, { once: true })
     second.addEventListener('abort', abort, { once: true })
   }
+
   return controller.signal
 }
 
@@ -96,8 +99,10 @@ export class AnalyticsService extends BaseService implements Activatable {
 
     const revokeController = new AbortController()
     this.revokeController = revokeController
+
     const revokedFetch: typeof fetch = async (input, init) => {
       if (revokeController.signal.aborted) throw new ConsentRevokedError()
+
       try {
         return await globalThis.fetch(input, {
           ...init,
@@ -139,18 +144,22 @@ export class AnalyticsService extends BaseService implements Activatable {
     if (this.client) {
       if (!this.desiredEnabled) {
         this.revokeController?.abort()
+
         try {
           const pending = this.client.getQueueSize()
           logger.info('Analytics queue discarded after consent revocation', { pending })
         } catch {
           logger.info('Analytics queue discarded after consent revocation')
         }
+
         await this.client.destroy({ flush: false })
       } else {
         await this.client.destroy()
       }
+
       this.client = null
     }
+
     this.revokeController = null
     logger.info('Analytics service deactivated')
   }

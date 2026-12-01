@@ -8,6 +8,7 @@ import { REMOTE_CONNECT_PATH } from './routes/remote'
  */
 export function isLoopbackAddress(address: string | undefined): boolean {
   if (!address) return true
+
   return address === '::1' || address.startsWith('127.') || address.startsWith('::ffff:127.')
 }
 
@@ -17,6 +18,7 @@ function readRemoteAddress(request: Request): string | undefined {
     ip?: string
     runtime?: { node?: { req?: { socket?: { remoteAddress?: string } } } }
   }
+
   return carrier.ip ?? carrier.runtime?.node?.req?.socket?.remoteAddress
 }
 
@@ -53,7 +55,9 @@ export function screenLanRequest(request: Request, pathname: string): { error: s
   const pairingEnabled = enabled && preferences.get('feature.api_gateway.host') === '0.0.0.0'
   if (pathname === REMOTE_CONNECT_PATH && !pairingEnabled) return { error: 'Forbidden: LAN access is disabled' }
   if (isLoopbackAddress(readRemoteAddress(request))) return undefined
+
   if (!enabled) return { error: 'Forbidden: LAN access is disabled' }
+
   if (
     pairingEnabled &&
     request.method === 'GET' &&

@@ -222,22 +222,27 @@ export async function writeCliConfigFiles<T = void>(
 ): Promise<T | undefined> {
   const allowed = new Set(getCliConfigTargets(cliTool))
   const seen = new Set<CliConfigTarget>()
+
   for (const file of files) {
     if (!allowed.has(file.target)) {
       throw new Error(`${file.target} is not a config file of ${cliTool}`)
     }
+
     if (seen.has(file.target)) {
       throw new Error(`Duplicate config target: ${file.target}`)
     }
+
     seen.add(file.target)
   }
 
   const snapshots: FileSnapshot[] = []
+
   try {
     for (const file of files) {
       const absPath = await resolveWritePath(await resolveTargetPath(file.target))
       const previousContent = await readOrNull(absPath)
       snapshots.push({ absPath, existed: previousContent !== null, previousContent: previousContent ?? '' })
+
       if ('delete' in file) {
         await remove(absPath)
         logger.info(`Deleted ${cliTool} config at ${absPath}`)
@@ -261,6 +266,7 @@ export async function writeCliConfigFiles<T = void>(
         )
       }
     }
+
     throw error
   }
 }

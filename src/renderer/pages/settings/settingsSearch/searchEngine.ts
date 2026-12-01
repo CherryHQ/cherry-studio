@@ -19,7 +19,9 @@ const TIER = {
 } as const
 
 type Tier = (typeof TIER)[keyof typeof TIER]
+
 type MatchLevel = keyof Tier
+
 type Translate = (key: string) => string
 
 // W3C String Searching §§2.2.2–2.2.6: fold case and width without erasing
@@ -38,8 +40,11 @@ const withoutDiacritics = (text: string): string =>
 
 function compareLevels(haystack: string, needle: string): MatchLevel | undefined {
   if (haystack === needle) return 'exact'
+
   if (haystack.startsWith(needle)) return 'prefix'
+
   if (haystack.includes(needle)) return 'substring'
+
   return undefined
 }
 
@@ -57,22 +62,28 @@ function matchLevel(haystack: string, needle: string): MatchLevel | undefined {
   const hSqueezed = normalizedHaystack.replace(/\s+/g, '')
   const nSqueezed = normalizedNeedle.replace(/\s+/g, '')
   if (!nSqueezed) return undefined
+
   return compareLevels(hSqueezed, nSqueezed)
 }
 
 /** Pinyin match (full or initials) against Chinese text; latin-only text never matches here */
 function pinyinMatch(text: string, query: string): boolean {
   const { full, initials } = toPinyinForms(text)
+
   if (!full) return false
   // Same whitespace folding as matchLevel: "dai li" ≡ "daili"
   const q = normalizeText(query).replace(/\s+/g, '')
+
   return full.replace(/\s+/g, '').includes(q) || initials.includes(q)
 }
 
 function scoreField(text: string, query: string, tier: Tier, allowPinyin: boolean): number {
   const level = matchLevel(text, query)
+
   if (level) return tier[level]
+
   if (allowPinyin && pinyinMatch(text, query)) return tier.substring
+
   return 0
 }
 
@@ -85,6 +96,7 @@ function scoreField(text: string, query: string, tier: Tier, allowPinyin: boolea
 function sourceText(tEn: Translate | undefined, key: string): string | undefined {
   if (!tEn) return undefined
   const text = tEn(key)
+
   return text === key ? undefined : text
 }
 
@@ -116,6 +128,7 @@ export function rankEntries(
   tEn?: Translate
 ): SettingsSearchResult[] {
   const trimmed = query.trim()
+
   if (!trimmed || isQueryTooLarge(trimmed)) return []
 
   const candidates: Candidate[] = []
@@ -127,6 +140,7 @@ export function rankEntries(
       scoreField(sectionTitle, trimmed, TIER.section, true),
       scoreField(sourceText(tEn, section.sectionTitleKey) ?? '', trimmed, TIER.alias, false)
     )
+
     if (sectionScore > 0) {
       candidates.push({
         score: sectionScore,
@@ -151,6 +165,7 @@ export function rankEntries(
         scoreField(enDescription ?? '', trimmed, TIER.alias, false),
         ...(entry.aliases?.map((alias) => scoreField(alias, trimmed, TIER.alias, true)) ?? [0])
       )
+
       if (score <= 0) return
 
       candidates.push({

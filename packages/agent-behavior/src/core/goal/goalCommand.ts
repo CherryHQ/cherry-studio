@@ -35,6 +35,7 @@ export const goalCommandDescriptor = {
   subcommands: Object.values(goalActions)
 } as const
 const NUMBER = /^-?\d+(?:\.\d+)?$/
+
 /** As `onOpen` stops a goal there: a goal's rounds need a model that can call tools. */
 const NO_TOOL_CALLING = 'No goal can run here: the current model has no tool calling.'
 
@@ -44,13 +45,16 @@ const NO_TOOL_CALLING = 'No goal can run here: the current model has no tool cal
  */
 function repeated(facts: ConversationFacts, text: string, requestKey: string): Step<GoalNotice> | undefined {
   const key = keys.goalNotice(requestKey)
+
   if (!facts.keysSeen.has(key)) return undefined
   const saved = facts.history.find((entry) => entry.kind === 'record' && entry.key === key)
+
   if (saved?.kind !== 'record' || saved.record.type !== 'goal-notice') return undefined
   const stop = keys.turnStop(requestKey)
   const turn = facts.keysSeen.has(stop) ? stoppedTurn(facts.history, stop) : undefined
   const cause = text.trim().split(/\s+/, 1)[0].toLowerCase() === goalActions.clear ? 'goal-clear' : 'goal-pause'
   const effects: Effect[] = turn === undefined ? [] : [{ type: 'stop-turn', thread: facts.thread, cause, turn }]
+
   return { ops: [], effects, result: saved.record.value }
 }
 
@@ -65,7 +69,9 @@ export function decideGoalCommand(
   requestKey: string
 ): Step<GoalNotice> {
   const again = repeated(facts, text, requestKey)
+
   if (again) return again
+
   const notice = (
     value: string,
     level: GoalNotice['level'] = 'info',
@@ -87,13 +93,16 @@ export function decideGoalCommand(
     ],
     result: { text: value, level }
   })
+
   const write = (next: GoalSnapshot) => goalRecord(facts, next, keys.goalCommand(requestKey))
   const { goalDefaults } = inputs.settings
+
   return refusing(
     () => {
       const input = text.trim()
       const goal = currentGoal(facts.history)
       const usage = () => goalCounts(facts, goal?.id ?? '').usage
+
       if (input === '')
         return notice(
           goal
@@ -103,14 +112,17 @@ export function decideGoalCommand(
       const word = input.split(/\s+/, 1)[0]
       const keyword = word.toLowerCase()
       const value = input.slice(word.length).trim()
+
       if (CONTROL_WORDS.has(keyword) && value === '') {
         const current = requireGoal(facts)
+
         // Only an active, armed goal drives the running turn; otherwise the turn is the person's to keep. Inputs a
         // failed run left are no run: stopping then would withdraw a person's queued message.
         const stopTurn = (cause: 'goal-pause' | 'goal-clear') => {
           if (current.phase !== 'active' || !current.armed || !runActive(facts.live)) return { ops: [], effects: [] }
           const key = keys.turnStop(requestKey)
           const turn = stoppedTurn(facts.history, key)
+
           return {
             ops: [
               {
@@ -126,8 +138,10 @@ export function decideGoalCommand(
         }
         if (keyword === goalActions.pause) {
           if (current.phase === 'complete') throw new GoalError(GOAL_COMPLETE_MESSAGE)
+
           if (current.phase === 'paused') return notice('Goal is already paused.')
           const stop = stopTurn('goal-pause')
+
           return notice(
             'Goal paused.',
             'info',
@@ -137,6 +151,7 @@ export function decideGoalCommand(
         }
         if (keyword === goalActions.clear) {
           const stop = stopTurn('goal-clear')
+
           const tombstone: TxOp = {
             type: 'append-record',
             thread: facts.thread,
@@ -146,13 +161,19 @@ export function decideGoalCommand(
             },
             key: keys.goalCommand(requestKey)
           }
+
           return notice('Goal cleared.', 'info', [tombstone, ...stop.ops], stop.effects)
         }
+
         const next = resumeGoal(current, inputs.now, usage())
+
         if (next === current) return notice('Goal is already active.')
+
         if (inputs.models?.supportsTools === false) throw new GoalError(NO_TOOL_CALLING)
+
         return notice('Goal resumed.', 'info', [write(next), ensureDriver(facts)])
       }
+
       // With no goal to edit, a leading "edit" followed by text is part of a new objective.
       if (keyword === goalActions.edit && (goal || value === '')) {
         const next = editGoal(
@@ -162,6 +183,7 @@ export function decideGoalCommand(
           inputs.now,
           usage()
         )
+
         return notice('Goal objective updated.', 'info', [write(next)])
       }
       if (keyword === goalActions.rounds && NUMBER.test(value)) {
@@ -172,17 +194,22 @@ export function decideGoalCommand(
           inputs.now,
           usage()
         )
+
         return notice(`Round cap set to ${next.maxGoalRounds}.`, 'info', [write(next)])
       }
       if (keyword === goalActions.budget && NUMBER.test(value.replace(/^\$/, ''))) {
         const budget = value.startsWith('$') ? { usd: Number(value.slice(1)) } : { tokens: Number(value) }
         const next = editGoal(requireGoal(facts), { budget }, goalDefaults.maxGoalRoundsCeiling, inputs.now, usage())
+
         return notice('Budget updated.', 'info', [write(next)])
       }
+
       if (goal && goal.phase !== 'complete')
         throw new GoalError('A goal is already set; use /goal edit, /goal pause or /goal clear first.')
+
       if (inputs.models?.supportsTools === false) throw new GoalError(NO_TOOL_CALLING)
       const created = createGoal(keys.goalFromCommand(requestKey), input, goalDefaults, {}, inputs.now)
+
       return notice('Goal created.', 'info', [write(created), ensureDriver(facts)])
     },
     (message) => notice(message, 'error')

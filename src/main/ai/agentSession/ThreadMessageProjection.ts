@@ -24,8 +24,11 @@ import { loggerService } from '@logger'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
 const logger = loggerService.withContext('ThreadMessageProjection')
+
 type Gap = Extract<ObservationPayload, { type: 'gap' }>['reason']
+
 type Closed = Extract<ObservationPayload, { type: 'closed' }>['reason']
+
 interface ProjectionState {
   activity: Activity
   gap?: Gap
@@ -58,6 +61,7 @@ export function projectRuntimeMessage(
           part.state === 'approval-responded' ||
           (part.state === 'output-available' && part.preliminary))
     )
+
   const normalized: CherryUIMessage = {
     id: source.id,
     role: source.role,
@@ -220,6 +224,7 @@ export class ThreadMessageProjection {
     })
     const accepted = this.pending.then(() => {
       const invalidated = new Set(refresh === true ? this.entries.keys() : refresh)
+
       try {
         for (const item of captured) {
           const refreshed =
@@ -272,6 +277,7 @@ export class ThreadMessageProjection {
     let removed: string[] = []
     let order: string[] | undefined
     let orderChanged = false
+
     if (event?.type === 'snapshot') {
       candidates = new Map(event.messages.map((message) => [message.id, message]))
       removed = [...this.entries.keys()].filter((id) => !candidates.has(id))
@@ -285,17 +291,20 @@ export class ThreadMessageProjection {
         orderChanged = removed.length > 0
       } else {
         candidates.set(event.message.id, event.message)
+
         if (event.replaces?.some((ref) => ref.id !== event.message.id && this.entries.has(ref.id))) {
           const replaced = new Set<string>(event.replaces.map((ref) => ref.id))
           replaced.add(event.message.id)
           order = []
           let inserted = false
+
           for (const id of this.entries.keys()) {
             if (replaced.has(id)) {
               if (!inserted) order.push(event.message.id)
               inserted = true
             } else order.push(id)
           }
+
           removed = [...replaced].filter((id) => id !== event.message.id && this.entries.has(id))
           orderChanged = true
         } else orderChanged = !this.entries.has(event.message.id)
@@ -305,10 +314,12 @@ export class ThreadMessageProjection {
     else if (event?.type === 'gap' || event?.type === 'closed') {
       nextState = event.type === 'gap' ? { ...state, gap: event.reason } : { ...state, closed: event.reason }
     }
+
     for (const id of refresh) {
       const source = this.entries.get(id)?.source
       if (source && !candidates.has(id) && event?.type !== 'snapshot') candidates.set(id, source)
     }
+
     // Decorators may throw; commit only after every affected message has been projected.
     const projected = [...candidates.values()].map((source) => {
       const previous = this.entries.get(source.id)
@@ -326,7 +337,9 @@ export class ThreadMessageProjection {
     })
     const changed = projected.some((entry) => entry.view !== this.entries.get(entry.view.id)?.view)
     for (const id of removed) this.entries.delete(id)
+
     for (const entry of projected) this.entries.set(entry.source.id, entry)
+
     if (order) this.entries = new Map(order.map((id) => [id, this.entries.get(id)!]))
     this.state = nextState
     if (changed || orderChanged || !isDeepStrictEqual(state, nextState)) this.view = undefined

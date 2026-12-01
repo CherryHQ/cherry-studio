@@ -59,6 +59,7 @@ const parseTags = (input: string): string[] => {
   const value = input.trim()
   const bare = value.replace(/^\[|\]$/g, '')
   let items: string[]
+
   if (value.startsWith('[') && value.endsWith(']')) {
     try {
       const parsed: unknown = parse(value)
@@ -72,6 +73,7 @@ const parseTags = (input: string): string[] => {
   } else {
     items = bare.split(multitextSeparator)
   }
+
   return items.map((item) => item.trim().replace(/^#/, '')).filter((item) => item !== '')
 }
 
@@ -107,6 +109,7 @@ const convertToTreeData = (files: FileInfo[]): TreeSelectOption[] => {
     isLeaf: false,
     selectable: true
   }
+
   const treeData = [root]
 
   // 记录已创建的节点路径
@@ -145,10 +148,12 @@ const convertToTreeData = (files: FileInfo[]): TreeSelectOption[] => {
 
         // 获取父节点，将当前节点添加到父节点的children中
         const parentNode = pathMap.get(parentPath)
+
         if (parentNode) {
           if (!parentNode.children) {
             parentNode.children = []
           }
+
           parentNode.children.push(node)
         }
 
@@ -182,6 +187,7 @@ const convertToTreeData = (files: FileInfo[]): TreeSelectOption[] => {
     if (!parentNode.children) {
       parentNode.children = []
     }
+
     parentNode.children.push(fileNode)
   }
 
@@ -256,8 +262,10 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
   const handleOk = async () => {
     if (!selectedVault || !currentDirectory?.files) return
     setSubmitting(true)
+
     try {
       let markdown = ''
+
       if (rawContent) {
         markdown = rawContent
       } else if (topic) {
@@ -271,6 +279,7 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
       } else {
         markdown = ''
       }
+
       let content = ''
       if (note.processingMethod !== ObsidianProcessingMethod.NEW_OR_OVERWRITE) {
         content = `\n---\n${markdown}`
@@ -284,21 +293,28 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
           },
           { lineWidth: 0 }
         )
+
         content = `---\n${frontMatter}---\n${markdown}`
       }
+
       if (content === '') {
         toast.error(i18n.t('chat.topics.export.obsidian_export_failed'))
+
         return
       }
+
       await navigator.clipboard.writeText(content)
+
       const success = await exportMarkdownToObsidian({
         ...note,
         destination: selection?.entry,
         vault: selectedVault
       })
+
       if (!success) {
         return
       }
+
       setOpen(false)
       resolve(true)
     } finally {
@@ -324,6 +340,7 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
     // A typed title also names the next new note; an existing file's write mode belongs to that file.
     if (!selection?.note || patch.title !== undefined) setNewNote((previous) => ({ ...previous, ...patch }))
   }
+
   const handleFileSelect = (value: string) => {
     setChosenVault(selectedVault)
     if (value === selection?.entry.path) return
@@ -333,6 +350,7 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
       setSelection({ entry, note: { title: name, processingMethod: ObsidianProcessingMethod.APPEND } })
     } else setSelection(entry ? { entry } : undefined)
   }
+
   const handleVaultChange = (value: string) => {
     setSelection(undefined)
     setChosenVault(value)

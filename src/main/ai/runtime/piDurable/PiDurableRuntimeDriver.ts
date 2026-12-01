@@ -48,6 +48,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Stored checkpoints need both Durable schema validation and the claimed backend/conversation binding check.
   isForkCheckpoint(value: unknown, binding?: Pick<AgentSessionContextRow, 'backendId' | 'nativeThreadId'>): boolean {
     const parsed = DurableForkCheckpointSchema.safeParse(value)
+
     return (
       parsed.success &&
       (!binding ||
@@ -57,6 +58,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
 
   async fork(input: RuntimeForkInput) {
     const checkpoint = DurableForkCheckpointSchema.parse(input.checkpoint)
+
     if (
       input.sourceBackendId !== checkpoint.backendId ||
       !contexts
@@ -74,7 +76,9 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
         import('@earendil-works/pi-durable'),
         import('@earendil-works/chord/context')
       ])
+
       const session = createSession(await openDurableStorage(contexts.backend(checkpoint.backendId)))
+
       try {
         return await forkDurable(session, input)
       } finally {
@@ -86,6 +90,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   async validateSession(session: AgentSessionEntity, opts?: { headless?: boolean }): Promise<void> {
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
     const effectiveModel = opts?.headless ? agent?.model : (session.model ?? agent?.model)
+
     if (!agent || !session.workspace?.path || !effectiveModel)
       throw new Error('Pi Durable requires an agent, workspace and model')
     await prepareAgentSessionWorkspaceDirectory(session)

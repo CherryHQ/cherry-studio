@@ -41,6 +41,7 @@ export function useAgentPromptSuggestion({
   const attempted = useRef<string>(undefined)
   const [dismissedTurn, setDismissedTurn] = useState<string>()
   const [result, setResult] = useState<{ turnKey: string; owner: symbol; text: string }>()
+
   const context = useMemo(() => {
     if (busy || !modelId) return ''
     return JSON.stringify(
@@ -80,6 +81,7 @@ export function useAgentPromptSuggestion({
     if (!target) return
     let cancelled = false
     let requestId: string | undefined
+
     const timer = setTimeout(() => {
       attempted.current = turnKey
       requestId = crypto.randomUUID()
@@ -102,15 +104,18 @@ export function useAgentPromptSuggestion({
         })
         .then(({ text }) => {
           const suggestion = promptSuggestionForDisplay(text)
+
           if (!cancelled && suggestion) {
             setResult({ turnKey, owner, text: suggestion })
           }
         })
         .catch(() => undefined)
     }, 0)
+
     return () => {
       cancelled = true
       clearTimeout(timer)
+
       if (requestId) {
         void ipcApi.request('ai.agent.session.abort_prediction', { sessionId, requestId }).catch(() => undefined)
         void ipcApi.request('ai.text.abort', { requestId }).catch(() => undefined)
@@ -119,5 +124,6 @@ export function useAgentPromptSuggestion({
   }, [context, eligible, replyId, modelId, localModelId, reasoningEffort, sessionId, turnKey, owner])
 
   const dismiss = useCallback(() => setDismissedTurn(turnKey), [turnKey])
+
   return { text: eligible && result?.turnKey === turnKey && result.owner === owner ? result.text : '', dismiss }
 }

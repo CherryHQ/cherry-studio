@@ -46,7 +46,9 @@ const ASSOCIATED_RESULT_PART_TYPES = new Set(['data-error', 'data-imported-statu
 
 function isIgnorableEmptyContentPart(part: CherryMessagePart): boolean {
   if (part.type === 'text') return isEmptyContentPart(part)
+
   if (part.type !== 'reasoning') return false
+
   return part.state !== 'streaming' && isEmptyContentPart(part)
 }
 
@@ -54,11 +56,13 @@ function hasVisibleComposerToken(part: CherryMessagePart): boolean {
   if (part.type !== 'text') return false
   const text = part.text ?? ''
   const composer = readCherryMeta(part)?.composer
+
   if (!composer) return false
 
   return getDisplayComposerTokens(composer).some((token) => {
     if (!token.promptText) return true
     const offset = Math.max(0, Math.min(text.length, token.textOffset))
+
     return text.slice(offset, offset + token.promptText.length) === token.promptText
   })
 }
@@ -67,11 +71,13 @@ function isEmptyContentPart(part: CherryMessagePart): boolean {
   // Narrow on `part.type` itself; an aliased copy would not discriminate the
   // union, which is what previously forced a `part as { text?: string }` cast.
   if (part.type !== 'text' && part.type !== 'reasoning') return false
+
   return !part.text?.trim() && !hasVisibleComposerToken(part)
 }
 
 function isEllipsisOnlyTextPart(part: CherryMessagePart): boolean {
   if (part.type !== 'text') return false
+
   return /^(?:\.{3}|…)$/.test(part.text?.trim() ?? '')
 }
 
@@ -82,9 +88,12 @@ function findAdjacentMeaningfulPart(
 ): CherryMessagePart | undefined {
   for (let index = position + direction; index >= 0 && index < entries.length; index += direction) {
     const part = entries[index].part
+
     if (isHiddenPart(part) || isEmptyContentPart(part) || isEllipsisOnlyTextPart(part)) continue
+
     return part
   }
+
   return undefined
 }
 
@@ -106,7 +115,9 @@ function isProcessFillerText(
   if (!isEllipsisOnlyTextPart(entries[position].part)) return false
 
   const nextPart = findAdjacentMeaningfulPart(entries, position, 1)
+
   if (isProcessContentPart(nextPart)) return true
+
   if (nextPart || !holdTrailingLiveCandidate) return false
 
   return isProcessContentPart(findAdjacentMeaningfulPart(entries, position, -1))
@@ -119,6 +130,7 @@ function getPartToolName(part: CherryMessagePart): string {
 function isReportToolPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part)) return false
   const toolName = getPartToolName(part)
+
   return toolName === REPORT_ARTIFACTS_TOOL_NAME || toolName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
 }
 
@@ -136,11 +148,13 @@ function isInlineResultToolPart(part: CherryMessagePart): boolean {
 
 function isVisibleReasoningPart(part: CherryMessagePart): boolean {
   if (part.type !== 'reasoning') return false
+
   return part.state === 'streaming' || isReasoningMessagePart(part)
 }
 
 export function isProcessToolPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part) || isReportToolPart(part)) return false
+
   return !isAskUserQuestionPart(part) && !isInlineResultToolPart(part)
 }
 
@@ -215,12 +229,14 @@ export function projectLiveMessageParts(
 export function findOpenTextTailIndex(entries: readonly PartEntry[]): number | null {
   for (let position = entries.length - 1; position >= 0; position--) {
     const entry = entries[position]
+
     if (isHiddenPart(entry.part)) continue
 
     // Narrow on the part itself, not an aliased `type`, so `state` is typed.
     if (entry.part.type === 'text') {
       return entry.part.state === 'streaming' ? entry.index : null
     }
+
     return entry.part.type === 'data-code' ? entry.index : null
   }
 

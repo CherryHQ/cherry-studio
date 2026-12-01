@@ -8,6 +8,7 @@ import { IpcError } from '@shared/ipc/errors/IpcError'
 /** Main coalesces subscription clicks across windows and signs in when required. */
 export async function startCherryCloudSubscription(): Promise<void> {
   cacheService.setPersist('ui.cherry_cloud.subscribe_prompt_seen', true)
+
   try {
     await ipcApi.request('cherry_cloud.subscription.start')
   } catch (error) {

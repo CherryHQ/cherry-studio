@@ -25,6 +25,7 @@ export const useChannels = (filter: { type?: AgentChannelType; agentId?: string 
     query: type || agentId ? { type, agentId } : undefined,
     swrOptions: { keepPreviousData: false }
   })
+
   useDataChange('/agent-channels', () => void refetch())
   const channels = data ?? (EMPTY_CHANNELS as AgentChannelEntity[])
 
@@ -33,10 +34,12 @@ export const useChannels = (filter: { type?: AgentChannelType; agentId?: string 
       try {
         const channel = await ipcApi.request('channel.create', channelData)
         await mutate()
+
         return channel
       } catch (err) {
         logger.error('Failed to create channel', err as Error)
         toast.error(formatErrorMessageWithPrefix(err, t('agent.channels.createError')))
+
         return null
       }
     },
@@ -48,10 +51,12 @@ export const useChannels = (filter: { type?: AgentChannelType; agentId?: string 
       try {
         const channel = await ipcApi.request('channel.update', { channelId: id, updates })
         await mutate()
+
         return channel
       } catch (err) {
         logger.error('Failed to update channel', err as Error)
         toast.error(formatErrorMessageWithPrefix(err, t('agent.channels.updateError')))
+
         return null
       }
     },

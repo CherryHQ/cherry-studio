@@ -9,6 +9,7 @@ import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/fil
 export function resolveHermesHome(env: NodeJS.ProcessEnv): AbsoluteFilePath {
   const override = getEnvironmentValue(env, 'HERMES_HOME')?.trim()
   if (override) return AbsoluteFilePathSchema.parse(path.resolve(override))
+
   return AbsoluteFilePathSchema.parse(application.getPath('external.hermes.default_home'))
 }
 
@@ -20,5 +21,6 @@ let pinnedHome: Promise<AbsoluteFilePath> | null = null
  */
 export function getHermesHome(): Promise<AbsoluteFilePath> {
   pinnedHome ??= getRawShellEnv().then(resolveHermesHome)
+
   return pinnedHome
 }

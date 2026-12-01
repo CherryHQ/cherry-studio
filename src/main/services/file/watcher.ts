@@ -102,6 +102,7 @@ class DirectoryWatcherImpl implements DirectoryWatcher {
    */
   private parseChokidarPath(raw: string): AbsoluteFilePath | null {
     const result = AbsoluteFilePathSchema.safeParse(raw)
+
     return result.success ? result.data : null
   }
 
@@ -134,19 +135,24 @@ class DirectoryWatcherImpl implements DirectoryWatcher {
   private handle(ev: { kind: 'add' | 'addDir' | 'unlink' | 'unlinkDir' | 'change'; path: string }): void {
     if (this.closed) return
     const path = this.parseChokidarPath(ev.path)
+
     if (!path) {
       logger.warn('chokidar emitted a path that does not satisfy AbsoluteFilePathSchema', { path: ev.path })
+
       return
     }
+
     if (ev.kind === 'add' || ev.kind === 'unlink') {
       const presence = ev.kind === 'add' ? 'present' : 'missing'
       danglingCache.onFsEvent(path, presence, 'watcher')
     }
+
     this.emitter.fire({ kind: ev.kind, path })
   }
 
   onEvent(listener: WatcherListener): () => void {
     const subscription = this.emitter.event(listener)
+
     return () => subscription.dispose()
   }
 

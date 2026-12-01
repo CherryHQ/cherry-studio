@@ -11,6 +11,7 @@ const AssistantHistoryRecords = lazy(() => import('./AssistantHistoryRecords'))
 
 function HistoryRecordsLoading({ toolbarLeading }: { toolbarLeading?: ReactNode }) {
   const { t } = useTranslation()
+
   return (
     <div className="flex min-w-0 flex-1 flex-col">
       {toolbarLeading && <div className="flex h-11 shrink-0 items-center px-2">{toolbarLeading}</div>}

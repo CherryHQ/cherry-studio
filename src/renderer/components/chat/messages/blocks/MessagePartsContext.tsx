@@ -22,6 +22,7 @@ export const PartsContext = createContext<MessagePartRows | null>(null)
 
 type PartsMap = MessagePartRows | null
 const EMPTY_MESSAGE_PARTS: CherryMessagePart[] = []
+
 interface MessagePartsScopeValue {
   messageId: string
   parts: CherryMessagePart[]
@@ -109,10 +110,13 @@ export function useMessagePartsScopeId(): string | undefined {
 /** Parse a block/part ID into messageId and part index. */
 export function parseBlockId(blockId: string): { messageId: string; index: number } | null {
   const lastBlockDash = blockId.lastIndexOf('-block-')
+
   if (lastBlockDash === -1) return null
   const messageId = blockId.slice(0, lastBlockDash)
   const index = parseInt(blockId.slice(lastBlockDash + 7), 10)
+
   if (isNaN(index)) return null
+
   return { messageId, index }
 }
 
@@ -122,6 +126,7 @@ export function parseBlockId(blockId: string): { messageId: string; index: numbe
  */
 export function useMessageParts(messageId: string): CherryMessagePart[] {
   const scope = use(MessagePartsScopeContext)
+
   if (scope?.messageId === messageId) return scope.parts
 
   // React's `use` API may be called conditionally. Scoped message consumers
@@ -141,19 +146,24 @@ export function resolvePartFromParts(
 ): { part: CherryMessagePart; messageId: string; index: number } | null {
   // Try block format first (existing parseBlockId handles ${msgId}-block-${i})
   let parsed = parseBlockId(partId)
+
   // Also try part format: ${msgId}-part-${i}
   if (!parsed) {
     const lastPartDash = partId.lastIndexOf('-part-')
+
     if (lastPartDash !== -1) {
       const messageId = partId.slice(0, lastPartDash)
       const index = parseInt(partId.slice(lastPartDash + 6), 10)
+
       if (!isNaN(index)) {
         parsed = { messageId, index }
       }
     }
   }
+
   if (!parsed) return null
   const parts = messagePartsAt(partsMap, parsed.messageId)
   if (!parts || parsed.index >= parts.length) return null
+
   return { part: parts[parsed.index], messageId: parsed.messageId, index: parsed.index }
 }

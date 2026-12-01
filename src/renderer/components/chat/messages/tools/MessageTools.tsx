@@ -20,7 +20,9 @@ const DEDICATED_AGENT_SERVERS = new Set(['cherry-tools', 'agent-memory'])
 
 function rendersThroughChooseTool(toolResponse: McpToolResponse | NormalToolResponse): boolean {
   const tool = toolResponse.tool
+
   if (tool.type !== 'mcp' || getAutomationReplKind(tool)) return true
+
   return (
     DEDICATED_AGENT_SERVERS.has((tool as McpTool).serverId) &&
     canRenderMessageToolResponse(toolResponse as NormalToolResponse)
@@ -29,8 +31,11 @@ function rendersThroughChooseTool(toolResponse: McpToolResponse | NormalToolResp
 
 export function canRenderMessageTool(toolResponse: McpToolResponse | NormalToolResponse) {
   if (isReportArtifactsToolResponse(toolResponse)) return false
+
   if (isChannelAuthQrToolResponse(toolResponse)) return true
+
   if (toolResponse.tool.type === 'mcp' && !rendersThroughChooseTool(toolResponse)) return true
+
   return canRenderMessageToolResponse(toolResponse as NormalToolResponse)
 }
 

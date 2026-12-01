@@ -44,11 +44,13 @@ const logger = loggerService.withContext('ClaudeCodeRuntimeDriver')
 function getChangedRebuildFacts(baseline: ConnectionConfig, fresh: ConnectionConfig): string[] {
   const baselineFacts = baseline.rebuildFactFingerprints
   const freshFacts = fresh.rebuildFactFingerprints
+
   if (!baselineFacts || !freshFacts) return ['unknown']
 
   const changedFacts = [...new Set([...Object.keys(baselineFacts), ...Object.keys(freshFacts)])]
     .filter((name) => baselineFacts[name] !== freshFacts[name])
     .sort()
+
   return changedFacts.length > 0 ? changedFacts : ['unknown']
 }
 
@@ -79,9 +81,11 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       this.input.headless === true,
       this.input.permissionModeOverride
     )
+
     if (!request) {
       throw new Error(`Unable to build Claude Code query options for agent session ${this.input.sessionId}`)
     }
+
     this.connectionConfig = request.connectionConfig
     this.approvalEmitter = request.settings.approvalEmitter
     this.assistantFileToolsEnabled = Boolean(request.settings.mcpServers?.['assistant-files'])
@@ -96,10 +100,12 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
 
     const traceEnv = await this.prepareTraceEnv()
     const coldProcessDiagnostics = createClaudeCodeProcessDiagnostics()
+
     const options: Options = {
       ...request.options,
       ...claudeBranchQueryIdentity(this.context, storedResume ?? undefined)
     }
+
     if (traceEnv) options.env = { ...request.options.env, ...traceEnv }
     options.abortController = this.abortController
     options.spawnClaudeCodeProcess = createSpawnClaudeCodeProcess(coldProcessDiagnostics)
@@ -117,6 +123,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       knowledgeBaseIds: request.knowledgeBaseIds,
       notificationContext: request.notificationContext
     })
+
     this.parkedQuery = consumedWarmQuery
 
     // A matching warm process may have selected a different rotated key when
@@ -153,7 +160,9 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       () => this.reconcileOnce(input),
       () => this.reconcileOnce(input)
     )
+
     this.reconcileChain = run.catch(() => undefined)
+
     return run
   }
 
@@ -172,31 +181,40 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       input.headless === true,
       input.permissionModeOverride
     )
+
     if (!derived.ok) return 'invalid'
     const baseline = this.connectionConfig
+
     // A connection without its materialized baseline cannot prove what the subprocess serves.
     if (!baseline) return 'rebuild'
 
     const fresh = derived.config
     let patched = false
+
     // Apply the live tool-policy facts BEFORE the rebuild verdict, mid-turn included: the SDK applies
     // a permission-mode change from the next tool call without interrupting the running turn.
     if (!toolPolicyFactsEqual(baseline.live.toolPolicy, fresh.live.toolPolicy)) {
       try {
         const agent = agentService.getAgent(this.input.agentId)
+
         if (!agent) return 'invalid'
         const permissionMode = fresh.live.toolPolicy.permissionMode ?? 'default'
+
         if (baseline.live.toolPolicy.permissionMode !== fresh.live.toolPolicy.permissionMode) {
           const changed = await this.handle.claude.setPermissionMode(permissionMode)
+
           if (changed.status !== 'confirmed') throw new Error(changed.error.message)
           // Approval must use the confirmed mode while the tool catalog is refreshing.
           this.toolPolicySnapshot?.setPermissionMode(fresh.live.toolPolicy.permissionMode ?? undefined)
         }
+
         await this.toolPolicySnapshot?.update(agent)
       } catch (error) {
         logger.warn('Live tool-policy apply failed during reconcile', { sessionId: this.input.sessionId, error })
+
         return 'failed'
       }
+
       this.connectionConfig = { ...baseline, live: fresh.live }
       patched = true
     }
@@ -208,8 +226,10 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
         baselineSignature: baseline.rebuildSignature.slice(0, 12),
         freshSignature: fresh.rebuildSignature.slice(0, 12)
       })
+
       return 'rebuild'
     }
+
     return patched ? 'patched' : 'current'
   }
 
@@ -230,9 +250,11 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
   async validateSession(session: AgentSessionEntity): Promise<void> {
     await application.get('ClaudeCodeBinaryService').ensureExecutable()
     const cwd = session.workspace?.path
+
     if (!cwd) {
       throw new AgentSessionWorkspaceError(`Agent session ${session.id} has no workspace configured`)
     }
+
     await prepareClaudeCodeWorkspaceDirectory(session)
   }
 

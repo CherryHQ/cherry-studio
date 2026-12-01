@@ -16,6 +16,7 @@ export type {
   BuiltinToolBypassApproval,
   BuiltinToolPolicyEntry
 } from './builtinToolPolicyRegistry'
+
 export { CHERRY_MCP_SERVER } from './builtinToolPolicyRegistry'
 
 /** Auto-approval never authorizes another unattended delegation hop. */
@@ -24,6 +25,7 @@ export function resolveDelegationApproval(
   interaction: ToolGuardInteractionState
 ): 'allow' | 'ask' | 'deny' {
   if (interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable') return 'deny'
+
   return mode === 'auto' || mode === 'bypassPermissions' ? 'allow' : 'ask'
 }
 
@@ -44,6 +46,7 @@ export function listBuiltinToolPolicies(query: BuiltinToolPolicyQuery = {}): Bui
     ...BUILTIN_TOOL_POLICY_ENTRIES,
     ...Array.from(query.mountedServers ?? []).flatMap((server) => MOUNTED_TOOL_POLICY_PROVIDERS.get(server)?.() ?? [])
   ]
+
   return entries.filter(
     (entry) =>
       (query.approval === undefined || entry.approval === query.approval) &&
@@ -72,8 +75,10 @@ export function findBuiltinToolPolicy(
     const policy = MOUNTED_TOOL_POLICY_PROVIDERS.get(server)?.().find(
       (candidate) => toMcpRuntimeName(candidate) === runtimeName
     )
+
     if (policy) return policy
   }
+
   return undefined
 }
 

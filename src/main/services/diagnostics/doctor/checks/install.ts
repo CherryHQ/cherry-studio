@@ -21,7 +21,9 @@ import { defineDoctorCheck, type DoctorProbeOutcome } from '../types'
 
 function versionChannel(version: string): UpgradeChannel {
   if (version.includes(`-${UpgradeChannel.BETA}.`)) return UpgradeChannel.BETA
+
   if (version.includes(`-${UpgradeChannel.RC}.`)) return UpgradeChannel.RC
+
   return UpgradeChannel.LATEST
 }
 
@@ -35,6 +37,7 @@ export const installArchitectureMatch = defineDoctorCheck({
   id: 'install-architecture-match',
   async run() {
     if (!app.runningUnderARM64Translation) return { status: 'pass' }
+
     return {
       status: 'warn',
       attribution: 'user-fixable',
@@ -55,11 +58,13 @@ export const installVersionChannel = defineDoctorCheck({
   id: 'install-version-channel',
   async run() {
     const preferences = application.get('PreferenceService')
+
     if (!preferences.get('app.dist.test_plan.enabled')) return { status: 'pass' }
 
     const version = app.getVersion()
     const runningChannel = versionChannel(version)
     const selectedChannel = preferences.get('app.dist.test_plan.channel')
+
     if (runningChannel === UpgradeChannel.LATEST || runningChannel === selectedChannel) return { status: 'pass' }
 
     return {
@@ -82,7 +87,9 @@ export const installUpdateAvailable = defineDoctorCheck({
   id: 'install-update-available',
   async run() {
     const update = await application.get('AppUpdaterService').queryUpdateAvailability()
+
     if (update.status === 'current') return { status: 'pass' }
+
     if (update.status === 'unsupported')
       return {
         status: 'warn',
@@ -92,6 +99,7 @@ export const installUpdateAvailable = defineDoctorCheck({
       }
 
     const runningVersion = update.currentVersion
+
     return {
       status: 'warn',
       attribution: 'user-fixable',
@@ -115,6 +123,7 @@ export const installNativeModules = defineDoctorCheck({
   async run() {
     try {
       loadNativeCaptureBackend()
+
       return { status: 'pass' }
     } catch (error) {
       return {

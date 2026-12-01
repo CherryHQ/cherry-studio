@@ -19,6 +19,7 @@ try {
     ? new Set(Object.values(collectChangeScope({ base: values.base }, cwd).paths).flat())
     : undefined
   const changesets = await readChangesets(cwd)
+
   const violations = changesets.flatMap(({ id, releases }) => {
     const file = `.changeset/${id}.md`
     return releases.flatMap(({ name }) => {
@@ -35,6 +36,7 @@ try {
       return []
     })
   })
+
   if (violations.length) {
     throw new Error(
       `${violations.join('\n')}\nRemove invalid package entries; use an empty changeset when no package release is needed.`

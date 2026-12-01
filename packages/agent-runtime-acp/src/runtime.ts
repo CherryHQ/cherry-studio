@@ -99,6 +99,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
   const owners = new Map<string, Owner>()
   const opening = new Map<string, Promise<{ owner: Owner; handle?: AcpThreadHandle<true> }>>()
   const callbacks = options.callbacks ?? {}
+
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Host permission callbacks and queued projection work can throw arbitrary values; forward their original identity to the host reporter.
   const report = (error: unknown) => {
     try {
@@ -114,6 +115,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       report(error)
       lose(owner, 'projection-failed')
     })
+
     return owner.work
   }
 
@@ -122,6 +124,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     owner.lost = true
     owner.desktop?.close()
     owner.active?.permissions.abort()
+
     if (owner.active) {
       owner.projection?.publish({
         type: 'input.changed',
@@ -181,41 +184,53 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     const owner = owners.get(params.sessionId)
     const prompt = owner?.active
     const cancelled: RequestPermissionResponse = { outcome: { outcome: 'cancelled' } }
+
     if (!owner || !prompt || !callbacks.permission || owner.lost || state !== 'running') return cancelled
     const lifetime = AbortSignal.any([signal, stopping.signal, prompt.permissions.signal])
+
     try {
       const answer = await untilAborted(
         () => callbacks.permission!(params, { thread: owner.thread, signal: lifetime }),
         lifetime
       )
+
       if (lifetime.aborted || owner.active !== prompt) return cancelled
       const outcome = answer.outcome
+
       if (outcome.outcome === 'selected' && !params.options.some((option) => option.optionId === outcome.optionId)) {
         report(new Error('Permission selection was not offered by the agent'))
+
         return cancelled
       }
+
       return answer
     } catch (error) {
       if (!lifetime.aborted) report(error)
+
       return cancelled
     }
   }
 
   async function start(): Promise<AcpAgent> {
     if (state !== 'running') throw new Error('Runtime is shutting down')
+
     if (starting) return starting
     starting = (async () => {
       lease = await options.connect()
+
       if (state !== 'running') throw new Error('Runtime is shutting down')
       transport.signal.throwIfAborted()
       function host<P extends object, R>(handler: (params: P, context: AcpHostContext) => Promise<R>) {
         return (params: P, { signal }: { signal: AbortSignal }): Promise<R> => {
           const sessionId = 'sessionId' in params ? params.sessionId : undefined
+
           if (typeof sessionId !== 'string') throw RequestError.invalidParams(undefined, 'Callback requires a session')
           const owner = owners.get(sessionId)
+
           if (!owner || owner.lost) throw RequestError.sessionNotFound(sessionId)
           if (state !== 'running') throw RequestError.invalidParams(undefined, 'Runtime is shutting down')
           const lifetime = AbortSignal.any([signal, stopping.signal])
+
           return untilAborted(() => handler(params, { thread: owner.thread, signal: lifetime }), lifetime)
         }
       }
@@ -263,11 +278,13 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       capabilities = agent.response.agentCapabilities
       return agent
     })()
+
     return starting
   }
 
   async function operation<T>(name: string, work: () => Promise<T>): Promise<OperationResult<T>> {
     if (state !== 'running') return unavailable(name, 'runtime-closed', 'rejected')
+
     try {
       return { status: 'confirmed', value: await work() }
     } catch (error) {
@@ -290,13 +307,16 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       work: Promise.resolve(),
       lost: false
     }
+
     owners.set(sessionId, owner)
+
     return owner
   }
 
   function validateConfiguration(config: NewSessionRequest): void {
     if (config.additionalDirectories?.length && !capabilities?.sessionCapabilities?.additionalDirectories)
       throw new Error('Agent does not support additional directories')
+
     for (const server of config.mcpServers) {
       if ('type' in server && server.type === 'http' && !capabilities?.mcpCapabilities?.http)
         throw new Error('Agent does not support HTTP MCP')
@@ -337,6 +357,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       done: result.promise,
       settle: result.resolve
     }
+
     owner.active = prompt
     owner.inputs?.add(input.inputId)
     projection?.boundary()
@@ -353,6 +374,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       async ({ response, usage }) => {
         await enqueue(owner, async () => {
           if (owner.lost) return
+
           if (typeof response.stopReason !== 'string' || !Object.hasOwn(stopOutcomes, response.stopReason))
             throw new Error('Invalid ACP stop reason')
           projection?.rememberPrompt(input.inputId, response)
@@ -374,6 +396,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
         await enqueue(owner, async () => {
           if (owner.lost || connection?.signal.aborted || !(error instanceof RequestError)) {
             lose(owner, 'source-lost')
+
             return
           }
           await projection?.finish('unknown')
@@ -432,6 +455,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     function observe(create: () => Observation): Promise<OperationResult<Observation>> {
       if (!available()) return Promise.resolve(unavailable('observe', 'access-closed', 'rejected'))
       const raw = create()
+
       const observation: Observation = {
         drain: () => raw.drain(),
         stop: async () => {
@@ -440,8 +464,10 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
           owner.observations.delete(observation)
         }
       }
+
       observations.add(observation)
       owner.observations.add(observation)
+
       return Promise.resolve({ status: 'confirmed', value: observation })
     }
     function startPrompt(input: AcpInputDraft) {
@@ -519,6 +545,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
           observe(() =>
             projection.feed.observeCaptured(sink, (event, delivery) => {
               const update = event.type === 'gap' || event.type === 'closed' ? undefined : projection.publishing
+
               return {
                 value: {
                   revision: projection.revision,
@@ -657,6 +684,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       throw new AcpControlError('rejected', 'backend-mismatch', 'Invalid backend')
     if (state !== 'running') throw new AcpControlError('rejected', 'runtime-closed', 'Runtime is shutting down')
     let pending = opening.get(thread.id)
+
     if (!pending) {
       const live = owners.get(thread.id)
       if (live) return { owner: live, handle: live.desktop ? desktopAccess(live) : undefined }
@@ -683,6 +711,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       })()
       opening.set(thread.id, pending)
     }
+
     try {
       return await pending
     } finally {
@@ -695,9 +724,11 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     initialize: () => operation('initialize', async () => structuredClone((await start()).response)),
     authenticate: async (methodId) => {
       const ready = await operation('authenticate', start)
+
       if (ready.status !== 'confirmed') return ready
       if (!ready.value.response.authMethods?.some((method) => method.id === methodId))
         return unavailable('authenticate', 'unsupported-authentication', 'unsupported')
+
       return operation('authenticate', async () => {
         await ready.value.authenticate(methodId)
       })
@@ -706,12 +737,14 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     open: (thread) => operation('open', async () => archiveAccess((await open(thread)).owner)),
     shutdown: () => {
       if (state === 'stopped') return Promise.resolve({ status: 'confirmed', value: undefined })
+
       if (shutdownAttempt) return shutdownAttempt
       state = 'stopping'
       stopping.abort()
       shutdownAttempt = (async (): Promise<OperationResult<void>> => {
         try {
           if (starting && !lease) await deadline(starting.catch(report))
+
           if (connection && !connection.signal.aborted) {
             await deadline(
               Promise.all(
@@ -725,7 +758,9 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
             ).catch(report)
             disconnect()
           }
+
           if (lease) await deadline(lease.closeAndJoin())
+
           if (starting) await deadline(starting.catch(report))
           await deadline(Promise.allSettled([creating, ...opening.values()]))
           for (const owner of owners.values()) {
@@ -733,12 +768,14 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
             await owner.projection?.close()
             owner.projection?.feed.close('shutdown')
           }
+
           await deadline(
             Promise.all(
               [...owners.values()].flatMap((owner) => [...owner.observations].map((observation) => observation.drain()))
             )
           )
           state = 'stopped'
+
           return { status: 'confirmed', value: undefined }
         } catch (error) {
           return { status: 'unknown', error: failure('shutdown', 'unconfirmed-termination', error) }
@@ -746,6 +783,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
           shutdownAttempt = undefined
         }
       })()
+
       return shutdownAttempt
     }
   }

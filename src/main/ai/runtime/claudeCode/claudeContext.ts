@@ -53,6 +53,7 @@ export function reserveClaudeBranchTx(
   const backendId = contexts.branchTx(tx, sessionId, anchor)?.backendId ?? sourceBackendId
   if (!backendId || contexts.backendTx(tx, backendId).locator.kind !== 'claude-code')
     throw new Error('Claude edit requires an existing native backend')
+
   return contexts.reserveBranchTx(tx, {
     sessionId,
     backendId,

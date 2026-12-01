@@ -6,6 +6,7 @@ export {
   diffAssistantUpdate,
   initialAssistantFormState
 } from './assistantForm'
+
 export {
   type AutoConfigCatalogs,
   type AutoConfigDraft,

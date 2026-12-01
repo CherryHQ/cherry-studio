@@ -119,6 +119,7 @@ const AgentSessionMessages = ({
   const sessionCreatedAt = session?.createdAt ?? session?.updatedAt ?? FALLBACK_TIMESTAMP
   const sessionLastActivityAt = session?.lastActivityAt ?? sessionCreatedAt
   const sessionUpdatedAt = session?.updatedAt ?? session?.createdAt ?? FALLBACK_TIMESTAMP
+
   const assistantProfile = useMemo(
     () =>
       activeAgent
@@ -133,15 +134,19 @@ const AgentSessionMessages = ({
         : undefined,
     [activeAgent]
   )
+
   const backgroundTaskAnchorMessageId = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const message = messages[index]
+
       if (message?.role !== 'assistant') continue
       const parts = messagePartsAt(partsByMessageId, message.id) ?? message.parts ?? []
       if (parts.length > 0 || message.metadata?.status === 'pending') return message.id
     }
+
     return undefined
   }, [messages, partsByMessageId])
+
   const messageTail = useMemo(
     () =>
       backgroundTaskAnchorMessageId
@@ -166,13 +171,16 @@ const AgentSessionMessages = ({
     }),
     [sessionTopicId, sessionAssistantId, sessionName, sessionLastActivityAt, sessionCreatedAt, sessionUpdatedAt]
   )
+
   const diagnosticReport = useMemo(() => ({ location: 'agent' }), [])
 
   const messageIds = useStableStringArray(messages.map((message) => message.id))
+
   const afterMessages = useMemo(
     () => <AgentPendingAttachments key={sessionId} sessionId={sessionId} messageIds={messageIds} />,
     [messageIds, sessionId]
   )
+
   const messageList = useAgentMessageListProviderValue({
     topic: derivedTopic,
     projectionTarget: target,

@@ -98,6 +98,7 @@ export type AgentSessionMessageStoredData = Omit<MessageData, 'parts'> & {
 }
 
 export type AgentSessionMessageRow = typeof agentSessionMessageTable.$inferSelect
+
 export type InsertAgentSessionMessageRow = typeof agentSessionMessageTable.$inferInsert
 
 /** One ordered body part of an agent-session message. */
@@ -150,6 +151,7 @@ export type AgentSessionToolOutputRow = typeof agentSessionToolOutputTable.$infe
 export type InsertAgentSessionToolOutputRow = typeof agentSessionToolOutputTable.$inferInsert
 
 export const AGENT_SESSION_MESSAGE_INSERT_TRIGGER_NAME = 'agent_session_message_ai'
+
 export const AGENT_SESSION_MESSAGE_INSERT_TRIGGER_SQL = `CREATE TRIGGER ${AGENT_SESSION_MESSAGE_INSERT_TRIGGER_NAME} AFTER INSERT ON agent_session_message BEGIN
   UPDATE agent_session_message SET
     fts_rowid = (SELECT COALESCE(MAX(fts_rowid), 0) + 1 FROM agent_session_message)

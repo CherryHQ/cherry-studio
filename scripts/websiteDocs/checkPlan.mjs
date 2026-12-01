@@ -18,13 +18,16 @@ import { head } from './github.mjs'
 export async function checkPlan(side, revision) {
   if (!Object.hasOwn(repositories, side)) throw new Error('Invalid documentation side')
   const work = scratch()
+
   try {
     const remote = (key) => `https://github.com/${repositories[key]}.git`
     fetchRevision(work.repo, remote(side), sha(revision))
     const plan = validatePlan(JSON.parse(git(work.repo, ['show', `${revision}:${planPath}`]).toString()))
+
     if (plan.destination !== side || contentTree(work.repo, revision, side) !== plan.result)
       throw new Error('PR content does not match its synchronization plan')
     const current = {}
+
     for (const key of Object.keys(repositories)) {
       const main = sha(await head(key))
       // Avoid reusing shallow metadata from earlier fetches.
@@ -36,6 +39,7 @@ export async function checkPlan(side, revision) {
         mainWork.close()
       }
     }
+
     assertCurrentPlan(plan, current)
   } finally {
     work.close()

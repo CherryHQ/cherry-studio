@@ -41,6 +41,7 @@ export const PaintingImageAddButton: FC = () => {
       return
     }
     setSelecting(true)
+
     try {
       const imported = await downloadImages([source], { showProxyWarning: true })
       if (imported.length) {
@@ -56,11 +57,13 @@ export const PaintingImageAddButton: FC = () => {
   const pickImages = useCallback(async () => {
     if (selecting) return
     setSelecting(true)
+
     try {
       const picked = await window.api.file.select({
         properties: ['openFile', 'multiSelections'],
         filters: [{ name: 'Images', extensions: extensions.map((ext) => ext.replace(/^\./, '')) }]
       })
+
       if (picked?.length) {
         setFiles((current) => [...current, ...toComposerAttachments(picked)])
       }

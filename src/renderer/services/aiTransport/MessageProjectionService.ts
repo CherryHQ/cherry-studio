@@ -16,10 +16,12 @@ import { ProjectionRowLayout, type RowPart } from './ProjectionRowLayout'
 import { toolResultService } from './ToolResultService'
 
 const logger = loggerService.withContext('MessageProjectionService')
+
 export interface ProjectionSnapshot {
   view: MessageProjectionView | null
   error?: string
 }
+
 const EMPTY: ProjectionSnapshot = Object.freeze({ view: null })
 
 interface LiveRow {
@@ -135,6 +137,7 @@ export class MessageProjectionService {
   private entry(target: ProjectionTarget): Entry {
     const id = key(target)
     let entry = this.entries.get(id)
+
     if (!entry) {
       entry = {
         state: EMPTY,
@@ -184,6 +187,7 @@ export class MessageProjectionService {
   private notify(entry: Entry, state: ProjectionSnapshot): void {
     if (entry.state.view === state.view && entry.state.error === state.error) return
     entry.state = state
+
     for (const listener of entry.listeners) {
       try {
         listener()
@@ -363,6 +367,7 @@ export class MessageProjectionService {
     let loading = false
     let pending: ProjectionNotification[] = []
     let overflow = false
+
     const detach = (id: string) => {
       if (id)
         void ipcApi
@@ -372,6 +377,7 @@ export class MessageProjectionService {
     const apply = (update: ProjectionNotification): boolean => {
       if (update.kind === 'source-changed') {
         void attach()
+
         return false
       }
       const current = entry.state.view
@@ -397,11 +403,13 @@ export class MessageProjectionService {
         )
           return true
         void attach()
+
         return false
       }
       const next = current && applyMessageProjectionUpdate(this.materialize(current, entry), update)
       if (!next) {
         void attach()
+
         return false
       }
       entry.revision = next.revision
@@ -412,6 +420,7 @@ export class MessageProjectionService {
       notifyParts?.()
       return true
     }
+
     const attach = async () => {
       if (disposed || loading) return
       detach(subscriptionId)
@@ -421,10 +430,13 @@ export class MessageProjectionService {
       pending = []
       overflow = false
       loading = true
+
       try {
         const view = await ipcApi.request('ai.projection.attach', { target, subscriptionId: generation })
+
         if (disposed || subscriptionId !== generation) return
         loading = false
+
         if (view && view.kind !== target.kind) throw new Error('Projection owner mismatch')
         entry.revision = view?.revision ?? 0
         const notifyParts = indexParts(view)
@@ -434,10 +446,13 @@ export class MessageProjectionService {
         notifyParts()
         if (overflow) {
           void attach()
+
           return
         }
+
         const buffered = pending
         pending = []
+
         for (const update of buffered) if (!apply(update)) break
       } catch (error) {
         if (disposed || subscriptionId !== generation) return
@@ -446,17 +461,21 @@ export class MessageProjectionService {
         logger.warn('Projection attach failed', { error })
       }
     }
+
     const off = ipcApi.on('ai.projection.changed', (event) => {
       if (disposed || event.subscriptionId !== subscriptionId) return
+
       if (loading) {
         if (overflow) return
         pending.push(event.update)
+
         if (pending.length > 100) {
           pending = []
           overflow = true
         }
       } else apply(event.update)
     })
+
     entry.stop = () => {
       disposed = true
       off()
@@ -466,6 +485,7 @@ export class MessageProjectionService {
       detailOwner?.release()
       detailOwner = undefined
     }
+
     void attach()
   }
 

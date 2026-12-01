@@ -37,7 +37,9 @@ export function useTabSelfVisuals({
 
   useEffect(() => {
     if (!currentTabId || !updateTab || !currentTab) return
+
     if (preserveVisuals) return
+
     if (
       routePrefix &&
       currentTab.url !== routePrefix &&

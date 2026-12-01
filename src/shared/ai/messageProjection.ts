@@ -44,6 +44,7 @@ export interface TopicProjectionState {
 }
 
 export type ProjectionState = ChildProjectionState | TopicProjectionState
+
 export type MessageProjectionView<S extends ProjectionState = ProjectionState> = S & {
   revision: number
   messages: readonly CherryUIMessage[]
@@ -224,6 +225,7 @@ export function applyMessageProjectionUpdate<S extends ProjectionState>(
   update: StructuralProjectionUpdate<S>
 ): MessageProjectionView<S> | undefined {
   if (update.revision <= view.revision) return view
+
   if (update.kind !== view.kind || update.revision !== view.revision + 1) return undefined
   const messages = new Map(view.messages.map((message) => [message.id, message]))
   let changed = false
@@ -236,10 +238,12 @@ export function applyMessageProjectionUpdate<S extends ProjectionState>(
       const parts = patch.message.parts.map((part, index) =>
         isEqual(before?.parts[index], part) ? before!.parts[index] : part
       )
+
       messages.set(patch.message.id, { ...patch.message, parts })
     } else if (patch.type === 'append') {
       const message = messages.get(patch.messageId)
       const part = message?.parts[patch.part]
+
       if (!message || !part || (part.type !== 'text' && part.type !== 'reasoning')) return undefined
       const parts = message.parts.slice()
       parts[patch.part] = { ...part, text: part.text + patch.text }

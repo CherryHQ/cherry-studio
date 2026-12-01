@@ -93,12 +93,14 @@ export function readGatewayRequest(config: MessageConfig) {
   const asClientError = (error: unknown): Error & { status: number } => {
     const err = (error instanceof Error ? error : new Error(String(error))) as Error & { status: number }
     err.status = 400
+
     return err
   }
 
   // 1. Resolve the external "providerId:apiModelId" address from Gemini's URL-path
   // override or the request body, then map it to the internal model id.
   const modelString = config.modelString ?? ('model' in params ? (params as { model?: string }).model : undefined)
+
   if (!modelString || typeof modelString !== 'string') {
     throw asClientError(new Error('Request is missing a "model" field'))
   }
@@ -117,11 +119,15 @@ export function readGatewayRequest(config: MessageConfig) {
       : null
   const reasoning = ReasoningEffortOptionSchema.safeParse(reasoningHeader ?? config.defaultReasoningEffort)
   const tier = ServiceTierSelectionSchema.safeParse(tierHeader ?? undefined)
+
   if ((reasoningHeader && !reasoning.success) || (tierHeader && !tier.success))
     throw asClientError(new Error('Invalid internal Agent request options'))
   const selections: Omit<AssistantTurnOptions, 'fastMode'> = {}
+
   if (reasoning.success) selections.reasoningEffort = reasoning.data
+
   if (tier.success) selections.serviceTier = tier.data
+
   const turnOptions = {
     ...selections,
     fastMode:
@@ -174,6 +180,7 @@ export async function resolveGatewayRequest(
     continuation?.source.endpointType ??
       (isInternalAnthropicAgentRequest ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES : undefined)
   )
+
   const model =
     endpoint.endpointType && endpoint.endpointType !== resolvedAddress.model.endpointTypes?.[0]
       ? { ...resolvedAddress.model, endpointTypes: [endpoint.endpointType] }

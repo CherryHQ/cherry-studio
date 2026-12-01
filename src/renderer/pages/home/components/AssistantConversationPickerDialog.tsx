@@ -57,6 +57,7 @@ export function AssistantConversationPickerDialog({
   const [createInitialName, setCreateInitialName] = useState('')
   const [activeTab, setActiveTab] = useState<AssistantPickerTab | null>(null)
   const [filterOpen, setFilterOpen] = useState(false)
+
   const { trigger: createAssistant, isLoading: isCreatingAssistant } = useMutation('POST', '/assistants', {
     refresh: ['/assistants']
   })
@@ -163,6 +164,7 @@ export function AssistantConversationPickerDialog({
     { value: 'mine', label: t('library.title') },
     { value: 'catalog', label: t('assistants.presets.title') }
   ]
+
   const toolbar = (
     <Popover open={filterOpen} onOpenChange={setFilterOpen}>
       <PopoverTrigger asChild>

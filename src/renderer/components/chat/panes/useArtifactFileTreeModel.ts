@@ -17,9 +17,11 @@ const logger = loggerService.withContext('useArtifactFileTreeModel')
 const ARTIFACT_TREE_INITIAL_MAX_DEPTH = 1
 const ARTIFACT_FILE_SEARCH_DEBOUNCE_MS = 200
 const ARTIFACT_FILE_SEARCH_MAX_ENTRIES = 200
+
 const WORKSPACE_TREE_OPTIONS: DirectoryTreeOptions = {
   maxDepth: ARTIFACT_TREE_INITIAL_MAX_DEPTH
 }
+
 export const ARTIFACT_MISSING_WORKSPACE_TREE_OPTIONS: DirectoryTreeOptions = {
   maxDepth: ARTIFACT_TREE_INITIAL_MAX_DEPTH,
   watchMissingRoot: true
@@ -29,6 +31,7 @@ const stripWorkspaceRootId = (ids: ReadonlySet<string>): ReadonlySet<string> => 
   if (!ids.has(WORKSPACE_ROOT_ID)) return ids
   const next = new Set(ids)
   next.delete(WORKSPACE_ROOT_ID)
+
   return next
 }
 
@@ -47,6 +50,7 @@ function projectArtifactTree(root: TreeDirRoot | null, workspacePath: string | u
   if (!root || !workspacePath) return []
 
   const rootName = getPathBasename(workspacePath)
+
   const rootNode: FileTreeNode = {
     id: WORKSPACE_ROOT_ID,
     name: rootName || workspacePath,
@@ -54,24 +58,30 @@ function projectArtifactTree(root: TreeDirRoot | null, workspacePath: string | u
     path: WORKSPACE_ROOT_ID,
     children: projectChildren(root, '')
   }
+
   return [rootNode]
 }
 
 function projectChildren(dir: TreeDir, parentRelPath: string): FileTreeNode[] {
   const out: FileTreeNode[] = []
+
   for (const child of Object.values(dir.children)) {
     out.push(projectTreeNode(child, parentRelPath))
   }
+
   out.sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1
+
     return a.name.localeCompare(b.name)
   })
+
   return out
 }
 
 function projectTreeNode(node: TreeNode, parentRelPath: string): FileTreeNode {
   const relPath = parentRelPath ? `${parentRelPath}/${node.basename}` : node.basename
   const path = joinPath(WORKSPACE_ROOT_ID, relPath)
+
   if (node.isTreeDir()) {
     return {
       id: relPath,
@@ -81,12 +91,14 @@ function projectTreeNode(node: TreeNode, parentRelPath: string): FileTreeNode {
       children: projectChildren(node, relPath)
     }
   }
+
   return { id: relPath, name: node.basename, kind: 'file', path }
 }
 
 function sortFileTreeNodes(nodes: FileTreeNode[]): FileTreeNode[] {
   return nodes.sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1
+
     return a.name.localeCompare(b.name)
   })
 }
@@ -96,20 +108,25 @@ function mergeFileTreeNodeLists(
   extraNodes: readonly FileTreeNode[]
 ): FileTreeNode[] {
   const merged = new Map<string, FileTreeNode>()
+
   for (const node of baseNodes) {
     merged.set(node.id, node)
   }
+
   for (const node of extraNodes) {
     const existing = merged.get(node.id)
+
     if (!existing || existing.kind !== 'folder' || node.kind !== 'folder') {
       merged.set(node.id, node)
       continue
     }
+
     merged.set(node.id, {
       ...existing,
       children: mergeFileTreeNodeLists(existing.children ?? [], node.children ?? [])
     })
   }
+
   return sortFileTreeNodes(Array.from(merged.values()))
 }
 
@@ -127,13 +144,17 @@ function mergeLazyChildren(
 
 function indexFileTreeNodes(nodes: readonly FileTreeNode[]): Map<string, FileTreeNode> {
   const result = new Map<string, FileTreeNode>()
+
   const visit = (currentNodes: readonly FileTreeNode[]) => {
     for (const node of currentNodes) {
       result.set(node.id, node)
+
       if (node.children?.length) visit(node.children)
     }
   }
+
   visit(nodes)
+
   return result
 }
 
@@ -142,6 +163,7 @@ function projectDirectoryEntries(
   entries: Array<{ path: string; isDirectory: boolean }>
 ): FileTreeNode[] {
   const rootName = getPathBasename(workspacePath)
+
   const rootNode: FileTreeNode = {
     id: WORKSPACE_ROOT_ID,
     name: rootName || workspacePath,
@@ -154,15 +176,18 @@ function projectDirectoryEntries(
 
   for (const entry of entries) {
     const relativePath = normalizeArtifactPaneFilePath(workspacePath, entry.path)
+
     if (!relativePath) continue
 
     let parent = rootNode
     const segments = relativePath.split('/').filter(Boolean)
+
     for (let index = 0; index < segments.length; index += 1) {
       const id = segments.slice(0, index + 1).join('/')
       const isLast = index === segments.length - 1
       const kind: FileTreeNode['kind'] = isLast && !entry.isDirectory ? 'file' : 'folder'
       const existing = nodesById.get(id)
+
       if (existing) {
         if (existing.kind === 'folder') parent = existing
         continue
@@ -175,14 +200,17 @@ function projectDirectoryEntries(
         path: joinPath(WORKSPACE_ROOT_ID, id),
         children: kind === 'folder' ? [] : undefined
       }
+
       parent.children = parent.children ? [...parent.children, node] : [node]
       nodesById.set(id, node)
+
       if (node.kind === 'folder') parent = node
     }
   }
 
   const sortChildren = (node: FileTreeNode): FileTreeNode => {
     if (node.kind !== 'folder') return node
+
     return {
       ...node,
       children: sortFileTreeNodes((node.children ?? []).map(sortChildren))
@@ -208,6 +236,7 @@ const useWorkspaceFileTree = (path: string | undefined, watchMissingRoot: boolea
 
   const tree = useMemo(() => {
     void version
+
     return projectArtifactTree(root, path)
   }, [root, version, path])
 
@@ -238,6 +267,7 @@ function useArtifactFileSearch(workspacePath: string | undefined, searchKeyword:
       maxEntries: ARTIFACT_FILE_SEARCH_MAX_ENTRIES,
       searchPattern: trimmedSearch
     })
+
     if (generation !== searchGenerationRef.current) return
     setSearchTree(projectDirectoryEntries(workspacePath, entries))
   }, [searchKeyword, workspacePath])
@@ -246,6 +276,7 @@ function useArtifactFileSearch(workspacePath: string | undefined, searchKeyword:
     searchGenerationRef.current = undefined
     if (!workspacePath || !searchKeyword.trim()) {
       setSearchTree(null)
+
       return
     }
     const timeout = setTimeout(() => {
@@ -350,6 +381,7 @@ export function isSelectableFileNode(
   selectedFile: string | null
 ): boolean {
   if (!selectedFile) return false
+
   return nodeById.get(selectedFile)?.kind === 'file'
 }
 
@@ -457,6 +489,7 @@ export function useArtifactFileTreeModel({
   }, [refreshRoot, refreshChildren, refreshSearch])
   const searchableTree = useMemo(() => {
     if (!trimmedFileSearch || !searchTree) return displayTree
+
     return mergeFileTreeNodeLists(displayTree, searchTree)
   }, [displayTree, searchTree, trimmedFileSearch])
 
@@ -467,18 +500,23 @@ export function useArtifactFileTreeModel({
   useEffect(() => {
     if (!selectedFile || !validWorkspacePath) {
       preservedSelectedSearchNodeRef.current = null
+
       return
     }
 
     const displayNode = displayNodeById.get(selectedFile)
+
     if (displayNode?.kind === 'file') {
       preservedSelectedSearchNodeRef.current = null
+
       return
     }
 
     const searchNode = searchableNodeById.get(selectedFile)
+
     if (trimmedFileSearch && searchNode?.kind === 'file') {
       preservedSelectedSearchNodeRef.current = searchNode
+
       return
     }
 
@@ -490,9 +528,11 @@ export function useArtifactFileTreeModel({
   const nodeById = useMemo(() => {
     const result = new Map(searchableNodeById)
     const preservedSelectedSearchNode = preservedSelectedSearchNodeRef.current
+
     if (preservedSelectedSearchNode && !result.has(preservedSelectedSearchNode.id)) {
       result.set(preservedSelectedSearchNode.id, preservedSelectedSearchNode)
     }
+
     return result
   }, [searchableNodeById])
 
@@ -500,17 +540,21 @@ export function useArtifactFileTreeModel({
     if (!validWorkspacePath) return expandedIds
     const next = new Set(expandedIds)
     next.add(WORKSPACE_ROOT_ID)
+
     return next
   }, [expandedIds, validWorkspacePath])
 
   const filteredTree = useMemo<FileTreeNode[]>(() => {
     if (!trimmedFileSearch) return displayTree
     const needle = trimmedFileSearch.toLowerCase()
+
     const filterNodes = (nodes: readonly FileTreeNode[]): FileTreeNode[] => {
       const out: FileTreeNode[] = []
+
       for (const node of nodes) {
         if (node.kind === 'folder') {
           const filteredChildren = filterNodes(node.children ?? [])
+
           if (filteredChildren.length > 0 || node.name.toLowerCase().includes(needle)) {
             out.push({ ...node, children: filteredChildren })
           }
@@ -518,8 +562,10 @@ export function useArtifactFileTreeModel({
           out.push(node)
         }
       }
+
       return out
     }
+
     return filterNodes(searchableTree)
   }, [displayTree, searchableTree, trimmedFileSearch])
 
@@ -528,15 +574,19 @@ export function useArtifactFileTreeModel({
   const effectiveExpandedIds = useMemo<ReadonlySet<string>>(() => {
     if (!trimmedFileSearch) return expandedIdsWithWorkspaceRoot
     const expanded = new Set<string>()
+
     const visit = (nodes: readonly FileTreeNode[]) => {
       for (const node of nodes) {
         if (node.kind === 'folder') {
           expanded.add(node.id)
+
           if (node.children?.length) visit(node.children)
         }
       }
     }
+
     visit(filteredTree)
+
     return expanded
   }, [expandedIdsWithWorkspaceRoot, trimmedFileSearch, filteredTree])
 
