@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { TiptapEditorHTMLElement } from '@tiptap/core'
 import { t } from 'i18next'
@@ -35,6 +35,35 @@ describe('RichEditor toolbar focus', () => {
     expect(body).toHaveFocus()
     await user.tab({ shift: true })
     expect(add).toHaveFocus()
+  })
+
+  it('uses one Tab stop for formatting and skips disabled commands during arrow navigation', async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <button type="button">Before editor</button>
+        <RichEditor autoFocus={false} ariaLabel="Content" enableImageInsertion={false} />
+      </>
+    )
+    const before = screen.getByRole('button', { name: 'Before editor' })
+    const toolbar = screen.getByRole('toolbar', { name: t('richEditor.toolbar.label') })
+    const bold = within(toolbar).getByRole('button', { name: t('richEditor.toolbar.bold') })
+    const italic = within(toolbar).getByRole('button', { name: t('richEditor.toolbar.italic') })
+    const link = within(toolbar).getByRole('button', { name: t('richEditor.toolbar.link') })
+
+    await user.click(before)
+    await user.tab()
+    expect(bold).toHaveFocus()
+    await user.keyboard('{ArrowRight}')
+    await waitFor(() => expect(italic).toHaveFocus())
+    await user.keyboard('{End}')
+    await waitFor(() => expect(link).toHaveFocus())
+    await user.tab()
+    expect(screen.getByLabelText('Content')).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(link).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(before).toHaveFocus()
   })
 
   it('keeps focus and emits markdown when bold is pressed', () => {

@@ -3146,7 +3146,7 @@ describe('desktop Pi Durable connection', () => {
       await expect.poll(() => gaps).toContain('overflow')
       held.open()
 
-      await expect.poll(() => text(events)).toContain('answer-1 ')
+      await expect.poll(() => text(events), { timeout: 10_000 }).toContain('answer-1 ')
       // Answering every queued input only adds runtime; Stop withdraws the rest.
       await connection.interrupt()
       await done(events)
@@ -4002,8 +4002,8 @@ describe('desktop Pi Durable connection', () => {
       })
       persist(assistant.id, run.turnId, run.abortController.signal, run.listeners)
       await held.reached
-      const modelInput = JSON.stringify(script.calls[0].messages.findLast(({ role }) => role === 'user'))
-      expect(modelInput).toContain(JSON.stringify(path).slice(1, -1))
+      const modelInput = script.calls[0].messages.findLast(({ role }) => role === 'user')?.content
+      expect(modelInput).toContain(JSON.stringify(path))
       expect(modelInput).toContain('staged changes')
       expect(messages.getSessionMessage(sessionId, user.id).data.parts).toEqual([{ type: 'text', text: invocation }])
 

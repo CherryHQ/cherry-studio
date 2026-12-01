@@ -545,8 +545,6 @@ export const RichEditorWrapper = ({
 }
 RichEditorWrapper.displayName = 'RichEditorWrapper'
 
-export const ToolbarWrapper = createDivComponent('ToolbarWrapper', 'ToolbarWrapper')
-
 export const ToolbarButton = ({
   ref,
   $active,
