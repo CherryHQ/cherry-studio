@@ -1102,15 +1102,8 @@ export class CherryCloudService extends BaseService {
     return this.projectEntitledModels(account, catalog)
   }
 
-  /**
-   * Model IDs the gateway catalog marks `is_default`. Only the China Cloud serves that catalog so far; an empty
-   * set leaves the default model as it is.
-   */
+  /** Model IDs the gateway catalog marks `is_default`; an empty set leaves the default model as it is. */
   private async getGatewayDefaultModelIds(): Promise<ReadonlySet<string>> {
-    // A configured origin override has no known region, so it follows the desktop region.
-    const edition =
-      getAccountEdition(this.cloudState.session?.apiOrigin) ?? application.get('DesktopRegionService').getEdition()
-    if (edition !== 'cn') return new Set()
     try {
       const { data } = await this.getAuthenticatedJson(CLOUD_GATEWAY_MODELS_PATH, gatewayModelListSchema, {
         headers: { 'anthropic-version': '2023-06-01' },

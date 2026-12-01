@@ -1502,12 +1502,12 @@ describe('CherryCloudService', () => {
       await expect(service['getGatewayDefaultModelIds']()).resolves.toEqual(new Set())
     })
 
-    it('does not ask the global Cloud, which has no gateway catalog yet', async () => {
+    it('reads the gateway catalog for a global account too', async () => {
       mocks.appEdition = 'global'
       const service = await createSignedInService()
+      mockCloudRoute('/v1/gateway/models', jsonResponse({ data: [{ id: 'deepseek-free', is_default: true }] }))
 
-      await expect(service['getGatewayDefaultModelIds']()).resolves.toEqual(new Set())
-      expect(requestCalls('/v1/gateway/models')).toHaveLength(0)
+      await expect(service['getGatewayDefaultModelIds']()).resolves.toEqual(new Set(['deepseek-free']))
     })
   })
 
@@ -2489,7 +2489,7 @@ describe('CherryCloudService', () => {
       )
     )
 
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(8))
+    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(9))
     oldAccountRequest.resolve(
       jsonResponse({
         ...accountSnapshot,

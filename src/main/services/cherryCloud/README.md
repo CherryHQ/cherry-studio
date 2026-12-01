@@ -43,10 +43,9 @@ are dropped.
 
 ## Default model after sign-in
 
-After sign-in, a China account also reads `GET /v1/gateway/models` (same
-signing as the model catalog). It lists the models the gateway may serve and
-marks the default with `is_default`; the global Cloud does not serve it yet, so
-global accounts skip it. A failed read or an empty default changes nothing.
+After sign-in, the client also reads `GET /v1/gateway/models` (same signing as
+the model catalog). It lists the models the gateway may serve and marks the
+default with `is_default`. A failed read or an empty default changes nothing.
 
 `adoptCloudDefaultModel` takes the marked model only when the account's model
 sync shows it usable and not quota-exhausted, and offers it to chat or agents.
