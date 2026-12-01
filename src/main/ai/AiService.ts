@@ -74,7 +74,6 @@ import { resolveAttachmentBudget } from './messages/attachmentBudget'
 import { prepareChatMessages } from './messages/attachmentRouting'
 import { buildHandoff, HANDOFF_SYSTEM_PROMPT, readHandoffSource } from './messages/handoffNote'
 import { resolveMediaCapabilities, resolveToolResultMediaCapabilities } from './messages/messageCapabilities'
-import type { NativeFileSupport } from './messages/nativeFileSupport'
 import { applyHttpTrace } from './observability'
 import { resolveProviderAiSdkConfig } from './provider/config'
 import { hasImageTransport, resolveImageTransport } from './provider/custom/imageTransportRegistry'
@@ -86,7 +85,12 @@ import { resolveEffectiveEndpoint, resolveWireModelId } from './provider/endpoin
 import { listModels as listModelsFromProvider, probeOllamaModel } from './provider/listModels'
 import { ToolContinuationRouteError } from './provider/replayRoute'
 import { resolveSdkConfig } from './provider/sdkConfig'
-import type { AgentLoopHooks, RecoverableModelTransportFailure, RequestFeature } from './runtime/aiSdk'
+import type {
+  AgentLoopHooks,
+  NativeFileSupport,
+  RecoverableModelTransportFailure,
+  RequestFeature
+} from './runtime/aiSdk'
 import {
   Agent,
   buildAgentParams,

@@ -1,7 +1,6 @@
 import type { ComponentProps, FC } from 'react'
 import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import useSWR from 'swr'
 
 import {
   MessageEditingProvider,
@@ -25,13 +24,12 @@ import { type ChatWriteActions, ChatWriteProvider } from '@renderer/hooks/chat/C
 import { SiblingsProvider } from '@renderer/hooks/SiblingsContext'
 import { useModelById } from '@renderer/hooks/useModel'
 import { useTopicMessages } from '@renderer/hooks/useTopicMessages'
-import { ipcApi } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { Topic } from '@renderer/types/topic'
 import { endsWithProviderQuotaError } from '@renderer/utils/message/providerQuotaError'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { CherryUIMessage, Message as SharedMessage } from '@shared/data/types/message'
-import type { Model, UniqueModelId } from '@shared/data/types/model'
+import { isUniqueModelId, type Model, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { hasClearContextPart } from '@shared/data/types/uiParts'
 import { normalizeMaxMessages, resolveMaxMessages } from '@shared/utils/contextSettings'
@@ -280,10 +278,6 @@ const ChatContentInner: FC<InnerProps> = ({
       : { afterMessages: divider }
   }, [boundary, maxMessages, pageEdgeHasEarlierHistory, pageEdgeMessageId])
   const siblingsContextValue = useMemo(() => ({ siblingsMap, activeNodeId }), [siblingsMap, activeNodeId])
-  const contextRevision = useMemo(
-    () => pathMessages?.map((message) => [message.id, message.updatedAt, message.compactionSummary]),
-    [pathMessages]
-  )
   const [warmTopicIds, setWarmTopicIds] = useState<string[]>(() => [topic.id])
   const lruOrderRef = useRef<string[]>([topic.id])
   const warmSlotsRef = useRef(new Map<string, WarmTopicSlotSnapshot>())
@@ -300,25 +294,22 @@ const ChatContentInner: FC<InnerProps> = ({
     }
   })
 
-  const { parentAnchorId } = runtime.composerChatTarget
-  const { data: estimatedContextTokens, mutate: mutateContextEstimate } = useSWR(
-    canPreviewContextWindow && parentAnchorId && composerModelId
-      ? ([
-          'ai.topic.estimate_context',
-          {
-            topicId: topic.id,
-            anchorId: parentAnchorId ?? undefined,
-            modelId: composerModelId,
-            fillsAnchor: nextTurnFillsActiveNode
-          },
-          maxMessages,
-          assistant?.updatedAt,
-          contextRevision
-        ] as const)
-      : null,
-    ([route, input]) => ipcApi.request(route, input),
-    { shouldRetryOnError: false, keepPreviousData: false }
+  const contextRevision = useMemo(
+    () => pathMessages?.map((message) => [message.id, message.updatedAt, message.compactionSummary]),
+    [pathMessages]
   )
+  const contextUsage = useMemo<ChatContextUsageSource | null>(() => {
+    if (isHistoryStale) return null
+
+    const activeMessage = uiMessages.find((message) => message.id === activeNodeId)
+    const contextTokens = activeMessage?.metadata?.stats?.contextTokens
+    const modelId = activeMessage?.metadata?.modelId
+    if (activeMessage?.role !== 'assistant' || typeof contextTokens !== 'number' || !isUniqueModelId(modelId)) {
+      return null
+    }
+    return { contextTokens, modelId }
+  }, [activeNodeId, isHistoryStale, uiMessages])
+  const { parentAnchorId } = runtime.composerChatTarget
   const multiModelHandoff = !composerModelId && (composerModelCandidates?.length ?? 0) > 1
   const { percentage: multiModelHandoffPercentage, refresh: refreshHandoffEstimate } = useHandoffContextPercentage({
     enabled: canPreviewContextWindow && multiModelHandoff,
@@ -334,16 +325,9 @@ const ChatContentInner: FC<InnerProps> = ({
       if (canPreviewContextWindow && parentAnchorId && multiModelHandoff) {
         void refreshHandoffEstimate(undefined, { revalidate: true }).catch(() => undefined)
       }
-      if (canPreviewContextWindow && parentAnchorId && composerModelId) {
-        void mutateContextEstimate(undefined, { revalidate: true }).catch(() => undefined)
-      }
     },
     { routeParams: { topicId: topic.id } }
   )
-  const contextUsage: ChatContextUsageSource | null =
-    canPreviewContextWindow && composerModelId && typeof estimatedContextTokens === 'number'
-      ? { contextTokens: estimatedContextTokens, modelId: composerModelId }
-      : null
   const providerQuotaExhausted = useMemo(
     () => !isHistoryStale && endsWithProviderQuotaError(uiMessages, activeNodeId),
     [activeNodeId, isHistoryStale, uiMessages]

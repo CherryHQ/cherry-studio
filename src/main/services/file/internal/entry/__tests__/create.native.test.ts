@@ -41,7 +41,7 @@ describe('internal/entry/create.createInternal', () => {
       if (key === 'feature.files.data') {
         return filename ? path.join(filesDir, filename) : filesDir
       }
-      return filename ? `/mock/${key}/${filename}` : `/mock/${key}`
+      return path.join(tmp, key, filename ?? '')
     })
     deps = {
       fileEntryService,
@@ -401,6 +401,7 @@ describe('internal/entry/create.createInternal', () => {
 
     it.skipIf(process.platform === 'linux')(
       'reuses the peer when fs.realpath confirms case-different paths are the same FS entity (macOS/win case-insensitive default)',
+      { tags: ['native/windows', 'native/macos'] },
       async () => {
         const upper = path.join(tmp, 'COLLIDE.txt')
         const lower = path.join(tmp, 'collide.txt')
@@ -419,6 +420,7 @@ describe('internal/entry/create.createInternal', () => {
 
     it.skipIf(process.platform === 'linux')(
       'inserts instead of failing when a concurrent cleanup reclaims the peer during realpath',
+      { tags: ['native/windows', 'native/macos'] },
       async () => {
         // The peer lookup is synchronous, but `resolveCaseCollisionPeer` awaits
         // fs.realpath — that yield lets the cleanup pass reclaim the peer, whose
@@ -452,6 +454,7 @@ describe('internal/entry/create.createInternal', () => {
       }
     )
 
+    // oxlint-disable-next-line native-platform/explicit-tags -- Linux CI covers this Linux-only case.
     it.runIf(process.platform === 'linux')(
       'throws when two case-different paths refer to genuinely distinct files (linux ext4 case-sensitive)',
       async () => {
@@ -466,6 +469,7 @@ describe('internal/entry/create.createInternal', () => {
       }
     )
 
+    // oxlint-disable-next-line native-platform/explicit-tags -- Linux CI covers this Linux-only case.
     it.runIf(process.platform === 'linux')(
       'throws when the case-collision peer is dangling (linux-only — case-insensitive FS would fold the peer onto the real file)',
       async () => {
@@ -500,6 +504,7 @@ describe('internal/entry/create.createInternal', () => {
 
     it.skipIf(process.platform === 'linux')(
       'upgrades delete_when_unreferenced to manual through the case-collision peer reuse path',
+      { tags: ['native/windows', 'native/macos'] },
       async () => {
         const upper = path.join(tmp, 'UPGRADE.txt')
         const lower = path.join(tmp, 'upgrade.txt')
@@ -517,6 +522,7 @@ describe('internal/entry/create.createInternal', () => {
 
     it.skipIf(process.platform === 'linux')(
       'does not downgrade manual to delete_when_unreferenced through the case-collision peer reuse path',
+      { tags: ['native/windows', 'native/macos'] },
       async () => {
         const upper = path.join(tmp, 'NODOWNGRADE.txt')
         const lower = path.join(tmp, 'nodowngrade.txt')

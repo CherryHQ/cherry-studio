@@ -54,6 +54,7 @@ import { MB } from '@shared/utils/constants'
 import { createFilePathHandle } from '@shared/utils/file'
 import { documentExts, imageExts, textExts } from '@shared/utils/file'
 import { isGatewayRoutableModel, isNonChatModel } from '@shared/utils/model'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import TranslateHistoryList from './components/TranslateHistory'
 import TranslateInputPane from './components/TranslateInputPane'
@@ -133,8 +134,10 @@ const useBabelDoc = (enabled: boolean) => {
 
 const getModelInitial = (model: SelectorModel) => model.name.trim().charAt(0) || 'M'
 
-const getTitleFromTranslationResult = (translationResult: string) =>
-  translationResult.trim().split(/\r?\n/, 1)[0].slice(0, TRANSLATION_RESULT_TITLE_MAX_LENGTH)
+const getTitleFromTranslationResult = (translationResult: string) => {
+  const firstLine = translationResult.trim().split(/\r?\n/, 1)[0]
+  return firstLine.slice(0, clampSurrogateBoundary(firstLine, TRANSLATION_RESULT_TITLE_MAX_LENGTH))
+}
 
 /**
  * Observes a single image OCR task and reports its terminal result.

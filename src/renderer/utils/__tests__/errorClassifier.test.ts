@@ -82,6 +82,20 @@ describe('classifyError', () => {
     }
   )
 
+  it.each([
+    ['write', '{"path":"draft.md","content":"unfinished markdown'],
+    ['AskUserQuestion', '{"questions":[{"label":"connection reset']
+  ])('reports malformed %s arguments as a parse failure', (toolName, input) => {
+    const message = `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${input}`
+    const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
+
+    expect(classifyError(error)).toEqual({
+      category: 'parse',
+      i18nKey: 'error.diagnosis.parse',
+      navTarget: null
+    })
+  })
+
   it.each(['[SQLITE_BUSY] database is locked', 'Local initialization failed — operation timed out'])(
     'keeps local diagnostics out of provider and stream guidance (%s)',
     (message) => {
