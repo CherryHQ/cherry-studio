@@ -57,6 +57,21 @@ describe('OgCard', () => {
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
   })
 
+  it('exposes the full title and description when hovering over the preview text', () => {
+    const title = 'A long article title that continues beyond the first line of the link preview'
+    const description = 'A description spanning more than two lines in the compact preview. '.repeat(3).trim()
+    mocks.useMetaDataParser.mockReturnValue({
+      metadata: { 'og:title': title, 'og:description': description },
+      isLoading: false,
+      parseMetadata: mocks.parseMetadata
+    })
+
+    render(<OgCard link="https://example.com/article" show />)
+
+    expect(screen.getByText(title)).toHaveAttribute('title', title)
+    expect(screen.getByText(description)).toHaveAttribute('title', description)
+  })
+
   it('uses document fallback metadata when Open Graph fields are absent', () => {
     mocks.useMetaDataParser.mockReturnValue({
       metadata: {

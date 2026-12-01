@@ -55,8 +55,12 @@ export const OgCard = ({ link, show }: Props) => {
           />
         )}
         <div className="flex flex-col gap-1 px-3 py-2.5">
-          <div className="truncate text-sm font-medium">{title}</div>
-          <div className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground">{description}</div>
+          <div className="truncate text-sm font-medium" title={title}>
+            {title}
+          </div>
+          <div className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground" title={description}>
+            {description}
+          </div>
         </div>
       </a>
     </Container>
