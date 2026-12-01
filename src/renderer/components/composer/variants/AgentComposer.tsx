@@ -109,7 +109,12 @@ import type { InputHistoryDirection } from '../inputHistoryNavigation'
 import { NativeQueuedFollowups } from '../NativeQueuedFollowups'
 import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock'
-import type { ComposerDraftToken, ComposerSerializedDraft, ComposerSerializedToken } from '../tokens'
+import {
+  isSameComposerSerializedDraft,
+  type ComposerDraftToken,
+  type ComposerSerializedDraft,
+  type ComposerSerializedToken
+} from '../tokens'
 import { type FollowupEditLease, type FollowupQueueItem, useFollowupQueue } from '../useFollowupQueue'
 import { useInputHistory } from '../useInputHistory'
 import { getPathComparisonKey } from './agent/accessiblePath'
@@ -1775,6 +1780,7 @@ const AgentComposerInner = ({
     releaseEdit,
     consumeEdit,
     retainEdit: retainFollowupEdit,
+    getActiveEditLease: getActiveFollowupEditLease,
     settleRetainedEdit: settleRetainedFollowupEdit,
     paused: followupPaused,
     setPaused: setFollowupPaused
@@ -1999,7 +2005,13 @@ const AgentComposerInner = ({
             if (composerMountedRef.current) setLocalLaunchQueuedItemId(queued.id)
             launchOnQueued?.(queued.id)
           }
-          if (composerMountedRef.current) clearCurrentDraft()
+          if (
+            composerMountedRef.current &&
+            !getActiveFollowupEditLease() &&
+            isSameComposerSerializedDraft(actionsRef.current.getDraft(), draft)
+          ) {
+            clearCurrentDraft()
+          }
         } else {
           settleFailedRetainedEdit(retainedEdit)
         }
@@ -2014,7 +2026,13 @@ const AgentComposerInner = ({
         sent = await sendQueuedPayload(payload, followUp)
         if (sent) {
           if (retainedEdit) settleRetainedFollowupEdit(retainedEdit, 'consume')
-          if (composerMountedRef.current) clearCurrentDraft()
+          if (
+            composerMountedRef.current &&
+            !getActiveFollowupEditLease() &&
+            isSameComposerSerializedDraft(actionsRef.current.getDraft(), draft)
+          ) {
+            clearCurrentDraft()
+          }
         }
       } finally {
         if (!sent) settleFailedRetainedEdit(retainedEdit)
@@ -2028,6 +2046,7 @@ const AgentComposerInner = ({
       clearCurrentDraft,
       commandIntentFor,
       enqueueFollowup,
+      getActiveFollowupEditLease,
       isStreaming,
       model,
       hasDurableFollowUp,

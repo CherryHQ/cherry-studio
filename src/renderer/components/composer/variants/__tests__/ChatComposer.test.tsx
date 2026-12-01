@@ -1068,6 +1068,10 @@ describe('ChatComposer', () => {
     async (text) => {
       const pendingSend = createDeferred<boolean>()
       const onSend = vi.fn(() => pendingSend.promise)
+      mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+        text: surfaceProps?.text ?? '',
+        tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+      }))
       render(<ChatComposer topic={topic} onSend={onSend} />)
       act(() => mocks.surfaceProps?.onTextChange('Original draft'))
       let sending: Promise<unknown> | undefined
@@ -3337,7 +3341,10 @@ describe('ChatComposer', () => {
     })
     await waitFor(() => expect(mocks.surfaceProps?.text).toBe('hello'))
 
-    mocks.getDraft.mockReturnValue({ text: '', tokens: [] })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
     await act(async () => {
       await mocks.surfaceProps?.onSendDraft({ text: 'hello', tokens: [] })
     })
@@ -5898,6 +5905,168 @@ describe('ChatComposer', () => {
       ).toMatchObject({ id: topic2Queued.id, editing: true })
     }
   )
+
+  it('keeps a newly acquired queued edit when deferred serialization replaces the submitted row', async () => {
+    const first = {
+      fileTokenSourceId: 'first-source',
+      name: 'first.png',
+      origin_name: 'first.png',
+      ext: '.png',
+      type: 'image'
+    } as any
+    const firstToken = {
+      id: 'file:first-source',
+      kind: 'file' as const,
+      label: 'first.png',
+      payload: first,
+      index: 0,
+      textOffset: 0
+    }
+    await followupQueue.handle('ai.followups.enqueue', {
+      topicId: topic.id,
+      draft: { text: 'queued A', tokens: [firstToken] },
+      payload: {
+        text: 'queued A',
+        attachments: [first],
+        userMessageParts: [{ type: 'text', text: 'queued A' }]
+      }
+    })
+    await followupQueue.handle('ai.followups.enqueue', {
+      topicId: topic.id,
+      draft: { text: 'queued B', tokens: [] },
+      payload: { text: 'queued B', userMessageParts: [{ type: 'text', text: 'queued B' }] }
+    })
+    mocks.topicPending = true
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    const dock = () => (mocks.surfaceProps?.queueContent as any)?.props
+    const [a, b] = dock().items
+
+    await act(async () => {
+      dock().onEdit(a.id)
+    })
+    await waitFor(() => expect(dock().items[0]).toMatchObject({ id: a.id, editing: true }))
+    expect(mocks.surfaceProps?.text).toBe('queued A')
+
+    const serialization = createDeferred<ArrayBuffer>()
+    const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })
+    Object.defineProperty(blob, 'arrayBuffer', { value: () => serialization.promise })
+    Object.defineProperty(first, 'blob', { value: blob, configurable: true })
+    let sendPromise!: Promise<void>
+    act(() => {
+      sendPromise = mocks.surfaceProps!.onSendDraft({ text: 'revised A', tokens: [firstToken] }) as Promise<void>
+    })
+    await waitFor(() =>
+      expect(
+        followupQueue.snapshot(topic.id)?.items?.find((entry: any) => entry.id === a.id),
+        'the submitted row stays held while serialization is pending'
+      ).toMatchObject({ editing: true })
+    )
+
+    await act(async () => {
+      dock().onEdit(b.id)
+    })
+    await waitFor(() => expect(dock().items.some((entry: any) => entry.id === b.id && entry.editing)).toBe(true))
+    expect(mocks.surfaceProps?.text).toBe('queued B')
+
+    await act(async () => {
+      serialization.resolve(new Uint8Array([1, 2, 3]).buffer)
+      await sendPromise
+    })
+
+    await waitFor(() => {
+      const rows = followupQueue.snapshot(topic.id)?.items ?? []
+      expect(
+        rows.find((entry: any) => entry.id === a.id),
+        'A must be replaced by the queued revision'
+      ).toBeUndefined()
+      expect(
+        rows.some((entry: any) => entry.draft?.text === 'revised A'),
+        'the revised A row must be queued'
+      ).toBe(true)
+      expect(
+        rows.find((entry: any) => entry.id === b.id),
+        'B must remain held and editable'
+      ).toMatchObject({
+        editing: true
+      })
+    })
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('queued B'))
+  })
+
+  it('preserves a delayed image reference that lands before deferred enqueue acceptance', async () => {
+    mocks.model = { ...model, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }
+    const drafts = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+    const deferredRead = createDeferred<{ content: Uint8Array; mime: string }>()
+    const enqueueGate = createDeferred<void>()
+    const defaultImplementation = ipcRequestMock.getMockImplementation()
+    ipcRequestMock.mockImplementation((route: string, input: unknown) => {
+      if (route === 'file.read') return deferredRead.promise
+      if (route === 'ai.followups.enqueue') {
+        return enqueueGate.promise.then(() => defaultImplementation?.(route, input))
+      }
+      return defaultImplementation?.(route, input) ?? Promise.resolve({})
+    })
+    mocks.topicPending = true
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.eventListeners.has('ADD_CHAT_COMPOSER_IMAGE_REFERENCE')).toBe(true))
+    const addReference = mocks.eventListeners.get('ADD_CHAT_COMPOSER_IMAGE_REFERENCE')! as (
+      payload: unknown
+    ) => Promise<void>
+
+    let addPromise!: Promise<void>
+    act(() => {
+      addPromise = addReference({ topicId: 'topic-1', url: 'file:///tmp/generated.png', name: 'generated.png' })
+    })
+    act(() => mocks.surfaceProps?.onTextChange('queued follow-up'))
+    let sendPromise!: Promise<void>
+    act(() => {
+      sendPromise = mocks.surfaceProps!.onSendDraft({ text: 'queued follow-up', tokens: [] }) as Promise<void>
+    })
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith(
+        'ai.followups.enqueue',
+        expect.objectContaining({ topicId: 'topic-1' })
+      )
+    )
+
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    await act(async () => {
+      deferredRead.resolve({ content: new Uint8Array([137, 80, 78, 71]), mime: 'image/png' })
+      await addPromise
+    })
+    expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({
+      text: 'queued follow-up',
+      files: [expect.objectContaining({ origin_name: 'generated.png', type: 'image' })]
+    })
+
+    await act(async () => {
+      enqueueGate.resolve()
+      await sendPromise
+    })
+    const cached = drafts.get('chat.composer_draft.topic-1') as any
+    expect(cached.text, 'the submitted text revision is consumed').toBe('')
+    expect(cached.tokens, 'only the late image token survives').toHaveLength(1)
+    expect(cached.files, 'the image excluded from the queued payload must survive').toMatchObject([
+      expect.objectContaining({ origin_name: 'generated.png', type: 'image' })
+    ])
+
+    view.rerender(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    expect(mocks.files).toMatchObject([expect.objectContaining({ origin_name: 'generated.png', type: 'image' })])
+    expect(mocks.surfaceProps?.text).toBe('')
+  })
 
   it('routes a delayed ADD_CHAT_COMPOSER_IMAGE_REFERENCE attachment to the originating topic draft cache after switching topics', async () => {
     mocks.model = { ...model, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }

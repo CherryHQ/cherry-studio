@@ -3285,6 +3285,7 @@ describe('AgentComposer', () => {
       />
     )
 
+    act(() => mocks.surfaceProps?.onTextChange('agent says hi'))
     await act(async () => {
       await mocks.surfaceProps?.onSendDraft({ text: 'agent says hi', tokens: [] })
     })
@@ -5963,6 +5964,19 @@ describe('AgentComposer', () => {
         isStreaming={false}
       />
     )
+    act(() => mocks.surfaceProps?.onTextChange('hello'))
+    act(() =>
+      mocks.surfaceProps?.onTokensChange([
+        {
+          id: 'file:source-file-1',
+          kind: 'file',
+          label: 'notes.md',
+          payload: file,
+          index: 0,
+          textOffset: 5
+        }
+      ])
+    )
 
     fireEvent.click(screen.getByText('send'))
 
@@ -6894,6 +6908,69 @@ describe('AgentComposer', () => {
         dock()?.items.map((entry: any) => entry.id),
         'returned items must remain reorderable'
       ).toEqual([c.id, a.id, b.id])
+    })
+
+    it('keeps a newly acquired queued edit when deferred serialization replaces the submitted row', async () => {
+      const {
+        originals: [a, b],
+        edit,
+        view,
+        component
+      } = await setup()
+      await edit(a.id)
+
+      const serialization = createDeferred<ArrayBuffer>()
+      let serializationReads = 0
+      const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'text/markdown' })
+      Object.defineProperty(blob, 'arrayBuffer', {
+        value: () => {
+          serializationReads += 1
+          return serialization.promise
+        }
+      })
+      const attachment = { ...file, blob } as any
+      mocks.files = [attachment]
+      view.rerender(component())
+      const fileToken = {
+        id: `file:${file.fileTokenSourceId}`,
+        kind: 'file' as const,
+        label: file.name,
+        payload: attachment,
+        index: 0,
+        textOffset: 0
+      }
+      let sendPromise!: Promise<void>
+      act(() => {
+        sendPromise = mocks.surfaceProps!.onSendDraft({ text: 'A revised', tokens: [fileToken] }) as Promise<void>
+      })
+      await waitFor(() => expect(serializationReads).toBe(1))
+
+      await edit(b.id)
+      expect(mocks.surfaceProps?.text).toBe('B')
+
+      await act(async () => {
+        serialization.resolve(new Uint8Array([1, 2, 3]).buffer)
+        await sendPromise
+      })
+
+      await waitFor(() => {
+        const rows = followupQueue.snapshot('agent-session:session-1')?.items ?? []
+        expect(
+          rows.find((entry: any) => entry.id === a.id),
+          'A must be replaced by its revision'
+        ).toBeUndefined()
+        expect(
+          rows.some((entry: any) => entry.draft?.text === 'A revised'),
+          'the revision must be queued'
+        ).toBe(true)
+        expect(
+          rows.find((entry: any) => entry.id === b.id),
+          'B must remain held and editable'
+        ).toMatchObject({
+          editing: true
+        })
+      })
+      await waitFor(() => expect(mocks.surfaceProps?.text).toBe('B'))
     })
 
     it.each(['enqueue', 'direct send'])('does not resurrect a consumed edit after successful %s', async (mode) => {

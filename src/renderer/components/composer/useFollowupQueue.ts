@@ -61,6 +61,7 @@ export interface FollowupQueueController {
   releaseEdit(): void
   consumeEdit(): void
   retainEdit(): FollowupEditLease | null
+  getActiveEditLease(): FollowupEditLease | null
   settleRetainedEdit(lease: FollowupEditLease, resolution: 'restore' | 'release' | 'consume'): void
   paused: boolean
   setPaused: (paused: boolean) => void
@@ -280,6 +281,12 @@ export function useFollowupQueue({
       .catch(() => false)
   }, [scopeKey])
 
+  const getActiveEditLease = useCallback(() => {
+    const editing = editingRef.current
+    if (!editing || editing.scopeKey !== scopeKey) return null
+    return { scopeKey: editing.scopeKey, id: editing.item.id }
+  }, [scopeKey])
+
   useEffect(() => {
     const editing = editingRef.current
     if (!editing || editing.scopeKey !== scopeKey) return
@@ -360,6 +367,7 @@ export function useFollowupQueue({
     releaseEdit,
     consumeEdit,
     retainEdit,
+    getActiveEditLease,
     settleRetainedEdit,
     paused: snapshot?.paused === true,
     setPaused

@@ -80,7 +80,12 @@ import { createComposerUserMessageParts, trimComposerDraftBoundaryBlankLines } f
 import type { InputHistoryDirection } from '../inputHistoryNavigation'
 import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock'
-import type { ComposerDraftToken, ComposerSerializedDraft, ComposerSerializedToken } from '../tokens'
+import {
+  isSameComposerSerializedDraft,
+  type ComposerDraftToken,
+  type ComposerSerializedDraft,
+  type ComposerSerializedToken
+} from '../tokens'
 import { type FollowupEditLease, type FollowupQueueItem, useFollowupQueue } from '../useFollowupQueue'
 import { useInputHistory } from '../useInputHistory'
 import {
@@ -1569,13 +1574,33 @@ const ChatComposerInner = ({
     [draftCacheScopeKeyRef, onSend, saveHistory, t]
   )
 
-  const clearPersistedDraftCache = useCallback((targetScopeKey: string) => {
+  const clearPersistedDraftRevision = useCallback((targetScopeKey: string, submittedDraft: ComposerSerializedDraft) => {
     const cachedDraft = readChatDraftCache(targetScopeKey)
+    let submittedTokenCursor = 0
+    for (const token of cachedDraft.tokens) {
+      if (submittedDraft.tokens[submittedTokenCursor]?.id === token.id) submittedTokenCursor += 1
+    }
+    // A diverged cache belongs to a newer draft revision, so the accepted send must leave it intact.
+    if (cachedDraft.text !== submittedDraft.text || submittedTokenCursor !== submittedDraft.tokens.length) return
+
+    const submittedTokenCounts = new Map<string, number>()
+    for (const token of submittedDraft.tokens) {
+      submittedTokenCounts.set(token.id, (submittedTokenCounts.get(token.id) ?? 0) + 1)
+    }
+    const tokens = cachedDraft.tokens.filter((token) => {
+      const remaining = submittedTokenCounts.get(token.id) ?? 0
+      if (remaining === 0) return true
+      submittedTokenCounts.set(token.id, remaining - 1)
+      return false
+    })
+    const submittedFileTokenIds = new Set(
+      submittedDraft.tokens.filter((token) => token.kind === 'file').map((token) => token.id)
+    )
     writeChatDraftCache(targetScopeKey, {
       ...cachedDraft,
       text: '',
-      tokens: [],
-      files: []
+      tokens,
+      files: cachedDraft.files.filter((file) => !submittedFileTokenIds.has(chatComposerTokenId.file(file)))
     })
   }, [])
 
@@ -1612,6 +1637,7 @@ const ChatComposerInner = ({
     releaseEdit,
     consumeEdit,
     retainEdit: retainFollowupEdit,
+    getActiveEditLease: getActiveFollowupEditLease,
     settleRetainedEdit: settleRetainedFollowupEdit,
     paused: followupPaused,
     setPaused: setFollowupPaused
@@ -1862,10 +1888,16 @@ const ChatComposerInner = ({
         const retainedEdit = retainFollowupEdit()
         const queued = await enqueueFollowup(draft, payload, { retainedEdit })
         if (queued) {
-          if (isActiveQueueScope(sendScopeKey)) {
+          const ownsSubmittedDraft =
+            isActiveQueueScope(sendScopeKey) &&
+            !getActiveFollowupEditLease() &&
+            isSameComposerSerializedDraft(actionsRef.current.getDraft(), draft)
+          if (ownsSubmittedDraft) {
             clearCurrentDraft()
           }
-          clearPersistedDraftCache(sendScopeKey)
+          if (ownsSubmittedDraft || !isActiveQueueScope(sendScopeKey)) {
+            clearPersistedDraftRevision(sendScopeKey, draft)
+          }
         } else {
           settleFailedRetainedEdit(retainedEdit)
         }
@@ -1884,10 +1916,16 @@ const ChatComposerInner = ({
         sent = await sendQueuedPayload(payload, sendScopeKey)
         if (sent) {
           if (retainedEdit) settleRetainedFollowupEdit(retainedEdit, 'consume')
-          if (isActiveQueueScope(sendScopeKey)) {
+          const ownsSubmittedDraft =
+            isActiveQueueScope(sendScopeKey) &&
+            !getActiveFollowupEditLease() &&
+            isSameComposerSerializedDraft(actionsRef.current.getDraft(), draft)
+          if (ownsSubmittedDraft) {
             clearCurrentDraft()
           }
-          clearPersistedDraftCache(sendScopeKey)
+          if (ownsSubmittedDraft || !isActiveQueueScope(sendScopeKey)) {
+            clearPersistedDraftRevision(sendScopeKey, draft)
+          }
         }
       } finally {
         if (!sent) settleFailedRetainedEdit(retainedEdit)
@@ -1899,11 +1937,12 @@ const ChatComposerInner = ({
       buildQueuedPayload,
       canSteer,
       clearCurrentDraft,
-      clearPersistedDraftCache,
+      clearPersistedDraftRevision,
       commitEditedMessage,
       draftCacheScopeKey,
       editingMessageForCurrentTopic,
       enqueueFollowup,
+      getActiveFollowupEditLease,
       handleModelSelect,
       isActiveQueueScope,
       loading,
