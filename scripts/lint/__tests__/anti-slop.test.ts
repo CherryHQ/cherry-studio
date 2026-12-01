@@ -46,6 +46,22 @@ function lint(source: string, rule?: string, filename = 'probe.ts') {
 }
 
 describe('available @cloudflare/oxlint-config quality rules', () => {
+  it.each([['no-reflect-apply', 'export const result = Reflect.apply(Math.max, undefined, [1, 2])']])(
+    'enforces %s in the repository gate',
+    (rule, source) => {
+      const result = lint(source)
+      expect(result.status).toBe(1)
+      expect(result.diagnostics).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: `${rule === 'no-accumulating-spread' ? 'oxc' : 'quality'}(${rule})`,
+            severity: 'error'
+          })
+        ])
+      )
+    }
+  )
+
   it.each([
     ['no-reflect-apply', 'export const result = Reflect.apply(Math.max, undefined, [1, 2])'],
     [

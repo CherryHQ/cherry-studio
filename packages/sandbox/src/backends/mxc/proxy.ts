@@ -23,18 +23,16 @@ export async function createProxy(targets: readonly { host: string; port: number
       return {
         // Private destinations require an explicit IP grant, never a DNS alias.
         dnsLookup: new Proxy(lookup, {
-          apply(target, receiver, [name, options, callback]) {
-            return Reflect.apply(target, receiver, [
-              name,
-              options,
-              (error: Error | null, address: string | LookupAddress[], family: number) => {
-                if (error) return callback(error, address, family)
-                const addresses = Array.isArray(address) ? address.map((entry) => entry.address) : [address]
-                if (!isIP(host) && addresses.some((value) => ipaddr.process(value).range() !== 'unicast'))
-                  return callback(new Error('Private DNS destination denied'), '', 4)
-                callback(null, address, family)
-              }
-            ])
+          apply(target, _receiver, [name, options, callback]) {
+            const wrap = (error: NodeJS.ErrnoException | null, address: string | LookupAddress[], family: number) => {
+              if (error) return callback(error, address, family)
+              const addresses = Array.isArray(address) ? address.map((entry) => entry.address) : [address]
+              if (!isIP(host) && addresses.some((value) => ipaddr.process(value).range() !== 'unicast'))
+                return callback(new Error('Private DNS destination denied'), '', 4)
+              callback(null, address, family)
+            }
+            if (typeof options === 'function') return target(name, wrap)
+            return target(name, options, wrap)
           }
         })
       }
