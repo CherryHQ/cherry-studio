@@ -5,7 +5,7 @@ Capture through that endpoint: it reaches only the renderer, so the desktop and 
 out of frame and focus stays where it is.
 
 Capture with [scripts/capture.mjs](../scripts/capture.mjs), run from the repository root so
-`@playwright/test` resolves. It works on the main window; pass `--target <url part>` for another.
+`@playwright/test` resolves. It works on the main window. Pass the verified exact URL for another target. A URL fragment is accepted when it identifies one page. Use `--pid` to confirm the CDP endpoint still belongs to the recorded Electron process.
 
 ## Find Elements
 

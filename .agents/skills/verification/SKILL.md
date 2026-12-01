@@ -7,6 +7,7 @@ description: Verify a Cherry Studio change from a reproducible scenario through 
 
 Use this workflow with Cherry Studio's launch, control, and capture tools. Start with the [replay scenarios](references/replay-examples.md) for working commands and observable results.
 
+For a new desktop verification run, use [Desktop verification](references/desktop-verification.md) for a clean launch, readiness check, and scenario selection.
 For a standalone screenshot or recording request, go directly to [UI capture](references/ui-capture.md).
 For a performance symptom or an existing profile, start with [Performance investigations](references/performance-investigations.md).
 
@@ -20,7 +21,7 @@ For a performance symptom or an existing profile, start with [Performance invest
 
 For UI and runtime claims, use this loop on each revision:
 
-1. **Launch and check readiness.** Use [Electron Instance Management](../cherry-electron-dev/references/electron-instance.md) to select the profile and confirm the PID, worktree, CDP listener, and target. Confirm the scenario's starting state in the actual window. Recheck the instance after an unexpected failure before retrying.
+1. **Launch and check readiness.** Use [Electron Instance Management](../cherry-electron-dev/references/electron-instance.md) to select the profile and confirm the PID, worktree, CDP listener, and target. Run the [desktop doctor](references/desktop-verification.md#check-the-instance) and confirm the scenario's starting state. Recheck the instance after an unexpected failure before retrying.
 2. **Drive and observe.** Use Playwright/CDP through the normal entry point. Assert the postcondition and check the side effect the change promises. Save evidence before resetting state. For a repair, run the same actions again after editing and record both outcomes.
 3. **Clean up.** Stop only the processes and remove only the scratch state created by this run, including after a failed attempt. Confirm the evidence is still readable afterward.
 

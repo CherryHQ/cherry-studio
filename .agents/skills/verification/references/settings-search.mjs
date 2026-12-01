@@ -39,12 +39,13 @@ export default async ({ page, shot }) => {
   )
   const bounds = await input.boundingBox()
   if (!bounds) throw new Error('Search field is not visible for capture')
-  await shot('search-controls', {
+  const clip = {
     x: Math.round(bounds.x - 10),
     y: Math.round(bounds.y - 8),
     width: Math.round(bounds.width + 20),
     height: Math.round(bounds.height + 16)
-  })
+  }
+  await shot('search-controls', clip)
 
   const cdp = await page.context().newCDPSession(page)
   let nativeCancelBox = null
@@ -71,5 +72,7 @@ export default async ({ page, shot }) => {
   const searchButtonFocused = await trigger.evaluate((button) => button === button.ownerDocument.activeElement)
   if (!collapsedAfterClear || !searchButtonFocused)
     throw new Error('Clear did not collapse and refocus the search field')
+  await page.waitForFunction(() => getComputedStyle(document.activeElement).opacity === '1')
+  await shot('search-cleared', clip)
   process.stdout.write(`${JSON.stringify({ nativeCancelBox, collapsedAfterClear, searchButtonFocused })}\n`)
 }

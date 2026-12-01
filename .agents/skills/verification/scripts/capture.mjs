@@ -7,8 +7,9 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
 const USAGE = `Run from the repository root:
-  capture.mjs describe --port <cdp_port> [--target <url_part>]
-  capture.mjs run <steps.mjs> --port <cdp_port> --out <dir> [--target <url_part>] [--record] [--viewport <w>x<h>]
+  capture.mjs doctor --port <cdp_port> --pid <electron_pid> --target <exact_main_url>
+  capture.mjs describe --port <cdp_port> [--pid <electron_pid>] [--target <url_or_fragment>]
+  capture.mjs run <steps.mjs> --port <cdp_port> --out <dir> [--pid <electron_pid>] [--target <url_or_fragment>] [--record] [--viewport <w>x<h>]
   capture.mjs encode <dir> <out.gif|out.mp4> [--crop <x>,<y>,<w>,<h>]`
 
 const NO_FFMPEG = 'ffmpeg is not installed. Ask the user whether to install it, for example with `brew install ffmpeg`.'
@@ -22,13 +23,45 @@ function hasFfmpeg() {
   return !spawnSync('ffmpeg', ['-version']).error
 }
 
-async function connect(port, target) {
+const isExactUrl = (target) => /^[a-z][a-z\d+.-]*:\/\//i.test(target)
+
+async function verifyBrowserPid(browser, expectedPid) {
+  const session = await browser.newBrowserCDPSession()
+  let browserPid
+  try {
+    const { processInfo } = await session.send('SystemInfo.getProcessInfo')
+    browserPid = processInfo.find(({ type }) => type === 'browser')?.id
+  } finally {
+    await session.detach()
+  }
+  if (String(browserPid) !== expectedPid) fail(`Expected Electron PID ${expectedPid}, got ${browserPid ?? 'unknown'}.`)
+}
+
+async function connect(port, target, expectedPid) {
   const { chromium } = createRequire(join(process.cwd(), 'package.json'))('@playwright/test')
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
+  if (expectedPid) await verifyBrowserPid(browser, expectedPid)
   const pages = browser.contexts().flatMap((context) => context.pages())
-  const page = pages.find((candidate) => candidate.url().includes(target))
-  if (!page) fail(`No page matches ${target}. Open pages:\n${pages.map((p) => `  ${p.url()}`).join('\n')}`)
-  return page
+  const exact = isExactUrl(target)
+  const matches = pages.filter((page) => (exact ? page.url() === target : page.url().includes(target)))
+  if (matches.length !== 1) fail(`Expected one page for ${target}, found ${matches.length}. Use the exact target URL.`)
+  return matches[0]
+}
+
+async function doctor(page, port, pid) {
+  const title = await page.title()
+  if (title !== 'Cherry Studio' || !new URL(page.url()).pathname.endsWith('/windows/main/index.html')) {
+    fail('Doctor requires the Cherry Studio main window.')
+  }
+  const onboarding = page.locator('[data-onboarding-language-select]:visible')
+  const ready = page.locator('#app-sidebar:visible, [data-ui~="settings.view"]:visible')
+  try {
+    await onboarding.or(ready).first().waitFor({ timeout: 15_000 })
+  } catch {
+    fail('The main window did not reach visible onboarding or a usable app view.')
+  }
+  const state = (await onboarding.count()) > 0 ? 'onboarding' : 'ready'
+  console.log(JSON.stringify({ pid: Number(pid), port: Number(port), url: page.url(), title, state }))
 }
 
 async function describe(page) {
@@ -256,6 +289,7 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     port: { type: 'string' },
+    pid: { type: 'string' },
     target: { type: 'string', default: '/windows/main/index.html' },
     out: { type: 'string' },
     record: { type: 'boolean', default: false },
@@ -265,10 +299,12 @@ const { values, positionals } = parseArgs({
 })
 const [command, ...rest] = positionals
 
-if (command === 'describe' && values.port) {
-  await describe(await connect(values.port, values.target))
+if (command === 'doctor' && values.port && values.pid && isExactUrl(values.target)) {
+  await doctor(await connect(values.port, values.target, values.pid), values.port, values.pid)
+} else if (command === 'describe' && values.port) {
+  await describe(await connect(values.port, values.target, values.pid))
 } else if (command === 'run' && values.port && values.out && rest.length === 1) {
-  await run(await connect(values.port, values.target), rest[0], values.out, values.record, values.viewport)
+  await run(await connect(values.port, values.target, values.pid), rest[0], values.out, values.record, values.viewport)
 } else if (command === 'encode' && rest.length === 2) {
   encode(rest[0], rest[1], values.crop)
 } else {
