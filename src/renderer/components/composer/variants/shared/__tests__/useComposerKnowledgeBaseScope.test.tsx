@@ -18,6 +18,7 @@ interface HarnessProps {
   initialSelection?: KnowledgeBase[]
   initialKnowledgeBaseIds?: readonly string[]
   remountsOnScopeChange?: boolean
+  allowUnconfigured?: boolean
 }
 
 /** Drives the hook with real selection state so pruning and restore effects actually settle. */
@@ -33,7 +34,8 @@ function useScopeHarness(props: HarnessProps) {
     selectedKnowledgeBases,
     setSelectedKnowledgeBases,
     initialKnowledgeBaseIds: props.initialKnowledgeBaseIds ?? [],
-    remountsOnScopeChange: props.remountsOnScopeChange
+    remountsOnScopeChange: props.remountsOnScopeChange,
+    allowUnconfigured: props.allowUnconfigured
   })
   return { ...scope, selectedKnowledgeBases, setSelectedKnowledgeBases }
 }
@@ -70,7 +72,11 @@ describe('useComposerKnowledgeBaseScope', () => {
 
     it('re-selects the persisted ids once the bases have loaded', () => {
       const { result } = renderHook(useScopeHarness, {
-        initialProps: { allKnowledgeBases: bases, isKnowledgeBasesLoading: false, scopeKey: SCOPE_KEY }
+        initialProps: {
+          allKnowledgeBases: bases,
+          isKnowledgeBasesLoading: false,
+          scopeKey: SCOPE_KEY
+        }
       })
 
       act(() => result.current.restoreKnowledgeBaseSelection(['kb-2']))
@@ -151,17 +157,24 @@ describe('useComposerKnowledgeBaseScope', () => {
   it('clears the selection when the composer scope key changes', () => {
     const bases = [kb('kb-1'), kb('kb-2')]
     const { result, rerender } = renderHook(useScopeHarness, {
-      initialProps: { allKnowledgeBases: bases, isKnowledgeBasesLoading: false, scopeKey: SCOPE_KEY }
+      initialProps: {
+        allKnowledgeBases: bases,
+        isKnowledgeBasesLoading: false,
+        scopeKey: SCOPE_KEY
+      }
     })
     act(() => result.current.restoreKnowledgeBaseSelection(['kb-1']))
     expect(result.current.selectedKnowledgeBases).toEqual([bases[0]])
 
     // Switching topic or agent must not carry one conversation's knowledge scope into the next.
-    rerender({ allKnowledgeBases: bases, isKnowledgeBasesLoading: false, scopeKey: 'topic-2:agent-1' })
+    rerender({
+      allKnowledgeBases: bases,
+      isKnowledgeBasesLoading: false,
+      scopeKey: 'topic-2:agent-1'
+    })
 
     expect(result.current.selectedKnowledgeBases).toEqual([])
   })
-
   describe('draft knowledge bases', () => {
     const one = kb('kb-1')
     const two = kb('kb-2')
@@ -287,6 +300,74 @@ describe('useComposerKnowledgeBaseScope', () => {
       expect(result.current.knowledgeBaseIdsRef.current).toEqual([one.id])
       act(() => result.current.resetKnowledgeBaseDraftScope([two.id]))
       expect(result.current.knowledgeBaseIdsRef.current).toEqual([two.id])
+    })
+  })
+
+  describe('allowUnconfigured (chat scope, #20238)', () => {
+    const bases = [kb('kb-1'), kb('kb-2'), kb('kb-3')]
+
+    it('exposes every loaded base as selectable even when only a subset is configured', () => {
+      const { result } = renderHook(useScopeHarness, {
+        initialProps: {
+          configuredKnowledgeBaseIds: ['kb-1', 'kb-2'],
+          allKnowledgeBases: bases,
+          isKnowledgeBasesLoading: false,
+          scopeKey: SCOPE_KEY,
+          allowUnconfigured: true
+        }
+      })
+
+      expect(result.current.selectableKnowledgeBases).toEqual(bases)
+    })
+
+    it('restores an unconfigured pick instead of stripping it', () => {
+      // Chat scope: an unconfigured pick is sendable because selecting it auto-links
+      // the base to the assistant, so restore must not filter it out.
+      const { result } = renderHook(useScopeHarness, {
+        initialProps: {
+          configuredKnowledgeBaseIds: ['kb-1'],
+          allKnowledgeBases: bases,
+          isKnowledgeBasesLoading: false,
+          scopeKey: SCOPE_KEY,
+          allowUnconfigured: true
+        }
+      })
+
+      act(() => result.current.restoreKnowledgeBaseSelection(['kb-3']))
+
+      expect(result.current.selectedKnowledgeBases).toEqual([bases[2]])
+    })
+
+    it('resolves pasted markers only for configured bases', () => {
+      // A pasted marker for an unlinked base must stay unresolved: naming it without
+      // linking would select a base the request's retrieval never uses. The explicit
+      // picker flow still auto-links unconfigured picks.
+      const { result } = renderHook(useScopeHarness, {
+        initialProps: {
+          configuredKnowledgeBaseIds: ['kb-1'],
+          allKnowledgeBases: bases,
+          isKnowledgeBasesLoading: false,
+          scopeKey: SCOPE_KEY,
+          allowUnconfigured: true
+        }
+      })
+
+      expect(result.current.selectableKnowledgeBases).toEqual(bases)
+      expect(result.current.resolveKnowledgeBaseMarker('kb-1')).not.toBeNull()
+      expect(result.current.resolveKnowledgeBaseMarker('kb-2')).toBeNull()
+    })
+
+    it('keeps the configured-intersection filter when not opted in (agent scope)', () => {
+      const { result } = renderHook(useScopeHarness, {
+        initialProps: {
+          configuredKnowledgeBaseIds: ['kb-1', 'kb-2'],
+          allKnowledgeBases: bases,
+          isKnowledgeBasesLoading: false,
+          scopeKey: SCOPE_KEY
+        }
+      })
+
+      expect(result.current.selectableKnowledgeBases).toEqual([bases[0], bases[1]])
     })
   })
 })

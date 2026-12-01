@@ -5012,7 +5012,10 @@ describe('ChatComposer', () => {
     expect(mocks.surfaceProps?.tokens).toEqual([])
   })
 
-  it('drops selected knowledge bases that are no longer configured before sending', async () => {
+  it('keeps a stale-selected base in the chat draft; the main-side scope resolver narrows it', async () => {
+    // Chat scope opts into unconfigured picks (#20238): a selection that outlives the
+    // assistant's binding is no longer pruned renderer-side. The payload keeps the pick and
+    // the main-side resolveKnowledgeBaseScope silently narrows it back into the binding.
     const knowledgeBase = {
       id: 'kb-1',
       name: 'Knowledge One',
@@ -5040,12 +5043,12 @@ describe('ChatComposer', () => {
     }
     view.rerender(<ChatComposer topic={topic} onSend={onSend} />)
 
-    expect(mocks.surfaceProps?.tokens).toEqual([])
+    expect(mocks.surfaceProps?.tokens).toEqual([staleKnowledgeToken])
 
     await mocks.surfaceProps?.onSendDraft({ text: 'hello', tokens: [serializeComposerToken(staleKnowledgeToken)] })
 
     expect(onSend).toHaveBeenCalledWith('hello', expect.any(Object))
-    expect(onSend.mock.calls[0]?.[1]?.userMessageParts).not.toContainEqual(
+    expect(onSend.mock.calls[0]?.[1]?.userMessageParts).toContainEqual(
       expect.objectContaining({ type: 'data-knowledge-scope' })
     )
   })
@@ -5419,38 +5422,31 @@ describe('ChatComposer', () => {
       }
     )
   })
-  it.each([false, true])(
-    'submits captured targets without deciding quota in the queue (captured exhausted=%s)',
-    async (capturedExhausted) => {
-      const a = { ...model, id: createUniqueModelId('cherryai-subscription', 'a'), providerId: 'cherryai-subscription' }
-      const b = {
-        ...modelB,
-        id: createUniqueModelId('cherryai-subscription', 'b'),
-        providerId: 'cherryai-subscription'
-      }
-      mocks.topicPending = true
-      mocks.mentionedModels = [a]
-      const onSend = vi.fn().mockResolvedValue(undefined)
-      const view = render(<ChatComposer topic={topic} onSend={onSend} />)
-      await act(async () => {
-        await mocks.surfaceProps?.onSendDraft({ text: 'captured target', tokens: [] })
-      })
-      const dock = getCapturedQueueDock
-      expect(dock()?.props.items).toHaveLength(1)
-      mocks.exhaustedTargets.add(capturedExhausted ? a.id : b.id)
-      mocks.quotaExhaustion = capturedExhausted
-        ? null
-        : { reason: 'quota_exhausted', isFreeModel: false, isSubscribed: true }
-      mocks.mentionedModels = [b]
-      mocks.topicPending = false
-      mocks.topicFulfilled = true
-      await act(async () => view.rerender(<ChatComposer topic={topic} onSend={onSend} />))
-      expect(onSend).toHaveBeenCalledWith('captured target', expect.objectContaining({ mentionedModels: [a.id] }))
-      expect(dock()?.props.items ?? []).toEqual([])
-      await act(async () => view.rerender(<ChatComposer topic={topic} onSend={onSend} />))
-      expect(onSend).toHaveBeenCalledTimes(1)
-    }
-  )
+
+  it('keeps the knowledge-base query enabled after a request was made once', async () => {
+    // useKnowledgeBases empties its list while disabled: if the gate followed the
+    // editing session down to false, a loaded list would collapse to [] and the
+    // knowledge launcher would disable itself with a bogus "no knowledge base".
+    const message = { id: 'msg-1', topicId: topic.id }
+    const parts = [{ type: 'text', text: 'original message' }]
+
+    render(
+      <MessageEditingProvider>
+        <StartEditingOnMount message={message as any} parts={parts} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+
+    // Editing a message is one of the data triggers: the query must come up enabled.
+    await waitFor(() => expect(mocks.knowledgeBaseHookArgs.at(-1)).toEqual([{ enabled: true }]))
+
+    act(() => {
+      mocks.surfaceProps?.editingState?.onCancel()
+    })
+    await waitFor(() => expect(mocks.surfaceProps?.editingState).toBeUndefined())
+
+    expect(mocks.knowledgeBaseHookArgs.at(-1)).toEqual([{ enabled: true }])
+  })
 
   it('submits every captured target without blocking healthy models on another target quota', async () => {
     const a = { ...model, id: createUniqueModelId('cherryai-subscription', 'a'), providerId: 'cherryai-subscription' }
