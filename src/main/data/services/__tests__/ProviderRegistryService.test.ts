@@ -14,10 +14,11 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { providerService } from '@data/services/ProviderService'
 import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
 import { encodeReasoningInvocation, resolveReasoningInvocation } from '@main/ai/utils/reasoningSerializers'
-import { createUniqueModelId } from '@shared/data/types/model'
+import { createUniqueModelId, type ImageGenerationSupport } from '@shared/data/types/model'
 import { isGenerateImageModel } from '@shared/utils/model'
 import { computeLanguageCost, createAiUsagePricingSnapshot } from '@shared/utils/usagePricing'
 
+import { imageVariant } from '../../../../../packages/provider-registry/src/__tests__/imageVariants'
 import { mockMainLoggerService } from '../../../../../tests/__mocks__/MainLoggerService'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -880,9 +881,26 @@ describe('ProviderRegistryService', () => {
     })
 
     it('getImageGenerationSupport returns the model block when present', async () => {
-      const block = {
-        modes: {
-          generate: { supports: { size: { type: 'enum' as const, options: ['1024x1024'], render: 'chips' as const } } }
+      const block: ImageGenerationSupport = {
+        supports: {
+          size: {
+            type: 'enum',
+            options: ['1024x1024'],
+            render: 'chips'
+          }
+        },
+        inputs: {
+          images: {
+            min: 0,
+            max: {
+              kind: 'unknown'
+            }
+          },
+          prompt: 'required',
+          mask: 'unknown',
+          mediaTypes: {
+            kind: 'unknown'
+          }
         }
       }
       mockReadModels.mockReturnValue({
@@ -906,7 +924,22 @@ describe('ProviderRegistryService', () => {
     })
 
     it('getImageGenerationSupport resolves a custom provider through its persisted presetProviderId', async () => {
-      const block = { modes: { generate: { supports: {} } } }
+      const block: ImageGenerationSupport = {
+        supports: {},
+        inputs: {
+          images: {
+            min: 0,
+            max: {
+              kind: 'unknown'
+            }
+          },
+          prompt: 'required',
+          mask: 'unknown',
+          mediaTypes: {
+            kind: 'unknown'
+          }
+        }
+      }
       mockReadModels.mockReturnValue({
         version: '1.0',
         models: [{ id: 'image-model', name: 'Image Model', imageGeneration: block }]
@@ -953,12 +986,14 @@ describe('ProviderRegistryService', () => {
         )
       )
       const support = providerRegistryService.getImageGenerationSupport('openai', 'gpt-image-2.6-flare')
-      expect(support?.modes.generate?.supports?.frameDurationMs).toMatchObject({ max: 2000 })
-      expect(support?.modes.edit?.supports?.outputFormat).toMatchObject({ options: ['png', 'jpeg', 'webp'] })
-      expect(support?.modes.edit?.supports?.frameCount).toBeUndefined()
+      expect(imageVariant(support, 'generate')?.supports?.frameDurationMs).toMatchObject({ max: 2000 })
+      expect(imageVariant(support, 'edit')?.supports?.outputFormat).toMatchObject({ options: ['png', 'jpeg', 'webp'] })
+      expect(imageVariant(support, 'edit')?.supports?.frameCount).toBeUndefined()
       expect(
-        mockReadModels('models.json').models.find((model) => model.id === 'gpt-image-2-6-flare')?.imageGeneration?.modes
-          .edit?.supports?.outputFormat
+        imageVariant(
+          mockReadModels('models.json').models.find((model) => model.id === 'gpt-image-2-6-flare')?.imageGeneration,
+          'edit'
+        )?.supports.outputFormat
       ).toMatchObject({ options: ['png', 'jpeg', 'webp', 'gif'] })
     })
 
@@ -1039,7 +1074,15 @@ describe('ProviderRegistryService', () => {
             id: 'qwen-image',
             name: 'Qwen Image',
             capabilities: ['image-generation'],
-            imageGeneration: { modes: ['generate'] }
+            imageGeneration: {
+              supports: {},
+              inputs: {
+                images: { min: 0, max: { kind: 'unknown' } },
+                prompt: 'required',
+                mask: 'unknown',
+                mediaTypes: { kind: 'unknown' }
+              }
+            }
           },
           {
             id: 'text-model',
@@ -1047,7 +1090,7 @@ describe('ProviderRegistryService', () => {
             capabilities: ['function-call']
           }
         ]
-      } as ReturnType<typeof readModelRegistry>)
+      })
       mockReadProviderModels.mockReturnValue({
         version: '1.0',
         overrides: [
@@ -1112,7 +1155,22 @@ describe('ProviderRegistryService', () => {
             name: 'Z-Image Turbo',
             capabilities: { force: ['image-generation'] },
             outputModalities: ['image'],
-            imageGeneration: { modes: { generate: { supports: {} } } }
+            imageGeneration: {
+              supports: {},
+              inputs: {
+                images: {
+                  min: 0,
+                  max: {
+                    kind: 'unknown'
+                  }
+                },
+                prompt: 'required',
+                mask: 'unknown',
+                mediaTypes: {
+                  kind: 'unknown'
+                }
+              }
+            }
           },
           {
             providerId: 'ollama',
@@ -1120,7 +1178,22 @@ describe('ProviderRegistryService', () => {
             apiModelId: 'x/no-capability',
             name: 'No Capability',
             outputModalities: ['image'],
-            imageGeneration: { modes: { generate: { supports: {} } } }
+            imageGeneration: {
+              supports: {},
+              inputs: {
+                images: {
+                  min: 0,
+                  max: {
+                    kind: 'unknown'
+                  }
+                },
+                prompt: 'required',
+                mask: 'unknown',
+                mediaTypes: {
+                  kind: 'unknown'
+                }
+              }
+            }
           }
         ]
       })
@@ -1288,43 +1361,68 @@ describe('ProviderRegistryService', () => {
       loadRealCatalog()
 
       const maxDated = providerRegistryService.getImageGenerationSupport('dashscope', 'qwen-image-max-2025-12-30')
-      expect(maxDated?.modes.edit).toBeUndefined()
-      expect(maxDated?.modes.generate?.vendorTransport).toEqual({
+      expect(imageVariant(maxDated, 'edit')).toBeUndefined()
+      expect(imageVariant(maxDated, 'generate')?.vendorTransport).toEqual({
         endpoint: '/api/v1/services/aigc/multimodal-generation/generation',
         isSync: true
       })
-      expect(maxDated?.modes.generate?.supports?.size).toEqual({ type: 'text' })
-      expect(maxDated?.modes.generate?.supports?.numImages).toEqual({ type: 'range', min: 1, max: 1, default: 1 })
-      expect(maxDated?.modes.generate?.supports?.seed).toEqual({ type: 'text' })
+      expect(imageVariant(maxDated, 'generate')?.supports?.size).toEqual({ type: 'text' })
+      expect(imageVariant(maxDated, 'generate')?.supports?.numImages).toMatchObject({
+        type: 'range',
+        min: 1,
+        max: 1,
+        default: 1
+      })
+      expect(imageVariant(maxDated, 'generate')?.supports?.seed).toEqual({ type: 'text' })
 
       const v2ProDated = providerRegistryService.getImageGenerationSupport('dashscope', 'qwen-image-2.0-pro-2026-03-03')
-      expect(v2ProDated?.modes.edit?.maxInputImages).toBe(3)
-      expect(v2ProDated?.modes.generate?.supports?.numImages).toEqual({ type: 'range', min: 1, max: 6, default: 1 })
-      expect(v2ProDated?.modes.generate?.supports?.size).toMatchObject({ default: '2048x2048' })
-      expect((v2ProDated?.modes.edit?.supports?.size as { default?: string } | undefined)?.default).toBeUndefined()
+      expect(imageVariant(v2ProDated, 'edit')?.maxInputImages).toBe(3)
+      expect(imageVariant(v2ProDated, 'generate')?.supports?.numImages).toMatchObject({
+        type: 'range',
+        min: 1,
+        max: 6,
+        default: 1
+      })
+      expect(imageVariant(v2ProDated, 'generate')?.supports?.size).toMatchObject({ default: '2048x2048' })
       expect(
-        providerRegistryService.getImageGenerationSupport('dashscope', 'qwen-image-2.0')?.modes.edit?.maxInputImages
+        (imageVariant(v2ProDated, 'edit')?.supports?.size as { default?: string } | undefined)?.default
+      ).toBeUndefined()
+      expect(
+        imageVariant(providerRegistryService.getImageGenerationSupport('dashscope', 'qwen-image-2.0'), 'edit')
+          ?.maxInputImages
       ).toBe(3)
 
       const v21Pro = providerRegistryService.getImageGenerationSupport('dashscope', 'qwen-image-2.1-pro')
-      expect(v21Pro?.modes.edit?.maxInputImages).toBe(10)
-      expect(v21Pro?.modes.generate?.supports?.negativePrompt).toBeUndefined()
-      expect(v21Pro?.modes.generate?.supports?.size).toMatchObject({ default: 'auto' })
+      expect(imageVariant(v21Pro, 'edit')?.maxInputImages).toBe(10)
+      expect(imageVariant(v21Pro, 'generate')?.supports?.negativePrompt).toBeUndefined()
+      expect(imageVariant(v21Pro, 'generate')?.supports?.size).toMatchObject({ default: 'auto' })
 
       const editMaxDated = providerRegistryService.getImageGenerationSupport(
         'dashscope',
         'qwen-image-edit-max-2026-01-16'
       )
-      expect(editMaxDated?.modes.generate).toBeUndefined()
-      expect(editMaxDated?.modes.edit?.supports?.numImages).toEqual({ type: 'range', min: 1, max: 6, default: 1 })
-      expect((editMaxDated?.modes.edit?.supports?.size as { default?: string } | undefined)?.default).toBeUndefined()
+      expect(imageVariant(editMaxDated, 'generate')).toBeUndefined()
+      expect(imageVariant(editMaxDated, 'edit')?.supports?.numImages).toMatchObject({
+        type: 'range',
+        min: 1,
+        max: 6,
+        default: 1
+      })
+      expect(
+        (imageVariant(editMaxDated, 'edit')?.supports?.size as { default?: string } | undefined)?.default
+      ).toBeUndefined()
 
       const zImage = providerRegistryService.getImageGenerationSupport('dashscope', 'z-image-turbo')
-      expect(zImage?.modes.edit).toBeUndefined()
-      expect(zImage?.modes.generate?.supports?.size).toEqual({ type: 'text' })
-      expect(zImage?.modes.generate?.supports?.numImages).toEqual({ type: 'range', min: 1, max: 1, default: 1 })
-      expect(zImage?.modes.generate?.supports?.promptExtend).toEqual({ type: 'switch' })
-      expect(zImage?.modes.generate?.supports?.seed).toEqual({ type: 'text' })
+      expect(imageVariant(zImage, 'edit')).toBeUndefined()
+      expect(imageVariant(zImage, 'generate')?.supports?.size).toEqual({ type: 'text' })
+      expect(imageVariant(zImage, 'generate')?.supports?.numImages).toMatchObject({
+        type: 'range',
+        min: 1,
+        max: 1,
+        default: 1
+      })
+      expect(imageVariant(zImage, 'generate')?.supports?.promptExtend).toEqual({ type: 'switch' })
+      expect(imageVariant(zImage, 'generate')?.supports?.seed).toEqual({ type: 'text' })
     })
 
     it('falls back to creator metadata without vendorTransport when a manually added qwen-image-plus provider has no catalog override', async () => {
@@ -1335,9 +1433,14 @@ describe('ProviderRegistryService', () => {
 
       const customSupport = providerRegistryService.getImageGenerationSupport('custom-dashscope', 'qwen-image-plus')
 
-      expect(customSupport?.modes.generate?.vendorTransport).toBeUndefined()
-      expect(customSupport?.modes.generate?.supports?.size).toEqual({ type: 'text' })
-      expect(customSupport?.modes.generate?.supports?.numImages).toEqual({ type: 'range', min: 1, max: 1, default: 1 })
+      expect(imageVariant(customSupport, 'generate')?.vendorTransport).toBeUndefined()
+      expect(imageVariant(customSupport, 'generate')?.supports?.size).toEqual({ type: 'text' })
+      expect(imageVariant(customSupport, 'generate')?.supports?.numImages).toEqual({
+        type: 'range',
+        min: 1,
+        max: 1,
+        default: 1
+      })
     })
   })
 })

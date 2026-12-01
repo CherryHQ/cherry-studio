@@ -7,6 +7,7 @@ import { inferReasoningControls } from '../patterns/reasoning-heuristics'
 import { isServerToolModelEligible } from '../patterns/serverToolModelEligibility'
 import { RegistryLoader } from '../registry-loader'
 import { buildParamsSchema } from '../utils/buildParamsSchema'
+import { imageVariant, imageVariants } from './imageVariants'
 
 const dataDir = join(fileURLToPath(import.meta.url), '..', '..', '..', 'data')
 const loader = new RegistryLoader({
@@ -172,19 +173,29 @@ describe('OpenAI catalog', () => {
       apiModelId,
       endpointTypes: ['openai-image-generation', 'openai-image-edit']
     })
-    expect(model?.imageGeneration?.modes.generate?.supports?.frameCount).toMatchObject({ min: 2, max: 16, default: 9 })
+    expect(imageVariant(model?.imageGeneration, 'generate')?.supports?.frameCount).toMatchObject({
+      min: 2,
+      max: 16,
+      default: 9
+    })
     for (const mode of ['generate', 'edit'] as const) {
       const support = model?.imageGeneration
-      expect(support?.modes[mode]?.supports?.outputFormat).toMatchObject({ options: ['png', 'jpeg', 'webp', 'gif'] })
-      expect(support?.modes[mode]?.supports?.frameDurationMs).toMatchObject({ min: 20, max: 655350 })
-      expect(support?.modes[mode]?.supports).toMatchObject({
+      expect(imageVariant(support, mode)?.supports?.outputFormat).toMatchObject({
+        options: ['png', 'jpeg', 'webp', 'gif']
+      })
+      expect(imageVariant(support, mode)?.supports?.frameDurationMs).toMatchObject({ min: 20, max: 655350 })
+      expect(imageVariant(support, mode)?.supports).toMatchObject({
         quality: { type: 'enum', options: ['auto', 'low', 'medium', 'high'] },
         size: { type: 'enum', options: ['auto', '1024x1024', '1536x1024', '1024x1536'] },
         background: { type: 'enum', options: ['auto', 'transparent', 'opaque'] },
         numImages: { type: 'range', min: 1, max: 10, default: 1 }
       })
       expect(
-        buildParamsSchema(support, mode).parse({ quality: 'low', size: '1536x1024', background: 'transparent' })
+        buildParamsSchema(support, 'generate', mode === 'edit').parse({
+          quality: 'low',
+          size: '1536x1024',
+          background: 'transparent'
+        })
       ).toMatchObject({ quality: 'low', size: '1536x1024', background: 'transparent' })
     }
   })
@@ -195,8 +206,8 @@ describe('OpenAI catalog', () => {
       const support = loader.findModel(id)?.imageGeneration
       expect(support).toBeDefined()
       if (!support) throw new Error('Expected image generation support')
-      expect(Object.keys(support.modes)).toEqual(['generate'])
-      const supports = support.modes.generate?.supports
+      expect(imageVariants(support)).toEqual(['generate'])
+      const supports = imageVariant(support, 'generate')?.supports
       if (!supports) throw new Error('Expected generate support')
       expect(Object.keys(supports).sort()).toEqual(['quality', 'size'])
       expect(supports.quality).toEqual({ type: 'enum', options: ['auto', 'low', 'medium', 'high'] })
@@ -242,7 +253,7 @@ describe('OpenAI catalog', () => {
 
   it('offers widescreen, portrait, 16:10, and 4K GPT-Image-2 sizes within the API limits', () => {
     const support = loader.findModel('gpt-image-2')?.imageGeneration
-    const size = support?.modes.generate?.supports.size
+    const size = imageVariant(support, 'generate')?.supports.size
     expect(size).toMatchObject({
       default: '1024x1024',
       options: expect.arrayContaining([
@@ -274,7 +285,7 @@ describe('OpenAI catalog', () => {
   it.each(['gpt-image-1', 'gpt-image-1-mini'])('keeps unsupported sizes out of %s requests', (id) => {
     const support = loader.findModel(id)?.imageGeneration
     const schema = buildParamsSchema(support, 'generate')
-    expect(support?.modes.generate?.supports.size).toMatchObject({
+    expect(imageVariant(support, 'generate')?.supports.size).toMatchObject({
       options: ['auto', '1024x1024', '1536x1024', '1024x1536']
     })
     expect(schema.parse({ size: '1536x864' }).size).toBeUndefined()

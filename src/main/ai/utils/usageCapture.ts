@@ -1,9 +1,11 @@
 import { application } from '@application'
-import type {
-  AiUsageCaptureContext,
-  AiUsageCredentialReceipt,
-  MessageRef,
-  SourceSnapshot
+import type { RuntimeProviderCallEvent, RuntimeProviderCallHandler } from '@cherrystudio/ai-core'
+import {
+  type AiUsageCaptureContext,
+  type AiUsageCredentialReceipt,
+  aiUsageRecordService,
+  type MessageRef,
+  type SourceSnapshot
 } from '@data/services/AiUsageRecordService'
 import {
   CHERRY_CLOUD_PROVIDER_ID,
@@ -11,10 +13,20 @@ import {
   isManagedCherryCloudModel
 } from '@shared/data/presets/cherryai'
 import { type AiUsagePricingSnapshot, AiUsagePricingSnapshotSchema } from '@shared/data/types/aiUsageRecord'
-import { createUniqueModelId, type Currency, type RuntimeModelPricing } from '@shared/data/types/model'
+import {
+  createUniqueModelId,
+  type Currency,
+  type Model,
+  type RuntimeModelPricing,
+  parseUniqueModelId
+} from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import type { ProviderBilling } from '@shared/data/types/providerBilling'
 import { resolveProviderBilling } from '@shared/utils/providerBilling'
+import { getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 import { createAiUsagePricingSnapshot as buildPricingSnapshot, hasFreeVariantModelId } from '@shared/utils/usagePricing'
+
+import { resolveEffectiveEndpoint } from '../provider/endpoint'
 
 export interface CreateAiUsageCaptureContextInput {
   providerId: string
@@ -75,6 +87,66 @@ export function resolveUsageFreeQuota(input: {
   }
 
   return undefined
+}
+
+export function createModelUsageCaptureContext(input: {
+  provider: Provider
+  model: Model
+  sdkModelId: string
+  credentialReceipt: Parameters<typeof createAiUsageCaptureContext>[0]['credentialReceipt']
+  source?: SourceSnapshot | null
+  messageRef?: MessageRef | null
+}): () => AiUsageCaptureContext {
+  return () =>
+    createAiUsageCaptureContext({
+      providerId: input.provider.id,
+      providerName: input.provider.name,
+      modelId: input.sdkModelId,
+      modelName: input.model.name,
+      pricing: input.model.pricing,
+      billing:
+        input.provider.settings.billing ??
+        getDefaultProviderBilling(
+          input.provider,
+          input.model,
+          resolveEffectiveEndpoint(input.provider, input.model).baseUrl
+        ),
+      billingModelId: parseUniqueModelId(input.model.id).modelId,
+      isFreeQuota: resolveUsageFreeQuota({
+        providerId: input.provider.id,
+        modelId: parseUniqueModelId(input.model.id).modelId,
+        hasCustomPricing: input.model.hasCustomPricing
+      }),
+      trustProviderReportedCost: input.provider.reportsActualCost,
+      reportedCostCurrency: input.provider.reportedCostCurrency,
+      credentialReceipt: input.credentialReceipt,
+      source: input.source,
+      messageRef: input.messageRef
+    })
+}
+
+export function createProviderCallHandler(context: AiUsageCaptureContext): RuntimeProviderCallHandler {
+  return (event: RuntimeProviderCallEvent) => {
+    aiUsageRecordService.recordInvocation({
+      requestId: event.requestId,
+      context,
+      modality: event.modality,
+      ...(event.modality === 'embedding' && event.usage
+        ? { usage: { inputTokens: event.usage.tokens, totalTokens: event.usage.tokens } }
+        : event.modality === 'image' && event.usage
+          ? {
+              usage: {
+                ...(event.usage.inputTokens !== undefined ? { inputTokens: event.usage.inputTokens } : {}),
+                ...(event.usage.outputTokens !== undefined ? { outputTokens: event.usage.outputTokens } : {}),
+                ...(event.usage.totalTokens !== undefined ? { totalTokens: event.usage.totalTokens } : {})
+              }
+            }
+          : {}),
+      ...(event.modality === 'image' ? { imageCount: event.imageCount } : {}),
+      metrics: event.metrics,
+      completedAt: event.completedAt
+    })
+  }
 }
 
 function deepFreeze<T>(value: T): Readonly<T> {

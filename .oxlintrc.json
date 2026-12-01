@@ -26,6 +26,7 @@
     "src/main/services/nutstore/sso/lib/**",
     "src/renderer/ui/**",
     "packages/**/dist",
+    "packages/provider-registry/compat/*-validator.mjs",
     "native/system-speech/dist",
     "eslint.config.mjs",
     "scripts/data-classify/**"

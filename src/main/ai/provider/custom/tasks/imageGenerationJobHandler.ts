@@ -12,7 +12,7 @@ import { providerService } from '@main/data/services/ProviderService'
 import { parseUniqueModelId } from '@shared/data/types/model'
 
 import { resolveProviderAiSdkConfig } from '../../config'
-import { imageConnectionKey } from '../../imageConnection'
+import { imageConnectionKey, imageProtocolDescriptorForNativeTarget } from '../../imageConnection'
 import { warnUnsupportedTransportInputs } from '../imageGenerationModel'
 import type { ImageGenerationSubmitInput } from '../imageTransport'
 import { bindNativeImageTarget, createNativeImageTransport } from '../imageTransportRegistry'
@@ -37,7 +37,9 @@ export const imageGenerationJobHandler: JobHandler<ImageGenerationJobPayload> = 
     if (!provider) throw new Error(`Image generation job: provider '${providerId}' not found`)
     const model = modelService.getByKey(providerId, modelId)
     if (!model) throw new Error(`Image generation job: model '${modelId}' not found for provider '${providerId}'`)
-    if (input.connectionKey !== imageConnectionKey(provider, model)) {
+    if (
+      input.connectionKey !== imageConnectionKey(provider, model, imageProtocolDescriptorForNativeTarget(input.target))
+    ) {
       throw new Error('Image generation connection changed while the job was queued; submit a new request')
     }
 

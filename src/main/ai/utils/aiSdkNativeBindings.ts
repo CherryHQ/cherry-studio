@@ -51,8 +51,7 @@ export const AI_SDK_NATIVE_BINDINGS = {
   seed: { option: 'seed' },
   aspectRatio: {
     option: 'aspectRatio',
-    map: (value: NonNullable<ParamValue<'aspectRatio'>>) =>
-      value === 'auto' ? undefined : (value as `${number}:${number}`)
+    map: (value: NonNullable<ParamValue<'aspectRatio'>>) => (value === 'auto' ? undefined : value)
   }
 } as const satisfies NativeBindingTable
 

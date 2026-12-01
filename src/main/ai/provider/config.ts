@@ -57,10 +57,11 @@ import { COPILOT_DEFAULT_HEADERS } from './constants'
 import type { ServingAuthMethod, ServingCredentialReceipt } from './credential'
 import { normalizeComfyuiBaseUrl } from './custom/comfyui/comfyuiHttp'
 import { appendDashScopeWebExtractor } from './custom/dashscope/dashscopeWebExtractor'
-import { resolveDmxapiImageBinding } from './custom/dmxapi/dmxapiImageRouting'
 import type { NativeImageTarget } from './custom/imageTransportRegistry'
 import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint } from './endpoint'
 import { buildGrokCliRequestHeaders, rewriteGrokCliResponsesBody } from './grokCli'
+import { imageConnectionKey, imageProtocolDescriptorForTarget } from './imageConnection'
+import type { ImageExecutionTarget } from './imageExecutionTarget'
 import { transformLmStudioRequestBody } from './lmstudio'
 import { isVertexMaasModelId, normalizeVertexCredentials } from './vertex'
 import { transformZhipuRequestBody } from './zhipuWebSearch'
@@ -87,13 +88,14 @@ type ApiKeyBuilderContext = BuilderContext & {
   apiKeySelection: ResolvedProviderApiKey['apiKeySelection']
 }
 
-interface ProviderToAiSdkConfigOptions {
-  apiKeyOverride?: string
-  utilityTask?: boolean
-  routeOnly?: boolean
-  resolvedEndpoint?: ResolvedEndpoint
-  nativeImageTarget?: NativeImageTarget
-}
+type ProviderToAiSdkConfigOptions = { apiKeyOverride?: string; utilityTask?: boolean; routeOnly?: boolean } & (
+  | {
+      imageTarget: Exclude<ImageExecutionTarget, { kind: 'unavailable' }>
+      nativeImageTarget?: never
+      resolvedEndpoint?: never
+    }
+  | { imageTarget?: never; nativeImageTarget?: NativeImageTarget; resolvedEndpoint?: ResolvedEndpoint }
+)
 
 export interface ResolvedProviderAiSdkConfig {
   config: ProviderConfig
@@ -133,17 +135,6 @@ function formatBaseURL(baseURL: string, provider: Provider, endpointType?: Endpo
 
   return formatApiHost(baseURL, appendApiVersion)
 }
-
-/** Presets whose IMAGE models route to the extension provider's own transport (see the builder). */
-const IMAGE_EXTENSION_PRESETS = [
-  SystemProviderIds.modelscope,
-  SystemProviderIds.ppio,
-  SystemProviderIds.silicon,
-  SystemProviderIds.doubao,
-  SystemProviderIds.dmxapi,
-  SystemProviderIds.tokenhub,
-  SystemProviderIds.qwencloud
-] as const
 
 /**
  * Image-endpoint origin for AIGC transports that hang off the chat host: strip the
@@ -224,13 +215,22 @@ export async function resolveProviderAiSdkConfig(
   model: Model,
   options?: ProviderToAiSdkConfigOptions
 ): Promise<ResolvedProviderAiSdkConfig> {
-  const { endpointType, baseUrl } = options?.resolvedEndpoint ?? resolveEffectiveEndpoint(provider, model)
-
-  const aiSdkProviderId = appProviderIds[resolveAiSdkProviderId(provider, endpointType)]
+  const imageTarget = options?.imageTarget
+  if (
+    imageTarget &&
+    imageTarget.connectionKey !== imageConnectionKey(provider, model, imageProtocolDescriptorForTarget(imageTarget))
+  ) {
+    throw new Error('Image generation connection changed after preparation; submit a new request')
+  }
+  const { endpointType, baseUrl } = imageTarget
+    ? imageTarget.endpoint
+    : (options?.resolvedEndpoint ?? resolveEffectiveEndpoint(provider, model))
+  const aiSdkProviderId = imageTarget
+    ? imageTarget.sdkProviderId
+    : appProviderIds[resolveAiSdkProviderId(provider, endpointType)]
 
   const formattedBaseUrl = formatBaseURL(baseUrl, provider, endpointType)
   const { baseURL, endpoint } = routeToEndpoint(formattedBaseUrl)
-  const imageExtensionPreset = IMAGE_EXTENSION_PRESETS.find((preset) => matchesPreset(provider, preset))
 
   const ctx: BuilderContext = {
     actualProvider: provider,
@@ -361,43 +361,9 @@ export async function resolveProviderAiSdkConfig(
         return config
       })
     },
-    // Native image models use preset-owned transports and providerOptions namespaces.
-    // QwenCloud's image transport is independent of the selected text adapter.
-    {
-      match: (_, id) =>
-        (id === 'openai-compatible' || imageExtensionPreset === SystemProviderIds.qwencloud) &&
-        isGenerateImageModel(model) &&
-        imageExtensionPreset !== undefined &&
-        (imageExtensionPreset !== SystemProviderIds.dmxapi ||
-          resolveDmxapiImageBinding(model.apiModelId ?? model.id).kind === 'custom'),
-      build: withSelectedApiKey((ctx) => ({
-        // Non-null by the match above.
-        providerId: imageExtensionPreset!,
-        endpoint: ctx.endpoint,
-        providerSettings: {
-          ...ctx.baseConfig,
-          // QwenCloud's AIGC transport hangs off the chat host; the other presets
-          // pin their origin inside their transport defaults.
-          ...(imageExtensionPreset === SystemProviderIds.qwencloud && {
-            imageBaseURL: deriveImageBaseURL(ctx.actualProvider)
-          }),
-          headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
-        }
-      }))
-    },
-    // Native image transports take precedence over the selected text adapter.
+    // Subset Responses servers (HuggingFace router today) speak the spec-neutral dialect: the
+    // minimal body only, no OpenAI-only extras they would reject.
     { match: (_, id) => id === 'open-responses', build: withSelectedApiKey(buildOpenResponsesConfig) },
-    {
-      match: (p, id) => id === 'openai-compatible' && isGenerateImageModel(model) && matchesPreset(p, 'minimax'),
-      build: withSelectedApiKey((ctx) => ({
-        providerId: 'minimax',
-        endpoint: ctx.endpoint,
-        providerSettings: {
-          ...ctx.baseConfig,
-          headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
-        }
-      }))
-    },
     { match: (_, id) => id === 'bedrock', build: buildBedrockConfig },
     // `google-vertex-anthropic` (Vertex on an anthropic-messages endpoint) must route here
     // too — `buildVertexConfig` branches on `isAnthropic`. Otherwise it falls through to the
@@ -416,7 +382,7 @@ export async function resolveProviderAiSdkConfig(
   ]
 
   const builder = builders.find((b) => b.match(provider, aiSdkProviderId))
-  const nativeTarget = options?.nativeImageTarget
+  const nativeTarget = imageTarget?.scheduling === 'job' ? imageTarget.protocol : options?.nativeImageTarget
   let resolved: ResolvedProviderConfigBuild
   if (nativeTarget?.providerId === 'comfyui') {
     resolved = await withSelectedApiKey(buildComfyuiConfig)(ctx)
@@ -443,6 +409,26 @@ export async function resolveProviderAiSdkConfig(
           ...ctx.baseConfig,
           headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
         }
+      }
+    })(ctx)
+  } else if (imageTarget && 'providerId' in imageTarget) {
+    resolved = await withSelectedApiKey((ctx) => {
+      switch (imageTarget.providerId) {
+        case 'aihubmix':
+          return buildAiHubMixConfig(ctx)
+        case 'dmxapi':
+          return buildDmxapiConfig(ctx)
+        case 'ollama':
+          return buildOllamaConfig(ctx)
+        default:
+          return {
+            providerId: imageTarget.providerId,
+            endpoint: ctx.endpoint,
+            providerSettings: {
+              ...ctx.baseConfig,
+              headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
+            }
+          }
       }
     })(ctx)
   } else if (builder) {

@@ -85,7 +85,7 @@ A provider declares how to connect + what it serves. Fields:
 ## Image generation (v2)
 
 Here v2 names the image-capability design revision, not the registry publication
-version. This contract targets registry v5, requiring application 2.2.6.
+version. This contract is published in registry v4, requiring application 2.1.5.
 
 The [schema](../src/schemas/model.ts) separates business operation, inputs,
 parameter support and protocol. `generate` accepts zero or more images according
@@ -103,7 +103,7 @@ does not invent an `edit` operation, and multiple images do not invent `merge`.
 
 Creators supply the provider-agnostic base. Providers supply differences through
 `ImageGenerationOverrideSchema`, not another complete copy of the base.
-`resolveImageGenerationSupport` (`packages/provider-registry/src/utils/imageCapabilities.ts`, added in the final implementation layer) merges only
+[`resolveImageGenerationSupport`](../src/utils/imageCapabilities.ts) merges only
 `imageGeneration`; unrelated provider configuration retains its own contract.
 
 ### Override rules
@@ -140,19 +140,19 @@ capability claiming support. Main resolves execution separately; see the
 [current parameter pipeline](../../../docs/dev/references/ai/image-generation-parameters.md).
 
 The schema validates each difference and the combined `withImages` →
-`operations.generate` path in runtime order. Catalog generation and the frozen v5
+`operations.generate` path in runtime order. Catalog generation and the frozen v4
 validator also resolve creator/provider pairs, rejecting invalid merged input
 constraints before writing or publishing a catalog. Neither step changes the
 declared capabilities or folds resolved overrides into the emitted JSON.
 
-The registry schema version is 5 and its first compatible application version is
-2.2.6. The published v1/v2/v3/v4 baselines remain byte-for-byte unchanged; the new v5
+The registry schema version is 4 and its first compatible application version is
+2.1.5. The published v1/v2/v3 baselines remain byte-for-byte unchanged; the new v4
 baseline freezes this contract, including canonical aspect ratios and capability
 composition. See the [compatibility procedure](../compat/README.md). The current
-application version is 2.2.5; remote v5 adoption requires the manifest's compatible
-release range starting at 2.2.6. The publisher leaves v1/v2/v3/v4 directories untouched
+application remains 2.1.4; remote v4 adoption requires the manifest's compatible
+release range starting at 2.1.5. The publisher leaves v1/v2/v3 directories untouched
 because their tolerant validators cannot prove the new image contract compatible.
-The v5 cache path is separate from earlier streams, with no legacy-shape fallback.
+The v4 cache path is separate from earlier streams, with no legacy-shape fallback.
 
 ## The no-hand-edit guard
 

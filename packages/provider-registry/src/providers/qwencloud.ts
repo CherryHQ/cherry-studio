@@ -1,4 +1,5 @@
-import type { ImageModeDef, ReasoningSupport } from '../schemas/model'
+import type { ReasoningSupport } from '../schemas/model'
+import { replaceImageGeneration, type ImageGenerationVariant } from '../utils/defineImageGeneration'
 import { fixedSamplingParameterSupport } from './parameterSupports'
 import {
   effortChatWire,
@@ -150,7 +151,7 @@ const webSearchModelPrefixes = [
 const responsesSearchModelIds = ['deepseek-v4-1-flash', 'deepseek-v4-flash', 'deepseek-v4-pro', 'glm-5-2', 'kimi-k3']
 
 /** qwen-image-3.0 / -pro serve both t2i and editing off one sync multimodal endpoint. */
-const qwenImage3Mode: ImageModeDef = {
+const qwenImage3Mode: ImageGenerationVariant = {
   supports: {
     addWatermark: { default: false, type: 'switch' },
     negativePrompt: { multiline: true, type: 'text' },
@@ -167,7 +168,7 @@ const qwenImage3Mode: ImageModeDef = {
   vendorTransport: { endpoint: '/api/v1/services/aigc/multimodal-generation/generation', isSync: true }
 }
 
-const qwenImage3ImageGeneration = { modes: { edit: qwenImage3Mode, generate: qwenImage3Mode } }
+const qwenImage3ImageGeneration = replaceImageGeneration({ edit: qwenImage3Mode, generate: qwenImage3Mode })
 
 /**
  * qwen-image-2.0 lines ride the same sync multimodal transport with a fixed 2048x2048
@@ -178,7 +179,7 @@ const qwenImage3ImageGeneration = { modes: { edit: qwenImage3Mode, generate: qwe
  */
 const qwenImage20SizeOptions = ['2048x2048', '1664x928', '1472x1140', '1328x1328', '1140x1472', '928x1664']
 
-const qwenImage20Supports: ImageModeDef['supports'] = {
+const qwenImage20Supports: ImageGenerationVariant['supports'] = {
   addWatermark: { default: false, type: 'switch' },
   negativePrompt: { multiline: true, type: 'text' },
   numImages: { default: 1, max: 6, min: 1, type: 'range' },
@@ -187,7 +188,7 @@ const qwenImage20Supports: ImageModeDef['supports'] = {
   size: { default: '2048x2048', options: qwenImage20SizeOptions, render: 'chips', type: 'enum' }
 }
 
-const qwenImage20EditMode: ImageModeDef = {
+const qwenImage20EditMode: ImageGenerationVariant = {
   maxInputImages: 3,
   supports: {
     ...qwenImage20Supports,
@@ -196,15 +197,18 @@ const qwenImage20EditMode: ImageModeDef = {
   vendorTransport: { endpoint: '/api/v1/services/aigc/multimodal-generation/generation', isSync: true }
 }
 
-const qwenImage20GenerateMode: ImageModeDef = {
+const qwenImage20GenerateMode: ImageGenerationVariant = {
   supports: qwenImage20Supports,
   vendorTransport: { endpoint: '/api/v1/services/aigc/multimodal-generation/generation', isSync: true }
 }
 
-const qwenImage20ImageGeneration = { modes: { edit: qwenImage20EditMode, generate: qwenImage20GenerateMode } }
+const qwenImage20ImageGeneration = replaceImageGeneration({
+  edit: qwenImage20EditMode,
+  generate: qwenImage20GenerateMode
+})
 
 /** z-image-turbo is t2i-only on the same sync transport; prompt rewriting defaults off upstream. */
-const zImageTurboMode: ImageModeDef = {
+const zImageTurboMode: ImageGenerationVariant = {
   supports: {
     promptExtend: { default: false, type: 'switch' },
     seed: { type: 'text' },
@@ -219,7 +223,7 @@ const zImageTurboMode: ImageModeDef = {
 }
 
 /** wan2.7 lines take t2i and editing (0-9 reference images) on one async endpoint with one parameter set. */
-const wan27Supports: ImageModeDef['supports'] = {
+const wan27Supports: ImageGenerationVariant['supports'] = {
   addWatermark: { default: false, type: 'switch' },
   imageResolution: { default: '2K', options: ['1K', '2K'], render: 'chips', type: 'enum' },
   numImages: { default: 1, max: 4, min: 1, type: 'range' },
@@ -228,26 +232,22 @@ const wan27Supports: ImageModeDef['supports'] = {
 }
 
 /** Only `-pro` reaches 4K. */
-const wan27ProSupports: ImageModeDef['supports'] = {
+const wan27ProSupports: ImageGenerationVariant['supports'] = {
   ...wan27Supports,
   imageResolution: { default: '2K', options: ['1K', '2K', '4K'], render: 'chips', type: 'enum' }
 }
 
 const wan27Endpoint = { endpoint: '/api/v1/services/aigc/image-generation/generation' }
 
-const wan27ImageGeneration = {
-  modes: {
-    edit: { supports: wan27Supports, vendorTransport: wan27Endpoint },
-    generate: { supports: wan27Supports, vendorTransport: wan27Endpoint }
-  }
-}
+const wan27ImageGeneration = replaceImageGeneration({
+  edit: { supports: wan27Supports, vendorTransport: wan27Endpoint },
+  generate: { supports: wan27Supports, vendorTransport: wan27Endpoint }
+})
 
-const wan27ProImageGeneration = {
-  modes: {
-    edit: { supports: wan27ProSupports, vendorTransport: wan27Endpoint },
-    generate: { supports: wan27ProSupports, vendorTransport: wan27Endpoint }
-  }
-}
+const wan27ProImageGeneration = replaceImageGeneration({
+  edit: { supports: wan27ProSupports, vendorTransport: wan27Endpoint },
+  generate: { supports: wan27ProSupports, vendorTransport: wan27Endpoint }
+})
 
 export default defineProvider({
   id: 'qwencloud',
@@ -436,7 +436,7 @@ export default defineProvider({
     {
       apiModelId: 'z-image-turbo',
       capabilities: { force: ['image-generation'] },
-      imageGeneration: { modes: { generate: zImageTurboMode } },
+      imageGeneration: replaceImageGeneration({ generate: zImageTurboMode }),
       inputModalities: ['text'],
       modelId: 'z-image-turbo',
       name: 'Z-Image Turbo',
@@ -445,46 +445,42 @@ export default defineProvider({
     },
     {
       apiModelId: 'qwen-image-edit',
-      imageGeneration: {
-        modes: {
-          edit: {
-            supports: {
-              addWatermark: { default: false, type: 'switch' },
-              negativePrompt: { multiline: true, type: 'text' },
-              seed: { type: 'text' }
-            },
-            vendorTransport: {
-              endpoint: '/api/v1/services/aigc/multimodal-generation/generation',
-              isSync: true
-            }
+      imageGeneration: replaceImageGeneration({
+        edit: {
+          supports: {
+            addWatermark: { default: false, type: 'switch' },
+            negativePrompt: { multiline: true, type: 'text' },
+            seed: { type: 'text' }
+          },
+          vendorTransport: {
+            endpoint: '/api/v1/services/aigc/multimodal-generation/generation',
+            isSync: true
           }
         }
-      },
+      }),
       inputModalities: ['text', 'image'],
       modelId: 'qwen-image-edit'
     },
     {
       apiModelId: 'qwen-image',
-      imageGeneration: {
-        modes: {
-          generate: {
-            supports: {
-              addWatermark: { default: false, type: 'switch' },
-              negativePrompt: { multiline: true, type: 'text' },
-              numImages: { default: 1, max: 4, min: 1, type: 'range' },
-              promptExtend: { default: true, type: 'switch' },
-              seed: { type: 'text' },
-              size: {
-                default: '1328x1328',
-                options: ['1664x928', '1472x1140', '1328x1328', '1140x1472', '928x1664'],
-                render: 'chips',
-                type: 'enum'
-              }
-            },
-            vendorTransport: { endpoint: '/api/v1/services/aigc/text2image/image-synthesis' }
-          }
+      imageGeneration: replaceImageGeneration({
+        generate: {
+          supports: {
+            addWatermark: { default: false, type: 'switch' },
+            negativePrompt: { multiline: true, type: 'text' },
+            numImages: { default: 1, max: 4, min: 1, type: 'range' },
+            promptExtend: { default: true, type: 'switch' },
+            seed: { type: 'text' },
+            size: {
+              default: '1328x1328',
+              options: ['1664x928', '1472x1140', '1328x1328', '1140x1472', '928x1664'],
+              render: 'chips',
+              type: 'enum'
+            }
+          },
+          vendorTransport: { endpoint: '/api/v1/services/aigc/text2image/image-synthesis' }
         }
-      },
+      }),
       modelId: 'qwen-image'
     },
     {
@@ -503,22 +499,20 @@ export default defineProvider({
     },
     {
       apiModelId: 'wan2.6-image',
-      imageGeneration: {
-        modes: {
-          generate: {
-            supports: {
-              addWatermark: { default: false, type: 'switch' },
-              enableInterleave: { default: true, type: 'switch' },
-              imageResolution: { default: '1K', options: ['1K', '2K'], render: 'chips', type: 'enum' },
-              negativePrompt: { multiline: true, type: 'text' },
-              numImages: { default: 1, max: 4, min: 1, type: 'range' },
-              promptExtend: { default: true, type: 'switch' },
-              seed: { type: 'text' }
-            },
-            vendorTransport: { endpoint: '/api/v1/services/aigc/image-generation/generation' }
-          }
+      imageGeneration: replaceImageGeneration({
+        generate: {
+          supports: {
+            addWatermark: { default: false, type: 'switch' },
+            enableInterleave: { default: true, type: 'switch' },
+            imageResolution: { default: '1K', options: ['1K', '2K'], render: 'chips', type: 'enum' },
+            negativePrompt: { multiline: true, type: 'text' },
+            numImages: { default: 1, max: 4, min: 1, type: 'range' },
+            promptExtend: { default: true, type: 'switch' },
+            seed: { type: 'text' }
+          },
+          vendorTransport: { endpoint: '/api/v1/services/aigc/image-generation/generation' }
         }
-      },
+      }),
       // t2i-only on an async endpoint that ignores images — pin text-only against the
       // upstream base row, which wrongly carries image input.
       inputModalities: ['text'],
@@ -527,26 +521,24 @@ export default defineProvider({
     {
       apiModelId: 'wan2.5-i2i-preview',
       capabilities: { force: ['image-generation'] },
-      imageGeneration: {
-        modes: {
-          edit: {
-            supports: {
-              addWatermark: { default: false, type: 'switch' },
-              negativePrompt: { multiline: true, type: 'text' },
-              numImages: { default: 1, max: 4, min: 1, type: 'range' },
-              promptExtend: { default: true, type: 'switch' },
-              seed: { type: 'text' },
-              size: {
-                default: '1280x1280',
-                options: ['1280x1280', '1024x1024', '1664x928', '928x1664'],
-                render: 'chips',
-                type: 'enum'
-              }
-            },
-            vendorTransport: { endpoint: '/api/v1/services/aigc/image2image/image-synthesis' }
-          }
+      imageGeneration: replaceImageGeneration({
+        edit: {
+          supports: {
+            addWatermark: { default: false, type: 'switch' },
+            negativePrompt: { multiline: true, type: 'text' },
+            numImages: { default: 1, max: 4, min: 1, type: 'range' },
+            promptExtend: { default: true, type: 'switch' },
+            seed: { type: 'text' },
+            size: {
+              default: '1280x1280',
+              options: ['1280x1280', '1024x1024', '1664x928', '928x1664'],
+              render: 'chips',
+              type: 'enum'
+            }
+          },
+          vendorTransport: { endpoint: '/api/v1/services/aigc/image2image/image-synthesis' }
         }
-      },
+      }),
       inputModalities: ['text', 'image'],
       modelId: 'wan2-5-i2i-preview',
       name: 'Wan 2.5 i2i Preview',

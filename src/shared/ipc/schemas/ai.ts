@@ -2,12 +2,13 @@ import type { EmbeddingModelUsage, LanguageModelUsage, ModelMessage } from 'ai'
 import * as z from 'zod'
 
 import type { RuntimeAccountResult, SubscriptionUsageResult } from '@cherrystudio/agent-runtime'
-import { imageParamsSchema } from '@cherrystudio/provider-registry'
+import { ImageOperationSchema, imageParamsSchema } from '@cherrystudio/provider-registry'
 import type { AgentAttachmentSelection } from '@cherrystudio/remote-protocol/agent'
 import { AgentConfigChangePreviewSchema } from '@shared/ai/agentConfigToolOutput'
 import { agentImportSnapshotSchema, type AgentImportSnapshot } from '@shared/ai/agentImport'
 import type { AgentDelegationSnapshot } from '@shared/ai/agentSessionDelivery'
 import type { ClaudeCodeBinaryStatus } from '@shared/ai/claudeCodeBinary'
+import { imageInputSchema } from '@shared/ai/imageInput'
 import {
   LocalAgentAccountSchema,
   LocalAgentConfigurationSchema,
@@ -60,12 +61,7 @@ import { JobScheduleNameAtomSchema, TriggerSchema } from '@shared/data/api/schem
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
 import { ContentHashSchema, CleanupPolicySchema, type FileEntry, FileEntrySchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import {
-  ImageGenerationModeSchema,
-  ModelSchema,
-  ServiceTierSelectionSchema,
-  UniqueModelIdSchema
-} from '@shared/data/types/model'
+import { ModelSchema, ServiceTierSelectionSchema, UniqueModelIdSchema } from '@shared/data/types/model'
 import { TopicSchema } from '@shared/data/types/topic'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 import { AbsoluteFilePathSchema, FileVersionSchema } from '@shared/types/file'
@@ -191,33 +187,27 @@ const aiChatRequestShape = {
 
 export const aiImagePayloadSchema = z.strictObject({
   ...aiRequestShape,
+  /** Required so Main can validate model capabilities and prepare an explicit execution target. */
+  uniqueModelId: UniqueModelIdSchema,
   prompt: z.string(),
-  /**
-   * The image-generation mode (which tab). A request property — NOT a param — so
-   * main can derive per-model transport routing (`vendorTransport` → descriptor)
-   * from the registry itself. Defaults to `generate` when absent.
-   */
-  mode: ImageGenerationModeSchema.optional(),
+  /** Ordinary generation accepts independent reference images; other operations are explicit. */
+  operation: ImageOperationSchema.optional(),
   /**
    * The canonical param bag, validated + coerced at the IPC boundary by the
    * catalog value schema — the router's `safeParse` yields a typed `ParamValues`
-   * (non-catalog keys stripped). Per-model option/range constraints already ran
-   * in the renderer's `buildParamsSchema`; this is the value-type gate.
+   * (non-catalog keys rejected). Main preparation also enforces the effective
+   * provider-model constraints; a renderer draft is not a validated request.
    */
-  paramValues: imageParamsSchema,
-  /**
-   * Per-attempt request timeout (ms) for the provider submit call. Omitted
-   * means the transport default; bounded by the image job's 30-minute budget.
-   */
+  paramValues: imageParamsSchema.strict(),
   requestTimeoutMs: z
     .number()
     .int()
     .min(10_000)
     .max(30 * 60_000)
     .optional(),
-  /** Attached images / mask are encoded file bytes (data URLs), not form params. */
-  inputImages: z.array(z.string()).optional(),
-  mask: z.string().optional(),
+  /** Attached images / mask are HTTP(S) URLs or complete image data URLs. */
+  inputImages: z.array(imageInputSchema).optional(),
+  mask: imageInputSchema.optional(),
   // Required: the calling business feature decides the cleanup intent for the
   // generated OUTPUT entries (file-entry-cleanup.md §4.1) — main never defaults it.
   // It does not reach the job path's input / mask copies: those are transport

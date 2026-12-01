@@ -1,13 +1,23 @@
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
 
-import type { ParamValues } from '@cherrystudio/provider-registry'
+import type { ImageCapabilityResolution, ImageGenerationSupport, ParamValues } from '@cherrystudio/provider-registry'
 import type { NativeParamKey } from '@main/ai/utils/aiSdkNativeBindings'
 import type { VendorBag } from '@main/ai/utils/imageOptions'
 
-export interface ImageTransportDescriptor {
+export interface ImageTransportDescriptor extends Pick<
+  Extract<ImageGenerationSupport['protocol'], { kind: 'custom' }>,
+  'endpoint' | 'isSync'
+> {
   id: string
-  endpoint: string
-  isSync?: boolean
+}
+
+export function imageTransportDescriptorFor(
+  modelId: string,
+  resolution: ImageCapabilityResolution
+): ImageTransportDescriptor | undefined {
+  if (resolution.kind !== 'supported' || resolution.capability.protocol?.kind !== 'custom') return undefined
+  const { endpoint, isSync } = resolution.capability.protocol
+  return { id: modelId, endpoint, isSync }
 }
 
 export interface ImageTransportInputSupport {
