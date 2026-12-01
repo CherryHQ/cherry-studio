@@ -8,6 +8,8 @@ sources:
   - src/main/ai/AiService.ts
   - src/renderer/pages/paintings
   - src/main/ai/provider/custom/wire/wireProfile.ts
+  - src/main/ai/provider/custom/imageTransport.ts
+  - src/main/ai/provider/custom/imageTransportRuntime.ts
   - src/main/ai/provider/custom/tasks/imageGenerationJobHandler.ts
   - src/main/ai/utils/imageResults.ts
   - src/main/services/paintingGeneration.ts

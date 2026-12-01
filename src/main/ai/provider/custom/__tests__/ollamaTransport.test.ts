@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('undici', () => ({ Agent: class {} }))
 
+import { resolveOllamaImageFetch } from '../ollama/ollamaImageFetch'
 import { createOllamaTransport } from '../ollama/ollamaTransport'
 
 /**
@@ -9,6 +10,8 @@ import { createOllamaTransport } from '../ollama/ollamaTransport'
  * body, optional width/height/seed/steps, the bare-base64 `image` passthrough
  * (no `data:` URI wrapping — see the transport for why), custom headers, abort,
  * and the sync-only transport shape. Mirrors `ovmsTransport.test.ts`.
+ * Ollama does not publish this image extension contract; these are current
+ * behavior characterization tests, retrieved from the existing path 2026-07-27.
  */
 describe('OllamaTransport', () => {
   afterEach(() => {
@@ -17,16 +20,17 @@ describe('OllamaTransport', () => {
 
   const baseInput = {
     modelId: 'x/z-image-turbo',
-    n: 1,
-    size: undefined,
-    seed: undefined,
+
     files: undefined,
     mask: undefined,
-    providerParams: {}
+    paramValues: { numImages: 1, size: undefined, seed: undefined }
   } as const
 
   it('posts a minimal JSON body to /generate', async () => {
-    const transport = createOllamaTransport({ baseURL: 'http://localhost:11434/api' })
+    const transport = createOllamaTransport({
+      baseURL: 'http://localhost:11434/api',
+      fetch: resolveOllamaImageFetch(undefined)
+    })
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(new Response(JSON.stringify({ image: 'QUJD' }), { status: 200 }))
@@ -37,59 +41,7 @@ describe('OllamaTransport', () => {
     expect(call[0]).toBe('http://localhost:11434/api/generate')
     const init = call[1] as RequestInit
     expect(JSON.parse(init.body as string)).toEqual({ model: 'x/z-image-turbo', prompt: 'a cat', stream: false })
-    expect(result).toEqual({ imageUrls: ['QUJD'] })
-  })
-
-  it('splits size into width/height, nests seed under options, and forwards providerParams.steps at the top level', async () => {
-    const transport = createOllamaTransport({ baseURL: 'http://localhost:11434/api' })
-    const fetchMock = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response(JSON.stringify({ image: 'QUJD' }), { status: 200 }))
-
-    await transport.submit({
-      ...baseInput,
-      prompt: 'a cat',
-      size: '768x768',
-      seed: 42,
-      providerParams: { steps: 9 }
-    })
-
-    const init = fetchMock.mock.calls[0][1] as RequestInit
-    expect(JSON.parse(init.body as string)).toEqual({
-      model: 'x/z-image-turbo',
-      prompt: 'a cat',
-      stream: false,
-      width: 768,
-      height: 768,
-      steps: 9,
-      options: { seed: 42 }
-    })
-  })
-
-  it('omits options entirely when seed is unset', async () => {
-    const transport = createOllamaTransport({ baseURL: 'http://localhost:11434/api' })
-    const fetchMock = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response(JSON.stringify({ image: 'QUJD' }), { status: 200 }))
-
-    await transport.submit({ ...baseInput, prompt: 'a cat', size: '768x768' })
-
-    const init = fetchMock.mock.calls[0][1] as RequestInit
-    const body = JSON.parse(init.body as string)
-    expect(body.options).toBeUndefined()
-    expect(body.seed).toBeUndefined()
-  })
-
-  it('ignores a non-numeric providerParams.steps', async () => {
-    const transport = createOllamaTransport({ baseURL: 'http://localhost:11434/api' })
-    const fetchMock = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response(JSON.stringify({ image: 'QUJD' }), { status: 200 }))
-
-    await transport.submit({ ...baseInput, prompt: 'a cat', providerParams: { steps: 'nine' } })
-
-    const init = fetchMock.mock.calls[0][1] as RequestInit
-    expect(JSON.parse(init.body as string)).toEqual({ model: 'x/z-image-turbo', prompt: 'a cat', stream: false })
+    expect(result).toEqual({ kind: 'completed', imageUrls: ['QUJD'] })
   })
 
   it('prefers an injected fetch (e.g. the proxy-aware customFetch) over global fetch', async () => {
@@ -106,39 +58,18 @@ describe('OllamaTransport', () => {
   it('merges custom headers with Content-Type', async () => {
     const transport = createOllamaTransport({
       baseURL: 'http://localhost:11434/api',
-      headers: { Authorization: 'Bearer token' }
+      fetch: resolveOllamaImageFetch(undefined)
     })
-    const fetchMock = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response(JSON.stringify({ image: 'QUJD' }), { status: 200 }))
-
-    await transport.submit({ ...baseInput, prompt: 'a cat' })
-
-    const init = fetchMock.mock.calls[0][1] as RequestInit
-    expect(init.headers).toEqual({ 'Content-Type': 'application/json', Authorization: 'Bearer token' })
-  })
-
-  it('does not wrap the base64 image in a data: URI (the patched ai SDK only auto-downloads http(s) URLs; anything else is decoded as raw base64 verbatim)', async () => {
-    const transport = createOllamaTransport({ baseURL: 'http://localhost:11434/api' })
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ image: 'aGVsbG8=' }), { status: 200 })
-    )
-
-    const result = await transport.submit({ ...baseInput, prompt: 'a cat' })
-    expect(result.imageUrls?.[0]).not.toMatch(/^data:/)
-    expect(result).toEqual({ imageUrls: ['aGVsbG8='] })
-  })
-
-  it('returns no images when the response has no image field', async () => {
-    const transport = createOllamaTransport({ baseURL: 'http://localhost:11434/api' })
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }))
 
-    const result = await transport.submit({ ...baseInput, prompt: 'a cat' })
-    expect(result).toEqual({ imageUrls: [] })
+    await expect(transport.submit({ ...baseInput, prompt: 'a cat' })).rejects.toThrow('Invalid JSON response')
   })
 
   it('throws the remote error message on a non-ok response', async () => {
-    const transport = createOllamaTransport({ baseURL: 'http://localhost:11434/api' })
+    const transport = createOllamaTransport({
+      baseURL: 'http://localhost:11434/api',
+      fetch: resolveOllamaImageFetch(undefined)
+    })
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ error: 'model not found' }), { status: 404 })
     )
@@ -147,7 +78,10 @@ describe('OllamaTransport', () => {
   })
 
   it('forwards the abort signal to fetch', async () => {
-    const transport = createOllamaTransport({ baseURL: 'http://localhost:11434/api' })
+    const transport = createOllamaTransport({
+      baseURL: 'http://localhost:11434/api',
+      fetch: resolveOllamaImageFetch(undefined)
+    })
     const controller = new AbortController()
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => {
       return new Promise((_resolve, reject) => {

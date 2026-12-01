@@ -29,12 +29,9 @@ const descriptor = {
 }
 
 const baseInput = {
-  n: 1,
-  size: undefined,
-  seed: undefined,
+  paramValues: { numImages: 1 },
   files: undefined,
-  mask: undefined,
-  providerParams: {}
+  mask: undefined
 } satisfies Partial<ImageGenerationSubmitInput>
 
 /** A request that only ever settles when its abort signal fires. */
@@ -58,7 +55,7 @@ describe('DashScope submit timeout', () => {
   })
 
   it('bounds submit with the 10-minute default when the request carries no override', async () => {
-    const transport = createDashScopeTransport({ apiKey: 'token' })
+    const transport = createDashScopeTransport({ modelDescriptor: descriptor, apiKey: 'token' })
     vi.spyOn(globalThis, 'fetch').mockImplementation(neverSettles)
 
     const promise = transport
@@ -70,12 +67,12 @@ describe('DashScope submit timeout', () => {
     const error = await promise
     expect(error).toBeInstanceOf(Error)
     expect((error as Error).message).toBe(
-      `DashScope API request timeout after ${DEFAULT_IMAGE_REQUEST_TIMEOUT_MS / 1000}s`
+      `Image transport request timed out after ${DEFAULT_IMAGE_REQUEST_TIMEOUT_MS / 1000}s`
     )
   })
 
   it('honors the per-request timeout instead of the default', async () => {
-    const transport = createDashScopeTransport({ apiKey: 'token' })
+    const transport = createDashScopeTransport({ modelDescriptor: descriptor, apiKey: 'token' })
     vi.spyOn(globalThis, 'fetch').mockImplementation(neverSettles)
 
     const promise = transport
@@ -94,7 +91,7 @@ describe('DashScope submit timeout', () => {
     // pending at 15s) a fast assertion failure instead of a hung test.
     const outcome = await Promise.race([promise, Promise.resolve('still-pending' as const)])
     expect(outcome).toBeInstanceOf(Error)
-    expect((outcome as Error).message).toBe('DashScope API request timeout after 15s')
+    expect((outcome as Error).message).toBe('Image transport request timed out after 15s')
   })
 
   it('arms the global-fetch fallback with a dispatcher whose headers timeout outlives undici’s 300s ceiling', async () => {
@@ -102,12 +99,15 @@ describe('DashScope submit timeout', () => {
     expect(options.headersTimeout).toBeGreaterThan(300_000)
     expect(options.bodyTimeout).toBeGreaterThan(300_000)
 
-    const transport = createDashScopeTransport({ apiKey: 'token' })
-    const fetchMock = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(
-        new Response(JSON.stringify({ output: { task_status: 'SUCCEEDED', results: [] } }), { status: 200 })
+    const transport = createDashScopeTransport({ modelDescriptor: descriptor, apiKey: 'token' })
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          output: { task_status: 'SUCCEEDED', results: [{ url: 'https://img.example/result.png' }] }
+        }),
+        { status: 200 }
       )
+    )
 
     await transport.submit({ ...baseInput, modelId: 'qwen-image', prompt: 'a fox', modelDescriptor: descriptor })
 
@@ -116,13 +116,16 @@ describe('DashScope submit timeout', () => {
   })
 
   it('prefers the injected proxy-aware fetch and leaves its transport alone', async () => {
-    const injectedFetch = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ output: { task_status: 'SUCCEEDED', results: [] } }), { status: 200 })
+    const injectedFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          output: { task_status: 'SUCCEEDED', results: [{ url: 'https://img.example/result.png' }] }
+        }),
+        { status: 200 }
       )
+    )
     const globalFetchSpy = vi.spyOn(globalThis, 'fetch')
-    const transport = createDashScopeTransport({ apiKey: 'token', fetch: injectedFetch })
+    const transport = createDashScopeTransport({ modelDescriptor: descriptor, apiKey: 'token', fetch: injectedFetch })
 
     await transport.submit({ ...baseInput, modelId: 'qwen-image', prompt: 'a fox', modelDescriptor: descriptor })
 

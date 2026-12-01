@@ -1,20 +1,39 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { createComfyuiTransport } from '../comfyuiTransport'
-import { createCapsFetch, createStaleQueueFetch, postWrites, respond, systemStats } from './comfyuiTransport.harness'
+import {
+  createCapsFetch,
+  createStaleQueueFetch,
+  postWrites,
+  respond,
+  stallingResponse,
+  systemStats
+} from './comfyuiTransport.harness'
 
 vi.mock('@main/i18n', () => ({ t: (key: string) => key }))
 
-describe('cancel', () => {
-  it('interrupts a running prompt by id and also dequeues it', async () => {
-    const doFetch = createCapsFetch('0.3.57', [[1, 'pid-1', {}, {}, []]], [[2, 'other', {}, {}, []]])
-    const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
+// Targeted interrupt/empty 200 oracle: https://github.com/comfyanonymous/ComfyUI/blob/v0.3.57/server.py (retrieved 2026-10-08).
+const cancel = (transport: ReturnType<typeof createComfyuiTransport>, taskId = 'pid-1') => {
+  if (transport.task.cancel.kind !== 'supported') throw new Error('ComfyUI must expose remote cancellation')
+  return transport.task.cancel.cancelRemote(taskId, {
+    signal: undefined,
+    headers: undefined,
+    modelDescriptor: undefined,
+    paramValues: {}
+  })
+}
+const createFetch = (version: string) =>
+  vi.fn<typeof fetch>(async (input) =>
+    String(input).endsWith('/system_stats') ? systemStats(version) : new Response(null, { status: 200 })
+  )
 
-    await transport.cancel('pid-1')
+describe('ComfyUI cancellation safety', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
 
-    // Both writes are id-scoped, so neither needs the snapshot to authorise it:
-    // the dequeue is a no-op for a prompt that already left the queue, and the
-    // interrupt carries `prompt_id`.
+  it("dequeues and interrupts only this task and accepts the server's empty acknowledgements", async () => {
+    const doFetch = createFetch('0.3.57')
+    await cancel(createComfyuiTransport({ fetch: doFetch }))
     expect(postWrites(doFetch)).toEqual([
       { url: 'http://localhost:8188/queue', body: { delete: ['pid-1'] } },
       { url: 'http://localhost:8188/interrupt', body: { prompt_id: 'pid-1' } }
@@ -25,7 +44,7 @@ describe('cancel', () => {
     const doFetch = createCapsFetch('0.3.57', [[1, 'other', {}, {}, []]], [[2, 'pid-1', {}, {}, []]])
     const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
 
-    await transport.cancel('pid-1')
+    await cancel(transport, 'pid-1')
 
     // Queue-delete is sent (idempotent — safe even if the prompt already
     // moved to running).  Interrupt is also sent because between the queue
@@ -41,7 +60,7 @@ describe('cancel', () => {
     const doFetch = createCapsFetch('0.3.57', [[1, 'other', {}, {}, []]], [])
     const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
 
-    await transport.cancel('pid-1')
+    await cancel(transport, 'pid-1')
 
     // The snapshot is a hint, not an authorisation: a prompt that is missing
     // from it has usually already finished, and the dequeue is a no-op then.
@@ -52,13 +71,13 @@ describe('cancel', () => {
     ])
   })
 
-  it('cancels anyway when the queue read fails', async () => {
+  it('attempts only scoped cancellation when the server rejects a request', async () => {
     const doFetch = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async () => {
       throw new Error('server down')
     })
     const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
 
-    await expect(transport.cancel('pid-1')).resolves.toBeUndefined()
+    await expect(cancel(transport, 'pid-1')).rejects.toThrow('server down')
     // The failed GET cannot silence the cancellation: the id-scoped dequeue is
     // still sent (and the capability probe fails closed, so no interrupt).
     expect(postWrites(doFetch)).toEqual([{ url: 'http://localhost:8188/queue', body: { delete: ['pid-1'] } }])
@@ -83,7 +102,7 @@ describe('cancel is not gated on the queue snapshot', () => {
       })
     })
 
-  it('sends the dequeue before it reads the snapshot', async () => {
+  it('sends scoped cancellation without reading a queue snapshot', async () => {
     const order: string[] = []
     const doFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -100,10 +119,10 @@ describe('cancel is not gated on the queue snapshot', () => {
     })
     const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
 
-    await transport.cancel('pid-1')
+    await cancel(transport, 'pid-1')
 
     // The snapshot is log-only: the writes must not wait behind it.
-    expect(order).toEqual(['POST /queue', 'GET /system_stats', 'POST /interrupt', 'GET /queue'])
+    expect(order).toEqual(['POST /queue', 'GET /system_stats', 'POST /interrupt'])
   })
 
   it('resolves without waiting for the queue snapshot it only logs', async () => {
@@ -118,7 +137,7 @@ describe('cancel is not gated on the queue snapshot', () => {
     const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
 
     let settled = false
-    const promise = transport.cancel('pid-1').then(() => {
+    const promise = cancel(transport, 'pid-1').then(() => {
       settled = true
     })
     await vi.advanceTimersByTimeAsync(1000)
@@ -137,9 +156,9 @@ describe('cancel is not gated on the queue snapshot', () => {
     })
     const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
 
-    const promise = transport.cancel('pid-1')
+    const result = cancel(transport, 'pid-1').catch((error) => error)
     await vi.advanceTimersByTimeAsync(5000)
-    await expect(promise).resolves.toBeUndefined()
+    expect(await result).toMatchObject({ code: 'REMOTE_ERROR' })
   })
 })
 
@@ -152,7 +171,7 @@ describe('cancel (capability-based)', () => {
     const doFetch = createCapsFetch('0.3.57', [[1, 'pid-1', {}, {}, []]], [])
     const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
 
-    await transport.cancel('pid-1')
+    await cancel(transport, 'pid-1')
 
     expect(postWrites(doFetch)).toEqual([
       { url: 'http://localhost:8188/queue', body: { delete: ['pid-1'] } },
@@ -168,7 +187,7 @@ describe('cancel (capability-based)', () => {
     const doFetch = createCapsFetch('0.3.40', [[1, 'pid-1', {}, {}, []]], [])
     const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
 
-    await transport.cancel('pid-1')
+    await expect(cancel(transport, 'pid-1')).rejects.toThrow('cannot interrupt')
 
     // The id-scoped dequeue is still sent — it is the only cancellation these
     // servers offer that cannot touch an unrelated prompt.
@@ -182,7 +201,7 @@ describe('cancel (capability-based)', () => {
     const doFetch = createCapsFetch('0.3.40', [[1, 'other', {}, {}, []]], [[2, 'pid-1', {}, {}, []]])
     const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
 
-    await transport.cancel('pid-1')
+    await expect(cancel(transport, 'pid-1')).rejects.toThrow('cannot interrupt')
 
     expect(postWrites(doFetch)).toEqual([{ url: 'http://localhost:8188/queue', body: { delete: ['pid-1'] } }])
   })
@@ -200,7 +219,7 @@ describe('cancel (capability-based)', () => {
     const doFetch = createCapsFetch('0.3.57', [[1, 'A', {}, {}, []]], [])
     const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
 
-    await transport.cancel('A')
+    await cancel(transport, 'A')
 
     // Client still sends the interrupt request, but the server (v0.3.57)
     // will re-check the running set and skip it because A is no longer
@@ -230,7 +249,7 @@ describe('cancel (capability-based)', () => {
     )
     const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
 
-    await transport.cancel('A')
+    await expect(cancel(transport, 'A')).rejects.toThrow('cannot interrupt')
 
     // Zero /interrupt POSTs → B cannot be killed by a global interrupt. Only
     // the id-scoped dequeue for A goes out.
@@ -239,49 +258,39 @@ describe('cancel (capability-based)', () => {
     expect(getCurrentState()).toEqual([[2, 'B', {}, {}, []]])
   })
 
-  // ------------------------------------------------------------------
-  // Test 7 — capabilities are cached on success
-  // Two cancel calls should not re-read /system_stats.
-  // ------------------------------------------------------------------
-  it('caches successful capability detection', async () => {
-    // A running prompt forces the capability probe; second cancel reuses the cache.
-    const doFetch = createCapsFetch('0.3.60', [[1, 'pid-1', {}, {}, []]], [])
-    const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
+  it.each(['0.3.56', '0.3.57-rc1', '0.3.57+build', 'dev', ''])(
+    'never globally interrupts on unproven version %s',
+    async (version) => {
+      const doFetch = createFetch(version)
+      await expect(cancel(createComfyuiTransport({ fetch: doFetch }))).rejects.toThrow('cannot interrupt')
+      expect(postWrites(doFetch)).toEqual([{ url: 'http://localhost:8188/queue', body: { delete: ['pid-1'] } }])
+    }
+  )
 
-    await transport.cancel('pid-1') // reads /system_stats → caches success
-    await transport.cancel('pid-1') // uses cached capability
+  it.each(['missing', 'invalid-json', '404'])(
+    'fails closed for %s capabilities while still dequeuing',
+    async (failure) => {
+      const doFetch = vi.fn<typeof fetch>(async (input) => {
+        if (!String(input).endsWith('/system_stats')) return new Response(null, { status: 200 })
+        if (failure === 'missing') return respond({})
+        return new Response('not json', { status: failure === '404' ? 404 : 200 })
+      })
+      await expect(cancel(createComfyuiTransport({ fetch: doFetch }))).rejects.toThrow('cannot interrupt')
+      expect(postWrites(doFetch)).toEqual([{ url: 'http://localhost:8188/queue', body: { delete: ['pid-1'] } }])
+    }
+  )
 
-    const systemStatsCalls = doFetch.mock.calls.filter(([url]) => String(url).includes('/system_stats'))
-    expect(systemStatsCalls.length).toBe(1)
-  })
-
-  // ------------------------------------------------------------------
-  // Test 7b — a transient non-OK probe is not cached as "unsupported"
-  // ------------------------------------------------------------------
-  it('re-probes after a transient non-OK capability response', async () => {
-    let statsCalls = 0
-    const doFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (url.includes('/system_stats')) {
-        statsCalls += 1
-        // First probe fails while the server is still coming up; the retry succeeds.
-        if (statsCalls === 1) return new Response('starting up', { status: 503 })
-        return systemStats('0.3.60')
+  it('does not cache a failed capability probe as permanently unsupported', async () => {
+    let probes = 0
+    const doFetch = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).endsWith('/system_stats')) {
+        return ++probes === 1 ? new Response('unavailable', { status: 503 }) : systemStats('0.3.57')
       }
-      if (url.includes('/queue')) {
-        if (init?.method === 'POST') return respond({})
-        return respond({ queue_running: [[1, 'pid-1', {}, {}, []]], queue_pending: [] })
-      }
-      return respond({})
+      return new Response(null, { status: 200 })
     })
-    const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
-
-    await transport.cancel('pid-1') // transient failure → must not be cached
-    await transport.cancel('pid-1') // probes again, succeeds → interrupt is sent
-
-    expect(statsCalls).toBe(2)
-    // First cancel: probe failed → dequeue only. Second: the retry succeeds →
-    // dequeue *and* interrupt.
+    const transport = createComfyuiTransport({ fetch: doFetch })
+    await expect(cancel(transport)).rejects.toThrow('cannot interrupt')
+    await cancel(transport)
     expect(postWrites(doFetch)).toEqual([
       { url: 'http://localhost:8188/queue', body: { delete: ['pid-1'] } },
       { url: 'http://localhost:8188/queue', body: { delete: ['pid-1'] } },
@@ -289,80 +298,33 @@ describe('cancel (capability-based)', () => {
     ])
   })
 
-  // ------------------------------------------------------------------
-  // Test 8 — no /system_stats endpoint → fail closed
-  // ------------------------------------------------------------------
-  it('fails closed when /system_stats is unavailable', async () => {
-    const doFetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).includes('/system_stats')) return new Response('not found', { status: 404 })
-      return respond({ queue_running: [[1, 'pid-1', {}, {}, []]], queue_pending: [] })
+  it.each(['/queue', '/interrupt'])(
+    'surfaces failed %s cancellation without skipping the other action',
+    async (failedPath) => {
+      const doFetch = vi.fn<typeof fetch>(async (input) => {
+        if (String(input).endsWith('/system_stats')) return systemStats('0.3.57')
+        return String(input).endsWith(failedPath)
+          ? new Response('denied', { status: 403 })
+          : new Response(null, { status: 200 })
+      })
+      await expect(cancel(createComfyuiTransport({ fetch: doFetch }))).rejects.toMatchObject({ statusCode: 403 })
+      expect(postWrites(doFetch).map(({ url }) => url)).toEqual([
+        'http://localhost:8188/queue',
+        'http://localhost:8188/interrupt'
+      ])
+    }
+  )
+
+  it('bounds stalled cancellation bodies so the shared runtime can complete local cancellation', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => {
+      vi.useRealTimers()
     })
-    const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
-
-    await transport.cancel('pid-1')
-
-    // The server is unknown → fail closed for the interrupt, which would be a
-    // global kill there. The id-scoped dequeue is still sent.
-    expect(postWrites(doFetch)).toEqual([{ url: 'http://localhost:8188/queue', body: { delete: ['pid-1'] } }])
-  })
-
-  // ------------------------------------------------------------------
-  // Pre-release / dev / build versions → strict fail-closed
-  // ------------------------------------------------------------------
-  it('fails closed for a pre-release version (0.3.57-rc1)', async () => {
-    const doFetch = createCapsFetch('0.3.57-rc1', [[1, 'pid-1', {}, {}, []]], [])
-    const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
-
-    await transport.cancel('pid-1')
-
-    // No interrupt (fail closed), but the id-scoped dequeue still goes out.
-    expect(postWrites(doFetch)).toEqual([{ url: 'http://localhost:8188/queue', body: { delete: ['pid-1'] } }])
-  })
-
-  it('fails closed for a dev version (0.3.58-dev)', async () => {
-    const doFetch = createCapsFetch('0.3.58-dev', [[1, 'pid-1', {}, {}, []]], [])
-    const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
-
-    await transport.cancel('pid-1')
-
-    // No interrupt (fail closed), but the id-scoped dequeue still goes out.
-    expect(postWrites(doFetch)).toEqual([{ url: 'http://localhost:8188/queue', body: { delete: ['pid-1'] } }])
-  })
-
-  it('fails closed for a version with build metadata (0.3.57+build)', async () => {
-    const doFetch = createCapsFetch('0.3.57+build', [[1, 'pid-1', {}, {}, []]], [])
-    const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
-
-    await transport.cancel('pid-1')
-
-    // No interrupt (fail closed), but the id-scoped dequeue still goes out.
-    expect(postWrites(doFetch)).toEqual([{ url: 'http://localhost:8188/queue', body: { delete: ['pid-1'] } }])
-  })
-
-  it('fails closed when /system_stats returns valid JSON but missing the version field', async () => {
-    const doFetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).includes('/system_stats')) return new Response(JSON.stringify({ devices: [] }), { status: 200 })
-      return respond({ queue_running: [[1, 'pid-1', {}, {}, []]], queue_pending: [] })
-    })
-    const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
-
-    await transport.cancel('pid-1')
-
-    // No interrupt (fail closed), but the id-scoped dequeue still goes out.
-    expect(postWrites(doFetch)).toEqual([{ url: 'http://localhost:8188/queue', body: { delete: ['pid-1'] } }])
-  })
-
-  it('fails closed when /system_stats returns invalid JSON', async () => {
-    const doFetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).includes('/system_stats'))
-        return new Response('not json at all', { status: 200, headers: { 'Content-Type': 'text/plain' } })
-      return respond({ queue_running: [[1, 'pid-1', {}, {}, []]], queue_pending: [] })
-    })
-    const transport = createComfyuiTransport({ baseURL: 'http://localhost:8188', fetch: doFetch })
-
-    await transport.cancel('pid-1')
-
-    // No interrupt (fail closed), but the id-scoped dequeue still goes out.
-    expect(postWrites(doFetch)).toEqual([{ url: 'http://localhost:8188/queue', body: { delete: ['pid-1'] } }])
+    const doFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/system_stats') ? systemStats('0.3.57') : stallingResponse(init)
+    )
+    const result = cancel(createComfyuiTransport({ fetch: doFetch })).catch((error) => error)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(await result).toMatchObject({ code: 'REMOTE_ERROR' })
   })
 })

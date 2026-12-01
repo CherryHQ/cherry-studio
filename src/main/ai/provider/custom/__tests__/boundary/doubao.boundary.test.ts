@@ -8,9 +8,10 @@ import * as z from 'zod'
 import { sanitizeSeedreamImageParams } from '@shared/ai/seedreamImageContract'
 
 import { splitParamValues } from '../../../../utils/imageOptions'
+import { resolveProviderOptionsKey } from '../../../endpoint'
 import { buildVendorProviderOptions } from '../../wire/buildImageRequest'
 import { WIRE_REGISTRY } from '../../wire/wireProfile'
-import { captureWithFetch, runWithResponse } from './captureRequest'
+import { captureImageWithFetch, captureWithFetch, runWithResponse } from './captureRequest'
 
 /**
  * Doubao (Volcengine Ark) image boundary — `@ai-sdk/bytedance` on Ark's single
@@ -43,12 +44,16 @@ const url = `${baseURL}/images/generations`
 const imageModel = (modelId: string, fetch: typeof globalThis.fetch) =>
   createByteDance({ apiKey: 'sk', baseURL, fetch }).imageModel(modelId)
 
-const file = (byte: number): NonNullable<ImageModelV3CallOptions['files']>[number] =>
-  ({ mediaType: 'image/png', data: new Uint8Array([byte]) }) as NonNullable<ImageModelV3CallOptions['files']>[number]
-
-/** What `AiService.generateImage` delivers for a canonical param bag. */
+/** What `AiService.generateImage` delivers for a canonical param bag — under
+ *  `sdkConfig.providerOptionsKey`, exactly as the service computes it. */
 const deliver = (paramValues: Record<string, unknown>) =>
-  buildVendorProviderOptions('doubao', paramValues, WIRE_REGISTRY.doubao, paramValues)
+  buildVendorProviderOptions(resolveProviderOptionsKey('doubao'), paramValues, WIRE_REGISTRY.doubao, paramValues)
+
+const file = (byte: number): NonNullable<ImageModelV3CallOptions['files']>[number] => ({
+  type: 'file',
+  mediaType: 'image/png',
+  data: new Uint8Array([byte])
+})
 
 describe('Doubao (Ark) image boundary', () => {
   it.each([{ size: '2140x2160', background: 'transparent', outputFormat: 'png', addWatermark: true }, {}])(
@@ -77,7 +82,12 @@ describe('Doubao (Ark) image boundary', () => {
         prompt: 'a fox',
         n: structured.n ?? 1,
         size: structured.size as `${number}x${number}` | undefined,
-        providerOptions: buildVendorProviderOptions('doubao', params, WIRE_REGISTRY.doubao, vendorBag)
+        providerOptions: buildVendorProviderOptions(
+          resolveProviderOptionsKey('doubao'),
+          params,
+          WIRE_REGISTRY.doubao,
+          vendorBag
+        )
       })
       expect(fetch).toHaveBeenCalledTimes(1)
       expect(String(fetch.mock.calls[0][0])).toBe(url)
@@ -102,7 +112,7 @@ describe('Doubao (Ark) image boundary', () => {
   })
 
   it('maps the whole canonical bag onto Ark option names', async () => {
-    const req = await captureWithFetch((fetch) =>
+    const req = await captureImageWithFetch({ created: 1, data: [{ b64_json: 'AQID' }] }, (fetch) =>
       imageModel('doubao-seedream-5-0-lite', fetch).doGenerate(
         opts({
           providerOptions: deliver({

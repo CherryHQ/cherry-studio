@@ -147,14 +147,11 @@ vi.mock('@data/services/ProviderRegistryService', () => ({
   }
 }))
 
-// Inline health-check probes resolve the transport through this module. Keep
-// `hasImageTransport` real (routing tests depend on the true registry) and stub
-// only the transport resolution so submit never reaches the network.
 vi.mock('../provider/custom/imageTransportRegistry', async (importOriginal) => {
   const actual = await importOriginal<typeof ImageTransportRegistryModule>()
   return {
     ...actual,
-    resolveImageTransport: (...args: unknown[]) => mockResolveImageTransport(...args)
+    createNativeImageTransport: (...args: unknown[]) => mockResolveImageTransport(...args)
   }
 })
 
@@ -1326,9 +1323,9 @@ describe('AiService', () => {
       {},
       expect.objectContaining({
         n: 2,
-        // Byte-identical to the old buildImageProviderOptions diffusion bag.
+        seed: 42,
         providerOptions: {
-          silicon: { negative_prompt: 'low quality', seed: 42, num_inference_steps: 25, guidance_scale: 4.5, cfg: 7.5 }
+          silicon: { negativePrompt: 'low quality', numInferenceSteps: 25, guidanceScale: 4.5, cfg: 7.5 }
         }
       })
     )
@@ -1396,7 +1393,24 @@ describe('AiService', () => {
       })
       const enqueueTx = vi.fn().mockReturnValue({
         id: 'seedream-job',
-        finished: Promise.resolve({ status: 'completed', output: { files: [] } })
+        finished: Promise.resolve({
+          status: 'completed',
+          output: {
+            files: [
+              {
+                id: '00000000-0000-4000-8000-000000000001',
+                origin: 'internal',
+                ext: 'png',
+                name: 'img',
+                size: 3,
+                cleanupPolicy: 'delete_when_unreferenced',
+                createdAt: 0,
+                updatedAt: 0,
+                contentHash: 'sha256:deadbeef'
+              }
+            ]
+          }
+        })
       })
       mockApplicationGet.mockImplementation((name: string) => {
         if (name === 'JobManager') return { enqueueTx }
@@ -1408,7 +1422,11 @@ describe('AiService', () => {
           }
         return defaultServiceInstances[name as keyof typeof defaultServiceInstances]
       })
-      mockGetImageGenerationSupport.mockReturnValue(undefined)
+      mockGetImageGenerationSupport.mockReturnValue(
+        providerId === 'ppio'
+          ? { modes: { generate: { vendorTransport: { endpoint: '/v3/seedream-5.0-lite', isSync: true } } } }
+          : undefined
+      )
       mockGenerateImage.mockResolvedValue({ images: [{ base64: 'YQ==', mediaType: 'image/png' }] })
       const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected HTTP request'))
       return { service, uniqueModelId, resolve, enqueueTx, fetch }
@@ -1427,8 +1445,8 @@ describe('AiService', () => {
       })
       if (providerId === 'ppio') {
         expect(enqueueTx).toHaveBeenCalledTimes(1)
-        expect(enqueueTx.mock.calls[0][2]).toMatchObject({ n: 1, providerParams: defaults })
-        expect(enqueueTx.mock.calls[0][2].providerParams).toEqual(defaults)
+        expect(enqueueTx.mock.calls[0][2]).toMatchObject({ paramValues: defaults })
+        expect(enqueueTx.mock.calls[0][2].paramValues).toEqual(defaults)
         expect(mockGenerateImage).not.toHaveBeenCalled()
       } else {
         expect(mockGenerateImage).toHaveBeenCalledTimes(1)
@@ -1451,7 +1469,7 @@ describe('AiService', () => {
       const { service, uniqueModelId, enqueueTx } = setup(providerId)
       await service.generateImage({ uniqueModelId, prompt: 'a fox', cleanupPolicy: 'manual', paramValues: {} })
       if (providerId === 'ppio') {
-        expect(enqueueTx.mock.calls[0][2]).toMatchObject({ n: 1, providerParams: defaults })
+        expect(enqueueTx.mock.calls[0][2]).toMatchObject({ paramValues: defaults })
       } else {
         expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({
           n: 1,
@@ -1576,13 +1594,17 @@ describe('AiService', () => {
           capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
         })
       )
-      const submit = vi.fn().mockResolvedValue({ imageUrls: ['https://example.test/img.png'] })
-      mockResolveImageTransport.mockReturnValue({ submit })
+      const submit = vi.fn().mockResolvedValue({ kind: 'completed', imageUrls: ['https://example.test/img.png'] })
+      mockResolveImageTransport.mockResolvedValue({
+        supportsInput: () => ({ files: true, mask: false }),
+        submit,
+        task: { kind: 'unsupported' }
+      })
       await expect(service.checkModel({ uniqueModelId, apiKeyOverride: 'selected-key' })).resolves.toEqual({
         latency: expect.any(Number)
       })
       expect(mockProviderResolveApiKey).toHaveBeenCalledWith('dmxapi', 'selected-key')
-      expect(submit).toHaveBeenCalledWith(expect.objectContaining({ modelId, n: 1, providerParams: {} }))
+      expect(submit).toHaveBeenCalledWith(expect.objectContaining({ modelId, paramValues: {} }))
     })
 
     it('rejects transparent webp before reference download or provider resolution', async () => {
@@ -1645,14 +1667,7 @@ describe('AiService', () => {
       })
       if (providerId === 'ppio') {
         expect(enqueueTx.mock.calls[0][2]).toMatchObject({
-          n: 4,
-          providerParams: {
-            sequentialImageGeneration: 'auto',
-            maxImages: 4,
-            stream: true,
-            webSearch: true,
-            tools: [{ type: 'web_search' }]
-          }
+          paramValues: polluted
         })
       } else {
         const options = mockGenerateImage.mock.calls[0][2]
@@ -1777,14 +1792,17 @@ describe('AiService', () => {
         name: 'Qwen Image',
         capabilities: []
       })
+      mockGetImageGenerationSupport.mockReturnValueOnce({
+        modes: { generate: { vendorTransport: { endpoint: '/v3/async/qwen-image-txt2img' } } }
+      })
       const viaJob = vi
         .spyOn(
           service as unknown as {
-            generateImageViaJob: (request: { uniqueModelId?: string }) => Promise<{ images: string[] }>
+            generateImageViaJob: (request: { uniqueModelId?: string }) => Promise<{ files: unknown[] }>
           },
           'generateImageViaJob'
         )
-        .mockResolvedValue({ images: [] })
+        .mockResolvedValue({ files: [] })
 
       await service.generateImage({
         assistantId: 'assistant-1',
@@ -2930,12 +2948,16 @@ describe('AiService tool approval', () => {
       modes: {
         edit: {
           supports: { sourceLang: { default: 'auto', options: ['auto', 'en'], type: 'enum' } },
-          vendorTransport: { endpoint: '/api/v1/services/aigc/multimodal-generation/generation', isSync: true }
+          vendorTransport: { endpoint: '/v3/async/qwen-image-edit-2509', isSync: true }
         }
       }
     })
-    const submit = vi.fn().mockResolvedValue({ imageUrls: ['https://example.test/img.png'] })
-    mockResolveImageTransport.mockReturnValueOnce({ submit })
+    const submit = vi.fn().mockResolvedValue({ kind: 'completed', imageUrls: ['https://example.test/img.png'] })
+    mockResolveImageTransport.mockResolvedValueOnce({
+      supportsInput: () => ({ files: true, mask: false }),
+      submit,
+      task: { kind: 'unsupported' }
+    })
 
     await service.checkModel({
       uniqueModelId: 'ppio::qwen-image-edit',
@@ -2943,18 +2965,17 @@ describe('AiService tool approval', () => {
     })
 
     expect(mockProviderResolveApiKey).toHaveBeenCalledWith('ppio', 'sk-selected')
-    expect(mockResolveImageTransport).toHaveBeenCalledWith('ppio', 'qwen-image-edit', expect.anything())
+    expect(mockResolveImageTransport).toHaveBeenCalledWith(expect.objectContaining({ providerId: 'ppio' }))
     expect(submit).toHaveBeenCalledTimes(1)
     expect(submit).toHaveBeenCalledWith(
       expect.objectContaining({
         modelId: 'qwen-image-edit',
         modelDescriptor: {
           id: 'qwen-image-edit',
-          endpoint: '/api/v1/services/aigc/multimodal-generation/generation',
-          isSync: true,
-          mode: 'edit'
+          endpoint: '/v3/async/qwen-image-edit-2509',
+          isSync: true
         },
-        providerParams: { sourceLang: 'auto' },
+        paramValues: { sourceLang: 'auto' },
         files: [{ type: 'file', mediaType: 'image/png', data: expect.any(String) }]
       })
     )
@@ -2977,13 +2998,28 @@ describe('AiService tool approval', () => {
       modes: {
         edit: {
           supports: { sourceLang: { default: 'auto', options: ['auto', 'en'], type: 'enum' } },
-          vendorTransport: { endpoint: '/api/v1/services/aigc/multimodal-generation/generation', isSync: false }
+          vendorTransport: { endpoint: '/v3/async/qwen-image-edit-2509', isSync: false }
         }
       }
     })
-    const cancel = vi.fn().mockResolvedValue(undefined)
-    const submit = vi.fn().mockResolvedValue({ taskId: 'queued-1' })
-    mockResolveImageTransport.mockReturnValueOnce({ submit, cancel })
+    const cancelRemote = vi.fn().mockResolvedValue(undefined)
+    const submit = vi.fn().mockResolvedValue({ kind: 'submitted', taskId: 'queued-1' })
+    mockResolveImageTransport.mockResolvedValueOnce({
+      supportsInput: () => ({ files: true, mask: false }),
+      submit,
+      task: {
+        kind: 'supported',
+        pollPolicy: {
+          initialDelayMs: 0,
+          maxAttempts: 1,
+          maxElapsedMs: null,
+          maxConsecutiveErrors: 1,
+          getDelayMs: () => 0
+        },
+        query: vi.fn(),
+        cancel: { kind: 'supported', cancelRemote }
+      }
+    })
 
     await service.checkModel({
       uniqueModelId: 'ppio::qwen-image-edit',
@@ -2991,7 +3027,7 @@ describe('AiService tool approval', () => {
     })
 
     expect(submit).toHaveBeenCalledTimes(1)
-    expect(cancel).toHaveBeenCalledWith('queued-1')
+    expect(cancelRemote).toHaveBeenCalledWith('queued-1', expect.anything())
   })
 
   it('keeps generate-capable image probes mode-less', async () => {
@@ -3284,12 +3320,29 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
   // Force the job branch by resolving to a custom-transport provider id; real
   // hasImageTransport('ppio', …) routes through generateImageViaJob before
   // buildAgentParamsFor can select and rotate a serving key.
+  const sampleJobOutputFiles = [
+    {
+      id: '00000000-0000-4000-8000-000000000001',
+      origin: 'internal',
+      ext: 'png',
+      name: 'img',
+      size: 3,
+      cleanupPolicy: 'delete_when_unreferenced',
+      createdAt: 0,
+      updatedAt: 0,
+      contentHash: 'sha256:deadbeef'
+    }
+  ]
+
   function stubResolution(service: InstanceType<typeof AiService>) {
     mockProviderGetByProviderId.mockReturnValue({ id: 'ppio' })
     mockModelGetByKey.mockReturnValue({
       id: 'ppio::qwen-image',
       providerId: 'ppio',
       apiModelId: 'qwen-image'
+    })
+    mockGetImageGenerationSupport.mockReturnValue({
+      modes: { generate: { vendorTransport: { endpoint: '/v3/async/qwen-image-txt2img' } } }
     })
     mockAssistantGetById.mockReturnValue({
       id: 'assistant-1',
@@ -3301,18 +3354,13 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
       .mockRejectedValue(new Error('job path must not select a serving key before execution'))
   }
 
-  it('forwards the vendor knobs to the transport via providerParams (camelCase)', async () => {
-    // Regression guard: negativePrompt / numInferenceSteps / guidanceScale are NOT
-    // AI SDK native options — they must reach the transport in `providerParams`
-    // (the canonical camelCase vendorBag), not get dropped into `structured`.
-    // The boundary tests hand-build providerParams, so only this split→transport
-    // assertion catches a mis-classified native binding.
+  it('forwards canonical paramValues to the job payload', async () => {
     const service = createService()
     stubResolution(service)
     const enqueue = vi.fn().mockReturnValue({
       id: 'job-1',
       snapshot: {},
-      finished: Promise.resolve({ status: 'completed', output: { files: [] }, error: null })
+      finished: Promise.resolve({ status: 'completed', output: { files: sampleJobOutputFiles }, error: null })
     })
     mockApplicationGet.mockImplementation((name: string) => {
       if (name === 'FileManager') return { createInternalEntry: vi.fn(), permanentDelete: vi.fn() }
@@ -3341,31 +3389,33 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
     expect(enqueue).toHaveBeenCalledWith(
       'image-generation.generate',
       expect.objectContaining({
-        n: 1,
-        size: '1024x1024',
-        seed: 9,
-        // native n/size/seed travel as payload fields; the knobs ride the bag
-        providerParams: { negativePrompt: 'blurry', numInferenceSteps: 30, guidanceScale: 4.5, promptExtend: true }
+        modelId: 'qwen-image',
+        connectionKey: expect.any(String),
+        paramValues: {
+          numImages: 1,
+          size: '1024x1024',
+          seed: 9,
+          negativePrompt: 'blurry',
+          numInferenceSteps: 30,
+          guidanceScale: 4.5,
+          promptExtend: true
+        }
       })
     )
   })
 
-  it('derives modelDescriptor { id, endpoint, isSync, mode } from the registry vendorTransport (non-default mode)', async () => {
-    // Async PPIO/DashScope jobs resume against the endpoint / response-family carried
-    // in the payload; guard that a non-default mode routes through ITS OWN
-    // vendorTransport and the derived descriptor reaches the enqueued job. Without
-    // this, a restart-resume (or an edit-mode job) would hit the wrong endpoint.
+  it('derives target.modelDescriptor { id, endpoint, isSync } from the registry vendorTransport (non-default mode)', async () => {
     const service = createService()
     stubResolution(service)
     mockGetImageGenerationSupport.mockReturnValueOnce({
       modes: {
-        edit: { vendorTransport: { endpoint: '/v1/models/qianfan/qwen-image-edit/predictions', isSync: false } }
+        edit: { vendorTransport: { endpoint: '/v3/async/qwen-image-edit-2509', isSync: false } }
       }
     })
     const enqueue = vi.fn().mockReturnValue({
       id: 'job-1',
       snapshot: {},
-      finished: Promise.resolve({ status: 'completed', output: { files: [] }, error: null })
+      finished: Promise.resolve({ status: 'completed', output: { files: sampleJobOutputFiles }, error: null })
     })
     mockApplicationGet.mockImplementation((name: string) => {
       if (name === 'FileManager') return { createInternalEntry: vi.fn(), permanentDelete: vi.fn() }
@@ -3384,17 +3434,17 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
       requestOptions: { signal: new AbortController().signal }
     })
 
-    // The descriptor is derived from the registry (main-hosted), keyed by the
-    // resolved mode — NOT laundered through paramValues.
     expect(mockGetImageGenerationSupport).toHaveBeenCalledWith('ppio', 'qwen-image')
     expect(enqueue).toHaveBeenCalledWith(
       'image-generation.generate',
       expect.objectContaining({
-        modelDescriptor: {
-          id: 'qwen-image',
-          endpoint: '/v1/models/qianfan/qwen-image-edit/predictions',
-          isSync: false,
-          mode: 'edit'
+        target: {
+          providerId: 'ppio',
+          modelDescriptor: {
+            id: 'qwen-image',
+            endpoint: '/v3/async/qwen-image-edit-2509',
+            isSync: false
+          }
         }
       })
     )
@@ -3501,7 +3551,7 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
 
     // Distinct ids per create so the input and mask rows are told apart below.
     const createInternalEntry = vi.fn().mockResolvedValueOnce({ id: 'in-1' }).mockResolvedValueOnce({ id: 'mask-1' })
-    const outputFiles = [{ id: 'out-1', origin: 'internal', ext: 'png', name: 'img', size: 3, createdAt: 0 }]
+    const outputFiles = sampleJobOutputFiles
     const enqueue = vi.fn().mockReturnValue({
       id: 'job-1',
       snapshot: {},
@@ -3533,8 +3583,8 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
       expect.objectContaining({
         uniqueModelId: 'ppio::qwen-image',
         prompt: 'a cat',
-        inputFileIds: ['in-1'],
-        maskFileId: 'mask-1',
+        inputImages: [{ type: 'file', fileId: 'in-1' }],
+        mask: { type: 'file', fileId: 'mask-1' },
         source: { type: 'assistant', id: 'assistant-1', name: 'Image Assistant', icon: '🎨' }
       })
     )
@@ -3554,6 +3604,78 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
     ])
   })
 
+  it('normalizes inputImages before direct and job dispatch and rejects oversized (>100M pixel) images', async () => {
+    const sharp = (await import('sharp')).default
+    const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 20, g: 30, b: 40 } } })
+      .jpeg()
+      .toBuffer()
+    const frame = bytes.indexOf(Buffer.from([0xff, 0xc0]))
+    expect(frame).toBeGreaterThan(0)
+    bytes.writeUInt16BE(10001, frame + 5)
+    bytes.writeUInt16BE(10000, frame + 7)
+    const oversizedJpeg = `data:image/jpeg;base64,${bytes.toString('base64')}`
+    const smallPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+
+    // Job path rejects oversized JPEG before enqueueTx.
+    const service = createService()
+    stubResolution(service)
+    const enqueueTx = vi.fn()
+    mockApplicationGet.mockImplementation((name: string) => {
+      if (name === 'JobManager') return { enqueueTx, cancel: vi.fn() }
+      return undefined
+    })
+    await expect(
+      service.generateImage({
+        uniqueModelId: 'ppio::qwen-image',
+        prompt: 'edit',
+        paramValues: {},
+        inputImages: [oversizedJpeg],
+        cleanupPolicy: 'delete_when_unreferenced'
+      })
+    ).rejects.toThrow(/pixel limit/i)
+    expect(enqueueTx).not.toHaveBeenCalled()
+
+    // Direct path also normalizes inputs before resolveTransportFor and rejects oversized images.
+    mockProviderGetByProviderId.mockReturnValue(makeProvider({ id: 'openai', presetProviderId: 'openai' }))
+    mockModelGetByKey.mockReturnValue(
+      makeModel({ id: 'openai::gpt-image-1', providerId: 'openai', apiModelId: 'gpt-image-1' })
+    )
+    mockGetImageGenerationSupport.mockReturnValue(undefined)
+    const resolveSpy = vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor')
+    await expect(
+      service.generateImage({
+        uniqueModelId: 'openai::gpt-image-1',
+        prompt: 'edit',
+        paramValues: {},
+        inputImages: [oversizedJpeg],
+        cleanupPolicy: 'delete_when_unreferenced'
+      })
+    ).rejects.toThrow(/pixel limit/i)
+    expect(resolveSpy).not.toHaveBeenCalled()
+
+    // Valid small image flows through both paths without rejecting.
+    resolveSpy.mockResolvedValue({
+      sdkConfig: { providerId: 'openai', providerOptionsKey: 'openai', providerSettings: {}, modelId: 'gpt-image-1' }
+    })
+    mockGenerateImage.mockResolvedValueOnce({ images: [{ base64: 'YQ==', mediaType: 'image/png' }] })
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'FileManager' ? { createInternalEntry: vi.fn().mockResolvedValue({ id: 'file-1' }) } : undefined
+    )
+    await service.generateImage({
+      uniqueModelId: 'openai::gpt-image-1',
+      prompt: 'edit',
+      paramValues: {},
+      inputImages: [smallPng],
+      cleanupPolicy: 'delete_when_unreferenced'
+    })
+    expect(mockGenerateImage).toHaveBeenCalledWith(
+      'openai',
+      {},
+      expect.objectContaining({ prompt: { text: 'edit', images: [smallPng] } })
+    )
+  })
+
   it('never stamps the caller output policy on the temp input / mask copies and promotes outputs via retainEntries', async () => {
     const service = createService()
     stubResolution(service)
@@ -3564,7 +3686,7 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
     const enqueue = vi.fn().mockReturnValue({
       id: 'job-1',
       snapshot: {},
-      finished: Promise.resolve({ status: 'completed', output: { files: [{ id: 'out-1' }] }, error: null })
+      finished: Promise.resolve({ status: 'completed', output: { files: sampleJobOutputFiles }, error: null })
     })
     mockApplicationGet.mockImplementation((name: string) => {
       if (name === 'FileManager') return { createInternalEntry, retainEntries, discardUnreferencedEntry }
@@ -3588,7 +3710,7 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
     for (const [params] of createInternalEntry.mock.calls) {
       expect(params).toMatchObject({ cleanupPolicy: 'delete_when_unreferenced' })
     }
-    expect(retainEntries).toHaveBeenCalledWith(['out-1'])
+    expect(retainEntries).toHaveBeenCalledWith(['00000000-0000-4000-8000-000000000001'])
 
     // If delivery fails before completion, staged outputs are discarded immediately.
     retainEntries.mockClear()
@@ -3605,7 +3727,7 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
         }
       )
     ).rejects.toThrow('delivery failed')
-    expect(discardUnreferencedEntry).toHaveBeenCalledWith('out-1')
+    expect(discardUnreferencedEntry).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001')
   })
 
   it('cleans up already-created temp input entries when setup fails before enqueue', async () => {
