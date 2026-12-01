@@ -155,8 +155,19 @@ export class AppMenuService extends BaseService {
         type: 'submenu',
         label: t('appMenu.view'),
         children: [
-          { type: 'role', role: 'reload', label: t('appMenu.reload') },
-          { type: 'role', role: 'forceReload', label: t('appMenu.forceReload') },
+          // A hidden Mini App can retain WebContents focus after the user switches tabs.
+          {
+            type: 'custom',
+            label: t('appMenu.reload'),
+            accelerator: 'CommandOrControl+R',
+            click: () => BrowserWindow.getFocusedWindow()?.webContents.reload()
+          },
+          {
+            type: 'custom',
+            label: t('appMenu.forceReload'),
+            accelerator: 'CommandOrControl+Shift+R',
+            click: () => BrowserWindow.getFocusedWindow()?.webContents.reloadIgnoringCache()
+          },
           { type: 'role', role: 'toggleDevTools', label: t('appMenu.toggleDevTools') },
           { type: 'separator' },
           getCommandItem('app.zoom.reset'),

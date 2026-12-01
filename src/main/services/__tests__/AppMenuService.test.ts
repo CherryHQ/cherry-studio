@@ -45,7 +45,7 @@ const {
       buildFromTemplate: vi.fn((template: MenuItemConstructorOptions[]) => ({ template })),
       setApplicationMenu: vi.fn()
     },
-    browserWindowMock: { getFocusedWindow: vi.fn(() => null) },
+    browserWindowMock: { getFocusedWindow: vi.fn<() => BrowserWindow | null>(() => null) },
     shellMock: {
       openExternal: vi.fn()
     },
@@ -175,6 +175,25 @@ describe('AppMenuService', () => {
       role: 'close',
       accelerator: 'CommandOrControl+Shift+W'
     })
+  })
+
+  it.each([
+    ['Reload', 'CommandOrControl+R', 'reload'],
+    ['Force Reload', 'CommandOrControl+Shift+R', 'reloadIgnoringCache']
+  ] as const)('%s reloads the host of the currently focused window', async (label, accelerator, method) => {
+    await (service as any).onInit()
+    const viewSubmenu = latestTemplate()[3].submenu as MenuItemConstructorOptions[]
+    const item = viewSubmenu.find((item) => item.label === label)
+    const webContents = { reload: vi.fn(), reloadIgnoringCache: vi.fn() }
+
+    expect(item?.accelerator).toBe(accelerator)
+    expect(item?.role).toBeUndefined()
+    browserWindowMock.getFocusedWindow.mockReturnValueOnce({ webContents } as unknown as BrowserWindow)
+    item?.click?.(undefined as never, undefined, undefined as never)
+    expect(webContents[method]).toHaveBeenCalledOnce()
+    expect(webContents[method === 'reload' ? 'reloadIgnoringCache' : 'reload']).not.toHaveBeenCalled()
+
+    expect(() => item?.click?.(undefined as never, undefined, undefined as never)).not.toThrow()
   })
 
   it('executes zoom commands for the clicked window', async () => {
