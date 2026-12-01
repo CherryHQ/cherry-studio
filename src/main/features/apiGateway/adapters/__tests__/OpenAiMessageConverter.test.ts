@@ -43,6 +43,27 @@ describe('OpenAiMessageConverter', () => {
     ])
   })
 
+  it('preserves mixed-case data URLs in inline file attachments', () => {
+    const fileData = 'DATA:Application/PDF;base64,JVBERg=='
+    const request = params({
+      messages: [
+        {
+          role: 'user',
+          content: [{ type: 'file', file: { filename: 'report.pdf', file_data: fileData } }]
+        }
+      ]
+    })
+
+    expect(converter.toUIMessages(request)[0]?.parts).toEqual([
+      {
+        type: 'file',
+        filename: 'report.pdf',
+        mediaType: 'application/pdf',
+        url: fileData
+      }
+    ])
+  })
+
   it('maps a developer message to a system UIMessage instead of dropping it', () => {
     const messages = converter.toUIMessages(params({ messages: [{ role: 'developer', content: 'Be terse.' }] }))
     expect(messages).toHaveLength(1)
