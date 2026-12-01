@@ -491,7 +491,7 @@ it('refreshes display metadata only for known owners without admitting historica
 })
 
 // A child may finish after its parent: persist the task status without copying the child report.
-it('updates a settled parent task and keeps the status after replay and reopen', () => {
+it('updates a settled parent task and keeps the status after replay and reopen', async () => {
   const f = fixture()
   const id = f.reply()
   const source: CherryUIMessage = {
@@ -513,7 +513,7 @@ it('updates a settled parent task and keeps the status after replay and reopen',
   }
   expect(f.projection.taskEvent(terminal)).toBe(id)
   f.projection.accept(f.update([source], { live: [] }))
-  new AgentSessionMessageBackend({
+  await new AgentSessionMessageBackend({
     sessionId: f.sessionId,
     assistantMessageId: id,
     projection: () => f.projection.checkpoint(),
@@ -879,7 +879,7 @@ it('retains absent archive content but persists explicit removal', () => {
 })
 
 // A terminal AI SDK snapshot captured before a retraction must not restore the discarded body.
-it('persists the latest replacement and checkpoint atomically at turn completion', () => {
+it('persists the latest replacement and checkpoint atomically at turn completion', async () => {
   const f = fixture()
   const id = f.reply()
   const backend = new AgentSessionMessageBackend({
@@ -890,7 +890,7 @@ it('persists the latest replacement and checkpoint atomically at turn completion
   })
   f.projection.accept(f.update([text('native:1', 'Old')]), id)
   f.projection.accept(f.update([text('native:2', 'New')], { removed: ['native:1'] }), id)
-  backend.persistAssistant({
+  await backend.persistAssistant({
     finalMessage: { id, role: 'assistant', parts: f.projection.parts(id)! },
     status: 'success'
   })
