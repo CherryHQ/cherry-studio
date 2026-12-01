@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { type FileHandle, mkdir, mkdtemp, open, rm } from 'node:fs/promises'
 import { constants } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -29,7 +29,8 @@ type BashTool = ReturnType<typeof createBashTool>
 
 const SHELL = '/bin/bash'
 const OUTPUT_LIMIT_BYTES = 8 * 1024 * 1024
-const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
+// Contained calls run without a card and their output reaches the model, so they get no secrets.
+const ENV_ALLOWLIST = new Set(['HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LANGUAGE', 'TERM', 'TZ', 'COLORTERM'])
 // Git treats an unreadable global config as fatal, so every git command would fail without these.
 const GIT_CONFIG_FILES = ['.gitconfig', '.config/git/config', '.config/git/ignore', '.config/git/attributes']
 
@@ -99,17 +100,17 @@ export async function prepareDurableSandbox(options: {
         outputBytes: OUTPUT_LIMIT_BYTES
       }
     }) satisfies SandboxSpec & { channel: 'none' }
-  const environment = (overrides: Record<string, string> | undefined, inherit: boolean) =>
-    Object.fromEntries(
-      Object.entries({
-        ...(inherit ? shellEnv : {}),
-        ...overrides,
-        PATH: trustedPath,
-        TMPDIR: temp,
-        TMP: temp,
-        TEMP: temp
-      }).filter((entry): entry is [string, string] => ENV_KEY.test(entry[0]) && typeof entry[1] === 'string')
-    )
+  const inherited = Object.fromEntries(
+    Object.entries(shellEnv).filter(([key]) => ENV_ALLOWLIST.has(key) || key.startsWith('LC_'))
+  )
+  const environment = (overrides: Record<string, string> | undefined, inherit: boolean) => ({
+    ...(inherit ? inherited : {}),
+    ...overrides,
+    PATH: trustedPath,
+    TMPDIR: temp,
+    TMP: temp,
+    TEMP: temp
+  })
 
   const service = application.get('SandboxService')
   let reason: string | undefined
@@ -158,12 +159,16 @@ export async function prepareDurableSandbox(options: {
       return failure('spawn_error', error instanceof Error ? error.message : String(error))
     }
     void instance.stdin.end().catch(() => undefined)
+    const spill = spillOutput(base, execOptions?.spill, context)
     const forward = async (stream: AsyncIterable<Uint8Array>, name: 'stdout' | 'stderr') => {
       const decoder = new TextDecoder()
       const emit = (text: string) => {
         if (text) execOptions?.onOutput?.(text, context, { stream: name })
       }
-      for await (const chunk of stream) emit(decoder.decode(chunk, { stream: true }))
+      for await (const chunk of stream) {
+        emit(decoder.decode(chunk, { stream: true }))
+        spill.record(chunk)
+      }
       emit(decoder.decode())
     }
     const [completion] = await Promise.all([
@@ -171,7 +176,56 @@ export async function prepareDurableSandbox(options: {
       forward(instance.stdout, 'stdout'),
       forward(instance.stderr, 'stderr')
     ])
-    return toResult(completion, execOptions?.timeout)
+    const spilled = await spill.finish()
+    if (spilled.error) return failure('unknown', `Failed to preserve complete shell output: ${spilled.error.message}`)
+    const result = toResult(completion, execOptions?.timeout)
+    if (spilled.path === undefined) return result
+    if (result.ok) return ok({ ...result.value, spillPath: spilled.path })
+    result.error.spillPath = spilled.path
+    return result
+  }
+
+  // Mirrors the host environment: past either threshold, the complete output goes to a host temp file.
+  const spillOutput = (base: ExecutionEnv, thresholds: ShellExecOptions['spill'], context: Context) => {
+    let bytes = 0
+    let newlines = 0
+    let lastByte = 0x0a
+    const prefix: Uint8Array[] = []
+    let file: FileHandle | undefined
+    let filePath: string | undefined
+    let error: Error | undefined
+    let chain = Promise.resolve()
+    const write = async (chunk: Uint8Array) => {
+      if (error || !thresholds || chunk.length === 0) return
+      if (!file) {
+        bytes += chunk.length
+        for (const byte of chunk) if (byte === 0x0a) newlines++
+        lastByte = chunk[chunk.length - 1]
+        prefix.push(chunk)
+        if (bytes <= thresholds.afterBytes && newlines + (lastByte === 0x0a ? 0 : 1) <= thresholds.afterLines) return
+        const created = await base.createTempFile({ prefix: 'pi-output-', suffix: '.log' }, context)
+        if (!created.ok) throw created.error
+        filePath = created.value
+        file = await open(filePath, 'a')
+        for (const queued of prefix.splice(0)) await file.write(queued)
+        return
+      }
+      await file.write(chunk)
+    }
+    return {
+      record: (chunk: Uint8Array) => {
+        chain = chain
+          .then(() => write(chunk))
+          .catch((cause: unknown) => {
+            error = cause instanceof Error ? cause : new Error(String(cause))
+          })
+      },
+      finish: async () => {
+        await chain
+        await file?.close()
+        return { path: filePath, error }
+      }
+    }
   }
 
   const toResult = (

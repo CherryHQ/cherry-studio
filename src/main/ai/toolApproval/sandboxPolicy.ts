@@ -16,6 +16,7 @@ export interface SandboxOverlay {
  * the session workspace, the Agent data directory, the temp directory and `writablePaths`. Strict
  * allowlisting, approval to leave the sandbox, and the absence of Apple Events, Unix socket and
  * nested user namespace access are invariants of every adapter, so the policy has no field for them.
+ * Exception: the MXC adapter on macOS allows Unix sockets inside writable paths.
  */
 export interface SandboxPolicy {
   readonly allowedDomains: readonly string[]

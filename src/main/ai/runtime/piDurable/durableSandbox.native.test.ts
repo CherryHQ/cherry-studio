@@ -77,7 +77,7 @@ const prepare = (shellPath = '/usr/bin:/bin', overlay: { overlay?: object } = { 
     sessionId: 'session',
     cwd: workspace,
     agentDataPath: agentData,
-    shellEnv: { PATH: shellPath, HOME: mocks.paths['sys.home'] }
+    shellEnv: { PATH: shellPath, HOME: mocks.paths['sys.home'], LC_ALL: 'en_US.UTF-8', GITHUB_TOKEN: 'ghp_sentinel' }
   })
 
 function executionApi(onOutput: (text: string) => void = () => {}) {
@@ -179,6 +179,42 @@ describe('contained calls', () => {
         tool.execute({ command: 'echo host', ...{ dangerouslyDisableSandbox: true } }, api, BACKGROUND_CONTEXT)
       ).resolves.toMatchObject({ structuredOutput: { exitCode: 0, output: expect.stringContaining('host') } })
       expect(mocks.service.start).toHaveBeenCalledTimes(1)
+    } finally {
+      await env.cleanup(BACKGROUND_CONTEXT)
+      await sandbox.close()
+    }
+  })
+
+  // Catches a secret from the login environment reaching an approval-free command and so its output.
+  it('passes only allowlisted variables to a contained call', async () => {
+    mocks.service.probe.mockResolvedValue(ready)
+    mocks.service.start.mockReturnValue(fakeInstance([], {}))
+    const sandbox = (await prepare())!
+    const { api, env } = executionApi()
+    try {
+      await sandbox.wrapBash(createBashTool()).execute({ command: 'env' }, api, BACKGROUND_CONTEXT)
+      const [spec] = mocks.service.start.mock.calls[0] as [SandboxSpec]
+      expect(spec.command.env).toMatchObject({ HOME: mocks.paths['sys.home'], LC_ALL: 'en_US.UTF-8' })
+      expect(spec.command.env).not.toHaveProperty('GITHUB_TOKEN')
+    } finally {
+      await env.cleanup(BACKGROUND_CONTEXT)
+      await sandbox.close()
+    }
+  })
+
+  // Catches long output losing its head: the tool promises a full-output file past its retention limit.
+  it('keeps the complete output of a long command in a file the result names', async () => {
+    mocks.service.probe.mockResolvedValue(ready)
+    const lines = Array.from({ length: 3000 }, (_, index) => `line ${index}\n`)
+    mocks.service.start.mockReturnValue(fakeInstance(lines, {}))
+    const sandbox = (await prepare())!
+    const { api, env } = executionApi()
+    try {
+      const result = await sandbox.wrapBash(createBashTool()).execute({ command: 'seq' }, api, BACKGROUND_CONTEXT)
+      const full = (result.structuredOutput as { fullOutputPath?: string }).fullOutputPath
+      expect(full).toBeDefined()
+      expect(await readFile(full!, 'utf8')).toBe(lines.join(''))
+      await rm(path.dirname(full!), { recursive: true, force: true })
     } finally {
       await env.cleanup(BACKGROUND_CONTEXT)
       await sandbox.close()
@@ -323,6 +359,24 @@ describe.runIf(process.platform === 'darwin')('the real MXC sandbox on macOS', {
   }, 30_000)
 
   // Catches a hung command outliving its timeout, or output held back until exit (AC5).
+  // Catches the real backend's output skipping the full-output file (spill) or a secret reaching the command.
+  it('spills long real output and keeps login secrets out of the command', async () => {
+    const sandbox = (await prepare('/usr/bin:/bin'))!
+    try {
+      const long = await run(sandbox, { command: 'seq 1 5000' })
+      const full = long.ok ? (long.result.structuredOutput as { fullOutputPath?: string }).fullOutputPath : undefined
+      expect(full).toBeDefined()
+      expect((await readFile(full!, 'utf8')).startsWith('1\n2\n3\n')).toBe(true)
+      await rm(path.dirname(full!), { recursive: true, force: true })
+
+      const env = await run(sandbox, { command: 'env' })
+      expect(output(env)).not.toContain('ghp_sentinel')
+      expect(output(env)).toContain('LC_ALL=en_US.UTF-8')
+    } finally {
+      await sandbox.close()
+    }
+  }, 30_000)
+
   it('stops a command at its timeout and streams output before it exits', async () => {
     const sandbox = (await prepare('/usr/bin:/bin'))!
     const early = Promise.withResolvers<void>()
