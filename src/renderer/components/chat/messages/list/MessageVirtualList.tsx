@@ -355,9 +355,10 @@ export function MessageVirtualList<T>({
           tabIndex: 0,
           role: 'region',
           'aria-label': t('globalSearch.groups.message'),
-          className: '[overflow-anchor:none]'
+          className: 'rounded-lg [overflow-anchor:none]'
         }}
-        className={cn('min-h-0 flex-1', className)}>
+        // The margin keeps the region's halo inside the conversation panel's clip.
+        className={cn('m-[3px] min-h-0 flex-1', className)}>
         <div ref={runtime.contentRef}>
           <ScrollOwnershipProvider
             scrollContainerRef={runtime.scrollerRef}
