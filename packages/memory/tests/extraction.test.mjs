@@ -98,8 +98,12 @@ for (const recover of [false, true]) {
     }
     const queue = new ExtractionQueue(states, () => 0)
     const ids = new Set()
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 16; i++) {
       const id = 'u' + i
+      if (i === 8) {
+        const first = await queue.due('c')
+        await queue.finish('c', first.generation, first.end)
+      }
       ids.add(id)
       await queue.recordSubmission('c', id, 'v')
       await queue.admit(
@@ -109,13 +113,13 @@ for (const recover of [false, true]) {
       )
     }
     const due = await queue.due('c')
-    const processed = new Set([...ids].slice(2))
-    const valid = new Set([...ids].filter((id) => id !== 'u1'))
+    const processed = new Set([...ids].slice(10))
+    const valid = new Set([...ids].filter((id) => id !== 'u9'))
     if (recover) {
       await queue.prepare('c', due.generation, 'source', [], processed, valid)
       await new ExtractionQueue(states, () => 0).finish('c', due.generation, due.end)
     } else await queue.finish('c', due.generation, due.end, processed, valid)
-    assert.deepEqual(JSON.parse(saved).budgetSkipped, ['u0'])
+    assert.deepEqual(JSON.parse(saved).budgetSkipped, ['u8'])
     assert.deepEqual(
       (await queue.admissions('c')).turns.map((t) => t.userId),
       [...valid]
