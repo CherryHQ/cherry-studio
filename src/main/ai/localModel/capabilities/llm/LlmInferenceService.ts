@@ -4,6 +4,7 @@ import { application } from '@application'
 import { Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { defineUtilityProcess } from '@main/core/utilityProcess/defineUtilityProcess'
 import { t } from '@main/i18n'
+import { DEFAULT_IDLE_UNLOAD_MINUTES } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
 import { detectLlamaAcceleration } from '../../acquisition/llamaAcceleration'
@@ -25,7 +26,7 @@ export const llmInferenceProcess = defineUtilityProcess<LlmInferenceContract, Ll
   entry: 'inference-llm',
   cancellation: 'cooperative',
   // Agent turns pause for tool execution; reloading the weights after each pause costs seconds.
-  idleTimeoutMs: 10 * 60_000,
+  idleTimeoutMs: DEFAULT_IDLE_UNLOAD_MINUTES * 60_000,
   createInitData: async () => {
     const artifact = getSharedArtifact('node-llama-cpp')
     const acceleration = await detectLlamaAcceleration()
@@ -47,6 +48,19 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     super(llmInferenceProcess, 'llm')
   }
 
+  protected onReady(): void {
+    this.registerDisposable(
+      application.get('PreferenceService').subscribeChange('feature.local_model.chat_settings', () => {
+        if (this.residentModelId)
+          this.applyIdleTimeout(getLocalChatSettings(this.residentModelId).settings.idleUnloadMinutes)
+      })
+    )
+  }
+
+  private applyIdleTimeout(minutes: number): void {
+    this.client.setIdleTimeoutMs(minutes === 0 ? undefined : minutes * 60_000)
+  }
+
   async generate(
     modelId: LocalModelBundleId,
     input: LlmGenerateInput,
@@ -62,7 +76,9 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
         const modelDir = localModelStorageService.resolveInstalledDir(bundle)
         if (!modelDir || !bundle.requires.every((id) => localModelStorageService.isArtifactReady(id)))
           throw new Error(t('local_model.errors.chat_not_downloaded'))
-        const { contextSize, maxInputTokens, maxOutputTokens, ...sampling } = getLocalChatSettings(modelId).settings
+        const { idleUnloadMinutes, contextSize, maxInputTokens, maxOutputTokens, ...sampling } =
+          getLocalChatSettings(modelId).settings
+        this.applyIdleTimeout(idleUnloadMinutes)
         return {
           ...input,
           maxInputTokens: maxInputTokens || undefined,

@@ -99,6 +99,8 @@ Consumers must expose an unavailable/error state and an explicit retry or remedi
 
 `withStopped(operation)` is the file-replacement gate: it stops the live process, runs `operation` only after a confirmed exit, and fails concurrent requests with `PROCESS_BLOCKED` meanwhile. Use it to delete or overwrite files the child holds open (a model directory on Windows, for instance). `stop()` alone is the short barrier — the next request lazily respawns.
 
+`client.setIdleTimeoutMs(ms)` changes the idle timeout for this client. A running request starts its countdown when it finishes. An idle process starts a new countdown when the value changes. Pass `undefined` to turn automatic shutdown off.
+
 Maintenance operations are serialized per definition, including calls made while the manager is stopped and across a service restart. The gate remains closed until every queued operation settles, even after the child exits. A callback failure propagates unchanged and does not prevent later queued operations from running.
 
 ## Bounded request streams

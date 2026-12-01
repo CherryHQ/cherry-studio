@@ -1,7 +1,12 @@
 import { isEqual } from 'es-toolkit/compat'
 
 import { application } from '@application'
-import { LOCAL_LLM_MODELS, type LocalChatSettings, localChatSettingsSchema } from '@shared/data/presets/localLlm'
+import {
+  DEFAULT_IDLE_UNLOAD_MINUTES,
+  LOCAL_LLM_MODELS,
+  type LocalChatSettings,
+  localChatSettingsSchema
+} from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
 import { getModelBundle } from '../../catalog/catalog'
@@ -18,6 +23,7 @@ export function getLocalChatSettings(id: LocalModelBundleId) {
   if (!runtime || !model) throw new Error(`${id} is not a local chat model`)
   const { temperature, topK, topP } = runtime.sampling
   const defaults = {
+    idleUnloadMinutes: DEFAULT_IDLE_UNLOAD_MINUTES,
     contextSize: runtime.maxContextSize,
     maxInputTokens: 0,
     maxOutputTokens: 0,

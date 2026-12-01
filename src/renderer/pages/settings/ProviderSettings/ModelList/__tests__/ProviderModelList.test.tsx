@@ -112,6 +112,7 @@ describe('ProviderModelList', () => {
   it('opens the selected local model’s parameter dialog over the provider list', async () => {
     modelListStateMock.editingId = 'local-llm::lfm2.5-1.2b-q4_k_m'
     const settings = {
+      idleUnloadMinutes: 10,
       contextSize: 8192,
       maxInputTokens: 2048,
       maxOutputTokens: 512,

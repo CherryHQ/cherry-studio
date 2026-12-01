@@ -89,7 +89,15 @@ describe('LocalModelsSection', () => {
   it('opens settings for the installed model and saves its sampling and context values without removing it', async () => {
     const id = 'qwen3.5-4b-q4_k_m'
     getModelOrProvider.mockResolvedValueOnce({ name: 'Qwen3.5 4B', group: 'Qwen', supportsStreaming: true })
-    const defaults = { contextSize: 65536, maxInputTokens: 0, maxOutputTokens: 0, temperature: 1, topK: 20, topP: 0.95 }
+    const defaults = {
+      contextSize: 65536,
+      maxInputTokens: 0,
+      maxOutputTokens: 0,
+      temperature: 1,
+      topK: 20,
+      topP: 0.95,
+      idleUnloadMinutes: 10
+    }
     mockRequest.mockImplementation(async (route) => {
       if (route === 'local_model.list') return { models: [{ id, capability: 'llm' }] }
       if (route === 'local_model.get_chat_settings') return { defaults, settings: defaults, maxContextSize: 262_144 }
@@ -102,6 +110,18 @@ describe('LocalModelsSection', () => {
     const dialog = within(await screen.findByRole('dialog'))
     const context = await dialog.findByRole('spinbutton', { name: 'models.detail.context_window' })
     expect(dialog.getAllByRole('slider')).toHaveLength(6)
+    const unloadLabel = { name: 'settings.dependencies.localModels.idleUnloadMinutes' }
+    expect(dialog.queryByRole('slider', unloadLabel)).not.toBeInTheDocument()
+    const unload = dialog.getByRole('spinbutton', unloadLabel)
+    expect(unload).toHaveValue(10)
+    for (const minutes of [10_080, 0]) {
+      await user.clear(unload)
+      await user.type(unload, `${minutes}{Enter}`)
+      expect(mockRequest).toHaveBeenCalledWith('local_model.set_chat_settings', {
+        id,
+        settings: { idleUnloadMinutes: minutes }
+      })
+    }
     const help = dialog.getByRole('button', { name: 'models.detail.context_window' })
     await user.hover(help)
     expect(await dialog.findByRole('tooltip')).toHaveTextContent(

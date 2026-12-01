@@ -257,20 +257,50 @@ describe('ProcessHost lifecycle', () => {
     expect(replayed).toHaveLength(0)
   })
 
-  it('stops an idle generation after idleTimeoutMs and resets the timer on each request', async () => {
-    const { host, adapter } = createHost({ definition: { idleTimeoutMs: 1000 } })
+  it.each([1000, 10_080 * 60_000])(
+    'resets the %i ms idle deadline on each request and unloads at expiry',
+    async (idleTimeoutMs) => {
+      const { host, adapter } = createHost({ definition: { idleTimeoutMs } })
+      await host.request('ping', undefined)
+      const child = adapter.spawns[0].child
+
+      await vi.advanceTimersByTimeAsync(600)
+      await host.request('ping', undefined)
+      await vi.advanceTimersByTimeAsync(idleTimeoutMs - 1)
+      expect(child.exited).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(1)
+      await waitUntil(() => child.exited, 'idle exit')
+      expect(child.exitCode).toBe(0)
+      expect(adapter.spawns).toHaveLength(1)
+    }
+  )
+
+  it('applies idle timeout edits to a resident generation without interrupting active work', async () => {
+    const { script, states } = echoScript()
+    const { host, adapter } = createHost({ script, definition: { idleTimeoutMs: 1000 } })
     await host.request('ping', undefined)
     const child = adapter.spawns[0].child
-
-    await vi.advanceTimersByTimeAsync(600)
-    await host.request('ping', undefined)
-    await vi.advanceTimersByTimeAsync(999)
+    host.setIdleTimeoutMs(undefined)
+    await vi.advanceTimersByTimeAsync(2000)
     expect(child.exited).toBe(false)
 
+    const request = host.request('wait', undefined)
+    await waitUntil(() => states[0].waitSignals.length > 0, 'request starts')
+    host.setIdleTimeoutMs(500)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(child.exited).toBe(false)
+    states[0].release()
+    await request
+    await vi.advanceTimersByTimeAsync(400)
+    host.setIdleTimeoutMs(200)
+    await vi.advanceTimersByTimeAsync(199)
+    host.setIdleTimeoutMs(200)
+    expect(child.exited).toBe(false)
     await vi.advanceTimersByTimeAsync(1)
-    await waitUntil(() => child.exited, 'idle exit')
-    expect(child.exitCode).toBe(0)
-    expect(adapter.spawns).toHaveLength(1)
+    await waitUntil(() => child.exited, 'new idle deadline')
+    await expect(host.request('ping', undefined)).resolves.toBe('pong')
+    expect(adapter.spawns).toHaveLength(2)
   })
 
   it('serves a request that arrives during the idle shutdown on the next generation', async () => {

@@ -11,8 +11,13 @@ it('preserves older preferences and applies independent token limits only to the
   const id = 'lfm2.5-1.2b-q4_k_m'
   const legacy = { contextSize: 8192, temperature: 0.4, topK: 16, topP: 0.8 }
   MockMainPreferenceServiceUtils.setMultiplePreferenceValues({ 'feature.local_model.chat_settings': { [id]: legacy } })
-  expect(getLocalChatSettings(id).settings).toEqual({ ...legacy, maxInputTokens: 0, maxOutputTokens: 0 })
-  const settings = { ...legacy, maxInputTokens: 1024, maxOutputTokens: 64 }
+  expect(getLocalChatSettings(id).settings).toEqual({
+    ...legacy,
+    maxInputTokens: 0,
+    maxOutputTokens: 0,
+    idleUnloadMinutes: 10
+  })
+  const settings = { ...legacy, maxInputTokens: 1024, maxOutputTokens: 64, idleUnloadMinutes: 0 }
   await setLocalChatSettings(id, settings)
   expect(getLocalChatSettings(id).settings).toEqual(settings)
   await setLocalChatSettings(id, localChatSettingsPatchSchema.parse({ temperature: 0.7 }))
@@ -20,7 +25,16 @@ it('preserves older preferences and applies independent token limits only to the
   for (const field of ['maxInputTokens', 'maxOutputTokens']) {
     await expect(setLocalChatSettings(id, { ...settings, [field]: 32769 })).rejects.toThrow(RangeError)
   }
-  expect(getLocalChatSettings('qwen3.5-4b-q4_k_m').settings).toMatchObject({ maxInputTokens: 0, maxOutputTokens: 0 })
+  await setLocalChatSettings(id, { idleUnloadMinutes: 35_791 })
+  expect(getLocalChatSettings(id).settings.idleUnloadMinutes).toBe(35_791)
+  for (const value of [-1, 0.5, 35_792]) {
+    await expect(setLocalChatSettings(id, { idleUnloadMinutes: value })).rejects.toThrow()
+  }
+  expect(getLocalChatSettings('qwen3.5-4b-q4_k_m').settings).toMatchObject({
+    maxInputTokens: 0,
+    maxOutputTokens: 0,
+    idleUnloadMinutes: 10
+  })
 })
 
 it.each([

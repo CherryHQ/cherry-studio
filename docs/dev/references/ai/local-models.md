@@ -378,7 +378,10 @@ The process differs from the other capabilities because a chat model is large an
 are long:
 
 - Cancelling an active request stops generation and leaves resident weights available to the next request.
-  The inference process unloads the model after 10 minutes of inactivity.
+  Enter the idle timeout for each chat model in whole minutes, up to 35,791. The default is 10, and 0 disables
+  automatic unloading. Changing the timeout while the model is idle starts a new countdown.
+  New requests cancel the countdown and start a fresh one when inference finishes.
+  Unloading frees the inference process and leaves the downloaded files available for the next request.
 - Each request carries its full history and reuses the shared context sequence; there is no
   per-conversation state in the process, so independent conversations can alternate.
 - Qwen3.5 is a hybrid model whose state cannot be rewound token by token, so reuse depends on the

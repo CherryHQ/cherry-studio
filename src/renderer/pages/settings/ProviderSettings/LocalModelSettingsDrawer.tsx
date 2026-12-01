@@ -18,7 +18,11 @@ import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
-import { LOCAL_LLM_PROVIDER_ID, localChatSettingsSchema, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
+import {
+  LOCAL_LLM_PROVIDER_ID,
+  localChatSettingsPatchSchema,
+  localLlmUniqueModelId
+} from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId, LocalModelCapability } from '@shared/data/presets/localModel'
 import type { OutputFor } from '@shared/ipc/types'
 
@@ -89,12 +93,21 @@ const fieldGroups = [
       inputStep: 'any',
       sliderMax: 1
     }
+  ],
+  [
+    {
+      key: 'idleUnloadMinutes',
+      label: 'settings.dependencies.localModels.idleUnloadMinutes',
+      help: 'settings.dependencies.localModels.parameters.idleUnloadMinutes',
+      min: 0,
+      inputStep: 1
+    }
   ]
 ] as const
 
 type Parameter = (typeof fieldGroups)[number][number]
 
-function ParameterSlider({
+function ParameterField({
   field,
   initialValue,
   contextLimit,
@@ -112,10 +125,14 @@ function ParameterSlider({
   const [draft, setDraft] = useState(String(initialValue))
   const requested = useRef(initialValue)
   const saved = useRef(initialValue)
+  const hasSlider = 'sliderStep' in field
   const [sliderMax, setSliderMax] = useState(
     Math.max('sliderMax' in field ? field.sliderMax : contextLimit, initialValue)
   )
-  const limit = 'sliderMax' in field ? (localChatSettingsSchema.shape[field.key].maxValue ?? undefined) : contextLimit
+  const limit =
+    hasSlider && !('sliderMax' in field)
+      ? contextLimit
+      : (localChatSettingsPatchSchema.shape[field.key].unwrap().maxValue ?? undefined)
   const number = draft === '' ? initialValue : Number(draft)
   const value = Math.max(field.min, Math.min(sliderMax, Number.isFinite(number) ? number : initialValue))
   const useContextSteps = field.key === 'contextSize' && value >= 512
@@ -170,27 +187,31 @@ function ParameterSlider({
           }}
           onChange={({ currentTarget }) => {
             setDraft(currentTarget.value)
-            if (currentTarget.validity.valid && currentTarget.valueAsNumber > sliderMax) {
+            if (hasSlider && currentTarget.validity.valid && currentTarget.valueAsNumber > sliderMax) {
               setSliderMax(currentTarget.valueAsNumber)
             }
           }}
         />
       </div>
-      <Slider
-        className="py-2"
-        size="sm"
-        min={sliderMin}
-        max={sliderMax}
-        step={useContextSteps ? 512 : field.sliderStep}
-        value={[value]}
-        getThumbAriaLabel={() => label}
-        onValueChange={([next]) => setDraft(String(next))}
-        onValueCommit={([next]) => void commit(next)}
-      />
-      <div aria-hidden="true" className="flex justify-between text-xs text-muted-foreground tabular-nums">
-        <span>{sliderMin}</span>
-        <span>{sliderMax}</span>
-      </div>
+      {hasSlider && (
+        <>
+          <Slider
+            className="py-2"
+            size="sm"
+            min={sliderMin}
+            max={sliderMax}
+            step={useContextSteps ? 512 : field.sliderStep}
+            value={[value]}
+            getThumbAriaLabel={() => label}
+            onValueChange={([next]) => setDraft(String(next))}
+            onValueCommit={([next]) => void commit(next)}
+          />
+          <div aria-hidden="true" className="flex justify-between text-xs text-muted-foreground tabular-nums">
+            <span>{sliderMin}</span>
+            <span>{sliderMax}</span>
+          </div>
+        </>
+      )}
     </div>
   )
 }
@@ -341,7 +362,7 @@ export function LocalModelSettingsDrawer({ modelId, name, capability, onClose }:
             {fieldGroups.map((group) => (
               <div key={group[0].key} className={cn(drawerClasses.sectionCard, 'space-y-6')}>
                 {group.map((field) => (
-                  <ParameterSlider
+                  <ParameterField
                     key={field.key}
                     field={field}
                     initialValue={config.settings[field.key]}

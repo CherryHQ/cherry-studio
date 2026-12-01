@@ -30,7 +30,7 @@ import { localModelStorageService } from '../installation/LocalModelStorageServi
 @DependsOn(['UtilityProcessManager'])
 export abstract class InferenceServiceBase<Contract extends UtilityProcessContract> extends BaseService {
   private readonly queue = new PQueue({ concurrency: 1 })
-  private residentModelId: LocalModelBundleId | null = null
+  protected residentModelId: LocalModelBundleId | null = null
   private readonly removingModels = new Set<LocalModelBundleId>()
   private readonly modelGenerations = new Map<LocalModelBundleId, number>()
   private launchedProfileId: string | null = null
@@ -50,7 +50,7 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     application.get('UtilityProcessManager').register(this.definition)
   }
 
-  private get client(): UtilityProcessClient<Contract> {
+  protected get client(): UtilityProcessClient<Contract> {
     return application.get('UtilityProcessManager').client(this.definition)
   }
 

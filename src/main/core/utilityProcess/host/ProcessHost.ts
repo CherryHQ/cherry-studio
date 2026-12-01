@@ -6,6 +6,7 @@
  * with an in-memory adapter and the smoke harness with the real Electron adapter.
  */
 
+import { validateIdleTimeoutMs } from '../defineUtilityProcess'
 import {
   PROTOCOL,
   PROTOCOL_VERSION,
@@ -146,6 +147,7 @@ export class ProcessHost<Contract extends UtilityProcessContract, InitData> {
   private live: Generation | null = null
   private failureCount = 0
   private idleTimer: NodeJS.Timeout | null = null
+  private idleTimeoutMs: number | undefined
   private stopPromise: Promise<void> | null = null
   private maintenanceChain: Promise<unknown> = Promise.resolve()
   /** > 0 while a withStopped() is enqueued or running: requests fail fast with PROCESS_BLOCKED. */
@@ -159,6 +161,7 @@ export class ProcessHost<Contract extends UtilityProcessContract, InitData> {
     instanceId?: string
   ) {
     this.serviceName = `${SERVICE_NAME_PREFIX}${definition.id}${instanceId ? `:${instanceId}` : ''}`
+    this.idleTimeoutMs = definition.idleTimeoutMs
   }
 
   // ─── Public API (mirrored 1:1 by UtilityProcessClient) ───
@@ -835,8 +838,16 @@ export class ProcessHost<Contract extends UtilityProcessContract, InitData> {
     )
   }
 
+  setIdleTimeoutMs(timeoutMs: number | undefined): void {
+    if (timeoutMs === this.idleTimeoutMs) return
+    validateIdleTimeoutMs(timeoutMs)
+    this.idleTimeoutMs = timeoutMs
+    this.clearIdleTimer()
+    if (this.live) this.maybeArmIdle(this.live)
+  }
+
   private maybeArmIdle(generation: Generation): void {
-    const idleTimeoutMs = this.definition.idleTimeoutMs
+    const { idleTimeoutMs } = this
     if (idleTimeoutMs === undefined || !this.isIdle(generation)) return
     this.clearIdleTimer()
     this.idleTimer = setTimeout(() => {

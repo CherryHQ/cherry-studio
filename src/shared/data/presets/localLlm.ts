@@ -12,8 +12,14 @@ import type { LocalModelBundleId } from './localModel'
  */
 export const LOCAL_LLM_PROVIDER_ID = 'local-llm' as const
 export const LOCAL_LLM_PROVIDER_NAME = 'Local Models' as const
+export const DEFAULT_IDLE_UNLOAD_MINUTES = 10
 
 const chatSettingsFields = z.object({
+  // Node timers accept a signed 32-bit delay in milliseconds.
+  idleUnloadMinutes: z
+    .int32()
+    .min(0)
+    .max(Math.floor((2 ** 31 - 1) / 60_000)),
   contextSize: z.int32().positive(),
   maxInputTokens: z.int32().nonnegative(),
   maxOutputTokens: z.int32().nonnegative(),
@@ -24,6 +30,7 @@ const chatSettingsFields = z.object({
 
 export const localChatSettingsPatchSchema = chatSettingsFields.partial()
 export const localChatSettingsSchema = chatSettingsFields.extend({
+  idleUnloadMinutes: chatSettingsFields.shape.idleUnloadMinutes.default(DEFAULT_IDLE_UNLOAD_MINUTES),
   maxInputTokens: chatSettingsFields.shape.maxInputTokens.default(0),
   maxOutputTokens: chatSettingsFields.shape.maxOutputTokens.default(0)
 })
