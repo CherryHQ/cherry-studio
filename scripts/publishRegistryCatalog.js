@@ -1,5 +1,5 @@
 /**
- * Stage the catalog into every published schema-version dir of the
+ * Stage the catalog into compatible published schema-version dirs of the
  * `x-files/provider-registry` branch, one manifest each.
  *
  * The current version gets the catalog verbatim. An older version gets it
@@ -195,6 +195,9 @@ async function publishRegistryCatalog({
   }
 
   for (const version of listSchemaVersions(compatDirectory, currentVersion)) {
+    // v5 replaces the mode-based image contract; old validators can silently drop image rows.
+    if (currentVersion >= 5 && version < 5) continue
+
     const { validateCatalogFile } = await import(
       pathToFileURL(path.join(compatDirectory, `v${version}-validator.mjs`)).href
     )

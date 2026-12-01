@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -77,21 +76,17 @@ const publishOptions = {
 }
 
 describe('publishRegistryCatalog', () => {
-  it('keeps existing catalog streams available when the current schema advances', async () => {
+  it('publishes v5 without altering the v1–v4 catalogs', async () => {
     const { destinationDirectory } = makeDirectories()
     const sourceDirectory = path.resolve(COMPAT_DIRECTORY, '../data')
-    // Both lanes already exist in production; their floors must survive a newer current stream.
-    for (const [schemaVersion, minAppVersion] of [
-      [2, '2.0.13'],
-      [3, '2.1.4']
-    ] as const) {
+    const oldManifests = [1, 2, 3, 4].map((schemaVersion) => {
       const directory = path.join(destinationDirectory, `v${schemaVersion}`)
       fs.mkdirSync(directory)
-      fs.writeFileSync(
-        path.join(directory, 'manifest.json'),
-        JSON.stringify({ minAppVersion, sourceAppVersion: '2.1.4', revision: 35, schemaVersion, files: {} })
-      )
-    }
+      const manifestPath = path.join(directory, 'manifest.json')
+      const original = JSON.stringify({ minAppVersion: '2.1.4', revision: 35, schemaVersion })
+      fs.writeFileSync(manifestPath, original)
+      return { manifestPath, original }
+    })
 
     const published = await publishRegistryCatalog({
       ...publishOptions,
@@ -102,39 +97,10 @@ describe('publishRegistryCatalog', () => {
       sourceAppVersion: REGISTRY_MIN_APP_VERSION
     })
 
-    expect(published).toEqual(expect.arrayContaining(['v2', 'v3']))
-    const v2Directory = path.join(destinationDirectory, 'v2')
-    const v2Manifest = JSON.parse(fs.readFileSync(path.join(v2Directory, 'manifest.json'), 'utf8'))
-    expect(v2Manifest).toMatchObject({
-      minAppVersion: '2.0.13',
-      sourceAppVersion: REGISTRY_MIN_APP_VERSION,
-      revision: 41,
-      schemaVersion: 2
-    })
-    const { validateCatalogDirectory } = await import(path.join(COMPAT_DIRECTORY, 'v2-validator.mjs'))
-    expect(() => validateCatalogDirectory(v2Directory)).not.toThrow()
-
-    const sourceModels = JSON.parse(fs.readFileSync(path.join(sourceDirectory, 'models.json'), 'utf8'))
-    const v2Models = JSON.parse(fs.readFileSync(path.join(v2Directory, 'models.json'), 'utf8'))
-    expect(v2Models.models).toContainEqual(
-      sourceModels.models.find((model: { id: string }) => model.id === 'claude-opus-5-5')
-    )
-    // A converted catalog has its own content identity, not necessarily the source version.
-    const { version: v2Version, ...v2Body } = v2Models
-    const contentHash = createHash('sha256').update(JSON.stringify(v2Body)).digest('hex').slice(0, 16)
-    expect(v2Version).toBe(contentHash)
-    expect(v2Manifest.files['models.json']).toBe(contentHash)
-
-    const v3Directory = path.join(destinationDirectory, 'v3')
-    const v3Manifest = JSON.parse(fs.readFileSync(path.join(v3Directory, 'manifest.json'), 'utf8'))
-    expect(v3Manifest).toMatchObject({ minAppVersion: '2.1.4', schemaVersion: 3 })
-    const v3Models = JSON.parse(fs.readFileSync(path.join(v3Directory, 'models.json'), 'utf8'))
-    expect(v3Models.models).toContainEqual(
-      expect.objectContaining({
-        id: 'claude-sonnet-5-5',
-        reasoning: expect.objectContaining({ wireDialect: 'adaptive-between-tools' })
-      })
-    )
+    expect(published).toEqual([`v${REGISTRY_SCHEMA_VERSION}`])
+    for (const { manifestPath, original } of oldManifests) {
+      expect(fs.readFileSync(manifestPath, 'utf8')).toBe(original)
+    }
     for (const file of ['models.json', 'providers.json', 'provider-models.json']) {
       const publishedBytes = fs.readFileSync(path.join(destinationDirectory, `v${REGISTRY_SCHEMA_VERSION}`, file))
       expect(publishedBytes.equals(fs.readFileSync(path.join(sourceDirectory, file)))).toBe(true)

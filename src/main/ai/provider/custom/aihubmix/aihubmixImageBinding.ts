@@ -1,4 +1,4 @@
-import type { ImageGenerationMode } from '@shared/data/types/model'
+import type { ImageOperation } from '@shared/data/types/model'
 
 import type { ImageTransportDescriptor } from '../imageTransport'
 
@@ -21,7 +21,7 @@ type Resolution =
 /** Bind the protocol before constructing a model; an operation alone never chooses a vendor family. */
 export function resolveAihubmixImageBinding(
   modelId: string,
-  operation: ImageGenerationMode,
+  operation: ImageOperation,
   descriptor: ImageTransportDescriptor | undefined,
   requiresImages = false
 ): Resolution {

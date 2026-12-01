@@ -80,7 +80,8 @@ or 2026-10-08). The 2026-10-09 enumeration does not re-certify every external so
    edit protocol details must be bound explicitly before altering the mapper.
 2. **DMX Seedream 4.x**: prefix routing still chooses responses-string, although
    source rows do not provide that protocol declaration and older public examples
-   use images endpoints. A valid 5.0 Responses fixture does not verify 4.x.
+   use images endpoints. A valid 5.0 Responses fixture passes unit tests, which
+   does not verify live 4.x endpoints.
 3. **302.AI Gemini**: inherited Google controls currently reach a generic compatible
    image SDK; it ignores native aspectRatio and wire-passes imageResolution as size.
    An actual supported endpoint/parameter contract is needed before choosing a
@@ -96,8 +97,7 @@ imageResolution. [Google's model-specific resolution table](https://ai.google.de
 (retrieved 2026-10-09) distinguishes fixed 2.5 dimensions from 3.x selectable
 resolution. Source-generated data was projected for only those two creator
 capabilities and the now-redundant OpenRouter alias removal; no upstream metadata,
-membership or pricing changed. Tests using those real producer rows were added,
-but have not run.
+membership or pricing changed. Tests using those real producer rows pass.
 
 **Approved DMX Gemini 2.5 correction:** keep the existing Google generateContent
 protocol and URL; replace the provider's sole size=1x1 option with aspectRatio=1:1,
@@ -105,9 +105,13 @@ without widening selectable ratios. [DMX's native protocol example](https://doc.
 and [Google ImageConfig](https://ai.google.dev/api/generate-content#ImageConfig)
 (retrieved 2026-10-09) support the native field. The provider source and scoped
 generated override are updated. A real-SDK HTTP regression covers generation and
-reference inputs, rejected size/resolution, and the square wire value; it is unrun.
+reference inputs, rejected size/resolution, and the square wire value.
 
-## Implemented acceptance scenarios, not executed results
+**Ollama text-only correction:** Ollama's `x/flux2-klein` and `x/z-image-turbo` declare
+`inputs.images.max = known(0)` instead of `unknown`, matching `inputModalities: ['text']`
+so `generateImageTool` and `usePaintingModelSwitch` treat them accurately as text-to-image models.
+
+## Verified acceptance scenarios (local suites; no live vendor runs)
 
 - Canonical 0/false survives the real Job database payload and captured HTTP body.
 - Task ID persistence precedes query; startup abandons old payloads without parsing/resubmit.
@@ -116,17 +120,15 @@ reference inputs, rejected size/resolution, and the square wire value; it is unr
 - Painting delivery rechecks the receipt and atomically associates the complete output set.
 - Cancellation before delivery cleans staged output; after synchronous commit it preserves history.
 - Renderer success after a late abort still displays the committed files, with no output PATCH.
-- Image HTTP helpers now require valid response parsing; captured requests no longer mask exceptions.
+- Image HTTP helpers require valid response parsing; captured requests no longer mask exceptions.
 
-The relevant suites are imageSdk, nativeSdkImageExecution, boundary protocol files,
-imageJobExecution.integration, imageResults, paintingDelivery and renderer painting
-pipeline tests. Their new cases have **not run or undergone mutation testing**.
-The reachability suite only detects missing adapter inputs, not a vendor consuming them.
-
-Before acceptance, restore focused tests/typechecks, run the required deliberate
-fault injections and then the affected repository gates. Live provider generation
-requires named models and a budget; no blanket paid scan is authorized. Electron
-was left untouched during this implementation.
+The scoped suites (`imageSdk`, `nativeSdkImageExecution`, boundary protocol files,
+`imageJobExecution.integration`, `imageResults`, `executeImageRequest`, `paintingDelivery`,
+`prepareImageRequest`, `generateImageTool`, and renderer painting pipeline/hook tests)
+and 4 deliberate boundary fault injections passed after PR-3 implementation.
+The reachability suite only detects missing adapter inputs, not a vendor consuming them;
+live provider generation requires named models and a budget, and Electron E2E was not
+run in this stack.
 
 ## Per-model canonical declarations
 

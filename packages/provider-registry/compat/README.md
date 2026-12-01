@@ -36,3 +36,7 @@ Unknown routes are not inferred to use OpenAI. This is a publication-only histor
 is unchanged; this projection does not invent support for new modes or protocols. The current stream is copied
 verbatim. Any converted file receives a content-hash version from the same serializer used
 by catalog generation, and its manifest names that version.
+
+Registry v5 changes the structure of image capabilities. Its frozen validator checks the
+creator/provider composition as well as the file schemas. Publishing v5 leaves the v1–v4
+streams untouched so older image-capable clients retain their existing catalog snapshots.

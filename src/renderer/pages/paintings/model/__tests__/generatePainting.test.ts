@@ -1,29 +1,32 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { FileMetadata } from '@renderer/types/file'
+import { FileEntrySchema } from '@shared/data/types/file'
 
-const runPaintingMock = vi.fn(async (generate: () => Promise<unknown>) => {
-  await generate()
-  return [] as FileMetadata[]
-})
-
-vi.mock('../runPainting', () => ({
-  runPainting: (generate: () => Promise<unknown>) => runPaintingMock(generate)
-}))
-
-// Image generation goes through ipcApi.request('paintings.generate', { paintingId, requestId, payload }).
+// Image generation goes through ipcApi.request('paintings.generate', { requestId, payload }).
 const { ipcRequestMock } = vi.hoisted(() => ({ ipcRequestMock: vi.fn() }))
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: ipcRequestMock } }))
 
 import type { GeneratePaintingOptions } from '../generatePainting'
 import { generatePainting } from '../generatePainting'
 
+const output = FileEntrySchema.parse({
+  id: crypto.randomUUID(),
+  origin: 'internal',
+  name: 'fox',
+  ext: 'png',
+  size: 3,
+  contentHash: null,
+  cleanupPolicy: 'delete_when_unreferenced',
+  createdAt: 1,
+  updatedAt: 1
+})
+
 function makeOptions(
   paramValues: Record<string, unknown> = {},
   signal: AbortSignal = new AbortController().signal
 ): GeneratePaintingOptions {
   return {
-    paintingId: 'p1',
+    paintingId: 'painting-receipt',
     provider: {
       id: 'aihubmix',
       name: 'AiHubMix',
@@ -33,6 +36,7 @@ function makeOptions(
     },
     signal,
     modelId: 'gpt-image-1',
+    operation: 'generate',
     prompt: 'a fox',
     paramValues
   }
@@ -40,37 +44,14 @@ function makeOptions(
 
 describe('generatePainting', () => {
   beforeEach(() => {
-    runPaintingMock.mockClear()
     ipcRequestMock.mockReset()
     ipcRequestMock.mockImplementation(async (route: string) =>
-      route === 'paintings.generate'
-        ? {
-            files: [
-              {
-                id: '00000000-0000-4000-8000-000000000001',
-                origin: 'internal',
-                name: 'fox',
-                ext: 'png',
-                size: 3,
-                contentHash: null,
-                cleanupPolicy: 'delete_when_unreferenced',
-                createdAt: 0,
-                updatedAt: 0
-              }
-            ]
-          }
-        : undefined
+      route === 'paintings.generate' ? { files: [output] } : undefined
     )
-    Object.assign(window, {
-      api: {
-        file: {
-          getPhysicalPath: vi.fn().mockResolvedValue('/output/fox.png')
-        }
-      }
-    })
+    window.api.file.getPhysicalPath = vi.fn().mockResolvedValue('/output/generated.png')
   })
 
-  // The image payload now rides in the second arg as `{ paintingId, requestId, payload }`.
+  // The image payload now rides in the second arg as `{ requestId, payload }`.
   const imagePayload = (): Record<string, unknown> => {
     const call = ipcRequestMock.mock.calls.find(([route]) => route === 'paintings.generate')
     if (!call) throw new Error('paintings.generate was not requested')
@@ -87,17 +68,21 @@ describe('generatePainting', () => {
     })
   })
 
-  it('never accepts a caller cleanupPolicy on paintings.generate', async () => {
+  it('addresses the frozen receipt and leaves output ownership to Main', async () => {
     await generatePainting(makeOptions({ size: '1024x1024' }))
+    expect(ipcRequestMock.mock.calls[0][1].paintingId).toBe('painting-receipt')
     expect(imagePayload()).not.toHaveProperty('cleanupPolicy')
   })
 
-  it('passes paramValues verbatim — no top-level wire fields', async () => {
-    await generatePainting(makeOptions({ size: '1024x1024' }))
-
-    const payload = imagePayload()
-    expect((payload as { paramValues: Record<string, unknown> }).paramValues).toEqual({ size: '1024x1024' })
-    expect(payload).not.toHaveProperty('size')
+  it('preserves a committed result when cancellation arrives with the successful response', async () => {
+    const controller = new AbortController()
+    ipcRequestMock.mockImplementation(async (route: string) => {
+      if (route !== 'paintings.generate') return undefined
+      controller.abort()
+      return { files: [output] }
+    })
+    const files = await generatePainting(makeOptions({}, controller.signal))
+    expect(files).toMatchObject([{ id: output.id, path: '/output/generated.png' }])
   })
 
   // The pipeline awaits model-support prefetch, provider checks and input-image reads before
@@ -126,13 +111,16 @@ describe('generatePainting', () => {
     await expect(generatePainting(makeOptions({}, controller.signal))).rejects.toMatchObject({ name: 'AbortError' })
   })
 
-  it('re-throws the original error when the request rejects without a user abort', async () => {
+  it('preserves provider failure details when the user did not abort', async () => {
     const failure = new Error('provider exploded')
     ipcRequestMock.mockImplementation(async (route: string) => {
       if (route === 'paintings.generate') throw failure
       return undefined
     })
 
-    await expect(generatePainting(makeOptions({}))).rejects.toBe(failure)
+    await expect(generatePainting(makeOptions({}))).rejects.toMatchObject({
+      code: 'REMOTE_ERROR',
+      message: failure.message
+    })
   })
 })

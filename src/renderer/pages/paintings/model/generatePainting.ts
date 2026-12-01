@@ -1,16 +1,12 @@
+import type { ImageOperation, ParamValues } from '@cherrystudio/provider-registry'
 import { ipcApi } from '@renderer/ipc'
 import type { FileMetadata } from '@renderer/types/file'
-import type { ImageGenerationMode } from '@shared/data/types/model'
 
 import { fileEntryToMetadata } from '../utils/fileEntryAdapter'
 import { runPainting } from './runPainting'
 import type { PaintingProviderRuntime } from './types/paintingProviderRuntime'
 
-/**
- * Shared painting generate skeleton. Image generation and atomic output delivery
- * run in the MAIN process via `paintings.generate` (`ipcApi.request`): Main returns
- * persisted files only after attaching them to the frozen painting receipt.
- */
+/** Main returns persisted files only after attaching them to the frozen painting receipt. */
 export interface GeneratePaintingOptions {
   readonly paintingId: string
   /** Painting provider runtime (id, name, apiHost, isEnabled). */
@@ -21,17 +17,11 @@ export interface GeneratePaintingOptions {
   readonly modelId: string
   /** User-entered prompt; pass `''` when the model allows empty prompts. */
   readonly prompt: string
-  /** Resolved image-generation mode — lets main derive per-model transport
-   *  routing from the registry instead of the renderer injecting it. */
-  readonly mode?: ImageGenerationMode
-  /**
-   * Canonical param bag (registry param keys → coerced values; blanks dropped,
-   * customSize composed into `size`). main partitions it (`splitParamValues`)
-   * and maps it onto each vendor's wire shape — no per-vendor logic here.
-   */
-  readonly paramValues: Record<string, unknown>
-  /** Per-attempt request timeout in ms; omitted uses the transport default. */
+  /** Business operation, independent of input images. */
+  readonly operation: ImageOperation
   readonly requestTimeoutMs?: number
+  /** Canonical values; only the terminal adapter maps them to vendor fields. */
+  readonly paramValues: ParamValues
   /** Attached input images, already encoded as `data:` URL strings. */
   readonly inputImages?: string[]
 }
@@ -53,9 +43,9 @@ export function generatePainting(opts: GeneratePaintingOptions): Promise<FileMet
         payload: {
           uniqueModelId: `${opts.provider.id}::${opts.modelId}`,
           prompt: opts.prompt,
-          ...(opts.mode && { mode: opts.mode }),
+          operation: opts.operation,
+          requestTimeoutMs: opts.requestTimeoutMs,
           paramValues: opts.paramValues,
-          ...(opts.requestTimeoutMs && { requestTimeoutMs: opts.requestTimeoutMs }),
           ...(opts.inputImages && opts.inputImages.length > 0 && { inputImages: opts.inputImages })
         }
       })

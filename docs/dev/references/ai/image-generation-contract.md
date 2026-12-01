@@ -3,18 +3,24 @@ description: Image capability, request preparation, execution and delivery contr
 sources:
   - packages/provider-registry/src/schemas/model.ts
   - packages/provider-registry/src/schemas/imageParamCatalog.ts
+  - packages/provider-registry/src/utils/imageCapabilities.ts
+  - packages/provider-registry/src/utils/buildImageRequestParamsSchema.ts
   - packages/provider-registry/src/providers
   - src/main/ai/AiService.ts
   - src/main/ai/provider/imageConnection.ts
+  - src/main/ai/provider/imageExecutionTarget.ts
+  - src/main/ai/provider/imageSdk.ts
   - src/main/ai/provider/custom/imageTransport.ts
   - src/main/ai/provider/custom/imageTransportRuntime.ts
   - src/main/ai/provider/custom/tasks/imageGenerationJobHandler.ts
+  - src/main/ai/utils/prepareImageRequest.ts
+  - src/main/ai/utils/executeImageRequest.ts
   - src/main/data/services/PaintingService.ts
 ---
 
 # Image Generation Contract
 
-Status: proposed target governed by [the image-generation Spec](../../../../.agents/notes/proposed/architecture/2026-12-01-image-generation-capability-and-delivery.md), implemented across a 3-layer stack (output staging & delivery, runtime & wire lowering, registry v5 & capability IR).
+Status: implemented across the 3-layer stack governed by [the image-generation Spec](../../../../.agents/notes/implemented/architecture/2026-12-01-image-generation-capability-and-delivery.md) (output staging & delivery, runtime & wire lowering, registry v5 & capability IR).
 The [protocol audit](image-generation-audit.md) records remaining evidence and routing decisions.
 This replaces the transport-only refactoring
 scope and the mode-based assumptions in [the parameter pipeline](image-generation-parameters.md).
@@ -250,6 +256,7 @@ and output-reference atomicity. Tests quoting external wire contracts cite their
 source and actual retrieval date. For each boundary, deliberately remove the
 relevant validation/field/order once, observe red, restore and observe green.
 Characterization tests cannot certify external protocol correctness.
-The current worktree's new tests and mutations have not run; their existence is
-not acceptance evidence. No live account generation or Electron validation has
-been performed for these changes.
+Scoped unit/integration suites and 4 deliberate fault injections (`prepareImageRequest.ts`,
+`imageCapabilities.ts`, `buildImageRequest.ts`, and `imageTransportRuntime.ts`)
+passed against this implementation. No live account generation or Electron E2E
+validation has been performed for these changes.

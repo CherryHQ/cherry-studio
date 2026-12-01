@@ -2860,13 +2860,22 @@
           "capabilities": ["image-generation"],
           "endpointTypes": ["openai-image-generation"],
           "imageGeneration": {
-            "modes": {
-              "generate": {
-                "supports": {
-                  "seed": {
-                    "type": "text"
-                  }
-                }
+            "inputs": {
+              "images": {
+                "max": {
+                  "kind": "unknown"
+                },
+                "min": 0
+              },
+              "mask": "unsupported",
+              "mediaTypes": {
+                "kind": "unknown"
+              },
+              "prompt": "optional"
+            },
+            "supports": {
+              "seed": {
+                "type": "text"
               }
             }
           },
@@ -3001,5 +3010,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "838dd44dfad6e333"
+  "version": "c7c243634cee4f02"
 }
