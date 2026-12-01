@@ -226,6 +226,26 @@ function elicitationField(id: string, field: ElicitationField, required: boolean
   }
 }
 
+function configPreviewBlocks(preview: Extract<AgentConfigChangePreview, { ok: true }>): InteractionBlock[] {
+  const blocks: InteractionBlock[] = []
+  if (preview.resource) {
+    const title =
+      [preview.resource.emoji, preview.resource.name].filter(Boolean).join(' ').trim() || preview.resource.kind
+    const text = [preview.resource.description, ...preview.resource.highlights].filter(Boolean).join('\n')
+    blocks.push({ kind: 'text', title, text: text || preview.resource.kind })
+  }
+  if (preview.summary?.length) {
+    blocks.push({ kind: 'text', text: preview.summary.join('\n') })
+  }
+  if (preview.details?.length) {
+    blocks.push({
+      kind: 'kv',
+      entries: preview.details.map((detail) => ({ label: detail.field, value: `${detail.from} → ${detail.to}` }))
+    })
+  }
+  return blocks.length ? blocks : [{ kind: 'json', value: preview }]
+}
+
 export function projectInteractionForm(
   toolName: string | undefined,
   rawInput: unknown,
@@ -273,10 +293,12 @@ export function projectInteractionForm(
       customText: { mode: 'note' }
     }))
     const stepper = fields.length > 1
+    const subtitle = !stepper ? input.questions[0]?.header || undefined : undefined
     return {
       version: 1,
       formType: native ? 'native-question' : 'question',
       title: t('remote.interaction.question'),
+      ...(subtitle && { subtitle }),
       presentation: stepper ? 'stepper' : 'sheet',
       steps: stepper
         ? fields.map(({ id }, index) => ({ id, title: input.questions[index].header, fieldIds: [id] }))
@@ -322,7 +344,7 @@ export function projectInteractionForm(
     version: 1,
     formType: configPreview?.ok ? 'config-change' : options.length ? 'local-permission' : 'tool-approval',
     title: toolName,
-    blocks: configPreview?.ok ? [{ kind: 'json', value: configPreview }] : approvalBlocks(input),
+    blocks: configPreview?.ok ? configPreviewBlocks(configPreview) : approvalBlocks(input),
     notices: notices.length ? notices : undefined,
     fields: [
       {
@@ -413,7 +435,23 @@ export function resolveInteractionSubmission(
     const elicitation = elicitationSchema.parse(rawInput).elicitation
     const validated = elicitationValidator(elicitation.schema).safeParse(values)
     if (!validated.success) invalidField(String(validated.error.issues[0].path[0] ?? ''))
-    return { approved: true, updatedInput: { elicitationAction: 'accept', elicitationContent: validated.data } }
+    const answers = Object.fromEntries(
+      Object.entries(validated.data as Record<string, unknown>).map(([id, value]) => {
+        const field = elicitation.schema.properties[id]
+        const choices = field ? elicitationChoices(field) : []
+        const labelOf = (choiceId: string) => choices.find((choice) => choice.id === choiceId)?.label ?? choiceId
+        const text = Array.isArray(value)
+          ? value.map((item) => labelOf(String(item))).join(', ')
+          : typeof value === 'string' && choices.length
+            ? labelOf(value)
+            : String(value)
+        return [id, text]
+      })
+    )
+    return {
+      approved: true,
+      updatedInput: { elicitationAction: 'accept', elicitationContent: validated.data, answers }
+    }
   }
 
   if (form.formType === 'question' || form.formType === 'native-question') {
@@ -467,7 +505,7 @@ export function resolveInteractionSubmission(
   const option = permissionOptions(rawInput).find(({ optionId }) => optionId === actionId)
   const approved = option ? isLocalAllowDecision(option.decision) : actionId === 'allow'
   const reason = Object.hasOwn(values, 'reason') ? values.reason : undefined
-  if (!approved && reason !== undefined && (typeof reason !== 'string' || reason.length > 4096)) invalidField('reason')
+  if (reason !== undefined && (typeof reason !== 'string' || reason.length > 4096)) invalidField('reason')
   return {
     ...(approved ? { approved } : denial(typeof reason === 'string' ? reason.trim() || undefined : undefined)),
     ...(option && { updatedInput: { localPermissionOption: option.optionId } })

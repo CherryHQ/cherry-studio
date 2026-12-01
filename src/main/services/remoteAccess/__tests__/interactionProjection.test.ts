@@ -82,6 +82,15 @@ describe('remote interaction projection', () => {
     expect(() => resolveInteractionSubmission(form, input, { kind: 'submit', actionId: 'allow-always' })).toThrow(
       expect.objectContaining({ data: { reason: 'CONFLICT', message: 'Unknown interaction action' } })
     )
+    expect(() =>
+      resolveInteractionSubmission(form, input, {
+        kind: 'submit',
+        actionId: 'allow',
+        values: { reason: 'x'.repeat(4097) }
+      })
+    ).toThrow(
+      expect.objectContaining({ data: expect.objectContaining({ reason: 'CONFLICT', details: { fieldId: 'reason' } }) })
+    )
   })
 
   it('preserves ordered Codex options and exact amendment and denial IDs', () => {
@@ -166,17 +175,46 @@ describe('remote interaction projection', () => {
       summary: ['Description: Old → New'],
       details: [{ field: 'Description', from: 'Old', to: 'New' }]
     }
+    const created: AgentConfigChangePreview = {
+      ok: true,
+      resource: {
+        kind: 'agent',
+        name: 'Reviewer',
+        emoji: '🔎',
+        description: 'Reviews pull requests',
+        highlights: ['Model: GPT', 'Read-only']
+      }
+    }
     const input = { description: 'New' }
-    vi.mocked(previewAgentConfigChange).mockReturnValue(config)
+    vi.mocked(previewAgentConfigChange)
+      .mockReturnValueOnce(config)
+      .mockReturnValueOnce(config)
+      .mockReturnValueOnce(created)
     try {
       const { summary, form } = describeInteraction(identity, 'mcp__assistant__update_agent', input)
-      expect(form?.blocks).toEqual([{ kind: 'json', value: config }])
+      expect(form?.blocks).toEqual([
+        { kind: 'text', text: 'Description: Old → New' },
+        { kind: 'kv', entries: [{ label: 'Description', value: 'Old → New' }] }
+      ])
       expect(summary.inputDigest).toBe(computeInteractionDigest(identity.interactionId, 'pending', input))
-      expect(summary.inputDigest).not.toBe(inputDigest(input))
       expect(computeInteractionDigest(identity.interactionId, 'approved', input)).toBe(inputDigest(input))
+      expect(summary.inputDigest).not.toBe(inputDigest(input))
+      const createdForm = projectInteractionForm(
+        'mcp__assistant__create_agent',
+        {},
+        previewAgentConfigChange(identity.interactionId)
+      )
+      expect(createdForm?.blocks).toEqual([
+        { kind: 'text', title: '🔎 Reviewer', text: 'Reviews pull requests\nModel: GPT\nRead-only' }
+      ])
     } finally {
       vi.mocked(previewAgentConfigChange).mockReset()
     }
+  })
+
+  it('keeps single-question header as subtitle', () => {
+    const form = projectInteractionForm('AskUserQuestion', { questions: [firstQuestion] })
+    expect(form).toMatchObject({ presentation: 'sheet', subtitle: 'Scope' })
   })
 
   it('returns classic answers and supplemental notes, and allows cancellation with empty fields', () => {
@@ -310,7 +348,18 @@ describe('remote interaction projection', () => {
     const values = { email: 'user@example.org', level: 2, weight: 0.5, enabled: false, choice: 'a', tags: ['one'] }
     expect(resolveInteractionSubmission(form, input, { kind: 'submit', actionId: 'accept', values })).toEqual({
       approved: true,
-      updatedInput: { elicitationAction: 'accept', elicitationContent: values }
+      updatedInput: {
+        elicitationAction: 'accept',
+        elicitationContent: values,
+        answers: {
+          email: 'user@example.org',
+          level: '2',
+          weight: '0.5',
+          enabled: 'false',
+          choice: 'First',
+          tags: 'One'
+        }
+      }
     })
     for (const invalid of [
       {},
