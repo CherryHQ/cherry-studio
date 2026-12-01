@@ -163,6 +163,7 @@ export async function canonicalGenerate<T extends PaintingData>(
       : undefined
 
   return generatePainting({
+    paintingId: painting.id,
     provider,
     signal: abortController.signal,
     modelId,

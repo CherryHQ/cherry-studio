@@ -4,6 +4,7 @@ sources:
   - packages/provider-registry/data/models.json
   - packages/provider-registry/data/provider-models.json
   - src/main/ai/provider/custom
+  - src/main/ai/utils/imageResults.ts
   - src/main/data/services/PaintingService.ts
 ---
 

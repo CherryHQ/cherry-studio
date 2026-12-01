@@ -9,6 +9,9 @@ sources:
   - src/renderer/pages/paintings
   - src/main/ai/provider/custom/wire/wireProfile.ts
   - src/main/ai/provider/custom/tasks/imageGenerationJobHandler.ts
+  - src/main/ai/utils/imageResults.ts
+  - src/main/services/paintingGeneration.ts
+  - src/shared/ipc/schemas/paintings.ts
 ---
 
 # Image-Generation Parameterized Architecture
@@ -133,7 +136,7 @@ no soft fallback to the raw draft.
 
 Painting requests send the frozen `paintingId`, `requestId`, `operation`,
 `paramValues` and independent `inputImages` through `paintings.generate`.
-Its IPC schema (`src/shared/ipc/schemas/paintings.ts`) reuses the canonical
+Its [IPC schema](../../../../src/shared/ipc/schemas/paintings.ts) reuses the canonical
 AI payload without caller-selectable cleanup policy. Generic image callers retain
 `ai.image.generate`; both use Main's model-specific validation.
 
@@ -250,7 +253,7 @@ resumption does not imply Jobs automatically resume after restart. The direct
 path and Job path return persisted output files through `AiImageResult.files`,
 not raw data URLs across IPC.
 
-`stageImageResults` (`src/main/ai/utils/imageResults.ts`) persists SDK
+[`stageImageResults`](../../../../src/main/ai/utils/imageResults.ts) persists SDK
 data URLs without redownloading and downloads transport URLs through the existing
 proxy-aware resource path. New files start `delete_when_unreferenced`. Sequential
 creation ensures no started write remains outstanding when compensation begins.
@@ -258,7 +261,7 @@ A nonempty downloaded subset can succeed; empty results, write failures and
 pre-delivery cancellation fail. Cleanup preserves the original error and only
 removes automatic internal files that still have no persistent reference.
 
-`generatePainting` (`src/main/services/paintingGeneration.ts`) checks
+[`generatePainting`](../../../../src/main/services/paintingGeneration.ts) checks
 the receipt before generation and delivers through a synchronous callback within
 AiService's request-abort lifetime. `PaintingService.completeGeneration` rechecks
 an active, matching, uncompleted receipt and atomically attaches the whole file

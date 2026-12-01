@@ -342,7 +342,9 @@ describe('AiService', () => {
                 createInternalEntry: () => {
                   savingImage = true
                   return imageSave.promise
-                }
+                },
+                retainEntries: (ids: string[]) => ids.map((id) => ({ id })),
+                discardUnreferencedEntry: vi.fn().mockResolvedValue(undefined)
               }
             : defaultServiceInstances[name as keyof typeof defaultServiceInstances]
         )
@@ -435,7 +437,11 @@ describe('AiService', () => {
       vi.spyOn(trace, 'getTracer').mockReturnValue(tracerProvider.getTracer('test'))
       mockApplicationGet.mockImplementation((name: string) => {
         if (name === 'PreferenceService') return defaultServiceInstances.PreferenceService
-        if (name === 'FileManager') return {}
+        if (name === 'FileManager')
+          return {
+            createInternalEntry: vi.fn().mockResolvedValue({ id: 'file-1' }),
+            retainEntries: vi.fn((ids: string[]) => ids.map((id) => ({ id })))
+          }
         throw new Error(`Unexpected service: ${name}`)
       })
       mockProviderGetByProviderId.mockReturnValue(makeProvider())
@@ -444,7 +450,11 @@ describe('AiService', () => {
       const sdkRequest = async (_providerId: string, settings: { fetch: FetchFunction }) => {
         const response = await settings.fetch(`https://provider.test/${modality}`, { method: 'POST' })
         expect(response.status).toBe(204)
-        return { embeddings: [[1]], ranking: [{ originalIndex: 0, score: 1 }], images: [] }
+        return {
+          embeddings: [[1]],
+          ranking: [{ originalIndex: 0, score: 1 }],
+          images: [{ base64: 'YQ==', mediaType: 'image/png' }]
+        }
       }
       mockEmbedMany.mockImplementation(sdkRequest)
       mockRerank.mockImplementation(sdkRequest)
@@ -1156,9 +1166,14 @@ describe('AiService', () => {
         modelId: 'test-model'
       }
     })
-    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'YQ==', mediaType: 'image/png' }] })
     mockApplicationGet.mockImplementation((name: string) =>
-      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+      name === 'FileManager'
+        ? {
+            createInternalEntry: vi.fn().mockResolvedValue({ id: 'file-1' }),
+            retainEntries: vi.fn((ids: string[]) => ids.map((id) => ({ id })))
+          }
+        : undefined
     )
 
     await service.generateImage({
@@ -1182,9 +1197,14 @@ describe('AiService', () => {
       }
     })
 
-    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'YQ==', mediaType: 'image/png' }] })
     mockApplicationGet.mockImplementation((name: string) =>
-      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+      name === 'FileManager'
+        ? {
+            createInternalEntry: vi.fn().mockResolvedValue({ id: 'file-1' }),
+            retainEntries: vi.fn((ids: string[]) => ids.map((id) => ({ id })))
+          }
+        : undefined
     )
 
     await service.generateImage({
@@ -1211,9 +1231,14 @@ describe('AiService', () => {
     vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
       sdkConfig: { providerId: 'newapi', providerOptionsKey: 'google', providerSettings: {}, modelId: 'nano-banana-2' }
     })
-    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'YQ==', mediaType: 'image/png' }] })
     mockApplicationGet.mockImplementation((name: string) =>
-      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+      name === 'FileManager'
+        ? {
+            createInternalEntry: vi.fn().mockResolvedValue({ id: 'file-1' }),
+            retainEntries: vi.fn((ids: string[]) => ids.map((id) => ({ id })))
+          }
+        : undefined
     )
     await service.generateImage({
       uniqueModelId: 'newapi::nano-banana-2',
@@ -1231,9 +1256,14 @@ describe('AiService', () => {
     vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
       sdkConfig: { providerId: 'newapi', providerOptionsKey: 'newapi', providerSettings: {}, modelId: 'qwen-image' }
     })
-    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'YQ==', mediaType: 'image/png' }] })
     mockApplicationGet.mockImplementation((name: string) =>
-      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+      name === 'FileManager'
+        ? {
+            createInternalEntry: vi.fn().mockResolvedValue({ id: 'file-1' }),
+            retainEntries: vi.fn((ids: string[]) => ids.map((id) => ({ id })))
+          }
+        : undefined
     )
     await service.generateImage({
       uniqueModelId: 'newapi::qwen-image',
@@ -1266,9 +1296,14 @@ describe('AiService', () => {
       sdkConfig: { providerId: 'silicon', providerSettings: {}, modelId: 'Kwai-Kolors/Kolors' }
     })
 
-    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'YQ==', mediaType: 'image/png' }] })
     mockApplicationGet.mockImplementation((name: string) =>
-      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+      name === 'FileManager'
+        ? {
+            createInternalEntry: vi.fn().mockResolvedValue({ id: 'file-1' }),
+            retainEntries: vi.fn((ids: string[]) => ids.map((id) => ({ id })))
+          }
+        : undefined
     )
 
     await service.generateImage({
@@ -1310,9 +1345,14 @@ describe('AiService', () => {
         modelId: 'gpt-image-2-6-sunburst'
       }
     })
-    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'YQ==', mediaType: 'image/png' }] })
     mockApplicationGet.mockImplementation((name: string) =>
-      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+      name === 'FileManager'
+        ? {
+            createInternalEntry: vi.fn().mockResolvedValue({ id: 'file-1' }),
+            retainEntries: vi.fn((ids: string[]) => ids.map((id) => ({ id })))
+          }
+        : undefined
     )
 
     await service.generateImage({
@@ -1361,10 +1401,15 @@ describe('AiService', () => {
       mockApplicationGet.mockImplementation((name: string) => {
         if (name === 'JobManager') return { enqueueTx }
         if (name === 'DbService') return { withWriteTx: (fn: (tx: unknown) => unknown) => fn({}) }
+        if (name === 'FileManager')
+          return {
+            createInternalEntry: vi.fn().mockResolvedValue({ id: 'file-1' }),
+            retainEntries: vi.fn((ids: string[]) => ids.map((id) => ({ id })))
+          }
         return defaultServiceInstances[name as keyof typeof defaultServiceInstances]
       })
       mockGetImageGenerationSupport.mockReturnValue(undefined)
-      mockGenerateImage.mockResolvedValue({ images: [] })
+      mockGenerateImage.mockResolvedValue({ images: [{ base64: 'YQ==', mediaType: 'image/png' }] })
       const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected HTTP request'))
       return { service, uniqueModelId, resolve, enqueueTx, fetch }
     }
@@ -3386,27 +3431,14 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
     ).rejects.toThrow('vendor exploded')
   })
 
-  it('cancels the job and throws AbortError when the request is aborted', async () => {
+  it('rejects pre-aborted image requests without enqueuing and cancels the job on mid-flight abort', async () => {
     const service = createService()
     stubResolution(service)
-    const controller = new AbortController()
-    controller.abort()
-    const cancel = vi.fn().mockResolvedValue({ outcome: 'cancelled' })
+    const preAborted = new AbortController()
+    preAborted.abort()
+    const enqueueTx = vi.fn()
     mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'FileManager')
-        return { createInternalEntry: vi.fn(), permanentDelete: vi.fn().mockResolvedValue(undefined) }
-      if (name === 'JobManager') {
-        return {
-          enqueueTx: () => ({
-            id: 'job-1',
-            snapshot: {},
-            finished: Promise.resolve({ status: 'cancelled', output: null, error: null })
-          }),
-          cancel
-        }
-      }
-      if (name === 'DbService')
-        return { withWriteTx: (fn: any) => fn({ insert: () => ({ values: () => ({ run: vi.fn() }) }) }) }
+      if (name === 'JobManager') return { enqueueTx, cancel: vi.fn() }
       return undefined
     })
 
@@ -3416,9 +3448,50 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
         cleanupPolicy: 'delete_when_unreferenced',
         prompt: 'a cat',
         paramValues: {},
-        requestOptions: { signal: controller.signal }
+        requestOptions: { signal: preAborted.signal }
       })
     ).rejects.toThrow(/abort/i)
+    expect(enqueueTx).not.toHaveBeenCalled()
+
+    const controller = new AbortController()
+    const deferred = Promise.withResolvers<{ status: 'cancelled'; output: null; error: null }>()
+    const cancel = vi.fn().mockImplementation(async () => {
+      deferred.resolve({ status: 'cancelled', output: null, error: null })
+      return { outcome: 'cancelled' }
+    })
+    mockApplicationGet.mockImplementation((name: string) => {
+      if (name === 'FileManager')
+        return {
+          createInternalEntry: vi.fn(),
+          permanentDelete: vi.fn().mockResolvedValue(undefined),
+          discardUnreferencedEntry: vi.fn().mockResolvedValue(undefined)
+        }
+      if (name === 'JobManager') {
+        return {
+          enqueueTx: () => ({
+            id: 'job-1',
+            snapshot: {},
+            finished: deferred.promise
+          }),
+          cancel
+        }
+      }
+      if (name === 'DbService')
+        return { withWriteTx: (fn: any) => fn({ insert: () => ({ values: () => ({ run: vi.fn() }) }) }) }
+      return undefined
+    })
+
+    const promise = service.generateImage({
+      uniqueModelId: 'ppio::qwen-image',
+      cleanupPolicy: 'delete_when_unreferenced',
+      prompt: 'a cat',
+      paramValues: {},
+      requestOptions: { signal: controller.signal }
+    })
+    await vi.waitFor(() => expect(mockApplicationGet).toHaveBeenCalledWith('JobManager'))
+    controller.abort()
+
+    await expect(promise).rejects.toThrow(/abort/i)
     expect(cancel).toHaveBeenCalledWith('job-1', expect.any(String))
   })
 
@@ -3481,23 +3554,20 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
     ])
   })
 
-  it('never stamps the caller output policy on the temp input / mask copies', async () => {
-    // Regression: the builtin chat tool sends cleanupPolicy 'manual' for its *outputs*
-    // (they carry no ref yet — #17169). That must not reach the job's input/mask scratch
-    // copies: a zero-ref 'manual' entry is skipped by findCleanupCandidates and only
-    // reported (never deleted) by the orphan sweep, so pruning the job row would strand
-    // one copy per generation forever.
+  it('never stamps the caller output policy on the temp input / mask copies and promotes outputs via retainEntries', async () => {
     const service = createService()
     stubResolution(service)
 
     const createInternalEntry = vi.fn().mockResolvedValue({ id: 'in-1' })
+    const retainEntries = vi.fn((ids: string[]) => ids.map((id) => ({ id })))
+    const discardUnreferencedEntry = vi.fn().mockResolvedValue(undefined)
     const enqueue = vi.fn().mockReturnValue({
       id: 'job-1',
       snapshot: {},
-      finished: Promise.resolve({ status: 'completed', output: { files: [] }, error: null })
+      finished: Promise.resolve({ status: 'completed', output: { files: [{ id: 'out-1' }] }, error: null })
     })
     mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'FileManager') return { createInternalEntry }
+      if (name === 'FileManager') return { createInternalEntry, retainEntries, discardUnreferencedEntry }
       if (name === 'JobManager') return { enqueue, enqueueTx: (...a: any[]) => enqueue(...a.slice(1)), cancel: vi.fn() }
       if (name === 'DbService')
         return { withWriteTx: (fn: any) => fn({ insert: () => ({ values: () => ({ run: vi.fn() }) }) }) }
@@ -3518,11 +3588,24 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
     for (const [params] of createInternalEntry.mock.calls) {
       expect(params).toMatchObject({ cleanupPolicy: 'delete_when_unreferenced' })
     }
-    // The caller's policy still governs the outputs the handler persists.
-    expect(enqueue).toHaveBeenCalledWith(
-      'image-generation.generate',
-      expect.objectContaining({ cleanupPolicy: 'manual' })
-    )
+    expect(retainEntries).toHaveBeenCalledWith(['out-1'])
+
+    // If delivery fails before completion, staged outputs are discarded immediately.
+    retainEntries.mockClear()
+    await expect(
+      service.generateImage(
+        {
+          uniqueModelId: 'ppio::qwen-image',
+          prompt: 'edit',
+          paramValues: {},
+          cleanupPolicy: 'manual'
+        },
+        () => {
+          throw new Error('delivery failed')
+        }
+      )
+    ).rejects.toThrow('delivery failed')
+    expect(discardUnreferencedEntry).toHaveBeenCalledWith('out-1')
   })
 
   it('cleans up already-created temp input entries when setup fails before enqueue', async () => {

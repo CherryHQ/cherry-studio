@@ -177,6 +177,8 @@ import {
   deleteInternalTemporaryEntry as internalDeleteInternalTemporaryEntry,
   deleteUnreferencedInternalEntry as internalDeleteUnreferencedInternalEntry,
   permanentDelete as internalPermanentDelete,
+  discardUnreferencedEntry as internalDiscardUnreferencedEntry,
+  retainEntries as internalRetainEntries,
   restore as internalRestore,
   trash as internalTrash
 } from './internal/entry/lifecycle'
@@ -620,6 +622,10 @@ export interface IFileManager {
    */
   permanentDelete(id: FileEntryId): Promise<void>
 
+  /** Roll back newly created automatic entries, preserving references and manual pins. */
+  discardUnreferencedEntry(id: FileEntryId): Promise<void>
+  /** Atomically pin a completed batch before handing its files to a non-owning caller. */
+  retainEntries(ids: readonly FileEntryId[]): FileEntry[]
   /** Delete an internal entry only when no persistent refs hold it, checked atomically with row deletion. */
   deleteUnreferencedInternalEntry(id: FileEntryId): Promise<boolean>
 
@@ -1291,6 +1297,17 @@ export class FileManager extends BaseService implements IFileManager {
   async permanentDelete(id: FileEntryId): Promise<void> {
     await internalPermanentDelete(this.deps, id)
     this.notifyReadModelChange([id])
+  }
+
+  async discardUnreferencedEntry(id: FileEntryId): Promise<void> {
+    await internalDiscardUnreferencedEntry(this.deps, id)
+    this.notifyReadModelChange([id])
+  }
+
+  retainEntries(ids: readonly FileEntryId[]): FileEntry[] {
+    const entries = internalRetainEntries(this.deps, ids)
+    this.notifyReadModelChange(ids)
+    return entries
   }
 
   async deleteUnreferencedInternalEntry(id: FileEntryId): Promise<boolean> {
