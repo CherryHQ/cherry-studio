@@ -167,6 +167,11 @@ ${sections.filter(Boolean).join('\n\n')}
     @apply border-border outline-ring/40;
   }
 
+  /* At 40% the halo fades into the dark background; 70% keeps it above 3:1 on dark pages and cards. */
+  .dark * {
+    @apply outline-ring/70;
+  }
+
   :focus-visible {
     @apply outline-3 outline-offset-0;
   }
