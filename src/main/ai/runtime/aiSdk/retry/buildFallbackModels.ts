@@ -35,7 +35,6 @@ import { buildAgentParams } from '../params/buildAgentParams'
 import { composeHooks } from '../params/composeHooks'
 import type { RequestFeature } from '../params/feature'
 import { resolveFallbackNativeFileSupport, type NativeFileSupport } from '../params/nativeFileSupport'
-import type { NativeFileSupport } from '../params/nativeFileSupport'
 import type { FallbackCallOptions, FallbackResolver, RetryFallback } from './createRetryableWrap'
 import type { RetryPolicy } from './retryPolicy'
 

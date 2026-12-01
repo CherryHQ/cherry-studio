@@ -36,9 +36,6 @@ import { resolveContextWindow } from '@main/ai/contextBuild/resolveContextWindow
 import { resolveInputRoom } from '@main/ai/contextBuild/resolveInputRoom'
 import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
 import { omitCompactedAnthropicThinking, usesAnthropicMessagesSdk } from '@main/ai/messages/anthropicThinking'
-import { resolveModelTokenDialect } from '@main/ai/tokens/dialect'
-import { estimateModelMessagesSync } from '@main/ai/tokens/footprint'
-import { tokenxTokenizer } from '@main/ai/tokens/textTokenizer'
 import { resolveRequestContextWindow } from '@main/ai/utils/ollamaRequestNumCtx'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 
