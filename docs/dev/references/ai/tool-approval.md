@@ -259,9 +259,10 @@ anything but `ready`, and native Windows, keeps per-call approval and logs the r
 `network: deny`, writes to the workspace, the Agent data directory, a temporary directory owned by
 the connection and the overlay's writable paths, and reads only to Cherry's logs, the trusted `PATH`,
 the macOS developer tools that `xcode-select -p` selects and git's global config files. A path
-granted both ways would stay read-only, so writable paths are granted once. The instance gets the
-session environment with the trusted `PATH` and its own temporary directory; output streams as it
-arrives, and the tool timeout and abort stop the instance. The tool description states the limits,
+granted both ways would stay read-only, so writable paths are granted once. The instance gets only
+allowlisted variables of the session environment (no tokens), the trusted `PATH` and its own temporary
+directory; output streams as it arrives, past the tool's retention limit it also spills to a host
+temporary file the result names, and the tool timeout and abort stop the instance. The tool description states the limits,
 and `dangerouslyDisableSandbox` runs the unwrapped tool on the host after `sandbox-escape` asks.
 `readPiApprovalFacts` passes the sandboxed state to the guard table and marks a contained call
 `sandboxed`, which `decideApproval` allows outside plan mode unless a rule or the command policy
