@@ -274,6 +274,14 @@ export interface PreferenceSchemas {
     'chat.retry.max_attempts': number
     // target-key-definitions/complex/complex
     'chat.save.knowledge.last_base_id': string | null
+    // 25333: task-level token consumption controls (manual addition, pending generator sync)
+    'chat.task.auto_multi_step_enabled': boolean
+    // 25333: task-level token consumption controls (manual addition, pending generator sync)
+    'chat.task.confirm_enabled': boolean
+    // 25333: task-level token consumption controls (manual addition, pending generator sync)
+    'chat.task.show_call_details': boolean
+    // 25333: task-level token consumption controls (manual addition, pending generator sync)
+    'chat.task.token_budget': number
     // target-key-definitions/complex/complex
     'chat.topics.sort': PreferenceTypes.ConversationListSort
     // target-key-definitions/complex/complex
@@ -865,6 +873,10 @@ export const DefaultPreferences: PreferenceSchemas = {
     'chat.retry.fallback_model_ids': [],
     'chat.retry.max_attempts': 3,
     'chat.save.knowledge.last_base_id': null,
+    'chat.task.auto_multi_step_enabled': true,
+    'chat.task.confirm_enabled': true,
+    'chat.task.show_call_details': true,
+    'chat.task.token_budget': 0,
     'chat.topics.sort': { by: 'lastActivityAt', direction: 'desc' },
     'chat.web_search.compression.cutoff_limit': 2000,
     'chat.web_search.compression.method': 'cutoff',

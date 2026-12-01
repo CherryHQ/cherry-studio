@@ -23,6 +23,11 @@ import {
   WEB_SEARCH_TOOL_NAME
 } from '@shared/ai/builtinTools'
 import type { CompactionSink } from '@shared/ai/compaction'
+import {
+  buildTaskToolSignals,
+  resolveTaskTokenBudget as resolveSharedTaskTokenBudget,
+  shouldRequireTaskConfirm
+} from '@shared/ai/taskTokenControl'
 import type { WebSearchCapability } from '@shared/data/preference/preferenceTypes'
 import {
   type Assistant,
@@ -78,7 +83,7 @@ import {
 } from '../../../utils/options'
 import { getCustomParameters } from '../../../utils/reasoning'
 import { normalizeRequestedSelection, resolveReasoningInvocation } from '../../../utils/reasoningSerializers'
-import { createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
+import { createTokenBudgetStopCondition, createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentOptions } from '../loop/types'
 import { withoutChatStreamUsage } from '../retry/chatStreamOptionsRetry'
 import { observeChatBudgetPlugin } from '../retry/chatTokenFieldRetry'
@@ -217,7 +222,8 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
         webToolRoutes,
         toolSignals,
         hasPersistedOutputs,
-        canOffloadToolOutputs
+        canOffloadToolOutputs,
+        resolveTaskConfirmRequired(request, assistant, toolSignals, webToolRoutes, knowledgeBaseIds)
       )
     : {
         tools: request.contextOwner === 'caller' && !request.disableTools ? request.callOverrides?.tools : undefined,
@@ -516,7 +522,8 @@ export async function resolveTools(
   webToolRoutes: WebToolRoutes = NO_WEB_TOOL_ROUTES,
   signals?: Awaited<ReturnType<typeof resolveRequestToolSignals>>,
   hasPersistedOutputs: boolean = false,
-  canOffloadToolOutputs: boolean = false
+  canOffloadToolOutputs: boolean = false,
+  forceTaskConfirmPrompt: boolean = false
 ): Promise<{
   tools: ToolSet | undefined
   deferredEntries: ToolEntry[]
@@ -548,6 +555,11 @@ export async function resolveTools(
     knowledgeBaseIds,
     webToolRoutes
   })
+  // #25333: when the task requires pre-flight confirm, force web/MCP/KB tools
+  // inline with `needsApproval`. Deferred tools would otherwise bypass the
+  // SDK native gate via `tool_invoke`; keeping them inline makes the existing
+  // approval card fire before any side-effecting call.
+  const confirmScoped = forceTaskConfirmPrompt ? selected.map(forceTaskConfirmEntry) : selected
   // Client tools (no `execute`) from assistant-less callers; merged below so
   // they share the registry/defer-exposition path.
   const clientTools = request.callOverrides?.tools
@@ -557,10 +569,10 @@ export async function resolveTools(
   const activeEntries =
     !hasPersistedOutputs &&
     clientToolNames.size === 0 &&
-    selected.length === 1 &&
-    selected[0].name === FS_READ_TOOL_NAME
+    confirmScoped.length === 1 &&
+    confirmScoped[0].name === FS_READ_TOOL_NAME
       ? []
-      : selected
+      : confirmScoped
   let tools: ToolSet | undefined
   if (activeEntries.length > 0) {
     tools = {}
@@ -591,6 +603,33 @@ export async function resolveTools(
         entry.namespace.startsWith('mcp:') && !clientToolNames.has(entry.name) ? [entry.namespace.slice(4)] : []
       )
     ])
+  }
+}
+
+const TASK_CONFIRM_TOOL_NAMES: ReadonlySet<string> = new Set([
+  WEB_SEARCH_TOOL_NAME,
+  WEB_FETCH_TOOL_NAME,
+  KB_SEARCH_TOOL_NAME,
+  KB_READ_TOOL_NAME
+])
+
+function isTaskConfirmTool(entry: ToolEntry): boolean {
+  if (entry.namespace.startsWith('mcp:')) return true
+  if (TASK_CONFIRM_TOOL_NAMES.has(entry.name)) return true
+  return entry.namespace === 'web' || entry.namespace === 'kb'
+}
+
+/**
+ * Clone a tool entry so the task-confirm approval cannot mutate the
+ * process-wide registry entry. Forces inline exposition (`defer: 'never'`)
+ * with `needsApproval: true`.
+ */
+function forceTaskConfirmEntry(entry: ToolEntry): ToolEntry {
+  if (!isTaskConfirmTool(entry)) return entry
+  return {
+    ...entry,
+    defer: 'never',
+    tool: { ...entry.tool, needsApproval: true as const }
   }
 }
 
@@ -840,8 +879,15 @@ function buildAgentOptions(
     : callerHeaders
   const toolCallLimit = resolveToolCallLimit(assistant)
   const baseStopWhen = createToolCallLimitStopCondition(toolCallLimit)
+  const tokenBudgetStopWhen =
+    request.contextOwner === 'caller' ? undefined : createTokenBudgetStopCondition(resolveTaskTokenBudget(assistant))
   const stopWhen =
-    request.contextOwner === 'caller' ? undefined : composeStopWhen(baseStopWhen, contributions.stopConditions)
+    request.contextOwner === 'caller'
+      ? undefined
+      : composeStopWhen(baseStopWhen, [
+          ...contributions.stopConditions,
+          ...(tokenBudgetStopWhen ? [tokenBudgetStopWhen] : [])
+        ])
   const telemetry = buildTelemetry(scope)
 
   return {
@@ -950,4 +996,64 @@ export function resolveToolCallLimit(assistant: Assistant | undefined): number {
   const raw = assistant.settings?.maxToolCalls
   const valid = raw !== undefined && raw >= MIN_TOOL_CALLS && raw <= MAX_TOOL_CALLS
   return valid ? raw : DEFAULT_ASSISTANT_SETTINGS.maxToolCalls
+}
+
+/**
+ * Effective per-task token budget for #25333. Assistant opt-in wins;
+ * otherwise the global `chat.task.token_budget` preference applies.
+ * 0 / missing = unlimited. Fail-open: preference read errors mean unlimited.
+ */
+export function resolveTaskTokenBudget(assistant: Assistant | undefined): number | undefined {
+  const assistantEnabled = assistant?.settings?.enableTaskTokenBudget ?? false
+  const assistantBudget = assistant?.settings?.taskTokenBudget
+  if (assistantEnabled) {
+    const resolved = resolveSharedTaskTokenBudget({ assistantBudget })
+    if (resolved !== undefined) return resolved
+  }
+  try {
+    const globalBudget = application.get('PreferenceService').get('chat.task.token_budget') as unknown
+    return resolveSharedTaskTokenBudget({
+      assistantBudget: assistantEnabled ? assistantBudget : undefined,
+      globalBudget: typeof globalBudget === 'number' ? globalBudget : undefined
+    })
+  } catch {
+    return assistantEnabled ? resolveSharedTaskTokenBudget({ assistantBudget }) : undefined
+  }
+}
+
+/**
+ * Whether this request must force per-tool approval cards before any
+ * web / MCP / delegation call (#25333 pre-flight confirm).
+ * Fail-open: preference read errors preserve the current auto behavior.
+ */
+export function resolveTaskConfirmRequired(
+  request: BuildAgentParamsInput['request'],
+  assistant: Assistant | undefined,
+  toolSignals: Awaited<ReturnType<typeof resolveRequestToolSignals>>,
+  webToolRoutes: WebToolRoutes,
+  knowledgeBaseIds: readonly string[]
+): boolean {
+  if (request.contextOwner === 'caller' || !assistant) return false
+  try {
+    const preferenceService = application.get('PreferenceService')
+    const confirmEnabled = preferenceService.get('chat.task.confirm_enabled') as unknown
+    const autoMultiStepEnabled = preferenceService.get('chat.task.auto_multi_step_enabled') as unknown
+    const signals = buildTaskToolSignals({
+      webSearchRoute: webToolRoutes.webSearch,
+      webFetchRoute: webToolRoutes.webFetch,
+      mcpToolCount: toolSignals.mcpToolIds.size,
+      hasKnowledgeBase: toolSignals.hasAnyKnowledgeBase && knowledgeBaseIds.length > 0,
+      hasFileTools: false,
+      hasDelegation: toolSignals.browserEnabled === true || toolSignals.computerUseEnabled === true,
+      maxToolCalls: resolveToolCallLimit(assistant)
+    })
+    return shouldRequireTaskConfirm(signals, {
+      confirmEnabled: typeof confirmEnabled === 'boolean' ? confirmEnabled : true,
+      autoMultiStepEnabled: typeof autoMultiStepEnabled === 'boolean' ? autoMultiStepEnabled : true,
+      assistantConfirmEnabled: assistant.settings?.enableTaskConfirm
+    })
+  } catch (error) {
+    logger.warn('Failed to resolve task-confirm policy; allowing auto tools', { error })
+    return false
+  }
 }

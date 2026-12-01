@@ -1737,7 +1737,11 @@ describe('buildAgentParams web-tool routing', () => {
         ['chat.web_search.default_fetch_urls_provider', defaultFetchUrlsProvider],
         ['chat.web_search.provider_overrides', {}],
         ['chat.web_search.max_results', 5],
-        ['chat.web_search.exclude_domains', []]
+        ['chat.web_search.exclude_domains', []],
+        // Keep task-confirm out of routing assertions; covered separately below.
+        ['chat.task.confirm_enabled', false],
+        ['chat.task.auto_multi_step_enabled', true],
+        ['chat.task.token_budget', 0]
       ])
       preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
       registry.register(clientSearchEntry)
@@ -1772,7 +1776,10 @@ describe('buildAgentParams web-tool routing', () => {
       ['chat.web_search.default_fetch_urls_provider', null],
       ['chat.web_search.provider_overrides', { tavily: { apiKeys: [] } }],
       ['chat.web_search.max_results', 5],
-      ['chat.web_search.exclude_domains', []]
+      ['chat.web_search.exclude_domains', []],
+      ['chat.task.confirm_enabled', false],
+      ['chat.task.auto_multi_step_enabled', true],
+      ['chat.task.token_budget', 0]
     ])
     preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
     registry.register(clientSearchEntry)
@@ -1787,6 +1794,40 @@ describe('buildAgentParams web-tool routing', () => {
 
     expect(result.tools?.web_search).toBe(clientSearchEntry.tool)
     expect(result.plugins.some((plugin) => plugin.name === 'webSearch')).toBe(false)
+  })
+  it('forces web tool approval cards and a token budget stop when task confirm is enabled', async () => {
+    const preferences = new Map<string, unknown>([
+      ['app.developer_mode.enabled', false],
+      ['chat.web_search.model_tools_preferred', false],
+      ['chat.web_search.default_search_keywords_provider', 'tavily'],
+      ['chat.web_search.default_fetch_urls_provider', 'jina'],
+      ['chat.web_search.provider_overrides', {}],
+      ['chat.web_search.max_results', 5],
+      ['chat.web_search.exclude_domains', []],
+      ['chat.task.confirm_enabled', true],
+      ['chat.task.auto_multi_step_enabled', true],
+      ['chat.task.token_budget', 50_000]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model,
+      assistant: makeAssistant({
+        settings: { enableWebSearch: true, enableTaskTokenBudget: true, taskTokenBudget: 50_000 }
+      })
+    })
+
+    // Task-confirm clones the entry with `needsApproval: true` instead of mutating the registry.
+    expect(result.tools?.web_search).not.toBe(clientSearchEntry.tool)
+    expect(result.tools?.web_search).toMatchObject({ needsApproval: true })
+    expect(result.tools?.web_fetch).toMatchObject({ needsApproval: true })
+    // Token budget composes alongside the step cap (array with at least two conditions).
+    expect(Array.isArray(result.options.stopWhen)).toBe(true)
   })
   it('disables Responses storage for assistant-backed calls too', async () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({
