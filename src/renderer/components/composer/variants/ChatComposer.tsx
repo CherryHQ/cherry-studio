@@ -1773,14 +1773,7 @@ const ChatComposerInner = ({
       // While the assigned assistant is still loading, parking the live content would land under
       // the unresolved '<scope>:no-assistant' key and the restored knowledge selection would be
       // wiped when the assistant resolves — hold the restore until loading settles.
-      if (
-        !item ||
-        editingMessageForCurrentTopic ||
-        isDirectSending ||
-        hasPendingReference ||
-        isAssistantLoading
-      )
-        return
+      if (!item || editingMessageForCurrentTopic || isDirectSending || hasPendingReference || isAssistantLoading) return
       // Exit any history preview first: the visible draft is the recalled entry while the
       // composer's own unsent draft and tool state live in the history snapshots — park those,
       // not the preview, so the swap below loses nothing. This also resets the history nav state.
