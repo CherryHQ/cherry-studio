@@ -64,7 +64,8 @@ vi.mock('@data/services/AssistantService', () => ({
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: { getByProviderId: mockGetProviderById }
 }))
-vi.mock('@main/ai/provider/endpoint', () => ({
+vi.mock('@main/ai/provider/endpoint', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@main/ai/provider/endpoint')>()),
   resolveEffectiveEndpoint: mockResolveEffectiveEndpoint
 }))
 

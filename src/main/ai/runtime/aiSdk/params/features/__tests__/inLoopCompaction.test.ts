@@ -301,7 +301,10 @@ describe('inLoopCompactionFeature', () => {
     const context: any = { middlewares: [] }
     const plugin = inLoopCompactionFeature.contributeModelAdapters!(featureScope)[0]
     await plugin.configureContext!(context)
-    const model = wrapLanguageModel({ model: providerModel, middleware: context.middlewares })
+    const model = wrapLanguageModel({
+      model: providerModel,
+      middleware: [...context.middlewares, providerErrorBoundaryMiddleware]
+    })
     await model.doStream({
       prompt: [
         { role: 'system', content: 'system' },
