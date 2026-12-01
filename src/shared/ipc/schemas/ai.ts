@@ -389,16 +389,6 @@ export const aiRequestSchemas = {
 
   // ── Streaming chat (AiStreamManager) ──
   // Requests are R→M; the produced chunk/done/error events ride the AiEventSchemas block below.
-  'ai.topic.estimate_context': defineRoute({
-    input: z.strictObject({
-      topicId: z.string().min(1),
-      anchorId: z.string().min(1),
-      modelId: UniqueModelIdSchema,
-      fillsAnchor: z.boolean()
-    }),
-    output: z.number().int().nonnegative().nullable()
-  }),
-
   'ai.stream.open': defineRoute({
     // Variant union mirrors AiStreamOpenRequest. `userMessageParts` is opaque pass-through
     // (main persists it), so its items are `z.custom<CherryMessagePart>()`.
@@ -700,7 +690,7 @@ export const aiRequestSchemas = {
     output: z.strictObject({ sessionId: z.string().min(1) })
   }),
   'ai.agent.session.commands': defineRoute({
-    input: z.strictObject({ sessionId: z.string().min(1) }),
+    input: z.strictObject({ sessionId: z.string().min(1), refresh: z.boolean().optional() }),
     output: z.void()
   }),
   'ai.agent.session.fork': defineRoute({
@@ -787,6 +777,32 @@ export const aiRequestSchemas = {
   }),
 
   // ── Agent session runtime queries & commands ──
+  'ai.agent.session.refresh_goal': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1) }),
+    output: z.void()
+  }),
+  'ai.agent.session.run_slash_command': defineRoute({
+    input: z.strictObject({
+      sessionId: z.string().min(1),
+      text: z.string().min(1),
+      generation: z.string().min(1).optional(),
+      commandName: z.string().min(1).optional(),
+      contextId: z.string().min(1).optional()
+    }),
+    output: z.strictObject({
+      accepted: z.boolean(),
+      unrecognized: z.literal(true).optional(),
+      commandName: z.string().optional(),
+      generation: z.string().optional(),
+      notice: z
+        .strictObject({
+          severity: z.enum(['info', 'warning', 'error']),
+          title: z.string(),
+          description: z.string().optional()
+        })
+        .optional()
+    })
+  }),
   'ai.agent.session.compact': defineRoute({
     input: z.strictObject({
       sessionId: z.string().min(1),

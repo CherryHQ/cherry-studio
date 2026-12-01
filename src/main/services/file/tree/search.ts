@@ -110,12 +110,12 @@ async function executeRipgrep(args: string[], rootPath: string): Promise<Ripgrep
     let stdout = ''
     let stderr = ''
 
-    child.stdout.on('data', (data: Buffer) => {
-      stdout += data.toString()
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      stdout += chunk
     })
 
-    child.stderr.on('data', (data: Buffer) => {
-      stderr += data.toString()
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      stderr += chunk
     })
 
     child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
