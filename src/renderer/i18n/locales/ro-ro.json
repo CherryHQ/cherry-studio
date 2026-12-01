@@ -1941,6 +1941,8 @@
   "error.durable_database_failed": "Nu s-a putut inițializa sau citi baza de date locală a sesiunii de lucru. Este posibil ca un tabel să lipsească sau să fie deteriorat. Încercați din nou sau consultați calea bazei de date și eroarea SQLite în detaliile erorii.",
   "error.durable_sqlite_failed": "Nu s-a putut inițializa sau citi baza de date locală a sesiunii de lucru. Încercați din nou sau consultați calea bazei de date și eroarea SQLite în detaliile erorii.",
   "error.durable_storage_failed": "Nu s-au putut accesa datele locale ale agentului. Verificați spațiul pe disc și permisiunile folderului, apoi încercați din nou. Consultați detaliile erorii pentru cale.",
+  "error.empty_response": "Modelul a returnat un răspuns gol. Regenerează răspunsul sau reîncearcă solicitarea.",
+  "error.empty_response_after_reasoning": "Modelul a terminat raționamentul, dar nu a returnat un răspuns final. Regenerează răspunsul sau reîncearcă solicitarea.",
   "error.errors": "Erori",
   "error.finishReason": "Motiv finalizare",
   "error.functionality": "Funcționalitate",

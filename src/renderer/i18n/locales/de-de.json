@@ -1938,6 +1938,8 @@
   "error.durable_database_failed": "Die lokale Datenbank der Arbeitssitzung konnte nicht initialisiert oder gelesen werden. Möglicherweise fehlt eine Tabelle oder sie ist beschädigt. Versuchen Sie es erneut. Den Datenbankpfad und den SQLite-Fehler finden Sie in den Fehlerdetails.",
   "error.durable_sqlite_failed": "Die lokale Datenbank der Arbeitssitzung konnte nicht initialisiert oder gelesen werden. Versuchen Sie es erneut. Den Datenbankpfad und den SQLite-Fehler finden Sie in den Fehlerdetails.",
   "error.durable_storage_failed": "Auf lokale Agentendaten konnte nicht zugegriffen werden. Prüfen Sie den Speicherplatz und die Ordnerberechtigungen und versuchen Sie es erneut. Den Pfad finden Sie in den Fehlerdetails.",
+  "error.empty_response": "Das Modell hat eine leere Antwort zurückgegeben. Generieren Sie die Antwort erneut oder versuchen Sie die Anfrage erneut.",
+  "error.empty_response_after_reasoning": "Das Modell hat die Denkphase abgeschlossen, aber keine endgültige Antwort zurückgegeben. Generieren Sie die Antwort erneut oder versuchen Sie die Anfrage erneut.",
   "error.errors": "Fehler",
   "error.finishReason": "Beendigungsgrund",
   "error.functionality": "Funktion",

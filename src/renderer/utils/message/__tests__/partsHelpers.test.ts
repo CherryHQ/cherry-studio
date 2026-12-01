@@ -223,4 +223,20 @@ describe('hasRenderableAnswerParts (#19314)', () => {
       )
     ).toBe(true)
   })
+
+  it('ignores step boundaries, source citations and hidden markers (#25868)', () => {
+    expect(hasRenderableAnswerParts(parts({ type: 'step-start' }))).toBe(false)
+    expect(hasRenderableAnswerParts(parts({ type: 'reasoning', text: 'thought' }, { type: 'step-start' }))).toBe(false)
+    expect(hasRenderableAnswerParts(parts({ type: 'source-url' }, { type: 'source-document' }))).toBe(false)
+    expect(
+      hasRenderableAnswerParts(
+        parts(
+          { type: 'reasoning', text: 'thought' },
+          { type: 'data-citation', data: {} },
+          { type: 'data-compaction-anchor', data: {} },
+          { type: 'data-clear', data: {} }
+        )
+      )
+    ).toBe(false)
+  })
 })

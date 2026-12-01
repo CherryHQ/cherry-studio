@@ -14,6 +14,8 @@ import type { UniqueModelId } from '@shared/data/types/model'
 import {
   type AgentTaskEventPartData,
   type CherryReasoningMeta,
+  hasRenderableAnswer as hasSharedRenderableAnswer,
+  isReasoningWithoutAnswer as isSharedReasoningWithoutAnswer,
   readCherryMeta,
   withCherryMeta
 } from '@shared/data/types/uiParts'
@@ -107,34 +109,34 @@ export function finalizeInterruptedParts(
 /**
  * Whether a terminal assistant message carries a user-visible answer.
  *
- * Text counts only when non-empty after trimming. Any non-text/non-reasoning
- * part (tool calls, files, data cards) counts as visible progress so agent
- * tool-only turns are not mistaken for the blank-after-reasoning failure
- * (#19314). `data-retry` is a transient live status stripped before storage
- * and must not count.
+ * Delegates to the shared owner (`@shared/data/types/uiParts`) so the
+ * stream-manager guard, the persistence fallback, the renderer retry
+ * eligibility and the transactional reset share one rule. Text counts only
+ * when non-empty after trimming. `step-start` / `source-*` boundaries and
+ * hidden `data-*` timeline markers never count; tool calls, files and visible
+ * data cards count as progress so agent tool-only turns are not mistaken for
+ * the blank-after-reasoning failure (#19314).
  */
 export function hasRenderableAnswer(parts: CherryMessagePart[]): boolean {
-  return parts.some((part) => {
-    if (part.type === 'text') return (part.text ?? '').trim().length > 0
-    if (part.type === 'reasoning') return false
-    if (part.type === 'data-retry') return false
-    return true
-  })
+  return hasSharedRenderableAnswer(parts)
 }
 
 /**
  * Whether a terminal message holds reasoning content but no answer — the
  * silent blank state from #19314 (reasoning finished, final answer missing).
+ * Shared owner lives in `@shared/data/types/uiParts`.
  */
 export function isReasoningWithoutAnswer(parts: CherryMessagePart[]): boolean {
-  const hasReasoning = parts.some((part) => part.type === 'reasoning' && (part.text ?? '').trim().length > 0)
-  return hasReasoning && !hasRenderableAnswer(parts)
+  return isSharedReasoningWithoutAnswer(parts)
 }
 
 /**
  * Retryable terminal error for a clean stream end with no renderable answer.
  * Shared by the stream manager guard and the persistence fallback so a
  * reasoning-only `success` can never persist as a silent blank bubble.
+ *
+ * Carries `i18nKey` so `ErrorBlock` renders the localized recovery text
+ * (`error.*`) instead of the hard-coded English `message` fallback.
  */
 export function emptyAnswerError(hasReasoning: boolean): {
   name: string
@@ -143,6 +145,7 @@ export function emptyAnswerError(hasReasoning: boolean): {
   streamStage: string
   isRetryable: boolean
   providerErrorCategory: string
+  i18nKey: string
 } {
   return {
     name: 'EmptyResponseError',
@@ -152,7 +155,8 @@ export function emptyAnswerError(hasReasoning: boolean): {
     stack: null,
     streamStage: 'response-stream',
     isRetryable: true,
-    providerErrorCategory: 'stream'
+    providerErrorCategory: 'stream',
+    i18nKey: hasReasoning ? 'empty_response_after_reasoning' : 'empty_response'
   }
 }
 
