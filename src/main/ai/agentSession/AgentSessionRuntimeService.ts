@@ -104,7 +104,9 @@ import {
 } from '@shared/ai/localAgent'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentEntity, AgentPermissionMode, UpdateAgentDto } from '@shared/data/api/schemas/agents'
+import type { AgentSessionEntity, UpdateAgentSessionDto } from '@shared/data/api/schemas/agentSessions'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
 import {
@@ -470,13 +472,19 @@ class AgentSessionRuntimeTerminalListener implements StreamListener {
 ])
 export class AgentSessionRuntimeService extends BaseService {
   private readonly forks = new AgentSessionForkOperations()
+  private readonly switchingSessions = new Set<string>()
   private readonly interactiveLocalSessions = new Map<WindowId, string>()
   private readonly failedClosures = new Map<string, Set<AgentRuntimeConnection>>()
   private readonly localPermissionUpdates = new WeakMap<AgentRuntimeConnection, Promise<AgentRuntimeReconcileResult>>()
   private readonly failedClosureResumeTokens = new WeakMap<AgentRuntimeConnection, string>()
 
   assertSessionWritable(sessionId: string): void {
-    if (this.forks.edits.has(sessionId) || this.entries.get(sessionId)?.closing) throw new AgentSessionEditError('busy')
+    if (
+      this.forks.edits.has(sessionId) ||
+      this.switchingSessions.has(sessionId) ||
+      this.entries.get(sessionId)?.closing
+    )
+      throw new AgentSessionEditError('busy')
   }
 
   assertSessionEditable(sessionId: string, ownEdit = false): void {
@@ -548,6 +556,67 @@ export class AgentSessionRuntimeService extends BaseService {
 
   recoverSessionForks(): Promise<void> {
     return this.forks.recover()
+  }
+
+  async switchSessionAgent(sessionId: string, patch: UpdateAgentSessionDto): Promise<AgentSessionEntity> {
+    const toLockError = (error: unknown): never => {
+      if (error instanceof AgentSessionEditError) {
+        throw DataApiErrorFactory.resourceLocked(
+          'Agent session',
+          sessionId,
+          error.reason === 'close_failed' ? 'a previous close failure' : 'active session work'
+        )
+      }
+      throw error
+    }
+    const assertSwitchAllowed = (inSwitch = false) => {
+      try {
+        this.assertSessionEditable(sessionId, inSwitch)
+      } catch (error) {
+        toLockError(error)
+      }
+      if (agentSessionMessageService.hasUnsettledWork(sessionId)) {
+        throw DataApiErrorFactory.resourceLocked('Agent session', sessionId, 'unsettled session work')
+      }
+    }
+
+    assertSwitchAllowed()
+
+    if (patch.agentId !== undefined) {
+      const targetAgent = agentService.getAgent(patch.agentId)
+      if (!targetAgent) throw DataApiErrorFactory.notFound('Agent', patch.agentId)
+      if (targetAgent.type === 'local' && !targetAgent.localRuntime?.enabled) {
+        throw DataApiErrorFactory.invalidOperation('change agent', 'Local agent is disabled')
+      }
+    }
+    if (patch.model !== undefined && patch.model !== null && !isUniqueModelId(patch.model)) {
+      throw DataApiErrorFactory.invalidOperation('update session', `unknown model: ${patch.model}`)
+    }
+
+    this.switchingSessions.add(sessionId)
+    try {
+      for (const [windowId, activeSessionId] of this.interactiveLocalSessions.entries()) {
+        if (activeSessionId === sessionId) this.interactiveLocalSessions.delete(windowId)
+      }
+      await this.closeSessionForArchive(sessionId).catch(toLockError)
+      const cache = application.get('CacheService')
+      cache.deleteShared(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId))
+      cache.deleteShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(sessionId))
+      cache.deleteShared(AGENT_SESSION_COST_CACHE_KEY(sessionId))
+      this.clearLocalSessionOverrides(sessionId)
+
+      assertSwitchAllowed(true)
+      const updated = agentSessionService.update(sessionId, patch)
+      if (!this.isShuttingDown) {
+        application.get('IpcApiService').broadcast('ai.local_agents.session_updated', {
+          sessionId,
+          ...this.localIdleView(sessionId, updated.agentId)
+        })
+      }
+      return updated
+    } finally {
+      this.switchingSessions.delete(sessionId)
+    }
   }
 
   private readonly _onApprovalRequested = new Emitter<ApprovalRequestedEvent>()
@@ -636,6 +705,7 @@ export class AgentSessionRuntimeService extends BaseService {
           (!this.isSessionBusyForArchive(sessionId) &&
             !application.get('AiStreamManager').hasUnsettledTopicWork(buildAgentSessionTopicId(sessionId)))) &&
         !this.forks.edits.has(sessionId) &&
+        !this.switchingSessions.has(sessionId) &&
         !this.entryForTurn(sessionId, (turn) => turn.runId === runId),
       scope,
       (sessionId) => this.liveTimeline(sessionId)
@@ -976,7 +1046,13 @@ export class AgentSessionRuntimeService extends BaseService {
 
   async prepareBranch(sessionId: string, messageId: string): Promise<void> {
     const entry = this.entries.get(sessionId)
-    if (entry?.branchHead && !agentSessionMessageService.sharesBranch(sessionId, entry.branchHead, messageId)) {
+    const session = entry ? agentSessionService.getById(sessionId) : undefined
+    const agent = session?.agentId ? agentService.getAgent(session.agentId) : undefined
+    const agentChanged = Boolean(entry && agent && (entry.agentId !== agent.id || entry.agentType !== agent.type))
+    if (
+      agentChanged ||
+      (entry?.branchHead && !agentSessionMessageService.sharesBranch(sessionId, entry.branchHead, messageId))
+    ) {
       this.assertSessionEditable(sessionId)
       await this.closeSession(sessionId)
     }
@@ -1294,7 +1370,11 @@ export class AgentSessionRuntimeService extends BaseService {
     const key = AGENT_SESSION_GOAL_CACHE_KEY(sessionId)
     const cached = cache.getShared(key)
     if (cached && cached.contextId !== root?.id) cache.deleteShared(key)
-    if (!root?.nativeThreadId) return
+    if (
+      !root?.nativeThreadId ||
+      !childContexts.isBackendCompatibleTx(db, root.backendId, { agentType: agent.type, agentId: agent.id })
+    )
+      return
 
     const liveGoal = () => {
       const entry = this.entryForContext(sessionId, root.id)
@@ -1356,7 +1436,11 @@ export class AgentSessionRuntimeService extends BaseService {
         )
       )
     }
-    if (capabilities?.liveCatalog) {
+    if (
+      capabilities?.liveCatalog &&
+      (agent.type === 'local' ||
+        childContexts.isBranchCompatible(sessionId, { agentType: agent.type, agentId: agent.id }, head))
+    ) {
       await this.prepareBranch(sessionId, head)
       if (agentSessionMessageService.captureHead(sessionId) !== head) return []
       const previousEntry = this.entries.get(sessionId)
@@ -1422,6 +1506,19 @@ export class AgentSessionRuntimeService extends BaseService {
     const offBranch =
       root && head && childContexts.branchTx(application.get('DbService').getDb(), sessionId, head)?.id !== root.id
     let entry = offBranch ? this.secondaryRoots.get(root.id) : this.selectRecoveredRoot(sessionId, head)
+    if (entry && !offBranch) {
+      const session = agentSessionService.getById(sessionId)
+      const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
+      if (
+        agent &&
+        (entry.agentId !== agent.id || entry.agentType !== agent.type) &&
+        this.runtimeStatus(entry) === 'idle' &&
+        !hasAgentSessionRuntimeBackgroundWork(entry.runtimeState)
+      ) {
+        await this.closeSession(sessionId)
+        entry = undefined
+      }
+    }
     if (entry && root && this.currentConnection(entry)?.contextId === root.id) return this.currentConnection(entry)
     if (!entry) {
       const session = agentSessionService.getById(sessionId)
@@ -2758,6 +2855,13 @@ export class AgentSessionRuntimeService extends BaseService {
 
     const localOverrides =
       entry.agentType === 'local' && !target.headless ? this.getLocalSessionOverrides(entry.sessionId) : undefined
+    const branchCompatible = childContexts.isBranchCompatible(
+      entry.sessionId,
+      { agentType: entry.agentType, agentId: entry.agentId },
+      entry.branchHead
+    )
+    const activeTurn = this.currentTurn(entry)
+    const handoffAnchor = activeTurn ? (activeTurn.taskIds[0] ?? entry.branchHead) : undefined
     const request: AgentRuntimeConnectInput = {
       sessionId: entry.sessionId,
       agentId: entry.agentId,
@@ -2771,8 +2875,11 @@ export class AgentSessionRuntimeService extends BaseService {
       ...(target.permissionModeOverride ? { permissionModeOverride: target.permissionModeOverride } : {}),
       resumeToken: entry.lastResumeToken,
       trace: this.sessionTraceContext(entry, target.modelId),
-      nativeSessionId: agentSessionMessageService.getNativeSessionId(entry.sessionId, entry.branchHead),
+      nativeSessionId: branchCompatible
+        ? agentSessionMessageService.getNativeSessionId(entry.sessionId, entry.branchHead)
+        : undefined,
       branchHead: entry.branchHead,
+      ...(handoffAnchor ? { handoffAnchor } : {}),
       ...this.inputCallbacks(entry, attemptId)
     }
     const connection = await driver.connect(request).catch((error: unknown) => {
@@ -3028,6 +3135,16 @@ export class AgentSessionRuntimeService extends BaseService {
     if (migration) {
       // Claim the Pi identity before a retry can finish importing and remove the migration marker.
       entry.lastResumeToken = migration.resumeToken
+      return
+    }
+    if (
+      !childContexts.isBranchCompatible(
+        entry.sessionId,
+        { agentType: entry.agentType, agentId: entry.agentId },
+        entry.branchHead
+      )
+    ) {
+      entry.lastResumeToken = undefined
       return
     }
     const runtimeResumeToken = agentSessionMessageService.getLastRuntimeResumeToken(entry.sessionId, entry.branchHead)
@@ -4918,6 +5035,20 @@ export class AgentSessionRuntimeService extends BaseService {
       return store?.[sessionId]
     } catch {
       return undefined
+    }
+  }
+
+  private clearLocalSessionOverrides(sessionId: string): void {
+    try {
+      const cache = application.get('CacheService')
+      if (!cache.getPersist || !cache.setPersist) return
+      const store = cache.getPersist('local_agent.session_overrides')
+      if (!store || !(sessionId in store)) return
+      const nextStore = { ...store }
+      delete nextStore[sessionId]
+      cache.setPersist('local_agent.session_overrides', nextStore)
+    } catch (error) {
+      logger.warn('Failed to clear local session overrides', error as Error, { sessionId })
     }
   }
 

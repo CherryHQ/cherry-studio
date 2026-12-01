@@ -12,6 +12,7 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 
 import { prepareClaudeBranch, reserveClaudeBranchTx } from '../claudeContext'
 
@@ -109,4 +110,25 @@ it('reuses the original backend after replacing the first reply', () => {
     nativeThreadId: nativeId,
     anchorMessageId: edited.id
   })
+})
+
+it('skips reserving a Claude edit branch when allowMissingBackend is set on a non-Claude branch', () => {
+  const rootId = ensureAgentSessionRootTx(dbh.db, sessionId)
+  const piBackend = contexts.ensureBackendTx(dbh.db, { version: 1, kind: 'pi' }, 'bound')
+  const first = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Pi request' }] } }
+  })
+  contexts.reserveBranchTx(dbh.db, {
+    sessionId,
+    backendId: piBackend.id,
+    anchorMessageId: rootId,
+    nativeThreadId: 'pi-native'
+  })
+
+  const reserved = application
+    .get('DbService')
+    .withWriteTx((tx) => reserveClaudeBranchTx(tx, sessionId, first.id, randomUUID(), piBackend.id, true))
+  expect(reserved).toBeUndefined()
+  expect(sessionContexts()).toHaveLength(1)
 })

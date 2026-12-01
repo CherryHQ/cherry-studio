@@ -112,6 +112,8 @@ export interface AgentRuntimeConnectInput {
   permissionModeOverride?: AgentPermissionMode
   /** Product position captured before asynchronous connection work. */
   branchHead?: string
+  /** Anchor for a lazy cross-runtime context handoff (the new turn's user input). */
+  handoffAnchor?: string
   trace?: AgentRuntimeTraceContext
   /**
    * Synchronous host hook fired when a pending steer is actually injected. The host uses this

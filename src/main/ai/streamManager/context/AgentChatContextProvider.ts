@@ -436,13 +436,26 @@ export class AgentChatContextProvider implements ChatContextProvider {
             },
             'edit'
           )
+          let reservedClaude = false
           if (validated.agentType === 'pi')
             reservePiBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId)
           else if (validated.agentType === 'claude-code')
-            reserveClaudeBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId, sourceBackendId)
+            reservedClaude = Boolean(
+              reserveClaudeBranchTx(
+                tx,
+                validated.sessionId,
+                validated.userMessageId,
+                nativeSessionId,
+                sourceBackendId,
+                true
+              )
+            )
           else if (validated.agentType === 'pi-durable')
             reserveDurableBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId, nativeContextId)
-          if (validated.agentType !== 'pi-durable' || nativeContextId)
+          if (
+            (validated.agentType !== 'pi-durable' || nativeContextId) &&
+            (validated.agentType !== 'claude-code' || reservedClaude)
+          )
             agentSessionMessageService.setEditRuntimeTx(
               tx,
               validated.sessionId,

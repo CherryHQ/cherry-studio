@@ -180,7 +180,11 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
       !this.claimLocalContext(inputId, resume)
     )
       throw new Error('Local agent binding changed before input was admitted')
-    if (typeof input !== 'string' && input.context?.length && this.context)
+    if (
+      typeof input !== 'string' &&
+      this.context &&
+      (input.context?.length || this.context.checkpointMapping?.referenceHistory)
+    )
       bindNativeInput(this.sessionId, this.context.id, input.message)
     this.activeSource = this.openSource()
     this.active = true

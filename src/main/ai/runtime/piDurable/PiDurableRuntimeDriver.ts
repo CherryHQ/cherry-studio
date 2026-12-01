@@ -210,7 +210,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   }
 
   async connect(input: AgentRuntimeConnectInput) {
-    const context = prepareDurableBranch(input.sessionId, input.branchHead)
+    const context = prepareDurableBranch(input.sessionId, input.branchHead, undefined, input.handoffAnchor)
     const opened = await this.connectBranch(input, context)
     if (!('status' in opened)) return opened
     // An idle reopen may be waiting for an already-admitted delivery to resume.
@@ -220,7 +220,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       contextId: context.id,
       reason: opened.reason
     })
-    const replacement = prepareDurableBranch(input.sessionId, input.branchHead, context.id)
+    const replacement = prepareDurableBranch(input.sessionId, input.branchHead, context.id, input.handoffAnchor)
     const rebuilt = await this.connectBranch(input, replacement)
     if ('status' in rebuilt) throw new Error(rebuilt.reason)
     return rebuilt

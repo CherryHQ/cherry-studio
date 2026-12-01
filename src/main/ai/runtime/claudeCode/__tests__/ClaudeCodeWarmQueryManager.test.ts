@@ -12,6 +12,7 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { packWorkspaceDirectory, unpackWorkspaceArchive } from '@main/ai/agents/agentWorkspaceStorage'
+import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { BaseService, LifecycleManager, ServiceContainer } from '@main/core/lifecycle'
 import { deriveRootSpanId } from '@shared/data/types/trace'
 
@@ -545,6 +546,17 @@ describe('ClaudeCodeWarmQueryManager', () => {
 
     expect(context.nativeThreadId).not.toBe('stale-token')
     expect(consumed?.warmQuery).toBe(warm)
+  })
+
+  it('skips prewarming without writing a context row when the current branch belongs to another runtime', async () => {
+    const durable = prepareDurableBranch('session-1')
+    const manager = new ClaudeCodeWarmQueryManager()
+
+    await manager.prewarmAgentSession('session-1')
+
+    expect(buildWarmRequestMock).not.toHaveBeenCalled()
+    expect(startupMock).not.toHaveBeenCalled()
+    expect(contexts.branchTx(dbh.db, 'session-1', durable.anchorMessageId!)?.id).toBe(durable.id)
   })
 
   // Telemetry env is fixed at spawn and is part of the warm signature, so the park is only reusable
