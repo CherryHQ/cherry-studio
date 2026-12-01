@@ -1,5 +1,5 @@
 import { t } from 'i18next'
-import { Check, ChevronRight, MoreHorizontal, PanelLeftClose, PanelRightClose, Star } from 'lucide-react'
+import { ChevronRight, MoreHorizontal, PanelLeftClose, PanelRightClose, Star } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 
 import {
@@ -8,12 +8,19 @@ import {
   BreadcrumbList,
   BreadcrumbSeparator,
   Input,
-  MenuDivider,
-  MenuItem,
-  MenuList,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
   RowFlex,
   Tooltip
 } from '@cherrystudio/ui'
@@ -46,6 +53,16 @@ interface HeaderNavbarProps {
   onRenameNode?: RenameNote
 }
 
+/**
+ * The open More menu is a keyboard layer boundary that searches from the window root, so the tab-level
+ * Print registration is skipped while it is open. Registering inside the menu content puts the handler in
+ * the menu's own layer, where Cmd/Ctrl+P is eligible without allowing unrelated commands.
+ */
+const PrintShortcut = ({ enabled, onPrint }: { enabled: boolean; onPrint: () => void | Promise<void> }) => {
+  useCommandHandler('app.print', onPrint, { enabled })
+  return null
+}
+
 const HeaderNavbar = ({
   notesTree,
   activeFilePath,
@@ -61,6 +78,43 @@ const HeaderNavbar = ({
   >([])
   const [titleValue, setTitleValue] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
+  const [openSubmenu, setOpenSubmenu] = useState<string | null>(null)
+  const menuTriggerRef = useRef<HTMLButtonElement>(null)
+  const submenuTriggerRefs = useRef(new Map<string, HTMLDivElement>())
+  const tabExitRef = useRef<HTMLElement | null>(null)
+
+  const handleMenuTab = (event: React.KeyboardEvent) => {
+    // Ctrl/Meta/Alt+Tab are window shortcuts (tab.next / tab.prev); let them reach the command dispatcher.
+    if (event.key !== 'Tab' || event.ctrlKey || event.metaKey || event.altKey) return
+    event.preventDefault()
+    event.stopPropagation()
+    const trigger = menuTriggerRef.current
+    if (!trigger) return
+    const candidates = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        'a[href], button, input, select, textarea, [tabindex], [contenteditable="true"]'
+      )
+    )
+      .filter(
+        (element) =>
+          element.tabIndex >= 0 &&
+          !element.matches(':disabled') &&
+          !element.closest('[inert], [hidden], [role="menu"], [aria-hidden="true"], [data-radix-focus-guard]') &&
+          (() => {
+            for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+              const style = getComputedStyle(node)
+              if (style.display === 'none' || style.visibility === 'hidden') return false
+            }
+            return true
+          })()
+      )
+      .sort((a, b) => (a.tabIndex || Infinity) - (b.tabIndex || Infinity))
+    const index = candidates.indexOf(trigger)
+    tabExitRef.current =
+      candidates[(index + (event.shiftKey ? -1 : 1) + candidates.length) % candidates.length] ?? trigger
+    setOpenSubmenu(null)
+    setMenuOpen(false)
+  }
   const titleInputRef = useRef<HTMLInputElement>(null)
   const { settings, updateSettings } = useNotesSettings()
   const isActiveTab = useIsActiveTab()
@@ -155,7 +209,8 @@ const HeaderNavbar = ({
     }
   }, [getPrintableDocumentPayload])
 
-  useCommandHandler('app.print', handlePrint, { enabled: isActiveTab && activeNode?.type === 'file' })
+  const canPrint = isActiveTab && activeNode?.type === 'file'
+  useCommandHandler('app.print', handlePrint, { enabled: canPrint })
 
   const handleShowSettings = useCallback(async () => {
     try {
@@ -212,7 +267,7 @@ const HeaderNavbar = ({
 
   const renderMenuItem = (item: NotesMenuItem) => {
     if (item.type === 'divider') {
-      return <MenuDivider key={item.key} />
+      return <DropdownMenuSeparator key={item.key} />
     }
 
     if (item.type === 'component') {
@@ -222,49 +277,110 @@ const HeaderNavbar = ({
     const IconComponent = item.icon
 
     if (item.children) {
+      // Single-choice option groups become a submenu of radio groups; dividers
+      // in the config split contiguous children into one radio group each.
+      const groups: NotesMenuItem[][] = [[]]
+      for (const child of item.children) {
+        if (child.type === 'divider') groups.push([])
+        else groups[groups.length - 1].push(child)
+      }
       return (
-        <div key={item.key} className="space-y-1">
-          <div className="flex items-center gap-2.5 px-2.5 py-1 text-xs font-medium text-muted-foreground">
+        <DropdownMenuSub
+          key={item.key}
+          open={openSubmenu === item.key}
+          onOpenChange={(open) => setOpenSubmenu(open ? item.key : null)}>
+          <DropdownMenuSubTrigger
+            ref={(node) => {
+              if (node) submenuTriggerRefs.current.set(item.key, node)
+              else submenuTriggerRefs.current.delete(item.key)
+            }}>
             {IconComponent && <IconComponent size={14} />}
             <span>{t(item.labelKey)}</span>
-          </div>
-          <div className="pl-3">{item.children.map(renderMenuItem)}</div>
-        </div>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuPortal>
+            <DropdownMenuSubContent
+              data-notes-menu
+              data-notes-submenu
+              onKeyDownCapture={handleMenuTab}
+              onEscapeKeyDown={(event) => {
+                // Radix routes Escape to the top layer even when focus is still on the root menu's
+                // submenu trigger. Only take over when focus is inside the submenu itself, so one Escape
+                // from the root menu closes both menus and returns focus to More.
+                if (!(event.target instanceof Element) || !event.target.closest('[data-notes-submenu]')) return
+                event.preventDefault()
+                setOpenSubmenu(null)
+                submenuTriggerRefs.current.get(item.key)?.focus()
+              }}>
+              <PrintShortcut enabled={canPrint} onPrint={handlePrint} />
+              {groups
+                .filter((group) => group.length > 0)
+                .map((group, groupIndex) => {
+                  const activeKey = group.find((child) => child.isActive?.(settings))?.key
+                  return (
+                    <Fragment key={groupIndex}>
+                      {groupIndex > 0 && <DropdownMenuSeparator />}
+                      <DropdownMenuRadioGroup
+                        value={activeKey}
+                        onValueChange={(key) => {
+                          group.find((child) => child.key === key)?.action?.(settings, updateSettings)
+                        }}>
+                        {group.map((child) => (
+                          <DropdownMenuRadioItem key={child.key} value={child.key}>
+                            {t(child.labelKey)}
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </Fragment>
+                  )
+                })}
+            </DropdownMenuSubContent>
+          </DropdownMenuPortal>
+        </DropdownMenuSub>
       )
     }
 
     const isActive = item.isActive?.(settings)
     const suffix =
       item.printAction && printCommand.shortcutLabel ? (
-        <span className="text-xs text-muted-foreground">{printCommand.shortcutLabel}</span>
-      ) : isActive ? (
-        <Check size={14} />
+        <DropdownMenuShortcut>{printCommand.shortcutLabel}</DropdownMenuShortcut>
       ) : undefined
 
+    const handleSelect = () => {
+      if (item.copyAction) {
+        void handleCopyContent()
+      } else if (item.exportToWordAction) {
+        void handleExportToWord()
+      } else if (item.exportToPdfAction) {
+        void handleExportToPdf()
+      } else if (item.printAction) {
+        void handlePrint()
+      } else if (item.showSettingsPopup) {
+        void handleShowSettings()
+      }
+    }
+
+    // Toggles (isActive defined) are checkbox items and keep the menu open so
+    // several options can be flipped in a row; actions close it (default).
+    if (item.action && item.isActive) {
+      return (
+        <DropdownMenuCheckboxItem
+          key={item.key}
+          checked={isActive === true}
+          onCheckedChange={() => item.action?.(settings, updateSettings)}
+          onSelect={(event) => event.preventDefault()}>
+          {IconComponent && <IconComponent size={14} />}
+          <span>{t(item.labelKey)}</span>
+          {suffix}
+        </DropdownMenuCheckboxItem>
+      )
+    }
+
     return (
-      <MenuItem
-        key={item.key}
-        label={t(item.labelKey)}
-        icon={IconComponent ? <IconComponent size={16} /> : undefined}
-        active={isActive}
-        suffix={suffix}
-        onClick={() => {
-          if (item.copyAction) {
-            void handleCopyContent()
-          } else if (item.exportToWordAction) {
-            void handleExportToWord()
-          } else if (item.exportToPdfAction) {
-            void handleExportToPdf()
-          } else if (item.printAction) {
-            void handlePrint()
-          } else if (item.showSettingsPopup) {
-            void handleShowSettings()
-          } else if (item.action) {
-            item.action(settings, updateSettings)
-          }
-          setMenuOpen(false)
-        }}
-      />
+      <DropdownMenuItem key={item.key} onSelect={handleSelect}>
+        {IconComponent && <IconComponent size={14} />}
+        <span>{t(item.labelKey)}</span>
+        {suffix}
+      </DropdownMenuItem>
     )
   }
 
@@ -381,18 +497,38 @@ const HeaderNavbar = ({
             </BaseNavbarIcon>
           </Tooltip>
         )}
-        <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+        <DropdownMenu
+          modal={false}
+          open={menuOpen}
+          onOpenChange={(open) => {
+            // A quick reopen must not reuse an exit target left by the previous Tab.
+            if (open) tabExitRef.current = null
+            setMenuOpen(open)
+          }}>
           <Tooltip title={t('common.more')} delay={800}>
-            <PopoverTrigger asChild>
-              <BaseNavbarIcon className="[&_svg]:size-4.5" aria-label={t('common.more')}>
+            <DropdownMenuTrigger asChild>
+              <BaseNavbarIcon ref={menuTriggerRef} className="[&_svg]:size-4.5" aria-label={t('common.more')}>
                 <MoreHorizontal size={18} />
               </BaseNavbarIcon>
-            </PopoverTrigger>
+            </DropdownMenuTrigger>
           </Tooltip>
-          <PopoverContent align="end" className="w-64 p-1.5">
-            <MenuList>{menuItems.map(renderMenuItem)}</MenuList>
-          </PopoverContent>
-        </Popover>
+          <DropdownMenuContent
+            align="end"
+            className="w-64"
+            data-notes-menu
+            onKeyDownCapture={handleMenuTab}
+            onCloseAutoFocus={(event) => {
+              const exit = tabExitRef.current
+              tabExitRef.current = null
+              if (!exit) return
+              event.preventDefault()
+              // A node removed while the menu closed (for example a focus guard) cannot take focus.
+              ;(exit.isConnected ? exit : menuTriggerRef.current)?.focus()
+            }}>
+            <PrintShortcut enabled={canPrint} onPrint={handlePrint} />
+            {menuItems.map(renderMenuItem)}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </NavbarRight>
     </NavbarHeader>
   )

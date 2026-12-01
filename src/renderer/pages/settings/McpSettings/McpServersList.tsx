@@ -296,9 +296,8 @@ const McpServersList: FC = () => {
                         key={option.value}
                         label={option.label ?? t(option.labelKey!)}
                         className="h-8 rounded-lg px-2.5 text-sm"
-                        icon={
-                          <Check className={filter === option.value ? 'size-3.5 opacity-100' : 'size-3.5 opacity-0'} />
-                        }
+                        active={filter === option.value}
+                        suffix={filter === option.value ? <Check className="size-3.5" aria-hidden /> : undefined}
                         onClick={() => {
                           setFilter(option.value)
                           setIsFilterMenuOpen(false)
