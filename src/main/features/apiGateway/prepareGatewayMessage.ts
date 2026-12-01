@@ -80,10 +80,9 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     replay ? { getReplayMetadata: replay.getMetadata } : { googleReasoningCache, openRouterReasoningCache }
   )
 
+  const adapter = resolveAiSdkProviderId(provider, endpoint.endpointType)
   // These adapters derive instructions from messages and ignore the provider option.
-  const instructionsInMessages = ['open-responses', 'xai-responses'].includes(
-    resolveAiSdkProviderId(provider, endpoint.endpointType)
-  )
+  const instructionsInMessages = adapter === 'open-responses' || adapter === 'xai-responses'
   const responsesInstructions =
     inputFormat === 'openai-responses' &&
     !instructionsInMessages &&
@@ -114,12 +113,12 @@ export async function prepareGatewayMessage(config: MessageConfig) {
       }
     }
   }
-  // Leaving inline system messages in place is what keeps the prompt prefix cacheable
-  // across turns; targets that reject them get a downgrade 400 or a fold.
   const positionedMessages = positionInlineSystemMessages(
     convertedMessages,
     endpoint.endpointType,
-    config.requestHeaders
+    config.requestHeaders,
+    claudeCodeSession !== undefined,
+    adapter
   )
   const messages = isInternalAnthropicAgentRequest
     ? appendInternalAgentContinuation(positionedMessages)
