@@ -16,6 +16,7 @@ export {
   finalizeInterruptedParts,
   stripTransientStatusParts
 } from './persistence/PersistenceBackend'
+export { trimOversizedToolOutputs } from './persistence/trimToolOutputs'
 export type {
   ActiveStream,
   AiStreamSource,

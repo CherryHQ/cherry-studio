@@ -81,6 +81,7 @@ import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import {
   applyApprovalDecisions,
   type ApprovalDecision,
+  blobRefsOf,
   isDeferredToolOutput,
   toolResultValue,
   isPersistedToolOutput
@@ -431,25 +432,45 @@ function replaceAgentSessionMessageFileRefsTx(
     )
   ]
   const attachmentIds = new Set(ids)
-  if (snapshot?.avatarFileId && !ids.includes(snapshot.avatarFileId)) ids.push(snapshot.avatarFileId)
-  if (ids.length === 0) return
+  // #24555: persisted oversized tool outputs live in FileManager blobs referenced
+  // by `$persistedToolOutput` envelopes. They need `tool_output` refs to survive
+  // the `delete_when_unreferenced` cleanup — mirroring chat's
+  // `extractChatMessageFileRefs`. Without this the trim in
+  // `AgentSessionMessageBackend` would write blobs that the cleanup pass reaps.
+  const toolOutputIds: string[] = []
+  for (const part of data.parts ?? []) {
+    if (!isToolUIPart(part) || (part.state !== 'output-available' && part.state !== 'output-error')) continue
+    const output = part.state === 'output-available' ? part.output : undefined
+    if (!isPersistedToolOutput(output)) continue
+    for (const blob of blobRefsOf(output.$persistedToolOutput)) {
+      if (blob.fileEntryId && !attachmentIds.has(blob.fileEntryId) && !toolOutputIds.includes(blob.fileEntryId))
+        toolOutputIds.push(blob.fileEntryId)
+    }
+  }
+  const allIds = [...ids, ...toolOutputIds]
+  if (snapshot?.avatarFileId && !allIds.includes(snapshot.avatarFileId)) allIds.push(snapshot.avatarFileId)
+  if (allIds.length === 0) return
 
   const existingIds = new Set<string>()
-  for (let index = 0; index < ids.length; index += SQLITE_INARRAY_CHUNK) {
+  for (let index = 0; index < allIds.length; index += SQLITE_INARRAY_CHUNK) {
     const rows = tx
       .select({ id: fileEntryTable.id })
       .from(fileEntryTable)
-      .where(inArray(fileEntryTable.id, ids.slice(index, index + SQLITE_INARRAY_CHUNK)))
+      .where(inArray(fileEntryTable.id, allIds.slice(index, index + SQLITE_INARRAY_CHUNK)))
       .all()
     rows.forEach((row) => existingIds.add(row.id))
   }
 
+  const toolOutputIdSet = new Set(toolOutputIds)
   const now = Date.now()
-  const rows = ids
+  const rows = allIds
     .filter((fileEntryId) => existingIds.has(fileEntryId))
     .flatMap((fileEntryId) => [
       ...(attachmentIds.has(fileEntryId)
         ? [{ fileEntryId, sourceId: messageId, role: 'attachment' as const, createdAt: now, updatedAt: now }]
+        : []),
+      ...(toolOutputIdSet.has(fileEntryId)
+        ? [{ fileEntryId, sourceId: messageId, role: 'tool_output' as const, createdAt: now, updatedAt: now }]
         : []),
       ...(fileEntryId === snapshot?.avatarFileId
         ? [{ fileEntryId, sourceId: messageId, role: 'author_avatar' as const, createdAt: now, updatedAt: now }]
@@ -459,11 +480,11 @@ function replaceAgentSessionMessageFileRefsTx(
   if (retainCurrentRefs && [...attachmentIds].some((id) => !existingIds.has(id))) {
     throw new AgentSessionEditError('attachment_unavailable')
   }
-  if (existingIds.size !== ids.length) {
+  if (existingIds.size !== allIds.length) {
     logger.warn('Dropped agent-session message file refs without matching file_entry', {
       messageId,
-      dropped: ids.length - existingIds.size,
-      total: ids.length
+      dropped: allIds.length - existingIds.size,
+      total: allIds.length
     })
   }
 
