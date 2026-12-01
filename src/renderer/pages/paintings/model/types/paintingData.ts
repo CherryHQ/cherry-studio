@@ -39,4 +39,10 @@ export interface PaintingData {
    * capability and sends one `paramValues` bag. Main owns SDK/protocol encoding.
    */
   params?: Record<string, unknown>
+  /**
+   * Per-draft request timeout for one image-generation attempt, in ms. Omitted
+   * means "use the transport default". A draft concern like `mode` — the
+   * persisted painting record does not carry it.
+   */
+  requestTimeoutMs?: number
 }

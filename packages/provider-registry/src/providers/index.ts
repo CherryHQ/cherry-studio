@@ -12,6 +12,7 @@ import p_cerebras from './cerebras'
 import p_cherryin from './cherryin'
 import p_claude_code from './claude-code'
 import p_comfyui from './comfyui'
+import p_commandcode from './commandcode'
 import p_copilot from './copilot'
 import p_dashscope from './dashscope'
 import p_deepseek from './deepseek'
@@ -27,6 +28,7 @@ import p_groq from './groq'
 import p_huggingface from './huggingface'
 import p_jina from './jina'
 import p_lanyun from './lanyun'
+import p_litellm from './litellm'
 import p_lmstudio from './lmstudio'
 import p_longcat from './longcat'
 import p_mimo from './mimo'
@@ -51,7 +53,9 @@ import p_ph8 from './ph8'
 import p_poe from './poe'
 import p_ppio from './ppio'
 import p_qiniu from './qiniu'
+import p_qwencloud from './qwencloud'
 import p_radeon_cloud from './radeon-cloud'
+import p_rapid_mlx from './rapid-mlx'
 import p_silicon from './silicon'
 import p_sophnet from './sophnet'
 import p_stepfun from './stepfun'
@@ -90,11 +94,13 @@ export const PROVIDERS: Provider[] = [
   p_tokendance,
   p_new_api,
   p_lmstudio,
+  p_litellm,
   p_anthropic,
   p_claude_code,
   p_openai_codex,
   p_grok_cli,
   p_omlx,
+  p_rapid_mlx,
   p_openai,
   p_opencode,
   p_azure_openai,
@@ -105,6 +111,7 @@ export const PROVIDERS: Provider[] = [
   p_moonshot_global,
   p_baichuan,
   p_dashscope,
+  p_qwencloud,
   p_stepfun,
   p_doubao,
   p_minimax,
@@ -131,5 +138,6 @@ export const PROVIDERS: Provider[] = [
   p_comfyui,
   p_mimo,
   p_zai,
-  p_minimax_global
+  p_minimax_global,
+  p_commandcode
 ]

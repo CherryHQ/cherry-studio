@@ -59,17 +59,35 @@ export const DIFFUSION_WIRE_PROFILE: WireProfile = {
 }
 
 /**
- * OpenAI image family (gpt-image / dall-e / newapi / cherryin / azure / …).
+ * OpenAI image family (gpt-image / dall-e / cherryin / azure / …).
  * Reproduces `openaiImageBody` — the OpenAI image-body fields only; no `seed`
  * (OpenAI's own model rejects it, and aggregators that accept it keep their own
  * profile). Dual-keyed under `openai` + the provider id by the registry.
  */
 export const OPENAI_WIRE_PROFILE: WireProfile = {
-  forward: ['quality', 'background', 'moderation', 'style'],
+  forward: ['quality', 'background', 'moderation', 'style', 'complexity'],
   fields: {
     outputFormat: { to: 'outputFormat' },
-    outputCompression: { to: 'outputCompression' }
+    outputCompression: { to: 'outputCompression' },
+    frameCount: {
+      contribute: (value, all): Record<string, JSONValue> =>
+        all.outputFormat === 'gif' ? { frameCount: value as JSONValue } : {}
+    },
+    frameDurationMs: {
+      contribute: (value, all): Record<string, JSONValue> =>
+        all.outputFormat === 'gif' ? { frameDurationMs: value as JSONValue } : {}
+    }
   }
+}
+
+/**
+ * aihubmix aggregator. Reproduces the `aihubmix` emitter: the OpenAI image body
+ * PLUS `seed` (aihubmix's backends — Doubao Seedream / Qwen-Image / FLUX / iRAG /
+ * Ideogram — mostly accept `seed`, unlike OpenAI's own model). Dual-keyed under
+ * `openai` + `aihubmix` by the registry.
+ */
+export const AIHUBMIX_WIRE_PROFILE: WireProfile = {
+  forward: [...(OPENAI_WIRE_PROFILE.forward ?? []), 'seed']
 }
 
 /** OpenRouter's native `/images` JSON body. `n`/`size`/`seed`/`aspectRatio` are
@@ -241,7 +259,10 @@ export const WIRE_REGISTRY = {
   // actually looks up for the common image-generation path. The delivery key stays
   // `cherryin` (the wrapper's own fixed namespace) via `resolveProviderOptionsKey`.
   'cherryin-chat': { profile: OPENAI_WIRE_PROFILE, dualOpenAI: true, passthrough: true },
-  newapi: { profile: OPENAI_WIRE_PROFILE, dualOpenAI: true },
+  newapi: {
+    profile: { forward: [...DIFFUSION_WIRE_PROFILE.forward!, ...OPENAI_WIRE_PROFILE.forward!] },
+    passthrough: 'wire'
+  },
   google: { profile: GOOGLE_WIRE_PROFILE },
   // Vertex reuses the google body; `resolveProviderOptionsKey` delivers it under `vertex`.
   'google-vertex': { profile: GOOGLE_WIRE_PROFILE },
@@ -277,7 +298,29 @@ export const DEFAULT_DIFFUSION_REGISTRATION: WireRegistration = {
 export function resolveWireRegistration(sdkProviderId: AppProviderId, modelId: string): WireRegistration {
   if (sdkProviderId === 'openrouter') return { profile: openRouterWireProfile(modelId) }
   if (sdkProviderId === 'gateway' && modelId.startsWith('openai/')) {
-    return { profile: {}, also: [{ key: 'openai', profile: OPENAI_WIRE_PROFILE }] }
+    return {
+      profile: {
+        fields: Object.fromEntries(
+          [...OPENAI_WIRE_PROFILE.forward!, ...Object.keys(OPENAI_WIRE_PROFILE.fields ?? {})].map((key) => [key, {}])
+        )
+      },
+      passthrough: true,
+      also: [
+        {
+          key: 'openai',
+          profile: {
+            ...OPENAI_WIRE_PROFILE,
+            forward: OPENAI_WIRE_PROFILE.forward?.filter((key) => key !== 'quality'),
+            fields: {
+              ...OPENAI_WIRE_PROFILE.fields,
+              quality: {
+                contribute: (value): Record<string, JSONValue> => (value === 'auto' ? {} : { quality: String(value) })
+              }
+            }
+          }
+        }
+      ]
+    }
   }
   // The caller's id is open, the table's keys are closed — widen for the lookup only.
   return (WIRE_REGISTRY as Partial<Record<string, WireRegistration>>)[sdkProviderId] ?? DEFAULT_DIFFUSION_REGISTRATION

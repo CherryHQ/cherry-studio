@@ -82,30 +82,30 @@ describe('useCodeCli', () => {
       expect(result.current.selectedCliTool).toBe(CodeCli.CLAUDE_CODE)
     })
 
-    it('selectTool should switch the selected tool (navigation state)', () => {
-      setupConfigsMock({
-        'openai-codex': state({ anthropic: cfg() }, 'anthropic')
+    it('reads and updates only the tool supplied by the current owner', async () => {
+      const claudeState = state({ anthropic: cfg() }, 'anthropic')
+      const codexState = state({ openai: cfg({ modelId: 'openai::gpt-5' }) }, 'openai')
+      const mockSetter = setupUpdaterMock({
+        'claude-code': claudeState,
+        'openai-codex': codexState
       })
-      const { result } = renderHook(() => useCodeCli())
-      act(() => {
-        result.current.selectTool(CodeCli.OPENAI_CODEX)
-      })
-      expect(result.current.selectedCliTool).toBe(CodeCli.OPENAI_CODEX)
-    })
-
-    it('keeps route search and visible selection synchronized', () => {
-      setupConfigsMock({})
-      const onToolChange = vi.fn()
-      const { result, rerender } = renderHook(({ tool }: { tool: CodeCli }) => useCodeCli(tool, onToolChange), {
+      const { result, rerender } = renderHook(({ tool }: { tool: CodeCli }) => useCodeCli(tool), {
         initialProps: { tool: CodeCli.CLAUDE_CODE }
       })
+      expect(result.current.currentProviderId).toBe('anthropic')
 
-      act(() => result.current.selectTool(CodeCli.OPENAI_CODEX))
+      rerender({ tool: CodeCli.OPENAI_CODEX })
       expect(result.current.selectedCliTool).toBe(CodeCli.OPENAI_CODEX)
-      expect(onToolChange).toHaveBeenCalledWith(CodeCli.OPENAI_CODEX)
+      expect(result.current.currentProviderId).toBe('openai')
+      expect(result.current.currentProviderConfig?.modelId).toBe('openai::gpt-5')
 
-      rerender({ tool: CodeCli.DEEPSEEK_HARNESS })
-      expect(result.current.selectedCliTool).toBe(CodeCli.DEEPSEEK_HARNESS)
+      await act(async () => {
+        await result.current.setCurrentProvider(null)
+      })
+      expect(lastWrite(mockSetter)).toEqual({
+        'claude-code': claudeState,
+        'openai-codex': { ...codexState, current: null }
+      })
     })
   })
 
@@ -129,38 +129,6 @@ describe('useCodeCli', () => {
     })
   })
 
-  describe('reorderProviders', () => {
-    it('should write sortIndex to each provider entry', async () => {
-      const mockSetter = setupUpdaterMock({
-        'claude-code': state({ anthropic: cfg(), openrouter: cfg({ modelId: 'openrouter::x' }) }, 'anthropic')
-      })
-      const { result } = renderHook(() => useCodeCli())
-
-      await act(async () => {
-        await result.current.reorderProviders(['openrouter', 'anthropic'])
-      })
-
-      const toolState = lastToolState(mockSetter)
-      expect(toolState.providers['openrouter']?.sortIndex).toBe(0)
-      expect(toolState.providers['anthropic']?.sortIndex).toBe(1)
-    })
-
-    it('should not fabricate missing provider configs while reordering', async () => {
-      const mockSetter = setupUpdaterMock({
-        'claude-code': state({ anthropic: cfg() }, 'anthropic')
-      })
-      const { result } = renderHook(() => useCodeCli())
-
-      await act(async () => {
-        await result.current.reorderProviders(['openrouter', 'anthropic'])
-      })
-
-      const toolState = lastToolState(mockSetter)
-      expect(toolState.providers['openrouter']).toBeUndefined()
-      expect(toolState.providers['anthropic']?.sortIndex).toBe(1)
-    })
-  })
-
   describe('upsertProviderConfig', () => {
     it('should create a new provider config keyed by providerId', async () => {
       const mockSetter = setupUpdaterMock({})
@@ -174,7 +142,6 @@ describe('useCodeCli', () => {
       })
 
       expect(returnedId).toBe('openrouter')
-      expect(mockSetter).toHaveBeenCalled()
       const toolState = lastToolState(mockSetter)
       expect(providerConfig(toolState, 'openrouter').modelId).toBe('openrouter::claude-4')
     })
@@ -232,9 +199,8 @@ describe('useCodeCli', () => {
   })
 
   describe('upsertProviderConfig + setCurrentProvider (sequential write)', () => {
-    // Regression: enabling a provider upserts its config then sets current
-    // back-to-back. usePreference's setter takes a plain value, so the second
-    // write used to read a stale snapshot and wipe the just-written provider.
+    // The plain-value preference setter must see prior patches when updating
+    // the selected provider, even before the preference hook renders again.
     it('preserves the upserted provider when selecting it immediately after', async () => {
       const mockSetter = setupUpdaterMock({})
       const { result } = renderHook(() => useCodeCli())
@@ -250,6 +216,48 @@ describe('useCodeCli', () => {
       const toolState = lastToolState(mockSetter, 1)
       expect(toolState.providers['anthropic']).toBeDefined()
       expect(toolState.current).toBe('anthropic')
+    })
+
+    it('waits for an active preference write before merging a concurrent patch', async () => {
+      const mockSetter = setupUpdaterMock({})
+      const firstWrite = Promise.withResolvers<void>()
+      const firstStarted = Promise.withResolvers<void>()
+      mockSetter.mockImplementationOnce(() => {
+        firstStarted.resolve()
+        return firstWrite.promise
+      })
+      const { result } = renderHook(() => useCodeCli())
+
+      const upsert = result.current.upsertProviderConfig('anthropic', { modelId: 'anthropic::claude-4' })
+      const select = result.current.setCurrentProvider('anthropic')
+      await firstStarted.promise
+      expect(mockSetter.mock.calls).toHaveLength(1)
+
+      await act(async () => {
+        firstWrite.resolve()
+        await Promise.all([upsert, select])
+      })
+      const toolState = lastToolState(mockSetter)
+      expect(providerConfig(toolState, 'anthropic').modelId).toBe('anthropic::claude-4')
+      expect(toolState.current).toBe('anthropic')
+    })
+
+    it('reports a failed write while allowing the next queued patch to persist', async () => {
+      const mockSetter = setupUpdaterMock({})
+      const firstWrite = Promise.withResolvers<void>()
+      mockSetter.mockImplementationOnce(() => firstWrite.promise)
+      const { result } = renderHook(() => useCodeCli())
+      const failure = new Error('Preference write failed')
+
+      const failed = result.current.upsertProviderConfig('anthropic', { modelId: 'anthropic::claude-4' })
+      const next = result.current.setCurrentProvider('anthropic')
+      const rejection = expect(failed).rejects.toBe(failure)
+      await act(async () => {
+        firstWrite.reject(failure)
+        await Promise.all([rejection, next])
+      })
+
+      expect(lastToolState(mockSetter).current).toBe('anthropic')
     })
   })
 
@@ -333,21 +341,6 @@ describe('useCodeCli', () => {
       })
 
       expect(lastToolState(mockSetter).providers['anthropic']?.modelId).toBeNull()
-    })
-  })
-
-  describe('setDirectory', () => {
-    it('should set the tool-level directory', async () => {
-      const mockSetter = setupUpdaterMock({
-        'claude-code': state({ anthropic: cfg() }, 'anthropic')
-      })
-      const { result } = renderHook(() => useCodeCli())
-
-      await act(async () => {
-        await result.current.setDirectory('/new/project')
-      })
-
-      expect(lastToolState(mockSetter).directory).toBe('/new/project')
     })
   })
 })

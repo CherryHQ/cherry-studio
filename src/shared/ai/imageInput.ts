@@ -1,6 +1,7 @@
 import { convertBase64ToUint8Array } from '@ai-sdk/provider-utils'
-import { parseDataUrl } from '@shared/utils/dataUrl'
 import * as z from 'zod'
+
+import { parseDataUrl } from '@shared/utils/dataUrl'
 
 const httpImageUrlSchema = z.url({ protocol: /^https?$/ })
 

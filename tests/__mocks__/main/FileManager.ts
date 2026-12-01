@@ -51,10 +51,13 @@ const mockFileManager = {
   createInternalEntry: vi.fn<(params: CreateInternalEntryIpcParams) => Promise<FileEntry>>(),
   discardUnreferencedEntry: vi.fn<(id: FileEntryId) => Promise<void>>(),
   retainEntries: vi.fn<(ids: readonly FileEntryId[]) => FileEntry[]>(),
+  publishIntake: vi.fn(),
+  retainTemporaryEntry: vi.fn((_id: FileEntryId) => ({ dispose: vi.fn() })),
+  getById: vi.fn(),
   getUrl: vi.fn((id: FileEntryId): FileUrlString => `file:///mock/files/${id}.webp` as FileUrlString),
   findInternalByContentHash: vi.fn((_contentHash: ContentHash) => []),
-  inspectOrphanFiles: vi.fn(async () => emptyOrphanFileReport()),
-  cleanupOrphanFiles: vi.fn(async () => emptyOrphanFileReport())
+  inspectOrphanFiles: vi.fn(async (_options?: { readonly bypassSafetyThreshold?: boolean }) => emptyOrphanFileReport()),
+  cleanupOrphanFiles: vi.fn(async (_options?: { readonly bypassSafetyThreshold?: boolean }) => emptyOrphanFileReport())
 }
 
 export const MockMainFileManagerExport = {

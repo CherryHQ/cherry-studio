@@ -25,6 +25,8 @@ export function buildImageParamSchema(
   supports: EffectiveImageCapability['supports']
 ): z.ZodType {
   const spec = supports[key]
+  const customSize = supports.customSize
+  if (key === 'size' && spec === undefined && customSize?.type === 'size') return dimensionsSchema(customSize)
   if (spec === undefined) return z.never({ error: 'Parameter is not supported by this model' })
   const base = IMAGE_PARAM_CATALOG[key].schema.unwrap()
   switch (spec.type) {

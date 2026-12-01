@@ -57,7 +57,7 @@ export function resolveImageGenerationSupport(
   const patch = override?.imageGeneration
   if (patch === undefined) return base
   if (base === undefined) {
-    const empty = ImageGenerationSupportSchema.parse({ ...patch, supports: {} })
+    const empty = ImageGenerationSupportSchema.parse({ ...patch, supports: {}, protocol: patch.protocol ?? undefined })
     return ImageGenerationSupportSchema.parse({ ...empty, ...applyImageCapabilityDelta(empty, patch) })
   }
   const capability = applyImageCapabilityDelta(base, patch)

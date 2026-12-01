@@ -34,6 +34,7 @@ export const useApiGateway = () => {
   const [apiGatewayConfig, setApiGatewayConfig] = useMultiplePreferences(API_GATEWAY_PREFERENCE_KEYS)
 
   const apiGatewayRunning = useSharedCacheValue('feature.api_gateway.running') ?? false
+  const apiGatewayEndpoint = useSharedCacheValue('feature.api_gateway.endpoint')
 
   // Tracks an in-flight start/stop/restart command (for button spinners) AND the
   // initial shared-cache hydration window. Starts `true` until the shared cache is
@@ -59,10 +60,10 @@ export const useApiGateway = () => {
         toast.success(t('apiGateway.messages.startSuccess'))
         return true
       }
-      toast.error(t('apiGateway.messages.startError') + result.error)
+      toast.error({ title: t('apiGateway.messages.startError').trim(), description: result.error })
       return false
     } catch (error: any) {
-      toast.error(t('apiGateway.messages.startError') + (error.message || error))
+      toast.error({ title: t('apiGateway.messages.startError').trim(), description: error.message || String(error) })
       return false
     } finally {
       setApiGatewayLoading(false)
@@ -75,11 +76,7 @@ export const useApiGateway = () => {
     try {
       const result = await ipcApi.request('api_gateway.stop')
       if (result.success) {
-        if (result.outcome === 'deferred') {
-          toast.info(t('apiGateway.messages.stopDeferred'))
-        } else {
-          toast.success(t('apiGateway.messages.stopSuccess'))
-        }
+        toast.success(t('apiGateway.messages.stopSuccess'))
       } else {
         toast.error(t('apiGateway.messages.stopError') + result.error)
       }
@@ -110,6 +107,7 @@ export const useApiGateway = () => {
   return {
     apiGatewayConfig,
     apiGatewayRunning,
+    apiGatewayEndpoint,
     apiGatewayLoading,
     startApiGateway,
     stopApiGateway,

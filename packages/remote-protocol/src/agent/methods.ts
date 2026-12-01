@@ -2,6 +2,7 @@ import * as z from 'zod'
 
 import { remoteFailureSchema } from '../errors'
 import { decimal, digest, opaqueId, pageOf, pageParams, timestamp, unicodeText } from '../values'
+import { attachmentSelectionSchema, attachmentDraftSubmissionSchema } from './attachmentDrafts'
 import { agentCheckpointDescriptorSchema, agentCheckpointPageSchema } from './checkpoints'
 import {
   agentCursorSchema,
@@ -9,11 +10,22 @@ import {
   interactionSchema,
   interactionResponseSchema,
   workspaceSelectionSchema,
-  messageSchema,
+  messageListItemSchema,
+  modelOptionSchema,
+  modelSelectionSchema,
   modelSummarySchema,
   partSchema,
   sessionSchema
 } from './resources'
+import { taskMethods } from './tasks'
+import {
+  uploadMetadataSchema,
+  uploadReferenceSchema,
+  uploadReferencesSchema,
+  uploadStateSchema,
+  uploadResumeSchema,
+  uploadCompleteSchema
+} from './uploads'
 
 const method = <P extends z.ZodType, R extends z.ZodType>(params: P, result: R) => ({
   params,
@@ -24,6 +36,7 @@ const session = { sessionId: opaqueId }
 const command = { commandId: opaqueId, ...session }
 const subscription = { subscriptionId: opaqueId }
 export const agentMethods = {
+  ...taskMethods,
   'agent.agents.list': method(
     z.strictObject(pageParams),
     pageOf(
@@ -35,6 +48,10 @@ export const agentMethods = {
       })
     )
   ),
+  'agent.models.list': method(
+    z.strictObject({ agentId: opaqueId, search: unicodeText.max(256).optional(), ...pageParams }),
+    pageOf(modelOptionSchema)
+  ),
   'agent.workspaces.list': method(
     z.strictObject({ agentId: opaqueId, ...pageParams }),
     pageOf(z.looseObject({ workspaceId: opaqueId, name: unicodeText.max(4096) })).extend({
@@ -42,7 +59,12 @@ export const agentMethods = {
     })
   ),
   'agent.sessions.list': method(
-    z.strictObject({ agentId: opaqueId.optional(), workspaceId: opaqueId.optional(), ...pageParams }),
+    z.strictObject({
+      agentId: opaqueId.optional(),
+      workspaceId: opaqueId.optional(),
+      taskId: opaqueId.optional(),
+      ...pageParams
+    }),
     pageOf(sessionSchema)
   ),
   'agent.sessions.get': method(z.strictObject(session), z.looseObject({ session: sessionSchema })),
@@ -52,20 +74,22 @@ export const agentMethods = {
         commandId: opaqueId,
         agentId: opaqueId,
         workspace: workspaceSelectionSchema,
+        model: modelSelectionSchema.optional(),
         title: unicodeText.max(4096).optional()
       }),
       z.strictObject({
         commandId: opaqueId,
         agentId: opaqueId,
         workspaceId: opaqueId,
+        model: modelSelectionSchema.optional(),
         title: unicodeText.max(4096).optional()
       })
     ]),
     commandReceiptSchema
   ),
   'agent.messages.list': method(
-    z.strictObject({ ...session, historyRevision: decimal, ...pageParams }),
-    pageOf(messageSchema)
+    z.strictObject({ ...session, historyRevision: decimal, partsMode: z.literal('paged').optional(), ...pageParams }),
+    pageOf(messageListItemSchema)
   ),
   'agent.parts.list': method(
     z.strictObject({ ...session, messageId: opaqueId, messageRevision: decimal, ...pageParams }),
@@ -89,8 +113,26 @@ export const agentMethods = {
       sha256: digest
     })
   ),
+  'agent.attachments.present': method(attachmentSelectionSchema, z.strictObject({ accepted: z.boolean() })),
+  'agent.uploads.prepare': method(uploadMetadataSchema, uploadStateSchema),
+  'agent.uploads.get': method(uploadReferenceSchema, uploadStateSchema),
+  'agent.uploads.resume': method(uploadResumeSchema, uploadStateSchema),
+  'agent.uploads.complete': method(uploadCompleteSchema, uploadStateSchema),
+  'agent.uploads.cancel': method(uploadReferenceSchema, z.looseObject({ cancelled: z.literal(true) })),
   'agent.messages.send': method(
-    z.strictObject({ ...command, text: unicodeText.min(1).max(32_768), expectedIdleRevision: decimal }),
+    z
+      .strictObject({
+        ...command,
+        text: unicodeText.max(32_768),
+        expectedIdleRevision: decimal,
+        attachments: uploadReferencesSchema.optional(),
+        selectionId: opaqueId.optional(),
+        attachmentDraft: attachmentDraftSubmissionSchema.optional()
+      })
+      .refine(
+        (input) => Boolean(input.text.trim()) || Boolean(input.attachments?.length) || Boolean(input.attachmentDraft)
+      )
+      .refine((input) => !(input.attachments && input.attachmentDraft)),
     commandReceiptSchema
   ),
   'agent.executions.cancel': method(

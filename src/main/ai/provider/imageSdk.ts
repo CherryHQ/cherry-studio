@@ -49,7 +49,8 @@ export async function resolveSdkImageConfig(
     config.providerId === 'openai-compatible' || config.providerId === 'github-copilot-openai-compatible'
       ? target.providerInstanceId.split('.')[0].trim()
       : target.providerInstanceId
-  let optionsProviderId: AppProviderId = config.providerId
+  let optionsProviderId: AppProviderId =
+    config.providerId === 'newapi' && config.providerSettings.endpointType === 'gemini' ? 'google' : config.providerId
   if ('providerId' in target && target.providerId === 'dmxapi') {
     switch (target.binding.family) {
       case 'openai-native':

@@ -1,8 +1,9 @@
-import type { ImageGenerationSupport } from '@cherrystudio/provider-registry'
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { ImageGenerationSupport } from '@cherrystudio/provider-registry'
 
 import type { PaintingData } from '../../model/types/paintingData'
 import PaintingSettings from '../PaintingSettings'

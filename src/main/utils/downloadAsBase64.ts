@@ -1,12 +1,16 @@
+import { addAbortSignal, Readable } from 'node:stream'
+
 import { isAbortError } from '@ai-sdk/provider-utils'
 import { net } from 'electron'
 import { fileTypeFromBuffer } from 'file-type'
 
 import { loggerService } from '@logger'
+import { fetchRemoteBytesWithUrl } from '@main/utils/remoteFetch'
 import { sanitizeRemoteUrl } from '@main/utils/remoteUrlSafety'
 import { MB } from '@shared/utils/constants'
 
 const logger = loggerService.withContext('downloadAsBase64')
+const MAX_IMAGE_REDIRECTS = 20
 
 const TRUSTED_REMOTE_IMAGE_EXT_TO_MIME: Readonly<Record<string, string>> = {
   avif: 'image/avif',
@@ -28,6 +32,14 @@ const TRUSTED_REMOTE_IMAGE_EXT_TO_MIME: Readonly<Record<string, string>> = {
 export type ImageAttachment = {
   data: string // base64-encoded image bytes
   media_type: string // e.g. 'image/png', 'image/jpeg', 'image/gif', 'image/webp'
+}
+
+type ImageDownloadOptions = {
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>
+  baseURL?: string
+  apiKey?: string
+  signal?: AbortSignal
+  onHttpError?: (host: string, status: number) => void
 }
 
 /** Pre-downloaded, base64-encoded file attachment. */
@@ -89,68 +101,170 @@ function trustedImageMimeFromUrl(url: string): string | null {
   }
 }
 
-async function resolveTrustedImageMime(buffer: Buffer, response: Response, url: string): Promise<string | null> {
+async function resolveTrustedImageMime(
+  buffer: Buffer,
+  url: string,
+  contentType: string | null,
+  contentDisposition: string | null
+): Promise<string | null> {
   const fileType = await fileTypeFromBuffer(buffer)
   if (fileType) return fileType.mime.startsWith('image/') ? fileType.mime : null
 
   return (
-    normalizeImageContentType(response.headers.get('content-type')) ??
+    normalizeImageContentType(contentType) ??
     trustedImageMimeFromUrl(url) ??
-    trustedImageMimeFromExt(
-      extFromFilename(filenameFromContentDisposition(response.headers.get('content-disposition')))
-    )
+    trustedImageMimeFromExt(extFromFilename(filenameFromContentDisposition(contentDisposition)))
   )
 }
 
+/** Download a provider-supplied image with public DNS and redirect validation. */
+export async function downloadPublicImageAsBase64(url: string, signal?: AbortSignal): Promise<ImageAttachment | null> {
+  try {
+    const {
+      body,
+      headers,
+      url: finalUrl
+    } = await fetchRemoteBytesWithUrl(url, {
+      allowPrivateNetwork: false,
+      maxBytes: MAX_FILE_SIZE_BYTES,
+      maxRedirects: 3,
+      signal
+    })
+    const mediaType = await resolveTrustedImageMime(
+      body,
+      finalUrl,
+      headers['content-type'] ?? null,
+      headers['content-disposition'] ?? null
+    )
+    return mediaType ? { data: body.toString('base64'), media_type: mediaType } : null
+  } catch {
+    return null
+  }
+}
+
+function requestProviderImage(url: URL, apiKey?: string, signal?: AbortSignal): Promise<Response> {
+  signal?.throwIfAborted()
+  return new Promise((resolve, reject) => {
+    const request = net.request({
+      url: url.href,
+      credentials: 'omit',
+      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+      redirect: 'manual'
+    })
+    const abort = () => {
+      request.abort()
+      reject(signal?.reason)
+    }
+    const cleanup = () => signal?.removeEventListener('abort', abort)
+    signal?.addEventListener('abort', abort, { once: true })
+    request.on('error', (error) => {
+      cleanup()
+      reject(error)
+    })
+    // Electron net.fetch cannot expose a manual redirect and may forward Authorization when following it.
+    request.once('redirect', (status, _method, location) => {
+      cleanup()
+      request.abort()
+      resolve(new Response(null, { status, headers: { location } }))
+    })
+    request.once('response', (incoming) => {
+      const status = incoming.statusCode
+      if (status < 200 || status >= 300 || status === 204 || status === 205) {
+        cleanup()
+        resolve(new Response(null, { status }))
+        request.abort()
+        return
+      }
+
+      // Electron's IncomingMessage extends Readable at runtime.
+      const stream = incoming as unknown as Readable
+      stream.once('aborted', () => stream.destroy(new Error('Image response aborted')))
+      stream.once('close', () => {
+        cleanup()
+        if (!stream.readableEnded) request.abort()
+      })
+      if (signal) addAbortSignal(signal, stream)
+      const headers = Object.entries(incoming.headers).map<[string, string]>(([name, value]) => [name, String(value)])
+      resolve(new Response(Readable.toWeb(stream) as ReadableStream, { status, headers }))
+    })
+    request.end()
+  })
+}
+
+async function fetchProviderImage(url: URL, options: ImageDownloadOptions): Promise<{ url: URL; response: Response }> {
+  const origin = options.baseURL ? URL.parse(options.baseURL)?.origin : undefined
+  let apiKey = url.origin === origin ? options.apiKey : undefined
+  for (let redirects = 0; ; redirects++) {
+    const response =
+      options.fetch && apiKey === undefined
+        ? await options.fetch(url.href, { redirect: 'manual', signal: options.signal })
+        : await requestProviderImage(url, apiKey, options.signal)
+    const location = response.headers.get('location')
+    if (![301, 302, 303, 307, 308].includes(response.status) || !location || redirects === MAX_IMAGE_REDIRECTS) {
+      return { url, response }
+    }
+
+    await response.body?.cancel()
+    const next = new URL(sanitizeRemoteUrl(new URL(location, url).href))
+    if (next.origin !== url.origin) apiKey = undefined
+    url = next
+  }
+}
+
 /**
- * Download an image URL via Electron's net.fetch (respects system proxy) and
- * return base64-encoded data. Returns null on failure; cancellation throws AbortError.
+ * Download an image URL via Electron's network stack (respects system proxy) and
+ * return base64-encoded data. Returns null on failure.
  */
 export async function downloadImageAsBase64(
   url: string,
-  {
-    fetch = net.fetch,
-    signal
-  }: { fetch?: (url: string, init?: RequestInit) => Promise<Response>; signal?: AbortSignal } = {}
+  options?: ImageDownloadOptions
 ): Promise<ImageAttachment | null> {
+  const { signal } = options ?? {}
+  let host = URL.parse(url)?.host
   try {
     signal?.throwIfAborted()
     // Reject non-http(s) schemes and local/private hosts before fetching (SSRF guard).
-    const safeUrl = sanitizeRemoteUrl(url)
-    const response = await fetch(safeUrl, { signal })
-    signal?.throwIfAborted()
+    const safeUrl = new URL(sanitizeRemoteUrl(url))
+    const { response, url: finalUrl } = options
+      ? await fetchProviderImage(safeUrl, options)
+      : { response: await net.fetch(safeUrl.href), url: safeUrl }
+    host = finalUrl.host
     if (!response.ok) {
-      logger.warn('Failed to download image', { url, status: response.status })
+      options?.onHttpError?.(host, response.status)
+      logger.warn('Failed to download image', { host, status: response.status })
+      await response.body?.cancel()
       return null
     }
 
     const contentLength = response.headers.get('content-length')
     if (contentLength && parseInt(contentLength, 10) > MAX_FILE_SIZE_BYTES) {
-      logger.warn('Image too large, skipping download', { url, size: contentLength })
+      logger.warn('Image too large, skipping download', { host, size: contentLength })
+      await response.body?.cancel()
       return null
     }
 
     const buffer = Buffer.from(await response.arrayBuffer())
     signal?.throwIfAborted()
     if (buffer.length > MAX_FILE_SIZE_BYTES) {
-      logger.warn('Image too large after download', { url, size: buffer.length })
+      logger.warn('Image too large after download', { host, size: buffer.length })
       return null
     }
 
-    const mediaType = await resolveTrustedImageMime(buffer, response, safeUrl)
-    signal?.throwIfAborted()
+    const mediaType = await resolveTrustedImageMime(
+      buffer,
+      finalUrl.href,
+      response.headers.get('content-type'),
+      response.headers.get('content-disposition')
+    )
     if (!mediaType) {
-      logger.warn('Downloaded image response has no trustworthy image format', { url })
+      logger.warn('Downloaded image response has no trustworthy image format', { host })
       return null
     }
 
     return { data: buffer.toString('base64'), media_type: mediaType }
   } catch (error) {
     if (signal?.aborted || isAbortError(error)) throw new DOMException('Image download aborted', 'AbortError')
-    logger.warn('Failed to fetch image', {
-      url,
-      error: error instanceof Error ? error.message : String(error)
-    })
+    logger.warn('Failed to fetch image', { host })
     return null
   }
 }

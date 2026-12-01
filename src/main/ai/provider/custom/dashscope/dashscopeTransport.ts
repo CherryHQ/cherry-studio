@@ -5,11 +5,14 @@ import {
   postJsonToApi,
   postToApi
 } from '@ai-sdk/provider-utils'
+import { Agent } from 'undici'
 import * as z from 'zod'
 
-import { resolveImageRequestSize } from '@main/ai/utils/aiSdkNativeBindings'
+import { normalizeModelId } from '@cherrystudio/provider-registry'
 import type { VendorBag } from '@main/ai/utils/imageOptions'
+import { normalizePixelSize } from '@shared/ai/imageSize'
 
+import { DEFAULT_IMAGE_REQUEST_TIMEOUT_MS } from '../imageGenerationModel'
 import type { ImageGenerationSubmitInput, ImageTransportDescriptor } from '../imageTransport'
 import {
   ADAPTIVE_IMAGE_POLL_POLICY,
@@ -29,7 +32,10 @@ import {
 import { fileToDataUrl } from '../transportUtils'
 import { resolveDashScopeImageProtocol } from './dashscopeImageBinding'
 
-export const DEFAULT_DASHSCOPE_IMAGE_BASE_URL = 'https://dashscope.aliyuncs.com'
+export const DEFAULT_DASHSCOPE_IMAGE_BASE_URL = 'https://maas.qianwenaiapi.com'
+
+// The default Node fetch limits response headers before some sync image requests complete.
+const longRunningDispatcher = new Agent({ headersTimeout: 15 * 60_000, bodyTimeout: 15 * 60_000 })
 
 interface DashScopeTaskOutput {
   task_id?: string
@@ -124,7 +130,7 @@ function responseFamilyFor(descriptor: DashScopeModelDescriptor): ResponseFamily
   if (path.endsWith('/image-generation/generation') || path.endsWith('/multimodal-generation/generation')) {
     return 'choices'
   }
-  if (descriptor.id === 'qwen-mt-image') {
+  if (normalizeModelId(descriptor.id) === 'qwen-mt-image') {
     return 'image_url'
   }
   return 'results'
@@ -147,11 +153,13 @@ function extractImageUrls(output: DashScopeTaskOutput, family: ResponseFamily): 
 }
 
 /**
- * DashScope's `parameters.size` uses `WIDTH*HEIGHT`; the painting UI canonical
- * form is `WIDTHxHEIGHT`. Returns `undefined` for the `'auto'` sentinel and
- * empty / mismatched input so callers can omit the field entirely.
+ * DashScope's `parameters.size` uses `WIDTH*HEIGHT`; accepts canonical
+ * `WIDTHxHEIGHT` as well as `×`/`*`/`X` separators. Returns `undefined` for
+ * `'auto'` and empty / mismatched input so callers omit the field entirely.
  */
-function toDashScopeSize(size: ImageGenerationSubmitInput<DashScopeProviderParams>['size']): string | undefined {
+function toDashScopeSize(
+  size: ImageGenerationSubmitInput<DashScopeProviderParams>['paramValues']['size']
+): string | undefined {
   if (!size) return undefined
   const value = String(size)
   if (value === 'auto') return undefined
@@ -169,7 +177,7 @@ function resolveSizeParameter(
   input: ImageGenerationSubmitInput<DashScopeProviderParams>,
   bag: DashScopeProviderParams
 ): string | undefined {
-  const size = resolveImageRequestSize(input.paramValues.size)
+  const size = normalizePixelSize(input.paramValues.size)
   if (typeof bag.imageResolution === 'string' && bag.imageResolution) {
     return bag.imageResolution
   }
@@ -404,9 +412,14 @@ class DashScopeTransport implements TaskImageGenerationTransport<DashScopeProvid
     this.apiKey = settings.apiKey
     this.baseURL = settings.imageBaseURL || DEFAULT_DASHSCOPE_IMAGE_BASE_URL
     this.headers = settings.headers
-    this.fetch = settings.fetch
+    this.fetch =
+      settings.fetch ??
+      ((input, init) => {
+        const options = { ...init, dispatcher: longRunningDispatcher }
+        return fetch(input, options)
+      })
     this.modelDescriptor = { ...settings.modelDescriptor }
-    const protocol = resolveDashScopeImageProtocol(settings.modelDescriptor.id)
+    const protocol = resolveDashScopeImageProtocol(settings.modelDescriptor.id, settings.modelDescriptor.endpoint)
     if (!protocol) throw new Error(`Unsupported DashScope image model: ${settings.modelDescriptor.id}`)
     this.protocol = protocol
   }
@@ -420,7 +433,7 @@ class DashScopeTransport implements TaskImageGenerationTransport<DashScopeProvid
     const body = buildRequestBody({ ...input, modelId: descriptor.id }, this.protocol)
     const url = `${this.baseURL}${descriptor.endpoint}`
     const response = await withImageTransportRequestTimeout(
-      { url, timeoutMs: 120_000, signal: input.signal },
+      { url, timeoutMs: input.requestTimeoutMs ?? DEFAULT_IMAGE_REQUEST_TIMEOUT_MS, signal: input.signal },
       (signal) =>
         postJsonToApi({
           url,

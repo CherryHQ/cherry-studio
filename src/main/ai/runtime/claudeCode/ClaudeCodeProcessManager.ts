@@ -1,13 +1,15 @@
-import { spawn } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import type { Readable } from 'node:stream'
 import { StringDecoder } from 'node:string_decoder'
 
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
+import crossSpawn from 'cross-spawn'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { killProcessTree } from '@main/utils/processRunner'
 
 import {
   type ClaudeCodeProcessDiagnostics,
@@ -44,12 +46,38 @@ export type SpawnProcess = (
     env: NodeJS.ProcessEnv
     signal: AbortSignal
     stdio: ['pipe', 'pipe', 'pipe']
+    uid?: number
     windowsHide: true
+    detached?: boolean
   }
 ) => SpawnedChildProcess
 
 type ExitListener = (code: number | null, signal: NodeJS.Signals | null) => void
 type ErrorListener = (error: Error) => void
+
+function logClaudeCodeProcessFailure(diagnostics: ClaudeCodeProcessDiagnostics): void {
+  logger.warn('Claude Code process failed', {
+    reference: diagnostics.reference,
+    category: diagnostics.category,
+    exitCode: diagnostics.exitCode,
+    exitSignal: diagnostics.exitSignal,
+    spawnFailed: diagnostics.spawnFailed
+  })
+}
+
+function recordSynchronousSpawnFailure(diagnostics: ClaudeCodeProcessDiagnostics, error: unknown): void {
+  if (!(error instanceof Error)) return
+  recordClaudeCodeSpawnError(diagnostics, error)
+  logClaudeCodeProcessFailure(diagnostics)
+}
+
+function macOsForkFallbackUid(error: unknown): number | undefined {
+  if (process.platform !== 'darwin' || typeof process.getuid !== 'function') return undefined
+  if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code !== 'EBADF') return undefined
+
+  // Apple posix_spawn rejects pipe fds above 10239 (libuv#5204); same uid selects libuv's fork/exec path.
+  return process.getuid()
+}
 
 class ManagedClaudeCodeProcess implements SpawnedProcess {
   private readonly events = new EventEmitter()
@@ -60,7 +88,8 @@ class ManagedClaudeCodeProcess implements SpawnedProcess {
 
   constructor(
     private readonly child: SpawnedChildProcess,
-    private readonly diagnostics: ClaudeCodeProcessDiagnostics
+    private readonly diagnostics: ClaudeCodeProcessDiagnostics,
+    private readonly detached: boolean
   ) {
     const decoder = new StringDecoder('utf8')
     child.stderr.on('data', (chunk: Buffer | string) => this.appendStderr(decoder.write(Buffer.from(chunk))))
@@ -84,7 +113,7 @@ class ManagedClaudeCodeProcess implements SpawnedProcess {
     })
     child.once('error', (error) => {
       recordClaudeCodeSpawnError(diagnostics, error)
-      this.logTerminalReason()
+      logClaudeCodeProcessFailure(diagnostics)
       this.events.emit('error', error)
     })
   }
@@ -114,6 +143,18 @@ class ManagedClaudeCodeProcess implements SpawnedProcess {
   }
 
   kill(signal: NodeJS.Signals): boolean {
+    // Windows has no signal-driven process-group cleanup, so a plain kill orphans the CLI's descendants.
+    if (process.platform === 'win32' && this.child.pid !== undefined) {
+      killProcessTree(this.child as unknown as ChildProcess)
+      return true
+    }
+    if (this.detached && this.child.pid && this.child.exitCode === null && !this.child.signalCode) {
+      try {
+        return process.kill(-this.child.pid, signal)
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error
+      }
+    }
     return this.child.kill(signal)
   }
 
@@ -145,19 +186,8 @@ class ManagedClaudeCodeProcess implements SpawnedProcess {
     this.pendingExit = undefined
     if (this.drainTimer) clearTimeout(this.drainTimer)
     recordClaudeCodeProcessExit(this.diagnostics, exit.code, exit.signal, this.stderrTail)
-    if (exit.code !== 0) this.logTerminalReason()
+    if (exit.code !== 0) logClaudeCodeProcessFailure(this.diagnostics)
     this.events.emit('exit', exit.code, exit.signal)
-  }
-
-  /** Correlate the renderer reference with structured diagnostics without persisting untrusted stderr. */
-  private logTerminalReason(): void {
-    logger.warn('Claude Code process failed', {
-      reference: this.diagnostics.reference,
-      category: this.diagnostics.category,
-      exitCode: this.diagnostics.exitCode,
-      exitSignal: this.diagnostics.exitSignal,
-      spawnFailed: this.diagnostics.spawnFailed
-    })
   }
 }
 
@@ -172,25 +202,54 @@ export class ClaudeCodeProcessManager extends BaseService {
   private readonly processes = new Set<TrackedSpawnedProcess>()
 
   /** Seam for tests. A constructor parameter would break the container's `ServiceConstructor` shape. */
-  protected spawnProcess: SpawnProcess = (command, args, options) => spawn(command, args, options)
+  protected spawnProcess: SpawnProcess = (command, args, options) =>
+    (process.platform === 'win32' ? crossSpawn.spawn : spawn)(command, args, options)
 
-  spawn(options: SpawnOptions, diagnostics = createClaudeCodeProcessDiagnostics()): SpawnedProcess {
+  spawn(
+    options: SpawnOptions & { detached?: boolean },
+    diagnostics = createClaudeCodeProcessDiagnostics()
+  ): SpawnedProcess {
     resetClaudeCodeProcessDiagnostics(diagnostics)
-    const rawChild = this.spawnProcess(options.command, options.args, {
+    const spawnOptions: Parameters<SpawnProcess>[2] = {
       cwd: options.cwd,
       env: options.env,
       signal: options.signal,
       // Keeping stdin a pipe is also what makes the CLI exit on its own once this app dies.
       stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true
-    })
+      windowsHide: true,
+      ...(options.detached && { detached: true })
+    }
+    let rawChild: SpawnedChildProcess
+    try {
+      rawChild = this.spawnProcess(options.command, options.args, spawnOptions)
+    } catch (error) {
+      const uid = macOsForkFallbackUid(error)
+      if (uid === undefined) {
+        recordSynchronousSpawnFailure(diagnostics, error)
+        throw error
+      }
+
+      logger.warn('Retrying Claude Code process spawn through macOS fork fallback', {
+        reference: diagnostics.reference
+      })
+      try {
+        rawChild = this.spawnProcess(options.command, options.args, { ...spawnOptions, uid })
+      } catch (retryError) {
+        recordSynchronousSpawnFailure(diagnostics, retryError)
+        throw retryError
+      }
+    }
     diagnostics.exited = new Promise<void>((resolve) => {
       rawChild.once('exit', () => resolve())
       rawChild.once('error', () => {
         if (rawChild.pid === undefined) resolve()
       })
     })
-    const child = new ManagedClaudeCodeProcess(rawChild, diagnostics) as TrackedSpawnedProcess
+    const child = new ManagedClaudeCodeProcess(
+      rawChild,
+      diagnostics,
+      options.detached === true
+    ) as TrackedSpawnedProcess
     this.processes.add(child)
     // Untracked on the raw exit, not the wrapper's — no reason to hold a dead handle through the drain.
     rawChild.once('exit', () => this.processes.delete(child))
@@ -236,5 +295,5 @@ export { createClaudeCodeProcessDiagnostics } from './processExitDiagnostics'
 
 export const createSpawnClaudeCodeProcess =
   (diagnostics: ClaudeCodeProcessDiagnostics) =>
-  (options: SpawnOptions): SpawnedProcess =>
+  (options: SpawnOptions & { detached?: boolean }): SpawnedProcess =>
     application.get('ClaudeCodeProcessManager').spawn(options, diagnostics)

@@ -10,8 +10,8 @@ import type {
 import { LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
 
 import { capabilityHooksFor } from './capabilities/capabilityHooks'
-import { ALL_MODEL_BUNDLE_IDS, bundleForCapability, getModelBundle } from './catalog/catalog'
-import type { SharedArtifactId } from './catalog/types'
+import { ALL_MODEL_BUNDLE_IDS, defaultBundleForCapability, getModelBundle } from './catalog/catalog'
+import type { ModelBundle, SharedArtifactId } from './catalog/types'
 import { BundleInstaller, type ResolveDownloadSourcePreference } from './installation/BundleInstaller'
 import { localModelStorageService } from './installation/LocalModelStorageService'
 import { isLocalInferenceHardwareAccelerationSupported } from './runtime/inferenceAcceleration'
@@ -19,8 +19,11 @@ import { isLocalInferenceHardwareAccelerationSupported } from './runtime/inferen
 const logger = loggerService.withContext('LocalModelService')
 
 @Injectable('LocalModelService')
-@ServicePhase(Phase.BeforeReady)
+@ServicePhase(Phase.Background)
 export class LocalModelService extends BaseService {
+  private readonly bundleSweeps = new Map<LocalModelBundleId, Promise<void>>()
+  private readonly artifactBundleSweeps = new Map<SharedArtifactId, Set<Promise<void>>>()
+
   private readonly installers = Object.fromEntries(
     ALL_MODEL_BUNDLE_IDS.map((id) => {
       const bundle = getModelBundle(id)
@@ -28,22 +31,45 @@ export class LocalModelService extends BaseService {
         id,
         new BundleInstaller(
           bundle,
-          capabilityHooksFor(bundle.capability),
+          capabilityHooksFor(bundle.capability, id),
           (snapshot) => this.publishStatus(id, snapshot),
-          () => this.gcSharedArtifacts()
+          () => this.gcSharedArtifacts(),
+          (signal) => this.waitForPathsSweep(bundle, signal)
         )
       ]
     })
   ) as Record<LocalModelBundleId, BundleInstaller>
 
   protected async onInit(): Promise<void> {
-    for (const id of ALL_MODEL_BUNDLE_IDS) {
-      try {
-        await localModelStorageService.sweepStaleDownloads(getModelBundle(id))
-      } catch (error) {
-        logger.warn('failed to sweep stale local model downloads', { bundle: id, error: String(error) })
+    const tasks = ALL_MODEL_BUNDLE_IDS.map((id) => {
+      const bundle = getModelBundle(id)
+      const task = (async () => {
+        try {
+          await localModelStorageService.sweepStaleDownloads(bundle)
+        } catch (error) {
+          logger.warn('failed to sweep stale local model downloads', { bundle: id, error: String(error) })
+        }
+      })()
+      const tracked = task.finally(() => {
+        if (this.bundleSweeps.get(id) === tracked) this.bundleSweeps.delete(id)
+        for (const artifact of bundle.requires) {
+          const set = this.artifactBundleSweeps.get(artifact)
+          set?.delete(tracked)
+          if (set?.size === 0) this.artifactBundleSweeps.delete(artifact)
+        }
+      })
+      this.bundleSweeps.set(id, tracked)
+      for (const artifact of bundle.requires) {
+        let set = this.artifactBundleSweeps.get(artifact)
+        if (!set) {
+          set = new Set()
+          this.artifactBundleSweeps.set(artifact, set)
+        }
+        set.add(tracked)
       }
-    }
+      return tracked
+    })
+    await Promise.all(tasks)
   }
 
   protected async onStop(): Promise<void> {
@@ -57,7 +83,11 @@ export class LocalModelService extends BaseService {
   refreshStatus(id: LocalModelBundleId): ReturnType<BundleInstaller['getStatusInfo']> {
     const snapshot = this.installerFor(id).getStatusSnapshot()
     this.publishStatus(id, snapshot)
-    return snapshot.errorCode ? { status: snapshot.status, errorCode: snapshot.errorCode } : { status: snapshot.status }
+    return {
+      status: snapshot.status,
+      ...(snapshot.errorCode && { errorCode: snapshot.errorCode }),
+      ...(snapshot.hintCode && { hintCode: snapshot.hintCode })
+    }
   }
 
   download(
@@ -75,8 +105,12 @@ export class LocalModelService extends BaseService {
     return this.installerFor(id).remove()
   }
 
-  isCapabilityReady(capability: LocalModelCapability): boolean {
-    return this.installerFor(bundleForCapability(capability).id).getStatus() === 'ready'
+  isDefaultModelReady(capability: LocalModelCapability): boolean {
+    return this.isModelReady(defaultBundleForCapability(capability).id)
+  }
+
+  isModelReady(modelId: LocalModelBundleId): boolean {
+    return this.installerFor(modelId).getStatus() === 'ready'
   }
 
   isHardwareAccelerationSupported(): boolean {
@@ -85,6 +119,43 @@ export class LocalModelService extends BaseService {
 
   private installerFor(id: LocalModelBundleId): BundleInstaller {
     return this.installers[id]
+  }
+
+  private waitForPathsSweep(bundle: ModelBundle, signal: AbortSignal): Promise<void> {
+    const pending = new Set<Promise<void>>()
+    const own = this.bundleSweeps.get(bundle.id)
+    if (own) pending.add(own)
+    for (const artifact of bundle.requires) {
+      for (const sweep of this.artifactBundleSweeps.get(artifact) ?? []) {
+        pending.add(sweep)
+      }
+    }
+    if (signal.aborted) return Promise.reject(this.abortError(signal))
+    if (pending.size === 0) return Promise.resolve()
+
+    const allSweeps = Promise.all(pending).then(() => undefined)
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        cleanup()
+        reject(this.abortError(signal))
+      }
+      const cleanup = () => signal.removeEventListener('abort', onAbort)
+      signal.addEventListener('abort', onAbort, { once: true })
+      allSweeps.then(
+        () => {
+          cleanup()
+          resolve()
+        },
+        (error) => {
+          cleanup()
+          reject(error)
+        }
+      )
+    })
+  }
+
+  private abortError(signal: AbortSignal): Error {
+    return signal.reason instanceof Error ? signal.reason : new Error('aborted')
   }
 
   private publishStatus(id: LocalModelBundleId, snapshot: LocalModelStatusSnapshot): void {

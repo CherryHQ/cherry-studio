@@ -1,8 +1,16 @@
+import { normalizeModelId } from '@cherrystudio/provider-registry'
+
 const protocols = [
   ['z-image-turbo', 'chat'],
   ['qwen-image-3.0', 'chat'],
   ['qwen-image-3.0-pro', 'chat'],
   ['qwen-image-edit', 'chat'],
+  ['qwen-image-edit-max', 'chat'],
+  ['qwen-image-max', 'chat'],
+  ['qwen-image-2.0', 'chat'],
+  ['qwen-image-2.0-pro', 'chat'],
+  ['qwen-image-2.1-pro', 'chat'],
+  ['qwen-image-2.1-turbo', 'chat'],
   ['qwen-image-edit-plus', 'chat'],
   ['wan2.6-image', 'chat'],
   ['wan2.7-image', 'chat'],
@@ -18,6 +26,9 @@ const protocols = [
   ['wanx2.1-imageedit', 'edit']
 ] as const
 
-export function resolveDashScopeImageProtocol(modelId: string) {
-  return protocols.find(([id]) => id === modelId)?.[1]
+export function resolveDashScopeImageProtocol(modelId: string, endpoint: string) {
+  if (normalizeModelId(modelId) === 'qwen-image-plus' && endpoint.endsWith('/multimodal-generation/generation')) {
+    return 'chat'
+  }
+  return protocols.find(([id]) => normalizeModelId(id) === normalizeModelId(modelId))?.[1]
 }

@@ -1,9 +1,11 @@
 import { createJsonResponseHandler, type FetchFunction, getFromApi, postJsonToApi } from '@ai-sdk/provider-utils'
+import { Agent } from 'undici'
 import * as z from 'zod'
 
 import { resolveImageRequestSize } from '@main/ai/utils/aiSdkNativeBindings'
 import type { VendorBag } from '@main/ai/utils/imageOptions'
 
+import { DEFAULT_IMAGE_REQUEST_TIMEOUT_MS } from '../imageGenerationModel'
 import type { ImageGenerationSubmitInput, ImageTransportDescriptor } from '../imageTransport'
 import {
   ADAPTIVE_IMAGE_POLL_POLICY,
@@ -67,6 +69,9 @@ export type TokenhubProviderParams = Pick<
   | 'maxImages'
   | 'resolution'
 >
+
+// The default Node fetch limits response headers before some sync image requests complete.
+const longRunningDispatcher = new Agent({ headersTimeout: 15 * 60_000, bodyTimeout: 15 * 60_000 })
 
 export interface TokenhubTransportSettings {
   modelDescriptor: ImageTransportDescriptor
@@ -158,7 +163,12 @@ class TokenhubTransport implements TaskImageGenerationTransport<VendorBag> {
     this.apiKey = settings.apiKey
     this.baseURL = settings.baseURL || DEFAULT_TOKENHUB_BASE_URL
     this.headers = settings.headers
-    this.fetch = settings.fetch
+    this.fetch =
+      settings.fetch ??
+      ((input, init) => {
+        const options = { ...init, dispatcher: longRunningDispatcher }
+        return fetch(input, options)
+      })
     this.modelDescriptor = { ...settings.modelDescriptor }
     const protocol = resolveTokenhubImageProtocol(settings.modelDescriptor.endpoint)
     if (!protocol) throw new Error(`Unsupported TokenHub image endpoint: ${settings.modelDescriptor.endpoint}`)
@@ -183,7 +193,7 @@ class TokenhubTransport implements TaskImageGenerationTransport<VendorBag> {
 
     if (family === 'vidu') {
       const response = await withImageTransportRequestTimeout(
-        { url, timeoutMs: 120_000, signal: input.signal },
+        { url, timeoutMs: input.requestTimeoutMs ?? DEFAULT_IMAGE_REQUEST_TIMEOUT_MS, signal: input.signal },
         (signal) =>
           postJsonToApi({
             url,
@@ -199,7 +209,7 @@ class TokenhubTransport implements TaskImageGenerationTransport<VendorBag> {
     }
 
     const response = await withImageTransportRequestTimeout(
-      { url, timeoutMs: 120_000, signal: input.signal },
+      { url, timeoutMs: input.requestTimeoutMs ?? DEFAULT_IMAGE_REQUEST_TIMEOUT_MS, signal: input.signal },
       (signal) =>
         postJsonToApi({
           url,

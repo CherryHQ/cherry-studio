@@ -9,11 +9,11 @@ const { download } = vi.hoisted(() => ({ download: vi.fn() }))
 vi.mock('@main/utils/downloadAsBase64', () => ({ downloadImageAsBase64: download }))
 const manager = MockMainFileManagerExport.fileManager
 const DATA = 'data:image/png;base64,AQID'
-const entry = (id: string) =>
+const entry = (name: string) =>
   FileEntrySchema.parse({
-    id,
+    id: crypto.randomUUID(),
     origin: 'internal',
-    name: 'image',
+    name,
     ext: 'png',
     size: 3,
     contentHash: null,
@@ -78,7 +78,8 @@ describe('generated image staging', () => {
 
   it('continues compensating the complete created set when one removal fails', async () => {
     manager.discardUnreferencedEntry.mockRejectedValueOnce(new Error('busy')).mockResolvedValueOnce(undefined)
-    await discardImageResults([entry('first'), entry('second')])
-    expect(manager.discardUnreferencedEntry.mock.calls.map(([id]) => id)).toEqual(['first', 'second'])
+    const files = [entry('first'), entry('second')]
+    await discardImageResults(files)
+    expect(manager.discardUnreferencedEntry.mock.calls.map(([id]) => id)).toEqual(files.map((file) => file.id))
   })
 })

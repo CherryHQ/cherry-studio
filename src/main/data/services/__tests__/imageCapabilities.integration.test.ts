@@ -1,5 +1,8 @@
 import { fileURLToPath } from 'node:url'
 
+import { setupTestDatabase } from '@test-helpers/db'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { application } from '@application'
 import { resolveImageCapability } from '@cherrystudio/provider-registry'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -7,8 +10,6 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { modelService } from '@data/services/ModelService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { setupTestDatabase } from '@test-helpers/db'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 describe('image capability registry-to-database boundary', () => {
   const dbh = setupTestDatabase()

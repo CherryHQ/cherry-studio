@@ -1,10 +1,26 @@
 import { APICallError } from '@ai-sdk/provider'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { DEFAULT_TIMEOUT } from '@main/ai/constants'
+import { resumeImageTransport } from '../imageTransportRuntime'
+
+// Plain closure, not vi.fn() — the real Agent is a module-level singleton
+// constructed exactly once at import time, before any test's `afterEach`
+// (which clears vi.fn() mock-call history) has a chance to run.
+const { MockAgent, getConstructedOptions } = vi.hoisted(() => {
+  let constructedOptions: unknown
+  class MockAgent {
+    constructor(options: unknown) {
+      constructedOptions = options
+    }
+  }
+  return { MockAgent, getConstructedOptions: () => constructedOptions }
+})
 
 import { registryImageDescriptor } from '../../__tests__/imageCatalogFixtures'
 import { createPpioTransport } from '../ppio/ppioTransport'
+vi.mock('undici', () => ({ Agent: MockAgent }))
+
+import { DEFAULT_IMAGE_REQUEST_TIMEOUT_MS } from '../imageGenerationModel'
 
 /**
  * Ported from the legacy `providers/ppio/__tests__/PpioService.test.ts` plus
@@ -330,11 +346,49 @@ describe('PpioTransport', () => {
       })
       .catch((error) => error)
 
-    await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT)
+    await vi.advanceTimersByTimeAsync(DEFAULT_IMAGE_REQUEST_TIMEOUT_MS)
 
     const error = await promise
     expect(error).toBeInstanceOf(Error)
-    expect((error as Error).message).toBe(`Image transport request timed out after ${DEFAULT_TIMEOUT / 1000}s`)
+    expect((error as Error).message).toContain('timed out')
+  })
+
+  it('honors an explicit request timeout for async submits', async () => {
+    const transport = createPpioTransport({
+      modelDescriptor: registryImageDescriptor('ppio', 'jimeng-txt2img-v3.1'),
+      apiKey: 'token'
+    })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal as AbortSignal
+          signal.addEventListener('abort', () => {
+            const error = new Error('aborted')
+            error.name = 'AbortError'
+            reject(error)
+          })
+        })
+    )
+
+    const promise = transport
+      .submit({
+        modelId: 'jimeng-txt2img-v3.1',
+        prompt: 'a fox',
+        files: undefined,
+        mask: undefined,
+        modelDescriptor: { id: 'jimeng-txt2img-v3.1', endpoint: '/v3/async/jimeng-txt2img-v3.1', isSync: false },
+        paramValues: { numImages: 1 },
+        requestTimeoutMs: 15_000
+      })
+      .catch((error) => error)
+
+    await vi.advanceTimersByTimeAsync(15_000)
+
+    // Racing a sentinel keeps the pre-fix behaviour (override ignored → 120s
+    // default still pending at 15s) a fast failure instead of a hung test.
+    const outcome = await Promise.race([promise, Promise.resolve('still-pending' as const)])
+    expect(outcome).toBeInstanceOf(Error)
+    expect((outcome as Error).message).toBe('Image transport request timed out after 15s')
   })
 
   // Sync images: https://ppio.com/docs/models/reference-seedream-4.0 (retrieved 2026-09-09).
@@ -388,5 +442,80 @@ describe('PpioTransport', () => {
       watermark_enabled: false
     })
     expect(result).toEqual({ kind: 'submitted', taskId: 't-glm' })
+  })
+
+  it('arms the global-fetch fallback with a dispatcher whose headers timeout outlives undici’s 300s ceiling', async () => {
+    const options = getConstructedOptions() as { headersTimeout: number; bodyTimeout: number }
+    expect(options.headersTimeout).toBeGreaterThan(300_000)
+    expect(options.bodyTimeout).toBeGreaterThan(300_000)
+
+    const transport = createPpioTransport({
+      modelDescriptor: registryImageDescriptor('ppio', 'jimeng-txt2img-v3.1'),
+      apiKey: 'token'
+    })
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(JSON.stringify({ task_id: 't-1' }), { status: 200 }))
+
+    await transport.submit({
+      modelId: 'jimeng-txt2img-v3.1',
+      prompt: 'a fox',
+      files: undefined,
+      mask: undefined,
+      modelDescriptor: { id: 'jimeng-txt2img-v3.1', endpoint: '/v3/async/jimeng-txt2img-v3.1', isSync: false },
+      paramValues: { numImages: 1 }
+    })
+
+    const init = fetchMock.mock.calls[0][1] as RequestInit & { dispatcher: unknown }
+    expect(init.dispatcher).toBeInstanceOf(MockAgent)
+  })
+
+  it('prefers the injected proxy-aware fetch and leaves its transport alone', async () => {
+    const injectedFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ task_id: 't-1' }), { status: 200 }))
+    const globalFetchSpy = vi.spyOn(globalThis, 'fetch')
+    const transport = createPpioTransport({
+      modelDescriptor: registryImageDescriptor('ppio', 'jimeng-txt2img-v3.1'),
+      apiKey: 'token',
+      fetch: injectedFetch
+    })
+
+    await transport.submit({
+      modelId: 'jimeng-txt2img-v3.1',
+      prompt: 'a fox',
+      files: undefined,
+      mask: undefined,
+      modelDescriptor: { id: 'jimeng-txt2img-v3.1', endpoint: '/v3/async/jimeng-txt2img-v3.1', isSync: false },
+      paramValues: { numImages: 1 }
+    })
+
+    expect(globalFetchSpy).not.toHaveBeenCalled()
+    expect(injectedFetch).toHaveBeenCalledOnce()
+    expect((injectedFetch.mock.calls[0][1] as RequestInit & { dispatcher?: unknown }).dispatcher).toBeUndefined()
+  })
+
+  it('gives up when transient failures persist', async () => {
+    const transport = createPpioTransport({
+      modelDescriptor: registryImageDescriptor('ppio', 'jimeng-txt2img-v3.1'),
+      apiKey: 'token'
+    })
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('network glitch'))
+
+    const promise = resumeImageTransport({
+      transport,
+      taskId: 'task-1',
+      context: {
+        signal: new AbortController().signal,
+        modelDescriptor: undefined,
+        paramValues: {},
+        headers: undefined
+      },
+      onProgress: () => {},
+      logContext: {}
+    }).catch((e) => e)
+    await vi.advanceTimersByTimeAsync(60000)
+    const error = await promise
+
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toBe('network glitch')
   })
 })

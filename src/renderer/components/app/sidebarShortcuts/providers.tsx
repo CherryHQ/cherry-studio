@@ -1,7 +1,6 @@
-import { BotMessageSquare, Database, FileText, MessagesSquare, Package } from 'lucide-react'
-
 import { renderAgentEntityIcon, renderAssistantEntityIcon } from '@renderer/components/chat/resourceList/base'
-import { CLI_TOOLS, CliIcon } from '@renderer/components/icons/CliIcon'
+import { CLI_TOOLS } from '@renderer/components/icons/CliIcon'
+import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import MiniAppIcon from '@renderer/components/icons/MiniAppIcon'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { preferenceService } from '@renderer/data/PreferenceService'
@@ -19,11 +18,11 @@ import {
   SIDEBAR_SHORTCUT_PROVIDER_IDS,
   tabBelongsToApp
 } from '@renderer/utils/sidebar'
+import { LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
 import { createSidebarShortcutId, type SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 import { FileEntryIdSchema } from '@shared/data/types/file'
-import { CodeCli } from '@shared/types/codeCli'
 
-import { SIDEBAR_ICON_COMPONENTS } from '../sidebarIcons'
+import { SidebarIcon } from '../sidebarIcons'
 import type { ResolvedShortcut, SidebarShortcutProvider } from './types'
 
 const REVEAL_ACTIVATIONS = new Set<string | undefined>([undefined, 'reveal'])
@@ -119,11 +118,12 @@ const appProvider: SidebarShortcutProvider = {
     for (const target of targets) {
       const id = target.locator.resourceId
       if (!isSidebarAppId(id) || !getSidebarApp(id)) continue
-      const Icon = SIDEBAR_ICON_COMPONENTS[id]
       result.set(createSidebarShortcutId(target), {
         label: i18n.t(getSidebarIconLabelKey(id)),
-        renderIcon: ({ glyphSize }) => <Icon size={glyphSize} strokeWidth={1.6} />,
-        supportsNewTab: true
+        renderIcon: ({ glyphSize, active }) => (
+          <SidebarIcon icon={id} active={active} size={glyphSize} strokeWidth={1.6} />
+        ),
+        supportsNewTab: id !== 'code_tools'
       })
     }
     return result
@@ -163,11 +163,11 @@ const miniAppProvider: SidebarShortcutProvider = {
       (app) => app.appId,
       (app) => ({
         label: app.nameKey ? i18n.t(app.nameKey) : app.name,
-        renderIcon: ({ slotSize, glyphSize }) =>
+        renderIcon: ({ slotSize, glyphSize, active }) =>
           app.logo || app.logoSrc ? (
             <MiniAppIcon app={app} appearance="sidebar" size={slotSize} />
           ) : (
-            <Package size={glyphSize} strokeWidth={1.6} />
+            <SidebarIcon icon="miniApp" active={active} size={glyphSize} strokeWidth={1.6} />
           ),
         tabIcon: app.logoSrc ?? app.logo,
         supportsNewTab: true
@@ -182,6 +182,17 @@ const miniAppProvider: SidebarShortcutProvider = {
   },
   isActive: (target, navigation) => miniAppIdFromTabUrl(navigation.url) === target.locator.resourceId
 }
+
+const renderLocalAgentShortcutIcon =
+  (identity: { cliId?: string; presetId?: string }): ResolvedShortcut['renderIcon'] =>
+  ({ slotSize, glyphSize, active }) => (
+    <LocalAgentIcon
+      {...identity}
+      size={slotSize}
+      glyphSize={glyphSize}
+      className={active ? 'bg-transparent' : 'bg-background-subtle'}
+    />
+  )
 
 const agentProvider: SidebarShortcutProvider = {
   id: SIDEBAR_SHORTCUT_PROVIDER_IDS.AGENT,
@@ -198,8 +209,10 @@ const agentProvider: SidebarShortcutProvider = {
       (agent) => agent.id,
       (agent) => ({
         label: agent.name,
-        renderIcon: ({ slotSize }) =>
-          renderAgentEntityIcon(iconType === 'none' ? 'emoji' : iconType, agent, defaultModelId, slotSize),
+        renderIcon: agent.localRuntime
+          ? renderLocalAgentShortcutIcon({ presetId: agent.localRuntime.presetId })
+          : ({ slotSize }) =>
+              renderAgentEntityIcon(iconType === 'none' ? 'emoji' : iconType, agent, defaultModelId, slotSize),
         supportsNewTab: true
       })
     )
@@ -213,7 +226,8 @@ const agentProvider: SidebarShortcutProvider = {
         ? getSidebarApp('agents')!.conversationRoute!.urlForKey(sessionId)
         : `/app/agents?agentId=${encodeURIComponent(target.locator.resourceId)}`,
       conversation: sessionId ? { conversationType: 'agent', conversationId: sessionId } : undefined,
-      title: target.locator.resourceId
+      title: target.locator.resourceId,
+      metadata: { agentPinPending: true }
     })
   },
   isActive: (target, navigation) =>
@@ -276,7 +290,9 @@ const knowledgeBaseProvider: SidebarShortcutProvider = {
       (base) => base.id,
       (base) => ({
         label: base.name,
-        renderIcon: ({ glyphSize }) => <Database size={glyphSize} strokeWidth={1.6} />,
+        renderIcon: ({ glyphSize, active }) => (
+          <SidebarIcon icon="knowledgeBase" active={active} size={glyphSize} strokeWidth={1.6} />
+        ),
         supportsNewTab: true
       })
     ),
@@ -303,7 +319,9 @@ const topicProvider: SidebarShortcutProvider = {
       (topic) => topic.id,
       (topic) => ({
         label: topic.name.trim() || i18n.t('chat.conversation.new'),
-        renderIcon: ({ glyphSize }) => <MessagesSquare size={glyphSize} strokeWidth={1.6} />,
+        renderIcon: ({ glyphSize, active }) => (
+          <SidebarIcon icon="topic" active={active} size={glyphSize} strokeWidth={1.6} />
+        ),
         supportsNewTab: true
       })
     ),
@@ -331,7 +349,9 @@ const agentSessionProvider: SidebarShortcutProvider = {
       (session) => session.id,
       (session) => ({
         label: session.name.trim() || i18n.t('agent.session.new'),
-        renderIcon: ({ glyphSize }) => <BotMessageSquare size={glyphSize} strokeWidth={1.6} />,
+        renderIcon: ({ glyphSize, active }) => (
+          <SidebarIcon icon="agentSession" active={active} size={glyphSize} strokeWidth={1.6} />
+        ),
         supportsNewTab: true
       })
     ),
@@ -361,7 +381,9 @@ const fileEntryProvider: SidebarShortcutProvider = {
       (entry) => entry.id,
       (entry) => ({
         label: entry.ext ? `${entry.name}.${entry.ext}` : entry.name,
-        renderIcon: ({ glyphSize }) => <FileText size={glyphSize} strokeWidth={1.6} />,
+        renderIcon: ({ glyphSize, active }) => (
+          <SidebarIcon icon="fileEntry" active={active} size={glyphSize} strokeWidth={1.6} />
+        ),
         supportsNewTab: true
       })
     ),
@@ -388,10 +410,8 @@ const codeCliProvider: SidebarShortcutProvider = {
       (tool) => tool.value,
       (tool) => ({
         label: i18n.t(tool.label),
-        renderIcon: ({ slotSize, glyphSize }) => (
-          <CliIcon id={tool.value} size={tool.value === CodeCli.PI ? glyphSize : slotSize} />
-        ),
-        supportsNewTab: true
+        renderIcon: renderLocalAgentShortcutIcon({ cliId: tool.value }),
+        supportsNewTab: false
       })
     )
   },
@@ -400,15 +420,68 @@ const codeCliProvider: SidebarShortcutProvider = {
     if (!this.validate(target)) return
     const tool = CODE_CLI_TOOL_BY_ID.get(target.locator.resourceId)
     if (!tool) return
-    const isActiveToolUrl = (url: string) => isActiveResourceUrl(url, '/app/code', 'tool', tool.value)
+    const isActiveToolUrl = (url: string) => isActiveResourceUrl(url, '/settings/local-agents', 'tool', tool.value)
     gateway.openWorkspace({
-      url: `/app/code?tool=${encodeURIComponent(tool.value)}`,
+      url: `/settings/local-agents?tool=${encodeURIComponent(tool.value)}`,
       title: i18n.t(tool.label),
       matchesCurrent: isActiveToolUrl,
       matchesTab: isActiveToolUrl
     })
   },
-  isActive: (target, navigation) => isActiveResourceUrl(navigation.url, '/app/code', 'tool', target.locator.resourceId)
+  isActive: (target, navigation) =>
+    isActiveResourceUrl(navigation.url, '/settings/local-agents', 'tool', target.locator.resourceId)
+}
+
+const localAgentProvider: SidebarShortcutProvider = {
+  id: SIDEBAR_SHORTCUT_PROVIDER_IDS.LOCAL_AGENT,
+  validate: (target) => validates(SIDEBAR_SHORTCUT_PROVIDER_IDS.LOCAL_AGENT, target),
+  async resolveMany(targets) {
+    const presets = mapRequested(
+      targets,
+      LOCAL_AGENT_PRESETS.filter((preset) => !preset.retired),
+      (preset) => preset.id,
+      (preset) => ({
+        label: preset.name,
+        renderIcon: renderLocalAgentShortcutIcon({ presetId: preset.id }),
+        supportsNewTab: false
+      })
+    )
+    const customTargets = targets.filter((target) => !presets.has(createSidebarShortcutId(target)))
+    const custom = await resolvePaginatedTargets(
+      customTargets,
+      500,
+      (ids) => dataApiService.get('/agents', { query: { ids, limit: ids.length } }),
+      (agent) => (agent.type === 'local' ? agent.id : ''),
+      (agent) => ({
+        label: agent.name,
+        renderIcon: renderLocalAgentShortcutIcon({ presetId: agent.localRuntime?.presetId }),
+        supportsNewTab: false
+      })
+    )
+    return new Map([...presets, ...custom])
+  },
+  subscribe: (_targets, invalidate) => {
+    const stopLanguage = languageSubscription(invalidate)
+    const stopData = dataApiService.onDataChanged('/agents', invalidate)
+    return () => {
+      stopLanguage()
+      stopData()
+    }
+  },
+  async activate(target, gateway) {
+    if (!this.validate(target)) return
+    const resource = (await this.resolveMany([target])).get(createSidebarShortcutId(target))
+    if (!resource) return
+    const matches = (url: string) => isActiveResourceUrl(url, '/settings/local-agents', 'id', target.locator.resourceId)
+    gateway.openWorkspace({
+      url: `/settings/local-agents?id=${encodeURIComponent(target.locator.resourceId)}`,
+      title: resource.label,
+      matchesCurrent: matches,
+      matchesTab: matches
+    })
+  },
+  isActive: (target, navigation) =>
+    isActiveResourceUrl(navigation.url, '/settings/local-agents', 'id', target.locator.resourceId)
 }
 
 export const CORE_SIDEBAR_SHORTCUT_PROVIDERS: readonly SidebarShortcutProvider[] = [
@@ -420,7 +493,8 @@ export const CORE_SIDEBAR_SHORTCUT_PROVIDERS: readonly SidebarShortcutProvider[]
   topicProvider,
   agentSessionProvider,
   fileEntryProvider,
-  codeCliProvider
+  codeCliProvider,
+  localAgentProvider
 ]
 function resourceIconSubscription(
   endpoint: '/agents' | '/assistants',

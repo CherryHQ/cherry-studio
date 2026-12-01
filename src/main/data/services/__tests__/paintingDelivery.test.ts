@@ -5,11 +5,11 @@ import { application } from '@application'
 import { fileEntryService } from '@data/services/FileEntryService'
 import { fileRefService } from '@data/services/FileRefService'
 import { paintingService } from '@data/services/PaintingService'
-import { KeyedMutex } from '@main/core/concurrency/KeyedMutex'
 import { danglingCache } from '@main/services/file/danglingCache'
 import { discardUnreferencedEntry, retainEntries } from '@main/services/file/internal/entry/lifecycle'
 import { createVersionCacheImpl } from '@main/services/file/versionCache'
 import { createUniqueModelId } from '@shared/data/types/model'
+import { KeyedMutex } from '@shared/utils/async/KeyedMutex'
 
 describe('painting delivery and output ownership', () => {
   setupTestDatabase()
@@ -75,9 +75,9 @@ describe('painting delivery and output ownership', () => {
     const painting = receipt()
     const output = file()
     const service = application.get('DbService')
-    const original = service.withWriteTx.bind(service)
-    vi.spyOn(service, 'withWriteTx').mockImplementation((fn) =>
-      original((tx) => {
+    const original = vi.mocked(service.withWriteTx).getMockImplementation() ?? service.withWriteTx
+    vi.spyOn(service, 'withWriteTx').mockImplementationOnce((fn) =>
+      original.call(service, (tx) => {
         fn(tx)
         throw new Error('commit rejected')
       })

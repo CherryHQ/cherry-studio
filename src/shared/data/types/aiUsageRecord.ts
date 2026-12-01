@@ -10,6 +10,7 @@
 import * as z from 'zod'
 
 import { CURRENCY, objectValues } from './model'
+import { BillingResolutionSchema } from './providerBilling'
 
 const FiniteNonnegativeNumberSchema = z.number().nonnegative().refine(Number.isFinite)
 const FiniteNonnegativeIntegerSchema = z.number().int().nonnegative().refine(Number.isSafeInteger)
@@ -34,6 +35,7 @@ export const AiUsageCostBreakdownSchema = z.strictObject({
 export type AiUsageCostBreakdown = z.infer<typeof AiUsageCostBreakdownSchema>
 
 export const AiUsagePricingSnapshotSchema = z.strictObject({
+  billing: BillingResolutionSchema.optional(),
   currency: z.enum(objectValues(CURRENCY)),
   inputPerMillionTokens: FiniteNonnegativeNumberSchema.optional(),
   outputPerMillionTokens: FiniteNonnegativeNumberSchema.optional(),
@@ -67,6 +69,8 @@ export const AiUsagePricingSnapshotSchema = z.strictObject({
       unit: z.enum(['image', 'pixel'])
     })
     .optional(),
+  /** Set when the invocation ran on a free channel/quota, so computed public-list cost is informational only. */
+  isFreeQuota: z.boolean().optional(),
   capturedAt: z.iso.datetime()
 })
 export type AiUsagePricingSnapshot = z.infer<typeof AiUsagePricingSnapshotSchema>

@@ -14,18 +14,19 @@
  *
  * Renderer-backed delete actions use narrower contracts:
  * - `permanentDeleteFromTrash` accepts only unreferenced trashed internal rows.
- * - `removeExternalFromLibrary` accepts only unreferenced external rows and
- *   never removes their user-owned paths.
+ * - `removeExternalFromLibrary` preserves user-owned paths and protects
+ *   referenced rows, except missing originals with only optional translation refs.
  */
 
 import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
-import { remove as fsRemove } from '@main/utils/file'
+import { remove as fsRemove, getPathStatus } from '@main/utils/file'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import type { FileEntry, FileEntryId } from '@shared/data/types/file'
+import type { ExternalFileEntry, FileEntry, FileEntryId } from '@shared/data/types/file'
 import type { BatchMutationResult } from '@shared/types/file'
 
+import { runPathMutationExclusive } from '../../pathMutationLock'
 import { resolvePhysicalPath } from '../../utils/pathResolver'
 import type { FileManagerDeps } from '../deps'
 
@@ -71,15 +72,9 @@ export async function cleanupDeletedEntry(deps: FileManagerDeps, entry: FileEntr
     try {
       await fsRemove(physical)
     } catch (err) {
-      // Include `physical` so operators can grep / `ls` the leak directly.
-      // The DB row is already gone by this point, so without the path here
-      // the only way to locate the orphan blob is to reconstruct it from
-      // `id` + the (since-removed) DB row's `ext` — exactly the dance the
-      // operator would otherwise have to do at incident time.
       logger.warn('permanentDelete: failed to unlink internal physical file (DB row already removed)', {
         id: entry.id,
-        physical,
-        err
+        code: (err as NodeJS.ErrnoException)?.code ?? 'UNKNOWN'
       })
       return { unlinkFailed: true }
     }
@@ -88,6 +83,10 @@ export async function cleanupDeletedEntry(deps: FileManagerDeps, entry: FileEntr
 }
 
 export async function permanentDelete(deps: FileManagerDeps, id: FileEntryId): Promise<void> {
+  return deps.contentWriteLock.runExclusive(id, () => runPathMutationExclusive(() => permanentDeleteLocked(deps, id)))
+}
+
+async function permanentDeleteLocked(deps: FileManagerDeps, id: FileEntryId): Promise<void> {
   const entry = deps.fileEntryService.withWriteTx((tx) => permanentDeleteTx(deps, tx, id))
   await cleanupDeletedEntry(deps, entry)
 }
@@ -120,6 +119,45 @@ export function retainEntries(deps: FileManagerDeps, ids: readonly FileEntryId[]
   )
 }
 
+export async function deleteUnreferencedInternalEntry(deps: FileManagerDeps, id: FileEntryId): Promise<boolean> {
+  return deps.contentWriteLock.runExclusive(id, () =>
+    runPathMutationExclusive(() => deleteUnreferencedInternalEntryLocked(deps, id))
+  )
+}
+
+async function deleteUnreferencedInternalEntryLocked(deps: FileManagerDeps, id: FileEntryId): Promise<boolean> {
+  const entry = deps.fileEntryService.withWriteTx((tx) => {
+    const current = deps.fileEntryService.findByIdTx(tx, id)
+    if (!current || current.origin !== 'internal' || deps.fileRefService.countPersistentRefsByEntryIdTx(tx, id) > 0) {
+      return null
+    }
+    deps.fileEntryService.deleteTx(tx, id)
+    return current
+  })
+  if (!entry) return false
+  await cleanupDeletedEntry(deps, entry)
+  return true
+}
+
+export async function deleteInternalTemporaryEntry(deps: FileManagerDeps, id: FileEntryId): Promise<void> {
+  return deps.contentWriteLock.runExclusive(id, () =>
+    runPathMutationExclusive(() => deleteInternalTemporaryEntryLocked(deps, id))
+  )
+}
+
+async function deleteInternalTemporaryEntryLocked(deps: FileManagerDeps, id: FileEntryId): Promise<void> {
+  const entry = deps.fileEntryService.getById(id)
+  if (entry.origin !== 'internal' || entry.cleanupPolicy !== 'delete_when_unreferenced') {
+    throw DataApiErrorFactory.invalidOperation(
+      'delete retained temporary file',
+      `File entry ${id} must be an automatic internal entry`
+    )
+  }
+  await fsRemove(resolvePhysicalPath(entry))
+  deps.versionCache.invalidate(entry.id)
+  deps.fileEntryService.withWriteTx((tx) => permanentDeleteTx(deps, tx, id))
+}
+
 function assertUnreferenced(deps: FileManagerDeps, tx: DbOrTx, id: FileEntryId, operation: string): void {
   if (deps.fileRefService.countPersistentRefsByEntryIdTx(tx, id) > 0) {
     throw DataApiErrorFactory.invalidOperation(operation, `File entry ${id} is still referenced`)
@@ -140,23 +178,55 @@ function permanentDeleteFromTrashTx(deps: FileManagerDeps, tx: DbOrTx, id: FileE
 }
 
 export async function permanentDeleteFromTrash(deps: FileManagerDeps, id: FileEntryId): Promise<void> {
+  return deps.contentWriteLock.runExclusive(id, () =>
+    runPathMutationExclusive(() => permanentDeleteFromTrashLocked(deps, id))
+  )
+}
+
+async function permanentDeleteFromTrashLocked(deps: FileManagerDeps, id: FileEntryId): Promise<void> {
   const entry = deps.fileEntryService.withWriteTx((tx) => permanentDeleteFromTrashTx(deps, tx, id))
   await cleanupDeletedEntry(deps, entry)
 }
 
-function removeExternalFromLibraryTx(deps: FileManagerDeps, tx: DbOrTx, id: FileEntryId): FileEntry {
-  const entry = deps.fileEntryService.getByIdTx(tx, id)
-  if (entry.origin !== 'external') {
-    throw DataApiErrorFactory.invalidOperation('remove file from library', `File entry ${id} must be an external file`)
-  }
-  assertUnreferenced(deps, tx, id, 'remove file from library')
-  deps.fileEntryService.deleteTx(tx, id)
-  return entry
+export async function removeExternalFromLibrary(deps: FileManagerDeps, id: FileEntryId): Promise<void> {
+  return deps.contentWriteLock.runExclusive(id, async () => {
+    const pending = await runPathMutationExclusive(() => removeExternalFromLibraryIfAllowed(deps, id))
+    if (!pending) return
+
+    const status = await getPathStatus(pending.externalPath)
+    if (status.ok || status.reason !== 'missing') {
+      throw DataApiErrorFactory.invalidOperation('remove file from library', `File entry ${id} is still referenced`)
+    }
+    await runPathMutationExclusive(() => removeExternalFromLibraryIfAllowed(deps, id, pending.externalPath))
+  })
 }
 
-export async function removeExternalFromLibrary(deps: FileManagerDeps, id: FileEntryId): Promise<void> {
-  const entry = deps.fileEntryService.withWriteTx((tx) => removeExternalFromLibraryTx(deps, tx, id))
-  await cleanupDeletedEntry(deps, entry)
+async function removeExternalFromLibraryIfAllowed(
+  deps: FileManagerDeps,
+  id: FileEntryId,
+  missingPath?: ExternalFileEntry['externalPath']
+): Promise<ExternalFileEntry | undefined> {
+  const result = deps.fileEntryService.withWriteTx((tx) => {
+    const entry = deps.fileEntryService.getByIdTx(tx, id)
+    const operation = 'remove file from library'
+    if (entry.origin !== 'external') {
+      throw DataApiErrorFactory.invalidOperation(operation, `File entry ${id} must be an external file`)
+    }
+    if (missingPath !== undefined && entry.externalPath !== missingPath) {
+      throw DataApiErrorFactory.invalidOperation(operation, `File entry ${id} changed during removal`)
+    }
+    if (missingPath !== undefined || deps.fileRefService.countPersistentRefsByEntryIdTx(tx, id) > 0) {
+      if (deps.fileRefService.hasProtectedRefsForMissingExternalEntryTx(tx, id)) {
+        throw DataApiErrorFactory.invalidOperation(operation, `File entry ${id} is still referenced`)
+      }
+      if (missingPath === undefined) return { kind: 'check-path' as const, entry }
+    }
+    deps.fileEntryService.deleteTx(tx, id)
+    return { kind: 'removed' as const, entry }
+  })
+  if (result.kind === 'check-path') return result.entry
+  await cleanupDeletedEntry(deps, result.entry)
+  return undefined
 }
 
 function aggregateWriteTx<T>(

@@ -14,6 +14,7 @@ const QUICK_PANEL_KBD_CLASS =
 export interface QuickPanelRowData {
   id?: string
   label: ReactNode | string
+  shortcut?: string
   description?: ReactNode | string
   tooltip?: ReactNode | string
   /** In-row element used as the controlled Tooltip trigger. */
@@ -289,7 +290,7 @@ export function QuickPanelRow<T extends QuickPanelRowData>({
       aria-pressed={!isReadOnlyLocked && item.isSelected !== undefined ? selected : undefined}
       tabIndex={isUnavailable ? -1 : 0}
       className={cn(
-        'mx-[5px] mb-px flex items-center justify-between gap-3 rounded-md px-2 py-1 transition-colors duration-100',
+        'mx-[5px] mb-px flex items-center justify-between gap-3 rounded-md px-2 py-1 transition-[color] duration-100',
         isReadOnlyLocked ? 'cursor-default' : item.disabled ? 'cursor-not-allowed opacity-40' : 'cursor-pointer',
         // Selection is marked by the check suffix alone: bg-accent and bg-muted share the same
         // token value, so a selected tint would read as a second keyboard cursor on the row.
@@ -318,6 +319,7 @@ export function QuickPanelRow<T extends QuickPanelRowData>({
           </span>
         ) : null}
         <span className="min-w-0 flex-1 truncate text-[13px] leading-4">{item.label}</span>
+        {item.shortcut ? <Kbd className={cn(QUICK_PANEL_KBD_CLASS, 'shrink-0')}>{item.shortcut}</Kbd> : null}
       </div>
       <div
         className={cn(

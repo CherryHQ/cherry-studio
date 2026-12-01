@@ -4,13 +4,18 @@ import {
   imageParamsSchema,
   resolveImageCapability
 } from '@cherrystudio/provider-registry'
-import { FILE_TYPE, type FileMetadata } from '@renderer/types/file'
+import type { FileMetadata } from '@renderer/types/file'
+import { normalizeImageSize } from '@shared/ai/imageSize'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
+import { isSeedream5xTargetModel, sanitizeSeedreamImageParams } from '@shared/ai/seedreamImageContract'
 import type { ImageGenerationSupport } from '@shared/data/types/model'
+import { FILE_TYPE } from '@shared/types/file'
 import { getFileTypeByExt } from '@shared/utils/file'
 
 import { optionalFiniteNumber } from '../form/fieldValue'
 import { imageGenerationToFields } from '../form/imageGenerationToFields'
+import { validateSeedreamPaintingParams } from '../utils/validateSeedreamPaintingParams'
+import { validateSeedreamPaintingProvider } from '../utils/validateSeedreamPaintingProvider'
 import { generatePainting } from './generatePainting'
 import type { GenerateInput } from './types/generateInput'
 
@@ -29,6 +34,8 @@ export async function canonicalGenerate(
   { support, operation = 'generate' }: { support?: ImageGenerationSupport; operation?: ImageOperation } = {}
 ): Promise<FileMetadata[]> {
   if (!painting.model) throw createPaintingGenerateError('MISSING_REQUIRED_FIELDS')
+  validateSeedreamPaintingProvider(painting.model, provider)
+  validateSeedreamPaintingParams(painting)
   const inputFiles = (painting.inputFiles ?? []).filter(
     (entry) => getFileTypeByExt(entry.ext ?? '') === FILE_TYPE.IMAGE
   )
@@ -53,6 +60,15 @@ export async function canonicalGenerate(
     if (value === '' || value === null || value === undefined) delete source[key]
   }
   const items = imageGenerationToFields(support, { operation, hasImages })
+  const supports = resolution.kind === 'supported' ? resolution.capability.supports : undefined
+  const format = supports?.outputFormat
+  if (source.outputFormat === 'gif' && format?.type === 'enum' && !format.options.includes('gif')) {
+    delete source.outputFormat
+    delete source.frameCount
+    delete source.frameDurationMs
+  }
+  const customSize = supports?.customSize
+  const pairedKey = customSize?.type === 'size' ? (customSize.pairedEnumKey ?? 'size') : 'size'
   if (resolution.kind === 'supported') {
     for (const key of Object.keys(source)) {
       if (!(key in resolution.capability.supports)) delete source[key]
@@ -63,7 +79,8 @@ export async function canonicalGenerate(
   }
   delete source.customSize_width
   delete source.customSize_height
-  if (source.size === 'custom') {
+  if (rawParams[pairedKey] === 'custom') {
+    delete source[pairedKey]
     const width = optionalFiniteNumber(rawParams.customSize_width)
     const height = optionalFiniteNumber(rawParams.customSize_height)
     if (
@@ -78,6 +95,10 @@ export async function canonicalGenerate(
     }
     source.size = `${width}x${height}`
   }
+  if (typeof source.size === 'string') {
+    source.size = normalizeImageSize(source.size) ?? source.size
+  }
+  if (source.outputFormat === 'gif' && supports?.frameCount) source.size = 'auto'
   const schema =
     resolution.kind === 'supported' ? buildImageRequestParamsSchema(resolution.capability) : imageParamsSchema.strict()
   const parsed = schema.safeParse(source)
@@ -100,7 +121,8 @@ export async function canonicalGenerate(
     modelId: painting.model,
     prompt,
     operation,
-    paramValues: parsed.data,
+    requestTimeoutMs: painting.requestTimeoutMs,
+    paramValues: isSeedream5xTargetModel(painting.model) ? sanitizeSeedreamImageParams(parsed.data) : parsed.data,
     inputImages
   })
 }

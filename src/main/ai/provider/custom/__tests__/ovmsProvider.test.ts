@@ -30,7 +30,7 @@ describe('createOvmsProvider', () => {
 
   it('languageModel uses "ovms.chat" at chat baseURL', () => {
     const provider = createOvmsProvider({ baseURL: 'http://localhost:8000/v3' })
-    expect((provider.languageModel('llama') as unknown as { provider: string }).provider).toBe('ovms.chat')
+    provider.languageModel('llama')
 
     const [, config] = ChatCtor.mock.calls[0]
     expect(config.url({ path: '/chat/completions', modelId: 'llama' })).toBe(
@@ -43,10 +43,5 @@ describe('createOvmsProvider', () => {
     provider.languageModel('llama')
     const headers = ChatCtor.mock.calls[0][1].headers()
     expect(headers.Authorization).toBeUndefined()
-  })
-
-  it('embeddingModel uses "ovms.embedding"', () => {
-    const provider = createOvmsProvider({ baseURL: 'http://localhost:8000/v3' })
-    expect((provider.embeddingModel('e') as unknown as { provider: string }).provider).toBe('ovms.embedding')
   })
 })

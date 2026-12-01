@@ -109,6 +109,7 @@ export interface ImageGenerationSubmitInput<P = VendorBag> {
   mask: ImageModelV3CallOptions['mask']
   modelDescriptor?: ImageTransportDescriptor
   paramValues: P & Pick<ParamValues, NativeParamKey>
+  requestTimeoutMs?: number
   headers?: Record<string, string | undefined>
   signal?: AbortSignal
 }

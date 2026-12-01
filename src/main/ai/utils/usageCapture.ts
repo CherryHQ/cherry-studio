@@ -1,3 +1,4 @@
+import { application } from '@application'
 import type { RuntimeProviderCallEvent, RuntimeProviderCallHandler } from '@cherrystudio/ai-core'
 import {
   type AiUsageCaptureContext,
@@ -6,9 +7,26 @@ import {
   type MessageRef,
   type SourceSnapshot
 } from '@data/services/AiUsageRecordService'
+import {
+  CHERRY_CLOUD_PROVIDER_ID,
+  isManagedCherryAiProviderId,
+  isManagedCherryCloudModel
+} from '@shared/data/presets/cherryai'
 import { type AiUsagePricingSnapshot, AiUsagePricingSnapshotSchema } from '@shared/data/types/aiUsageRecord'
-import type { Currency, Model, RuntimeModelPricing } from '@shared/data/types/model'
+import {
+  createUniqueModelId,
+  type Currency,
+  type Model,
+  type RuntimeModelPricing,
+  parseUniqueModelId
+} from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import type { ProviderBilling } from '@shared/data/types/providerBilling'
+import { resolveProviderBilling } from '@shared/utils/providerBilling'
+import { getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
+import { createAiUsagePricingSnapshot as buildPricingSnapshot, hasFreeVariantModelId } from '@shared/utils/usagePricing'
+
+import { resolveEffectiveEndpoint } from '../provider/endpoint'
 
 export interface CreateAiUsageCaptureContextInput {
   providerId: string
@@ -17,12 +35,58 @@ export interface CreateAiUsageCaptureContextInput {
   modelName?: string | null
   pricing?: RuntimeModelPricing | null
   pricingSnapshot?: AiUsagePricingSnapshot | null
+  isFreeQuota?: boolean
   trustProviderReportedCost?: boolean
   reportedCostCurrency?: Currency | null
   credentialReceipt?: AiUsageCredentialReceipt
   source?: SourceSnapshot | null
   messageRef?: MessageRef | null
   capturedAt?: string
+  billing?: ProviderBilling
+  billingModelId?: string
+  invocationStartedAt?: Date | null
+}
+
+/**
+ * Resolve at invocation capture time whether the call runs on a free channel/quota.
+ * Returns `undefined` for ordinary non-free models so regular pricing snapshots stay unchanged.
+ */
+export function resolveUsageFreeQuota(input: {
+  providerId: string
+  modelId: string
+  hasCustomPricing?: boolean
+}): boolean | undefined {
+  if (isManagedCherryAiProviderId(input.providerId)) {
+    return true
+  }
+
+  if (isManagedCherryCloudModel(input.providerId)) {
+    try {
+      const modelsFact = application.get('CherryCloudService').getAccountReceipt().models
+      if (modelsFact && modelsFact.freshness !== 'unknown') {
+        const uniqueModelId = createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, input.modelId)
+        if (modelsFact.value.freeModelIds.includes(uniqueModelId)) {
+          return true
+        }
+        if (
+          modelsFact.value.entitledModelIds.includes(uniqueModelId) ||
+          modelsFact.value.catalogModelIds?.includes(uniqueModelId)
+        ) {
+          return hasFreeVariantModelId(input.modelId) ? false : undefined
+        }
+      }
+    } catch {
+      // CherryCloudService may be unavailable in isolated unit tests; fall back to variant check.
+    }
+
+    return !input.hasCustomPricing && hasFreeVariantModelId(input.modelId) ? true : undefined
+  }
+
+  if (hasFreeVariantModelId(input.modelId)) {
+    return input.hasCustomPricing ? false : true
+  }
+
+  return undefined
 }
 
 export function createModelUsageCaptureContext(input: {
@@ -32,19 +96,33 @@ export function createModelUsageCaptureContext(input: {
   credentialReceipt: Parameters<typeof createAiUsageCaptureContext>[0]['credentialReceipt']
   source?: SourceSnapshot | null
   messageRef?: MessageRef | null
-}): AiUsageCaptureContext {
-  return createAiUsageCaptureContext({
-    providerId: input.provider.id,
-    providerName: input.provider.name,
-    modelId: input.sdkModelId,
-    modelName: input.model.name,
-    pricing: input.model.pricing,
-    trustProviderReportedCost: input.provider.reportsActualCost,
-    reportedCostCurrency: input.provider.reportedCostCurrency,
-    credentialReceipt: input.credentialReceipt,
-    source: input.source,
-    messageRef: input.messageRef
-  })
+}): () => AiUsageCaptureContext {
+  return () =>
+    createAiUsageCaptureContext({
+      providerId: input.provider.id,
+      providerName: input.provider.name,
+      modelId: input.sdkModelId,
+      modelName: input.model.name,
+      pricing: input.model.pricing,
+      billing:
+        input.provider.settings.billing ??
+        getDefaultProviderBilling(
+          input.provider,
+          input.model,
+          resolveEffectiveEndpoint(input.provider, input.model).baseUrl
+        ),
+      billingModelId: parseUniqueModelId(input.model.id).modelId,
+      isFreeQuota: resolveUsageFreeQuota({
+        providerId: input.provider.id,
+        modelId: parseUniqueModelId(input.model.id).modelId,
+        hasCustomPricing: input.model.hasCustomPricing
+      }),
+      trustProviderReportedCost: input.provider.reportsActualCost,
+      reportedCostCurrency: input.provider.reportedCostCurrency,
+      credentialReceipt: input.credentialReceipt,
+      source: input.source,
+      messageRef: input.messageRef
+    })
 }
 
 export function createProviderCallHandler(context: AiUsageCaptureContext): RuntimeProviderCallHandler {
@@ -80,70 +158,15 @@ function deepFreeze<T>(value: T): Readonly<T> {
 }
 
 function cloneAndFreeze<T>(value: T): Readonly<T> {
+  // oxlint-disable-next-line no-restricted-globals -- Freeze one invocation receipt after a single ownership copy of its nested inputs.
   return deepFreeze(structuredClone(value))
 }
 
-function pricingCurrency(pricing: RuntimeModelPricing): AiUsagePricingSnapshot['currency'] | undefined {
-  const tokenRates = [
-    pricing.input,
-    pricing.output,
-    pricing.cacheRead,
-    pricing.cacheWrite,
-    ...(pricing.inputTokenTiers ?? []).flatMap((tier) => [tier.input, tier.output, tier.cacheRead, tier.cacheWrite])
-  ].filter((rate) => rate !== undefined)
-  const explicitCurrencies = tokenRates
-    .map((rate) => rate.currency)
-    .filter((currency): currency is AiUsagePricingSnapshot['currency'] => currency !== undefined)
-  if (explicitCurrencies.length === 0) return undefined
-  if (explicitCurrencies.some((currency) => currency !== explicitCurrencies[0])) return undefined
-  return explicitCurrencies[0]
-}
-
 export function createAiUsagePricingSnapshot(
-  pricing: RuntimeModelPricing | null | undefined,
-  capturedAt = new Date().toISOString()
+  ...args: Parameters<typeof buildPricingSnapshot>
 ): AiUsagePricingSnapshot | null {
-  if (!pricing) return null
-  const currency = pricingCurrency(pricing)
-  if (!currency) return null
-
-  const snapshot = {
-    currency,
-    ...(pricing.input?.perMillionTokens != null ? { inputPerMillionTokens: pricing.input.perMillionTokens } : {}),
-    ...(pricing.output?.perMillionTokens != null ? { outputPerMillionTokens: pricing.output.perMillionTokens } : {}),
-    ...(pricing.cacheRead?.perMillionTokens != null
-      ? { cacheReadPerMillionTokens: pricing.cacheRead.perMillionTokens }
-      : {}),
-    ...(pricing.cacheWrite?.perMillionTokens != null
-      ? { cacheWritePerMillionTokens: pricing.cacheWrite.perMillionTokens }
-      : {}),
-    ...(pricing.inputTokenTiers?.length
-      ? {
-          inputTokenTiers: pricing.inputTokenTiers.map((tier) => ({
-            minInputTokens: tier.minInputTokens,
-            ...(tier.input.perMillionTokens != null ? { inputPerMillionTokens: tier.input.perMillionTokens } : {}),
-            ...(tier.output.perMillionTokens != null ? { outputPerMillionTokens: tier.output.perMillionTokens } : {}),
-            ...(tier.cacheRead?.perMillionTokens != null
-              ? { cacheReadPerMillionTokens: tier.cacheRead.perMillionTokens }
-              : {}),
-            ...(tier.cacheWrite?.perMillionTokens != null
-              ? { cacheWritePerMillionTokens: tier.cacheWrite.perMillionTokens }
-              : {})
-          }))
-        }
-      : {}),
-    ...(pricing.perImage
-      ? {
-          perImage: {
-            price: pricing.perImage.price,
-            unit: pricing.perImage.unit ?? 'image'
-          }
-        }
-      : {}),
-    capturedAt
-  }
-  const parsed = AiUsagePricingSnapshotSchema.safeParse(snapshot)
-  return parsed.success ? cloneAndFreeze(parsed.data) : null
+  const snapshot = buildPricingSnapshot(...args)
+  return snapshot ? cloneAndFreeze(snapshot) : null
 }
 
 /**
@@ -152,6 +175,15 @@ export function createAiUsagePricingSnapshot(
  * provider, model, source, or rotation state.
  */
 export function createAiUsageCaptureContext(input: CreateAiUsageCaptureContextInput): AiUsageCaptureContext {
+  const resolved = resolveProviderBilling(
+    input.pricing,
+    input.billing,
+    input.billingModelId ?? input.modelId,
+    input.invocationStartedAt === undefined ? new Date(input.capturedAt ?? Date.now()) : input.invocationStartedAt
+  )
+  const pricing = buildPricingSnapshot(resolved.pricing, input.capturedAt)
+  if (pricing && resolved.billing) pricing.billing = resolved.billing
+  if (pricing && input.isFreeQuota !== undefined) pricing.isFreeQuota = input.isFreeQuota
   return cloneAndFreeze({
     providerId: input.providerId,
     providerName: input.providerName ?? null,
@@ -159,18 +191,17 @@ export function createAiUsageCaptureContext(input: CreateAiUsageCaptureContextIn
     modelName: input.modelName ?? null,
     pricingSnapshot:
       input.pricingSnapshot === undefined
-        ? createAiUsagePricingSnapshot(input.pricing, input.capturedAt)
+        ? pricing
         : input.pricingSnapshot === null
           ? null
           : (() => {
               const parsed = AiUsagePricingSnapshotSchema.safeParse(input.pricingSnapshot)
-              return parsed.success ? cloneAndFreeze(parsed.data) : null
+              return parsed.success ? parsed.data : null
             })(),
     trustProviderReportedCost: input.trustProviderReportedCost === true,
     reportedCostCurrency: input.reportedCostCurrency ?? null,
-    credentialReceipt: cloneAndFreeze(input.credentialReceipt ?? { attribution: 'unknown' }),
-    source: input.source === undefined ? null : input.source === null ? null : cloneAndFreeze(input.source),
-    messageRef:
-      input.messageRef === undefined ? null : input.messageRef === null ? null : cloneAndFreeze(input.messageRef)
+    credentialReceipt: input.credentialReceipt ?? { attribution: 'unknown' },
+    source: input.source ?? null,
+    messageRef: input.messageRef ?? null
   })
 }

@@ -1,10 +1,11 @@
 import { createJsonResponseHandler, type FetchFunction, getFromApi, postJsonToApi } from '@ai-sdk/provider-utils'
+import { Agent } from 'undici'
 import * as z from 'zod'
 
-import { DEFAULT_TIMEOUT } from '@main/ai/constants'
 import { resolveImageRequestSize } from '@main/ai/utils/aiSdkNativeBindings'
 import type { VendorBag } from '@main/ai/utils/imageOptions'
 
+import { DEFAULT_IMAGE_REQUEST_TIMEOUT_MS } from '../imageGenerationModel'
 import type { ImageGenerationSubmitInput, ImageTransportDescriptor } from '../imageTransport'
 import {
   ADAPTIVE_IMAGE_POLL_POLICY,
@@ -65,6 +66,9 @@ export type PpioModelDescriptor = ImageTransportDescriptor
 /** Canonical vendor parameters; native fields come from the submit input. */
 export type PpioBag = Pick<VendorBag, 'promptEnhancement' | 'addWatermark' | 'outputFormat'>
 
+// The default Node fetch limits response headers before some sync image requests complete.
+const longRunningDispatcher = new Agent({ headersTimeout: 15 * 60_000, bodyTimeout: 15 * 60_000 })
+
 export interface PpioTransportSettings {
   modelDescriptor: PpioModelDescriptor
   apiKey: string
@@ -92,7 +96,12 @@ class PpioTransport implements TaskImageGenerationTransport<PpioBag> {
     this.apiKey = settings.apiKey
     this.baseURL = settings.baseURL || DEFAULT_PPIO_BASE_URL
     this.headers = settings.headers
-    this.fetch = settings.fetch
+    this.fetch =
+      settings.fetch ??
+      ((input, init) => {
+        const options = { ...init, dispatcher: longRunningDispatcher }
+        return fetch(input, options)
+      })
     this.modelDescriptor = { ...settings.modelDescriptor }
     const protocol = resolvePpioImageProtocol(settings.modelDescriptor.endpoint)
     if (!protocol) throw new Error(`Unsupported PPIO image endpoint: ${settings.modelDescriptor.endpoint}`)
@@ -111,7 +120,7 @@ class PpioTransport implements TaskImageGenerationTransport<PpioBag> {
 
     if (descriptor.isSync) {
       const result = await withImageTransportRequestTimeout(
-        { url, timeoutMs: DEFAULT_TIMEOUT, signal: input.signal },
+        { url, timeoutMs: input.requestTimeoutMs ?? DEFAULT_IMAGE_REQUEST_TIMEOUT_MS, signal: input.signal },
         (signal) =>
           postJsonToApi({
             url,
@@ -126,16 +135,18 @@ class PpioTransport implements TaskImageGenerationTransport<PpioBag> {
       return completedImageTransportSubmission(result.value.images, 'PPIO')
     }
 
-    const result = await withImageTransportRequestTimeout({ url, timeoutMs: 120_000, signal: input.signal }, (signal) =>
-      postJsonToApi({
-        url,
-        headers,
-        body: requestParams,
-        abortSignal: signal,
-        fetch: this.fetch,
-        failedResponseHandler: createImageTransportErrorResponseHandler('PPIO API error'),
-        successfulResponseHandler: createJsonResponseHandler(ppioSubmitResultSchema)
-      })
+    const result = await withImageTransportRequestTimeout(
+      { url, timeoutMs: input.requestTimeoutMs ?? DEFAULT_IMAGE_REQUEST_TIMEOUT_MS, signal: input.signal },
+      (signal) =>
+        postJsonToApi({
+          url,
+          headers,
+          body: requestParams,
+          abortSignal: signal,
+          fetch: this.fetch,
+          failedResponseHandler: createImageTransportErrorResponseHandler('PPIO API error'),
+          successfulResponseHandler: createJsonResponseHandler(ppioSubmitResultSchema)
+        })
     )
     return submittedImageTransportSubmission(result.value.task_id, 'PPIO')
   }

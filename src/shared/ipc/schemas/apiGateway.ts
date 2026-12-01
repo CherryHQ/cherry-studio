@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import { remoteCapabilitiesSchema } from '@cherrystudio/remote-protocol'
+import { directEndpointSchema, remoteCapabilitiesSchema } from '@cherrystudio/remote-protocol'
 import type { ApiGatewayStatusResult, ApiGatewayStopResult } from '@shared/types/apiGateway'
 
 import { defineRoute } from '../define'
@@ -15,7 +15,7 @@ const statusResultSchema: z.ZodType<ApiGatewayStatusResult> = z.union([
 ])
 
 const stopResultSchema: z.ZodType<ApiGatewayStopResult> = z.union([
-  z.object({ success: z.literal(true), outcome: z.enum(['stopped', 'deferred']) }),
+  z.object({ success: z.literal(true), outcome: z.literal('stopped') }),
   z.object({ success: z.literal(false), error: z.string() })
 ])
 
@@ -24,9 +24,17 @@ export const apiGatewayRequestSchemas = {
   'api_gateway.stop': defineRoute({ input: z.void(), output: stopResultSchema }),
   'api_gateway.restart': defineRoute({ input: z.void(), output: statusResultSchema }),
   'api_gateway.lan.set_enabled': defineRoute({ input: z.object({ enabled: z.boolean() }), output: z.void() }),
+  'api_gateway.lan_http.set_enabled': defineRoute({ input: z.object({ enabled: z.boolean() }), output: z.void() }),
+  'api_gateway.lan_http.addresses': defineRoute({ input: z.void(), output: z.array(z.string()) }),
+  'api_gateway.models': defineRoute({
+    input: z.void(),
+    output: z.array(z.object({ id: z.string(), owned_by: z.string(), name: z.string() }))
+  }),
   'api_gateway.remote.create_invitation': defineRoute({
     input: z.void(),
     output: z.object({
+      advertisedEndpoint: directEndpointSchema.nullable(),
+      endpoints: z.array(directEndpointSchema).max(32),
       invitationId: z.string(),
       invitationSecret: z.string(),
       desktopIdentity: z.string(),
@@ -59,8 +67,5 @@ export const apiGatewayRequestSchemas = {
 
 // ── Event: main→renderer pushes (pure types, never parsed) ──
 export type ApiGatewayEventSchemas = {
-  // An agent session could not connect because its model must be bridged through the gateway,
-  // which the user keeps disabled. Broadcast; the owning session's UI filters by `sessionId`.
-  'api_gateway.required': { sessionId: string }
   'api_gateway.remote.pairing_changed': void
 }

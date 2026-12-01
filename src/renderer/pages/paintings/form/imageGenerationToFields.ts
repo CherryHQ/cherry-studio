@@ -26,6 +26,9 @@ const KEY_LABELS: Record<CanonicalParamKey, { title: string; tooltip?: string }>
   addWatermark: { title: 'paintings.watermark' },
   outputFormat: { title: 'paintings.ppio.output_format' },
   outputCompression: { title: 'paintings.output_compression' },
+  complexity: { title: 'paintings.complexity' },
+  frameCount: { title: 'paintings.frame_count', tooltip: 'paintings.gif_size_tip' },
+  frameDurationMs: { title: 'paintings.frame_duration_ms' },
   quality: { title: 'paintings.quality' },
   resolution: { title: 'paintings.image.size' },
   moderation: { title: 'paintings.moderation' },
@@ -78,6 +81,11 @@ const OPTION_LABELS: Partial<Record<CanonicalParamKey, Record<string, string>>> 
   size: SIZE_AUTO_OPTION,
   aspectRatio: SIZE_AUTO_OPTION,
   imageResolution: SIZE_AUTO_OPTION,
+  complexity: {
+    low: 'paintings.quality_options.low',
+    medium: 'paintings.quality_options.medium',
+    high: 'paintings.quality_options.high'
+  },
   quality: {
     auto: 'paintings.quality_options.auto',
     low: 'paintings.quality_options.low',
@@ -244,7 +252,15 @@ export function imageGenerationToFields(
   const items: BaseConfigItem[] = []
   for (const [key, spec] of Object.entries(supports)) {
     const item = specToField(key, spec, supports)
-    if (item) items.push(item)
+    if (item) {
+      if (key === 'size' && supports.frameCount) {
+        item.condition = (params) => params.outputFormat !== 'gif'
+      }
+      if (key === 'frameCount' || key === 'frameDurationMs') {
+        item.condition = (params) => params.outputFormat === 'gif'
+      }
+      items.push(item)
+    }
   }
   return items
 }

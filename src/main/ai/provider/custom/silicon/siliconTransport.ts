@@ -40,7 +40,9 @@ class SiliconTransport implements ImmediateImageGenerationTransport<VendorBag> {
   }
 
   async submit(input: ImageGenerationSubmitInput<VendorBag>) {
-    const size = resolveImageRequestSize(input.paramValues.size)
+    const size =
+      resolveImageRequestSize(input.paramValues.size) ??
+      (input.modelId === 'OpenMOSS-Team/MOSS-Image' ? '1024x1024' : undefined)
     const numImages = input.paramValues.numImages ?? 1
     const limits = siliconImageLimits(input.modelId)
     if ((input.files?.length ?? 0) > limits.inputs)

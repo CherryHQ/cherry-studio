@@ -53,6 +53,7 @@ export default function ComposerDockTransitionFrame({
 }: ComposerDockTransitionFrameProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLDivElement>(null)
+  const hasMeasuredInsetsRef = useRef(false)
   const [bottomOverlayInsets, setBottomOverlayInsets] = useState<ChatBottomOverlayInsets | null>(null)
   const [composerInlineInsets, setComposerInlineInsets] = useState<ComposerInlineInsets>(ZERO_COMPOSER_INLINE_INSETS)
   const isDocked = placement === 'docked'
@@ -75,9 +76,11 @@ export default function ComposerDockTransitionFrame({
     if (!node) return
     let observer: ResizeObserver | null = null
     let observedInsetTarget: HTMLElement | null = null
+    let rafId = 0
 
     const updateInset = () => {
       if (!isDocked || !hasComposer) {
+        hasMeasuredInsetsRef.current = false
         setBottomOverlayInsets(null)
         setComposerInlineInsets((current) =>
           current.left === 0 && current.right === 0 ? current : ZERO_COMPOSER_INLINE_INSETS
@@ -92,6 +95,7 @@ export default function ComposerDockTransitionFrame({
       }
       const root = rootRef.current
       if (!insetTarget || !root) {
+        hasMeasuredInsetsRef.current = false
         setBottomOverlayInsets(null)
         setComposerInlineInsets((current) =>
           current.left === 0 && current.right === 0 ? current : ZERO_COMPOSER_INLINE_INSETS
@@ -104,6 +108,7 @@ export default function ComposerDockTransitionFrame({
       // list's bottom margin to the full stage height and collapse the list to
       // zero height, so keep the last good insets until the composer lays out.
       if (insetTargetRect.width === 0 && insetTargetRect.height === 0) return
+      hasMeasuredInsetsRef.current = true
       const composerRect = node.getBoundingClientRect()
       const rootRect = root.getBoundingClientRect()
       const scroller = root.querySelector<HTMLElement>('[data-message-virtual-list-scroller]')
@@ -129,18 +134,36 @@ export default function ComposerDockTransitionFrame({
           : nextComposerInlineInsets
       )
     }
-    updateInset()
 
-    if (typeof ResizeObserver === 'undefined') return
+    const scheduleUpdateInset = () => {
+      if (rafId !== 0) return
+      rafId = requestAnimationFrame(() => {
+        rafId = 0
+        updateInset()
+      })
+    }
 
-    observer = new ResizeObserver(updateInset)
-    if (rootRef.current) observer.observe(rootRef.current)
-    observer.observe(node)
-    const scroller = rootRef.current?.querySelector<HTMLElement>('[data-message-virtual-list-scroller]')
-    if (scroller) observer.observe(scroller)
-    updateInset()
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(scheduleUpdateInset)
+      if (rootRef.current) observer.observe(rootRef.current)
+      observer.observe(node)
+      const scroller = rootRef.current?.querySelector<HTMLElement>('[data-message-virtual-list-scroller]')
+      if (scroller) observer.observe(scroller)
+      const initialInsetTarget = isDocked && hasComposer ? findComposerViewportInsetTarget(node) : null
+      if (initialInsetTarget) {
+        observer.observe(initialInsetTarget)
+        observedInsetTarget = initialInsetTarget
+      }
+    }
 
-    const mutationObserver = typeof MutationObserver === 'undefined' ? null : new MutationObserver(updateInset)
+    // Reuse prior inset measurements on Activity reappear and refresh in rAF instead of blocking commit.
+    if (!isDocked || !hasComposer || !hasMeasuredInsetsRef.current) {
+      updateInset()
+    } else {
+      scheduleUpdateInset()
+    }
+
+    const mutationObserver = typeof MutationObserver === 'undefined' ? null : new MutationObserver(scheduleUpdateInset)
     mutationObserver?.observe(node, {
       attributes: true,
       attributeFilter: ['data-composer-active-layer', 'data-composer-active-override'],
@@ -148,13 +171,17 @@ export default function ComposerDockTransitionFrame({
     })
 
     return () => {
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId)
+        rafId = 0
+      }
       mutationObserver?.disconnect()
       observer?.disconnect()
     }
   }, [hasComposer, isDocked])
 
   return (
-    <div ref={rootRef} className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+    <div ref={rootRef} data-composer-stage="" className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       <ChatBottomOverlayInsetProvider value={bottomOverlayInsets}>
         <div
           className={cn('flex h-full min-h-0 flex-1 flex-col overflow-hidden', !mainVisible && 'pointer-events-none')}
@@ -177,12 +204,14 @@ export default function ComposerDockTransitionFrame({
           // The whole dock stack stays click-through: the layer, the wrapper, and
           // any width-capped centering inside the composer all span or flank the
           // pane, so pointer events are re-enabled only by the composer content
-          // roots (ComposerSurface's NarrowLayout and the override composers).
+          // roots inside the width-capped layouts and in the override composers.
           'pointer-events-none absolute inset-x-0 w-full',
           composerElevated ? 'z-50' : 'z-10',
-          isDocked ? 'bottom-0' : 'top-0 bottom-0 flex items-center pb-[12vh] has-[.inputbar-container.expanded]:pb-0'
+          isDocked
+            ? 'bottom-0'
+            : "top-0 bottom-0 flex flex-col before:min-h-0 before:flex-1 before:content-[''] after:min-h-0 after:flex-1 after:basis-[12vh] after:content-['']"
         )}>
-        <div className="w-full">
+        <div className="w-full shrink-0">
           <div
             ref={composerRef}
             data-composer-dock-surface=""

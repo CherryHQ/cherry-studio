@@ -112,6 +112,7 @@ async function buildSubmitInput(
     files,
     mask,
     modelDescriptor: input.target.modelDescriptor,
+    requestTimeoutMs: input.requestTimeoutMs,
     paramValues: input.paramValues,
     headers: {},
     signal

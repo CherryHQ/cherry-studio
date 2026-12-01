@@ -1,3 +1,4 @@
+import { defineImageGeneration } from '../utils/defineImageGeneration'
 import { defineCreator } from './types'
 
 export default defineCreator({
@@ -318,6 +319,35 @@ export default defineCreator({
       capabilities: ['embedding'],
       inputModalities: ['text'],
       outputModalities: ['vector']
+    },
+    {
+      id: 'doubao-seedream-5-5',
+      name: 'Doubao Seedream 5.5',
+      capabilities: ['image-generation'],
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      imageGeneration: defineImageGeneration({
+        generate: {
+          maxInputImages: 10,
+          supports: {
+            addWatermark: { default: false, type: 'switch' },
+            background: { default: 'auto', options: ['auto', 'transparent', 'opaque'], type: 'enum' },
+            customSize: { type: 'size', pairedEnumKey: 'imageResolution', minSide: 240, maxSide: 8601 },
+            imageResolution: { type: 'enum', options: ['1K', '1.5K', '2K'], default: '1K', render: 'chips' },
+            outputFormat: { default: 'jpeg', options: ['jpeg', 'png'], type: 'enum' }
+          }
+        },
+        edit: {
+          maxInputImages: 10,
+          supports: {
+            addWatermark: { default: false, type: 'switch' },
+            background: { default: 'auto', options: ['auto', 'transparent', 'opaque'], type: 'enum' },
+            customSize: { type: 'size', pairedEnumKey: 'imageResolution', minSide: 240, maxSide: 8601 },
+            imageResolution: { type: 'enum', options: ['1K', '1.5K', '2K'], default: '1K', render: 'chips' },
+            outputFormat: { default: 'jpeg', options: ['jpeg', 'png'], type: 'enum' }
+          }
+        }
+      })
     },
     {
       id: 'doubao-seedream-5-0-pro',

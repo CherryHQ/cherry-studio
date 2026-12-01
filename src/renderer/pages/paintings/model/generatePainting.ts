@@ -19,6 +19,7 @@ export interface GeneratePaintingOptions {
   readonly prompt: string
   /** Business operation, independent of input images. */
   readonly operation: ImageOperation
+  readonly requestTimeoutMs?: number
   /** Canonical values; only the terminal adapter maps them to vendor fields. */
   readonly paramValues: ParamValues
   /** Attached input images, already encoded as `data:` URL strings. */
@@ -43,6 +44,7 @@ export function generatePainting(opts: GeneratePaintingOptions): Promise<FileMet
           uniqueModelId: `${opts.provider.id}::${opts.modelId}`,
           prompt: opts.prompt,
           operation: opts.operation,
+          requestTimeoutMs: opts.requestTimeoutMs,
           paramValues: opts.paramValues,
           ...(opts.inputImages && opts.inputImages.length > 0 && { inputImages: opts.inputImages })
         }

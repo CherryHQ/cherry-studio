@@ -8,12 +8,12 @@ import {
 
 import models from '../../../../../packages/provider-registry/data/models.json'
 import providerModels from '../../../../../packages/provider-registry/data/provider-models.json'
-import { captureImageRequest } from '../custom/__tests__/boundary/captureRequest'
+import { captureImageWithFetch } from '../custom/__tests__/boundary/captureRequest'
 import { imageTransportDescriptorFor } from '../custom/imageTransport'
 import { createNativeImageTransport, resolveNativeImageTarget } from '../custom/imageTransportRegistry'
 import { imageCapabilityCases } from './imageCatalogFixtures'
 
-const nativeProviders = new Set(['ppio', 'dashscope', 'tokenhub', 'modelscope'])
+const nativeProviders = new Set(['ppio', 'dashscope', 'qwencloud', 'tokenhub', 'modelscope'])
 const settings = { apiKey: 'test', baseURL: 'https://example.invalid', imageBaseURL: 'https://example.invalid' }
 const presetById = new Map(models.models.map((model) => [model.id, model]))
 const declarations = providerModels.overrides.flatMap((override) => {
@@ -46,21 +46,31 @@ describe('every served native image operation is executable', () => {
       const resolution = resolveNativeImageTarget(providerId, modelId, descriptor)
       expect(resolution.kind).toBe('custom')
       if (resolution.kind !== 'custom') throw new Error(`Unexecutable registry operation: ${providerId}/${modelId}`)
-      const transport = await createNativeImageTransport({
-        ...resolution.target,
-        settings
-      })
-      const request = await captureImageRequest(transport, {
-        modelId,
-        modelDescriptor: descriptor,
-        prompt: 'a cat',
-
-        files: Array.from({ length: inputCount }, () => ({
-          type: 'url' as const,
-          url: 'https://images.example/input.png'
-        })),
-        mask: undefined,
-        paramValues: { numImages: 1, size: undefined, seed: undefined }
+      const url = 'https://images.example/result.png'
+      const body = {
+        task_id: 'accepted',
+        output: {
+          task_id: 'accepted',
+          results: [{ url }],
+          image_url: url,
+          choices: [{ message: { content: [{ image: url }] } }]
+        },
+        images: [url],
+        data: [{ url }]
+      }
+      const request = await captureImageWithFetch(body, async (fetch) => {
+        const transport = await createNativeImageTransport({ ...resolution.target, settings: { ...settings, fetch } })
+        await transport.submit({
+          modelId,
+          modelDescriptor: descriptor,
+          prompt: 'a cat',
+          files: Array.from({ length: inputCount }, () => ({
+            type: 'url' as const,
+            url: 'https://images.example/input.png'
+          })),
+          mask: undefined,
+          paramValues: { numImages: 1, sourceLang: 'auto', targetLang: 'en', function: 'description_edit' }
+        })
       })
       expect(request.url).toBe(`https://example.invalid${descriptor ? descriptor.endpoint : '/v1/images/generations'}`)
       expect(request.method).toBe('POST')

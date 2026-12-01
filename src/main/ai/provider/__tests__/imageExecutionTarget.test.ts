@@ -86,7 +86,7 @@ describe('image execution target', () => {
       }
     })
     const provider = makeProvider({ id: 'private-modelscope', presetProviderId: 'modelscope' })
-    const model = makeModel({ id: 'capability-fixture', providerId: provider.id, apiModelId: 'wire-image' })
+    const model = makeModel({ id: 'custom::capability-fixture', providerId: provider.id, apiModelId: 'wire-image' })
     const prepare = (operation: ImageOperation, inputImages: string[], numImages: number) =>
       prepareImageRequest({ prompt: 'a fox', operation, inputImages, paramValues: { numImages } }, support)
     const images = ['data:image/png;base64,AQI=']

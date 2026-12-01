@@ -10,7 +10,7 @@ import type { GeneratePaintingOptions } from '../generatePainting'
 import { generatePainting } from '../generatePainting'
 
 const output = FileEntrySchema.parse({
-  id: 'generated',
+  id: crypto.randomUUID(),
   origin: 'internal',
   name: 'fox',
   ext: 'png',

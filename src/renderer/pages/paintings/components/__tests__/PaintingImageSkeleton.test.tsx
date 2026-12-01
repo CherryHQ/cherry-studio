@@ -1,6 +1,7 @@
-import type { ImageGenerationSupport } from '@shared/data/types/model'
 import { render } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { ImageGenerationSupport } from '@shared/data/types/model'
 
 import type { PaintingData } from '../../model/types/paintingData'
 

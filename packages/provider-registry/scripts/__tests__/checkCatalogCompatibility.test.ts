@@ -30,7 +30,7 @@ describe('provider-registry wire compatibility', () => {
     await expect(checkCatalogCompatibility()).resolves.toBeUndefined()
   })
 
-  it('does not publish the v4 image vocabulary to v1 clients', async () => {
+  it('rejects the v5 image structure when read by v1 clients', async () => {
     await expect(checkCatalogCompatibility({ schemaVersion: 1 })).rejects.toThrow('models.json')
   })
 

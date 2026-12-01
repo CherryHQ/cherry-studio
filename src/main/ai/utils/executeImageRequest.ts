@@ -1,9 +1,12 @@
+import { NoImageGeneratedError } from 'ai'
+
 import { application } from '@application'
 import { generateImage as aiCoreGenerateImage } from '@cherrystudio/ai-core'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { jobService } from '@data/services/JobService'
 import type { JobHandle } from '@main/core/job/types'
-import { downloadImageAsBase64 } from '@main/utils/downloadAsBase64'
+import { t } from '@main/i18n'
+import { downloadImageAsBase64, downloadPublicImageAsBase64 } from '@main/utils/downloadAsBase64'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
 import { Base64StringSchema } from '@shared/types/file'
@@ -90,13 +93,30 @@ async function executeDirectImageRequest(prepared: PreparedImageExecution, sourc
           mask: request.mask ? await downloadSdkImageInput(request.mask, prepared, signal) : undefined
         }
       : request
+  const downloadSettings = sdkConfig.providerId === 'openai-compatible' ? sdkConfig.providerSettings : undefined
+  let imageDownloadFailed = false
+  let imageDownloadErrorDetails: string | undefined
   const imageParams = {
     ...buildSdkImageOptions(sdkRequest, sdkConfig, signal),
     experimental_download: async (downloads) => {
       return Promise.all(
         downloads.map(async ({ url }) => {
-          const downloaded = await downloadImageAsBase64(url.toString(), { signal, fetch: customFetch })
-          if (!downloaded) return null
+          const downloaded =
+            sdkConfig.providerId === 'google'
+              ? await downloadPublicImageAsBase64(url.href, signal)
+              : await downloadImageAsBase64(url.href, {
+                  signal,
+                  fetch: customFetch,
+                  baseURL: downloadSettings?.baseURL,
+                  apiKey: downloadSettings?.apiKey,
+                  onHttpError: (host, status) => {
+                    imageDownloadErrorDetails = `${host}, HTTP ${status}`
+                  }
+                })
+          if (!downloaded) {
+            imageDownloadFailed = true
+            return null
+          }
           return {
             data: Buffer.from(downloaded.data, 'base64'),
             mediaType: downloaded.media_type
@@ -117,12 +137,18 @@ async function executeDirectImageRequest(prepared: PreparedImageExecution, sourc
   try {
     const result = await aiCoreGenerateImage<AppProviderSettingsMap>(sdkConfig.providerId, sdkConfig.providerSettings, {
       ...imageParams,
-      onProviderCall: createProviderCallHandler(imageUsageContext)
+      onProviderCallStart: () => createProviderCallHandler(imageUsageContext())
     })
     if (signal?.aborted) throw new DOMException('Image generation aborted', 'AbortError')
     return { result, sdkConfig }
   } catch (error) {
     if (signal?.aborted) throw new DOMException('Image generation aborted', 'AbortError')
+    if (imageDownloadFailed && NoImageGeneratedError.isInstance(error)) {
+      const message = t('paintings.image_download_failed')
+      throw createPaintingGenerateError('REMOTE_ERROR', {
+        message: imageDownloadErrorDetails ? `${message} (${imageDownloadErrorDetails})` : message
+      })
+    }
     throw error
   }
 }
@@ -186,6 +212,7 @@ async function executeImageJob(
       inputImages,
       mask,
       target,
+      requestTimeoutMs: request.requestTimeoutMs,
       ...(source && { source })
     }
     // Publish the Job and its input ownership atomically, before GC can reclaim the inputs.

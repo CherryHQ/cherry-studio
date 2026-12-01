@@ -10,6 +10,7 @@ export type NativeImageTarget =
   | { providerId: 'comfyui'; modelDescriptor: ImageTransportDescriptor | undefined }
   | { providerId: 'ppio'; modelDescriptor: ImageTransportDescriptor }
   | { providerId: 'dashscope'; modelDescriptor: ImageTransportDescriptor }
+  | { providerId: 'qwencloud'; modelDescriptor: ImageTransportDescriptor }
   | { providerId: 'tokenhub'; modelDescriptor: ImageTransportDescriptor }
   | { providerId: 'modelscope'; modelDescriptor: ImageTransportDescriptor | undefined }
   | { providerId: 'dmxapi'; binding: DmxapiCustomImageBinding; modelDescriptor: ImageTransportDescriptor | undefined }
@@ -28,6 +29,7 @@ export function resolveNativeImageTarget(
   switch (providerId) {
     case 'ppio':
     case 'dashscope':
+    case 'qwencloud':
     case 'tokenhub':
       if (!modelDescriptor) {
         return { kind: 'unavailable', message: `No image protocol configured for '${providerId}/${modelId}'` }
@@ -35,7 +37,10 @@ export function resolveNativeImageTarget(
       if (providerId === 'ppio' && !resolvePpioImageProtocol(modelDescriptor.endpoint)) {
         return { kind: 'unavailable', message: `Unsupported PPIO image endpoint: ${modelDescriptor.endpoint}` }
       }
-      if (providerId === 'dashscope' && !resolveDashScopeImageProtocol(modelDescriptor.id)) {
+      if (
+        (providerId === 'dashscope' || providerId === 'qwencloud') &&
+        !resolveDashScopeImageProtocol(modelDescriptor.id, modelDescriptor.endpoint)
+      ) {
         return { kind: 'unavailable', message: `Unsupported DashScope image model: ${modelDescriptor.id}` }
       }
       if (providerId === 'tokenhub' && !resolveTokenhubImageProtocol(modelDescriptor.endpoint)) {
@@ -66,6 +71,9 @@ export function bindNativeImageTarget(target: NativeImageTarget, config: Provide
     case 'dashscope':
       if (config.providerId === 'dashscope') return { ...target, settings: config.providerSettings }
       break
+    case 'qwencloud':
+      if (config.providerId === 'qwencloud') return { ...target, settings: config.providerSettings }
+      break
     case 'tokenhub':
       if (config.providerId === 'tokenhub') return { ...target, settings: config.providerSettings }
       break
@@ -91,7 +99,8 @@ export async function createNativeImageTransport(
       const { buildPpioTransport } = await import('./ppio/ppioProvider')
       return buildPpioTransport(target.settings, target.modelDescriptor)
     }
-    case 'dashscope': {
+    case 'dashscope':
+    case 'qwencloud': {
       const { buildDashScopeTransport } = await import('./dashscope/dashscopeProvider')
       return buildDashScopeTransport(target.settings, target.modelDescriptor)
     }

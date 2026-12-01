@@ -5,17 +5,6 @@ import { createMinimaxProvider } from '../minimax/minimaxProvider'
 // https://github.com/MiniMax-AI/cli/blob/main/src/commands/image/generate.ts — retrieved 2026-10-09.
 // MiniMax's official client documents the request fields and URL/base64 response alternatives.
 describe('createMinimaxProvider', () => {
-  it('uses OpenAI-compatible chat and embedding models', () => {
-    const provider = createMinimaxProvider({
-      apiKey: 'sk-test',
-      baseURL: 'https://api.minimax.io/v1',
-      fetch: vi.fn()
-    })
-
-    expect(provider.languageModel('MiniMax-M3').provider).toBe('minimax.chat')
-    expect(provider.embeddingModel('embedding-model').provider).toBe('minimax.embedding')
-  })
-
   it('posts the complete text-to-image request and parses URL output', async () => {
     const imageUrl = 'https://cdn.example.com/minimax.png'
     const fetch = vi.fn().mockResolvedValue(

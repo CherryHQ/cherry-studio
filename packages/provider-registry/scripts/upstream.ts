@@ -163,6 +163,7 @@ export function parseMdEntry(raw: unknown): CherryMeta | null {
 // ── OpenRouter ───────────────────────────────────────────────────────────────
 const OrEntry = z
   .object({
+    id: z.string().optional(),
     name: z.string().optional(),
     context_length: z.number().optional(),
     architecture: z
@@ -301,8 +302,6 @@ export function parseOrImageGeneration(
   const p = OrEntry.safeParse(raw)
   if (!p.success || Array.isArray(p.data.supported_parameters) || !p.data.supported_parameters) return null
 
-  // OpenRouter uses resolution, not the native Google/Ark imageResolution control.
-  // Absence inherits in a provider delta, so explicitly remove that native alias.
   const supports: NonNullable<ImageGenerationOverride['supports']> = base?.supports.imageResolution
     ? { imageResolution: null }
     : {}
@@ -333,6 +332,25 @@ export function parseOrImageGeneration(
     else delete supports.background
   }
 
+  const editSupports: NonNullable<ImageGenerationOverride['supports']> = {}
+  switch (p.data.id) {
+    case 'black-forest-labs/flux.2-flex':
+    case 'black-forest-labs/flux.2-pro':
+      supports.safetyTolerance = { type: 'range', min: 0, max: 5 }
+      break
+    case 'openai/gpt-image-1':
+    case 'openai/gpt-image-1-mini':
+      supports.moderation = { type: 'enum', options: ['auto', 'low'] }
+      break
+    case 'openai/gpt-image-2.6-flare':
+    case 'openai/gpt-image-2.6-sunburst':
+      // OpenRouter's adapter cannot deliver the native animation controls.
+      for (const key of ['complexity', 'frameCount', 'frameDurationMs', 'moderation'] as const) {
+        supports[key] = null
+        editSupports[key] = null
+      }
+  }
+
   const inputReferences = OrParamDescriptor.safeParse(p.data.supported_parameters.input_references)
   const maxInputImages =
     inputReferences.success &&
@@ -344,6 +362,7 @@ export function parseOrImageGeneration(
 
   return {
     supports,
+    ...(Object.keys(editSupports).length > 0 && { withImages: { supports: editSupports } }),
     inputs: {
       images: {
         min: 0,

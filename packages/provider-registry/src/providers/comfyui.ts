@@ -36,7 +36,7 @@ export default defineProvider({
         supports: { seed: { type: 'text' } },
         inputs: {
           prompt: 'optional',
-          images: { min: 0, max: { kind: 'known', value: 0 } },
+          images: { min: 0, max: { kind: 'unknown' } },
           mask: 'unsupported',
           mediaTypes: { kind: 'unknown' }
         }

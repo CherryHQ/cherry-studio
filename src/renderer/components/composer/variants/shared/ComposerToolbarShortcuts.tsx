@@ -37,6 +37,7 @@ export interface ComposerToolbarCustomTool {
 interface ShortcutCandidate {
   id: string
   label: ReactNode | string
+  actionLabel: ReactNode | string
   icon: ReactNode
   customizePlacement?: 'leading'
   active: boolean
@@ -66,6 +67,7 @@ interface ComposerToolbarShortcutsProps {
   /** True when the pinned list already equals the default — disables the reset control. */
   isDefault: boolean
   customTools?: readonly ComposerToolbarCustomTool[]
+  hiddenIds?: readonly string[]
   customizeOpen: boolean
   onCustomizeOpenChange: (open: boolean) => void
   /** True only after model resolution has completed without an available model. */
@@ -128,6 +130,7 @@ export const ComposerToolbarShortcuts = ({
   onResetPinnedIds,
   isDefault,
   customTools,
+  hiddenIds,
   customizeOpen,
   onCustomizeOpenChange,
   isModelUnavailable,
@@ -165,12 +168,14 @@ export const ComposerToolbarShortcuts = ({
       return {
         id: manifest.id,
         label: manifest.label,
+        actionLabel: manifest.label,
         icon: lastResolvedIconById.current.get(manifest.id) ?? manifest.icon,
         active: false,
         disabled: true,
         haspopup: opensPanel ? 'menu' : manifest.kind === 'dialog' ? 'dialog' : undefined,
         toggle: manifest.kind === 'command',
         resolved: false,
+        availableWithoutModel: manifest.availableWithoutModel,
         select: () => undefined
       }
     })
@@ -184,6 +189,7 @@ export const ComposerToolbarShortcuts = ({
       return {
         id: launcher.id,
         label,
+        actionLabel: manifest?.kind === 'command' ? launcher.label : label,
         icon: launcher.icon,
         active: Boolean(launcher.active),
         disabled: Boolean(launcher.disabled) || (opensPanel && panelUnavailable),
@@ -192,6 +198,7 @@ export const ComposerToolbarShortcuts = ({
         haspopup: opensPanel ? 'menu' : kind === 'dialog' ? 'dialog' : undefined,
         toggle: kind === 'command',
         resolved: true,
+        availableWithoutModel: manifest?.availableWithoutModel,
         select: opensPanel
           ? () =>
               unifiedPanelControl?.open({
@@ -206,6 +213,7 @@ export const ComposerToolbarShortcuts = ({
       return {
         id: tool.id,
         label: tool.label,
+        actionLabel: tool.label,
         icon: tool.icon,
         customizePlacement: tool.customizePlacement,
         active: Boolean(tool.active),
@@ -224,9 +232,10 @@ export const ComposerToolbarShortcuts = ({
       if (!candidateById.has(candidate.id)) candidateOrder.push(candidate.id)
       candidateById.set(candidate.id, candidate)
     }
-    return candidateOrder.map((id) => candidateById.get(id)!)
+    return candidateOrder.filter((id) => !hiddenIds?.includes(id)).map((id) => candidateById.get(id)!)
   }, [
     customTools,
+    hiddenIds,
     dispatchLauncher,
     inputAdapter,
     panelUnavailable,
@@ -323,11 +332,13 @@ export const ComposerToolbarShortcuts = ({
     return {
       screenReaderInstructions: { draggable: t('chat.input.toolbar.drag.instructions') },
       announcements: {
-        onDragStart: ({ active }) => t('chat.input.toolbar.drag.picked_up', { name: nameOf(active.id) }),
-        onDragOver: ({ active, over }) =>
-          over ? t('chat.input.toolbar.drag.over', { name: nameOf(active.id), over: nameOf(over.id) }) : undefined,
-        onDragEnd: ({ active }) => t('chat.input.toolbar.drag.dropped', { name: nameOf(active.id) }),
-        onDragCancel: ({ active }) => t('chat.input.toolbar.drag.cancelled', { name: nameOf(active.id) })
+        onDragStart: ({ activeId }) => t('chat.input.toolbar.drag.picked_up', { name: nameOf(activeId) }),
+        onDragOver: ({ activeId, overId }) =>
+          overId !== null
+            ? t('chat.input.toolbar.drag.over', { name: nameOf(activeId), over: nameOf(overId) })
+            : undefined,
+        onDragEnd: ({ activeId }) => t('chat.input.toolbar.drag.dropped', { name: nameOf(activeId) }),
+        onDragCancel: ({ activeId }) => t('chat.input.toolbar.drag.cancelled', { name: nameOf(activeId) })
       }
     } satisfies ComponentProps<typeof ReorderableList<CustomizeRow>>['accessibility']
   }, [candidateById, t])
@@ -355,7 +366,7 @@ export const ComposerToolbarShortcuts = ({
                     !shortcut.resolved && 'disabled:opacity-100',
                     shortcut.active && 'bg-accent'
                   )}
-                  aria-label={typeof shortcut.label === 'string' ? shortcut.label : undefined}
+                  aria-label={typeof shortcut.actionLabel === 'string' ? shortcut.actionLabel : undefined}
                   aria-haspopup={blockedByMissingModel ? undefined : shortcut.haspopup}
                   aria-pressed={
                     !blockedByMissingModel && shortcut.toggle && shortcut.resolved ? shortcut.active : undefined
@@ -406,8 +417,6 @@ export const ComposerToolbarShortcuts = ({
                 <button
                   type="button"
                   ref={dragHandleProps?.ref}
-                  {...dragHandleProps?.attributes}
-                  {...dragHandleProps?.listeners}
                   data-dragging={dragging ? 'true' : 'false'}
                   aria-label={t('chat.input.toolbar.drag_handle', { name: label ?? '' })}
                   // touch-none: let the PointerSensor own touch gestures so a scroll doesn't

@@ -19,15 +19,15 @@ import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { executeImageRequest } from '@main/ai/utils/executeImageRequest'
 import { prepareImageExecution } from '@main/ai/utils/prepareImageRequest'
-import { KeyedMutex } from '@main/core/concurrency/KeyedMutex'
 import { JobManager } from '@main/core/job/JobManager'
-import { runStartupRecovery } from '@main/core/job/runtime/recovery'
+import { abandonLeftovers } from '@main/core/job/runtime/recovery'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { danglingCache } from '@main/services/file/danglingCache'
 import { discardUnreferencedEntry, retainEntries } from '@main/services/file/internal/entry/lifecycle'
 import { createVersionCacheImpl } from '@main/services/file/versionCache'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { CreateInternalEntryIpcParams } from '@shared/types/file'
+import { KeyedMutex } from '@shared/utils/async/KeyedMutex'
 
 import { imageGenerationJobHandler } from '../imageGenerationJobHandler'
 
@@ -327,19 +327,15 @@ describe('prepared image Job execution', () => {
       maxAttempts: 1,
       metadata: { taskId: 'previous-process-task' }
     })
-    runStartupRecovery(
-      new Map([
-        [
-          'image-generation.generate',
-          {
-            recovery: imageGenerationJobHandler.recovery,
-            execute: async () => {
-              throw new Error('Recovery must not execute an abandoned payload')
-            }
-          }
-        ]
-      ]),
-      () => false
+    abandonLeftovers(
+      'image-generation.generate',
+      {
+        recovery: imageGenerationJobHandler.recovery,
+        execute: async () => {
+          throw new Error('Recovery must not execute abandoned payloads')
+        }
+      },
+      new Set([row.id])
     )
     const [persisted] = dbh.db.select().from(jobTable).where(eq(jobTable.id, row.id)).all()
     expect(persisted.status).toBe('cancelled')

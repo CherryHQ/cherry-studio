@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto'
+import { open } from 'node:fs/promises'
 
 import { getToolName, isToolUIPart } from 'ai'
 
-import { modelSummarySchema } from '@cherrystudio/remote-protocol/agent'
+import { application } from '@application'
+import { modelOptionSchema, modelSummarySchema } from '@cherrystudio/remote-protocol/agent'
 import type {
   AgentInteraction,
   AgentParams,
   AgentMessage,
+  AgentMessageListItem,
   AgentPart,
   AgentSession,
   ContentRef
@@ -16,20 +19,27 @@ import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskService } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { modelService } from '@data/services/ModelService'
+import { providerService } from '@data/services/ProviderService'
+import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { UniqueModelIdSchema, parseUniqueModelId } from '@shared/data/types/model'
+import { type UniqueModelId, UniqueModelIdSchema, parseUniqueModelId } from '@shared/data/types/model'
+import { readCherryMeta } from '@shared/data/types/uiParts'
 import type { SerializedError } from '@shared/types/error'
+import { createCherryCloudModelAccess } from '@shared/utils/cherryCloudModelAvailability'
 
+import { DEFAULT_PAGE, pageOf, queryPage } from './agentPagination'
 import { toMessageUsage } from './agentUsage'
 
 /** Text above this many UTF-16 units travels as a content reference so records stay under the wire budget. */
 export const INLINE_TEXT_LIMIT = 4096
-const DEFAULT_PAGE = 20
 
 export const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
 export const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text)
@@ -74,17 +84,6 @@ export function sliceContent(
   }
 }
 
-export function pageOf<T>(
-  items: readonly T[],
-  cursor: string | undefined,
-  limit: number | undefined
-): { items: T[]; nextCursor: string | null } {
-  const start = cursor === undefined ? 0 : Number(cursor)
-  if (!Number.isSafeInteger(start) || start < 0) throw new RemoteRpcError('NOT_FOUND', 'Invalid page cursor')
-  const end = start + (limit ?? DEFAULT_PAGE)
-  return { items: items.slice(start, end), nextCursor: end < items.length ? String(end) : null }
-}
-
 export function toSessionSummary(session: AgentSessionEntity, activeExecutionId?: string): AgentSession | undefined {
   if (!session.agentId) return undefined
   const historyRevision = revisionOf(session.updatedAt)
@@ -113,63 +112,98 @@ function dataPart(partId: string, revision: string, name: string, value: unknown
 
 /** Persisted parts get index-based IDs; live parts use stream IDs and are tombstoned once history commits. */
 export function projectPersistedParts(message: AgentSessionMessageEntity): ProjectedPart[] {
-  const revision = revisionOf(message.updatedAt)
+  return projectMessageParts(
+    { id: message.id, parts: message.data.parts ?? [], modelId: message.modelId },
+    revisionOf(message.updatedAt)
+  )
+}
+
+export function projectMessageParts(
+  message: { id: string; parts: CherryMessagePart[]; modelId?: string | null },
+  revision: string
+): ProjectedPart[] {
+  return message.parts.flatMap((part, index) =>
+    projectMessagePart(part, `${message.id}:${index}`, revision, message.modelId)
+  )
+}
+
+export function projectMessagePart(
+  part: CherryMessagePart,
+  partId: string,
+  revision: string,
+  modelId?: string | null
+): ProjectedPart[] {
   const projected: ProjectedPart[] = []
-  ;(message.data.parts ?? []).forEach((part: CherryMessagePart, index) => {
-    const partId = `${message.id}:${index}`
-    if (part.type === 'text' || part.type === 'reasoning') {
+  if (part.type === 'text' || part.type === 'reasoning') {
+    projected.push({
+      part: {
+        partId,
+        revision,
+        kind: part.type,
+        content: contentOf(partId, revision, part.text),
+        state: 'completed'
+      },
+      text: part.text
+    })
+  } else if (isToolUIPart(part)) {
+    const input = JSON.stringify(part.input ?? null)
+    projected.push({
+      part: {
+        partId: `${partId}:in`,
+        revision,
+        kind: 'tool-input',
+        toolName: getToolName(part),
+        toolCallId: part.toolCallId,
+        content: contentOf(`${partId}:in`, revision, input),
+        state: 'completed'
+      },
+      text: input
+    })
+    if (part.state === 'output-available' || part.state === 'output-error') {
+      const output = JSON.stringify(part.state === 'output-error' ? part.errorText : (part.output ?? null))
       projected.push({
+        part: {
+          partId: `${partId}:out`,
+          revision,
+          kind: 'tool-output',
+          toolName: getToolName(part),
+          toolCallId: part.toolCallId,
+          content: contentOf(`${partId}:out`, revision, output),
+          state: part.state === 'output-error' ? 'failed' : 'completed'
+        },
+        text: output
+      })
+    }
+  } else if (part.type === 'data-error') {
+    const failure = toExecutionFailure(part.data as SerializedError, modelId ?? undefined)
+    projected.push(
+      dataPart(partId, revision, 'data-error', { data: { message: failure.message, executionFailure: failure } })
+    )
+  } else if (part.type === 'file') {
+    const metadata = readCherryMeta(part)?.remoteAttachment
+    if (metadata && readCherryMeta(part)?.fileEntryId) {
+      projected.push({
+        text: '',
         part: {
           partId,
           revision,
-          kind: part.type,
-          content: contentOf(partId, revision, part.text),
-          state: 'completed'
-        },
-        text: part.text
-      })
-    } else if (isToolUIPart(part)) {
-      const input = JSON.stringify(part.input ?? null)
-      projected.push({
-        part: {
-          partId: `${partId}:in`,
-          revision,
-          kind: 'tool-input',
-          toolName: getToolName(part),
-          toolCallId: part.toolCallId,
-          content: contentOf(`${partId}:in`, revision, input),
-          state: 'completed'
-        },
-        text: input
-      })
-      if (part.state === 'output-available' || part.state === 'output-error') {
-        const output = JSON.stringify(part.state === 'output-error' ? part.errorText : (part.output ?? null))
-        projected.push({
-          part: {
-            partId: `${partId}:out`,
+          kind: 'file',
+          name: part.filename || 'file',
+          ref: {
+            contentId: partId,
             revision,
-            kind: 'tool-output',
-            toolName: getToolName(part),
-            toolCallId: part.toolCallId,
-            content: contentOf(`${partId}:out`, revision, output),
-            state: part.state === 'output-error' ? 'failed' : 'completed'
-          },
-          text: output
-        })
-      }
-    } else if (part.type === 'data-error') {
-      const failure = toExecutionFailure(part.data as SerializedError, message.modelId ?? undefined)
-      projected.push(
-        dataPart(partId, revision, 'data-error', { data: { message: failure.message, executionFailure: failure } })
-      )
-    } else if (part.type === 'file') {
-      // ponytail: file bytes are not served remotely yet; expose metadata only, add content refs when Mobile renders files.
+            byteLength: String(metadata.byteLength),
+            mediaType: part.mediaType,
+            sha256: metadata.sha256
+          }
+        }
+      })
+    } else
       projected.push(dataPart(partId, revision, 'file', { mediaType: part.mediaType, filename: part.filename ?? null }))
-    } else if (part.type !== 'step-start') {
-      const { type, ...rest } = part as { type: string }
-      projected.push(dataPart(partId, revision, type, rest))
-    }
-  })
+  } else if (part.type !== 'step-start') {
+    const { type, ...rest } = part as { type: string }
+    projected.push(dataPart(partId, revision, type, rest))
+  }
   return projected
 }
 
@@ -193,7 +227,7 @@ export function toMessageModel(
   return result.success ? result.data : undefined
 }
 
-export function toMessage(message: AgentSessionMessageEntity): AgentMessage {
+function toMessageMetadata(message: AgentSessionMessageEntity) {
   const usage = toMessageUsage(message.stats)
   const model = toMessageModel(message)
   const error = message.data.parts?.find((part) => part.type === 'data-error')
@@ -203,7 +237,6 @@ export function toMessage(message: AgentSessionMessageEntity): AgentMessage {
     ...(model ? { model } : {}),
     revision: revisionOf(message.updatedAt),
     role: message.role,
-    partIds: projectPersistedParts(message).map(({ part }) => part.partId),
     status: message.status,
     ...(message.status === 'error'
       ? {
@@ -216,19 +249,31 @@ export function toMessage(message: AgentSessionMessageEntity): AgentMessage {
   }
 }
 
+export function toMessage(message: AgentSessionMessageEntity): AgentMessage {
+  return { ...toMessageMetadata(message), partIds: projectPersistedParts(message).map(({ part }) => part.partId) }
+}
+
 export function listMessages(
   sessionId: string,
   historyRevision: string,
   cursor?: string,
-  limit?: number
-): { items: AgentMessage[]; nextCursor: string | null } {
+  limit?: number,
+  partsMode?: 'paged'
+): { items: AgentMessageListItem[]; nextCursor: string | null } {
   const session = getSession(sessionId)
   if (revisionOf(session.updatedAt) !== historyRevision)
     throw new RemoteRpcError('REVISION_EXPIRED', 'History revision expired')
-  const page = notFound(() =>
-    agentSessionMessageService.listSessionMessages(sessionId, { cursor, limit: limit ?? DEFAULT_PAGE })
-  )
-  return { items: page.items.map(toMessage), nextCursor: page.nextCursor ?? null }
+  return queryPage((attemptLimit) => {
+    const page = notFound(() =>
+      agentSessionMessageService.listSessionMessages(sessionId, { cursor, limit: attemptLimit })
+    )
+    return {
+      items: page.items.map((message) =>
+        partsMode === 'paged' ? { ...toMessageMetadata(message), partsMode } : toMessage(message)
+      ),
+      nextCursor: page.nextCursor ?? null
+    }
+  }, limit)
 }
 
 export function listParts(
@@ -318,6 +363,56 @@ export function listAgents(cursor?: string, limit?: number) {
   )
 }
 
+function wireLabel(raw: string, fallback: string, maxLength: number): string {
+  const sanitize = (value: string) =>
+    value
+      .slice(0, maxLength)
+      .replace(/[\uD800-\uDBFF]$/, '')
+      .toWellFormed()
+      .trim()
+  return sanitize(raw.trim()) || sanitize(fallback)
+}
+
+function selectableModels(
+  agentId: string,
+  selected?: { providerId: string; modelId: string }
+): Array<{
+  id: UniqueModelId
+  identity: ReturnType<typeof parseUniqueModelId>
+  name: string
+  providerName: string
+}> {
+  const agent = agentService.getAgent(agentId)
+  if (!agent) throw new RemoteRpcError('NOT_FOUND', 'Agent not found')
+  const providers = new Map(providerService.list({ enabled: true }).map((provider) => [provider.id, provider]))
+  const cloud = createCherryCloudModelAccess(application.get('CherryCloudService').getAccountReceipt().models)
+  return modelService.list({ enabled: true, providerId: selected?.providerId }).flatMap((model) => {
+    const provider = providers.get(model.providerId)
+    if (!provider || !isAgentModelSelectable(agent.type, model, provider) || !cloud.isSelectable(model, true)) return []
+    const identity = parseUniqueModelId(model.id)
+    if (selected && identity.modelId !== selected.modelId) return []
+    return [{ id: model.id, identity, name: model.name, providerName: provider.name }]
+  })
+}
+
+export function listModels({ agentId, cursor, limit, search }: AgentParams<'agent.models.list'>) {
+  const keywords = search?.toLowerCase().trim().split(/\s+/) ?? []
+  const items = selectableModels(agentId)
+    .flatMap(({ identity, name, providerName }) => {
+      const summary = modelOptionSchema.safeParse({
+        ...identity,
+        name: wireLabel(name, identity.modelId, 2048),
+        providerName: wireLabel(providerName, identity.providerId, 4096)
+      })
+      return summary.success ? [summary.data] : []
+    })
+    .filter((item) => {
+      const text = [item.providerId, item.providerName, item.modelId, item.name].join(' ').toLowerCase()
+      return keywords.every((keyword) => text.includes(keyword))
+    })
+  return pageOf(items, cursor, limit)
+}
+
 export function listWorkspaces(agentId: string, cursor?: string, limit?: number) {
   if (!agentService.agentExists(agentId)) throw new RemoteRpcError('NOT_FOUND', 'Agent not found')
   return {
@@ -330,17 +425,20 @@ export function listWorkspaces(agentId: string, cursor?: string, limit?: number)
   }
 }
 
-export function listSessions(query: { agentId?: string; workspaceId?: string; cursor?: string; limit?: number }): {
+export function listSessions(query: AgentParams<'agent.sessions.list'>): {
   items: AgentSessionEntity[]
   nextCursor: string | null
 } {
+  const options = {
+    agentId: query.agentId,
+    workspaceId: query.workspaceId,
+    cursor: query.cursor,
+    limit: query.limit ?? DEFAULT_PAGE
+  }
   const page = notFound(() =>
-    agentSessionService.listByCursor({
-      agentId: query.agentId,
-      workspaceId: query.workspaceId,
-      cursor: query.cursor,
-      limit: query.limit ?? DEFAULT_PAGE
-    })
+    query.taskId
+      ? agentTaskService.listTaskSessions(query.taskId, options)
+      : agentSessionService.listByCursor({ ...options, scope: 'all-conversations' })
   )
   return {
     items: page.items,
@@ -348,11 +446,26 @@ export function listSessions(query: { agentId?: string; workspaceId?: string; cu
   }
 }
 
-export function createSessionTx(tx: DbOrTx, sessionId: string, input: AgentParams<'agent.sessions.create'>): void {
+export function createSessionTx(
+  tx: DbOrTx,
+  sessionId: string,
+  input: AgentParams<'agent.sessions.create'>,
+  options?: { cloudRefreshFailed?: boolean }
+): void {
+  let model: UniqueModelId | undefined
+  if (input.model) {
+    if (options?.cloudRefreshFailed) {
+      notFound(() => agentService.assertActiveTx(tx, input.agentId))
+      throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Cherry Cloud model availability could not be refreshed')
+    }
+    model = selectableModels(input.agentId, input.model)[0]?.id
+    if (!model) throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected session model is no longer available')
+  }
   notFound(() =>
     agentSessionService.createTx(tx, sessionId, {
       agentId: input.agentId,
       name: input.title ?? '',
+      model,
       workspace:
         'workspace' in input
           ? input.workspace.kind === 'system'
@@ -361,4 +474,47 @@ export function createSessionTx(tx: DbOrTx, sessionId: string, input: AgentParam
           : { type: 'user', workspaceId: input.workspaceId }
     })
   )
+}
+
+/** Resolve bytes only through a current message reference, never a client-supplied file path. */
+export async function readPersistedFileContent(params: AgentParams<'agent.content.read'>) {
+  const [messageId] = params.contentId.split(':')
+  const index = Number(params.contentId.slice(messageId.length + 1))
+  if (`${messageId}:${index}` !== params.contentId) return undefined
+  let message: AgentSessionMessageEntity
+  try {
+    message = agentSessionMessageService.getSessionMessage(params.sessionId, messageId)
+  } catch (error) {
+    if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) return undefined
+    throw error
+  }
+  const part = message.data.parts?.[index]
+  if (part?.type !== 'file') return undefined
+  const meta = readCherryMeta(part)
+  if (!meta?.remoteAttachment || !meta.fileEntryId) return undefined
+  if (revisionOf(message.updatedAt) !== params.revision)
+    throw new RemoteRpcError('REVISION_EXPIRED', 'Content revision expired')
+  const offset = Number(params.offset)
+  const { byteLength, sha256 } = meta.remoteAttachment
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > byteLength)
+    throw new RemoteRpcError('NOT_FOUND', 'Invalid file offset')
+  const handle = await open(
+    application.get('FileManager').getPhysicalPath(FileEntryIdSchema.parse(meta.fileEntryId)),
+    'r'
+  )
+  try {
+    const bytes = Buffer.alloc(Math.min(params.maxBytes, byteLength - offset))
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, offset)
+    if (bytesRead !== bytes.length || (await handle.stat()).size !== byteLength)
+      throw new RemoteRpcError('NOT_FOUND', 'Attachment is unavailable')
+    return {
+      ...params,
+      dataBase64: bytes.toString('base64'),
+      nextOffset: String(offset + bytesRead),
+      eof: offset + bytesRead === byteLength,
+      sha256
+    }
+  } finally {
+    await handle.close()
+  }
 }

@@ -3,6 +3,10 @@ import path from 'path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
+import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
+import { BuiltinMcpServerNames } from '@shared/utils/mcp'
+
 import { callBuiltinTool, toolText } from '../../__tests__/builtinMcpClient'
 import { resolveFilesystemBaseDir } from '../config'
 import { createFileSystemServer } from '../server'
@@ -22,22 +26,63 @@ const editTool = (args: Record<string, unknown>, root: string) => callFsTool('ed
 const writeTool = (args: Record<string, unknown>, root: string) => callFsTool('write', args, root)
 const deleteTool = (args: Record<string, unknown>, root: string) => callFsTool('delete', args, root)
 
-describe('filesystem MCP security', () => {
-  const tempDirs: string[] = []
+const tempDirs: string[] = []
 
-  async function createTempDir(prefix: string) {
-    const tempRoot = path.join(process.cwd(), '.context', 'vitest-temp')
-    await fs.mkdir(tempRoot, { recursive: true })
-    const tempDir = await fs.mkdtemp(path.join(tempRoot, prefix))
-    tempDirs.push(tempDir)
-    return tempDir
-  }
+async function createTempDir(prefix: string) {
+  const tempRoot = path.join(process.cwd(), '.context', 'vitest-temp')
+  await fs.mkdir(tempRoot, { recursive: true })
+  const tempDir = await fs.mkdtemp(path.join(tempRoot, prefix))
+  tempDirs.push(tempDir)
+  return tempDir
+}
 
-  afterEach(async () => {
-    vi.restoreAllMocks()
-    await Promise.all(tempDirs.splice(0).map((tempDir) => fs.rm(tempDir, { recursive: true, force: true })))
+afterEach(async () => {
+  vi.restoreAllMocks()
+  await Promise.all(tempDirs.splice(0).map((tempDir) => fs.rm(tempDir, { recursive: true, force: true })))
+})
+
+describe('filesystem MCP preset root', () => {
+  it('serves the workspace for an unconfigured built-in filesystem server', async () => {
+    const workspace = await createTempDir('filesystem-preset-workspace-')
+    await fs.writeFile(path.join(workspace, 'workspace-note.txt'), 'workspace note')
+    vi.spyOn(application, 'getPath').mockImplementation((key: string) =>
+      key === 'feature.mcp.workspace' ? workspace : `/mock/${key}`
+    )
+
+    const result = await callBuiltinTool(
+      () =>
+        createFileSystemServer(
+          resolveFilesystemBaseDir(
+            [...(PRESET_MCP_SERVERS.find((s) => s.name === BuiltinMcpServerNames.filesystem)?.args ?? [])],
+            {}
+          )
+        ),
+      'read',
+      { file_path: 'workspace-note.txt' }
+    )
+
+    expect(toolText(result)).toContain('workspace note')
   })
 
+  it('uses an explicitly configured absolute path over the workspace', async () => {
+    const configuredDir = await createTempDir('filesystem-configured-root-')
+    const workspace = await createTempDir('filesystem-configured-workspace-')
+    await fs.writeFile(path.join(configuredDir, 'configured-note.txt'), 'configured note')
+    vi.spyOn(application, 'getPath').mockImplementation((key: string) =>
+      key === 'feature.mcp.workspace' ? workspace : `/mock/${key}`
+    )
+
+    const result = await callBuiltinTool(
+      () => createFileSystemServer(resolveFilesystemBaseDir([configuredDir], {})),
+      'read',
+      { file_path: 'configured-note.txt' }
+    )
+
+    expect(toolText(result)).toContain('configured note')
+  })
+})
+
+describe('filesystem MCP security', () => {
   it('prefers WORKSPACE_ROOT and falls back to args for filesystem root', () => {
     expect(resolveFilesystemBaseDir(['C:/args-root'], {})).toBe('C:/args-root')
     expect(resolveFilesystemBaseDir(['C:/args-root'], { WORKSPACE_ROOT: 'C:/env-root' })).toBe('C:/env-root')
@@ -290,6 +335,48 @@ describe('filesystem MCP security', () => {
       await expect(fs.readFile(outsideFile, 'utf-8')).resolves.toBe('keep-me')
     })
 
+    it('delete removes an in-root directory link itself, not the directory it points to', async () => {
+      const workspaceRoot = await createTempDir('delete-dir-link-root-')
+      const realDir = path.join(workspaceRoot, 'data')
+      await fs.mkdir(realDir)
+      await fs.writeFile(path.join(realDir, 'keep.txt'), 'keep-me')
+      await fs.symlink(realDir, path.join(workspaceRoot, 'alias'), process.platform === 'win32' ? 'junction' : 'dir')
+
+      await deleteTool({ path: 'alias', recursive: true }, workspaceRoot)
+
+      await expect(fs.lstat(path.join(workspaceRoot, 'alias'))).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(fs.readFile(path.join(realDir, 'keep.txt'), 'utf-8')).resolves.toBe('keep-me')
+    })
+
+    it('delete removes an in-root file link itself, not the file it points to', async () => {
+      const workspaceRoot = await createTempDir('delete-file-link-root-')
+      const realFile = path.join(workspaceRoot, 'real.txt')
+      await fs.writeFile(realFile, 'keep-me')
+      await fs.symlink(realFile, path.join(workspaceRoot, 'alias.txt'))
+
+      await deleteTool({ path: 'alias.txt' }, workspaceRoot)
+
+      await expect(fs.lstat(path.join(workspaceRoot, 'alias.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(fs.readFile(realFile, 'utf-8')).resolves.toBe('keep-me')
+    })
+
+    it('delete rejects a link whose own entry sits outside the root even if it points inside', async () => {
+      const workspaceRoot = await createTempDir('delete-outside-entry-root-')
+      const outsideRoot = await createTempDir('delete-outside-entry-outside-')
+      const junction = process.platform === 'win32' ? 'junction' : 'dir'
+      const realDir = path.join(workspaceRoot, 'data')
+      await fs.mkdir(realDir)
+      await fs.writeFile(path.join(realDir, 'keep.txt'), 'keep-me')
+      await fs.symlink(outsideRoot, path.join(workspaceRoot, 'escape-dir'), junction)
+      await fs.symlink(realDir, path.join(outsideRoot, 'back-link'), junction)
+
+      await expect(deleteTool({ path: 'escape-dir/back-link', recursive: true }, workspaceRoot)).rejects.toThrow(
+        ESCAPE_ERROR
+      )
+      await expect(fs.lstat(path.join(outsideRoot, 'back-link'))).resolves.toBeTruthy()
+      await expect(fs.readFile(path.join(realDir, 'keep.txt'), 'utf-8')).resolves.toBe('keep-me')
+    })
+
     it('read rejects ../escape and a symlink pointing outside the root', async () => {
       const workspaceRoot = await createTempDir('read-escape-root-')
       const outsideRoot = await createTempDir('read-escape-outside-')
@@ -305,6 +392,38 @@ describe('filesystem MCP security', () => {
   })
 
   describe('edit replacement fidelity', () => {
+    it.each([
+      { name: 'notes.md', bytes: Buffer.from('status=A\ncafé\n', 'latin1'), replaceAll: false },
+      { name: 'settings.txt', bytes: Buffer.from('A=A\n', 'utf16le'), replaceAll: true }
+    ])(
+      'leaves $name byte-for-byte intact when a partial edit cannot round-trip its encoding',
+      async ({ name, bytes, replaceAll }) => {
+        const root = await createTempDir('edit-encoding-')
+        const target = path.join(root, name)
+        await fs.writeFile(target, bytes)
+        await expect(
+          editTool({ file_path: name, old_string: 'A', new_string: 'Done', replace_all: replaceAll }, root)
+        ).rejects.toThrow('UTF-8')
+        expect(await fs.readFile(target)).toEqual(bytes)
+      }
+    )
+
+    it('preserves a UTF-8 BOM and literal replacement characters outside the edit', async () => {
+      const root = await createTempDir('edit-utf8-')
+      const target = path.join(root, 'notes.md')
+      await fs.writeFile(target, '\uFEFFstatus=A\n例: \uFFFD\n')
+      await editTool({ file_path: 'notes.md', old_string: 'A', new_string: 'Done' }, root)
+      expect(await fs.readFile(target)).toEqual(Buffer.from('\uFEFFstatus=Done\n例: \uFFFD\n'))
+    })
+
+    it('can explicitly replace the whole contents of a non-UTF-8 file', async () => {
+      const root = await createTempDir('edit-overwrite-')
+      const target = path.join(root, 'notes.txt')
+      await fs.writeFile(target, Buffer.from('café', 'latin1'))
+      await editTool({ file_path: 'notes.txt', old_string: '', new_string: 'new café' }, root)
+      expect(await fs.readFile(target)).toEqual(Buffer.from('new café'))
+    })
+
     // String.prototype.replaceAll interprets `$`-patterns in its replacement
     // argument, so a literal `$&`, `$'`, `$`` or `$$` in new_string is rewritten
     // to the matched text / surrounding text instead of being written verbatim.

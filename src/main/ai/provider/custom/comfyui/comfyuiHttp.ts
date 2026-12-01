@@ -89,7 +89,7 @@ export async function requestJson<T>(
         // failure, so the cancellation is checked before the message is reported;
         // a read cut short by this request's deadline leaves a structured
         // `REMOTE_ERROR` behind, which `withDeadline` replaces with the timeout.
-        const { value: error } = await createImageTransportErrorResponseHandler(fallback)({
+        const { value: error } = await createImageTransportErrorResponseHandler()({
           response,
           url,
           requestBodyValues: undefined
@@ -97,7 +97,7 @@ export async function requestJson<T>(
         if (signal?.aborted) {
           throw new DOMException('Request aborted', 'AbortError')
         }
-        throw createPaintingGenerateError('REMOTE_ERROR', { message: error.message })
+        throw createPaintingGenerateError('REMOTE_ERROR', { message: error.responseBody ? error.message : fallback })
       }
       return (await response.json()) as T
     }

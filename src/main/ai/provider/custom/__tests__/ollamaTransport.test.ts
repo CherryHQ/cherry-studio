@@ -1,19 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-// Plain closure, not vi.fn() — the real Agent is a module-level singleton
-// constructed exactly once at import time, before any test's `afterEach`
-// (which clears vi.fn() mock-call history) has a chance to run.
-const { MockAgent, getConstructedOptions } = vi.hoisted(() => {
-  let constructedOptions: unknown
-  class MockAgent {
-    constructor(options: unknown) {
-      constructedOptions = options
-    }
-  }
-  return { MockAgent, getConstructedOptions: () => constructedOptions }
-})
-
-vi.mock('undici', () => ({ Agent: MockAgent }))
+vi.mock('undici', () => ({ Agent: class {} }))
 
 import { resolveOllamaImageFetch } from '../ollama/ollamaImageFetch'
 import { createOllamaTransport } from '../ollama/ollamaTransport'
@@ -57,27 +44,7 @@ describe('OllamaTransport', () => {
     expect(result).toEqual({ kind: 'completed', imageUrls: ['QUJD'] })
   })
 
-  it('constructs an Agent dispatcher with a timeout well past undici defaults, so a cold model load does not trip "fetch failed"', async () => {
-    const options = getConstructedOptions() as { headersTimeout: number; bodyTimeout: number }
-    // undici default is 300_000ms; cold-loading a multi-GB model routinely exceeds it.
-    expect(options.headersTimeout).toBeGreaterThan(300_000)
-    expect(options.bodyTimeout).toBeGreaterThan(300_000)
-
-    const transport = createOllamaTransport({
-      baseURL: 'http://localhost:11434/api',
-      fetch: resolveOllamaImageFetch(undefined)
-    })
-    const fetchMock = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response(JSON.stringify({ image: 'QUJD' }), { status: 200 }))
-
-    await transport.submit({ ...baseInput, prompt: 'a cat' })
-
-    const init = fetchMock.mock.calls[0][1] as RequestInit & { dispatcher: unknown }
-    expect(init.dispatcher).toBeInstanceOf(MockAgent)
-  })
-
-  it('prefers an injected fetch (e.g. the proxy-aware customFetch) over global fetch, and skips the dispatcher', async () => {
+  it('prefers an injected fetch (e.g. the proxy-aware customFetch) over global fetch', async () => {
     const injectedFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ image: 'QUJD' }), { status: 200 }))
     const globalFetchSpy = vi.spyOn(globalThis, 'fetch')
     const transport = createOllamaTransport({ baseURL: 'http://localhost:11434/api', fetch: injectedFetch })
@@ -86,11 +53,9 @@ describe('OllamaTransport', () => {
 
     expect(injectedFetch).toHaveBeenCalledTimes(1)
     expect(globalFetchSpy).not.toHaveBeenCalled()
-    const init = injectedFetch.mock.calls[0][1] as RequestInit & { dispatcher?: unknown }
-    expect(init.dispatcher).toBeUndefined()
   })
 
-  it('rejects a successful response with no image field', async () => {
+  it('merges custom headers with Content-Type', async () => {
     const transport = createOllamaTransport({
       baseURL: 'http://localhost:11434/api',
       fetch: resolveOllamaImageFetch(undefined)

@@ -14,6 +14,12 @@ export type {
   ImageTransportDescriptor,
   ImageTransportInputSupport
 } from './imageTransport'
+/**
+ * Default bound for one submit attempt. Sync image models generate inside
+ * `submit`, so this is the whole generation for them; the previous 120s was
+ * shorter than common vendor latencies.
+ */
+export const DEFAULT_IMAGE_REQUEST_TIMEOUT_MS = 10 * 60_000
 
 export interface CreateImageGenerationModelOptions {
   provider: string
