@@ -165,7 +165,7 @@ export function AssistantConversationPickerDialog({
   ]
   const toolbar = (
     <Popover open={filterOpen} onOpenChange={setFilterOpen}>
-      <PopoverTrigger asChild>
+      <PopoverTrigger asChild aria-haspopup="menu">
         <button
           type="button"
           aria-label={t('selector.assistant.filter')}
@@ -179,8 +179,8 @@ export function AssistantConversationPickerDialog({
           />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-fit min-w-32 rounded-xl p-1.5">
-        <MenuList className="gap-1">
+      <PopoverContent asChild align="end" className="w-fit min-w-32 rounded-xl p-1.5">
+        <MenuList menu className="gap-1">
           {filterOptions.map((option) => (
             <MenuItem
               key={option.value ?? 'all'}

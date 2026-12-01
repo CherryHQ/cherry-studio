@@ -324,6 +324,14 @@ selector rules are defined by the
 [UI Semantic Contract](../../docs/dev/references/components/ui-semantic-contract.md). Explicit roles and maintained `part:*` tokens
 are public selectors; inferred roles are best-effort discovery coordinates.
 
+#### Menu popups built on `PopoverContent asChild`
+
+A popup that renders `<PopoverContent asChild><MenuList menu>` is a single element, so it carries one `data-slot`.
+`MenuList` sets `data-slot="menu-list"` there and `role="menu"`, replacing the `data-slot="popover-content"` that
+`PopoverContent` would otherwise add. Selectors written for these popups should target `[role="menu"]` or
+`[data-slot="menu-list"]`. The anchor is still wired to the popup through `aria-controls`, and the popup keeps its
+Popover positioning, animation, and dismissal behavior. Popups that keep a plain `PopoverContent` are unchanged.
+
 ## Directory Structure
 
 ```text
