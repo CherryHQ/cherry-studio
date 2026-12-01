@@ -5649,6 +5649,55 @@ describe('ChatComposer', () => {
     await waitFor(() => expect(mocks.selectedKnowledgeBases).toEqual([base]))
   })
 
+  it('does not let an in-place switch erase a newer shared draft with stale memory content', async () => {
+    const drafts = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+
+    // This window's memory tier holds an older snapshot of topic-2, while another
+    // window's newer write owns the shared mirror and revision.
+    const staleMemory = {
+      text: 'stale window text',
+      tokens: [],
+      files: [],
+      knowledgeBaseIds: [],
+      mentionedModelIds: [],
+      modelMultiSelectMode: false
+    }
+    cacheService.set('chat.composer_draft.topic-2', staleMemory)
+    localStorage.setItem(
+      'chat.composer_draft.topic-2',
+      JSON.stringify({
+        expiresAt: Date.now() + 60_000,
+        value: { ...staleMemory, text: 'newer shared draft' }
+      })
+    )
+    localStorage.setItem('chat.composer_draft.topic-2.revision', 'foreign-revision')
+    const newerMirror = localStorage.getItem('chat.composer_draft.topic-2')
+
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.surfaceProps).toBeTruthy())
+
+    // The in-place switch restores this window's stale memory content...
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('stale window text'))
+
+    // ...but leaving the topic must not pair that stale snapshot with the borrowed
+    // shared revision and erase the newer draft.
+    view.rerender(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    expect(localStorage.getItem('chat.composer_draft.topic-2')).toBe(newerMirror)
+
+    localStorage.removeItem('chat.composer_draft.topic-2')
+    localStorage.removeItem('chat.composer_draft.topic-2.revision')
+  })
+
   it('clears an active message edit across A -> B -> A topic switches so returning to A sends a new turn', async () => {
     const drafts = new Map<string, unknown>([
       [

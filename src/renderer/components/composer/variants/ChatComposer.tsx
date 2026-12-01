@@ -968,6 +968,10 @@ const ChatComposerInner = ({
   const draftOwnerRef = useRef(createChatDraftOwner(draftCacheScopeKey, initialDraft))
   const activeDraftScopeKeyRef = useRef(draftCacheScopeKey)
   const persistedOnceRef = useRef(false)
+  // Snapshot of what the last in-place scope switch restored. Restored-but-untouched
+  // content already lives in the cache; writing it back would push a stale memory-tier
+  // snapshot over another window's newer shared draft and refresh its expiry.
+  const restoredDraftRef = useRef<{ scopeKey: string; serialized: string } | null>(null)
   useEffect(() => {
     if (activeDraftScopeKeyRef.current !== draftCacheScopeKey) return
     if (isInputHistoryActive || !isKnowledgeBaseDraftHydrated || !isMentionedModelDraftHydrated) return
@@ -982,17 +986,19 @@ const ChatComposerInner = ({
     if (editingMessage) return
     syncKnowledgeBaseIds()
     const draft = actionsRef.current.getDraft()
-    writeChatDraftCache(
-      draftCacheScopeKey,
-      {
-        text: draft.text,
-        tokens: draft.tokens,
-        files,
-        knowledgeBaseIds: knowledgeBaseIdsRef.current,
-        ...mentionedModelDraftRef.current
-      },
-      { owner: draftOwnerRef.current }
-    )
+    const payload = {
+      text: draft.text,
+      tokens: draft.tokens,
+      files,
+      knowledgeBaseIds: knowledgeBaseIdsRef.current,
+      ...mentionedModelDraftRef.current
+    }
+    const restored = restoredDraftRef.current
+    if (restored && restored.scopeKey === draftCacheScopeKey) {
+      if (restored.serialized === JSON.stringify(payload)) return
+      restoredDraftRef.current = null
+    }
+    writeChatDraftCache(draftCacheScopeKey, payload, { owner: draftOwnerRef.current })
   }, [
     actionsRef,
     draftCacheScopeKey,
@@ -1037,9 +1043,6 @@ const ChatComposerInner = ({
 
     persistFinalDraft(prevScopeKey)
     activeDraftScopeKeyRef.current = nextScopeKey
-    // Ownership is per scope: re-seed from the new scope's persisted revision so later
-    // onlyIfOwned writes compare against the right journal.
-    draftOwnerRef.current = createChatDraftOwner(nextScopeKey)
     persistedOnceRef.current = false
 
     releaseFollowupEditRef.current()
@@ -1055,6 +1058,22 @@ const ChatComposerInner = ({
     setFastMode(false)
 
     const nextDraft = readChatDraftCache(nextScopeKey)
+    // Ownership is per scope and binds to the restored snapshot's revision, never the
+    // latest shared revision: when the memory-first read returns content older than
+    // another window's write, the stale revision stays paired with it so onlyIfOwned
+    // cleanup is rejected instead of erasing the newer shared draft.
+    draftOwnerRef.current = createChatDraftOwner(nextScopeKey, nextDraft)
+    restoredDraftRef.current = {
+      scopeKey: nextScopeKey,
+      serialized: JSON.stringify({
+        text: nextDraft.text,
+        tokens: nextDraft.tokens,
+        files: nextDraft.files,
+        knowledgeBaseIds: nextDraft.knowledgeBaseIds,
+        mentionedModelIds: nextDraft.mentionedModelIds,
+        modelMultiSelectMode: nextDraft.modelMultiSelectMode
+      })
+    }
     resetKnowledgeBaseDraftScope(nextDraft.knowledgeBaseIds)
     mentionedModelDraftRef.current = {
       mentionedModelIds: [...nextDraft.mentionedModelIds],
