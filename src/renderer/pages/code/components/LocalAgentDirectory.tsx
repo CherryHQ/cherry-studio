@@ -277,9 +277,9 @@ export function LocalAgentDirectory({
       const agent = localAgents.find((a) => a.localRuntime?.presetId === preset.id)
       return { id: preset.id, name: presetDisplayName(preset, agent?.name), preset, agent }
     }),
-    ...localAgents
-      .filter((a) => !a.localRuntime?.presetId)
-      .map((agent) => ({ id: agent.id, name: agent.name, preset: undefined, agent }))
+    ...localAgents.flatMap((agent) =>
+      agent.localRuntime?.presetId ? [] : [{ id: agent.id, name: agent.name, preset: undefined, agent }]
+    )
   ].sort(
     (a, b) =>
       getPriority(b) - getPriority(a) ||
@@ -1022,18 +1022,19 @@ export function LocalAgentDetails({
       }
       const restored =
         archived && configuration.enabled && agent
-          ? await ipcApi.request('ai.agent.restore', {
-              agentId: agent.id,
-              ...(action === 'save'
+          ? await ipcApi.request(
+              'ai.agent.restore',
+              action === 'save'
                 ? {
+                    agentId: agent.id,
                     launchSettings: LocalAgentLaunchSettingsSchema.parse({
                       executableOverride: configuration.executableOverride,
                       args: configuration.args,
                       env: configuration.env
                     })
                   }
-                : {})
-            })
+                : { agentId: agent.id }
+            )
           : undefined
       const updated = restored?.localRuntime?.enabled ? restored : await persistLocalRuntime(localRuntime, savedName)
       if (updated) {

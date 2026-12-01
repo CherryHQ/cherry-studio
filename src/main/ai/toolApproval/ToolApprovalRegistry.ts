@@ -110,14 +110,18 @@ class ToolApprovalRegistry {
   }
 
   listForSession(sessionId: string) {
-    return [...this.pending.values()]
-      .filter((entry) => entry.sessionId === sessionId)
-      .map((entry) => ({
-        approvalId: entry.approvalId,
-        toolCallId: entry.toolCallId,
-        toolName: entry.toolName,
-        input: entry.originalInput
-      }))
+    return [...this.pending.values()].flatMap((entry) =>
+      entry.sessionId === sessionId
+        ? [
+            {
+              approvalId: entry.approvalId,
+              toolCallId: entry.toolCallId,
+              toolName: entry.toolName,
+              input: entry.originalInput
+            }
+          ]
+        : []
+    )
   }
 
   /** Returns `undefined` for unknown ids (already dispatched / session expired). */
@@ -136,9 +140,11 @@ class ToolApprovalRegistry {
   }
 
   abort(sessionId: string, reason = 'session-aborted', contextId?: string): number {
-    const approvalIds = [...this.pending.values()]
-      .filter((entry) => entry.sessionId === sessionId && (contextId === undefined || entry.contextId === contextId))
-      .map((entry) => entry.approvalId)
+    const approvalIds = [...this.pending.values()].flatMap((entry) =>
+      entry.sessionId === sessionId && (contextId === undefined || entry.contextId === contextId)
+        ? [entry.approvalId]
+        : []
+    )
     const count = this.cancel(approvalIds, reason)
     if (count > 0) logger.info('Aborted pending approvals', { sessionId, count, reason })
     return count

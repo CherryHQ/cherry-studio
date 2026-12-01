@@ -21,11 +21,16 @@ export function buildCitationInstructions(
   referenceTool: NonNullable<BuildAgentPromptOptions['referenceTool']>,
   includeKnowledge: boolean
 ): string | undefined {
-  const toolNames = [WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME]
-  const reference = (name: string) => referenceTool('cherry-tools', name)
+  const joinReferences = (names: readonly string[]) =>
+    names
+      .flatMap((name) => {
+        const ref = referenceTool('cherry-tools', name)
+        return ref ? [ref] : []
+      })
+      .join(' / ')
   const lookups = [
-    toolNames.map(reference).filter(Boolean).join(' / '),
-    includeKnowledge && [KB_SEARCH_TOOL_NAME, KB_READ_TOOL_NAME].map(reference).filter(Boolean).join(' / ')
+    joinReferences([WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME]),
+    includeKnowledge && joinReferences([KB_SEARCH_TOOL_NAME, KB_READ_TOOL_NAME])
   ].filter(Boolean)
   if (!lookups.length) return undefined
   const tools = lookups.join(' and ')

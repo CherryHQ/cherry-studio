@@ -454,7 +454,7 @@ export class ClaudeProjection {
     const before = this.feed.snapshot
     const opening = entries.find((entry) => entry.childOpening)?.uuid
     if (opening) this.opening = { nativeId: opening }
-    const metadata = new Map(entries.filter((entry) => entry.uuid).map((entry) => [entry.uuid!, entry]))
+    const metadata = new Map(entries.flatMap((entry) => (entry.uuid ? [[entry.uuid, entry]] : [])))
     const removals = entries.flatMap((entry) => {
       const ids = entry.supersedes ?? entry.retracted_message_uuids
       return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []

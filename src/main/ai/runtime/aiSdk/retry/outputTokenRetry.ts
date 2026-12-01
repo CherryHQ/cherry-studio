@@ -2,6 +2,9 @@ import { APICallError } from 'ai'
 import { isErrorAttempt, type LanguageModel, type Retryable } from 'ai-retry'
 import { isPlainObject } from 'es-toolkit'
 
+import type { Serializable } from '@shared/types/serializable'
+import { isSerializable } from '@shared/utils/serializable'
+
 import { getTerminalModelError } from '../../../utils/retryError'
 
 const MAX_ERROR_LENGTH = 16 * 1024
@@ -18,18 +21,23 @@ const CEILING_PATTERNS = [
 const EXCLUSIVE_RANGE = /^value of \d+ but the supported range is from \d+ \(inclusive\) to (\d+) \(exclusive\)/i
 const TOO_LARGE = /^(?:is too large\b|exceeds? the model's context limit\b)/i
 
-function parseJson(value: string): unknown {
+function parseJson(value: string): Serializable | undefined {
   try {
-    return JSON.parse(value)
+    const parsed = JSON.parse(value)
+    return isSerializable(parsed) ? parsed : undefined
   } catch {
     return undefined
   }
 }
 
+function isJsonRecord(value: Serializable | undefined): value is { [key: string]: Serializable } {
+  return isPlainObject(value)
+}
+
 function lowerBudget(errorBody: string, current: number, fallbackMessage: string): number | undefined {
   const json = parseJson(errorBody)
-  const error = isPlainObject(json) ? (json.error ?? json) : (json ?? errorBody)
-  const messages = isPlainObject(error) ? [error.message, error.param, fallbackMessage] : [error, fallbackMessage]
+  const error = isJsonRecord(json) ? (json.error ?? json) : (json ?? errorBody)
+  const messages = isJsonRecord(error) ? [error.message, error.param, fallbackMessage] : [error, fallbackMessage]
   let explicitOverflow = false
   for (const message of messages) {
     if (typeof message !== 'string') continue
@@ -66,7 +74,10 @@ export function outputTokenRetry(maxRetries: number): Retryable<LanguageModel> {
       return
     }
 
-    const requested = OUTPUT_TOKEN_KEYS.map((key) => body[key]).filter((value) => value != null)
+    const requested = OUTPUT_TOKEN_KEYS.flatMap((key) => {
+      const value = body[key]
+      return value != null ? [value] : []
+    })
     if (isPlainObject(body.generationConfig) && body.generationConfig.maxOutputTokens != null) {
       requested.push(body.generationConfig.maxOutputTokens)
     }

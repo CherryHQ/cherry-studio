@@ -179,9 +179,13 @@ export function isCliChatModel(tool: CodeCli | ModelConfiguredCli, model: Model)
 }
 
 export function getGatewayProviderIds(providers: Provider[]): Set<string> {
-  return new Set(
-    providers.filter((provider) => provider.isEnabled && !isAgentOnlyProvider(provider)).map((provider) => provider.id)
-  )
+  const ids = new Set<string>()
+  for (const provider of providers) {
+    if (provider.isEnabled && !isAgentOnlyProvider(provider)) {
+      ids.add(provider.id)
+    }
+  }
+  return ids
 }
 
 export function isCliGatewayModel(providerIds: ReadonlySet<string>, model: Model): boolean {

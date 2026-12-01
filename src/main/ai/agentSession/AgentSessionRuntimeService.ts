@@ -2142,7 +2142,7 @@ export class AgentSessionRuntimeService extends BaseService {
         const connection = this.currentConnection(entry)
         if (!connection?.drainChildWrites || drainedConnections.has(connection)) continue
         drainedConnections.add(connection)
-        const inputs = [...this.inFlightChildWrites].filter(([, owner]) => owner === sessionId).map(([work]) => work)
+        const inputs = [...this.inFlightChildWrites].flatMap(([work, owner]) => (owner === sessionId ? [work] : []))
         const writing = Promise.allSettled(inputs).then(() => connection.drainChildWrites!())
         pending.set(writing, sessionId)
         void writing.then(
@@ -2171,15 +2171,14 @@ export class AgentSessionRuntimeService extends BaseService {
       for (;;) {
         collect()
         if (pending.size === 0) {
-          const retained = [...this.entries]
-            .filter(
-              ([, entry]) =>
-                entry.closing ||
-                getAgentSessionRuntimeTurns(entry.runtimeState).some(
-                  (turn) => getAgentSessionRuntimeReply(entry.runtimeState, turn)?.delivery.kind === 'failed'
-                )
+          const retained = [...this.entries].flatMap(([sessionId, entry]) =>
+            entry.closing ||
+            getAgentSessionRuntimeTurns(entry.runtimeState).some(
+              (turn) => getAgentSessionRuntimeReply(entry.runtimeState, turn)?.delivery.kind === 'failed'
             )
-            .map(([sessionId]) => sessionId)
+              ? [sessionId]
+              : []
+          )
           return { stragglerIds: [...new Set([...failed, ...retained, ...this.failedClosures.keys()])] }
         }
         const winner = await Promise.race([
@@ -4324,9 +4323,9 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private rootCheckpoint(entry: AgentSessionRuntimeEntry, projection: RootMessageProjection, savingMessageId: string) {
-    const pending = getAgentSessionRuntimeTurns(entry.runtimeState)
-      .filter((turn) => turn.runId !== savingMessageId && !entry.persistedMessageIds?.has(turn.runId))
-      .map((turn) => turn.runId)
+    const pending = getAgentSessionRuntimeTurns(entry.runtimeState).flatMap((turn) =>
+      turn.runId !== savingMessageId && !entry.persistedMessageIds?.has(turn.runId) ? [turn.runId] : []
+    )
     return projection.checkpoint(new Set(pending))
   }
 
@@ -5423,10 +5422,7 @@ function createSyntheticUserMessage(sessionId: string): AgentSessionMessageEntit
 
 function extractMessageText(message: AgentSessionMessageEntity): string {
   return (
-    message.data?.parts
-      ?.filter((part): part is { type: 'text'; text: string } => part.type === 'text' && 'text' in part)
-      .map((part) => part.text)
-      .join('\n') ?? ''
+    message.data?.parts?.flatMap((part) => (part.type === 'text' && 'text' in part ? [part.text] : [])).join('\n') ?? ''
   )
 }
 

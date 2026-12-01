@@ -19,9 +19,9 @@ export class PiChildTasks {
 
   /** Background children whose latest native view is still running. */
   running(): string[] {
-    return [...this.states.values()]
-      .filter((task) => task.isBackgrounded && task.status === 'in_progress')
-      .map((task) => task.taskId)
+    return [...this.states.values()].flatMap((task) =>
+      task.isBackgrounded && task.status === 'in_progress' ? [task.taskId] : []
+    )
   }
 
   publish(id: string, status: AgentTaskEventPartData['status'], background?: boolean): void {
@@ -54,14 +54,18 @@ export class PiChildTasks {
     if (!listRunning) return
     this.emit({
       type: 'background-tasks',
-      tasks: views
-        .filter((view) => view.status !== 'finished')
-        .map((view) => ({
-          id: view.sessionId,
-          type: 'subagent',
-          description: view.description,
-          toolCallId: this.origin(view.sessionId)?.toolCallId
-        }))
+      tasks: views.flatMap((view) =>
+        view.status !== 'finished'
+          ? [
+              {
+                id: view.sessionId,
+                type: 'subagent',
+                description: view.description,
+                toolCallId: this.origin(view.sessionId)?.toolCallId
+              }
+            ]
+          : []
+      )
     })
   }
 }
