@@ -9,7 +9,9 @@ import { application } from '@application'
 import type { RuntimeLoginHost } from '@cherrystudio/agent-runtime'
 import { cursorLoginMethod } from '@cherrystudio/agent-runtime-cursor/cli'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import type * as AcpDriver from '@main/ai/runtime/acp/acpDriver'
+import { BaseService } from '@main/core/lifecycle/BaseService'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 const mocks = vi.hoisted(() => ({
@@ -42,7 +44,11 @@ vi.mock('electron', () => ({
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
-    IpcApiService: { send: mocks.send }
+    IpcApiService: { send: mocks.send },
+    AgentSessionRuntimeService: {
+      getConnectedLocalRuntime: vi.fn(),
+      getLocalSessionView: vi.fn(() => ({ info: null }))
+    }
   })
 })
 
@@ -350,5 +356,116 @@ describe('LocalAgentAuthService', () => {
     await expect(service.logout({ presetId: 'cursor', enabled: true, args: [], env: {} })).rejects.toThrow(
       'Sign-out is not supported by this agent'
     )
+  })
+})
+
+describe('subscription usage caching and backoff', () => {
+  setupTestDatabase()
+  let quotaService: LocalAgentAuthService
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
+    mocks.readCursorAccount.mockReset().mockResolvedValue({ status: 'unknown' })
+    mocks.readCursorQuota.mockReset()
+    BaseService.resetInstances()
+    quotaService = new LocalAgentAuthService()
+  })
+
+  afterEach(async () => {
+    vi.useRealTimers()
+    await quotaService?._doStop()
+  })
+
+  const createCursorAgent = (id = 'cursor-quota-agent') =>
+    agentService.createAgentWithId(id, {
+      name: 'Cursor',
+      type: 'local',
+      model: null,
+      localRuntime: { presetId: 'cursor', enabled: true, args: [], env: {} }
+    })
+
+  it('shares cached available quota across sessions within the 5-minute cooldown and re-probes after expiry or force', async () => {
+    const agent = createCursorAgent()
+    const sessionOne = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session 1',
+      workspace: { type: 'system' }
+    })
+    const sessionTwo = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session 2',
+      workspace: { type: 'system' }
+    })
+    const first = { status: 'available' as const, readAt: 100, windows: [] }
+    const second = { status: 'available' as const, readAt: 200, windows: [] }
+    const third = { status: 'available' as const, readAt: 300, windows: [] }
+    mocks.readCursorQuota.mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockResolvedValueOnce(third)
+
+    await expect(quotaService.readSubscriptionUsage(agent.id, sessionOne.id)).resolves.toEqual(first)
+    await expect(quotaService.readSubscriptionUsage(agent.id, sessionTwo.id)).resolves.toEqual(first)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(1)
+
+    await expect(quotaService.readSubscriptionUsage(agent.id, sessionTwo.id, { force: true })).resolves.toEqual(second)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
+
+    vi.advanceTimersByTime(5 * 60_000 - 1)
+    await expect(quotaService.readSubscriptionUsage(agent.id, sessionOne.id)).resolves.toEqual(second)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
+
+    vi.advanceTimersByTime(1)
+    await expect(quotaService.readSubscriptionUsage(agent.id, sessionOne.id)).resolves.toEqual(third)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(3)
+  })
+
+  it.each(['unsupported' as const, 'signed-out' as const])(
+    'caches %s in memory for 30 minutes and clears on agent invalidation',
+    async (negativeStatus) => {
+      const agent = createCursorAgent(`cursor-${negativeStatus}`)
+      mocks.readCursorQuota
+        .mockResolvedValueOnce({ status: negativeStatus })
+        .mockResolvedValueOnce({ status: 'available', readAt: 500, windows: [] })
+
+      await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual({ status: negativeStatus })
+      await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual({ status: negativeStatus })
+      expect(mocks.readCursorQuota).toHaveBeenCalledTimes(1)
+
+      quotaService.invalidateAgentSubscriptionUsage(agent.id)
+      await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toMatchObject({ status: 'available' })
+      expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it('backs off unavailable errors exponentially while preserving last available snapshot for non-forced reads', async () => {
+    const agent = createCursorAgent('cursor-backoff')
+    const snapshot = { status: 'available' as const, readAt: 100, windows: [] }
+    const recovered = { status: 'available' as const, readAt: 900, windows: [] }
+    mocks.readCursorQuota
+      .mockResolvedValueOnce(snapshot)
+      .mockResolvedValueOnce({ status: 'unavailable' })
+      .mockResolvedValueOnce({ status: 'unavailable' })
+      .mockResolvedValueOnce(recovered)
+
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+
+    vi.advanceTimersByTime(5 * 60_000)
+    // First failure after cooldown: non-forced read returns last known snapshot and sets 30s backoff.
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
+
+    // Forced read surfaces unavailable and escalates backoff to 60s.
+    await expect(quotaService.readSubscriptionUsage(agent.id, undefined, { force: true })).resolves.toEqual({
+      status: 'unavailable'
+    })
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(3)
+
+    // Within 60s backoff window: no probe is launched and last available snapshot is still returned.
+    vi.advanceTimersByTime(59_000)
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(3)
+
+    vi.advanceTimersByTime(1_000)
+    await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(recovered)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(4)
   })
 })
