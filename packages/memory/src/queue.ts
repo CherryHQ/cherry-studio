@@ -1,6 +1,8 @@
 import type { ConversationMessage } from './extraction'
 import { utf8Length } from './files'
 
+const PREVIEW_RECEIPTS = 64
+
 export interface TurnRef {
   userId: string
   responseId: string
@@ -196,7 +198,7 @@ export class ExtractionQueue {
         : (s.preparedBudgetSkipped ?? [])
       s.budgetSkipped = skipped
       const admitted = settled.filter((turn) => covered.includes(turn.userId) || skipped.includes(turn.userId))
-      s.previewReceipts = [...(s.previewReceipts ?? s.recent ?? []), ...admitted].slice(-8)
+      s.previewReceipts = [...(s.previewReceipts ?? s.recent ?? []), ...admitted].slice(-PREVIEW_RECEIPTS)
       s.pending = s.pending.filter((t) => !members.includes(t.userId))
       s.recent = [...(s.recent ?? []), ...completed].slice(-8)
       const last = settled[settled.length - 1].createdAt
