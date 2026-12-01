@@ -53,7 +53,8 @@ describe('classifyErrorCategory HTTP 400', () => {
     "This model's maximum context length is 1,048,576 tokens",
     'The context window was exceeded',
     'input token count exceeds the maximum',
-    "The input is longer than the model's context length"
+    "The input is longer than the model's context length",
+    'Input length 17063468 exceeds the maximum length 1048566'
   ])('recognizes explicit context overflow: %s', (text) => {
     expect(classifyErrorCategory({ status: 400, text })).toBe('context_length')
   })
@@ -146,6 +147,38 @@ describe('classifyErrorCategory model deprecation', () => {
         text: 'This model has been deprecated, please upgrade'
       })
     ).toBe('content')
+  })
+})
+
+describe('classifyErrorCategory oMLX prefill memory rejection', () => {
+  const rejection =
+    'API Error: 400 oMLX prefill memory guard rejected this prompt: Prefill would require ~31.59 GB peak ' +
+    '(current 26.34 GB + KV+SDPA 5.25 GB) but the prefill limit is 30.56 GB ' +
+    '(dynamic ceiling 33.22 GB - safety margin 2.66 GB)'
+
+  it.each([400, undefined])('recognizes the prefill rejection with status %s', (status) => {
+    expect(classifyErrorCategory({ text: rejection, status })).toBe('prefill_memory')
+  })
+
+  it.each([
+    'The model declined the request\ninvalid_request_error\nprefill_memory_exceeded',
+    '400: {"error":{"message":"The model declined the request","omlx_code":"prefill_memory_exceeded"}}'
+  ])('recognizes the provider code in normalized or serialized errors: %s', (text) => {
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('prefill_memory')
+  })
+
+  it('preserves structured server failure status', () => {
+    expect(classifyErrorCategory({ text: rejection, status: 503 })).toBe('server')
+  })
+
+  it('keeps a validation error that mentions the code in prose', () => {
+    expect(classifyErrorCategory({ text: 'Unknown field prefill_memory_exceeded in the request', status: 400 })).toBe(
+      'bad_request'
+    )
+  })
+
+  it('preserves a structured content-filter signal', () => {
+    expect(classifyErrorCategory({ text: rejection, status: 400, finishReason: 'content-filter' })).toBe('content')
   })
 })
 
@@ -473,6 +506,18 @@ describe('classifyErrorCategory embedded runtime connection codes (#22210)', () 
   })
 
   it.each([
+    ['DeepSeek Harness startup timed out', 'dsh'],
+    ['DeepSeek Harness Web UI is unavailable', 'dsh'],
+    ['DeepSeek Harness exited before it was ready (code 1, signal null)', 'dsh']
+  ] as const)('classifies the DSH runtime failure %s as runtime-local instead of network', (text, category) => {
+    expect(classifyErrorCategory({ text })).toBe(category)
+  })
+
+  it('keeps a timeout without DSH markers classified as network', () => {
+    expect(classifyErrorCategory({ text: 'Request timed out after 10000ms' })).toBe('network')
+  })
+
+  it.each([
     [500, 'server'],
     [503, 'server'],
     [401, 'auth']
@@ -530,6 +575,25 @@ describe('credit-balance rejection classification', () => {
     const text = 'Too many requests to the credit balance endpoint; retry later'
     expect(classifyErrorCategory({ text, status: 429 })).toBe('rate_limit')
     expect(isQuotaErrorMessage(text)).toBe(false)
+  })
+})
+
+describe('request payload size rejection', () => {
+  it.each([undefined, 400, 413])('recognizes the reported wording with status %s', (status) => {
+    expect(classifyErrorCategory({ text: 'Request payload is too large', status })).toBe('payload')
+  })
+
+  it.each([
+    'Response is too large',
+    'Response payload is too large',
+    'Response payload too large',
+    'Response body payload is too large',
+    'Response body payload too large',
+    'Response  payload is too large'
+  ])('does not treat a large response as an oversized request: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+    expect(classifyErrorCategory({ text, status: 413 })).toBe('payload')
   })
 })
 
