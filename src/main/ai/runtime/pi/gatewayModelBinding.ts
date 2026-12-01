@@ -24,7 +24,7 @@ import type { AgentRuntimeConnectInput } from '../types'
 import { loadPiAi, loadPiApiStreamSimple, loadPiSdk } from './piSdk'
 import {
   getForeignPiToolOrdinals,
-  getPendingPiReplayMessage,
+  getPendingPiReplay,
   preparePiReplay,
   type ReplayAssistantMessage
 } from './replayHistory'
@@ -115,7 +115,27 @@ export async function createPiGatewayModelBinding(
         let transportFailure: RecoverableModelTransportFailure | undefined
         try {
           options?.signal?.throwIfAborted()
-          const pending = getPendingPiReplayMessage(context)
+          const pendingReplay = getPendingPiReplay(context)
+          let resolvedCurrent: Awaited<ReturnType<typeof resolveGatewayModelAddress>> | undefined
+          let resolvedEndpoint: ReturnType<typeof resolveEffectiveEndpoint> | undefined
+          const resolveCurrent = async () => {
+            if (!resolvedCurrent) {
+              resolvedCurrent = await resolveGatewayModelAddress(model.id, true)
+              resolvedEndpoint = resolveEffectiveEndpoint(
+                resolvedCurrent.provider,
+                resolvedCurrent.model,
+                preferredEndpoint
+              )
+            }
+            return { current: resolvedCurrent, endpoint: resolvedEndpoint! }
+          }
+          let pending = pendingReplay?.message
+          if (pending && pendingReplay?.plainReasoningOnly) {
+            const target = await resolveCurrent().catch(() => undefined)
+            if (target && !needsPlainToolReasoning(target.endpoint.endpointType, target.current.model)) {
+              pending = undefined
+            }
+          }
           if (pending && pending.model !== model.id) {
             const origin = await resolveGatewayModelAddress(pending.model, true).catch(() => {
               throw new ToolContinuationRouteError()
@@ -134,8 +154,7 @@ export async function createPiGatewayModelBinding(
             output.end(await stream.result())
             return
           }
-          const current = await resolveGatewayModelAddress(model.id, true)
-          const endpoint = resolveEffectiveEndpoint(current.provider, current.model, preferredEndpoint)
+          const { current, endpoint } = await resolveCurrent()
           const routeId = await resolveReplayRouteId(current.provider, current.model, endpoint)
           if (pending && pending.cherryReplayRouteId !== routeId) throw new ToolContinuationRouteError()
           options?.signal?.throwIfAborted()

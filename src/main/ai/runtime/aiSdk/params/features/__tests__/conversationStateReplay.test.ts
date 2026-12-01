@@ -1,5 +1,6 @@
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+import type { LanguageModelV3 } from '@ai-sdk/provider'
 import { generateText, type ModelMessage, readUIMessageStream, streamText, wrapLanguageModel } from 'ai'
 import { createOllama } from 'ollama-ai-provider-v2'
 import { expect, it } from 'vitest'
@@ -312,4 +313,69 @@ it.each([
     })
     if (baseURL === other) expect(JSON.stringify(body)).not.toContain('encrypted_content')
   }
+})
+
+it.each([
+  ['generate', ''],
+  ['generate', 'Step 1'],
+  ['stream', ''],
+  ['stream', 'Step 1']
+] as const)('marks DeepSeek %s reasoning as requiring route only when non-empty (%j)', async (mode, reasoning) => {
+  const modelId = 'deepseek-v4.1-flash'
+  const usage = {
+    inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+    outputTokens: { total: 1, text: 1, reasoning: undefined }
+  }
+  const baseModel: LanguageModelV3 = {
+    specificationVersion: 'v3',
+    provider: 'fixture',
+    modelId,
+    supportedUrls: {},
+    doGenerate: async () => ({
+      content: [
+        { type: 'reasoning', text: reasoning },
+        { type: 'text', text: 'Visible reply' }
+      ],
+      finishReason: { unified: 'stop', raw: 'stop' },
+      usage,
+      warnings: []
+    }),
+    doStream: async () => ({
+      stream: new ReadableStream({
+        start(controller) {
+          controller.enqueue({ type: 'reasoning-start', id: 'r-0' })
+          controller.enqueue({ type: 'reasoning-delta', id: 'r-0', delta: reasoning })
+          controller.enqueue({ type: 'reasoning-end', id: 'r-0' })
+          controller.enqueue({ type: 'text-start', id: 't-0' })
+          controller.enqueue({ type: 'text-delta', id: 't-0', delta: 'Visible reply' })
+          controller.enqueue({ type: 'text-end', id: 't-0' })
+          controller.enqueue({ type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage })
+          controller.close()
+        }
+      })
+    })
+  }
+  const wrapped = wrapLanguageModel({
+    model: baseModel,
+    middleware: await middleware(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'fixture', modelId, origin)
+  })
+  let cherryMeta: unknown
+  if (mode === 'stream') {
+    let persisted: CherryUIMessage | undefined
+    const stream = withReasoningTimingMetadata(
+      streamText({ model: wrapped, prompt: 'First', maxRetries: 0 }).toUIMessageStream()
+    )
+    for await (const message of readUIMessageStream<CherryUIMessage>({ stream })) persisted = message
+    cherryMeta = persisted?.parts.find((part) => part.type === 'reasoning')?.providerMetadata?.cherry
+  } else {
+    const result = await generateText({ model: wrapped, prompt: 'First', maxRetries: 0 })
+    cherryMeta = result.content.find((part) => part.type === 'reasoning')?.providerMetadata?.cherry
+  }
+  const nonEmpty = reasoning.length > 0
+  expect(cherryMeta).toMatchObject({
+    replayRouteId: origin,
+    replayRequiresRoute: nonEmpty
+  })
+  if (nonEmpty) expect(cherryMeta).toMatchObject({ replayPlainReasoning: true })
+  else expect(cherryMeta).not.toHaveProperty('replayPlainReasoning')
 })

@@ -1039,4 +1039,238 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
 
     expect(sentBody.system).toMatchObject([{ type: 'text', text: `${billingBlock.text}\n\n${promptBlock.text}` }])
   })
+
+  it('breaks bound tool pinning when a new visible user message is merged into the tool_result message', async () => {
+    const gemini = 'gemini-4-flash'
+    const other = 'gemini-4-pro'
+    addModel(gemini, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+    addModel(other, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+    const signature = Buffer.from('gemini-tool-state').toString('base64')
+    const upstream: Array<{
+      url: string
+      body: { contents: Array<{ role: string; parts: Array<Record<string, unknown>> }> }
+    }> = []
+    mocks.transport.mockImplementation(async (url, init) => {
+      upstream.push({ url: String(url), body: JSON.parse(String(init?.body)) })
+      const parts =
+        upstream.length === 1
+          ? [{ functionCall: { id: 'call_google', name: 'echo', args: { value: 7 } }, thoughtSignature: signature }]
+          : [{ text: `Done ${upstream.length}` }]
+      const response = {
+        candidates: [{ index: 0, content: { role: 'model', parts }, finishReason: 'STOP' }],
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 }
+      }
+      return new Response(`data: ${JSON.stringify(response)}\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+    })
+    const user: MessageParam = { role: 'user', content: 'Call echo' }
+    const first = await request([user], true, { model: `wire:${gemini}` })
+    const call = first.content.find((block) => block.type === 'tool_use')!
+    const history: MessageParam[] = [
+      user,
+      { role: 'assistant', content: first.content },
+      {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: call.id, content: '7' },
+          { type: 'text', text: '<system-reminder>harness note</system-reminder>' },
+          { type: 'text', text: 'Switch to the new model' }
+        ]
+      }
+    ]
+    await request(history, false, { model: `wire:${other}` })
+    expect(upstream[1].url).toContain(`/models/${other}:streamGenerateContent`)
+    const parts = upstream[1].body.contents.flatMap(({ parts }) => parts)
+    expect(parts).toEqual(
+      expect.arrayContaining([
+        { functionCall: expect.objectContaining({ name: 'echo', args: { value: 7 } }) },
+        expect.objectContaining({ functionResponse: expect.objectContaining({ name: 'echo' }) }),
+        expect.objectContaining({ text: 'Switch to the new model' })
+      ])
+    )
+    expect(JSON.stringify(upstream[1].body)).not.toContain(signature)
+  })
+
+  it('keeps bound tool pinning when the tool_result user message contains only system-reminders', async () => {
+    const gemini = 'gemini-4-flash'
+    const other = 'gemini-4-pro'
+    addModel(gemini, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+    addModel(other, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+    const signature = Buffer.from('gemini-tool-state').toString('base64')
+    const upstream: Array<{ url: string }> = []
+    mocks.transport.mockImplementation(async (url) => {
+      upstream.push({ url: String(url) })
+      const parts =
+        upstream.length === 1
+          ? [{ functionCall: { id: 'call_google', name: 'echo', args: { value: 7 } }, thoughtSignature: signature }]
+          : [{ text: 'Pinned response' }]
+      const response = {
+        candidates: [{ index: 0, content: { role: 'model', parts }, finishReason: 'STOP' }],
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 }
+      }
+      return new Response(`data: ${JSON.stringify(response)}\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+    })
+    const user: MessageParam = { role: 'user', content: 'Call echo' }
+    const first = await request([user], true, { model: `wire:${gemini}` })
+    const call = first.content.find((block) => block.type === 'tool_use')!
+    const history: MessageParam[] = [
+      user,
+      { role: 'assistant', content: first.content },
+      {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: call.id, content: '7' },
+          { type: 'text', text: '<system-reminder>harness note</system-reminder>' }
+        ]
+      }
+    ]
+    await request(history, false, { model: `wire:${other}` })
+    expect(upstream[1].url).toContain(`/models/${gemini}:streamGenerateContent`)
+  })
+
+  it('does not pin a DeepSeek OpenAI-compatible tool continuation when reasoning_content is empty', async () => {
+    const origin = 'deepseek-v4.1-flash'
+    const next = 'deepseek-chat'
+    addModel(origin, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    addModel(next, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    const upstream: Array<{ model?: string }> = []
+    mocks.transport.mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { model?: string }
+      upstream.push(body)
+      if (upstream.length === 1) {
+        const chunks = [
+          { delta: { reasoning_content: '' }, finish_reason: null },
+          {
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_ds_empty',
+                  type: 'function',
+                  function: { name: 'echo', arguments: '{"value":7}' }
+                }
+              ]
+            },
+            finish_reason: null
+          },
+          { delta: {}, finish_reason: 'tool_calls' }
+        ].map(
+          (choice) =>
+            `data: ${JSON.stringify({ id: 'ds-1', object: 'chat.completion.chunk', created: 1, model: origin, choices: [{ index: 0, ...choice }] })}\n\n`
+        )
+        return new Response(`${chunks.join('')}data: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+      }
+      return new Response(
+        `data: ${JSON.stringify({
+          id: 'ds-2',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: next,
+          choices: [{ index: 0, delta: { content: 'Switched' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+        })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'content-type': 'text/event-stream' } }
+      )
+    })
+    const user: MessageParam = { role: 'user', content: 'Call echo' }
+    const first = await request([user], true, { model: `wire:${origin}` })
+    const call = first.content.find((block) => block.type === 'tool_use')!
+    const reply = await request(
+      [
+        user,
+        { role: 'assistant', content: first.content },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: call.id, content: '7' }] }
+      ],
+      false,
+      { model: `wire:${next}` }
+    )
+    expect(reply.content).toMatchObject([{ type: 'text', text: 'Switched' }])
+    expect(upstream.map((entry) => entry.model)).toEqual([origin, next])
+  })
+
+  it('switches a non-empty DeepSeek plain-reasoning continuation to Anthropic while pinning plain-reasoning peers', async () => {
+    const origin = 'deepseek-v4.1-flash'
+    const chatPeer = 'deepseek-chat'
+    const anthropicTarget = 'deepseek-flash'
+    addModel(origin, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    addModel(chatPeer, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    addModel(anthropicTarget, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    const upstream: Array<{
+      url: string
+      body: { model?: string; messages?: Array<{ role: string; content?: unknown; reasoning_content?: string }> }
+    }> = []
+    mocks.transport.mockImplementation(async (url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        model?: string
+        messages?: Array<{ role: string; content?: unknown; reasoning_content?: string }>
+      }
+      upstream.push({ url: String(url), body })
+      if (upstream.length === 1) {
+        const chunks = [
+          { delta: { reasoning_content: 'Thinking step' }, finish_reason: null },
+          {
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_ds_plain',
+                  type: 'function',
+                  function: { name: 'echo', arguments: '{"value":7}' }
+                }
+              ]
+            },
+            finish_reason: null
+          },
+          { delta: {}, finish_reason: 'tool_calls' }
+        ].map(
+          (choice) =>
+            `data: ${JSON.stringify({ id: 'ds-1', object: 'chat.completion.chunk', created: 1, model: origin, choices: [{ index: 0, ...choice }] })}\n\n`
+        )
+        return new Response(`${chunks.join('')}data: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+      }
+      if (String(url).includes('anthropic.test')) {
+        return anthropicResponse(false)
+      }
+      return new Response(
+        `data: ${JSON.stringify({
+          id: 'ds-2',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: origin,
+          choices: [{ index: 0, delta: { content: 'Pinned' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+        })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'content-type': 'text/event-stream' } }
+      )
+    })
+    const user: MessageParam = { role: 'user', content: 'Call echo' }
+    const first = await request([user], true, { model: `wire:${origin}` })
+    const call = first.content.find((block) => block.type === 'tool_use')!
+    const pendingHistory: MessageParam[] = [
+      user,
+      { role: 'assistant', content: first.content },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: call.id, content: '7' }] }
+    ]
+
+    await request(pendingHistory, false, { model: `wire:${chatPeer}` })
+    expect(upstream[1].url).toContain('openai.test')
+    expect(upstream[1].body.model).toBe(origin)
+    expect(upstream[1].body.messages?.find((m) => m.role === 'assistant')?.reasoning_content).toBe('Thinking step')
+
+    await request(pendingHistory, false, { model: `wire:${anthropicTarget}` })
+    expect(upstream[2].url).toContain('anthropic.test')
+    expect(upstream[2].body.model).toBe(anthropicTarget)
+    expect(JSON.stringify(upstream[2].body)).not.toContain('Thinking step')
+    expect(upstream[2].body.messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: 'assistant',
+          content: [expect.objectContaining({ type: 'tool_use', id: call.id, name: 'echo' })]
+        }),
+        expect.objectContaining({
+          role: 'user',
+          content: [expect.objectContaining({ type: 'tool_result', tool_use_id: call.id })]
+        })
+      ])
+    )
+  })
 })

@@ -14,6 +14,8 @@ import { ENDPOINT_TYPE, type Model, ModelSchema } from '@shared/data/types/model
 import { type AuthConfig, type Provider, ProviderSchema } from '@shared/data/types/provider'
 import { getRawModelId } from '@shared/utils/model'
 
+import { resolveEffectiveEndpoint } from '../../provider/endpoint'
+import { resolveReplayRouteId } from '../../provider/sdkConfig'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
 import type { ReplayAssistantMessage } from './replayHistory'
 
@@ -741,4 +743,111 @@ it.each([false, true])('replays CherryIN thinking only when present (empty signa
     ...(hasThinking ? [{ type: 'thinking', thinking: 'Read the file', signature: '' }] : []),
     { type: 'tool_use', id: 'call_read', name: 'read', input: { path: 'facts.txt' } }
   ])
+})
+
+it('switches a plain-reasoning DeepSeek tool continuation to Anthropic while pinning signed continuations', async () => {
+  const provider = ProviderSchema.parse({
+    id: 'switch-fixture',
+    name: 'Switch fixture',
+    reportsActualCost: false,
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'openai-compatible', baseUrl: 'https://ds.invalid/v1' },
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily: 'anthropic', baseUrl: 'https://anthropic.invalid/v1' }
+    }
+  })
+  const deepseekOrigin = ModelSchema.parse({
+    id: 'switch-fixture::deepseek-v4.1-flash',
+    providerId: provider.id,
+    name: 'DeepSeek Origin',
+    apiModelId: 'deepseek-v4.1-flash',
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+    capabilities: [],
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true
+  })
+  const anthropicTarget = ModelSchema.parse({
+    id: 'switch-fixture::deepseek-flash',
+    providerId: provider.id,
+    name: 'DeepSeek Anthropic',
+    apiModelId: 'deepseek-flash',
+    endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+    capabilities: [],
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true
+  })
+  registerGatewayModels(provider, [deepseekOrigin, anthropicTarget])
+  const originRouteId = await resolveReplayRouteId(
+    provider,
+    deepseekOrigin,
+    resolveEffectiveEndpoint(provider, deepseekOrigin)
+  )
+  const targetBinding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, anthropicTarget)
+
+  const assistantBase: ReplayAssistantMessage = {
+    role: 'assistant',
+    api: 'openai-completions',
+    provider: provider.id,
+    model: 'switch-fixture:deepseek-v4.1-flash',
+    cherryReplayRouteId: originRouteId,
+    cherryRequiresToolReasoning: true,
+    stopReason: 'toolUse',
+    timestamp: 2,
+    usage: {
+      input: 10,
+      output: 2,
+      totalTokens: 12,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cost: { input: 0, output: 0, total: 0, cacheRead: 0, cacheWrite: 0 }
+    },
+    content: [
+      { type: 'thinking', thinking: 'Plain reasoning' },
+      { type: 'toolCall', id: 'call_1', name: 'echo', arguments: { value: 1 } }
+    ]
+  }
+  const makeContext = (assistant: ReplayAssistantMessage) =>
+    normalizeContext({
+      messages: [
+        { role: 'user', content: 'Call echo', timestamp: 1 },
+        assistant,
+        {
+          role: 'toolResult',
+          toolCallId: 'call_1',
+          toolName: 'echo',
+          content: [{ type: 'text', text: '1' }],
+          isError: false,
+          timestamp: 3
+        }
+      ]
+    })
+
+  // Plain-reasoning-only DeepSeek continuation switches cleanly to Anthropic without pinning back.
+  await targetBinding.modelRuntime.completeSimple(targetBinding.model, makeContext(assistantBase))
+  expect(gateway.requests).toHaveLength(1)
+  expect(gateway.requests[0].api).toBe('anthropic-messages')
+  expect(gateway.requests[0].body).toMatchObject({ model: 'switch-fixture:deepseek-flash' })
+  expect(JSON.stringify(gateway.requests[0].body)).not.toContain('Plain reasoning')
+
+  // A bound signature still pins back to the origin model.
+  gateway.requests.length = 0
+  await targetBinding.modelRuntime.completeSimple(
+    targetBinding.model,
+    makeContext({
+      ...assistantBase,
+      content: [
+        { type: 'thinking', thinking: 'Signed reasoning', thinkingSignature: 'sig-1' },
+        { type: 'toolCall', id: 'call_1', name: 'echo', arguments: { value: 1 } }
+      ]
+    })
+  )
+  expect(gateway.requests).toHaveLength(1)
+  expect(gateway.requests[0].api).toBe('openai-completions')
+  expect(gateway.requests[0].body).toMatchObject({ model: 'switch-fixture:deepseek-v4.1-flash' })
 })

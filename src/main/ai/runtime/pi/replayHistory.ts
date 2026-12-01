@@ -7,27 +7,47 @@ export type ReplayAssistantMessage = AssistantMessage & {
   cherryRequiresToolReasoning?: boolean
 }
 
-export function getPendingPiReplayMessage(context: TranscriptContext): ReplayAssistantMessage | undefined {
+export interface PendingPiReplay {
+  message: ReplayAssistantMessage
+  plainReasoningOnly: boolean
+}
+
+export function getPendingPiReplay(context: TranscriptContext): PendingPiReplay | undefined {
   const active = context.messages.slice(context.messages.findLastIndex((message) => message.role === 'user') + 1)
   const results = new Set(active.flatMap((message) => (message.role === 'toolResult' ? [message.toolCallId] : [])))
   const steps = active
     .filter((message) => message.role === 'assistant')
     .map((message) => {
       const source = message as ReplayAssistantMessage
-      const hasRequiredState = source.content.some((part) =>
+      const hasBoundState = source.content.some((part) =>
         part.type === 'thinking'
-          ? part.thinkingSignature || part.redacted || (source.cherryRequiresToolReasoning && part.thinking)
+          ? Boolean(part.thinkingSignature || part.redacted)
           : part.type === 'text'
-            ? part.textSignature
-            : part.thoughtSignature
+            ? Boolean(part.textSignature)
+            : Boolean(part.thoughtSignature)
+      )
+      const hasPlainState = Boolean(
+        source.cherryRequiresToolReasoning &&
+        source.content.some((part) => part.type === 'thinking' && Boolean(part.thinking))
       )
       return {
         source,
+        hasBoundState,
         toolCallIds: source.content.flatMap((part) => (part.type === 'toolCall' ? [part.id] : [])),
-        requiredRoutes: source.cherryReplayRouteId && hasRequiredState ? [source.cherryReplayRouteId] : []
+        requiredRoutes:
+          source.cherryReplayRouteId && (hasBoundState || hasPlainState) ? [source.cherryReplayRouteId] : []
       }
     })
-  return selectToolContinuation(steps, results)?.source
+  const selected = selectToolContinuation(steps, results)
+  if (!selected) return undefined
+  const plainReasoningOnly = steps
+    .filter((step) => step.requiredRoutes.length > 0 && step.toolCallIds.some((id) => results.has(id)))
+    .every((step) => !step.hasBoundState)
+  return { message: selected.source, plainReasoningOnly }
+}
+
+export function getPendingPiReplayMessage(context: TranscriptContext): ReplayAssistantMessage | undefined {
+  return getPendingPiReplay(context)?.message
 }
 
 export function getForeignPiToolOrdinals(context: TranscriptContext, routeId: string): ReadonlySet<number> {
