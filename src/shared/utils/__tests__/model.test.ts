@@ -5,15 +5,20 @@ import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/
 import {
   getRawModelId,
   isAudioModel,
+  isClaude4SeriesModel,
+  isClaude45ReasoningModel,
+  isClaude46SeriesModel,
+  isClaude47SeriesModel,
+  isClaudeFixedSamplingModel,
   isEmbeddingModel,
   isFunctionCallingModel,
-  isClaudeFixedSamplingModel,
   isGatewayRoutableModel,
   isGenerateImageModel,
   isNonChatModel,
   isReasoningModel,
   isRerankModel,
   isSpeechToTextModel,
+  isTemperatureTopPMutuallyExclusiveModel,
   isTextToSpeechModel,
   isVideoModel,
   isVisionModel,
@@ -208,5 +213,46 @@ describe('isClaudeFixedSamplingModel', () => {
     ['gpt-4o', false]
   ])('classifies %s as %s', (apiModelId, expected) => {
     expect(classify(apiModelId)).toBe(expected)
+  })
+})
+
+describe('Claude series predicates with [1m] context marker', () => {
+  const modelWithId = (apiModelId: string): Model => ({ ...createModel(), apiModelId, name: apiModelId })
+
+  it.each([
+    ['claude-sonnet-4[1m]', true],
+    ['claude-sonnet-4-5 [1M]', true],
+    ['gpt-4o[1m]', false]
+  ])('isClaude4SeriesModel classifies %s as %s', (apiModelId, expected) => {
+    expect(isClaude4SeriesModel(modelWithId(apiModelId))).toBe(expected)
+  })
+
+  it.each([
+    ['claude-sonnet-4-5[1m]', true],
+    ['anthropic/claude-opus-4-5 [1M]', true],
+    ['gpt-4o[1m]', false]
+  ])(
+    'isClaude45ReasoningModel and isTemperatureTopPMutuallyExclusiveModel classify %s as %s',
+    (apiModelId, expected) => {
+      const model = modelWithId(apiModelId)
+      expect(isClaude45ReasoningModel(model)).toBe(expected)
+      expect(isTemperatureTopPMutuallyExclusiveModel(model)).toBe(expected)
+    }
+  )
+
+  it.each([
+    ['claude-sonnet-4-6[1m]', true],
+    ['claude-opus-4-6 [1M]', true],
+    ['gpt-4o[1m]', false]
+  ])('isClaude46SeriesModel classifies %s as %s', (apiModelId, expected) => {
+    expect(isClaude46SeriesModel(modelWithId(apiModelId))).toBe(expected)
+  })
+
+  it.each([
+    ['claude-opus-4-7[1m]', true],
+    ['claude-opus-4-7 [1M]', true],
+    ['gpt-4o[1m]', false]
+  ])('isClaude47SeriesModel classifies %s as %s', (apiModelId, expected) => {
+    expect(isClaude47SeriesModel(modelWithId(apiModelId))).toBe(expected)
   })
 })
