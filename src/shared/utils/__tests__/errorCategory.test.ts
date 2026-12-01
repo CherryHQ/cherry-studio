@@ -53,7 +53,8 @@ describe('classifyErrorCategory HTTP 400', () => {
     "This model's maximum context length is 1,048,576 tokens",
     'The context window was exceeded',
     'input token count exceeds the maximum',
-    "The input is longer than the model's context length"
+    "The input is longer than the model's context length",
+    'Input length 17063468 exceeds the maximum length 1048566'
   ])('recognizes explicit context overflow: %s', (text) => {
     expect(classifyErrorCategory({ status: 400, text })).toBe('context_length')
   })

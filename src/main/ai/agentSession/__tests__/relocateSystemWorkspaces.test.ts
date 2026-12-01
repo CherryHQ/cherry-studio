@@ -77,7 +77,7 @@ vi.mock('../../runtime/claudeCode/relocationWorker?nodeWorker', async () => {
 })
 
 describe('system workspace relocation', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ wal: true })
   let temporaryRoot: string
   let root: string
 
