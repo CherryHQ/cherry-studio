@@ -105,7 +105,11 @@ const EditorBody: FC<{
   height: string
   onChange: (target: string, content: string) => void
 }> = ({ file, fontSize, height, onChange }) => (
-  <div className={cn('overflow-hidden rounded-lg border border-border-subtle bg-background')}>
+  // The frame clips the editor, so it draws the editor's focus border and halo.
+  <div
+    className={cn(
+      'overflow-hidden rounded-lg border border-border-subtle bg-background has-[.cm-content:focus-visible]:border-ring has-[.cm-content:focus-visible]:outline-3'
+    )}>
     <LazyCodeEditor
       fontSize={fontSize - 1}
       value={file.content}
