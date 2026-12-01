@@ -26,6 +26,11 @@ import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY } from '@shared/ai/agentSessionApiRetry'
+import { AGENT_SESSION_GOAL_CACHE_KEY } from '@shared/ai/agentSessionGoal'
+import {
+  AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY,
+  type AgentSessionSlashCommand
+} from '@shared/ai/agentSessionSlashCommands'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { AsyncEventQueue } from '@shared/utils/async'
 
@@ -43,7 +48,8 @@ async function fixture(
   retainOnStop = false,
   agentType: 'pi' | 'pi-durable' | 'claude-code' = 'pi',
   lastPos = 0,
-  onPartAppend: Parameters<typeof pipeMessageStream>[5] = () => {}
+  onPartAppend: Parameters<typeof pipeMessageStream>[5] = () => {},
+  retainWhileIdle = true
 ) {
   dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
   dbh.db
@@ -143,7 +149,7 @@ async function fixture(
           closed.resolve()
         },
         reconcile: async () => 'current',
-        retainWhileIdle: true,
+        retainWhileIdle,
         retainOnStop,
         ...(interrupt && { interrupt: () => interrupt(emit) })
       }
@@ -311,6 +317,46 @@ it('keeps SDK backoff through an empty projection and clears it when the reply r
   expect(cache.getShared(key)?.status).toBe('retrying')
   await f.project([reply([{ type: 'text', text: 'First resumed', state: 'streaming' }])])
   expect(cache.getShared(key)?.status).toBe('idle')
+})
+
+it('keeps a completed goal and its controls after the native connection idles out', async () => {
+  MockApplicationUtils.setService('ClaudeCodeWarmQueryManager', { close: async () => {} })
+  const f = await fixture(undefined, false, 'pi', 0, undefined, false)
+  const cache = application.get('CacheService')
+  const goalKey = AGENT_SESSION_GOAL_CACHE_KEY('root')
+  const commandsKey = AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('root')
+  const status = { id: 'goal', objective: 'Verify the release', phase: 'complete', canResume: false } as const
+  const command = {
+    name: 'goal',
+    description: 'Manage goal',
+    argumentHint: '',
+    builtin: true,
+    goalStatus: true,
+    subcommands: ['clear']
+  } satisfies AgentSessionSlashCommand
+  await f.emit({ type: 'goal-status', status })
+  await f.emit({
+    type: 'supported-commands',
+    commands: [command, { name: 'skill:release', description: 'Release', argumentHint: '' }]
+  })
+  expect(cache.getShared(goalKey)).toEqual({ contextId: f.context.id, status })
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await f.emit({ type: 'turn-complete' })
+    const result: StreamDoneResult = { status: 'success', finalMessage: (await f.done).finalMessage }
+    for (const listener of f.handle.listeners) await listener.onDone(result)
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+    expect(f.connections.closed).toBe(1)
+    expect(cache.getShared(goalKey)).toEqual({ contextId: f.context.id, status })
+    expect(cache.getShared(commandsKey)).toEqual([command])
+
+    await f.service.closeSessionForArchive('root')
+    expect(cache.getShared(goalKey)).toBeFalsy()
+    expect(cache.getShared(commandsKey) ?? []).toEqual([])
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it.each(['claude-code', 'pi', 'pi-durable'] as const)(
@@ -1613,6 +1659,36 @@ it('keeps steered inputs, late tool results and new output in one run until nati
   for (const listener of f.handle.listeners) await listener.onDone(result)
   expect(messages.getSessionMessage('root', f.reply.id)).toMatchObject({ status: 'success' })
   expect(f.connections.sent).toEqual([f.user.id])
+})
+
+it('settles the desktop reply from its input outcomes after a steer continues a truncated response', async () => {
+  const f = await fixture(undefined, false, 'pi-durable')
+  await vi.waitFor(() => expect(f.connections.sent).toHaveLength(1))
+  await f.project([text('before', 'Partial answer')])
+  const steer = savedUser(f.reply.id, 'Correction')
+  f.service.enqueueUserMessage('root', steer)
+  await f.emit({
+    type: 'input-state',
+    contextId: f.context.id,
+    input: {
+      inputId: runtimeId(f.user.id),
+      facts: ['accepted', 'placed'],
+      outcome: 'unanswered',
+      error: { operation: 'input', code: 'output-truncated', message: 'Output limit reached' }
+    }
+  })
+  await f.emit({ type: 'steer-boundary', inputIds: [steer.id] })
+  await f.project([text('after', 'Corrected answer')])
+  await f.emit({
+    type: 'input-state',
+    contextId: f.context.id,
+    input: { inputId: runtimeId(steer.id), facts: ['accepted', 'placed'], outcome: 'completed' }
+  })
+  await f.emit({ type: 'turn-complete' })
+  expect(await f.done).toMatchObject({
+    threw: { error: { message: 'Output limit reached', reason: 'output-truncated', finishReason: 'length' } },
+    finalMessage: { parts: [...text('', 'Partial answer').parts, ...text('', 'Corrected answer').parts] }
+  })
 })
 
 it.each([

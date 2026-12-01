@@ -31,6 +31,7 @@ async function startBridge() {
   return { root, statsLog, child }
 }
 
+// oxlint-disable-next-line native-platform/explicit-tags -- The bridge fixture launches a POSIX executable.
 it.skipIf(process.platform === 'win32').each([
   { method: 'input', forms: true, action: 'accept', value: '' },
   { method: 'editor', forms: true, action: 'accept', value: '  first\nsecond\n' },
@@ -81,6 +82,7 @@ it.skipIf(process.platform === 'win32').each([
   }
 })
 
+// oxlint-disable-next-line native-platform/explicit-tags -- The bridge fixture launches a POSIX executable.
 it.skipIf(process.platform === 'win32')(
   'reports final Pi failures without misclassifying recovered retries',
   async () => {

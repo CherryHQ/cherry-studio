@@ -167,6 +167,7 @@ describe('collectErrorLogRecords', () => {
   })
 
   // chmod cannot revoke read access on Windows
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires POSIX mode bits.
   it.skipIf(process.platform === 'win32')('counts unreadable files without aborting the scan', async () => {
     const inRange = now - 5 * 60 * 1_000
     const unreadable = path.join(logsDir, logFileName(now, '.1'))

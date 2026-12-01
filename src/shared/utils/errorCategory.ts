@@ -141,6 +141,11 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
 
   const msg = (text ?? '').toLowerCase()
 
+  // The SDK includes the tool input after this prefix, where arbitrary text can resemble other errors.
+  if (status === undefined && /^invalid input for tool [^\r\n]+?: json parsing failed:/u.test(msg.trimStart())) {
+    return 'parse'
+  }
+
   // Geo-block responses often use HTTP 403, so region signals must win over auth.
   if (
     msg.includes('unsupported_country') ||
