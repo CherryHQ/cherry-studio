@@ -495,6 +495,25 @@ describe('parseWorkbook — formulas: shared formula text is translated per cell
 })
 
 describe('parseWorkbook — number formats', () => {
+  it.each([false, true])('preserves elapsed time in a workbook with date1904=%s', async (date1904) => {
+    const workbook = new ExcelJS.Workbook()
+    workbook.properties.date1904 = date1904
+    const sheet = workbook.addWorksheet('Timesheet')
+    sheet.getCell('A1').value = 0.25
+    sheet.getCell('A1').numFmt = '[h]:mm'
+    sheet.getCell('A2').value = { formula: 'A1*6', result: 1.5 }
+    sheet.getCell('A2').numFmt = '[h]:mm'
+    sheet.getCell('B1').value = 0.25
+    sheet.getCell('B1').numFmt = '[mm]:ss'
+    sheet.getCell('B2').value = { formula: 'A2*24' }
+
+    const { cells } = (await parseWorkbook(await toArrayBuffer(workbook), 'timesheet.xlsx')).sheets[0]
+    expect(cells['1:1'].text).toBe('6:00')
+    expect(cells['2:1'].text).toBe('36:00')
+    expect(cells['1:2'].text).toBe('360:00')
+    if (!date1904) expect(cells['2:2'].raw).toBe(36)
+  })
+
   let model: WorkbookRenderModel
 
   beforeAll(async () => {

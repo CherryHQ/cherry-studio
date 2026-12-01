@@ -55,7 +55,7 @@ function resolveWindowsPath(...args: string[]): string {
 }
 
 // These tests only run on Windows since the functions have platform guards
-describe.skipIf(process.platform !== 'win32')('process utilities', () => {
+describe.skipIf(process.platform !== 'win32')('process utilities', { tags: ['native/windows'] }, () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(which)
@@ -768,7 +768,7 @@ describe('validateGitBashPath filename validation', () => {
   })
 })
 
-describe.skipIf(process.platform !== 'win32')('findViaMise', () => {
+describe.skipIf(process.platform !== 'win32')('findViaMise', { tags: ['native/windows'] }, () => {
   const misePath = 'C:\\Users\\User\\AppData\\Local\\mise\\bin\\mise.exe'
   const env = { PATH: 'C:\\Windows\\system32' }
 
@@ -960,7 +960,7 @@ describe('findCommandInShellEnv', () => {
     })
   })
 
-  describe.skipIf(process.platform === 'win32')('Unix/macOS behavior', () => {
+  describe.skipIf(process.platform === 'win32')('Unix/macOS behavior', { tags: ['native/macos'] }, () => {
     it('should find command and return absolute path', async () => {
       const mockChild = createMockChildProcess()
       vi.mocked(spawn).mockReturnValue(mockChild as never)
@@ -1041,7 +1041,7 @@ describe('findCommandInShellEnv', () => {
     })
   })
 
-  describe.skipIf(process.platform !== 'win32')('Windows behavior', () => {
+  describe.skipIf(process.platform !== 'win32')('Windows behavior', { tags: ['native/windows'] }, () => {
     it('should find .exe files through PATH lookup', async () => {
       vi.mocked(which).mockResolvedValue(['C:\\Program Files\\nodejs\\npx.exe'] as never)
 

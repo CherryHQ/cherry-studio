@@ -106,6 +106,8 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'git branch -D temp'],
       ['Bash', 'GIT_EXTERNAL_DIFF="sh -c touch" git diff'],
       ['Bash', 'rg --pre=sh foo .'],
+      ['Bash', 'fd --exec=rm'],
+      ['Bash', 'fd --exec-batch=rm'],
       ['Bash', '> empty.txt'],
       ['Bash', "python -c \"open('x', 'w').write('y')\""],
       ['Bash', '"$DYNAMIC_CMD" status'],
@@ -126,6 +128,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'git -C repo status'],
       ['Bash', 'git diff --stat HEAD~1'],
       ['Bash', 'find . -maxdepth 2 -name "*.ts"'],
+      ['Bash', 'fd -e ts'],
       ['Bash', 'sed -n "1,20p" ./README.md 2>&1'],
       ['Bash', 'rg -n "foo" src/ >/dev/null'],
       ['Bash', 'rtk ls -la'],
@@ -730,6 +733,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ).resolves.toBeUndefined()
     })
 
+    // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates a dangling file symlink without special permissions.
     it.skipIf(process.platform === 'win32')('asks for a dangling symlink that points outside', async () => {
       const link = path.join(cwd, 'dangling-file')
       await symlink(path.join(root, 'missing.txt'), link)

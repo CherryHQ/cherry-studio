@@ -246,7 +246,11 @@ function isReadOnlyCommandSemantics(command: CommandSemantics, dialect: CommandD
   if (name === 'sort') return args.every((arg) => SIMPLE_INPUT_PATH.test(arg))
   if (name === 'tree') return !hasShortOrLongFlag(args, 'o', '--output')
   if (name === 'sed') return isReadOnlySedCommand(args)
-  if (name === 'find' || name === 'fd') return !args.some((arg) => FIND_MUTATING_ARGS.has(arg))
+  if (name === 'find' || name === 'fd') {
+    return !args.some(
+      (arg) => FIND_MUTATING_ARGS.has(arg) || arg.startsWith('--exec=') || arg.startsWith('--exec-batch=')
+    )
+  }
   return false
 }
 
