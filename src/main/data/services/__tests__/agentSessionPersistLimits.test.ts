@@ -81,6 +81,15 @@ describe('agentSession task-ownership migration guard (#24453)', () => {
     const before = dbh.sqlite.prepare('PRAGMA table_info(agent_session)').all() as { name: string }[]
     expect(before.map((column) => column.name)).toContain('task_id')
 
+    // At tip 0035 is already recorded, so the repair must stay a no-op —
+    // otherwise every boot would leave a stray `task_schedule_id` column.
+    repairAgentSessionTaskOwnership(dbh.db)
+    expect(
+      (dbh.sqlite.prepare('PRAGMA table_info(agent_session)').all() as { name: string }[]).map((column) => column.name)
+    ).not.toContain('task_schedule_id')
+
+    // Simulate the version-switch state: new schema but 0035 pending replay.
+    dbh.sqlite.prepare('DELETE FROM __drizzle_migrations WHERE created_at = ?').run(1794176949635)
     repairAgentSessionTaskOwnership(dbh.db)
 
     const after = dbh.sqlite.prepare('PRAGMA table_info(agent_session)').all() as { name: string }[]
