@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-01-image-generation-capability-and-delivery.md
+2026-12-01-image-generation-capability-and-delivery.md: 37f33972e70b9b6430ab9f3e284a3b443b4e9f49
+2026-12-01-image-generation-capability-and-delivery.zh.md: 48b5f7855b168155f719afe8a0afb3f0f58b91b6
