@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest'
 import { isServerToolModelEligible } from '../patterns/serverToolModelEligibility'
 import { RegistryLoader } from '../registry-loader'
 import { buildParamsSchema } from '../utils/buildParamsSchema'
+import { resolveImageGenerationSupport } from '../utils/imageCapabilities'
+import { imageVariant, imageVariants } from './imageVariants'
 
 const dataDir = join(fileURLToPath(import.meta.url), '..', '..', '..', 'data')
 const loader = new RegistryLoader({
@@ -78,18 +80,23 @@ describe('Grok native image catalog', () => {
     })
 
     it('declares generate and edit with the SKU reference image limit', () => {
-      const support = loader.findOverride('grok', id)?.imageGeneration
+      const support = resolveImageGenerationSupport(null, loader.findOverride('grok', id))
       expect(support).toBeDefined()
       if (!support) throw new Error('Expected image generation support')
-      expect(Object.keys(support.modes).sort()).toEqual(['edit', 'generate'])
-      expect(support.modes.edit?.maxInputImages).toBe(maxInputImages)
+      expect(imageVariants(support).sort()).toEqual(['edit', 'generate'])
+      expect(imageVariant(support, 'edit')?.maxInputImages).toBe(maxInputImages)
     })
 
     it.each(['generate', 'edit'] as const)('offers only the SKU aspect ratio chips in %s mode', (mode) => {
-      const supports = loader.findOverride('grok', id)?.imageGeneration?.modes[mode]?.supports
+      const supports = imageVariant(
+        resolveImageGenerationSupport(null, loader.findOverride('grok', id)),
+        mode
+      )?.supports
       expect(supports).toBeDefined()
       if (!supports) throw new Error('Expected image mode support')
-      expect(loader.findOverride('grok', id)?.imageGeneration?.modes[mode]).not.toHaveProperty('vendorTransport')
+      expect(
+        imageVariant(resolveImageGenerationSupport(null, loader.findOverride('grok', id)), mode)
+      ).not.toHaveProperty('vendorTransport')
       expect(Object.keys(supports).sort()).toEqual(['aspectRatio'])
       expect(supports.aspectRatio).toEqual({
         default: 'auto',
@@ -105,10 +112,10 @@ describe('Grok native image catalog', () => {
     })
 
     it.each(['generate', 'edit'] as const)('round-trips supported aspect ratios in %s mode', (mode) => {
-      const support = loader.findOverride('grok', id)?.imageGeneration
+      const support = resolveImageGenerationSupport(null, loader.findOverride('grok', id))
       expect(support).toBeDefined()
       if (!support) throw new Error('Expected image generation support')
-      const schema = buildParamsSchema(support, mode)
+      const schema = buildParamsSchema(support, 'generate', mode === 'edit')
       for (const aspectRatio of aspectRatios) {
         expect(schema.parse({ aspectRatio }).aspectRatio).toBe(aspectRatio)
       }
@@ -129,9 +136,14 @@ describe('Grok native image catalog', () => {
   })
 
   it.each(['generate', 'edit'] as const)('adds exactly two aspect ratios to Image 2.0 in %s mode', (mode) => {
-    const legacy = loader.findOverride('grok', 'grok-imagine-image')?.imageGeneration?.modes[mode]?.supports.aspectRatio
-    const image20 = loader.findOverride('grok', 'grok-imagine-image-2-0')?.imageGeneration?.modes[mode]?.supports
-      .aspectRatio
+    const legacy = imageVariant(
+      resolveImageGenerationSupport(null, loader.findOverride('grok', 'grok-imagine-image')),
+      mode
+    )?.supports.aspectRatio
+    const image20 = imageVariant(
+      resolveImageGenerationSupport(null, loader.findOverride('grok', 'grok-imagine-image-2-0')),
+      mode
+    )?.supports.aspectRatio
     if (legacy?.type !== 'enum' || image20?.type !== 'enum') throw new Error('Expected aspect ratio presets')
     expect(image20.options).toHaveLength(16)
     expect(legacy.options).toHaveLength(14)

@@ -5,7 +5,9 @@ import { describe, expect, it } from 'vitest'
 
 import { CREATORS } from '../creators'
 import { RegistryLoader } from '../registry-loader'
-import type { ImageGenerationMode } from '../schemas/model'
+import { resolveImageGenerationSupport } from '../utils/imageCapabilities'
+import { imageVariant, imageVariants } from './imageVariants'
+type ImageGenerationMode = 'generate' | 'edit'
 import { buildParamsSchema } from '../utils/buildParamsSchema'
 
 const dataDir = join(fileURLToPath(import.meta.url), '..', '..', '..', 'data')
@@ -189,20 +191,21 @@ describe('Alibaba Qwen-Image & Z-Image DashScope catalog', () => {
     expect(model).toBeDefined()
     expect(model?.ownedBy).toBe(spec.ownedBy)
     expect(model?.capabilities).toContain('image-generation')
-    expect(Object.keys(model?.imageGeneration?.modes ?? {}).sort()).toEqual([...spec.modes].sort())
+    expect(imageVariants(model?.imageGeneration).sort()).toEqual([...spec.modes].sort())
 
     const override = loader.findOverride('dashscope', spec.apiModelId)
     expect(override).toBeDefined()
     expect(override?.modelId).toBe(spec.id)
     expect(override?.apiModelId).toBe(spec.apiModelId)
-    expect(Object.keys(override?.imageGeneration?.modes ?? {}).sort()).toEqual([...spec.modes].sort())
+    const effective = resolveImageGenerationSupport(model ?? null, override ?? null)
+    expect(imageVariants(effective).sort()).toEqual([...spec.modes].sort())
 
     for (const mode of spec.modes) {
-      const creatorMode = model?.imageGeneration?.modes[mode]
+      const creatorMode = imageVariant(model?.imageGeneration, mode)
       expect(creatorMode?.vendorTransport).toBeUndefined()
       expect(Object.keys(creatorMode?.supports ?? {}).sort()).toEqual(spec.creatorKeys)
 
-      const overrideMode = override?.imageGeneration?.modes[mode]
+      const overrideMode = imageVariant(effective, mode)
       expect(overrideMode?.vendorTransport).toEqual(syncEndpoint)
       expect(Object.keys(overrideMode?.supports ?? {}).sort()).toEqual(spec.overrideKeys)
       expect(overrideMode?.supports.numImages).toEqual({
@@ -233,7 +236,7 @@ describe('Alibaba Qwen-Image & Z-Image DashScope catalog', () => {
         expect(creatorMode?.maxInputImages).toBe(spec.maxEditInputImages)
       }
 
-      const schema = buildParamsSchema(override?.imageGeneration, mode)
+      const schema = buildParamsSchema(effective, 'generate', mode === 'edit')
       const parsed = schema.parse({
         size: spec.legalSize,
         numImages: String(spec.maxImages),
@@ -260,7 +263,10 @@ describe('Alibaba Qwen-Image & Z-Image DashScope catalog', () => {
     'caps %s edit mode on qwencloud to 3 input images',
     (apiModelId) => {
       const override = loader.findOverride('qwencloud', apiModelId)
-      expect(override?.imageGeneration?.modes.edit?.maxInputImages).toBe(3)
+      expect(
+        imageVariant(resolveImageGenerationSupport(loader.findModel(override?.modelId ?? ''), override ?? null), 'edit')
+          ?.maxInputImages
+      ).toBe(3)
     }
   )
 })

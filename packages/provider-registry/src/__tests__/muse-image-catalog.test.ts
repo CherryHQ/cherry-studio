@@ -18,7 +18,7 @@ describe('Muse Image catalog', () => {
   it('enables reference-image editing for the OpenRouter API model', () => {
     expect(registry.findOverride('openrouter', 'meta/muse-image')).toMatchObject({
       endpointTypes: ['openai-image-generation'],
-      imageGeneration: { modes: { edit: { maxInputImages: 10 } } }
+      imageGeneration: { withImages: { inputs: { images: { max: { kind: 'known', value: 10 } } } } }
     })
   })
 })

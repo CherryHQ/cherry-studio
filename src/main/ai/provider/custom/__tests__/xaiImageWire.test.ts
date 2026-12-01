@@ -4,13 +4,19 @@ import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
 import { createXai } from '@ai-sdk/xai'
 import { describe, expect, it } from 'vitest'
 
-import { buildParamsSchema, type ImageGenerationMode } from '@cherrystudio/provider-registry'
+import {
+  buildParamsSchema,
+  resolveImageCapability,
+  resolveImageGenerationSupport
+} from '@cherrystudio/provider-registry'
 import { readProviderModelRegistry } from '@cherrystudio/provider-registry/node'
 
 import { splitParamValues } from '../../../utils/imageOptions'
 import { resolveProviderOptionsKey } from '../../endpoint'
 import { buildVendorProviderOptions } from '../wire/buildImageRequest'
 import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from '../wire/wireProfile'
+
+type ImageGenerationMode = 'generate' | 'edit'
 
 const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII='
 const BASE_URL = 'https://api.x.ai/v1'
@@ -19,12 +25,19 @@ const { overrides } = readProviderModelRegistry(
 )
 
 function paramsSchema(modelId: string, mode: ImageGenerationMode) {
-  const support = overrides.find((row) => row.providerId === 'grok' && row.modelId === modelId)?.imageGeneration
+  const support = resolveImageGenerationSupport(
+    null,
+    overrides.find((row) => row.providerId === 'grok' && row.modelId === modelId) ?? null
+  )
+  const resolution = resolveImageCapability(support, 'generate', mode === 'edit')
   expect(support, `${modelId} imageGeneration declaration`).toBeDefined()
-  expect(support?.modes[mode]?.supports.aspectRatio, `${modelId} ${mode} aspectRatio declaration`).toMatchObject({
+  expect(
+    resolution.kind === 'supported' && resolution.capability.supports.aspectRatio,
+    `${modelId} ${mode} aspectRatio declaration`
+  ).toMatchObject({
     type: 'enum'
   })
-  return buildParamsSchema(support, mode)
+  return buildParamsSchema(support, 'generate', mode === 'edit')
 }
 
 async function captureRequest(

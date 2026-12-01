@@ -1,4 +1,5 @@
 import { ParameterSupportSchema } from '../schemas/model'
+import { defineImageGeneration } from '../utils/defineImageGeneration'
 import { openaiCompatible } from './_api'
 import { defineCreator } from './types'
 
@@ -15,38 +16,29 @@ const gptImageFullSupports = {
   }
 }
 
-const gptImageFullImageGeneration = {
-  modes: {
-    edit: { supports: gptImageFullSupports },
-    generate: { supports: gptImageFullSupports }
-  }
-}
-
-const gptImage25ImageGeneration = {
-  modes: {
-    generate: {
-      supports: {
-        quality: gptImageFullSupports.quality,
-        size: {
-          default: '1024x1024',
-          options: [
-            'auto',
-            '1024x1024',
-            '1536x1024',
-            '1024x1536',
-            '1536x864',
-            '864x1536',
-            '1536x960',
-            '3840x2160',
-            '2160x3840'
-          ],
-          render: 'chips' as const,
-          type: 'enum' as const
-        }
+const gptImage25ImageGeneration = defineImageGeneration({
+  generate: {
+    supports: {
+      quality: gptImageFullSupports.quality,
+      size: {
+        default: '1024x1024',
+        options: [
+          'auto',
+          '1024x1024',
+          '1536x1024',
+          '1024x1536',
+          '1536x864',
+          '864x1536',
+          '1536x960',
+          '3840x2160',
+          '2160x3840'
+        ],
+        render: 'chips' as const,
+        type: 'enum' as const
       }
     }
   }
-}
+})
 
 const gptImage26EditSupports = {
   complexity: { options: ['low', 'medium', 'high'], type: 'enum' as const },
@@ -59,17 +51,15 @@ const gptImage26EditSupports = {
   size: gptImageFullSupports.size
 }
 
-const gptImage26ImageGeneration = {
-  modes: {
-    generate: {
-      supports: {
-        ...gptImage26EditSupports,
-        moderation: gptImageFullSupports.moderation
-      }
-    },
-    edit: { supports: gptImage26EditSupports }
-  }
-}
+const gptImage26ImageGeneration = defineImageGeneration({
+  generate: {
+    supports: {
+      ...gptImage26EditSupports,
+      moderation: gptImageFullSupports.moderation
+    }
+  },
+  edit: { supports: gptImage26EditSupports }
+})
 
 export default defineCreator({
   id: 'openai',
@@ -424,7 +414,47 @@ export default defineCreator({
       capabilities: ['image-recognition', 'image-generation', 'file-input'],
       inputModalities: ['text', 'image'],
       outputModalities: ['text', 'image'],
-      imageGeneration: gptImageFullImageGeneration
+      imageGeneration: {
+        supports: {
+          background: {
+            options: ['auto', 'transparent', 'opaque'],
+            type: 'enum'
+          },
+          moderation: {
+            options: ['auto', 'low'],
+            type: 'enum'
+          },
+          numImages: {
+            default: 1,
+            max: 10,
+            min: 1,
+            type: 'range'
+          },
+          quality: {
+            options: ['auto', 'low', 'medium', 'high'],
+            type: 'enum'
+          },
+          size: {
+            default: '1024x1024',
+            options: ['auto', '1024x1024', '1536x1024', '1024x1536'],
+            render: 'chips',
+            type: 'enum'
+          }
+        },
+        inputs: {
+          images: {
+            min: 0,
+            max: {
+              kind: 'unknown'
+            }
+          },
+          prompt: 'required',
+          mask: 'unknown',
+          mediaTypes: {
+            kind: 'unknown'
+          }
+        }
+      }
     },
     {
       id: 'dall-e-3',
@@ -434,24 +464,33 @@ export default defineCreator({
       inputModalities: ['text'],
       outputModalities: ['image'],
       imageGeneration: {
-        modes: {
-          generate: {
-            supports: {
-              quality: {
-                options: ['standard', 'hd'],
-                type: 'enum'
-              },
-              size: {
-                default: '1024x1024',
-                options: ['1024x1024', '1792x1024', '1024x1792'],
-                render: 'chips',
-                type: 'enum'
-              },
-              style: {
-                options: ['vivid', 'natural'],
-                type: 'enum'
-              }
+        supports: {
+          quality: {
+            options: ['standard', 'hd'],
+            type: 'enum'
+          },
+          size: {
+            default: '1024x1024',
+            options: ['1024x1024', '1792x1024', '1024x1792'],
+            render: 'chips',
+            type: 'enum'
+          },
+          style: {
+            options: ['vivid', 'natural'],
+            type: 'enum'
+          }
+        },
+        inputs: {
+          images: {
+            min: 0,
+            max: {
+              kind: 'unknown'
             }
+          },
+          prompt: 'required',
+          mask: 'unknown',
+          mediaTypes: {
+            kind: 'unknown'
           }
         }
       }
@@ -463,22 +502,31 @@ export default defineCreator({
       inputModalities: ['text', 'image'],
       outputModalities: ['image'],
       imageGeneration: {
-        modes: {
-          generate: {
-            supports: {
-              numImages: {
-                default: 1,
-                max: 10,
-                min: 1,
-                type: 'range'
-              },
-              size: {
-                default: '1024x1024',
-                options: ['256x256', '512x512', '1024x1024'],
-                render: 'chips',
-                type: 'enum'
-              }
+        supports: {
+          numImages: {
+            default: 1,
+            max: 10,
+            min: 1,
+            type: 'range'
+          },
+          size: {
+            default: '1024x1024',
+            options: ['256x256', '512x512', '1024x1024'],
+            render: 'chips',
+            type: 'enum'
+          }
+        },
+        inputs: {
+          images: {
+            min: 0,
+            max: {
+              kind: 'unknown'
             }
+          },
+          prompt: 'required',
+          mask: 'unknown',
+          mediaTypes: {
+            kind: 'unknown'
           }
         }
       }
@@ -491,40 +539,49 @@ export default defineCreator({
       inputModalities: ['text', 'image'],
       outputModalities: ['image'],
       imageGeneration: {
-        modes: {
-          generate: {
-            supports: {
-              background: {
-                options: ['auto', 'opaque'],
-                type: 'enum'
-              },
-              numImages: {
-                default: 1,
-                max: 10,
-                min: 1,
-                type: 'range'
-              },
-              quality: {
-                options: ['auto', 'low', 'medium', 'high'],
-                type: 'enum'
-              },
-              size: {
-                default: '1024x1024',
-                options: [
-                  'auto',
-                  '1024x1024',
-                  '1536x1024',
-                  '1024x1536',
-                  '1536x864',
-                  '864x1536',
-                  '1536x960',
-                  '3840x2160',
-                  '2160x3840'
-                ],
-                render: 'chips',
-                type: 'enum'
-              }
+        supports: {
+          background: {
+            options: ['auto', 'opaque'],
+            type: 'enum'
+          },
+          numImages: {
+            default: 1,
+            max: 10,
+            min: 1,
+            type: 'range'
+          },
+          quality: {
+            options: ['auto', 'low', 'medium', 'high'],
+            type: 'enum'
+          },
+          size: {
+            default: '1024x1024',
+            options: [
+              'auto',
+              '1024x1024',
+              '1536x1024',
+              '1024x1536',
+              '1536x864',
+              '864x1536',
+              '1536x960',
+              '3840x2160',
+              '2160x3840'
+            ],
+            render: 'chips',
+            type: 'enum'
+          }
+        },
+        inputs: {
+          images: {
+            min: 0,
+            max: {
+              kind: 'unknown'
             }
+          },
+          prompt: 'required',
+          mask: 'unknown',
+          mediaTypes: {
+            kind: 'unknown'
           }
         }
       }
@@ -536,7 +593,47 @@ export default defineCreator({
       capabilities: ['image-recognition', 'image-generation', 'file-input'],
       inputModalities: ['text', 'image'],
       outputModalities: ['image'],
-      imageGeneration: gptImageFullImageGeneration
+      imageGeneration: {
+        supports: {
+          background: {
+            options: ['auto', 'transparent', 'opaque'],
+            type: 'enum'
+          },
+          moderation: {
+            options: ['auto', 'low'],
+            type: 'enum'
+          },
+          numImages: {
+            default: 1,
+            max: 10,
+            min: 1,
+            type: 'range'
+          },
+          quality: {
+            options: ['auto', 'low', 'medium', 'high'],
+            type: 'enum'
+          },
+          size: {
+            default: '1024x1024',
+            options: ['auto', '1024x1024', '1536x1024', '1024x1536'],
+            render: 'chips',
+            type: 'enum'
+          }
+        },
+        inputs: {
+          images: {
+            min: 0,
+            max: {
+              kind: 'unknown'
+            }
+          },
+          prompt: 'required',
+          mask: 'unknown',
+          mediaTypes: {
+            kind: 'unknown'
+          }
+        }
+      }
     },
     // GPT-5 chat / reasoning SKUs. models.dev over-tags these with `image-generation`
     // + an `image` output modality — GPT-5 emits images only via the Responses

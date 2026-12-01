@@ -1,7 +1,7 @@
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { ImageGenerationMode } from '@shared/data/types/model'
+import type { ImageOperation } from '@shared/data/types/model'
 
 import { resolveAihubmixImageBinding } from '../aihubmix/aihubmixImageBinding'
 import { createAihubmix } from '../aihubmix/aihubmixProvider'
@@ -28,7 +28,7 @@ function options(overrides: Partial<ImageModelV3CallOptions> = {}): ImageModelV3
 
 function model(
   modelId: string,
-  operation: ImageGenerationMode,
+  operation: ImageOperation,
   response: unknown = { data: [{ url: 'https://images.example/output.png' }] },
   descriptor?: { id: string; endpoint: string; isSync: boolean }
 ) {

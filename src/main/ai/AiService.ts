@@ -7,57 +7,33 @@ import {
   type FinishReason,
   isToolUIPart,
   type LanguageModelUsage,
-  type ModelMessage,
-  NoImageGeneratedError
+  type ModelMessage
 } from 'ai'
 
 import { application } from '@application'
-import {
-  type AiPlugin,
-  embedMany as aiCoreEmbedMany,
-  generateImage as aiCoreGenerateImage,
-  rerank as aiCoreRerank,
-  type RuntimeProviderCallEvent,
-  type RuntimeProviderCallHandler
-} from '@cherrystudio/ai-core'
+import { type AiPlugin, embedMany as aiCoreEmbedMany, rerank as aiCoreRerank } from '@cherrystudio/ai-core'
 import type { TokenUsageSource } from '@cherrystudio/analytics-client'
+import type { ImageOperation } from '@cherrystudio/provider-registry'
 import { endpointImpliedCapability, type ParamValues } from '@cherrystudio/provider-registry'
-import {
-  type AiUsageCaptureContext,
-  aiUsageRecordService,
-  type MessageRef,
-  type SourceSnapshot
-} from '@data/services/AiUsageRecordService'
+import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { assistantDataService } from '@data/services/AssistantService'
-import { jobService } from '@data/services/JobService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
-import type { JobHandle } from '@main/core/job/types'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { messageService } from '@main/data/services/MessageService'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
-import { t } from '@main/i18n'
 import { installBuiltinSkills } from '@main/utils/builtinSkills'
-import { downloadImageAsBase64, downloadPublicImageAsBase64 } from '@main/utils/downloadAsBase64'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type { CompactionSink } from '@shared/ai/compaction'
-import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
-import {
-  isSeedream5xTargetModel,
-  sanitizeSeedreamImageParams,
-  validateSeedreamImageParams
-} from '@shared/ai/seedreamImageContract'
 import type { AiToolApprovalRespondRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
-import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { type Assistant } from '@shared/data/types/assistant'
 import type { CleanupPolicy, FileEntry } from '@shared/data/types/file'
-import type { ImageGenerationMode, ImageGenerationSupport, ListedModels } from '@shared/data/types/model'
+import type { ListedModels } from '@shared/data/types/model'
 import { type Model, type UniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import type { Base64String, CreateInternalEntryIpcParams, UrlString } from '@shared/types/file'
 import {
   isEmbeddingModel,
   isFunctionCallingModel,
@@ -66,7 +42,6 @@ import {
   isRerankModel
 } from '@shared/utils/model'
 import { isExternalCliProvider, isOllamaProvider } from '@shared/utils/provider'
-import { getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 
 import { createAnalyticsHook } from './hooks/analyticsHook'
 import { createAiUsagePlugin } from './hooks/billingHook'
@@ -74,25 +49,8 @@ import { resolveAttachmentBudget } from './messages/attachmentBudget'
 import { prepareChatMessages } from './messages/attachmentRouting'
 import { resolveMediaCapabilities, resolveToolResultMediaCapabilities } from './messages/messageCapabilities'
 import { applyHttpTrace } from './observability'
-import { resolveProviderAiSdkConfig } from './provider/config'
-import { resolveDmxapiImageBinding } from './provider/custom/dmxapi/dmxapiImageRouting'
-import type { ImageTransportDescriptor } from './provider/custom/imageTransport'
-import {
-  bindNativeImageTarget,
-  createNativeImageTransport,
-  type NativeImageTarget,
-  resolveNativeImageTarget
-} from './provider/custom/imageTransportRegistry'
-import { deleteImageInputEntries, imageGenerationJobHandler } from './provider/custom/tasks/imageGenerationJobHandler'
-import {
-  imageGenerationJobOutputSchema,
-  type ImageGenerationJobPayload,
-  type ImageJobInput
-} from './provider/custom/tasks/jobTypes'
-import { buildVendorProviderOptions } from './provider/custom/wire/buildImageRequest'
-import { resolveWireRegistration } from './provider/custom/wire/wireProfile'
-import { resolveEffectiveEndpoint, resolveProviderOptionsKey, resolveWireModelId } from './provider/endpoint'
-import { imageConnectionKey } from './provider/imageConnection'
+import { imageGenerationJobHandler } from './provider/custom/tasks/imageGenerationJobHandler'
+import { resolveEffectiveEndpoint, resolveWireModelId } from './provider/endpoint'
 import { listModels as listModelsFromProvider, probeOllamaModel } from './provider/listModels'
 import { ToolContinuationRouteError } from './provider/replayRoute'
 import { resolveSdkConfig } from './provider/sdkConfig'
@@ -127,11 +85,14 @@ import type {
   ListModelsRequest
 } from './types'
 import { installProviderUserAgentInterceptor } from './utils/customFetch'
-import { splitParamValues } from './utils/imageOptions'
-import { assertImageRequestActive, discardImageResults, stageImageResults } from './utils/imageResults'
-import { normalizeImageEditInputs } from './utils/normalizeImageEditInputs'
+import { executeImageRequest, probeImageRequest, type ImageResultDelivery } from './utils/executeImageRequest'
+import { prepareImageExecution, prepareImageProbe } from './utils/prepareImageRequest'
 import { routeToEndpoint } from './utils/provider'
-import { createAiUsageCaptureContext, resolveUsageFreeQuota } from './utils/usageCapture'
+import {
+  createAiUsageCaptureContext,
+  createModelUsageCaptureContext,
+  createProviderCallHandler
+} from './utils/usageCapture'
 
 const logger = loggerService.withContext('AiService')
 
@@ -145,13 +106,6 @@ const EMBEDDING_MAX_PARALLEL_CALLS = 5
 
 const NO_NATIVE_FILE_REQUIREMENTS: NativeFileSupport = { image: false, pdf: false, audio: false, video: false }
 
-/** 64x64 white PNG — edit-mode health-check input so the probe needs no user image. */
-const PROBE_INPUT_IMAGE_DATA_URL =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAXklEQVR4nO3PMQ0AMAzAsPInvYLYYVWKESTzjhsd8KsBrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BrQGtAa0BbQHKU9LC7/CP1AAAAABJRU5ErkJggg=='
-const PROBE_INPUT_IMAGE_BASE64 = PROBE_INPUT_IMAGE_DATA_URL.slice('data:image/png;base64,'.length)
-
-/** Edit-only probes pick the first mode the model declares, in painting-tab preference order. */
-const EDIT_ONLY_PROBE_FALLBACK_MODES: readonly ImageGenerationMode[] = ['edit', 'remix', 'upscale', 'merge']
 type MutableNativeFileSupport = { -readonly [K in keyof NativeFileSupport]: NativeFileSupport[K] }
 
 /** Native attachment shapes preserved for the primary and therefore replayed unchanged to a fallback. */
@@ -226,79 +180,6 @@ function createCallerRetryWrap(
   })
 }
 
-function createCaptureContext(input: {
-  provider: Provider
-  model: Model
-  sdkModelId: string
-  credentialReceipt: Parameters<typeof createAiUsageCaptureContext>[0]['credentialReceipt']
-  source?: SourceSnapshot | null
-  messageRef?: MessageRef | null
-}): () => AiUsageCaptureContext {
-  return () => {
-    const modelId = parseUniqueModelId(input.model.id).modelId
-    let pricingSnapshot: AiUsageCaptureContext['pricingSnapshot'] = null
-    try {
-      const provider = providerService.getByProviderId(input.provider.id)
-      const model = modelService.getByKey(input.provider.id, modelId)
-      pricingSnapshot = createAiUsageCaptureContext({
-        providerId: provider.id,
-        modelId,
-        pricing: model.pricing,
-        billing:
-          provider.settings.billing ??
-          getDefaultProviderBilling(
-            input.provider,
-            model,
-            resolveEffectiveEndpoint(input.provider, input.model).baseUrl
-          ),
-        isFreeQuota: resolveUsageFreeQuota({
-          providerId: provider.id,
-          modelId,
-          hasCustomPricing: model.hasCustomPricing
-        })
-      }).pricingSnapshot
-    } catch (error) {
-      logger.warn('Could not capture invocation pricing', { error })
-    }
-    return createAiUsageCaptureContext({
-      providerId: input.provider.id,
-      providerName: input.provider.name,
-      modelId: input.sdkModelId,
-      modelName: input.model.name,
-      pricingSnapshot,
-      trustProviderReportedCost: input.provider.reportsActualCost,
-      reportedCostCurrency: input.provider.reportedCostCurrency,
-      credentialReceipt: input.credentialReceipt,
-      source: input.source,
-      messageRef: input.messageRef
-    })
-  }
-}
-
-function createProviderCallHandler(context: AiUsageCaptureContext): RuntimeProviderCallHandler {
-  return (event: RuntimeProviderCallEvent) => {
-    aiUsageRecordService.recordInvocation({
-      requestId: event.requestId,
-      context,
-      modality: event.modality,
-      ...(event.modality === 'embedding' && event.usage
-        ? { usage: { inputTokens: event.usage.tokens, totalTokens: event.usage.tokens } }
-        : event.modality === 'image' && event.usage
-          ? {
-              usage: {
-                ...(event.usage.inputTokens !== undefined ? { inputTokens: event.usage.inputTokens } : {}),
-                ...(event.usage.outputTokens !== undefined ? { outputTokens: event.usage.outputTokens } : {}),
-                ...(event.usage.totalTokens !== undefined ? { totalTokens: event.usage.totalTokens } : {})
-              }
-            }
-          : {}),
-      ...(event.modality === 'image' ? { imageCount: event.imageCount } : {}),
-      metrics: event.metrics,
-      completedAt: event.completedAt
-    })
-  }
-}
-
 /**
  * Union a provider's live API models with its registry catalog. Live models win;
  * registry models the API never returns are appended — vendor-exclusive entries
@@ -370,28 +251,19 @@ function toMcpSamplingStopReason(result: Pick<AiGenerateResult, 'finishReason' |
 /** Image generation request. */
 export interface AiImageRequest extends AiRequest {
   prompt: string
-  /** Input images for editing (base64 data URLs or URLs). If provided, uses edit mode. */
+  /** Input images, independent of the business operation. */
   inputImages?: string[]
   /** Mask for inpainting (only with inputImages). */
   mask?: string
-  /** Image-generation mode (which tab). main derives per-model transport routing
-   *  (`vendorTransport` → descriptor) from the registry using this. */
-  mode?: ImageGenerationMode
-  /**
-   * Canonical param bag — already a strict, coerced `ParamValues` (the
-   * `ai.image.generate` IPC validated it via the catalog `imageParamsSchema`).
-   * main derives the structured request fields + the vendor bag from it via
-   * `splitParamValues`.
-   */
+  /** Omitted means ordinary generation, with or without reference images. */
+  operation?: ImageOperation
+  /** Canonical parameters, kept intact until the terminal Transport or SDK encoder. */
   paramValues: ParamValues
   /** Per-attempt provider submit timeout (ms); omitted uses the transport default. */
   requestTimeoutMs?: number
   /**
-   * Cleanup policy stamped on the generated **output** FileEntries. AiService is
-   * infrastructure — the calling business feature decides the policy
-   * (file-entry-cleanup.md §4.1). It deliberately does NOT reach the job path's
-   * input / mask copies: those are transport scratch owned by the job, not a
-   * caller-visible artifact (see `imageInputEntryParams`).
+   * Retention after delivery. Outputs start automatic; manual callers promote
+   * them atomically before return. Input/mask copies remain Job-owned scratch.
    */
   cleanupPolicy: CleanupPolicy
 }
@@ -399,41 +271,6 @@ export interface AiImageRequest extends AiRequest {
 /** Image generation result — persisted file entries (main writes the bytes). */
 export interface AiImageResult {
   files: FileEntry[]
-}
-
-/** Synchronous business commit, before the abort registry releases this request. */
-export type ImageResultDelivery = (result: AiImageResult) => void
-
-/**
- * Map a painting input-image / mask string to FileManager create params. Preserves
- * the `AiImageRequest.inputImages` contract ("base64 data URLs or URLs") when routing
- * image edits through the job: `data:` strings become base64 entries, `http(s)` URLs
- * become downloaded url entries. Either way the handler later reads the bytes by id.
- *
- * The policy is fixed here, NOT taken from the request: these copies are job-transport
- * scratch (they exist only to keep bytes out of the size-capped payload and to survive a
- * restart), never a caller-visible artifact. Their lifetime is already modelled by
- * `job_file_ref` — pruning the job row cascades the ref and releases them. Letting the
- * caller's output policy through would leak one copy per job forever whenever it is
- * `'manual'`: nothing else deletes them (`findCleanupCandidates` skips manual entries and
- * the orphan sweep only reports them).
- */
-export function imageInputEntryParams(value: string): CreateInternalEntryIpcParams {
-  return value.startsWith('data:')
-    ? { source: 'base64', data: value as Base64String, cleanupPolicy: 'delete_when_unreferenced' }
-    : { source: 'url', url: value as UrlString, cleanupPolicy: 'delete_when_unreferenced' }
-}
-
-/**
- * Resolve the wire `size`. `'auto'` is the painting UI sentinel for "let the
- * server pick the size", so it's omitted. An absent size is also omitted — the
- * provider/server applies its own default. (A blanket client-forced
- * `1024x1024` was wrong for vendors like Doubao that only accept `1K`/`2K`/`4K`
- * and reject a pixel size; models that want a concrete default declare it on
- * their registry `size` param instead.)
- */
-function resolveImageRequestSize(size: string | undefined): string | undefined {
-  return size === 'auto' ? undefined : size
 }
 
 /** Embedding request. */
@@ -720,7 +557,7 @@ export class AiService extends BaseService {
       nativeFileSupport,
       fileAttachments
     } = await this.buildAgentParamsFor(request, signal, extraFeatures, () => repairUsagePlugins.current ?? [])
-    const usageContext = createCaptureContext({
+    const usageContext = createModelUsageCaptureContext({
       provider,
       model,
       sdkModelId: sdkConfig.modelId,
@@ -830,7 +667,7 @@ export class AiService extends BaseService {
           retryPolicy,
           createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>
             createAiUsagePlugin(
-              createCaptureContext({
+              createModelUsageCaptureContext({
                 provider,
                 model,
                 sdkModelId,
@@ -998,7 +835,7 @@ export class AiService extends BaseService {
       hookParts,
       nativeFileSupport
     } = await this.buildAgentParamsFor(parameterRequest, signal, extraFeatures, () => repairUsagePlugins.current ?? [])
-    const usageContext = createCaptureContext({
+    const usageContext = createModelUsageCaptureContext({
       provider,
       model,
       sdkModelId: sdkConfig.modelId,
@@ -1054,7 +891,7 @@ export class AiService extends BaseService {
           retryPolicy,
           createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>
             createAiUsagePlugin(
-              createCaptureContext({
+              createModelUsageCaptureContext({
                 provider,
                 model,
                 sdkModelId,
@@ -1187,360 +1024,16 @@ export class AiService extends BaseService {
     )
   }
 
-  #applySeedream5xGate(params: ParamValues, model: Model, provider: Provider): ParamValues {
-    // Callers can bypass renderer validation, and numImages makes the SDK fan out requests.
-    if (isSeedream5xTargetModel(model.presetModelId ?? parseUniqueModelId(model.id).modelId)) {
-      if ((provider.presetProviderId ?? provider.id) === 'dmxapi') {
-        throw createPaintingGenerateError('REMOTE_ERROR', {
-          message: 'Seedream 5.5 is not supported through DMXAPI pending protocol verification'
-        })
-      }
-      const issue = validateSeedreamImageParams(params)
-      if (issue === 'size') {
-        throw createPaintingGenerateError('REMOTE_ERROR', {
-          message:
-            'Seedream 5.5 size must be 1K, 1.5K, or 2K, or positive integer WxH dimensions with 921600–4624220 pixels and an aspect ratio between 1:16 and 16:1; use only one size source'
-        })
-      }
-      if (issue === 'background-format') {
-        throw createPaintingGenerateError('REMOTE_ERROR', {
-          message: 'Seedream 5.5 transparent background requires PNG output'
-        })
-      }
-      return sanitizeSeedreamImageParams(params)
-    }
-    return params
-  }
-
-  #resolveV4NativeImageTarget(
-    provider: Provider,
-    model: Model,
-    wireModelId: string,
-    mode: ImageGenerationMode,
-    resolvedSupport?: ImageGenerationSupport | null
-  ) {
-    const transportProviderId = provider.presetProviderId ?? provider.id
-    const support =
-      resolvedSupport !== undefined
-        ? resolvedSupport
-        : providerRegistryService.getImageGenerationSupport(provider.id, model.apiModelId ?? model.id)
-    const vendorTransport = support?.modes?.[mode]?.vendorTransport
-    const modelDescriptor: ImageTransportDescriptor | undefined = vendorTransport?.endpoint
-      ? { id: wireModelId, endpoint: vendorTransport.endpoint, isSync: vendorTransport.isSync }
-      : undefined
-    if (transportProviderId === 'dmxapi') {
-      const binding = resolveDmxapiImageBinding(wireModelId)
-      if (binding.kind === 'custom') {
-        return {
-          kind: 'custom' as const,
-          modelDescriptor,
-          target: { providerId: 'dmxapi' as const, binding: binding.binding, modelDescriptor }
-        }
-      }
-      return { kind: 'adapter' as const, modelDescriptor }
-    }
-    return {
-      ...resolveNativeImageTarget(transportProviderId, wireModelId, modelDescriptor),
-      modelDescriptor
-    }
-  }
-
   async generateImage(request: AsInProcess<AiImageRequest>, deliver?: ImageResultDelivery): Promise<AiImageResult> {
     logger.info('generateImage started', { assistantId: request.assistantId, uniqueModelId: request.uniqueModelId })
-    const signal = request.requestOptions?.signal
-    assertImageRequestActive(signal)
-
     const { provider, model, assistant } = this.getProviderAndModel(request)
-    const source = sourceSnapshotForAssistant(assistant)
-
-    // `request.paramValues` is already a strict, coerced `ParamValues` — the
-    // `ai.image.generate` IPC validated it via the catalog `imageParamsSchema` at
-    // the boundary (no main-side re-parse / cast). Split it into the structured
-    // fields the AI SDK call consumes (n/size/seed/aspectRatio → imageParams
-    // below) vs the leftover vendor bag (cfg, the diffusion/openai knobs, …) the
-    // WireProfile engine forwards.
-    const params = this.#applySeedream5xGate(request.paramValues, model, provider)
-    const { structured, vendorBag } = splitParamValues(params)
-    const inputImages = request.inputImages ? await normalizeImageEditInputs(request.inputImages, signal) : undefined
-
-    const deliverStaged = async (stage: () => Promise<AiImageResult>): Promise<AiImageResult> => {
-      let result: AiImageResult | undefined
-      try {
-        assertImageRequestActive(signal)
-        result = await stage()
-        assertImageRequestActive(signal)
-        if (deliver) deliver(result)
-        else if (request.cleanupPolicy === 'manual') {
-          result = { files: application.get('FileManager').retainEntries(result.files.map((file) => file.id)) }
-        }
-        return result
-      } catch (error) {
-        if (result) await discardImageResults(result.files)
-        throw error
-      }
-    }
-
-    const effectiveUniqueModelId = request.uniqueModelId ?? assistant?.modelId
-    const endpoint = resolveEffectiveEndpoint(provider, model)
-    const wireModelId = resolveWireModelId(model, endpoint.endpointType)
-    const nativeTargetResolution = this.#resolveV4NativeImageTarget(
-      provider,
-      model,
-      wireModelId,
-      request.mode ?? 'generate'
-    )
-    if (effectiveUniqueModelId && nativeTargetResolution.kind === 'unavailable') {
-      throw new Error(nativeTargetResolution.message)
-    }
-    if (effectiveUniqueModelId && nativeTargetResolution.kind === 'custom') {
-      return await deliverStaged(() =>
-        this.generateImageViaJob(
-          { ...request, uniqueModelId: effectiveUniqueModelId, inputImages },
-          wireModelId,
-          imageConnectionKey(provider, model),
-          nativeTargetResolution.target,
-          params,
-          signal,
-          source
-        )
+    return this.withRuntimeActivity('ai:image-generation', () =>
+      executeImageRequest(
+        prepareImageExecution(request, provider, model),
+        sourceSnapshotForAssistant(assistant),
+        deliver
       )
-    }
-
-    return await deliverStaged(async () => {
-      const { sdkConfig, credentialReceipt } = await this.resolveTransportFor(request)
-      const imageDownloadSettings =
-        sdkConfig.providerId === 'openai-compatible' ? sdkConfig.providerSettings : undefined
-      const promptParam = inputImages
-        ? { text: request.prompt, images: inputImages, ...(request.mask && { mask: request.mask }) }
-        : request.prompt
-
-      const wireProviderId =
-        sdkConfig.providerId === 'newapi' && sdkConfig.providerOptionsKey === 'google' ? 'google' : sdkConfig.providerId
-      const registration = resolveWireRegistration(wireProviderId, sdkConfig.modelId)
-      const deliveryKey =
-        sdkConfig.providerOptionsKey ?? resolveProviderOptionsKey(wireProviderId, { actualProviderId: provider.id })
-      const imageProviderOptions = buildVendorProviderOptions(deliveryKey, params, registration, vendorBag)
-
-      // `structured.aspectRatio` is already normalized to `X:Y` by the aspectRatio
-      // native binding's `map` (in `splitParamValues`).
-      const requestSize = resolveImageRequestSize(structured.size)
-
-      // Only the genuine AI SDK `ImageModelV3CallOptions` image params (n/size/seed/
-      // aspectRatio). The vendor knobs (negativePrompt/quality/numInferenceSteps/…)
-      // are NOT typed SDK options — they reach the wire via `providerOptions[id]`
-      // (the WireProfile engine), which the image models read; passing them here is
-      // dropped by `generateImage`, so they're omitted.
-      let imageDownloadFailed = false
-      let imageDownloadErrorDetails: string | undefined
-      const imageParams = {
-        model: sdkConfig.modelId,
-        prompt: promptParam,
-        n: structured.n ?? 1,
-        maxRetries: request.requestOptions?.maxRetries ?? 0,
-        ...(requestSize !== undefined && { size: requestSize as `${number}x${number}` }),
-        ...(structured.seed !== undefined ? { seed: structured.seed } : {}),
-        ...(structured.aspectRatio ? { aspectRatio: structured.aspectRatio } : {}),
-        ...(Object.keys(imageProviderOptions).length > 0 ? { providerOptions: imageProviderOptions } : {}),
-        ...(signal ? { abortSignal: signal } : {}),
-        experimental_download: async (downloads) => {
-          return Promise.all(
-            downloads.map(async ({ url }) => {
-              if (signal?.aborted) return null
-              const downloaded =
-                sdkConfig.providerId === 'google'
-                  ? await downloadPublicImageAsBase64(url.href, signal)
-                  : imageDownloadSettings
-                    ? await downloadImageAsBase64(url.href, {
-                        baseURL: imageDownloadSettings.baseURL,
-                        apiKey: imageDownloadSettings.apiKey,
-                        signal,
-                        onHttpError: (host, status) => {
-                          imageDownloadErrorDetails = `${host}, HTTP ${status}`
-                        }
-                      })
-                    : await downloadImageAsBase64(url.href)
-              if (signal?.aborted) return null
-              if (!downloaded) {
-                imageDownloadFailed = true
-                if (imageDownloadSettings) imageDownloadErrorDetails ??= url.host
-                return null
-              }
-              return {
-                data: Buffer.from(downloaded.data, 'base64'),
-                mediaType: downloaded.media_type
-              }
-            })
-          )
-        }
-      }
-
-      const imageUsageContext = createCaptureContext({
-        provider,
-        model,
-        sdkModelId: sdkConfig.modelId,
-        credentialReceipt,
-        source,
-        messageRef: null
-      })
-      return this.withRuntimeActivity('ai:generate-image', async () => {
-        const result = await aiCoreGenerateImage<AppProviderSettingsMap>(
-          sdkConfig.providerId,
-          sdkConfig.providerSettings,
-          {
-            ...imageParams,
-            onProviderCallStart: () => createProviderCallHandler(imageUsageContext())
-          }
-        ).catch((error: unknown) => {
-          if (
-            (sdkConfig.providerId === 'google' || imageDownloadSettings) &&
-            imageDownloadFailed &&
-            !signal?.aborted &&
-            NoImageGeneratedError.isInstance(error)
-          ) {
-            const message = t('paintings.image_download_failed')
-            throw createPaintingGenerateError('REMOTE_ERROR', {
-              message: imageDownloadErrorDetails ? `${message} (${imageDownloadErrorDetails})` : message
-            })
-          }
-          throw error
-        })
-
-        const dataUrls: Base64String[] = []
-        let filteredCount = 0
-        for (const image of result.images ?? []) {
-          if (image.base64) {
-            dataUrls.push(`data:${image.mediaType || 'image/png'};base64,${image.base64}`)
-            continue
-          }
-
-          filteredCount += 1
-        }
-
-        if (filteredCount > 0) {
-          logger.warn('Filtered invalid generated images', {
-            uniqueModelId: request.uniqueModelId,
-            providerId: sdkConfig.providerId,
-            modelId: sdkConfig.modelId,
-            filteredCount
-          })
-        }
-        const files = await stageImageResults(dataUrls, signal)
-
-        return { files }
-      })
-    })
-  }
-
-  /**
-   * Run an async custom-provider image generation through the job system. The
-   * handler owns submit/poll/download/persist; here we enqueue, bridge the
-   * existing IPC abort signal to job cancellation, and await the terminal
-   * snapshot. Input images / mask are persisted as FileEntries up front and
-   * referenced by id so the payload stays small.
-   *
-   * The `await handle.finished` below is the job's ONLY consumer — which is why
-   * the handler declares `recovery: 'abandon'`: a job resumed after a restart
-   * would have nobody to hand its result to. See the handler's doc comment for
-   * what it would take to make results restart-durable.
-   */
-  private async generateImageViaJob(
-    request: AsInProcess<AiImageRequest>,
-    wireModelId: string,
-    connectionKey: string,
-    target: NativeImageTarget,
-    paramValues: ParamValues,
-    signal: AbortSignal | undefined,
-    source: SourceSnapshot | undefined
-  ): Promise<AiImageResult> {
-    const uniqueModelId = request.uniqueModelId
-    if (!uniqueModelId) throw new Error('generateImageViaJob requires a uniqueModelId')
-
-    const fileManager = application.get('FileManager')
-    const jobManager = application.get('JobManager')
-
-    const createdEntryIds: string[] = []
-    const persistInputImage = async (value: string): Promise<ImageJobInput> => {
-      if (!value.startsWith('data:')) return { type: 'url', url: value }
-      const entry = await fileManager.createInternalEntry(imageInputEntryParams(value))
-      createdEntryIds.push(entry.id)
-      return { type: 'file', fileId: entry.id }
-    }
-
-    let handle: JobHandle
-    try {
-      // allSettled (not all) so every create resolves before we decide: a partial
-      // failure still leaves `createdEntryIds` complete for the catch to clean up.
-      const settled = await Promise.allSettled((request.inputImages ?? []).map(persistInputImage))
-      const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')
-      if (rejected) throw rejected.reason
-      const inputImages = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
-      const mask = request.mask ? await persistInputImage(request.mask) : undefined
-
-      const payload: ImageGenerationJobPayload = {
-        uniqueModelId,
-        modelId: wireModelId,
-        connectionKey,
-        prompt: request.prompt,
-        paramValues,
-        inputImages,
-        mask,
-        target,
-        ...(request.requestTimeoutMs && { requestTimeoutMs: request.requestTimeoutMs }),
-        ...(source && { source })
-      }
-      // Image generation owns the resource contract for its scratch inputs:
-      // their ids live in `job.input` JSON, which the file cleanup anti-join
-      // cannot see. Persist the job and its file refs in one transaction so a
-      // queued/running job never observes an input reclaimed as unreferenced.
-      handle = application.get('DbService').withWriteTx((tx) => {
-        const jobHandle = jobManager.enqueueTx(tx, 'image-generation.generate', payload)
-        jobService.addFileRefsTx(tx, [
-          ...inputImages.flatMap((image) =>
-            image.type === 'file'
-              ? [
-                  {
-                    fileEntryId: image.fileId,
-                    sourceId: jobHandle.id,
-                    role: 'input' as const
-                  }
-                ]
-              : []
-          ),
-          ...(mask?.type === 'file'
-            ? [{ fileEntryId: mask.fileId, sourceId: jobHandle.id, role: 'mask' as const }]
-            : [])
-        ])
-        return jobHandle
-      })
-    } catch (error) {
-      // Setup failed before the job owns the payload — clean up what we created.
-      await deleteImageInputEntries(createdEntryIds)
-      throw error
-    }
-
-    // Reuse the existing IPC AbortController (ai.image.abort): when it fires,
-    // cancel the job (which aborts the handler + remote task).
-    const onAbort = () => void jobManager.cancel(handle.id, 'aborted by user').catch(() => {})
-    if (signal?.aborted) onAbort()
-    else signal?.addEventListener('abort', onAbort, { once: true })
-
-    let snapshot: JobSnapshot
-    try {
-      snapshot = await handle.finished
-    } finally {
-      signal?.removeEventListener('abort', onAbort)
-    }
-
-    if (snapshot.status === 'completed') {
-      return imageGenerationJobOutputSchema.parse(snapshot.output)
-    }
-    if (snapshot.status === 'cancelled') {
-      throw new DOMException('Image generation aborted', 'AbortError')
-    }
-    // `||` not `??`: a job can fail with an empty-string error message (a vendor that
-    // returns a non-OK response with no body), which would otherwise surface as a
-    // message-less `Error` the renderer can't show.
-    throw new Error(snapshot.error?.message || 'Image generation failed')
+    )
   }
 
   // ── Embedding ──
@@ -1550,7 +1043,7 @@ export class AiService extends BaseService {
     const signal = request.requestOptions?.signal
 
     const { sdkConfig, credentialReceipt, provider, model, assistant } = await this.resolveTransportFor(request)
-    const usageContext = createCaptureContext({
+    const usageContext = createModelUsageCaptureContext({
       provider,
       model,
       sdkModelId: sdkConfig.modelId,
@@ -1583,7 +1076,7 @@ export class AiService extends BaseService {
     const signal = request.requestOptions?.signal
 
     const { sdkConfig, credentialReceipt, provider, model, assistant } = await this.resolveTransportFor(request)
-    const usageContext = createCaptureContext({
+    const usageContext = createModelUsageCaptureContext({
       provider,
       model,
       sdkModelId: sdkConfig.modelId,
@@ -1753,84 +1246,7 @@ export class AiService extends BaseService {
       } else if (!options?.chatOnly && isEmbeddingModel(model) && !hasChatPrimaryEndpoint) {
         probe = this.embedMany({ ...probeRequest, values: ['test'] })
       } else if (!options?.chatOnly && isGenerateImageModel(model) && !hasChatPrimaryEndpoint) {
-        // Image-only models reject /chat/completions with a 400 — probe the image endpoint.
-        // Edit-only models (qwen-image-edit / wan2.5-i2i / qwen-mt-image …) serve no
-        // `generate` mode: the bare default leaves the job path without a transport
-        // descriptor, failing before any provider request. Probe their first declared
-        // mode with a tiny inline PNG and the mode's registry defaults instead — the
-        // vendor bag must carry required params (qwen-mt-image langs, wanx2.1 function)
-        // that main never materializes on its own.
-        const imageSupport = providerRegistryService.getImageGenerationSupport(
-          provider.id,
-          model.apiModelId ?? model.id
-        )
-        const editOnly = imageSupport != null && !('generate' in imageSupport.modes)
-        const probeMode: ImageGenerationMode = editOnly
-          ? (EDIT_ONLY_PROBE_FALLBACK_MODES.find((mode) => mode in imageSupport.modes) ?? 'edit')
-          : 'generate'
-        const probeSupports = imageSupport?.modes?.[probeMode]?.supports
-        const probeParams: ParamValues = {}
-        for (const [key, spec] of Object.entries(probeSupports ?? {})) {
-          if (spec && typeof spec === 'object' && 'default' in spec && spec.default !== undefined) {
-            probeParams[key] = spec.default
-          }
-        }
-        const gatedProbeParams = this.#applySeedream5xGate(probeParams, model, provider)
-        const wireModelId = resolveWireModelId(model, resolveEffectiveEndpoint(provider, model).endpointType)
-        const nativeTargetResolution = this.#resolveV4NativeImageTarget(
-          provider,
-          model,
-          wireModelId,
-          probeMode,
-          imageSupport
-        )
-        if (nativeTargetResolution.kind === 'unavailable') {
-          throw new Error(nativeTargetResolution.message)
-        }
-        if (request.uniqueModelId && nativeTargetResolution.kind === 'custom') {
-          const target = nativeTargetResolution.target
-          const modelDescriptor = nativeTargetResolution.modelDescriptor
-          probe = (async () => {
-            const { config } = await resolveProviderAiSdkConfig(provider, model, {
-              apiKeyOverride: request.apiKeyOverride,
-              nativeImageTarget: target
-            })
-            const transport = await createNativeImageTransport(bindNativeImageTarget(target, config))
-            const submission = await transport.submit({
-              modelId: wireModelId,
-              prompt: 'a red circle',
-              files: editOnly ? [{ type: 'file', mediaType: 'image/png', data: PROBE_INPUT_IMAGE_BASE64 }] : undefined,
-              mask: undefined,
-              modelDescriptor,
-              paramValues: gatedProbeParams,
-              headers: undefined,
-              signal
-            })
-            // A successful submission proves connectivity; cancel to avoid a full probe generation.
-            if (
-              submission.kind === 'submitted' &&
-              transport.task.kind === 'supported' &&
-              transport.task.cancel.kind === 'supported'
-            ) {
-              await transport.task.cancel
-                .cancelRemote(submission.taskId, {
-                  signal: undefined,
-                  modelDescriptor,
-                  headers: undefined,
-                  paramValues: gatedProbeParams
-                })
-                .catch(() => undefined)
-            }
-          })()
-        } else {
-          probe = this.generateImage({
-            ...probeRequest,
-            prompt: 'a red circle',
-            ...(editOnly && { mode: probeMode, inputImages: [PROBE_INPUT_IMAGE_DATA_URL] }),
-            paramValues: gatedProbeParams,
-            cleanupPolicy: 'delete_when_unreferenced'
-          })
-        }
+        probe = Promise.resolve().then(() => probeImageRequest(prepareImageProbe(probeRequest, provider, model)))
       } else {
         // Latency is the probe's measured output — thinking tokens would pollute it
         // for reasoning-capable models whose provider default enables reasoning.

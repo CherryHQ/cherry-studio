@@ -3,10 +3,18 @@ description: Data-driven image-generation params — registry supports to form f
 sources:
   - packages/provider-registry/src/creators/bytedance.ts
   - packages/provider-registry/src/schemas/imageParamCatalog.ts
+  - packages/provider-registry/src/utils/imageCapabilities.ts
+  - packages/provider-registry/src/utils/buildImageRequestParamsSchema.ts
   - packages/provider-registry/scripts/upstream.ts
   - src/shared/ai/seedreamImageContract.ts
   - src/main/ai/AiService.ts
+  - src/main/ai/utils/prepareImageRequest.ts
+  - src/main/ai/utils/executeImageRequest.ts
+  - src/main/ai/tools/generateImageTool.ts
   - src/renderer/pages/paintings
+  - src/main/ai/provider/imageConnection.ts
+  - src/main/ai/provider/imageExecutionTarget.ts
+  - src/main/ai/provider/imageSdk.ts
   - src/main/ai/provider/custom/wire/wireProfile.ts
   - src/main/ai/provider/custom/imageTransport.ts
   - src/main/ai/provider/custom/imageTransportRuntime.ts
@@ -20,10 +28,10 @@ sources:
 
 ## Scope and migration status
 
-This page describes the target image-capability design revision v2 and request pipeline governed by
-[the image-generation Spec](../../../../.agents/notes/proposed/architecture/2026-12-01-image-generation-capability-and-delivery.md). The
+This page describes the image-capability architecture v2 and request pipeline governed by
+[the image-generation Spec](../../../../.agents/notes/implemented/architecture/2026-12-01-image-generation-capability-and-delivery.md). The
 [capability and execution contract](image-generation-contract.md) records the
-target invariants and verification boundaries.
+invariants and verification boundaries.
 
 The catalog and resolver move from `modes` and whole-block provider overrides to
 base capabilities plus differences. The image contract targets registry schema v5
@@ -289,4 +297,4 @@ to existing GC; no exactly-once or zero-orphan guarantee is made.
    The v2 image migration does not import upstream model or pricing updates.
 5. Validate the promised behavior with producer-derived fixtures and independent
    protocol evidence. A snapshot of a self-authored payload is not a protocol
-   oracle. The staged migration still needs its remaining acceptance checks.
+   oracle.

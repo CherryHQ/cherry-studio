@@ -1,16 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ModelListSchema, ProviderModelListSchema } from '@cherrystudio/provider-registry'
+import {
+  ModelListSchema,
+  ProviderModelListSchema,
+  resolveImageGenerationSupport
+} from '@cherrystudio/provider-registry'
 import en from '@renderer/i18n/locales/en-us.json'
 import i18n from '@renderer/i18n/resolver'
 import type { FileMetadata } from '@renderer/types/file'
 import type { FileEntry } from '@shared/data/types/file'
+import type { ImageGenerationSupport } from '@shared/data/types/model'
 
 import modelCatalog from '../../../../../../packages/provider-registry/data/models.json'
 import providerModelCatalog from '../../../../../../packages/provider-registry/data/provider-models.json'
+import { imageVariant } from '../../../../../../packages/provider-registry/src/__tests__/imageVariants'
+import { defineImageGeneration } from '../../../../../../packages/provider-registry/src/utils/defineImageGeneration'
 import { isOptionsConfigItem } from '../../form/baseConfigItem'
 import { imageGenerationToFields } from '../../form/imageGenerationToFields'
-import { checkProviderEnabled } from '../../utils/checkProviderEnabled'
 import { canonicalGenerate } from '../canonicalGenerate'
 import type { GenerateInput } from '../types/generateInput'
 import type { PaintingData } from '../types/paintingData'
@@ -24,9 +30,15 @@ vi.mock('../generatePainting', () => ({
   generatePainting: (opts: unknown) => generatePaintingMock(opts)
 }))
 
-vi.mock('../../utils/checkProviderEnabled', () => ({
-  checkProviderEnabled: vi.fn(async () => 'api-key')
-}))
+const baseModels = ModelListSchema.parse(modelCatalog).models
+function resolveCatalogImage(
+  override: ReturnType<typeof ProviderModelListSchema.parse>['overrides'][number] | undefined
+) {
+  return resolveImageGenerationSupport(
+    baseModels.find((model) => model.id === override?.modelId) ?? null,
+    override ?? null
+  )
+}
 
 interface CapturedGenerate {
   paramValues: Record<string, unknown>
@@ -70,12 +82,10 @@ describe('canonicalGenerate', () => {
   it('rejects a DMXAPI preset before provider checking', async () => {
     const input = makeInput({}, { model: 'doubao-seedream-5-5' })
     input.provider = { ...input.provider, id: 'user-provider', presetProviderId: 'dmxapi' }
-    vi.mocked(checkProviderEnabled).mockClear()
     await expect(canonicalGenerate(input)).rejects.toMatchObject({
       code: 'REMOTE_ERROR',
       message: i18n.t('paintings.seedream.dmxapi_unsupported')
     })
-    expect(checkProviderEnabled).not.toHaveBeenCalled()
     expect(generatePaintingMock).not.toHaveBeenCalled()
   })
 
@@ -85,7 +95,7 @@ describe('canonicalGenerate', () => {
       const support = ModelListSchema.parse(modelCatalog).models.find(
         (model) => model.id === 'gpt-image-2'
       )?.imageGeneration
-      const field = imageGenerationToFields(support, { mode: 'generate' }).find((item) => item.key === 'size')
+      const field = imageGenerationToFields(support, { hasImages: false }).find((item) => item.key === 'size')
       expect(field?.type).toBe('sizeChips')
       if (!field || !isOptionsConfigItem(field) || !Array.isArray(field.options)) {
         throw new Error('Expected static size choices')
@@ -94,7 +104,7 @@ describe('canonicalGenerate', () => {
 
       await canonicalGenerate(makeInput({ size }, { providerId: 'openai', model: 'gpt-image-2' }), {
         support,
-        mode: 'generate'
+        operation: 'generate'
       })
       expect(lastGenerateCall().paramValues.size).toBe(size)
     }
@@ -118,31 +128,62 @@ describe('canonicalGenerate', () => {
   })
 
   it('submits the same effective slider value rendered from a numeric string', async () => {
-    const support = {
-      modes: {
-        generate: {
-          supports: { strength: { type: 'range' as const, min: 0, max: 10, default: 4 } }
+    const support: ImageGenerationSupport = {
+      supports: {
+        strength: {
+          type: 'range',
+          min: 0,
+          max: 10,
+          default: 4
+        }
+      },
+      inputs: {
+        images: {
+          min: 0,
+          max: {
+            kind: 'unknown'
+          }
+        },
+        prompt: 'required',
+        mask: 'unknown',
+        mediaTypes: {
+          kind: 'unknown'
         }
       }
     }
 
-    await canonicalGenerate(makeInput({ strength: '4.5' }), { support, mode: 'generate' })
+    await canonicalGenerate(makeInput({ strength: '4.5' }), { support, operation: 'generate' })
 
     expect(lastGenerateCall().paramValues.strength).toBe(4.5)
   })
 
-  it.each([true, false, [], ['4.5']])('drops invalid numeric input %# instead of coercing it', async (value) => {
-    const support = {
-      modes: {
-        generate: {
-          supports: { strength: { type: 'range' as const, min: 0, max: 10, default: 4 } }
+  it.each([true, false, [], ['4.5']])('rejects invalid numeric input %# before submitting', async (value) => {
+    const support: ImageGenerationSupport = {
+      supports: {
+        strength: {
+          type: 'range',
+          min: 0,
+          max: 10
+        }
+      },
+      inputs: {
+        images: {
+          min: 0,
+          max: {
+            kind: 'unknown'
+          }
+        },
+        prompt: 'required',
+        mask: 'unknown',
+        mediaTypes: {
+          kind: 'unknown'
         }
       }
     }
-
-    await canonicalGenerate(makeInput({ strength: value }), { support, mode: 'generate' })
-
-    expect(lastGenerateCall().paramValues.strength).toBeUndefined()
+    await expect(canonicalGenerate(makeInput({ strength: value }), { support })).rejects.toMatchObject({
+      code: 'OPERATION_FAILED'
+    })
+    expect(generatePaintingMock).not.toHaveBeenCalled()
   })
 
   it('composes the customSize widget trio into size and drops the companions', async () => {
@@ -159,9 +200,65 @@ describe('canonicalGenerate', () => {
     expect(lastGenerateCall().paramValues.size).toBe('auto')
   })
 
-  it('drops size when the custom width/height pair is incomplete', async () => {
-    await canonicalGenerate(makeInput({ size: 'custom', customSize_width: 512 }))
-    expect(lastGenerateCall().paramValues).not.toHaveProperty('size')
+  it('rejects an incomplete custom size rather than submitting an unintended size', async () => {
+    await expect(canonicalGenerate(makeInput({ size: 'custom', customSize_width: 512 }))).rejects.toMatchObject({
+      code: 'OPERATION_FAILED'
+    })
+    expect(generatePaintingMock).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false, [], ['512'], 'NaN', -1, 0, 1.5])(
+    'rejects a malformed custom-size dimension %# before submission',
+    async (width) => {
+      await expect(
+        canonicalGenerate(makeInput({ size: 'custom', customSize_width: width, customSize_height: 768 }))
+      ).rejects.toMatchObject({ code: 'OPERATION_FAILED' })
+      expect(generatePaintingMock).not.toHaveBeenCalled()
+    }
+  )
+
+  it('removes input-inapplicable parameters while retaining explicit zero and false', async () => {
+    const support: ImageGenerationSupport = {
+      supports: {
+        quality: {
+          type: 'enum',
+          options: ['high']
+        }
+      },
+      inputs: {
+        images: {
+          min: 0,
+          max: {
+            kind: 'unknown'
+          }
+        },
+        prompt: 'required',
+        mask: 'unknown',
+        mediaTypes: {
+          kind: 'unknown'
+        }
+      },
+      withImages: {
+        supports: {
+          seed: {
+            type: 'text'
+          },
+          addWatermark: {
+            type: 'switch'
+          },
+          quality: null
+        }
+      }
+    }
+    window.api.file.binaryImage = vi.fn().mockResolvedValue({ data: [1], mime: 'image/png' })
+    await canonicalGenerate(
+      makeInput(
+        { quality: 'high', seed: 0, addWatermark: false },
+        { inputFiles: [{ id: 'reference', ext: 'png' }] as FileEntry[] }
+      ),
+      { support }
+    )
+    expect(lastGenerateCall().paramValues).toEqual({ seed: 0, addWatermark: false })
   })
 
   it('omits empty / undefined / empty-string params from the bag', async () => {
@@ -193,8 +290,24 @@ describe('canonicalGenerate', () => {
 
     await expect(
       canonicalGenerate(makeInput({}, { inputFiles }), {
-        mode: 'edit',
-        support: { modes: { edit: { supports: {}, maxInputImages: 1 } } }
+        operation: 'generate',
+        support: {
+          supports: {},
+          inputs: {
+            images: {
+              min: 1,
+              max: {
+                kind: 'known',
+                value: 1
+              }
+            },
+            prompt: 'required',
+            mask: 'unknown',
+            mediaTypes: {
+              kind: 'unknown'
+            }
+          }
+        }
       })
     ).rejects.toMatchObject({ name: 'PaintingGenerateError', code: 'INPUT_IMAGE_LIMIT_EXCEEDED' })
 
@@ -206,7 +319,7 @@ describe('canonicalGenerate', () => {
     const support = ModelListSchema.parse(modelCatalog).models.find(
       (model) => model.id === 'qwen-image-edit'
     )?.imageGeneration
-    if (!support?.modes.edit) throw new Error('Expected qwen-image-edit edit support')
+    if (!imageVariant(support, 'edit')) throw new Error('Expected qwen-image-edit edit support')
 
     const binaryImage = vi.fn(async () => ({ data: [1, 2, 3], mime: 'image/png' }))
     ;(window as unknown as { api: unknown }).api = { file: { binaryImage } }
@@ -216,8 +329,8 @@ describe('canonicalGenerate', () => {
       { id: 'file-3', ext: 'png' }
     ] as unknown as FileEntry[]
 
-    expect(support.modes.edit.maxInputImages).toBeUndefined()
-    await canonicalGenerate(makeInput({}, { inputFiles }), { mode: 'edit', support })
+    expect(imageVariant(support, 'edit')?.maxInputImages).toBeUndefined()
+    await canonicalGenerate(makeInput({}, { inputFiles }), { operation: 'generate', support })
 
     expect(binaryImage).toHaveBeenCalledTimes(3)
     expect(lastGenerateCall().inputImages).toEqual([
@@ -244,22 +357,62 @@ describe('canonicalGenerate', () => {
   })
 
   it('throws EDIT_IMAGE_REQUIRED for an image-requiring mode with no image input', async () => {
-    await expect(canonicalGenerate(makeInput({}), { mode: 'edit' })).rejects.toMatchObject({
+    await expect(
+      canonicalGenerate(makeInput({}), {
+        operation: 'generate',
+        support: {
+          supports: {},
+          inputs: {
+            images: {
+              min: 1,
+              max: {
+                kind: 'unknown'
+              }
+            },
+            prompt: 'required',
+            mask: 'unknown',
+            mediaTypes: {
+              kind: 'unknown'
+            }
+          }
+        }
+      })
+    ).rejects.toMatchObject({
       code: 'EDIT_IMAGE_REQUIRED'
     })
   })
 
   it('throws EDIT_IMAGE_REQUIRED when the only input for an edit mode is a non-image file', async () => {
     const inputFiles = [{ id: 'note', ext: 'txt' }] as unknown as FileEntry[]
-    await expect(canonicalGenerate(makeInput({}, { inputFiles }), { mode: 'edit' })).rejects.toMatchObject({
+    await expect(
+      canonicalGenerate(makeInput({}, { inputFiles }), {
+        operation: 'generate',
+        support: {
+          supports: {},
+          inputs: {
+            images: {
+              min: 1,
+              max: {
+                kind: 'unknown'
+              }
+            },
+            prompt: 'required',
+            mask: 'unknown',
+            mediaTypes: {
+              kind: 'unknown'
+            }
+          }
+        }
+      })
+    ).rejects.toMatchObject({
       code: 'EDIT_IMAGE_REQUIRED'
     })
   })
 
   it('allows the generate mode without any input image', async () => {
-    await expect(canonicalGenerate(makeInput({}), { mode: 'generate' })).resolves.toEqual([])
+    await expect(canonicalGenerate(makeInput({}), { operation: 'generate' })).resolves.toEqual([])
   })
-  it('uses automatic GIF frame sizing instead of a stale static-image size', async () => {
+  it('drops stale static-image size when generating animated GIF frames', async () => {
     const support = ModelListSchema.parse(modelCatalog).models.find(
       (model) => model.id === 'gpt-image-2-6-flare'
     )?.imageGeneration
@@ -268,14 +421,14 @@ describe('canonicalGenerate', () => {
         { size: '1024x1024', outputFormat: 'gif', frameCount: 4, frameDurationMs: 200 },
         { providerId: 'openai', model: 'gpt-image-2.6-flare' }
       ),
-      { support, mode: 'generate' }
+      { support, operation: 'generate' }
     )
-    expect(lastGenerateCall().paramValues).toMatchObject({
-      size: 'auto',
+    expect(lastGenerateCall().paramValues).toEqual({
       outputFormat: 'gif',
       frameCount: 4,
       frameDurationMs: 200
     })
+    expect(lastGenerateCall().paramValues).not.toHaveProperty('size')
   })
   it('drops stale animation parameters when references select a static-only edit mode', async () => {
     Object.assign(window, {
@@ -289,17 +442,15 @@ describe('canonicalGenerate', () => {
         }
       ),
       {
-        mode: 'edit',
-        support: {
-          modes: {
-            edit: {
-              supports: {
-                outputFormat: { type: 'enum', options: ['png', 'jpeg', 'webp'] },
-                complexity: { type: 'enum', options: ['low', 'medium', 'high'] }
-              }
+        operation: 'generate',
+        support: defineImageGeneration({
+          edit: {
+            supports: {
+              outputFormat: { type: 'enum', options: ['png', 'jpeg', 'webp'] },
+              complexity: { type: 'enum', options: ['low', 'medium', 'high'] }
             }
           }
-        }
+        })
       }
     )
     expect(lastGenerateCall().paramValues).toEqual({ complexity: 'low' })
@@ -316,36 +467,26 @@ describe('Seedream 5.5 request contract', () => {
     await canonicalGenerate(
       makeInput({ imageResolution: 'custom', customSize_width: '1024', customSize_height: '1024' }, target),
       {
-        support: {
-          modes: {
-            generate: {
-              supports: {
-                imageResolution: { type: 'enum', options: ['1K', '1.5K', '2K'] },
-                customSize: { type: 'size', pairedEnumKey: 'imageResolution', minSide: 240, maxSide: 8601 }
-              }
+        support: defineImageGeneration({
+          generate: {
+            supports: {
+              imageResolution: { type: 'enum', options: ['1K', '1.5K', '2K'] },
+              customSize: { type: 'size', pairedEnumKey: 'imageResolution', minSide: 240, maxSide: 8601 }
             }
           }
-        },
-        mode: 'generate'
+        }),
+        operation: 'generate'
       }
     )
     expect(lastGenerateCall().paramValues).toEqual({
-      size: '1024x1024',
-      outputFormat: 'jpeg',
-      background: 'auto',
-      addWatermark: false
+      size: '1024x1024'
     })
   })
-  it('actually transmits target defaults and preserves explicit true', async () => {
+  it('forwards canonical draft selections to Main without injecting Seedream defaults in the renderer', async () => {
     await canonicalGenerate(makeInput({}, target))
-    expect(lastGenerateCall().paramValues).toEqual({
-      imageResolution: '1K',
-      outputFormat: 'jpeg',
-      background: 'auto',
-      addWatermark: false
-    })
+    expect(lastGenerateCall().paramValues).toEqual({})
     await canonicalGenerate(makeInput({ addWatermark: true }, target))
-    expect(lastGenerateCall().paramValues.addWatermark).toBe(true)
+    expect(lastGenerateCall().paramValues).toEqual({ addWatermark: true })
   })
   it.each([
     [{ size: '2150x2160' }, 'paintings.seedream.invalid_size'],
@@ -359,7 +500,6 @@ describe('Seedream 5.5 request contract', () => {
         makeInput(params, { ...target, inputFiles: [{ id: 'ref', ext: 'png' }] as unknown as FileEntry[] })
       )
     ).rejects.toMatchObject({ code: 'REMOTE_ERROR', message: en[key as keyof typeof en] ?? 'missing translation' })
-    expect(checkProviderEnabled).not.toHaveBeenCalled()
     expect(binaryImage).not.toHaveBeenCalled()
     expect(generatePaintingMock).not.toHaveBeenCalled()
   })
@@ -369,20 +509,25 @@ describe('Seedream 5.5 request contract', () => {
   })
 })
 
-it('uses the same effective mode fallback as the parameter schema for custom pairing', async () => {
-  await canonicalGenerate(makeInput({ imageResolution: 'custom', customSize_width: 1024, customSize_height: 1024 }), {
-    mode: 'generate',
-    support: {
-      modes: {
+it('uses the edit capability for custom image dimensions', async () => {
+  Object.assign(window, { api: { file: { binaryImage: vi.fn().mockResolvedValue({ data: [1], mime: 'image/png' }) } } })
+  await canonicalGenerate(
+    makeInput(
+      { imageResolution: 'custom', customSize_width: 1024, customSize_height: 1024 },
+      { inputFiles: [{ id: 'reference', ext: 'png' }] as unknown as FileEntry[] }
+    ),
+    {
+      operation: 'generate',
+      support: defineImageGeneration({
         edit: {
           supports: {
             imageResolution: { type: 'enum', options: ['1K'] },
             customSize: { type: 'size', pairedEnumKey: 'imageResolution', minSide: 240, maxSide: 8601 }
           }
         }
-      }
+      })
     }
-  })
+  )
   expect(lastGenerateCall().paramValues).toEqual({ size: '1024x1024' })
 })
 
@@ -471,10 +616,10 @@ describe('DashScope newly registered image models (A2)', () => {
   ])(
     '$apiModelId ($mode) exposes size/numImages/seed controls and submits chosen values',
     async ({ apiModelId, mode, sizeControl, size, numImages, seed }) => {
-      const support = dashscopeOverrides.find((row) => row.apiModelId === apiModelId)?.imageGeneration
+      const support = resolveCatalogImage(dashscopeOverrides.find((row) => row.apiModelId === apiModelId))
       expect(support).toBeDefined()
 
-      const fields = imageGenerationToFields(support, { mode })
+      const fields = imageGenerationToFields(support, { hasImages: mode === 'edit' })
       expect(fields.map((field) => field.key)).toEqual(expect.arrayContaining(['size', 'numImages', 'seed']))
 
       const sizeField = fields.find((field) => field.key === 'size')
@@ -494,7 +639,7 @@ describe('DashScope newly registered image models (A2)', () => {
         makeInput({ size, numImages: String(numImages), seed: String(seed) }, { model: apiModelId, inputFiles }),
         {
           support,
-          mode
+          operation: 'generate'
         }
       )
 
@@ -503,21 +648,21 @@ describe('DashScope newly registered image models (A2)', () => {
   )
 
   it('omits unset size on z-image-turbo instead of substituting an unverified default', async () => {
-    const support = dashscopeOverrides.find((row) => row.apiModelId === 'z-image-turbo')?.imageGeneration
+    const support = resolveCatalogImage(dashscopeOverrides.find((row) => row.apiModelId === 'z-image-turbo'))
     expect(support).toBeDefined()
 
-    const fields = imageGenerationToFields(support, { mode: 'generate' })
+    const fields = imageGenerationToFields(support, { hasImages: false })
     const sizeField = fields.find((field) => field.key === 'size')
     expect(sizeField?.type).toBe('input')
     expect(sizeField?.initialValue).toBeUndefined()
 
-    await canonicalGenerate(makeInput({}, { model: 'z-image-turbo' }), { mode: 'generate', support })
+    await canonicalGenerate(makeInput({}, { model: 'z-image-turbo' }), { operation: 'generate', support })
 
     expect(lastGenerateCall().paramValues).toEqual({})
   })
 
   it('enforces the 10-image edit limit on qwen-image-2.1-pro', async () => {
-    const support = dashscopeOverrides.find((row) => row.apiModelId === 'qwen-image-2.1-pro')?.imageGeneration
+    const support = resolveCatalogImage(dashscopeOverrides.find((row) => row.apiModelId === 'qwen-image-2.1-pro'))
     const inputFiles = Array.from({ length: 11 }, (_, index) => ({
       id: `ref-${index + 1}`,
       ext: 'png'
@@ -525,7 +670,7 @@ describe('DashScope newly registered image models (A2)', () => {
 
     await expect(
       canonicalGenerate(makeInput({}, { model: 'qwen-image-2.1-pro', inputFiles }), {
-        mode: 'edit',
+        operation: 'generate',
         support
       })
     ).rejects.toMatchObject({ name: 'PaintingGenerateError', code: 'INPUT_IMAGE_LIMIT_EXCEEDED' })
@@ -534,8 +679,8 @@ describe('DashScope newly registered image models (A2)', () => {
   it.each(['1536×1024', '1536*1024', '1536X1024', ' 1536 × 1024 '])(
     'normalizes z-image-turbo free-form size %j to canonical 1536x1024',
     async (size) => {
-      const support = dashscopeOverrides.find((row) => row.apiModelId === 'z-image-turbo')?.imageGeneration
-      await canonicalGenerate(makeInput({ size }, { model: 'z-image-turbo' }), { mode: 'generate', support })
+      const support = resolveCatalogImage(dashscopeOverrides.find((row) => row.apiModelId === 'z-image-turbo'))
+      await canonicalGenerate(makeInput({ size }, { model: 'z-image-turbo' }), { operation: 'generate', support })
       expect(lastGenerateCall().paramValues.size).toBe('1536x1024')
     }
   )
@@ -547,10 +692,10 @@ describe('DashScope newly registered image models (A2)', () => {
     ['qwencloud', 'qwen-image-2.0-pro']
   ])('enforces the 3-image edit limit for %s %s', async (providerId, apiModelId) => {
     const overrides = ProviderModelListSchema.parse(providerModelCatalog).overrides
-    const support = overrides.find(
-      (row) => row.providerId === providerId && row.apiModelId === apiModelId
-    )?.imageGeneration
-    expect(support?.modes.edit?.maxInputImages).toBe(3)
+    const support = resolveCatalogImage(
+      overrides.find((row) => row.providerId === providerId && row.apiModelId === apiModelId)
+    )
+    expect(imageVariant(support, 'edit')?.maxInputImages).toBe(3)
 
     const binaryImage = vi.fn(async () => ({ data: [1, 2, 3], mime: 'image/png' }))
     ;(window as unknown as { api: unknown }).api = { file: { binaryImage } }
@@ -560,7 +705,7 @@ describe('DashScope newly registered image models (A2)', () => {
       ext: 'png'
     })) as unknown as FileEntry[]
     await canonicalGenerate(makeInput({}, { providerId, model: apiModelId, inputFiles: threeFiles }), {
-      mode: 'edit',
+      operation: 'generate',
       support
     })
     expect(binaryImage).toHaveBeenCalledTimes(3)
@@ -574,7 +719,7 @@ describe('DashScope newly registered image models (A2)', () => {
     })) as unknown as FileEntry[]
     await expect(
       canonicalGenerate(makeInput({}, { providerId, model: apiModelId, inputFiles: fourFiles }), {
-        mode: 'edit',
+        operation: 'generate',
         support
       })
     ).rejects.toMatchObject({ name: 'PaintingGenerateError', code: 'INPUT_IMAGE_LIMIT_EXCEEDED' })

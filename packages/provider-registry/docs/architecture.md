@@ -105,7 +105,7 @@ does not invent an `edit` operation, and multiple images do not invent `merge`.
 
 Creators supply the provider-agnostic base. Providers supply differences through
 `ImageGenerationOverrideSchema`, not another complete copy of the base.
-`resolveImageGenerationSupport` (`packages/provider-registry/src/utils/imageCapabilities.ts`, added in the final implementation layer) merges only
+[`resolveImageGenerationSupport`](../src/utils/imageCapabilities.ts) merges only
 `imageGeneration`; unrelated provider configuration retains its own contract.
 
 ### Override rules
@@ -142,7 +142,7 @@ capability claiming support. Main resolves execution separately; see the
 [current parameter pipeline](../../../docs/dev/references/ai/image-generation-parameters.md).
 
 The schema validates each difference and the combined `withImages` →
-`operations.generate` path in runtime order. Catalog generation and the frozen v5
+`operations.generate` path in runtime order. Catalog generation and the frozen v4
 validator also resolve creator/provider pairs, rejecting invalid merged input
 constraints before writing or publishing a catalog. Neither step changes the
 declared capabilities or folds resolved overrides into the emitted JSON.

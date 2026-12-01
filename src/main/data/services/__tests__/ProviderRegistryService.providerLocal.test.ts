@@ -4,6 +4,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { resolveImageCapability } from '@cherrystudio/provider-registry'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { modelService } from '@data/services/ModelService'
@@ -70,9 +71,12 @@ describe('ProviderRegistryService provider-owned model metadata', () => {
         supportsStreaming: false
       })
       expect(read.reasoning).toBeUndefined()
-      expect(providerRegistryService.getImageGenerationSupport(providerId, modelId)).toEqual({
-        modes: { generate: { supports: { seed: { type: 'text' } } } }
+      const support = providerRegistryService.getImageGenerationSupport(providerId, modelId)
+      expect(resolveImageCapability(support ?? undefined, 'generate', false)).toMatchObject({
+        kind: 'supported',
+        capability: { supports: { seed: { type: 'text' } } }
       })
+      expect(read.imageGeneration).toEqual(support)
     }
   )
 
@@ -91,15 +95,19 @@ describe('ProviderRegistryService provider-owned model metadata', () => {
         orderKey: 'a0'
       })
       .run()
-    expect(modelService.getByKey('workflow-server', 'qwen-image-edit')).toMatchObject({
+    const read = modelService.getByKey('workflow-server', 'qwen-image-edit')
+    expect(read).toMatchObject({
       name: 'My saved workflow',
       notes: 'Keep this',
       isEnabled: false,
       isHidden: true,
       presetModelId: null,
       capabilities: ['image-generation'],
-      inputModalities: ['text'],
-      imageGeneration: { modes: { generate: { supports: { seed: { type: 'text' } } } } }
+      inputModalities: ['text']
+    })
+    expect(resolveImageCapability(read.imageGeneration, 'generate', false)).toMatchObject({
+      kind: 'supported',
+      capability: { supports: { seed: { type: 'text' } } }
     })
   })
 

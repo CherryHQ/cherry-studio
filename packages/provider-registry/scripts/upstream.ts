@@ -12,7 +12,13 @@
  */
 import * as z from 'zod'
 
-import type { ImageGenerationSupport, ModelConfig, ReasoningSupport, SupportSpec } from '../src/schemas/model'
+import type {
+  ImageGenerationOverride,
+  ImageGenerationSupport,
+  ModelConfig,
+  ReasoningSupport,
+  SupportSpec
+} from '../src/schemas/model'
 import type { ProviderModelOverride } from '../src/schemas/provider-models'
 import { deriveLegacyReasoningFields } from '../src/utils/reasoningControls'
 
@@ -157,6 +163,7 @@ export function parseMdEntry(raw: unknown): CherryMeta | null {
 // ── OpenRouter ───────────────────────────────────────────────────────────────
 const OrEntry = z
   .object({
+    id: z.string().optional(),
     name: z.string().optional(),
     context_length: z.number().optional(),
     architecture: z
@@ -288,14 +295,22 @@ function toSupportSpec(key: keyof typeof OR_IMAGE_PARAM_KEYS, descriptor: OrPara
 }
 
 /** Convert `/images/models` parameter descriptors into OpenRouter-specific painting controls. */
-export function parseOrImageGeneration(raw: unknown): ImageGenerationSupport | null {
+export function parseOrImageGeneration(
+  raw: unknown,
+  base: ImageGenerationSupport | undefined
+): ImageGenerationOverride | null {
   const p = OrEntry.safeParse(raw)
   if (!p.success || Array.isArray(p.data.supported_parameters) || !p.data.supported_parameters) return null
 
-  const supports: NonNullable<ImageGenerationSupport['modes']['generate']>['supports'] = {}
+  const supports: NonNullable<ImageGenerationOverride['supports']> = base?.supports.imageResolution
+    ? { imageResolution: null }
+    : {}
   for (const [wireKey, canonicalKey] of Object.entries(OR_IMAGE_PARAM_KEYS)) {
     const parsed = OrParamDescriptor.safeParse(p.data.supported_parameters[wireKey])
     if (parsed.success) supports[canonicalKey] = toSupportSpec(wireKey as keyof typeof OR_IMAGE_PARAM_KEYS, parsed.data)
+  }
+  if ((supports.aspectRatio || supports.resolution) && base?.supports.size) {
+    supports.size = null
   }
   // OpenRouter rejects output_compression unless output_format is explicitly jpeg/webp. Some
   // OpenAI image entries currently advertise compression without advertising output_format; exposing
@@ -320,6 +335,25 @@ export function parseOrImageGeneration(raw: unknown): ImageGenerationSupport | n
     else delete supports.background
   }
 
+  const editSupports: NonNullable<ImageGenerationOverride['supports']> = {}
+  switch (p.data.id) {
+    case 'black-forest-labs/flux.2-flex':
+    case 'black-forest-labs/flux.2-pro':
+      supports.safetyTolerance = { type: 'range', min: 0, max: 5 }
+      break
+    case 'openai/gpt-image-1':
+    case 'openai/gpt-image-1-mini':
+      supports.moderation = { type: 'enum', options: ['auto', 'low'] }
+      break
+    case 'openai/gpt-image-2.6-flare':
+    case 'openai/gpt-image-2.6-sunburst':
+      // OpenRouter's adapter cannot deliver the native animation controls.
+      for (const key of ['complexity', 'frameCount', 'frameDurationMs', 'moderation'] as const) {
+        supports[key] = null
+        editSupports[key] = null
+      }
+  }
+
   const inputReferences = OrParamDescriptor.safeParse(p.data.supported_parameters.input_references)
   const maxInputImages =
     inputReferences.success &&
@@ -330,9 +364,16 @@ export function parseOrImageGeneration(raw: unknown): ImageGenerationSupport | n
       : undefined
 
   return {
-    modes: {
-      generate: { supports },
-      ...(maxInputImages !== undefined ? { edit: { supports, maxInputImages } } : {})
+    supports,
+    ...(Object.keys(editSupports).length > 0 && { withImages: { supports: editSupports } }),
+    inputs: {
+      images: {
+        min: 0,
+        max: maxInputImages === undefined ? { kind: 'unknown' } : { kind: 'known', value: maxInputImages }
+      },
+      prompt: 'required',
+      mask: 'unknown',
+      mediaTypes: { kind: 'unknown' }
     }
   }
 }
