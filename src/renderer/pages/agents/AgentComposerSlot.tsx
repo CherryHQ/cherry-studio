@@ -200,7 +200,7 @@ function AgentComposerSlot({
   return (
     <>
       {!isMultiSelectMode && binary.blocked && (
-        <ClaudeCodeDownloadStatus status={binary.status} onRetry={binary.retry} />
+        <ClaudeCodeDownloadStatus status={binary.status} onRetry={binary.retry} onCancel={binary.cancel} />
       )}
       <ConversationComposerSlot composerContext={context} fallback={!isMultiSelectMode && renderComposer()} />
     </>

@@ -183,7 +183,9 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
             </div>
           )}
         </div>
-        {binary.blocked && <ClaudeCodeDownloadStatus status={binary.status} onRetry={binary.retry} />}
+        {binary.blocked && (
+          <ClaudeCodeDownloadStatus status={binary.status} onRetry={binary.retry} onCancel={binary.cancel} />
+        )}
         <ComposerSurface
           markdownLivePreview={renderInputMessageAsMarkdown}
           text={text}
