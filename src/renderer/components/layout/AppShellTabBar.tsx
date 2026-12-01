@@ -188,7 +188,7 @@ const FocusedTabButton = ({ tab, onBack, drag, tabRef, ref, ...rest }: FocusedTa
         opacity: drag.isGhost ? 0.3 : 1
       }}
       className={cn(
-        'group nodrag flex h-8 w-auto shrink-0 appearance-none items-center gap-1.5 border-0 bg-transparent px-2.5 text-muted-foreground text-sm shadow-none transition-colors [-webkit-app-region:no-drag] hover:text-foreground',
+        'group nodrag flex h-8 w-auto shrink-0 appearance-none items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2.5 text-muted-foreground text-sm shadow-none transition-colors [-webkit-app-region:no-drag] hover:text-foreground',
         drag.isDragging ? 'cursor-grabbing' : 'cursor-pointer',
         rest.className
       )}>
