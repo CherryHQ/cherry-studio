@@ -949,7 +949,10 @@ const VirtualizedRow = memo(
               ? {
                   backgroundImage: `repeating-linear-gradient(to right, color-mix(in srgb, currentColor 24%, transparent) 0 1px, transparent 1px ${jsonIndent}ch)`,
                   backgroundRepeat: 'no-repeat',
-                  backgroundSize: `${indent}ch 100%`
+                  backgroundSize: `${indent}ch 100%`,
+                  // Hanging indent: wrapped rows continue at the line's indentation
+                  // instead of column 0, so the guides never cross wrapped text.
+                  ...(wrapped && { paddingLeft: `${indent}ch`, textIndent: `-${indent}ch` })
                 }
               : undefined
           }>
