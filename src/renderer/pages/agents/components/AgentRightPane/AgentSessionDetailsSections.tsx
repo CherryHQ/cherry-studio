@@ -539,10 +539,7 @@ function DetailsSection({
           )}
         </span>
       </AccordionTrigger>
-      {/* The cancelled 3px side padding keeps control halos inside the content's overflow clip. */}
-      <AccordionContent className="pb-3" contentClassName="-mx-[3px] px-[3px]">
-        {children}
-      </AccordionContent>
+      <AccordionContent className="pb-3">{children}</AccordionContent>
     </AccordionItem>
   )
 }
