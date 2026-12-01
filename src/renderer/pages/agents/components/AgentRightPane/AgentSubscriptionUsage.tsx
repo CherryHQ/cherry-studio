@@ -1,34 +1,78 @@
 import { RefreshCw } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Progress, Tooltip } from '@cherrystudio/ui'
-import { ipcApi } from '@renderer/ipc'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
 import type { OutputFor } from '@shared/ipc/types'
 
 type SubscriptionUsage = OutputFor<'ai.local_agents.subscription_usage'>
 
+const cachedUsageByAgent = new Map<string, SubscriptionUsage>()
+
+export function resetAgentSubscriptionUsageCacheForTest() {
+  cachedUsageByAgent.clear()
+}
+
 export function AgentSubscriptionUsage({ agentId, sessionId }: { agentId: string; sessionId?: string }) {
   const { t, i18n } = useTranslation()
   const titleId = useId()
-  const [refresh, setRefresh] = useState(0)
-  const [snapshot, setSnapshot] = useState<{ refresh: number; usage: SubscriptionUsage }>()
-  const usage = snapshot?.usage
+  const [state, setState] = useState<{ agentId: string; usage?: SubscriptionUsage }>(() => ({
+    agentId,
+    usage: cachedUsageByAgent.get(agentId)
+  }))
+  const [refreshing, setRefreshing] = useState(false)
+  const requestSeqRef = useRef(0)
+  const usage = state.agentId === agentId ? state.usage : cachedUsageByAgent.get(agentId)
+
+  const requestUsage = useCallback(
+    (force: boolean) => {
+      const seq = ++requestSeqRef.current
+      void ipcApi
+        .request('ai.local_agents.subscription_usage', {
+          agentId,
+          ...(sessionId && { sessionId }),
+          ...(force && { force: true })
+        })
+        .then(
+          (result) => {
+            if (requestSeqRef.current !== seq) return
+            cachedUsageByAgent.set(agentId, result)
+            setState({ agentId, usage: result })
+            if (force) setRefreshing(false)
+          },
+          () => {
+            if (requestSeqRef.current !== seq) return
+            if (force || !cachedUsageByAgent.has(agentId)) {
+              setState({ agentId, usage: { status: 'unavailable' } })
+            }
+            if (force) setRefreshing(false)
+          }
+        )
+    },
+    [agentId, sessionId]
+  )
+
+  useIpcOn('ai.local_agents.subscription_usage_updated', (payload) => {
+    if (payload.agentId !== agentId) return
+    requestSeqRef.current += 1
+    cachedUsageByAgent.set(payload.agentId, payload.usage)
+    setState({ agentId: payload.agentId, usage: payload.usage })
+    setRefreshing(false)
+  })
+
   useEffect(() => {
-    let active = true
-    void ipcApi.request('ai.local_agents.subscription_usage', { agentId, ...(sessionId && { sessionId }) }).then(
-      (result) => {
-        if (active) setSnapshot({ refresh, usage: result })
-      },
-      () => {
-        if (active) setSnapshot({ refresh, usage: { status: 'unavailable' } })
-      }
-    )
+    requestUsage(false)
+    const handleFocus = () => requestUsage(false)
+    window.addEventListener('focus', handleFocus)
     return () => {
-      active = false
+      window.removeEventListener('focus', handleFocus)
+      requestSeqRef.current += 1
+      setRefreshing(false)
     }
-  }, [agentId, sessionId, refresh])
+  }, [requestUsage])
+
   if (!usage || usage.status === 'unsupported') return null
 
   const percent = new Intl.NumberFormat(i18n.resolvedLanguage, { maximumFractionDigits: 1 })
@@ -54,8 +98,11 @@ export function AgentSubscriptionUsage({ agentId, sessionId }: { agentId: string
             variant="ghost"
             aria-label={refreshLabel}
             className="text-muted-foreground"
-            disabled={snapshot?.refresh !== refresh}
-            onClick={() => setRefresh((value) => value + 1)}>
+            disabled={refreshing}
+            onClick={() => {
+              setRefreshing(true)
+              requestUsage(true)
+            }}>
             <RefreshCw className="size-3.5" strokeWidth={1.5} />
           </Button>
         </Tooltip>
