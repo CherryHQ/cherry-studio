@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import type { ToolResponseLike } from '../../toolResponse'
 import {
   getSessionCreateTargetAgentName,
   getSessionToolTargets,
@@ -10,7 +11,7 @@ import {
 } from '../sessionToolResult'
 
 function toolResponse(name: string, serverId?: string) {
-  const tool = { id: name, name, type: serverId ? 'mcp' : 'provider' }
+  const tool = { id: name, name, type: serverId ? 'mcp' : 'provider' } satisfies ToolResponseLike['tool']
   if (serverId) Object.assign(tool, { serverId })
   return {
     id: `response-${name}`,
@@ -19,7 +20,7 @@ function toolResponse(name: string, serverId?: string) {
     arguments: { title: 'Research session' },
     status: 'done',
     response: JSON.stringify({ ok: true, sessionId: 'session-research' })
-  } as never
+  } satisfies ToolResponseLike
 }
 
 describe('getSessionToolTargets', () => {
@@ -123,6 +124,17 @@ describe('getSessionToolTargets', () => {
         sessionId: 'session-b',
         sessionName: 'Session B'
       }
+    ])
+  })
+
+  it('keeps a valid search target openable when its optional agent name has the wrong type', () => {
+    const response: ToolResponseLike = toolResponse('session_search', 'cherry-tools')
+    response.response = JSON.stringify({
+      sessions: [{ sessionId: 'session-a', sessionName: ' Session A ', agentName: 42 }]
+    })
+
+    expect(getSessionToolTargets(response)).toMatchObject([
+      { sessionId: 'session-a', sessionName: 'Session A', agentName: undefined }
     ])
   })
 

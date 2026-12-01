@@ -15,6 +15,7 @@ import {
   isAbortError,
   isTimeoutError,
   providerErrorText,
+  safeToString,
   serializeError,
   serializeHealthCheckError
 } from '../error'
@@ -23,6 +24,54 @@ import { classifyError } from '../errorClassifier'
 vi.mock('i18next', () => ({ t: (key: string) => key }))
 
 describe('error', () => {
+  describe('safe diagnostic text', () => {
+    it('preserves repeated values in separate branches while marking actual ancestor cycles', () => {
+      const shared: { label: string; self?: object } = { label: 'kept' }
+      shared.self = shared
+      expect(JSON.parse(safeToString({ first: shared, second: shared }, 2))).toEqual({
+        first: { label: 'kept', self: '[Circular]' },
+        second: { label: 'kept', self: '[Circular]' }
+      })
+    })
+
+    it('keeps error notifications usable when a rejection cannot be formatted as JSON', () => {
+      expect(formatErrorMessage(1n)).toBe('error.unknown')
+      expect(formatErrorMessage(() => undefined)).toBe('error.unknown')
+    })
+
+    it('does not throw again when an Error has an unreadable message', () => {
+      const error = new Error('original failure')
+      Object.defineProperty(error, 'message', {
+        get() {
+          throw new Error('cannot read message')
+        }
+      })
+
+      expect(getErrorMessage(error)).toBe('error.unknown')
+      expect(serializeHealthCheckError(error)).toEqual({ name: null, message: '[Unserializable]', stack: null })
+    })
+
+    it('returns text when a serialization hook omits the root value', () => {
+      expect(safeToString({ toJSON: () => undefined })).toBe('null')
+    })
+
+    it('returns a placeholder when object or function serialization throws', () => {
+      const unprintableFunction = Object.assign(() => undefined, {
+        toString() {
+          throw new Error('cannot print function')
+        }
+      })
+      const unprintableObject = {
+        toJSON() {
+          throw new Error('cannot print object')
+        }
+      }
+
+      expect(safeToString(unprintableFunction)).toBe('[Unserializable]')
+      expect(safeToString(unprintableObject)).toBe('[Unserializable]')
+    })
+  })
+
   it.each(['responseBody', 'data'] as const)('preserves quota diagnosis after sanitizing %s', (field) => {
     for (const signal of [{ type: 'insufficient_quota' }, { code: 'billing_hard_limit_reached' }]) {
       const payload = { error: signal, prompt: 'private prompt' }
@@ -181,7 +230,7 @@ describe('error', () => {
 
     it('recovers the serialized provider detail from an AI_REQUEST_FAILED IpcError', () => {
       const err = new IpcError(aiErrorCodes.AI_REQUEST_FAILED, '401 Unauthorized', providerDetail)
-      expect(aiErrorDetail(err)).toBe(providerDetail)
+      expect(aiErrorDetail(err)).toEqual(providerDetail)
     })
 
     it('returns undefined for a plain Error', () => {
@@ -191,6 +240,20 @@ describe('error', () => {
     it('returns undefined for an IpcError with a different code (no mislabeling of sibling IpcErrors)', () => {
       const err = new IpcError('VALIDATION_FAILED', 'bad input', { issues: [] })
       expect(aiErrorDetail(err)).toBeUndefined()
+    })
+
+    it.each(
+      [
+        null,
+        'invalid detail',
+        {},
+        { name: 'Error', message: 'failed' },
+        { name: 'Error', message: 7, stack: null },
+        { name: 'Error', message: 'failed', stack: null, nested: { callback: () => undefined } }
+      ].map((detail) => ({ detail }))
+    )('rejects malformed provider detail despite the correct IPC code: %j', ({ detail }) => {
+      const error = new IpcError(aiErrorCodes.AI_REQUEST_FAILED, 'provider failed', detail)
+      expect(aiErrorDetail(error)).toBeUndefined()
     })
   })
 
@@ -218,9 +281,7 @@ describe('error', () => {
 
       const result = serializeHealthCheckError(err)
 
-      // The exact behaviour the migration delivers: rich `data`, not the flattened `message`.
-      expect(result).toBe(detail)
-      expect(result).toMatchObject({ statusCode: 500, responseBody: 'upstream exploded' })
+      expect(result).toEqual(detail)
     })
 
     it('uses the safe terminal detail from an IPC RetryError in health checks', () => {
@@ -237,7 +298,7 @@ describe('error', () => {
 
       const result = serializeHealthCheckError(error)
 
-      expect(result).toBe(detail)
+      expect(result).toEqual(detail)
       expect(providerErrorText(result)).toBe('Rate limit reached')
       expect(JSON.stringify(result)).not.toMatch(/private user prompt|internal trace/)
     })

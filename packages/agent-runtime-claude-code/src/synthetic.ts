@@ -1,8 +1,9 @@
-export function isSyntheticClaudeModel(model: unknown): boolean {
+export function isSyntheticClaudeModel(model: unknown): model is '<synthetic>' {
   return model === '<synthetic>'
 }
 
 /** Only the CLI interrupt placeholder is empty output; local command text must survive. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Native history can contain arbitrary records; verify the synthetic model and every text block before discarding an interrupt placeholder.
 export function isSyntheticTurnCloser(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false
   const message = value as { model?: unknown; content?: unknown }

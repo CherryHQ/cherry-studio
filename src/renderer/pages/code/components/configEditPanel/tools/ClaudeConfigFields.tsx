@@ -12,7 +12,12 @@ import {
   stripClaudeOneMMarker
 } from '@renderer/services/codeCliConfig'
 import { isUniqueModelId, type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
-import { CLAUDE_PERMISSION_MODES, CLAUDE_REASONING_EFFORTS, safeCreateUniqueModelId } from '@shared/utils/cliConfig'
+import {
+  CLAUDE_PERMISSION_MODES,
+  CLAUDE_REASONING_EFFORTS,
+  type CliConfigWriteArgs,
+  safeCreateUniqueModelId
+} from '@shared/utils/cliConfig'
 
 import { ModelSelectorTrigger } from '../ModelSelectorTrigger'
 import { TogglePill } from '../TogglePill'
@@ -88,8 +93,8 @@ const REASONING_EFFORT_LABEL_KEYS: Record<(typeof CLAUDE_REASONING_EFFORTS)[numb
 }
 
 export interface ClaudeConfigFieldsProps {
-  config: Record<string, unknown>
-  onChange: (next: Record<string, unknown>) => void
+  config: NonNullable<CliConfigWriteArgs['configBlob']>
+  onChange: (next: NonNullable<CliConfigWriteArgs['configBlob']>) => void
   section?: 'all' | 'basic' | 'advanced'
   providerId?: string
   modelFilter?: (model: Model) => boolean
@@ -97,25 +102,33 @@ export interface ClaudeConfigFieldsProps {
   gatewayModels?: Map<UniqueModelId, Model>
 }
 
-function getEnv(config: Record<string, unknown>): Record<string, string> {
+// oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Raw environment values are preserved during edits; only individual fields used by controls are checked.
+function getEnv(config: NonNullable<CliConfigWriteArgs['configBlob']>): Record<string, unknown> {
   if (!config || typeof config.env !== 'object' || config.env === null) {
     return {}
   }
-  return config.env as Record<string, string>
+
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- SAFETY: The object container is checked above; no claim is made about the values it contains.
+  return config.env as Record<string, unknown>
 }
 
-function getPermissions(config: Record<string, unknown>): Record<string, string> {
+function getPermissions(config: NonNullable<CliConfigWriteArgs['configBlob']>): { defaultMode?: unknown } {
   if (!config || typeof config.permissions !== 'object' || config.permissions === null) {
+    // oxlint-disable-next-line quality/no-known-value-widening -- Missing permission objects stay empty; defaultMode remains unvalidated until controls inspect it.
     return {}
   }
-  return config.permissions as Record<string, string>
+
+  return config.permissions
 }
 
-function isAttributionHidden(config: Record<string, unknown>): boolean {
+function isAttributionHidden(config: NonNullable<CliConfigWriteArgs['configBlob']>): boolean {
   if (!config || typeof config.attribution !== 'object' || config.attribution === null) {
     return false
   }
-  const attr = config.attribution as { commit: string; pr: string }
+
+  // SAFETY: The object container is checked above; equality checks below validate both optional fields.
+  const attr = config.attribution as { commit?: unknown; pr?: unknown }
+
   return attr.commit === '' && attr.pr === ''
 }
 
@@ -128,8 +141,10 @@ function getRawModelId(
   gatewayModels: Map<UniqueModelId, Model> | undefined
 ): string {
   if (!uniqueModelId || !isUniqueModelId(uniqueModelId)) return ''
+
   if (!gatewayModels) return parseUniqueModelId(uniqueModelId).modelId
   const model = gatewayModels.get(uniqueModelId)
+
   return model ? (gatewayExpectedModel(uniqueModelId, model.apiModelId) ?? '') : ''
 }
 
@@ -140,6 +155,7 @@ function toProviderModelId(
 ): UniqueModelId | undefined {
   // modelId comes from a user-typed env value; never throw in a render path.
   if (!modelId) return undefined
+
   return gatewayModels
     ? gatewayModelIdFromAddress(modelId, gatewayModels)
     : providerId
@@ -168,6 +184,7 @@ export const ClaudeConfigFields: FC<ClaudeConfigFieldsProps> = ({
   const updateEnvField = useCallback(
     (envKey: string, value: string) => {
       const nextEnv = { ...env }
+
       if (value) nextEnv[envKey] = value
       else delete nextEnv[envKey]
       onChange({ ...config, env: nextEnv })
@@ -179,13 +196,17 @@ export const ClaudeConfigFields: FC<ClaudeConfigFieldsProps> = ({
     (role: (typeof CLAUDE_MODEL_ROLES)[number], modelValue: string) => {
       const { model } = role
       const nextEnv = { ...env }
+
       if (modelValue) {
         nextEnv[model] = modelValue
+
         if ('name' in role) nextEnv[role.name] = stripClaudeOneMMarker(modelValue)
       } else {
         delete nextEnv[model]
+
         if ('name' in role) delete nextEnv[role.name]
       }
+
       onChange({ ...config, env: nextEnv })
     },
     [env, config, onChange]
@@ -203,6 +224,7 @@ export const ClaudeConfigFields: FC<ClaudeConfigFieldsProps> = ({
   const updateReasoningEffort = useCallback(
     (effortLevel: string | undefined) => {
       const next = { ...config }
+
       if (effortLevel) next.effortLevel = effortLevel
       else delete next.effortLevel
       onChange(next)
@@ -213,6 +235,7 @@ export const ClaudeConfigFields: FC<ClaudeConfigFieldsProps> = ({
   const updatePermissionMode = useCallback(
     (defaultMode: string | undefined) => {
       const next = { ...config }
+
       if (defaultMode) next.permissions = { defaultMode }
       else delete next.permissions
       onChange(next)
@@ -228,7 +251,7 @@ export const ClaudeConfigFields: FC<ClaudeConfigFieldsProps> = ({
             <ConfigSelectField
               label={t('code.adv.permission_mode')}
               className="max-w-none"
-              value={permissions.defaultMode}
+              value={typeof permissions.defaultMode === 'string' ? permissions.defaultMode : undefined}
               placeholder={t('code.adv.select_placeholder')}
               options={CLAUDE_PERMISSION_MODES.map((mode) => ({
                 value: mode,
@@ -252,6 +275,7 @@ export const ClaudeConfigFields: FC<ClaudeConfigFieldsProps> = ({
           <div className="flex flex-wrap gap-1.5">
             {visibleToggles.map((field) => {
               const active = env[field.envKey] === field.onValue
+
               return (
                 <TogglePill
                   key={field.envKey}
@@ -286,9 +310,11 @@ export const ClaudeConfigFields: FC<ClaudeConfigFieldsProps> = ({
         <div className="space-y-2">
           {MODEL_ROLES.map((field) => {
             const envKey = field.model
-            const rawValue = env[envKey] ?? ''
+            const envValue = env[envKey]
+            const rawValue = typeof envValue === 'string' ? envValue : ''
             const roleModelId = stripClaudeOneMMarker(rawValue).trim()
             const uses1M = hasOneMMarker(rawValue)
+
             return (
               <div key={field.roleKey} className="flex items-center gap-2">
                 <span className="w-14 shrink-0 text-sm text-foreground">{t(field.labelKey)}</span>

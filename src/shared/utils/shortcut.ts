@@ -231,6 +231,7 @@ export const normalizeShortcutToken = (value: string): ShortcutToken | undefined
   return undefined
 }
 
+// oxlint-disable-next-line quality/no-unknown-parameters -- Stored shortcut bindings may contain invalid tokens; this boundary validates the whole binding.
 export const normalizeShortcutBinding = (value: unknown): ShortcutBinding => {
   if (!Array.isArray(value)) {
     return []

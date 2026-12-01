@@ -20,37 +20,48 @@ import { CliConfigError } from '@shared/utils/cliConfig'
 import { getSafeLocalErrorMessage } from '@shared/utils/localError'
 import { safeSerialize } from '@shared/utils/serialize'
 
-import { formatErrorDetails } from './errorDetails'
+import { formatErrorDetails, safeToString } from './errorDetails'
 import { parseJSON } from './json'
 
-export { getErrorDetails } from './errorDetails'
+export { getErrorDetails, readErrorMessage, safeToString, toError } from './errorDetails'
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- UI catch handlers pass arbitrary rejections; Zod, Axios and AgentServer guards select known formats before the generic diagnostic formatter.
 export function formatErrorMessage(error: unknown): string {
-  if (error instanceof CliConfigError) return t(error.key, error.params)
-  if (error instanceof ZodError) {
-    return formatZodError(error)
-  }
-  if (isAxiosError(error)) {
-    return formatAxiosError(error)
-  }
-  const parseResult = AgentServerErrorSchema.safeParse(error)
-  if (parseResult.success) {
-    return formatAgentServerError(parseResult.data)
-  }
-  return formatErrorDetails(error)
-}
-
-export function getErrorMessage(error: unknown): string {
-  const actionableMessage = getActionableAiErrorMessage(error)
-  if (actionableMessage) return actionableMessage
-  if (error instanceof CliConfigError) return t(error.key, error.params)
-  if (error instanceof Error && error.message) {
-    return error.message
-  } else {
+  try {
+    if (error instanceof CliConfigError) return t(error.key, error.params)
+    if (error instanceof ZodError) {
+      return formatZodError(error)
+    }
+    if (isAxiosError(error)) {
+      return formatAxiosError(error)
+    }
+    const parseResult = AgentServerErrorSchema.safeParse(error)
+    if (parseResult.success) {
+      return formatAgentServerError(parseResult.data)
+    }
+    return formatErrorDetails(error, t('error.unknown'))
+  } catch {
     return t('error.unknown')
   }
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Catch handlers and PromiseSettledResult.reason can contain any value; IPC guards and Error checks select a user-facing message.
+export function getErrorMessage(error: unknown): string {
+  const actionableMessage = getActionableAiErrorMessage(error)
+  if (actionableMessage) return actionableMessage
+  if (error instanceof CliConfigError) return t(error.key, error.params)
+  if (error instanceof Error) {
+    try {
+      const message = error.message
+      if (typeof message === 'string' && message) return message
+    } catch {
+      return t('error.unknown')
+    }
+  }
+  return t('error.unknown')
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Mutation catch handlers pass raw rejections; actionable IPC errors and getErrorMessage validate what can become notification text.
 export function formatErrorMessageWithPrefix(error: unknown, prefix: string): string {
   const actionableMessage = getActionableAiErrorMessage(error)
   if (actionableMessage) return actionableMessage
@@ -58,6 +69,7 @@ export function formatErrorMessageWithPrefix(error: unknown, prefix: string): st
   return `${prefix}: ${msg}`
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Raw mutation failures reach this helper; IPC error-code and reason guards select only recognized localized guidance.
 function getActionableAiErrorMessage(error: unknown): string | undefined {
   if (isAgentSessionArchiveBusyError(error)) return t('recycle_bin.move.blocked_generation')
   switch (aiStreamAdmissionReason(error)) {
@@ -232,74 +244,6 @@ export const formatZodError = (error: z.ZodError, title?: string) => {
   return title ? `${title}: \n${errorMessage}` : errorMessage
 }
 
-/**
- * 将任意值安全地转换为字符串
- * @param value - 需要转换的值，unknown 类型
- * @returns 转换后的字符串
- *
- * @description
- * 该函数可以安全地处理以下情况:
- * - null 和 undefined 会被转换为 'null'
- * - 字符串直接返回
- * - 原始类型(数字、布尔值、bigint等)使用 String() 转换
- * - 对象和数组会尝试使用 JSON.stringify 序列化，并处理循环引用
- * - 如果序列化失败，返回错误信息
- *
- * @example
- * ```ts
- * safeToString(null)  // 'null'
- * safeToString('test')  // 'test'
- * safeToString(123)  // '123'
- * safeToString({a: 1})  // '{"a":1}'
- * ```
- */
-export function safeToString(value: unknown): string {
-  // 处理 null 和 undefined
-  if (value == null) {
-    return 'null'
-  }
-
-  // 字符串直接返回
-  if (typeof value === 'string') {
-    return value
-  }
-
-  // 数字、布尔值、bigint 等原始类型，安全用 String()
-  if (typeof value !== 'object' && typeof value !== 'function') {
-    return String(value)
-  }
-
-  // 处理对象（包括数组）
-  if (typeof value === 'object') {
-    // 处理函数
-    if (typeof value === 'function') {
-      return value.toString()
-    }
-    // 其他对象
-    try {
-      return JSON.stringify(value, getCircularReplacer())
-    } catch (err) {
-      return '[Unserializable: ' + err + ']'
-    }
-  }
-
-  return String(value)
-}
-
-// 防止循环引用导致的 JSON.stringify 崩溃
-function getCircularReplacer() {
-  const seen = new WeakSet()
-  return (_key: string, value: unknown) => {
-    if (typeof value === 'object' && value !== null) {
-      if (seen.has(value)) {
-        return '[Circular]'
-      }
-      seen.add(value)
-    }
-    return value
-  }
-}
-
 export function formatError(error: SerializedError): string {
   return `${t('error.name')}: ${error.name}\n${t('error.message')}: ${error.message}\n${t('error.stack')}: ${error.stack}`
 }
@@ -371,6 +315,7 @@ export const formatAxiosError = (error: AxiosError) => {
  * Safely serialize an unknown error to SerializedError format.
  * Used specifically for health check error handling.
  */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Model checks reject IPC errors, SDK errors or arbitrary values; guarded detail recovery and safeToString normalize them for diagnostics.
 export function serializeHealthCheckError(error: unknown): SerializedError {
   // The `ai.*` IpcApi routes wrap a provider failure as an IpcError carrying the
   // full SerializedError (statusCode, responseBody, AI SDK subtype) in `data` — main
@@ -386,10 +331,15 @@ export function serializeHealthCheckError(error: unknown): SerializedError {
   }
 
   if (error instanceof Error) {
-    return {
-      name: error.name || null,
-      message: error.message || null,
-      stack: error.stack || null
+    try {
+      const { name, message, stack } = error
+      return {
+        name: typeof name === 'string' ? name || null : null,
+        message: typeof message === 'string' ? message || null : null,
+        stack: typeof stack === 'string' ? stack || null : null
+      }
+    } catch {
+      return { name: null, message: '[Unserializable]', stack: null }
     }
   }
 

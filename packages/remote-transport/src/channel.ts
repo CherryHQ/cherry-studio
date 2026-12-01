@@ -13,7 +13,7 @@ import {
 
 import type { NoiseCrypto } from './crypto'
 import { readDeviceIdentity } from './identity'
-import { binaryRecordBytes, encodeRecord, decodeRecord, type TransportRecord } from './records'
+import { binaryRecordBytes, encodeRecord, decodeRecord, type JsonControlRecord, type TransportRecord } from './records'
 
 const profile = 'cherry-remote-noise-xx-v1'
 const unsupportedUpgrade = (): never => {
@@ -26,7 +26,7 @@ const upgrader: Upgrader = {
   getStreamMuxers: () => new Map(),
   getConnectionEncrypters: () => new Map()
 }
-const encode = (value: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(value))
+const encode = (value: JsonControlRecord): Uint8Array => new TextEncoder().encode(JSON.stringify(value))
 
 export interface ChannelOptions {
   crypto?: NoiseCrypto
@@ -41,6 +41,7 @@ export interface SecureChannel {
   readonly protocolVersion: number
   readonly offeredVersions: readonly number[]
   read(signal?: AbortSignal): Promise<TransportRecord>
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Public sends accept raw JavaScript values; encodeRecord validates control serialization or binary-upload framing before transmission.
   write(value: unknown, signal?: AbortSignal): Promise<void>
   close(): Promise<void>
   abort(error: Error): void

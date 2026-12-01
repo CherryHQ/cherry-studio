@@ -2,14 +2,20 @@ import type { CliProviderConfig } from '@shared/data/preference/preferenceTypes'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { CodeCli } from '@shared/types/codeCli'
-import type { CliConfigConnection, CliConfigFileDraft, CliConfigGatewayContext } from '@shared/utils/cliConfig'
+import type {
+  CliConfigConnection,
+  CliConfigFileDraft,
+  CliConfigGatewayContext,
+  CliConfigWriteArgs
+} from '@shared/utils/cliConfig'
 
 export type ConfigDraftMode = 'managed' | 'foreign'
+
 export type ClaudeModelMode = 'common' | 'detailed'
 
 export interface ConfigDraft {
   modelId: UniqueModelId | undefined
-  config: Record<string, unknown>
+  config: NonNullable<CliConfigWriteArgs['configBlob']>
   files: CliConfigFileDraft[]
   connection: CliConfigConnection | null
   mode: ConfigDraftMode
@@ -19,7 +25,7 @@ export interface ConfigDraft {
 export interface ConfigEditPanelSubmitValues {
   modelId?: UniqueModelId
   cliConfigModelId?: UniqueModelId
-  config?: Record<string, unknown>
+  config?: CliConfigWriteArgs['configBlob']
   cliConfigFiles?: CliConfigFileDraft[]
   cliConfigOnly?: boolean
   writePrimaryModel?: boolean

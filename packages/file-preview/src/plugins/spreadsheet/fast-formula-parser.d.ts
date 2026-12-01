@@ -39,6 +39,7 @@ declare module 'fast-formula-parser' {
   }
 
   export class FormulaErrorClass extends Error {
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- The untyped parser stores arbitrary thrown callback values as details; this shim must not promise an Error-only diagnostic.
     constructor(error: string, message?: string, details?: unknown)
     /** Error code, such as '#DIV/0!' or '#NAME?'. */
     readonly error: string
@@ -54,6 +55,14 @@ declare module 'fast-formula-parser' {
   export interface FormulaCollection {
     data: FormulaValue[]
     refs: FormulaReference[]
+  }
+
+  export interface FormulaArgumentInfo {
+    isLiteral: boolean
+    isCellRef?: boolean
+    isRangeRef?: boolean
+    isArray?: boolean
+    isUnion: boolean
   }
 
   export type FormulaArgumentValue = FormulaValue | FormulaReference | FormulaCollection
@@ -83,7 +92,7 @@ declare module 'fast-formula-parser' {
       params: FunctionArg[],
       valueType: number | null,
       allowUnion: boolean,
-      hook: (item: unknown, info: unknown) => void,
+      hook: (item: FormulaArgumentValue | FunctionArg, info: FormulaArgumentInfo) => void,
       defValue?: FormulaValue,
       minSize?: number
     ): void
