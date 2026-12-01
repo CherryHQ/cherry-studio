@@ -8,6 +8,7 @@ import type { Model, UniqueModelId } from '@shared/data/types/model'
 import { parseUniqueModelId } from '@shared/data/types/model'
 
 import { PROVIDER_SETTINGS_MODEL_SWR_OPTIONS } from '../hooks/providerSetting/constants'
+import type { ModelWithStatus } from '../types/healthCheck'
 import {
   calculateModelListDerivedState,
   countModelsInGroups,
@@ -15,7 +16,6 @@ import {
   type ModelListCapabilityCounts,
   type ModelListFilter
 } from './modelListDerivedState'
-import { useModelListHealthRun } from './modelListHealthContext'
 
 export interface ModelListGroupItem {
   model: Model
@@ -56,6 +56,7 @@ interface UseProviderModelListArgs {
   providerId: string
   /** Parent-owned coordination input for the single effect of disabling list interactions. */
   disabled?: boolean
+  completedModelStatuses?: readonly ModelWithStatus[]
 }
 
 type DisplayedSectionState = {
@@ -87,7 +88,11 @@ const withPrunedModelIds = <T>(entries: Record<string, T>, validIds: Set<string>
   return changed ? next : entries
 }
 
-export function useProviderModelList({ providerId, disabled = false }: UseProviderModelListArgs) {
+export function useProviderModelList({
+  providerId,
+  disabled = false,
+  completedModelStatuses
+}: UseProviderModelListArgs) {
   const {
     models,
     isLoading: isModelsLoading,
@@ -120,10 +125,9 @@ export function useProviderModelList({ providerId, disabled = false }: UseProvid
     [models, optimisticDeletedByModelId]
   )
 
-  const modelStatuses = useModelListHealthRun().completedModelStatuses
   const fullyFailedModelIds = useMemo(
-    () => new Set(modelStatuses.filter(isModelCompletelyFailed).map((status) => status.model.id)),
-    [modelStatuses]
+    () => new Set(completedModelStatuses?.filter(isModelCompletelyFailed).map((status) => status.model.id)),
+    [completedModelStatuses]
   )
 
   const derivedState = useMemo(

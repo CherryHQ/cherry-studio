@@ -28,7 +28,7 @@ function ModelListContent({
   modelPullGuideVersion?: number
   onContinueApiSetup?: () => void
 }) {
-  const { isModelChecking } = useModelListHealthRun()
+  const { isModelChecking, completedModelStatuses } = useModelListHealthRun()
   const disabled = isModelChecking
 
   return (
@@ -37,6 +37,7 @@ function ModelListContent({
         scrollElement={scrollElement}
         providerId={providerId}
         disabled={disabled}
+        completedModelStatuses={completedModelStatuses}
         onContinueApiSetup={onContinueApiSetup}
         actions={({ disabled: toolbarDisabled }) => (
           <ButtonGroup className={modelListClasses.toolbarButtonGroup}>

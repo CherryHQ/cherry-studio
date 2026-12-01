@@ -6,6 +6,7 @@ import { LOCAL_LLM_MODELS, LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '
 import { useProviderMeta } from '../hooks/providerSetting/useProviderMeta'
 import { LocalModelSettingsDrawer } from '../LocalModelSettingsDrawer'
 import { modelListClasses } from '../primitives/ProviderSettingsPrimitives'
+import type { ModelWithStatus } from '../types/healthCheck'
 import { EditModelDrawer } from './ModelDrawer'
 import ModelListHeader from './ModelListHeader'
 import ModelListSections from './ModelListSections'
@@ -15,6 +16,7 @@ interface ProviderModelListProps {
   scrollElement?: HTMLDivElement | null
   providerId: string
   disabled: boolean
+  completedModelStatuses?: readonly ModelWithStatus[]
   onContinueApiSetup?: () => void
   actions?: (state: { disabled: boolean; hasVisibleModels: boolean }) => React.ReactNode
 }
@@ -23,13 +25,15 @@ const ProviderModelList: React.FC<ProviderModelListProps> = ({
   scrollElement,
   providerId,
   disabled,
+  completedModelStatuses,
   onContinueApiSetup,
   actions
 }) => {
   const [groupExpansionCommand, setGroupExpansionCommand] = useState({ expanded: true, version: 0 })
   const modelList = useProviderModelList({
     providerId,
-    disabled
+    disabled,
+    completedModelStatuses
   })
   const providerMeta = useProviderMeta(providerId)
   const isLocalProvider = providerId === LOCAL_LLM_PROVIDER_ID
