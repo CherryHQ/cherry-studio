@@ -20,7 +20,12 @@ import { regionService } from '@main/services/RegionService'
 import { isManagedBinaryPath } from '@main/utils/binaryResolver'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
 import { CHINA_NPM_REGISTRY, CHINA_PIP_INDEXES } from '@main/utils/packageRegistry'
-import { crossPlatformSpawn, terminateProcessTree, waitForProcessExit } from '@main/utils/processRunner'
+import {
+  createOutputTail,
+  crossPlatformSpawn,
+  terminateProcessTree,
+  waitForProcessExit
+} from '@main/utils/processRunner'
 import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
 import {
   LOCAL_CLI_AGENT_PRESETS,
@@ -727,21 +732,17 @@ export class LocalAgentInstallService extends BaseService {
         stdio: ['ignore', 'pipe', 'pipe']
       })
       this.children.add(child)
-      let stdout = ''
-      let stderr = ''
+      const stdout = createOutputTail(16_384)
+      const stderr = createOutputTail(16_384)
       const timer = setTimeout(() => void terminateProcessTree(child, true, 'local agent installation'), timeout)
-      child.stdout?.on('data', (data: Buffer) => {
-        stdout = (stdout + data.toString()).slice(-16_384)
-      })
-      child.stderr?.on('data', (data: Buffer) => {
-        stderr = (stderr + data.toString()).slice(-16_384)
-      })
+      child.stdout?.on('data', (data: Buffer) => stdout.append(data))
+      child.stderr?.on('data', (data: Buffer) => stderr.append(data))
       child.once('error', reject)
       child.once('close', (code) => {
         clearTimeout(timer)
         this.children.delete(child)
-        if (code === 0) resolve(includeStderr ? `${stdout}\n${stderr}` : stdout)
-        else reject(new Error(stderr || `Installer exited with code ${code}`))
+        if (code === 0) resolve(includeStderr ? `${stdout.read()}\n${stderr.read()}` : stdout.read())
+        else reject(new Error(stderr.read() || `Installer exited with code ${code}`))
       })
     })
   }
