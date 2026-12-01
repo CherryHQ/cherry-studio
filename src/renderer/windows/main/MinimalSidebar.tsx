@@ -63,7 +63,7 @@ export function MinimalSidebarHeader({
         {onAddAgent && (
           <Tooltip content={t('agent.add.title')} placement="bottom" delay={800}>
             <NavbarIcon tone="conversation" aria-label={t('agent.add.title')} onClick={() => void onAddAgent()}>
-              <Plus />
+              <Plus strokeWidth={1.5} />
             </NavbarIcon>
           </Tooltip>
         )}
