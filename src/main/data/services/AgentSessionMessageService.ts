@@ -136,6 +136,12 @@ import {
   validateAgentSessionParent,
   writeAgentSessionMessagePartsTx
 } from './agentSessionMessageTree'
+import {
+  capAgentMessagePartForPersist,
+  capAgentMessagePartsForPersist,
+  capToolOutputSerializedForPersist,
+  enforceAgentMessagePersistBudget
+} from './agentSessionPersistLimits'
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { presentCodexHistory } from './importedCodexText'
 import { presentClaudeHistory, presentImportedTools } from './importedHistoryText'
@@ -538,9 +544,24 @@ function extractMessageToolOutputs(
   let hasDeferredInput = false
   if (!body.size) return { storedBody: body, offloaded, retainedArchiveKeys, hasDeferredInput }
 
+  // #24453: enforce per-part write caps before anything is persisted, so a
+  // single turn (whole reasoning block, entire PDF, base64 image) cannot grow
+  // the local database by hundreds of megabytes.
+  const cappedBody = body.mapParts((part) => capAgentMessagePartForPersist(part))
+
   const topicId = `agent-session:${sessionId}`
   let changed = false
-  const storedBody = body.mapParts((part, partId) => {
+  {
+    const originalParts = body.parts()
+    const cappedParts = cappedBody.parts()
+    for (let index = 0; index < originalParts.length; index += 1) {
+      if (originalParts[index] !== cappedParts[index]) {
+        changed = true
+        break
+      }
+    }
+  }
+  const storedBody = cappedBody.mapParts((part, partId) => {
     if (!isToolUIPart(part) || (part.state !== 'output-available' && part.state !== 'output-error')) return part
     const result = toolResultValue(part)
     if (isDeferredToolOutput(result)) {
@@ -581,20 +602,42 @@ function extractMessageToolOutputs(
     ) {
       serialized = JSON.stringify({ output: result ?? null, resultProviderMetadata: part.resultProviderMetadata })
     }
-    if (isAcceptedToolPart(part)) acceptedParts.set(part, { messageId, partId, projected, serialized })
+    // #24453: the sidecar row itself was unbounded (493 MB rows). Cap the
+    // serialized value; the deferred ref + excerpt stay small by design.
+    const cappedSerialized = capToolOutputSerializedForPersist(serialized)
+    if (isAcceptedToolPart(part)) acceptedParts.set(part, { messageId, partId, projected, serialized: cappedSerialized })
     if (!isAcceptedToolPart(part) || !unchangedToolCallIds?.has(part.toolCallId))
       offloaded.push({
         toolCallId: part.toolCallId,
         partId,
-        serialized
+        serialized: cappedSerialized
       })
     changed = true
     return projected
   })
 
+  // #24453: enforce the per-message total budget across already per-part-capped
+  // parts plus their offloaded sidecar values.
+  const partsArray = [...storedBody.parts()]
+  const budgeted = enforceAgentMessagePersistBudget(partsArray, offloaded)
+  let finalBody = storedBody
+  let finalOffloaded: OffloadedToolOutput[] = offloaded
+  if (budgeted.parts !== partsArray || budgeted.offloaded !== offloaded) {
+    const ids = storedBody.partIds()
+    const positions = storedBody.positions()
+    finalBody = MessagePartBody.fromParallel(
+      budgeted.parts,
+      ids.map((id) => id as string),
+      new Map([...positions].map(([key, value]) => [key as string, value])),
+      { sessionId, messageId }
+    )
+    finalOffloaded = budgeted.offloaded as OffloadedToolOutput[]
+    changed = true
+  }
+
   return {
-    storedBody: changed ? storedBody : body,
-    offloaded,
+    storedBody: changed ? finalBody : body,
+    offloaded: finalOffloaded,
     retainedArchiveKeys,
     hasDeferredInput
   }
