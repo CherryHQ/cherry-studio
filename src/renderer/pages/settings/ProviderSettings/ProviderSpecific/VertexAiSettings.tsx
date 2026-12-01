@@ -1,12 +1,13 @@
 import { ChevronDown, Eye, EyeOff, Info } from 'lucide-react'
-import type { FC } from 'react'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import type { FC, KeyboardEvent } from 'react'
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Input, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, Textarea, HelpTooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { useProvider, useProviderAuthConfig, useProviderMutations } from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
+import { cn } from '@renderer/utils/style'
 import { DEFAULT_VERTEX_AI_LOCATIONS, parseVertexAIServiceAccountJson } from '@renderer/utils/vertexAi'
 
 import { ProviderHelpLink, ProviderSettingsSubtitle } from '../primitives/ProviderSettingsPrimitives'
@@ -40,8 +41,16 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
 
   // 地区下拉框展开状态
   const [dropdownOpen, setDropdownOpen] = useState(false)
+  const locationListboxId = useId()
+  const locationAnchorRef = useRef<HTMLDivElement | null>(null)
+  const [activeLocationIndex, setActiveLocationIndex] = useState(-1)
+  const locationOptionRefs = useRef(new Map<number, HTMLButtonElement>())
 
   const isDraftDirtyRef = useRef(false)
+  // Bumped on every edit, so a save that finishes after newer typing does not mark that typing as saved.
+  const draftRevisionRef = useRef(0)
+  // True while focus is handed back to the input after the list closes, so that focus does not reopen it.
+  const isRestoringLocationFocusRef = useRef(false)
   const activeSaveRequestsRef = useRef(0)
   const isJsonImportingRef = useRef(false)
   const isSelectingLocationRef = useRef(false)
@@ -71,11 +80,13 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
 
   const markDraftDirty = () => {
     isDraftDirtyRef.current = true
+    draftRevisionRef.current++
   }
 
   const apiKeyWebsite = provider?.websites?.apiKey
 
   const saveAuthConfig = async () => {
+    const savedRevision = draftRevisionRef.current
     activeSaveRequestsRef.current++
     try {
       await saveAuthConfigToServer({
@@ -87,13 +98,13 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
           clientEmail: localClientEmail
         }
       })
-      if (activeSaveRequestsRef.current === 1) {
+      if (activeSaveRequestsRef.current === 1 && draftRevisionRef.current === savedRevision) {
         isDraftDirtyRef.current = false
       }
     } catch (error) {
       logger.error('Failed to save Vertex AI auth config', { providerId, error })
       toast.error(t('settings.provider.save_failed'))
-      if (activeSaveRequestsRef.current === 1) {
+      if (activeSaveRequestsRef.current === 1 && draftRevisionRef.current === savedRevision) {
         isDraftDirtyRef.current = false
         resetLocalAuthConfig()
       }
@@ -206,6 +217,56 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
     }
   }
 
+  // The location field is an editable combobox: DOM focus stays in the input, and the suggestion list is
+  // driven with aria-activedescendant. No option is active until the user presses an arrow key, so Enter
+  // and typing never pick a suggestion by accident while a custom location is being entered.
+  useEffect(() => {
+    if (!dropdownOpen) setActiveLocationIndex(-1)
+  }, [dropdownOpen])
+
+  useEffect(() => {
+    if (activeLocationIndex < 0) return
+    locationOptionRefs.current.get(activeLocationIndex)?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeLocationIndex])
+
+  const locationOptionId = (index: number) => `${locationListboxId}-option-${index}`
+
+  const handleLocationInputKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const count = DEFAULT_VERTEX_AI_LOCATIONS.length
+    if (event.nativeEvent.isComposing || count === 0) return
+    if (!dropdownOpen) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        setDropdownOpen(true)
+      }
+      return
+    }
+    switch (event.key) {
+      case 'ArrowDown':
+        event.preventDefault()
+        setActiveLocationIndex(activeLocationIndex < 0 ? 0 : (activeLocationIndex + 1) % count)
+        return
+      case 'ArrowUp':
+        event.preventDefault()
+        setActiveLocationIndex(activeLocationIndex < 0 ? count - 1 : (activeLocationIndex - 1 + count) % count)
+        return
+      case 'Enter':
+        // Only an option the user arrowed to is chosen; otherwise Enter keeps its normal input meaning.
+        if (activeLocationIndex >= 0 && DEFAULT_VERTEX_AI_LOCATIONS[activeLocationIndex]) {
+          event.preventDefault()
+          handleLocationSelect(DEFAULT_VERTEX_AI_LOCATIONS[activeLocationIndex].value)
+        }
+        return
+      case 'Escape':
+        event.preventDefault()
+        event.stopPropagation()
+        setDropdownOpen(false)
+        return
+      default:
+        break
+    }
+  }
+
   const handleLocationSelect = (value: string) => {
     setLocalLocation(value)
     setDropdownOpen(false)
@@ -216,6 +277,7 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
   const saveAuthConfigWithLocation = async (locationValue: string) => {
     const trimmedLocation = locationValue.trim()
     const previousLocation = localLocation
+    const savedRevision = draftRevisionRef.current
     activeSaveRequestsRef.current++
     try {
       await saveAuthConfigToServer({
@@ -227,7 +289,7 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
           clientEmail: localClientEmail
         }
       })
-      if (activeSaveRequestsRef.current === 1) {
+      if (activeSaveRequestsRef.current === 1 && draftRevisionRef.current === savedRevision) {
         isDraftDirtyRef.current = false
       }
     } catch (error) {
@@ -235,7 +297,7 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
       toast.error(t('settings.provider.save_failed'))
       // Only roll back location — do not clear credentials the user already confirmed.
       setLocalLocation(previousLocation)
-      if (activeSaveRequestsRef.current === 1) {
+      if (activeSaveRequestsRef.current === 1 && draftRevisionRef.current === savedRevision) {
         isDraftDirtyRef.current = false
       }
     } finally {
@@ -366,8 +428,17 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
         </ProviderSettingsSubtitle>
         <Popover open={dropdownOpen} onOpenChange={setDropdownOpen}>
           <PopoverAnchor asChild>
-            <div className="relative mt-1.5 w-full">
+            <div ref={locationAnchorRef} className="relative mt-1.5 w-full">
               <Input
+                role="combobox"
+                aria-autocomplete="list"
+                aria-haspopup="listbox"
+                aria-expanded={dropdownOpen}
+                aria-controls={locationListboxId}
+                aria-activedescendant={
+                  dropdownOpen && activeLocationIndex >= 0 ? locationOptionId(activeLocationIndex) : undefined
+                }
+                onKeyDown={handleLocationInputKeyDown}
                 className="w-full pr-10"
                 aria-invalid={!localLocation.trim()}
                 value={localLocation}
@@ -375,9 +446,14 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
                 onChange={(e) => {
                   markDraftDirty()
                   setLocalLocation(e.target.value)
+                  // Typing replaces the highlighted preset as the entry's meaning, so Enter must not
+                  // still pick it up and overwrite the custom text.
+                  setActiveLocationIndex(-1)
                 }}
                 onClick={() => setDropdownOpen(true)}
-                onFocus={() => setDropdownOpen(true)}
+                onFocus={() => {
+                  if (!isRestoringLocationFocusRef.current) setDropdownOpen(true)
+                }}
                 onBlur={() => {
                   if (!isSelectingLocationRef.current) {
                     void saveAuthConfig()
@@ -390,27 +466,70 @@ const VertexAiSettings: FC<Props> = ({ providerId }) => {
                   onMouseDown={(e) => e.preventDefault()}
                   className="absolute top-1/2 right-3 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                   aria-label={t('settings.provider.vertex_ai.select_location')}
-                  aria-haspopup="listbox">
+                  tabIndex={-1}
+                  aria-haspopup="listbox"
+                  aria-expanded={dropdownOpen}
+                  aria-controls={locationListboxId}>
                   <ChevronDown className="size-4" />
                 </button>
               </PopoverTrigger>
             </div>
           </PopoverAnchor>
-          <PopoverContent className="max-h-60 w-[var(--radix-popover-trigger-width)] overflow-y-auto p-1" align="start">
-            <div role="listbox" aria-label={t('settings.provider.vertex_ai.location')}>
-              {DEFAULT_VERTEX_AI_LOCATIONS.map((loc) => {
+          <PopoverContent
+            className="max-h-60 w-[var(--radix-popover-trigger-width)] overflow-y-auto p-1"
+            align="start"
+            // Focus stays in the input so a custom location can be typed. Interacting with the input itself
+            // (click or focus) is not an outside interaction, or it would close and reopen the list.
+            onOpenAutoFocus={(event) => event.preventDefault()}
+            onCloseAutoFocus={(event) => {
+              // Return focus to the input, not the chevron trigger, unless the user already moved on.
+              event.preventDefault()
+              const active = document.activeElement
+              if (!active || active === document.body || locationAnchorRef.current?.contains(active)) {
+                isRestoringLocationFocusRef.current = true
+                try {
+                  locationAnchorRef.current?.querySelector('input')?.focus()
+                } finally {
+                  isRestoringLocationFocusRef.current = false
+                }
+              }
+            }}
+            onPointerDownOutside={(event) => {
+              if (locationAnchorRef.current?.contains(event.target as Node)) event.preventDefault()
+            }}
+            onFocusOutside={(event) => {
+              if (locationAnchorRef.current?.contains(event.target as Node)) event.preventDefault()
+            }}>
+            <div role="listbox" id={locationListboxId} aria-label={t('settings.provider.vertex_ai.location')}>
+              {DEFAULT_VERTEX_AI_LOCATIONS.map((loc, index) => {
                 const isSelected = localLocation === loc.value
                 return (
                   <button
                     key={loc.value}
+                    id={locationOptionId(index)}
+                    ref={(el) => {
+                      if (el) {
+                        locationOptionRefs.current.set(index, el)
+                      } else {
+                        locationOptionRefs.current.delete(index)
+                      }
+                    }}
                     type="button"
                     role="option"
                     aria-selected={isSelected}
-                    onMouseDown={() => {
+                    tabIndex={-1}
+                    onMouseDown={(event) => {
+                      // Keep focus in the input while an option is pressed.
+                      event.preventDefault()
                       isSelectingLocationRef.current = true
                     }}
                     onClick={() => handleLocationSelect(loc.value)}
-                    className="w-full cursor-pointer rounded px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground aria-selected:bg-accent aria-selected:text-accent-foreground">
+                    className={cn(
+                      'w-full cursor-pointer rounded px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground aria-selected:bg-accent aria-selected:text-accent-foreground',
+                      // The aria-activedescendant row must be visible too; it is
+                      // distinct from the selected (aria-selected) row.
+                      index === activeLocationIndex && 'bg-primary/10 text-primary'
+                    )}>
                     {loc.label}
                   </button>
                 )
