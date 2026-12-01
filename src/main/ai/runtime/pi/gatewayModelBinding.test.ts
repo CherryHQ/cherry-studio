@@ -782,13 +782,36 @@ it('switches a plain-reasoning DeepSeek tool continuation to Anthropic while pin
     isHidden: false,
     supportsStreaming: true
   })
-  registerGatewayModels(provider, [deepseekOrigin, anthropicTarget])
+  const thirdAnthropic = ModelSchema.parse({
+    id: 'switch-fixture::claude-other',
+    providerId: provider.id,
+    name: 'Third Anthropic',
+    apiModelId: 'claude-other',
+    endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+    capabilities: [],
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true
+  })
+  registerGatewayModels(provider, [deepseekOrigin, anthropicTarget, thirdAnthropic])
   const originRouteId = await resolveReplayRouteId(
     provider,
     deepseekOrigin,
     resolveEffectiveEndpoint(provider, deepseekOrigin)
   )
+  const anthropicRouteId = await resolveReplayRouteId(
+    provider,
+    anthropicTarget,
+    resolveEffectiveEndpoint(provider, anthropicTarget)
+  )
   const targetBinding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, anthropicTarget)
+  const thirdBinding = await createPiGatewayModelBinding(
+    { sessionId: 'session-1' },
+    provider,
+    thirdAnthropic,
+    undefined,
+    targetBinding.modelRuntime
+  )
 
   const assistantBase: ReplayAssistantMessage = {
     role: 'assistant',
@@ -850,4 +873,53 @@ it('switches a plain-reasoning DeepSeek tool continuation to Anthropic while pin
   expect(gateway.requests).toHaveLength(1)
   expect(gateway.requests[0].api).toBe('openai-completions')
   expect(gateway.requests[0].body).toMatchObject({ model: 'switch-fixture:deepseek-v4.1-flash' })
+
+  // Multi-step tool loop: after switching from DeepSeek plain reasoning to signed Anthropic,
+  // continuing on Anthropic must not throw ToolContinuationRouteError, and a 3rd model still pins to Anthropic.
+  const multiStepContext = normalizeContext({
+    messages: [
+      { role: 'user', content: 'Run multi-step tool', timestamp: 1 },
+      assistantBase,
+      {
+        role: 'toolResult',
+        toolCallId: 'call_1',
+        toolName: 'echo',
+        content: [{ type: 'text', text: '1' }],
+        isError: false,
+        timestamp: 3
+      },
+      {
+        ...assistantBase,
+        api: 'anthropic-messages',
+        model: 'switch-fixture:deepseek-flash',
+        cherryReplayRouteId: anthropicRouteId,
+        cherryRequiresToolReasoning: false,
+        content: [
+          { type: 'thinking', thinking: 'Anthropic signed', thinkingSignature: 'anth-sig' },
+          { type: 'toolCall', id: 'call_2', name: 'echo', arguments: { value: 2 } }
+        ],
+        timestamp: 4
+      } as ReplayAssistantMessage,
+      {
+        role: 'toolResult',
+        toolCallId: 'call_2',
+        toolName: 'echo',
+        content: [{ type: 'text', text: '2' }],
+        isError: false,
+        timestamp: 5
+      }
+    ]
+  })
+  gateway.requests.length = 0
+  await targetBinding.modelRuntime.completeSimple(targetBinding.model, multiStepContext)
+  expect(gateway.requests).toHaveLength(1)
+  expect(gateway.requests[0].api).toBe('anthropic-messages')
+  expect(gateway.requests[0].body).toMatchObject({ model: 'switch-fixture:deepseek-flash' })
+  expect(JSON.stringify(gateway.requests[0].body)).not.toContain('Plain reasoning')
+  expect(JSON.stringify(gateway.requests[0].body)).toContain('anth-sig')
+
+  gateway.requests.length = 0
+  await thirdBinding.modelRuntime.completeSimple(thirdBinding.model, multiStepContext)
+  expect(gateway.requests).toHaveLength(1)
+  expect(gateway.requests[0].body).toMatchObject({ model: 'switch-fixture:deepseek-flash' })
 })

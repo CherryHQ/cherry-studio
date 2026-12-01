@@ -379,3 +379,41 @@ it.each([
   if (nonEmpty) expect(cherryMeta).toMatchObject({ replayPlainReasoning: true })
   else expect(cherryMeta).not.toHaveProperty('replayPlainReasoning')
 })
+
+it('does not leak replayPlainReasoning when streaming DeepSeek reasoning delivers ciphertext on end', async () => {
+  const modelId = 'deepseek-v4.1-flash'
+  const encryptedContent = 'cipher-end-1'
+  const fetch: typeof globalThis.fetch = async () => {
+    const chunks = [
+      { delta: { reasoning_content: 'Thinking summary' }, finish_reason: null },
+      {
+        delta: { content: '', reasoning_content: '', encrypted_content: encryptedContent },
+        finish_reason: null
+      },
+      { delta: { content: 'Visible reply' }, finish_reason: null },
+      { delta: {}, finish_reason: 'stop' }
+    ].map(
+      (choice) =>
+        `data: ${JSON.stringify({ id: 'reply', created: 1, model: modelId, choices: [{ index: 0, ...choice }] })}\n\n`
+    )
+    return new Response(`${chunks.join('')}data: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+  }
+  const wrapped = wrapLanguageModel({
+    model: createOpenAICompatible({ name: 'fixture', baseURL: origin, fetch })(modelId),
+    middleware: await middleware(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'fixture', modelId, origin)
+  })
+  let persisted: CherryUIMessage | undefined
+  const stream = withReasoningTimingMetadata(
+    streamText({ model: wrapped, prompt: 'First', maxRetries: 0 }).toUIMessageStream()
+  )
+  for await (const message of readUIMessageStream<CherryUIMessage>({ stream })) persisted = message
+  const reasoningMeta = persisted?.parts.find((part) => part.type === 'reasoning')?.providerMetadata
+  expect(reasoningMeta?.cherry).toMatchObject({
+    replayRouteId: origin,
+    replayRequiresRoute: true
+  })
+  expect(reasoningMeta?.cherry).not.toHaveProperty('replayPlainReasoning')
+  expect(reasoningMeta?.openaiCompatible).toMatchObject({
+    reasoningEncryptedContent: encryptedContent
+  })
+})

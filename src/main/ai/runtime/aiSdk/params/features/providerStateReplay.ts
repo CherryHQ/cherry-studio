@@ -29,12 +29,12 @@ export function createProviderStateReplayMiddleware({
   const stamp = <T extends { type: string }>(
     part: T,
     store?: boolean,
-    plainRequired = false,
-    capturePlain = false
+    options?: { bound?: boolean; plainRequired?: boolean; capturePlain?: boolean }
   ): T => {
     const metadata = 'providerMetadata' in part ? (part.providerMetadata as SharedV3ProviderMetadata) : undefined
-    const bound = hasState(metadata)
-    if (!bound && !capturePlain && !plainRequired) return part
+    const bound = options?.bound === true || hasState(metadata)
+    const plainRequired = options?.plainRequired === true && !bound
+    if (!bound && !options?.capturePlain && !plainRequired) return part
     return {
       ...part,
       providerMetadata: {
@@ -43,7 +43,7 @@ export function createProviderStateReplayMiddleware({
           ...metadata?.cherry,
           replayRouteId: routeId,
           replayRequiresRoute: bound || plainRequired,
-          ...(plainRequired && !bound && { replayPlainReasoning: true }),
+          ...(plainRequired && { replayPlainReasoning: true }),
           ...(store !== undefined && { responsesStore: store })
         }
       }
@@ -57,17 +57,19 @@ export function createProviderStateReplayMiddleware({
       const store = responsesOptionsKey ? params.providerOptions?.[responsesOptionsKey]?.store !== false : undefined
       return {
         ...result,
-        content: result.content.map((part) => {
-          const capturePlain = capturePlainReasoning === true && part.type === 'reasoning'
-          const plainRequired = requirePlainReasoning === true && part.type === 'reasoning' && part.text.length > 0
-          return stamp(part, store, plainRequired, capturePlain)
-        })
+        content: result.content.map((part) =>
+          stamp(part, store, {
+            plainRequired: requirePlainReasoning === true && part.type === 'reasoning' && part.text.length > 0,
+            capturePlain: capturePlainReasoning === true && part.type === 'reasoning'
+          })
+        )
       }
     },
     wrapStream: async ({ doStream, params }) => {
       const result = await doStream()
       const store = responsesOptionsKey ? params.providerOptions?.[responsesOptionsKey]?.store !== false : undefined
       const nonEmptyReasoning = new Set<string>()
+      const boundReasoning = new Set<string>()
       return {
         ...result,
         stream: result.stream.pipeThrough(
@@ -78,15 +80,36 @@ export function createProviderStateReplayMiddleware({
                 return
               }
               if (part.type === 'reasoning-start') {
-                controller.enqueue(stamp(part, store, false, capturePlainReasoning === true))
+                if (hasState(part.providerMetadata)) boundReasoning.add(part.id)
+                controller.enqueue(stamp(part, store, { capturePlain: capturePlainReasoning === true }))
                 return
               }
-              if (part.type === 'reasoning-delta' || part.type === 'reasoning-end') {
-                if (part.type === 'reasoning-delta' && part.delta.length > 0) nonEmptyReasoning.add(part.id)
-                const plainRequired = requirePlainReasoning === true && nonEmptyReasoning.has(part.id)
-                const hasMeta = 'providerMetadata' in part && part.providerMetadata !== undefined
-                if (part.type === 'reasoning-end') nonEmptyReasoning.delete(part.id)
-                controller.enqueue(stamp(part, store, plainRequired, capturePlainReasoning === true && hasMeta))
+              if (part.type === 'reasoning-delta') {
+                if (part.delta.length > 0) nonEmptyReasoning.add(part.id)
+                if (hasState(part.providerMetadata)) boundReasoning.add(part.id)
+                const hasMeta = part.providerMetadata !== undefined
+                controller.enqueue(
+                  stamp(part, store, {
+                    bound: hasMeta && boundReasoning.has(part.id),
+                    capturePlain: capturePlainReasoning === true && hasMeta
+                  })
+                )
+                return
+              }
+              if (part.type === 'reasoning-end') {
+                const wasBound = boundReasoning.has(part.id)
+                const hasText = nonEmptyReasoning.has(part.id)
+                boundReasoning.delete(part.id)
+                nonEmptyReasoning.delete(part.id)
+                const isBound = wasBound || hasState(part.providerMetadata)
+                const hasMeta = part.providerMetadata !== undefined
+                controller.enqueue(
+                  stamp(part, store, {
+                    bound: hasMeta && isBound,
+                    plainRequired: requirePlainReasoning === true && hasText && !isBound,
+                    capturePlain: capturePlainReasoning === true && hasMeta
+                  })
+                )
                 return
               }
               controller.enqueue(stamp(part, store))

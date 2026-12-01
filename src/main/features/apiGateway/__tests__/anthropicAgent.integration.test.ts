@@ -1273,4 +1273,138 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       ])
     )
   })
+
+  it('continues a multi-step tool loop on signed Anthropic after leaving DeepSeek plain reasoning', async () => {
+    const origin = 'deepseek-v4.1-flash'
+    const anthropicTarget = 'deepseek-flash'
+    const thirdAnthropic = 'claude-other'
+    addModel(origin, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    addModel(anthropicTarget, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    addModel(thirdAnthropic, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    const upstream: Array<{
+      url: string
+      body: { model?: string; messages?: Array<{ role: string; content?: unknown }> }
+    }> = []
+    mocks.transport.mockImplementation(async (url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        model?: string
+        messages?: Array<{ role: string; content?: unknown }>
+      }
+      upstream.push({ url: String(url), body })
+      if (upstream.length === 1) {
+        const chunks = [
+          { delta: { reasoning_content: 'Thinking step 1' }, finish_reason: null },
+          {
+            delta: {
+              tool_calls: [
+                { index: 0, id: 'call_step_1', type: 'function', function: { name: 'echo', arguments: '{"value":7}' } }
+              ]
+            },
+            finish_reason: null
+          },
+          { delta: {}, finish_reason: 'tool_calls' }
+        ].map(
+          (choice) =>
+            `data: ${JSON.stringify({ id: 'ds-1', object: 'chat.completion.chunk', created: 1, model: origin, choices: [{ index: 0, ...choice }] })}\n\n`
+        )
+        return new Response(`${chunks.join('')}data: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+      }
+      return anthropicResponse(upstream.length === 2)
+    })
+
+    const user: MessageParam = { role: 'user', content: 'Run multi-step tool' }
+    const step1 = await request([user], true, { model: `wire:${origin}` })
+    const call1 = step1.content.find((block) => block.type === 'tool_use')!
+    const afterTool1: MessageParam[] = [
+      user,
+      { role: 'assistant', content: step1.content },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: call1.id, content: '7' }] }
+    ]
+
+    const step2 = await request(afterTool1, true, { model: `wire:${anthropicTarget}` })
+    const call2 = step2.content.find((block) => block.type === 'tool_use')!
+    const afterTool2: MessageParam[] = [
+      ...afterTool1,
+      { role: 'assistant', content: step2.content },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: call2.id, content: '8' }] }
+    ]
+
+    const step3 = await request(afterTool2, false, { model: `wire:${anthropicTarget}` })
+    expect(step3.content).toMatchObject([{ type: 'text', text: 'Done' }])
+    expect(upstream[2].url).toContain('anthropic.test')
+    expect(upstream[2].body.model).toBe(anthropicTarget)
+    expect(JSON.stringify(upstream[2].body)).not.toContain('Thinking step 1')
+    expect(JSON.stringify(upstream[2].body)).toContain('native-signature')
+
+    await request(afterTool2, false, { model: `wire:${thirdAnthropic}` })
+    expect(upstream[3].body.model).toBe(anthropicTarget)
+  })
+
+  it('keeps pinning a DeepSeek encrypted-reasoning continuation even after streaming plaintext deltas', async () => {
+    const origin = 'deepseek-v4.1-flash'
+    const anthropicTarget = 'deepseek-flash'
+    addModel(origin, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    addModel(anthropicTarget, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    const encryptedContent = 'cipher-ds-1'
+    const upstream: Array<{
+      url: string
+      body: { model?: string; messages?: Array<{ role: string; encrypted_content?: string }> }
+    }> = []
+    mocks.transport.mockImplementation(async (url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        model?: string
+        messages?: Array<{ role: string; encrypted_content?: string }>
+      }
+      upstream.push({ url: String(url), body })
+      if (upstream.length === 1) {
+        const chunks = [
+          { delta: { reasoning_content: 'Thinking summary' }, finish_reason: null },
+          {
+            delta: {
+              content: '',
+              reasoning_content: '',
+              encrypted_content: encryptedContent,
+              tool_calls: [
+                { index: 0, id: 'call_enc_1', type: 'function', function: { name: 'echo', arguments: '{"value":7}' } }
+              ]
+            },
+            finish_reason: null
+          },
+          { delta: {}, finish_reason: 'tool_calls' }
+        ].map(
+          (choice) =>
+            `data: ${JSON.stringify({ id: 'ds-enc', object: 'chat.completion.chunk', created: 1, model: origin, choices: [{ index: 0, ...choice }] })}\n\n`
+        )
+        return new Response(`${chunks.join('')}data: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+      }
+      return new Response(
+        `data: ${JSON.stringify({
+          id: 'ds-enc-2',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: origin,
+          choices: [{ index: 0, delta: { content: 'Pinned encrypted' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+        })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'content-type': 'text/event-stream' } }
+      )
+    })
+
+    const user: MessageParam = { role: 'user', content: 'Call echo' }
+    const first = await request([user], true, { model: `wire:${origin}` })
+    const call = first.content.find((block) => block.type === 'tool_use')!
+    const reply = await request(
+      [
+        user,
+        { role: 'assistant', content: first.content },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: call.id, content: '7' }] }
+      ],
+      false,
+      { model: `wire:${anthropicTarget}` }
+    )
+    expect(reply.content).toMatchObject([{ type: 'text', text: 'Pinned encrypted' }])
+    expect(upstream[1].url).toContain('openai.test')
+    expect(upstream[1].body.model).toBe(origin)
+    expect(upstream[1].body.messages?.find((m) => m.role === 'assistant')?.encrypted_content).toBe(encryptedContent)
+  })
 })

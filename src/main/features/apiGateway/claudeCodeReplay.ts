@@ -99,7 +99,12 @@ export function saveClaudeCodeReplay(
   if (entries.length) agentSessionContextService.saveClaudeCodeReplay(sessionId, entries)
 }
 
-export function readClaudeCodeReplay(sessionId: string, messages: readonly MessageParam[]) {
+export function readClaudeCodeReplay(
+  sessionId: string,
+  messages: readonly MessageParam[],
+  options?: { requirePlainReasoning?: boolean }
+) {
+  const requirePlainReasoning = options?.requirePlainReasoning ?? true
   const incomingKeys = new Map<ContentBlockParam, string>()
   const seen = new Set<string>()
   const repeated = new Set<string>()
@@ -139,29 +144,20 @@ export function readClaudeCodeReplay(sessionId: string, messages: readonly Messa
         return []
       }
       const cherry = source?.metadata.cherry
-      return source && typeof cherry?.replayRouteId === 'string' && cherry.replayRequiresRoute === true
-        ? [
-            {
-              source,
-              toolCallIds,
-              requiredRoutes: [cherry.replayRouteId],
-              plainReasoningOnly: cherry.replayPlainReasoning === true
-            }
-          ]
+      const isPlainOnly = cherry?.replayPlainReasoning === true
+      return source &&
+        typeof cherry?.replayRouteId === 'string' &&
+        cherry.replayRequiresRoute === true &&
+        (requirePlainReasoning || !isPlainOnly)
+        ? [{ source, toolCallIds, requiredRoutes: [cherry.replayRouteId] }]
         : []
     })
   })
-  const continuation = selectToolContinuation(steps, completed)
-  const plainReasoningOnly =
-    continuation !== undefined &&
-    steps
-      .filter(({ toolCallIds }) => toolCallIds.some((id) => completed.has(id)))
-      .every((step) => step.plainReasoningOnly)
   return {
     getMetadata: (block: ContentBlockParam) => {
       const state = getState(block)
       return state === 'ambiguous' ? null : state?.metadata
     },
-    continuation: continuation ? { ...continuation, plainReasoningOnly } : undefined
+    continuation: selectToolContinuation(steps, completed)
   }
 }
