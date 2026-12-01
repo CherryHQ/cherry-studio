@@ -10,7 +10,7 @@ export {
 } from './recovery'
 export { readDurableInput } from './inputLookup'
 export { readDurableGoalStatus } from './goalStatus'
-export { areDurableInputsAbsent, readDurableReply } from './replyHistory'
+export { areDurableInputsAbsent, readDurableReply, type DurableReplyEvidence } from './replyHistory'
 export { createPiDurableRuntime } from './runtime'
 export type {
   PiDurableRuntime,

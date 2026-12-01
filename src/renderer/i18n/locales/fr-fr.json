@@ -413,6 +413,7 @@
   "agent.session.reorder.error.failed": "Échec du réordonnancement des sessions",
   "agent.session.search.placeholder": "Tâches de recherche",
   "agent.session.search.title": "Rechercher des tâches",
+  "agent.session.tool_execution_notice.no_tool_executed": "Aucun outil n'a été exécuté lors de ce tour. Le texte suivant est la réponse du modèle.",
   "agent.session.unpin.title": "Détacher la tâche",
   "agent.session.update.error.failed": "Échec de la mise à jour de la session",
   "agent.session.workdir.delete.channels_count_one": "{{count}} canal",

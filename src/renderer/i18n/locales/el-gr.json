@@ -413,6 +413,7 @@
   "agent.session.reorder.error.failed": "Αποτυχία αναδιάταξης συνεδριών",
   "agent.session.search.placeholder": "Αναζήτηση εργασιών",
   "agent.session.search.title": "Αναζήτηση εργασιών",
+  "agent.session.tool_execution_notice.no_tool_executed": "Δεν εκτελέστηκε κανένα εργαλείο σε αυτόν τον γύρο. Το παρακάτω κείμενο είναι η απάντηση του μοντέλου.",
   "agent.session.unpin.title": "Κατάργηση σταθεροποίησης εργασίας",
   "agent.session.update.error.failed": "Αποτυχία ενημέρωσης της συνεδρίας",
   "agent.session.workdir.delete.channels_count_one": "{{count}} κανάλι",

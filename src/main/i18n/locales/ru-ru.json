@@ -53,6 +53,7 @@
   "agent.session.pi.legacy_tool_policy_unresolved": "Не удалось сопоставить некоторые отключённые инструменты предыдущей среды выполнения. Перед запуском агента настройте его доступ к инструментам заново.",
   "agent.session.run_status.busy": "Сеанс Agent занят. Повторите попытку чуть позже.",
   "agent.session.run_status.unavailable": "Сеанс Agent больше недоступен.",
+  "agent.session.tool_execution_notice.no_tool_executed": "На этом шаге ни один инструмент не был выполнен. Далее приведён ответ модели.",
   "agent.session.workspace_status.inaccessible": "Путь к рабочей области недоступен: {{path}}",
   "agent.session.workspace_status.missing": "Путь к рабочей области не существует: {{path}}",
   "agent.session.workspace_status.not_directory": "Путь к рабочей области не является каталогом: {{path}}",

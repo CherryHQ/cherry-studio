@@ -51,6 +51,7 @@ import { Emitter } from '@main/core/lifecycle'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
 import { projectMessagePartForRenderer, projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
+import { hasNoToolExecutedNotice, prependNoToolExecutedNotice } from '@main/utils/toolExecutionNoticeText'
 import {
   extractFtsTokens,
   extractMatchTerms,
@@ -453,8 +454,16 @@ function terminalResultData(
   outcome: AgentSessionDeliveryOutcome,
   error?: AgentSessionDeliveryError | null
 ): AgentSessionMessageEntity['data'] {
+  const needsNoToolNotice = hasNoToolExecutedNotice(message?.data.parts)
+  let noticeApplied = false
   const parts = (message?.data.parts ?? []).flatMap((part): CherryMessagePart[] => {
-    if (part.type === 'text') return [{ type: 'text', text: part.text }]
+    if (part.type === 'text') {
+      if (needsNoToolNotice && !noticeApplied && part.text.trim().length > 0) {
+        noticeApplied = true
+        return [{ type: 'text', text: prependNoToolExecutedNotice(part.text) }]
+      }
+      return [{ type: 'text', text: part.text }]
+    }
     // oxlint-disable-next-line no-restricted-globals -- Fork once: detach this file part and nested metadata before the destination owns it.
     if (part.type === 'file' && readCherryMeta(part)?.fileEntryId) return [structuredClone(part)]
     return []

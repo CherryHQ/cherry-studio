@@ -413,6 +413,7 @@
   "agent.session.reorder.error.failed": "Failed to reorder sessions",
   "agent.session.search.placeholder": "Search tasks",
   "agent.session.search.title": "Search tasks",
+  "agent.session.tool_execution_notice.no_tool_executed": "No tool was executed this turn. The following text is the model's reply.",
   "agent.session.unpin.title": "Unpin task",
   "agent.session.update.error.failed": "Failed to update the session",
   "agent.session.workdir.delete.channels_count_one": "{{count}} channel",

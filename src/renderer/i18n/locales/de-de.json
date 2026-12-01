@@ -413,6 +413,7 @@
   "agent.session.reorder.error.failed": "Fehler beim Neuordnen der Sitzungen",
   "agent.session.search.placeholder": "Suchaufgaben",
   "agent.session.search.title": "Aufgaben suchen",
+  "agent.session.tool_execution_notice.no_tool_executed": "In diesem Durchgang wurde kein Tool ausgeführt. Der folgende Text ist die Antwort des Modells.",
   "agent.session.unpin.title": "Aufgabe lösen",
   "agent.session.update.error.failed": "Sitzung aktualisieren fehlgeschlagen",
   "agent.session.workdir.delete.channels_count_one": "{{count}} Kanal",

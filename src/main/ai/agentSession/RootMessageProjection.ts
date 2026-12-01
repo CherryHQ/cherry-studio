@@ -21,7 +21,12 @@ import {
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
 import { updatedPartValue } from '@shared/ai/messageProjection'
 import type { CherryUIMessage } from '@shared/data/types/message'
-import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
+import {
+  type AgentTaskEventPartData,
+  readCherryMeta,
+  type ToolExecutionNotice,
+  withCherryMeta
+} from '@shared/data/types/uiParts'
 
 type Part = CherryUIMessage['parts'][number]
 type HostDataPart = Extract<Part, { type: `data-${string}` }>
@@ -250,6 +255,48 @@ export class RootMessageProjection {
 
   parts(messageId: string): CherryUIMessage['parts'] | undefined {
     return this.replyEntries(messageId)?.map((entry) => entry.payload)
+  }
+
+  /** Marks the first visible text part of `sourceId` (or the last text source in the reply) with a tool notice. */
+  applyToolExecutionNotice(
+    messageId: string,
+    sourceId: string | undefined,
+    notice: ToolExecutionNotice
+  ): { changed: boolean; entries: readonly ExecutionPart[] } | undefined {
+    this.syncRemoved()
+    if (!this.restoreReply(messageId)) return undefined
+    const replySourceIds = this.replySources.get(messageId)
+    if (!replySourceIds?.size) return undefined
+    const read = this.sourcePartReader(messageId)
+    let target = sourceId && replySourceIds.has(sourceId) ? this.activeSource(sourceId) : undefined
+    if (!target) {
+      for (const id of [...replySourceIds].reverse()) {
+        const candidate = this.activeSource(id)
+        if (
+          candidate?.entries.some((slot) => {
+            const part = read(slot)
+            return part?.type === 'text' && part.text.trim().length > 0
+          })
+        ) {
+          target = candidate
+          break
+        }
+      }
+    }
+    if (!target) return undefined
+    const slotIndex = target.entries.findIndex((slot) => {
+      const part = read(slot)
+      return part?.type === 'text' && part.text.trim().length > 0
+    })
+    if (slotIndex < 0) return undefined
+    const slot = target.entries[slotIndex]
+    const current = read(slot)
+    if (current?.type !== 'text') return undefined
+    if (readCherryMeta(current)?.toolExecutionNotice === notice) {
+      return { changed: false, entries: this.replyEntries(messageId) ?? [] }
+    }
+    target.entries[slotIndex] = this.ownPart(slot, withCherryMeta(current, { toolExecutionNotice: notice }))
+    return { changed: true, entries: this.replyEntries(messageId) ?? [] }
   }
 
   changeTerminal(event: Extract<AgentRuntimeEvent, { type: 'local-tool-terminal' }>): AcceptedRootPart[] {

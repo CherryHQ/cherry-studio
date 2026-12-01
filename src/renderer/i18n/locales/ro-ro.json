@@ -413,6 +413,7 @@
   "agent.session.reorder.error.failed": "Nu s-a putut reordona sesiunile",
   "agent.session.search.placeholder": "Căutare sarcini",
   "agent.session.search.title": "Căutare sarcini",
+  "agent.session.tool_execution_notice.no_tool_executed": "Niciun instrument nu a fost executat în această rundă. Textul următor este răspunsul modelului.",
   "agent.session.unpin.title": "Anulați fixarea sarcinii",
   "agent.session.update.error.failed": "Nu s-a putut actualiza sesiunea",
   "agent.session.workdir.delete.channels_count_one": "{{count}} canal",

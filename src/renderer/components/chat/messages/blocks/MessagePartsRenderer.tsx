@@ -18,7 +18,7 @@ import { AnimatePresence, motion, type Variants } from 'motion/react'
 import React, { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@cherrystudio/ui'
+import { Alert, Button } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import type { ChatTokenView } from '@renderer/components/composer/chatTokenView'
 import type { ReadOnlyComposerFileTokenPreview } from '@renderer/components/composer/tokenView'
@@ -52,7 +52,13 @@ import {
 import type { CompactionAnchorData } from '@shared/ai/compaction'
 import type { FileHandle } from '@shared/data/types/file'
 import type { CherryMessagePart, ContentReference, ReasoningUIPart } from '@shared/data/types/message'
-import type { CherryProviderMetadata, ComposerMessageSnapshot, ComposerMessageToken } from '@shared/data/types/uiParts'
+import {
+  type CherryProviderMetadata,
+  type ComposerMessageSnapshot,
+  type ComposerMessageToken,
+  TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED,
+  type ToolExecutionNotice
+} from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema, type FileUrlString } from '@shared/types/file'
 import { fileUrlToPath } from '@shared/utils/file'
 
@@ -805,6 +811,24 @@ const TranslationPartView = React.memo(function TranslationPartView({
   )
 })
 
+const ToolExecutionNoticeBanner = React.memo(function ToolExecutionNoticeBanner({
+  notice
+}: {
+  notice: ToolExecutionNotice
+}) {
+  const { t } = useTranslation()
+  return (
+    <Alert
+      type="warning"
+      showIcon
+      className="text-xs"
+      message={t('agent.session.tool_execution_notice.no_tool_executed')}
+      data-testid="tool-execution-notice"
+      data-tool-execution-notice={notice}
+    />
+  )
+})
+
 /**
  * Render a single part directly from CherryMessagePart — no MessageBlock conversion.
  *
@@ -902,9 +926,13 @@ function renderPart(
         }
         referenceCitationsCache.set(references, converted)
       }
-      return (
+      const toolExecutionNotice =
+        message.role === 'assistant' && cherryMeta?.toolExecutionNotice === TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED
+          ? cherryMeta.toolExecutionNotice
+          : undefined
+      const textBlock = (
         <MainTextBlock
-          key={partId}
+          key={toolExecutionNotice ? undefined : partId}
           id={partId}
           content={part.text || ''}
           livePart={isStreaming && message.role === 'assistant' ? part : undefined}
@@ -927,6 +955,13 @@ function renderPart(
               : undefined
           }
         />
+      )
+      if (!toolExecutionNotice) return textBlock
+      return (
+        <div key={partId} className="flex flex-col gap-2">
+          <ToolExecutionNoticeBanner notice={toolExecutionNotice} />
+          {textBlock}
+        </div>
       )
     }
 

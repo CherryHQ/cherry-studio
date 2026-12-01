@@ -115,7 +115,11 @@ import {
   type ServiceTierSelection,
   type UniqueModelId
 } from '@shared/data/types/model'
-import { type AgentTaskEventPartData, getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
+import {
+  type AgentTaskEventPartData,
+  getKnowledgeBaseIdsFromParts,
+  TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED
+} from '@shared/data/types/uiParts'
 import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
@@ -123,6 +127,7 @@ import { prepareAgentConfigApproval } from '../agents/agentConfigTool'
 import { applyTurnInputAttributes, deriveRootSpanId, startAiChildTurnSpan } from '../observability'
 import { LocalAgentSessionRestoreError } from '../runtime/LocalAgentSessionRestoreError'
 import { recoverDurableReplies } from '../runtime/piDurable/recoverDurableReplies'
+import { hasTextFormJsonCandidate, shouldEmitNoToolExecutedNotice } from '../runtime/piDurable/textFormToolCall'
 import { normalizePromptSuggestion } from '../runtime/promptSuggestion'
 import { registerRuntimeDrivers } from '../runtime/registerDrivers'
 import { runtimeDriverRegistry } from '../runtime/registry'
@@ -376,7 +381,12 @@ type AgentSessionRuntimeEntry = {
   /** Native answers can arrive while their queued placement still awaits a reply. */
   pendingRunCheckpoints?: Map<string, RuntimeForkAnchor>
   /** Pending input outcomes share one aggregate per Run provisionally settled by a queued placement. */
-  followedReplies?: Map<string, { runId: string; pending: Set<string>; outcomes: NativeInputState[] }>
+  followedReplies?: Map<
+    string,
+    { runId: string; inputIds: readonly string[]; pending: Set<string>; outcomes: NativeInputState[] }
+  >
+  /** Assistant reply IDs whose late native outcome or tool-notice settlement is still in flight. */
+  pendingReplyCorrections?: Set<string>
   interactionWindowId?: string
   sessionId: string
   topicId: string
@@ -1191,7 +1201,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (delivery.kind !== 'open') return
     const outcomes = turn.taskIds.flatMap((id) => turn.inputOutcomes?.get(id) ?? [])
     const pending = new Set(turn.taskIds.filter((id) => !turn.inputOutcomes?.has(id)))
-    const followed = { runId: turn.runId, pending, outcomes }
+    const followed = { runId: turn.runId, inputIds: [...turn.taskIds], pending, outcomes }
     for (const id of pending) (entry.followedReplies ??= new Map()).set(id, followed)
     if (!pending.size) this.correctFollowedRun(entry, followed, this.currentConnection(entry)?.contextId)
   }
@@ -1889,9 +1899,14 @@ export class AgentSessionRuntimeService extends BaseService {
       if (!outcome || outcome.outcome === 'aborted') return
       await application.get('AiStreamManager').drainRuntimeReply(entry.topicId, stopped.replyId)
       if (!this.isCurrentEntry(entry)) return
+      const projection = this.rootProjection(entry, connection.contextId)
+      if (outcome.outcome === 'completed') {
+        await this.maybeApplyNoToolExecutedNotice(entry, connection, projection, stopped.replyId, stopped.ids, false)
+        if (!this.isCurrentEntry(entry)) return
+      }
       // The native settle reports its own terminal in place of the held paused one.
       stopped.terminal = undefined
-      this.settleFromNativeOutcome(entry, this.rootProjection(entry, connection.contextId), stopped.replyId, outcome)
+      this.settleFromNativeOutcome(entry, projection, stopped.replyId, outcome)
     } catch (error) {
       logger.warn('Failed to apply the native outcome to a stopped reply', { sessionId: entry.sessionId, error })
     }
@@ -2009,6 +2024,17 @@ export class AgentSessionRuntimeService extends BaseService {
     const entry = this.entries.get(sessionId)
     if (!entry) return false
     return entry.closing === true || !!entry.slashCommandRequestId || isAgentSessionRuntimeBusy(entry.runtimeState)
+  }
+
+  hasPendingReplySettlement(sessionId: string, assistantMessageId: string): boolean {
+    const entry = this.entries.get(sessionId)
+    if (!entry) return false
+    if (entry.pendingReplyCorrections?.has(assistantMessageId)) return true
+    if (entry.stopping?.input?.replyId === assistantMessageId) return true
+    for (const followed of entry.followedReplies?.values() ?? []) {
+      if (followed.runId === assistantMessageId) return true
+    }
+    return false
   }
 
   isSlashCommandPending(sessionId: string): boolean {
@@ -3456,7 +3482,36 @@ export class AgentSessionRuntimeService extends BaseService {
         if (nativeRun)
           for (const input of nativeRun.inputs)
             if (hasProductInputId(input)) this.noteNativeOutcome(entry, nativeRun.contextId, input)
-        if (event.type === 'native-run-complete') break
+        if (event.type === 'native-run-complete') {
+          if (nativeRun && !entry.stopping) {
+            const matchedTurn = getAgentSessionRuntimeTurns(entry.runtimeState).find((candidate) =>
+              nativeRun.inputs.some((input) => hasProductInputId(input) && candidate.taskIds.includes(input.inputId))
+            )
+            if (
+              matchedTurn &&
+              !entry.pendingReplyCorrections?.has(matchedTurn.runId) &&
+              ![...(entry.followedReplies?.values() ?? [])].some((followed) => followed.runId === matchedTurn.runId)
+            ) {
+              const outcomes = matchedTurn.taskIds.flatMap((id) => matchedTurn.inputOutcomes?.get(id) ?? [])
+              if (
+                outcomes.length === matchedTurn.taskIds.length &&
+                runInputOutcome(outcomes)?.outcome === 'completed' &&
+                this.needsPiDurableNoticeCheckForReply(entry, connection, matchedTurn.projection, matchedTurn.runId)
+              ) {
+                return this.maybeApplyNoToolExecutedNotice(
+                  entry,
+                  connection,
+                  matchedTurn.projection,
+                  matchedTurn.runId,
+                  matchedTurn.taskIds,
+                  true,
+                  matchedTurn
+                ).then(() => undefined)
+              }
+            }
+          }
+          break
+        }
 
         const turn = getAgentSessionRuntimeNativeTurn(entry.runtimeState)
         if (turn && nativeRun && !entry.stopping) {
@@ -3464,8 +3519,7 @@ export class AgentSessionRuntimeService extends BaseService {
           if (missing.length)
             return this.completeRuntimeTurnFromStorage(entry, connection, turn, event, nativeRun.contextId, missing)
         }
-        this.completeRuntimeTurn(entry, turn, event)
-        break
+        return this.completeRuntimeTurn(entry, turn, event, connection)
       }
       case 'stop-confirmed': {
         const stopping = entry.stopping
@@ -3633,42 +3687,74 @@ export class AgentSessionRuntimeService extends BaseService {
     )
       return
     for (const input of outcomes) if (input) this.noteNativeOutcome(entry, contextId, input)
-    this.completeRuntimeTurn(entry, turn, event)
+    return this.completeRuntimeTurn(entry, turn, event, connection)
   }
 
   private completeRuntimeTurn(
     entry: AgentSessionRuntimeEntry,
     turn: AgentSessionRun | undefined,
-    event: RuntimeTurnCompletion
-  ): void {
-    if (turn) {
-      const inputs = turn.taskIds.flatMap((id) => turn.inputOutcomes?.get(id) ?? [])
-      const input = runInputOutcome(inputs)
-      const terminal = input && nativeOutcomeTerminal(input)
-      const nativeInputs = event.nativeRun?.inputs
-      const nativeFailure = nativeInputs?.every((input) => !hasProductInputId(input))
-        ? nativeInputs.map(nativeOutcomeTerminal).find((outcome) => outcome?.status === 'error')
-        : undefined
-      let outcome: AgentSessionTerminalOutcome =
-        terminal?.status === 'error'
-          ? terminal
-          : (nativeFailure ?? { status: event.status ?? terminal?.status ?? 'success' })
-      if (outcome.status === 'success' && event.nativeRun && inputs.length < turn.taskIds.length)
-        outcome = entry.stopping
-          ? { status: 'paused' }
-          : { status: 'error', error: new Error('Pi Durable completed without a recorded input outcome') }
-      if (outcome.status === 'success' && event.forkAnchor)
-        turn.forkAnchor ??= {
-          ...event.forkAnchor,
-          excludedMessageIds: entry.runtimeState.queue.map((item) => item.message.id)
-        }
+    event: RuntimeTurnCompletion,
+    connection: AgentRuntimeConnection | undefined = this.currentConnection(entry)
+  ): void | Promise<void> {
+    if (!turn) {
+      this.clearApiRetry(entry)
+      this.refreshContextUsage(entry)
+      return
+    }
+    const inputs = turn.taskIds.flatMap((id) => turn.inputOutcomes?.get(id) ?? [])
+    const input = runInputOutcome(inputs)
+    const terminal = input && nativeOutcomeTerminal(input)
+    const nativeInputs = event.nativeRun?.inputs
+    const nativeFailure = nativeInputs?.every((input) => !hasProductInputId(input))
+      ? nativeInputs.map(nativeOutcomeTerminal).find((outcome) => outcome?.status === 'error')
+      : undefined
+    let outcome: AgentSessionTerminalOutcome =
+      terminal?.status === 'error'
+        ? terminal
+        : (nativeFailure ?? { status: event.status ?? terminal?.status ?? 'success' })
+    if (outcome.status === 'success' && event.nativeRun && inputs.length < turn.taskIds.length)
+      outcome = entry.stopping
+        ? { status: 'paused' }
+        : { status: 'error', error: new Error('Pi Durable completed without a recorded input outcome') }
+    if (outcome.status === 'success' && event.forkAnchor)
+      turn.forkAnchor ??= {
+        ...event.forkAnchor,
+        excludedMessageIds: entry.runtimeState.queue.map((item) => item.message.id)
+      }
+    const finish = () => {
       // A native abort that Cherry did not start must still end the renderer stream as paused.
       if (outcome.status === 'paused' && !entry.closing)
         application.get('AiStreamManager').pauseRuntimeTurn(entry.topicId, 'agent-runtime-aborted')
       this.applyRuntimeStateEvent(entry, { type: 'runtime-terminal', turn, outcome })
+      this.clearApiRetry(entry)
+      this.refreshContextUsage(entry)
     }
-    this.clearApiRetry(entry)
-    this.refreshContextUsage(entry)
+    if (
+      !entry.stopping &&
+      outcome.status === 'success' &&
+      this.needsPiDurableNoticeCheckForReply(entry, connection, turn.projection, turn.runId)
+    ) {
+      return (async () => {
+        try {
+          await this.maybeApplyNoToolExecutedNotice(entry, connection, turn.projection, turn.runId, turn.taskIds, true, turn)
+        } catch (error) {
+          logger.warn('Failed to evaluate tool execution notice at turn completion', {
+            sessionId: entry.sessionId,
+            runId: turn.runId,
+            error
+          })
+        }
+        if (
+          !this.isCurrentEntry(entry) ||
+          this.currentConnection(entry) !== connection ||
+          entry.closing ||
+          getAgentSessionRuntimeNativeTurn(entry.runtimeState) !== turn
+        )
+          return
+        finish()
+      })()
+    }
+    finish()
   }
 
   async compactSession(sessionId: string, expectedConnection: string, instructions?: string): Promise<boolean> {
@@ -4504,14 +4590,106 @@ export class AgentSessionRuntimeService extends BaseService {
       agentSessionMessageService.markUserMessageUnsent(entry.sessionId, input.inputId)
   }
 
+  private readReplyPartsFallback(sessionId: string, replyId: string): CherryMessagePart[] | undefined {
+    try {
+      return agentSessionMessageService.getSessionMessage(sessionId, replyId).data.parts
+    } catch {
+      return undefined
+    }
+  }
+
+  private readProductUserTexts(
+    sessionId: string,
+    inputIds: readonly string[],
+    fallback: readonly string[]
+  ): readonly string[] {
+    const texts = inputIds.flatMap((id) => {
+      try {
+        const message = agentSessionMessageService.getSessionMessage(sessionId, id)
+        const text = message.data.parts
+          ?.flatMap((part) => (part.type === 'text' ? [part.text] : []))
+          .join('\n')
+          .trim()
+        return text ? [text] : []
+      } catch {
+        return []
+      }
+    })
+    return texts.length ? texts : fallback
+  }
+
+  private needsPiDurableNoticeCheckForReply(
+    entry: AgentSessionRuntimeEntry,
+    connection: AgentRuntimeConnection | undefined,
+    projection: RootMessageProjection | undefined,
+    replyId: string
+  ): boolean {
+    if (entry.agentType !== 'pi-durable' || typeof connection?.readReplyEvidence !== 'function' || !connection.contextId)
+      return false
+    const parts = projection?.parts(replyId) ?? this.readReplyPartsFallback(entry.sessionId, replyId)
+    return hasTextFormJsonCandidate(parts)
+  }
+
+  private async maybeApplyNoToolExecutedNotice(
+    entry: AgentSessionRuntimeEntry,
+    connection: AgentRuntimeConnection | undefined,
+    projection: RootMessageProjection | undefined,
+    replyId: string,
+    inputIds: readonly string[],
+    publishLive: boolean,
+    turn?: AgentSessionRun
+  ): Promise<boolean> {
+    if (
+      entry.agentType !== 'pi-durable' ||
+      !connection?.readReplyEvidence ||
+      !connection.contextId ||
+      !inputIds.length
+    )
+      return false
+    const evidence = await connection.readReplyEvidence(connection.contextId, inputIds)
+    if (!evidence || !this.isCurrentEntry(entry)) return false
+    const userTexts = this.readProductUserTexts(entry.sessionId, inputIds, evidence.userTexts)
+    if (!shouldEmitNoToolExecutedNotice({ ...evidence, userTexts })) return false
+    const proj = projection ?? this.rootProjection(entry, connection.contextId)
+    const applied = proj.applyToolExecutionNotice(replyId, evidence.answerSourceId, TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED)
+    if (!applied?.changed) return false
+    if (publishLive) {
+      if (turn && !entry.persistedMessageIds?.has(replyId)) {
+        turn.projection ??= proj
+        if (turn.controller?.message && this.isTurnLive(entry, turn)) this.publishTurnMessage(entry, turn, applied.entries)
+        else this.saveCompletedParts(entry, turn, applied.entries)
+      } else {
+        this.publishRootMessage(entry, proj, replyId, applied.entries)
+      }
+    }
+    return true
+  }
+
   private correctFollowedRun(
     entry: AgentSessionRuntimeEntry,
-    followed: { runId: string; outcomes: NativeInputState[] },
+    followed: { runId: string; inputIds: readonly string[]; outcomes: NativeInputState[] },
     contextId: string | undefined
   ): void {
     const outcome = runInputOutcome(followed.outcomes)
-    if (contextId && outcome && outcome.outcome !== 'completed')
+    if (!contextId || !outcome) {
+      if (!this.isSessionBusy(entry.sessionId)) this._onRuntimeIdle.fire({ sessionId: entry.sessionId })
+      return
+    }
+    if (outcome.outcome !== 'completed') {
+      ;(entry.pendingReplyCorrections ??= new Set()).add(followed.runId)
       void this.correctFollowedReply(entry, contextId, followed.runId, outcome)
+      return
+    }
+    const connection = this.currentConnection(entry)
+    if (
+      connection &&
+      this.needsPiDurableNoticeCheckForReply(entry, connection, this.rootProjection(entry, contextId), followed.runId)
+    ) {
+      ;(entry.pendingReplyCorrections ??= new Set()).add(followed.runId)
+      void this.correctFollowedCompletedReply(entry, connection, contextId, followed.runId, followed.inputIds, outcome)
+      return
+    }
+    if (!this.isSessionBusy(entry.sessionId)) this._onRuntimeIdle.fire({ sessionId: entry.sessionId })
   }
 
   private async correctFollowedReply(
@@ -4522,6 +4700,7 @@ export class AgentSessionRuntimeService extends BaseService {
   ): Promise<void> {
     try {
       await application.get('AiStreamManager').drainRuntimeReply(entry.topicId, replyId)
+      entry.pendingReplyCorrections?.delete(replyId)
       if (this.isCurrentEntry(entry))
         this.settleFromNativeOutcome(entry, this.rootProjection(entry, contextId), replyId, input)
     } catch (error) {
@@ -4530,6 +4709,40 @@ export class AgentSessionRuntimeService extends BaseService {
         replyId,
         error
       })
+    } finally {
+      entry.pendingReplyCorrections?.delete(replyId)
+    }
+  }
+
+  private async correctFollowedCompletedReply(
+    entry: AgentSessionRuntimeEntry,
+    connection: AgentRuntimeConnection,
+    contextId: string,
+    replyId: string,
+    inputIds: readonly string[],
+    input: NativeInputState
+  ): Promise<void> {
+    let applied = false
+    try {
+      await application.get('AiStreamManager').drainRuntimeReply(entry.topicId, replyId)
+      if (!this.isCurrentEntry(entry)) return
+      const projection = this.rootProjection(entry, contextId)
+      applied = await this.maybeApplyNoToolExecutedNotice(entry, connection, projection, replyId, inputIds, false)
+      if (applied && this.isCurrentEntry(entry)) {
+        entry.pendingReplyCorrections?.delete(replyId)
+        this.settleFromNativeOutcome(entry, projection, replyId, input)
+      }
+    } catch (error) {
+      logger.warn('Failed to evaluate tool execution notice on a followed reply', {
+        sessionId: entry.sessionId,
+        replyId,
+        error
+      })
+    } finally {
+      entry.pendingReplyCorrections?.delete(replyId)
+      if (!applied && this.isCurrentEntry(entry) && !this.isSessionBusy(entry.sessionId)) {
+        this._onRuntimeIdle.fire({ sessionId: entry.sessionId })
+      }
     }
   }
 

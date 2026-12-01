@@ -53,6 +53,7 @@
   "agent.session.pi.legacy_tool_policy_unresolved": "Einige deaktivierte Werkzeuge der vorherigen Laufzeit konnten nicht zugeordnet werden. Konfigurieren Sie den Werkzeugzugriff dieses Agenten vor dem Start neu.",
   "agent.session.run_status.busy": "Die Agent-Sitzung ist beschäftigt. Bitte versuchen Sie es in Kürze erneut.",
   "agent.session.run_status.unavailable": "Die Agent-Sitzung ist nicht mehr verfügbar.",
+  "agent.session.tool_execution_notice.no_tool_executed": "In diesem Durchgang wurde kein Tool ausgeführt. Der folgende Text ist die Antwort des Modells.",
   "agent.session.workspace_status.inaccessible": "Arbeitsbereichspfad ist nicht zugänglich: {{path}}",
   "agent.session.workspace_status.missing": "Arbeitsbereichspfad existiert nicht: {{path}}",
   "agent.session.workspace_status.not_directory": "Der Workspace-Pfad ist kein Verzeichnis: {{path}}",

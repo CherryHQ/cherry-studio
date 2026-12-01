@@ -499,6 +499,10 @@ export class AgentSessionDeliveryService extends BaseService {
       if (assistant.status === 'pending') return true
     }
 
+    if (application.get('AgentSessionRuntimeService').hasPendingReplySettlement?.(sessionId, assistant.id)) {
+      return true
+    }
+
     const result = agentSessionMessageService.finalizeSessionDelivery({
       requestSessionId: sessionId,
       requestMessageId: delivering.id,

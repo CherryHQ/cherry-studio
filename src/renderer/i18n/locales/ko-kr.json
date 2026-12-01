@@ -413,6 +413,7 @@
   "agent.session.reorder.error.failed": "세션 순서를 변경하지 못했습니다",
   "agent.session.search.placeholder": "작업 검색",
   "agent.session.search.title": "작업 검색",
+  "agent.session.tool_execution_notice.no_tool_executed": "이번 턴에서는 도구가 실행되지 않았습니다. 아래 텍스트는 모델의 응답입니다.",
   "agent.session.unpin.title": "작업 고정 해제",
   "agent.session.update.error.failed": "세션을 업데이트하지 못했습니다",
   "agent.session.workdir.delete.channels_count_one": "채널 {{count}}개",

@@ -413,6 +413,7 @@
   "agent.session.reorder.error.failed": "Oturumlar yeniden sıralanamadı",
   "agent.session.search.placeholder": "Görevlerde ara",
   "agent.session.search.title": "Görevlerde ara",
+  "agent.session.tool_execution_notice.no_tool_executed": "Bu turda hiçbir araç çalıştırılmadı. Aşağıdaki metin modelin yanıtıdır.",
   "agent.session.unpin.title": "Görevin sabitlemesini kaldır",
   "agent.session.update.error.failed": "Oturum güncellenemedi",
   "agent.session.workdir.delete.channels_count_one": "{{count}} kanal",

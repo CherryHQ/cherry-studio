@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   hasTerminalPersistenceInFlight: vi.fn(),
   whenTerminalDispatchSettled: vi.fn(),
   runtimeBusy: vi.fn(),
+  hasPendingReplySettlement: vi.fn(() => false),
   closeSession: vi.fn(),
   prepareBranch: vi.fn(),
   getPath: vi.fn(),
@@ -162,6 +163,7 @@ const runtime = {
   drainInFlight: async () => ({ stragglerIds: [] }),
   isSessionBusy: mocks.runtimeBusy,
   isSessionBusyForArchive: mocks.runtimeBusy,
+  hasPendingReplySettlement: mocks.hasPendingReplySettlement,
   closeSession: mocks.closeSession,
   closeSessionForArchive: mocks.closeSession,
   prepareBranch: mocks.prepareBranch,
@@ -1357,5 +1359,47 @@ describe('AgentSessionDeliveryService', () => {
     releaseClose()
     await Promise.all([archive, stop])
     expect((await service.drainIngress({ timeoutMs: 100 })).stragglerIds).toEqual([])
+  })
+
+  it('defers delivery finalization while reply settlement is pending and finalizes once released', async () => {
+    const delivering = {
+      ...accepted,
+      id: 'delivery-followed',
+      delivery: { status: 'delivering', turnRef: 'reply-followed', replyPolicy: 'none' }
+    }
+    const settledAssistant = {
+      ...assistant,
+      id: 'reply-followed',
+      status: 'success',
+      data: { parts: [{ type: 'text', text: '{"name":"bash","arguments":{"command":"pwd"}}' }] }
+    }
+    const delivery = new AgentSessionDeliveryService()
+    deliveryOwner = delivery
+    await delivery._doInit()
+
+    mocks.listRecoverable.mockReturnValue([delivering])
+    mocks.getMessage.mockReturnValue(settledAssistant)
+    mocks.runtimeBusy.mockReturnValue(false)
+    mocks.hasLiveStream.mockReturnValue(false)
+    mocks.hasTerminalPersistenceInFlight.mockReturnValue(false)
+    mocks.hasUnsettledTopicWork.mockReturnValue(false)
+    mocks.hasPendingReplySettlement.mockReturnValue(true)
+
+    delivery.kick('target')
+    await delivery.drainSessionQueues(['target'])
+
+    expect(mocks.hasPendingReplySettlement).toHaveBeenCalledWith('target', 'reply-followed')
+    expect(mocks.finalize).not.toHaveBeenCalled()
+
+    mocks.hasPendingReplySettlement.mockReturnValue(false)
+    delivery.kick('target')
+    await delivery.drainSessionQueues(['target'])
+
+    expect(mocks.finalize).toHaveBeenCalledWith({
+      requestSessionId: 'target',
+      requestMessageId: 'delivery-followed',
+      assistantMessageId: 'reply-followed',
+      outcome: 'success'
+    })
   })
 })

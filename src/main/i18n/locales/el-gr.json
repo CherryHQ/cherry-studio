@@ -53,6 +53,7 @@
   "agent.session.pi.legacy_tool_policy_unresolved": "Δεν ήταν δυνατή η αντιστοίχιση ορισμένων απενεργοποιημένων εργαλείων του προηγούμενου περιβάλλοντος εκτέλεσης. Ρυθμίστε ξανά την πρόσβαση του πράκτορα στα εργαλεία πριν τον εκτελέσετε.",
   "agent.session.run_status.busy": "Η συνεδρία Agent είναι απασχολημένη. Δοκιμάστε ξανά σε λίγο.",
   "agent.session.run_status.unavailable": "Η συνεδρία Agent δεν είναι πλέον διαθέσιμη.",
+  "agent.session.tool_execution_notice.no_tool_executed": "Δεν εκτελέστηκε κανένα εργαλείο σε αυτόν τον γύρο. Το παρακάτω κείμενο είναι η απάντηση του μοντέλου.",
   "agent.session.workspace_status.inaccessible": "Η διαδρομή του χώρου εργασίας δεν είναι προσβάσιμη: {{path}}",
   "agent.session.workspace_status.missing": "Η διαδρομή του χώρου εργασίας δεν υπάρχει: {{path}}",
   "agent.session.workspace_status.not_directory": "Η διαδρομή του χώρου εργασίας δεν είναι κατάλογος: {{path}}",

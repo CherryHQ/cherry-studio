@@ -15,6 +15,7 @@ import {
   isBlankUserTurn,
   KnowledgeScopePartDataSchema,
   readCherryMeta,
+  TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED,
   withCherryMeta,
   withKnowledgeScopePart
 } from '../uiParts'
@@ -45,6 +46,13 @@ describe('CherryTextMetaSchema', () => {
   })
   it('rejects references that is not an array', () => {
     expect(CherryTextMetaSchema.safeParse({ references: 'not-an-array' }).success).toBe(false)
+  })
+  it('accepts toolExecutionNotice when set to no-tool-executed and rejects arbitrary strings', () => {
+    expect(CherryTextMetaSchema.safeParse({ toolExecutionNotice: TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED }).success).toBe(
+      true
+    )
+    expect(CherryTextMetaSchema.safeParse({ toolExecutionNotice: 'executed' }).success).toBe(false)
+    expect(CherryTextMetaSchema.safeParse({ toolExecutionNotice: 42 }).success).toBe(false)
   })
 })
 
@@ -347,6 +355,27 @@ describe('withCherryMeta', () => {
   it('round-trips a diagnosis onto a data-error part', () => {
     const next = withCherryMeta(dataErrorPart(), { diagnosis })
     expect(readCherryMeta(next)?.diagnosis).toEqual(diagnosis)
+  })
+
+  it('writes toolExecutionNotice onto a TextUIPart while preserving text, state, and existing metadata', () => {
+    const part = {
+      type: 'text',
+      text: '{"name":"bash","arguments":{"command":"pwd"}}',
+      state: 'done',
+      providerMetadata: {
+        pi: { textSignature: 'sig-1' },
+        cherry: { references: [{ url: 'https://example.com' }] }
+      }
+    } as unknown as TextUIPart
+    const next = withCherryMeta(part, { toolExecutionNotice: TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED })
+    expect(next.text).toBe('{"name":"bash","arguments":{"command":"pwd"}}')
+    expect(next.state).toBe('done')
+    expect(next.providerMetadata?.pi).toEqual({ textSignature: 'sig-1' })
+    expect(next.providerMetadata?.cherry).toEqual({
+      references: [{ url: 'https://example.com' }],
+      toolExecutionNotice: TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED
+    })
+    expect(readCherryMeta(next)?.toolExecutionNotice).toBe(TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED)
   })
 
   // ── Compile-time negatives — `tsc --noEmit` enforces these. ──────────

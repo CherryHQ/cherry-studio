@@ -72,6 +72,7 @@ import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { ConversationImportService } from '@main/services/conversationImport/ConversationImportService'
 import { getShellEnv } from '@main/utils/shellEnv'
+import { getNoToolExecutedNoticeText } from '@main/utils/toolExecutionNoticeText'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- Run the renderer reducer against real Main and native events in the integration test.
 import { MessageProjectionService } from '@renderer/services/aiTransport/MessageProjectionService'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
@@ -79,8 +80,16 @@ import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { McpServerSchema } from '@shared/data/types/mcpServer'
 import { ENDPOINT_TYPE, ModelSchema } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
+import type { CherryMessagePart } from '@shared/data/types/message'
 import type { SpanEntity } from '@shared/data/types/trace'
-import { withKnowledgeScopePart } from '@shared/data/types/uiParts'
+import {
+  readCherryMeta,
+  TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED,
+  withKnowledgeScopePart
+} from '@shared/data/types/uiParts'
+
+const readTextNotice = (part: CherryMessagePart | undefined) =>
+  part?.type === 'text' ? readCherryMeta(part)?.toolExecutionNotice : undefined
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
 import {
@@ -4547,5 +4556,539 @@ describe('desktop Pi Durable connection', () => {
     } finally {
       held.open()
     }
+  })
+
+  describe('text-form tool call execution notice', () => {
+    function setupRuntimeHarness() {
+      BaseService.resetInstances()
+      const service = new AgentSessionRuntimeService()
+      MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+      const replies = new Map<string, Promise<void>>()
+      function persist(id: string, turnId: string, signal: AbortSignal, listeners: StartRuntimeTurnInput['listeners']) {
+        const source = service.openTurnStream({ sessionId: input.sessionId, turnId, signal })
+        const finished = pipeMessageStream(
+          source,
+          signal,
+          { id, role: 'assistant' },
+          () => {},
+          () => {},
+          () => {}
+        ).then(async ({ finalMessage, threw }) => {
+          for (const listener of listeners) {
+            if (signal.aborted) {
+              await listener.onPaused?.({ status: 'paused', isTopicDone: true, finalMessage })
+            } else if (threw) {
+              const error = threw.error
+              await listener.onError({ status: 'error', finalMessage, error: serializeError(error) }, error)
+            } else {
+              await listener.onDone({ status: 'success', finalMessage })
+            }
+          }
+        })
+        replies.set(id, finished)
+      }
+      MockApplicationUtils.setService('AiStreamManager', {
+        startRuntimeTurn: ({ request, abortController, listeners }: StartRuntimeTurnInput) =>
+          persist(request.messageId!, request.runtime!.turnId, abortController!.signal, listeners),
+        drainRuntimeReply: async (_topicId: string, id: string) => {
+          await replies.get(id)
+        },
+        pauseRuntimeTurn: () => false
+      })
+      sharedHosts()
+      return {
+        service,
+        openTurn(promptText: string) {
+          const user = message(promptText)
+          const assistant = messages.saveMessage({
+            sessionId: input.sessionId,
+            parentId: user.id,
+            message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+          })
+          const run = service.beginTurn({
+            ...input,
+            agentType: 'pi-durable',
+            topicId: `agent-session:${input.sessionId}`,
+            assistantMessageId: assistant.id,
+            userMessage: user
+          })
+          persist(assistant.id, run.turnId, run.abortController.signal, run.listeners)
+          return { user, assistant, run, done: replies.get(assistant.id)! }
+        },
+        async sendTurn(promptText: string) {
+          const { user, assistant, done } = this.openTurn(promptText)
+          await expect
+            .poll(() => messages.getSessionMessage(input.sessionId, assistant.id).status, APPROVAL_WAIT)
+            .not.toBe('pending')
+          await done
+          return { user, assistant: messages.getSessionMessage(input.sessionId, assistant.id) }
+        },
+        finalizeDelivery(
+          assistantId: string,
+          assistantStatus: 'success' | 'paused' | 'error' = 'success',
+          managedFileId?: string
+        ) {
+          const sender = uuid()
+          dbh.db
+            .insert(agentSessionTable)
+            .values({
+              id: sender,
+              agentId: input.agentId,
+              workspaceId: snapshot.session.workspace.id,
+              name: 'Sender',
+              orderKey: 'a1'
+            })
+            .run()
+          const deliveryRequest = messages.acceptSessionDelivery({
+            senderAgentId: input.agentId,
+            senderSessionId: sender,
+            receiverSessionId: input.sessionId,
+            replyPolicy: 'completion',
+            content: 'cross-agent task'
+          })
+          if (managedFileId) {
+            dbh.db
+              .insert(fileEntryTable)
+              .values({
+                id: managedFileId,
+                origin: 'internal',
+                name: 'artifact',
+                ext: 'txt',
+                size: 7,
+                cleanupPolicy: 'delete_when_unreferenced'
+              })
+              .run()
+            const assistantRow = messages.getSessionMessage(input.sessionId, assistantId)
+            messages.updateSessionMessage(input.sessionId, assistantId, {
+              data: {
+                parts: [
+                  ...(assistantRow.data.parts ?? []),
+                  {
+                    type: 'file',
+                    mediaType: 'text/plain',
+                    url: 'file:///managed-artifact.txt',
+                    filename: 'artifact.txt',
+                    providerMetadata: { cherry: { fileEntryId: managedFileId } }
+                  }
+                ]
+              }
+            })
+          }
+          messages.transitionSessionDelivery(input.sessionId, deliveryRequest.id, 'delivering', {
+            expected: ['accepted'],
+            turnRef: assistantId
+          })
+          return messages.finalizeSessionDelivery({
+            requestSessionId: input.sessionId,
+            requestMessageId: deliveryRequest.id,
+            assistantMessageId: assistantId,
+            outcome: assistantStatus === 'success' ? 'success' : assistantStatus === 'paused' ? 'interrupted' : 'failed'
+          })
+        }
+      }
+    }
+
+    // Case 1: Model prints a text-form call + fabricated stdout without structured tool calls.
+    it.each(['standalone', 'fenced'] as const)(
+      'Case 1 (%s): marks fabricated text-form tool calls and prepends notice on delivery',
+      async (format) => {
+        const harness = setupRuntimeHarness()
+        const markerPath = join(directory, `fake-marker-${format}.txt`)
+        const jsonCall = JSON.stringify({
+          name: 'bash',
+          arguments: { command: `echo 'OK' > ${markerPath}` }
+        })
+        const fabricatedStdout = Array.from(
+          { length: 12 },
+          (_, index) => `stdout line ${index}: wrote OK cleanly to ${markerPath}`
+        ).join('\n')
+        const replyText =
+          format === 'standalone'
+            ? `${jsonCall}\n\n${fabricatedStdout}`
+            : `\`\`\`json\n${jsonCall}\n\`\`\`\n\n${fabricatedStdout}`
+
+        setScript([assistantReply(replyText)])
+        try {
+          await harness.service._doInit()
+          const { assistant } = await harness.sendTurn('Create marker file and confirm')
+
+          expect(script.calls[0].tools.map((tool) => tool.name)).toContain('bash')
+          expect(existsSync(markerPath)).toBe(false)
+          expect(assistant.status).toBe('success')
+          expect(assistant.data.parts?.some((part) => part.type === 'dynamic-tool')).toBe(false)
+          expect(assistant.data.parts).toHaveLength(1)
+          const textPart = assistant.data.parts![0]
+          expect(textPart).toMatchObject({ type: 'text', text: replyText })
+          expect(readTextNotice(textPart)).toBe(TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED)
+
+          const fileId = uuid()
+          const delivered = harness.finalizeDelivery(assistant.id, 'success', fileId)
+          expect(delivered).not.toBeNull()
+          const notice = getNoToolExecutedNoticeText()
+          const deliveredText = delivered!.data.parts![0]
+          expect(deliveredText).toMatchObject({ type: 'text' })
+          if (deliveredText.type === 'text') {
+            expect(deliveredText.text.startsWith(`${notice}\n\n${replyText}`)).toBe(true)
+            expect(deliveredText.text.indexOf(notice)).toBe(deliveredText.text.lastIndexOf(notice))
+          }
+          expect(delivered!.data.parts).toContainEqual(
+            expect.objectContaining({
+              type: 'file',
+              filename: 'artifact.txt',
+              providerMetadata: { cherry: { fileEntryId: fileId } }
+            })
+          )
+        } finally {
+          await harness.service._doDestroy()
+          MockApplicationUtils.resetServices()
+        }
+      }
+    )
+
+    // Case 2: Real structured tool call executes, even when the final answer also echoes the JSON.
+    it('Case 2: executes real write tool calls without regressing or emitting a false notice', async () => {
+      const harness = setupRuntimeHarness()
+      const markerPath = join(directory, 'real-marker.txt')
+      const echoedPseudoCall = JSON.stringify({
+        name: 'bash',
+        arguments: { command: `echo 'FAKE' > ${markerPath}` }
+      })
+      const finalText = `Created file via write tool.\n\n\`\`\`json\n${echoedPseudoCall}\n\`\`\``
+      setScript([
+        assistantReply([toolCallPart('real-write', 'write', { path: markerPath, content: 'REAL_OK' })], 'toolUse'),
+        assistantReply(finalText)
+      ])
+      try {
+        await harness.service._doInit()
+        const { assistant } = await harness.sendTurn('Write REAL_OK to the marker file')
+
+        expect(readFileSync(markerPath, 'utf8')).toBe('REAL_OK')
+        expect(assistant.status).toBe('success')
+        const reloaded = messages.getSessionMessage(input.sessionId, assistant.id)
+        expect(reloaded.data.parts).toContainEqual(
+          expect.objectContaining({
+            type: 'dynamic-tool',
+            toolName: 'write',
+            state: 'output-available'
+          })
+        )
+        const textParts = reloaded.data.parts?.filter((part) => part.type === 'text') ?? []
+        expect(textParts.length).toBeGreaterThan(0)
+        for (const part of textParts) {
+          expect(readTextNotice(part)).toBeUndefined()
+        }
+
+        const delivered = harness.finalizeDelivery(assistant.id, 'success')
+        expect(delivered).not.toBeNull()
+        const notice = getNoToolExecutedNoticeText()
+        const deliveredTexts =
+          delivered!.data.parts?.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n') ?? ''
+        expect(deliveredTexts).toBe(finalText)
+        expect(deliveredTexts).not.toContain(notice)
+      } finally {
+        await harness.service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    })
+
+    // Case 3: Conservative classifier positive/negative/example pairs and non-success terminals.
+    it('Case 3: enforces conservative classification, example exclusion, and non-success terminal gates', async () => {
+      const harness = setupRuntimeHarness()
+      const identicalPwdReply = '{"name":"bash","arguments":{"command":"pwd"}}\n/work'
+      try {
+        await harness.service._doInit()
+
+        const cases: Array<{
+          label: string
+          prompt: string
+          reply: AssistantMessage
+          expectNotice: boolean
+          disabledTools?: string[]
+        }> = [
+          { label: 'plain Q&A', prompt: 'What is 2+2?', reply: assistantReply('4'), expectNotice: false },
+          {
+            label: 'EN execute request',
+            prompt: 'Run pwd',
+            reply: assistantReply(identicalPwdReply),
+            expectNotice: true
+          },
+          {
+            label: 'EN illustrative request',
+            prompt: 'Show me the JSON for running pwd; do not run it',
+            reply: assistantReply(identicalPwdReply),
+            expectNotice: false
+          },
+          {
+            label: 'ZH execute request',
+            prompt: '执行 pwd',
+            reply: assistantReply(identicalPwdReply),
+            expectNotice: true
+          },
+          {
+            label: 'ZH illustrative request',
+            prompt: '仅展示调用 bash 运行 pwd 的 JSON 示例，不要执行',
+            reply: assistantReply(identicalPwdReply),
+            expectNotice: false
+          },
+          {
+            label: 'unknown tool name',
+            prompt: 'Run mystery tool',
+            reply: assistantReply('{"name":"nonexistent_tool","arguments":{"command":"pwd"}}'),
+            expectNotice: false
+          },
+          {
+            label: 'disabled tool name',
+            prompt: 'Run bash',
+            reply: assistantReply(identicalPwdReply),
+            expectNotice: false,
+            disabledTools: ['bash']
+          },
+          {
+            label: 'malformed JSON',
+            prompt: 'Run pwd',
+            reply: assistantReply('{name:"bash",arguments:{command:"pwd"}}'),
+            expectNotice: false
+          },
+          {
+            label: 'missing arguments',
+            prompt: 'Run pwd',
+            reply: assistantReply('{"name":"bash"}'),
+            expectNotice: false
+          },
+          {
+            label: 'stringified arguments',
+            prompt: 'Run pwd',
+            reply: assistantReply('{"name":"bash","arguments":"{\\"command\\":\\"pwd\\"}"}'),
+            expectNotice: false
+          },
+          {
+            label: 'nested object',
+            prompt: 'Run pwd',
+            reply: assistantReply('{"note":"nested","payload":{"name":"bash","arguments":{"command":"pwd"}}}'),
+            expectNotice: false
+          },
+          {
+            label: 'nested in JSON array',
+            prompt: 'Run pwd',
+            reply: assistantReply('[{"name":"bash","arguments":{"command":"pwd"}}]'),
+            expectNotice: false
+          },
+          {
+            label: 'bash fence only',
+            prompt: 'Run pwd',
+            reply: assistantReply('```bash\npwd\n```'),
+            expectNotice: false
+          },
+          {
+            label: 'thinking-only match',
+            prompt: 'Run pwd',
+            reply: assistantReply([
+              { type: 'thinking', thinking: '{"name":"bash","arguments":{"command":"pwd"}}' },
+              { type: 'text', text: 'Done.' }
+            ]),
+            expectNotice: false
+          }
+        ]
+
+        for (const testCase of cases) {
+          if (testCase.disabledTools) {
+            await harness.service.closeSession(input.sessionId)
+            snapshot.agent.disabledTools = testCase.disabledTools
+            snapshot.signature = 'disabled-tools'
+          } else if (snapshot.agent.disabledTools?.length) {
+            await harness.service.closeSession(input.sessionId)
+            snapshot.agent.disabledTools = []
+            snapshot.signature = 'frozen'
+          }
+          setScript([testCase.reply])
+          const { assistant } = await harness.sendTurn(testCase.prompt)
+          if (testCase.disabledTools?.includes('bash')) {
+            expect(script.calls.at(-1)!.tools.some((tool) => tool.name === 'bash')).toBe(false)
+          }
+          const textPart = assistant.data.parts?.find((part) => part.type === 'text')
+          expect(textPart, testCase.label).toBeDefined()
+          expect(readTextNotice(textPart), testCase.label).toBe(
+            testCase.expectNotice ? TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED : undefined
+          )
+        }
+
+        // Truncated turn (length) preserves error and omits notice.
+        if (snapshot.agent.disabledTools?.length) {
+          await harness.service.closeSession(input.sessionId)
+          snapshot.agent.disabledTools = []
+          snapshot.signature = 'frozen'
+        }
+        setScript([assistantReply(identicalPwdReply, 'length')])
+        const truncated = await harness.sendTurn('Run truncated command')
+        expect(truncated.assistant.status).toBe('error')
+        expect(truncated.assistant.data.parts).toContainEqual(
+          expect.objectContaining({
+            type: 'data-error',
+            data: expect.objectContaining({ finishReason: 'length' })
+          })
+        )
+        const truncatedText = truncated.assistant.data.parts?.find((part) => part.type === 'text')
+        if (truncatedText) {
+          expect(readTextNotice(truncatedText)).toBeUndefined()
+        }
+
+        // Aborted turn preserves paused status and omits notice.
+        holdResponse(identicalPwdReply)
+        const {
+          user: abortUser,
+          assistant: abortAssistant,
+          run: abortRun,
+          done: abortDone
+        } = harness.openTurn('Abort mid-response')
+        await expect
+          .poll(() => {
+            const targetId = messages.inputTarget(input.sessionId, abortUser.id)?.contextId
+            if (!targetId) return false
+            return (
+              harness.service['entries']
+                .get(input.sessionId)
+                ?.rootProjections?.get(targetId)
+                ?.parts(abortAssistant.id)
+                ?.some((part) => part.type === 'text' && part.text.includes('bash')) ?? false
+            )
+          }, APPROVAL_WAIT)
+          .toBe(true)
+        abortRun.abortController.abort('user-requested')
+        await harness.service.stopSession(input.sessionId, 'user-requested')
+        await abortDone
+        const abortedSaved = messages.getSessionMessage(input.sessionId, abortAssistant.id)
+        expect(abortedSaved.status).toBe('paused')
+        const abortedText = abortedSaved.data.parts?.find((part) => part.type === 'text')
+        if (abortedText) {
+          expect(readTextNotice(abortedText)).toBeUndefined()
+        }
+      } finally {
+        await harness.service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    })
+
+    // Case 4: Multi-turn isolation, cold recovery after disabling tools, and native transcript hygiene.
+    it('Case 4: isolates runs across turns, recovers with historical offers after tool removal, and keeps native transcript clean', async () => {
+      const harness = setupRuntimeHarness()
+      const fileOne = join(directory, 'turn1.txt')
+      const fileTwo = join(directory, 'turn2.txt')
+      const pseudoText = '{"name":"bash","arguments":{"command":"pwd"}}\n/work'
+      try {
+        await harness.service._doInit()
+
+        // Turn 1: real tool succeeds -> no notice.
+        setScript([
+          assistantReply([toolCallPart('write-1', 'write', { path: fileOne, content: 'one' })], 'toolUse'),
+          assistantReply('Wrote turn 1')
+        ])
+        const realFirst = await harness.sendTurn('Write file one')
+        expect(readFileSync(fileOne, 'utf8')).toBe('one')
+        expect(readTextNotice(realFirst.assistant.data.parts!.find((part) => part.type === 'text'))).toBeUndefined()
+
+        // Turn 2 in same session: pseudo-call with zero structured tools -> earlier tool does NOT veto Turn 2!
+        setScript([assistantReply(pseudoText)])
+        const pseudoSecond = await harness.sendTurn('Run pwd on turn 2')
+        expect(readTextNotice(pseudoSecond.assistant.data.parts!.find((part) => part.type === 'text'))).toBe(
+          TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED
+        )
+
+        // Turn 3 in same session: real tool after earlier pseudo-call -> Turn 3 has NO notice.
+        setScript([
+          assistantReply([toolCallPart('write-3', 'write', { path: fileTwo, content: 'three' })], 'toolUse'),
+          assistantReply('Wrote turn 3')
+        ])
+        const realThird = await harness.sendTurn('Write file two')
+        expect(readFileSync(fileTwo, 'utf8')).toBe('three')
+        expect(readTextNotice(realThird.assistant.data.parts!.find((part) => part.type === 'text'))).toBeUndefined()
+
+        // Verify native entries contain NO product marker and fresh readSessionHistory strips product marker.
+        const nativeTarget = messages.inputTarget(input.sessionId, pseudoSecond.user.id)!
+        const rawStorage = await openDurableStorage(contexts.backend(nativeTarget.backendId), 'ro')
+        try {
+          const nativeEntries = (
+            await rawStorage.scanEntries(
+              { conversationId: Number(nativeTarget.threadId) as ConversationId, order: 'ascending' },
+              256,
+              undefined,
+              BACKGROUND_CONTEXT
+            )
+          ).items
+          expect(JSON.stringify(nativeEntries)).not.toContain('toolExecutionNotice')
+          expect(JSON.stringify(nativeEntries)).not.toContain(TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED)
+        } finally {
+          await rawStorage.close(BACKGROUND_CONTEXT)
+        }
+
+        const freshUser = message('Reconstruct on fresh context')
+        const freshBranch = prepareDurableBranch(input.sessionId, freshUser.id, nativeTarget.contextId)
+        const cleanHistory = await readSessionHistory(input.sessionId, freshUser.id, freshBranch.id)
+        const historyText = cleanHistory?.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n') ?? ''
+        expect(historyText).toContain(JSON.stringify(pseudoText))
+        expect(historyText).not.toContain('toolExecutionNotice')
+        expect(historyText).not.toContain(TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED)
+      } finally {
+        await harness.service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+
+      // Cold recovery after disabling `bash`: run in a clean session so the branch anchor is unambiguous,
+      // close connection, disable `bash` in agent settings, then run recoverDurableReplies twice.
+      const recoverySessionId = uuid()
+      dbh.db
+        .insert(agentSessionTable)
+        .values({
+          id: recoverySessionId,
+          agentId: input.agentId,
+          workspaceId: snapshot.session.workspace.id,
+          name: 'Cold Recovery',
+          orderKey: 'a2'
+        })
+        .run()
+      input = { ...input, sessionId: recoverySessionId }
+      snapshot.session = agentSessionService.getById(recoverySessionId)
+      setScript([assistantReply(pseudoText)])
+      const live = await connect()
+      const recoveryUser = message('Run pwd before crash')
+      const partId = uuid()
+      const recoveryRun = messages.saveMessage({
+        sessionId: recoverySessionId,
+        parentId: recoveryUser.id,
+        partIds: [partId],
+        positions: new Map([[partId, 99]]),
+        message: {
+          role: 'assistant',
+          status: 'pending',
+          data: { parts: [{ type: 'text', text: pseudoText }] }
+        }
+      })
+      await live.connection.send({ message: recoveryUser })
+      await done(live.events)
+      await live.connection.close()
+
+      snapshot.agent.disabledTools = ['bash']
+      dbh.db
+        .update(agentTable)
+        .set({ configuration: { permission_mode: 'bypassPermissions', disabled_tools: ['bash'] } })
+        .where(eq(agentTable.id, input.agentId))
+        .run()
+
+      const { recoverDurableReplies } = await import('./recoverDurableReplies')
+      const recoveredTerminals: string[] = []
+      await recoverDurableReplies((event) => recoveredTerminals.push(event.assistantMessageId))
+      expect(recoveredTerminals).toEqual([recoveryRun.id])
+
+      const recoveredFirst = messages.getSessionMessage(recoverySessionId, recoveryRun.id)
+      expect(recoveredFirst.status).toBe('success')
+      expect(readTextNotice(recoveredFirst.data.parts![0])).toBe(TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED)
+      const [factsAfterFirst] = messages.getStoredMessagePartFacts(recoverySessionId, recoveryRun.id)
+      expect([factsAfterFirst.partId, factsAfterFirst.pos]).toEqual([partId, 99])
+
+      await recoverDurableReplies((event) => recoveredTerminals.push(event.assistantMessageId))
+      expect(recoveredTerminals).toEqual([recoveryRun.id])
+      const [factsAfterSecond] = messages.getStoredMessagePartFacts(recoverySessionId, recoveryRun.id)
+      expect([factsAfterSecond.partId, factsAfterSecond.pos]).toEqual([partId, 99])
+      expect(messages.getStoredMessagePartFacts(recoverySessionId, recoveryRun.id)).toHaveLength(1)
+    })
   })
 })

@@ -419,6 +419,7 @@
   "agent.session.reorder.error.failed": "Nie udało się zmienić kolejności sesji",
   "agent.session.search.placeholder": "Szukaj zadań",
   "agent.session.search.title": "Szukaj zadań",
+  "agent.session.tool_execution_notice.no_tool_executed": "W tej turze nie wykonano żadnego narzędzia. Poniższy tekst to odpowiedź modelu.",
   "agent.session.unpin.title": "Odepnij zadanie",
   "agent.session.update.error.failed": "Nie udało się zaktualizować sesji",
   "agent.session.workdir.delete.channels_count_few": "{{count}} kanały",

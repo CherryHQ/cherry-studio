@@ -413,6 +413,7 @@
   "agent.session.reorder.error.failed": "ไม่สามารถเรียงลำดับเซสชันใหม่ได้",
   "agent.session.search.placeholder": "ค้นหางาน",
   "agent.session.search.title": "ค้นหางาน",
+  "agent.session.tool_execution_notice.no_tool_executed": "ไม่มีการเรียกใช้เครื่องมือในรอบนี้ ข้อความต่อไปนี้เป็นคำตอบของโมเดล",
   "agent.session.unpin.title": "เลิกปักหมุดงาน",
   "agent.session.update.error.failed": "ไม่สามารถอัปเดตเซสชันได้",
   "agent.session.workdir.delete.channels_count_one": "{{count}} แชนแนล",

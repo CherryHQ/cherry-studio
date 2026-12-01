@@ -1,18 +1,92 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
-import { UserEntry, type Cursor, type EntryId, type Storage } from '@earendil-works/pi-durable'
+import type { SystemMessage } from '@earendil-works/pi-ai'
+import { getCurrentSystemMessage, getCurrentTools } from '@earendil-works/pi-ai/utils/transcript'
+import {
+  ToolResultEntry,
+  UserEntry,
+  type ConversationId,
+  type Cursor,
+  type EntryId,
+  type EntryRecord,
+  type Storage
+} from '@earendil-works/pi-durable'
 
 import type { InputId, NativeInputId, Thread, ThreadId } from '@cherrystudio/agent-runtime'
 
 import { conversationId } from './behavior/history'
-import { ContentProjection } from './content'
+import { ContentProjection, entryMessageId } from './content'
 import { lookupSubmission, productInputId, submissionState } from './inputLookup'
 import { nonterminalTaskStates } from './recovery'
+
+export interface DurableReplyEvidence {
+  readonly answerSourceId: string
+  readonly offeredToolNames: readonly string[]
+  readonly hasToolActivity: boolean
+  readonly finalAnswerText: string
+  readonly userTexts: readonly string[]
+}
+
+export interface ReadDurableReplyOptions {
+  readonly offeredToolNamesOverride?: (entry: EntryRecord) => readonly string[] | undefined
+}
+
+function visibleAssistantText(message: Extract<NonNullable<EntryRecord['model']>[number], { role: 'assistant' }>): string {
+  if (typeof message.content === 'string') return message.content
+  return message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n')
+}
+
+async function readOfferedToolsAt(
+  storage: Storage,
+  id: ConversationId,
+  answerId: EntryId
+): Promise<readonly string[]> {
+  const ctx = BACKGROUND_CONTEXT
+  const head = await storage.findLatestHeadMarker(id, answerId, ctx)
+  const range: EntryRecord[] = []
+  let cursor: Cursor | undefined
+  do {
+    const page = await storage.scanEntries(
+      {
+        conversationId: id,
+        ...(head !== undefined && { minEntryId: head.head }),
+        maxEntryId: answerId,
+        order: 'ascending'
+      },
+      256,
+      cursor,
+      ctx
+    )
+    range.push(...page.items)
+    cursor = page.next
+  } while (cursor)
+
+  const edits = new Map<EntryId, NonNullable<EntryRecord['edits']>[number]>()
+  for (const entry of range) {
+    for (const edit of entry.edits ?? []) edits.set(edit.target, edit)
+  }
+  const active = head === undefined ? range : [head, ...range.filter((entry) => entry.head === undefined)]
+  const systemMessages: SystemMessage[] = []
+  for (const entry of active) {
+    if (entry.id >= answerId) continue
+    const edit = edits.get(entry.id)
+    if (edit?.action === 'omit') continue
+    const contributed = edit?.action === 'replace' ? edit.messages : entry.model
+    for (const message of contributed ?? []) {
+      if (message.role === 'system') systemMessages.push(message)
+    }
+  }
+  const hasToolDelta = systemMessages.some((msg) => msg.toolsAdded !== undefined || msg.toolsRemoved !== undefined)
+  if (hasToolDelta) return getCurrentTools(systemMessages).map((tool) => tool.name)
+  const sources = getCurrentSystemMessage(systemMessages)?.contextSources?.tools
+  return sources ? Object.keys(sources) : []
+}
 
 /** Reads the committed response to one product Run without opening a Harness. */
 export async function readDurableReply(
   storage: Storage,
   thread: Thread,
-  inputs: readonly { inputId: InputId; nativeInputId?: NativeInputId }[]
+  inputs: readonly { inputId: InputId; nativeInputId?: NativeInputId }[],
+  options?: ReadDurableReplyOptions
 ) {
   const ctx = BACKGROUND_CONTEXT
   const records = []
@@ -32,6 +106,8 @@ export async function readDurableReply(
   const anchors = new Set(records.flatMap((record) => (record.entry === undefined ? [] : [record.entry])))
   if (primary.status === 'done' && (!anchors.size || !answer)) return
   const content = ContentProjection.empty()
+  let hasToolActivity = false
+  const userTexts: string[] = []
   if (anchors.size) {
     const minEntryId = Math.min(...anchors) as EntryId
     let cursor: Cursor | undefined
@@ -55,10 +131,43 @@ export async function readDurableReply(
           nextInput = true
           break
         }
+        if (ToolResultEntry.is(entry)) hasToolActivity = true
+        for (const message of entry.model ?? []) {
+          if (message.role === 'toolResult') hasToolActivity = true
+          else if (
+            message.role === 'assistant' &&
+            Array.isArray(message.content) &&
+            message.content.some((block) => block.type === 'toolCall')
+          )
+            hasToolActivity = true
+          else if (message.role === 'user' && anchors.has(entry.id)) {
+            const text =
+              typeof message.content === 'string'
+                ? message.content
+                : message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n')
+            if (text) userTexts.push(text)
+          }
+        }
         content.entry(entry)
       }
       cursor = page.next
     } while (cursor && !nextInput)
+  }
+  let replyEvidence: DurableReplyEvidence | undefined
+  if (outcome.outcome === 'completed' && answer) {
+    const answerModelIndex = answer.model?.findIndex((message) => message.role === 'assistant') ?? -1
+    const answerMessage = answerModelIndex >= 0 ? answer.model?.[answerModelIndex] : undefined
+    if (answerMessage?.role === 'assistant') {
+      const offeredToolNames =
+        options?.offeredToolNamesOverride?.(answer) ?? (await readOfferedToolsAt(storage, id, answer.id))
+      replyEvidence = {
+        answerSourceId: entryMessageId(answer, answerModelIndex),
+        offeredToolNames,
+        hasToolActivity,
+        finalAnswerText: visibleAssistantText(answerMessage),
+        userTexts
+      }
+    }
   }
   return {
     outcome,
@@ -66,6 +175,7 @@ export async function readDurableReply(
       submissionState(thread, record, answer || undefined).facts.includes('placed') ? [inputs[index].inputId] : []
     ),
     ...(outcome.outcome === 'completed' && primary.answer !== undefined && { answerEntryId: String(primary.answer) }),
+    ...(replyEvidence && { replyEvidence }),
     messages: content.seal().filter((message) => message.role === 'assistant')
   }
 }

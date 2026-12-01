@@ -112,6 +112,8 @@ until the native task settles and any summary submission is placed. The operatio
 creates no chat input or reply. Automatic compaction can still attach its committed
 summary marker to the current reply.
 
+Committed successful replies with zero whole-run structured tool activity, non-empty historical request tool offers (`pi.system` / `contextSources.tools` and post-`beforeRequest` effective declarations), a standalone JSON text-form call naming an offered tool with an `arguments` object in final visible text, and non-illustrative owning user input(s) receive product-only `providerMetadata.cherry.toolExecutionNotice = 'no-tool-executed'` on the first visible text part during live completion, handoff, stop-race correction, or cold recovery. The notice never enters the native `pi-durable` transcript and is stripped by `readSessionHistory` on fresh bindings.
+
 ## Stop, close and reopen
 
 - User Stop calls `interrupt()` and keeps the access open. It records the shared stop policy,
@@ -168,11 +170,11 @@ attribution, repeated snapshots, the difference between stop and shutdown, Stop 
 closing, resynchronization after a child projection fault and after a root observation overflow, a
 backend diagnostic that leaves the turn and its access running, naming the input that reopening
 resumes, and native follow-up admission: placement after the preceding answer, a send during running
-work, Stop with a paused queue, a submission that throws and answering after reopen.
+work, Stop with a paused queue, a submission that throws and answering after reopen, as well as conservative text-form tool-call notice classification, historical-offer recovery after tool removal, and native transcript cleanliness.
 `AgentSessionRuntimeService.projection.test.ts` covers continuing a resumed input, outcome rebuilds,
 the Stop/completion race in both orders with one terminal event, Stop on a background continuation, a
 native interrupt that never returns, placed follow-ups getting their own replies in Main, including
-one placed before the previous reply opens, and withdrawn input; `recoverSessionDeliveries.test.ts`
+one placed before the previous reply opens, withdrawn input, and deferred delivery/handoff settlement ordering for text-form tool-call notices; `recoverSessionDeliveries.test.ts`
 covers boot delivery recovery, including a Session that cannot connect.
 `durableMcp.test.ts` runs an actual linked MCP server through the native tool loop.
 The storage and child-projection suites cover strict reopen, interrupted binding

@@ -160,12 +160,17 @@ export type CherryDataPartTypes = {
 // Cherry per-part providerMetadata.cherry shapes
 // ============================================================================
 
+export const TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED = 'no-tool-executed' as const
+export type ToolExecutionNotice = typeof TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED
+
 /** Cherry metadata on a TextUIPart. */
 export interface CherryTextMeta {
   /** Content references (citations, mentions). */
   references?: unknown[]
   /** Composer inline token display snapshot — on user TextUIPart by convention. */
   composer?: ComposerMessageSnapshot
+  /** Product-only notice persisted on an assistant final-answer text part. */
+  toolExecutionNotice?: ToolExecutionNotice
 }
 
 /** Cherry metadata on a ReasoningUIPart. */
@@ -308,7 +313,8 @@ const ComposerMessageSnapshotSchema: z.ZodType<ComposerMessageSnapshot> = z.obje
 
 export const CherryTextMetaSchema: z.ZodType<CherryTextMeta> = z.object({
   references: z.array(z.unknown()).optional(),
-  composer: ComposerMessageSnapshotSchema.optional()
+  composer: ComposerMessageSnapshotSchema.optional(),
+  toolExecutionNotice: z.literal(TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED).optional()
 })
 
 export const CherryReasoningMetaSchema: z.ZodType<CherryReasoningMeta> = z.object({

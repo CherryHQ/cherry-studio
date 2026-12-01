@@ -25,6 +25,7 @@ import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
+import { openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
 import {
   prepareNativeSubmission,
   lookupNativeInput,
@@ -60,7 +61,8 @@ import type {
   AgentRuntimeTraceContext,
   AgentRuntimeCommand,
   FollowupEditOwner,
-  AgentRuntimeInput
+  AgentRuntimeInput,
+  RuntimeReplyEvidence
 } from '../types'
 import { type UnavailableNativeContext, unavailableNativeContext } from '../types'
 import type { DurableBackend, DurableRoot } from './DurableBackend'
@@ -346,6 +348,40 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           lookupInput: this.runtime.lookupInput
         }
     )
+  }
+
+  async readReplyEvidence(contextId: string, inputIds: readonly string[]): Promise<RuntimeReplyEvidence | undefined> {
+    if (!inputIds.length) return undefined
+    const matched = inputIds.flatMap((inputId) => {
+      const target = messages.inputTarget(this.input.sessionId, inputId)
+      return target?.contextId === contextId && target.threadId
+        ? [{ inputId, backendId: target.backendId, threadId: target.threadId, nativeInputId: target.nativeInputId }]
+        : []
+    })
+    const first = matched[0]
+    if (!first) return undefined
+    const thread = { backendId: runtimeId<'backend'>(first.backendId), id: runtimeId<'thread'>(first.threadId) }
+    const inputs = matched
+      .filter((target) => target.backendId === first.backendId && target.threadId === first.threadId)
+      .map((target) => ({
+        inputId: runtimeId<'input'>(target.inputId),
+        ...(target.nativeInputId ? { nativeInputId: runtimeId<'native-input'>(target.nativeInputId) } : {})
+      }))
+    if (this.runtime && !this.closing && this.context?.backendId === first.backendId) {
+      const reply = await this.runtime.readReply(thread, inputs)
+      return reply?.replyEvidence
+    }
+    const [{ readDurableReply }, { BACKGROUND_CONTEXT }] = await Promise.all([
+      import('@cherrystudio/agent-runtime-pi-durable'),
+      import('@earendil-works/chord/context')
+    ])
+    const storage = await openDurableStorage(contexts.backend(first.backendId), 'ro')
+    try {
+      const reply = await readDurableReply(storage, thread, inputs)
+      return reply?.replyEvidence
+    } finally {
+      await storage.close(BACKGROUND_CONTEXT)
+    }
   }
 
   get threadInput(): AgentRuntimeInput | undefined {

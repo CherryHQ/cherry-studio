@@ -18,7 +18,7 @@ import { UpdateAgentSessionMessageSchema } from '@shared/data/api/schemas/agentS
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { CherryTextMetaSchema } from '@shared/data/types/uiParts'
+import { CherryTextMetaSchema, TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED } from '@shared/data/types/uiParts'
 
 import { KeyedMessageActivityStore } from '../../hooks/useMessageActivityState'
 import { MessageListProvider } from '../../MessageListProvider'
@@ -144,6 +144,9 @@ vi.mock('react-i18next', () => {
       if (key === 'chat.input.tools.open_file') return 'Open File'
       if (key === 'chat.input.tools.open_with') return 'Open with'
       if (key === 'chat.input.tools.open_file_error') return 'Failed to open file'
+      if (key === 'agent.session.tool_execution_notice.no_tool_executed') {
+        return "No tool was executed this turn. The following text is the model's reply."
+      }
       return key
     }
   }
@@ -3543,6 +3546,32 @@ describe('MessagePartsRenderer', () => {
       expect(block).toHaveAttribute('data-has-delete', 'true')
       fireEvent.click(block)
       expect(removeMessageTranslation).toHaveBeenCalledWith('msg-translated')
+    })
+
+    it('renders the localized no-tool-executed alert above a flagged assistant text part and omits it otherwise', () => {
+      const pseudoReply = '{"name":"bash","arguments":{"command":"pwd"}}\n/tmp'
+      const flaggedPart = {
+        type: 'text',
+        text: pseudoReply,
+        providerMetadata: { cherry: { toolExecutionNotice: TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED } }
+      } as unknown as CherryMessagePart
+
+      const { unmount } = renderParts([flaggedPart], msg({ id: 'flagged-assistant', role: 'assistant' }))
+      const banner = screen.getByRole('alert')
+      expect(banner).toHaveAttribute('data-tool-execution-notice', TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED)
+      expect(banner).toHaveAttribute('data-type', 'warning')
+      expect(banner).toHaveTextContent("No tool was executed this turn. The following text is the model's reply.")
+      const markdown = screen.getByTestId('mock-markdown')
+      expect(markdown.textContent).toContain('{"name":"bash"')
+      expectNodeBefore(banner, markdown)
+      expect(screen.queryByTestId('mock-message-tools')).toBeNull()
+      unmount()
+
+      renderParts([{ type: 'text', text: pseudoReply } as unknown as CherryMessagePart], msg({ id: 'plain-assistant' }))
+      expect(screen.queryByRole('alert')).toBeNull()
+
+      renderParts([flaggedPart], msg({ id: 'flagged-user', role: 'user' }))
+      expect(screen.queryByRole('alert')).toBeNull()
     })
   })
 })

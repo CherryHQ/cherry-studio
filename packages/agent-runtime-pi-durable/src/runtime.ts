@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import type { Op } from '@earendil-works/chord/delta'
+import type { AssistantMessage, Models } from '@earendil-works/pi-ai'
 import { canSuggestPrompt } from '@earendil-works/pi-ai/utils/query-fork'
+import { getCurrentTools } from '@earendil-works/pi-ai/utils/transcript'
 import {
   ConversationBusy,
   ProviderDoc,
@@ -49,6 +51,7 @@ import {
   type InputId,
   type LookupInput,
   type InputState,
+  type NativeInputId,
   type Observation,
   type OperationResult,
   type RuntimeError,
@@ -80,6 +83,7 @@ import { productInputId, readDurableInput, submissionState } from './inputLookup
 import { previewContentIndices, previewTextAppends } from './previewTextAppends'
 import { DurableProjection, type DurableObservation } from './projection'
 import { readDurableWork, registerFollowupProjection, type DurableRecoveryWork } from './recovery'
+import { readDurableReply } from './replyHistory'
 import { toolPreviewIndices, toolResultSlot } from './toolOutputOps'
 
 function queuedInputId(view: ConversationView, record: SubmissionRecord): InputId | undefined {
@@ -158,6 +162,10 @@ export interface PiDurableRuntime extends AgentRuntime {
   readonly lookupInput: LookupInput
   /** Native transactions and commit observations share this owner's mutation line and require retained backend access. */
   readonly durable: Pick<Harness, 'commit' | 'observeCommits'>
+  readReply(
+    thread: Thread,
+    inputs: readonly { inputId: InputId; nativeInputId?: NativeInputId }[]
+  ): Promise<Awaited<ReturnType<typeof readDurableReply>>>
   create(options: PiDurableSessionOptions): Promise<OperationResult<PiDurableThreadHandle>>
   open(ref: Thread): Promise<OperationResult<PiDurableThreadHandle>>
   resume(): Promise<OperationResult<void>>
@@ -240,6 +248,14 @@ const rejected = (operation: string, code: string) => ({ status: 'rejected' as c
 const nativeId = (id: string): number | undefined =>
   /^(0|[1-9]\d*)$/.test(id) && Number.isSafeInteger(Number(id)) ? Number(id) : undefined
 
+const MAX_OBSERVED_OFFERS = 128
+
+function offeredToolsKey(sessionId: string | undefined, message: AssistantMessage): string {
+  const scope = sessionId ?? ''
+  if (message.responseId) return `${scope}\0r:${message.responseId}`
+  return `${scope}\0t:${message.timestamp}\0m:${message.model}\0l:${message.content.length}`
+}
+
 export async function createPiDurableRuntime(
   options: PiDurableRuntimeOptions
 ): Promise<OperationResult<PiDurableRuntime>> {
@@ -250,6 +266,42 @@ export async function createPiDurableRuntime(
       /* Diagnostics cannot affect durable work. */
     }
   }
+  const observedOffers = new Map<string, readonly string[]>()
+  const recordObservedOffer = (
+    sessionId: string | undefined,
+    message: AssistantMessage,
+    tools: readonly string[]
+  ) => {
+    const key = offeredToolsKey(sessionId, message)
+    observedOffers.delete(key)
+    observedOffers.set(key, tools)
+    if (observedOffers.size > MAX_OBSERVED_OFFERS) {
+      const oldest = observedOffers.keys().next().value
+      if (oldest !== undefined) observedOffers.delete(oldest)
+    }
+  }
+  const observeModels = (models: Models): Models =>
+    new Proxy(models, {
+      get(target, key, receiver) {
+        if (key === 'streamSimple') {
+          const streamSimple: Models['streamSimple'] = (model, transcriptContext, streamOptions) => {
+            const stream = target.streamSimple(model, transcriptContext, streamOptions)
+            if (!streamOptions?.readOnlyFork) {
+              // Capture effective post-beforeRequest tools before streaming finishes.
+              const offered = Object.freeze(getCurrentTools(transcriptContext.messages).map((tool) => tool.name))
+              void stream.result().then(
+                (message) => recordObservedOffer(streamOptions?.sessionId, message, offered),
+                () => {}
+              )
+            }
+            return stream
+          }
+          return streamSimple
+        }
+        const value = Reflect.get(target, key, receiver)
+        return typeof value === 'function' ? value.bind(target) : value
+      }
+    })
   let behavior: PiDurableBehavior | undefined
   let behaviorEntries: Entries | undefined
   let stopRegistry: (() => void) | undefined
@@ -282,6 +334,11 @@ export async function createPiDurableRuntime(
       ...options.harness,
       models: typeof models === 'function' ? () => meteredModels(models(), meter) : meteredModels(models, meter)
     }
+  }
+  const baseModels = harnessOptions.models
+  harnessOptions = {
+    ...harnessOptions,
+    models: typeof baseModels === 'function' ? () => observeModels(baseModels()) : observeModels(baseModels)
   }
   function withBehavior(change: AgentChange): AgentChange {
     return Array.isArray(change.extensions) && behavior
@@ -1189,6 +1246,22 @@ export async function createPiDurableRuntime(
     async lookupInput(thread, inputId, legacyId) {
       if (closing || thread.backendId !== options.backendId || nativeId(thread.id) === undefined) return undefined
       return track(readDurableInput(committedStorage, thread, inputId, legacyId))
+    },
+    async readReply(thread, inputs) {
+      const id = nativeId(thread.id)
+      if (closing || thread.backendId !== options.backendId || id === undefined) return undefined
+      return track(
+        (async () => {
+          const provider = await native.snapshot(ProviderDoc, id as ConversationId, context)
+          return readDurableReply(committedStorage, thread, inputs, {
+            offeredToolNamesOverride: (entry) => {
+              const message = entry.model?.find((item) => item.role === 'assistant')
+              if (message?.role !== 'assistant') return undefined
+              return observedOffers.get(offeredToolsKey(provider?.sessionId, message))
+            }
+          })
+        })()
+      )
     },
     create(config) {
       if (closing) return Promise.resolve(rejected('create', 'closed'))

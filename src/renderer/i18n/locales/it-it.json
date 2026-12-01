@@ -413,6 +413,7 @@
   "agent.session.reorder.error.failed": "Impossibile riordinare le sessioni",
   "agent.session.search.placeholder": "Cerca attività",
   "agent.session.search.title": "Cerca attività",
+  "agent.session.tool_execution_notice.no_tool_executed": "Nessuno strumento è stato eseguito in questo turno. Il testo seguente è la risposta del modello.",
   "agent.session.unpin.title": "Rimuovi attività dai fissati",
   "agent.session.update.error.failed": "Impossibile aggiornare la sessione",
   "agent.session.workdir.delete.channels_count_one": "{{count}} canale",

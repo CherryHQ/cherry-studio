@@ -419,6 +419,7 @@
   "agent.session.reorder.error.failed": "Не удалось изменить порядок сеансов",
   "agent.session.search.placeholder": "Поиск задач",
   "agent.session.search.title": "Поиск задач",
+  "agent.session.tool_execution_notice.no_tool_executed": "На этом шаге ни один инструмент не был выполнен. Далее приведён ответ модели.",
   "agent.session.unpin.title": "Открепить задачу",
   "agent.session.update.error.failed": "Не удалось обновить сеанс",
   "agent.session.workdir.delete.channels_count_few": "{{count}} канала",

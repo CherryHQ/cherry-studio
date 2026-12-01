@@ -413,6 +413,7 @@
   "agent.session.reorder.error.failed": "セッションの並び替えに失敗しました",
   "agent.session.search.placeholder": "検索タスク",
   "agent.session.search.title": "タスクを検索",
+  "agent.session.tool_execution_notice.no_tool_executed": "このターンではツールは実行されませんでした。以下のテキストはモデルの応答です。",
   "agent.session.unpin.title": "タスクの固定を解除",
   "agent.session.update.error.failed": "セッションの更新に失敗しました",
   "agent.session.workdir.delete.channels_count_one": "{{count}}チャンネル",

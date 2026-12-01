@@ -309,6 +309,14 @@ export interface FollowupEditOwner {
   isLive(owner: string): boolean
 }
 
+export interface RuntimeReplyEvidence {
+  readonly answerSourceId?: string
+  readonly offeredToolNames: readonly string[]
+  readonly hasToolActivity: boolean
+  readonly finalAnswerText: string
+  readonly userTexts: readonly string[]
+}
+
 export interface AgentRuntimeConnection {
   /** Bound product context for controls that precede the first native message. */
   readonly contextId?: string
@@ -344,6 +352,8 @@ export interface AgentRuntimeConnection {
   readonly compactWithInstructions?: true
   /** Reconcile the captured context without submitting or resuming native execution. */
   lookupInput?(contextId: string, inputId: string): Promise<OperationResult<InputLookup>>
+  /** Historical offer and whole-run tool evidence for the committed answer of `inputIds`. */
+  readReplyEvidence?(contextId: string, inputIds: readonly string[]): Promise<RuntimeReplyEvidence | undefined>
   changeFollowups?(
     change: AgentSessionFollowupChange,
     activeRun?: { inputId: string; replyId: string },

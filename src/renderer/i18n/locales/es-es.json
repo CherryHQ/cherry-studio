@@ -413,6 +413,7 @@
   "agent.session.reorder.error.failed": "Error al reordenar las sesiones",
   "agent.session.search.placeholder": "Tareas de búsqueda",
   "agent.session.search.title": "Buscar tareas",
+  "agent.session.tool_execution_notice.no_tool_executed": "No se ejecutó ninguna herramienta en este turno. El siguiente texto es la respuesta del modelo.",
   "agent.session.unpin.title": "Desanclar tarea",
   "agent.session.update.error.failed": "Error al actualizar la sesión",
   "agent.session.workdir.delete.channels_count_one": "{{count}} canal",

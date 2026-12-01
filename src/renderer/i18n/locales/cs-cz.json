@@ -413,6 +413,7 @@
   "agent.session.reorder.error.failed": "Nepodařilo se změnit pořadí relací",
   "agent.session.search.placeholder": "Hledat úlohy",
   "agent.session.search.title": "Hledat úlohy",
+  "agent.session.tool_execution_notice.no_tool_executed": "V tomto kroku nebyl spuštěn žádný nástroj. Následující text je odpověď modelu.",
   "agent.session.unpin.title": "Odepnout úlohu",
   "agent.session.update.error.failed": "Nepodařilo se aktualizovat relaci",
   "agent.session.workdir.delete.channels_count_one": "{{count}} kanál",

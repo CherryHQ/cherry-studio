@@ -413,6 +413,7 @@
   "agent.session.reorder.error.failed": "Không thể sắp xếp lại các phiên",
   "agent.session.search.placeholder": "Tìm kiếm nhiệm vụ",
   "agent.session.search.title": "Tìm kiếm tác vụ",
+  "agent.session.tool_execution_notice.no_tool_executed": "Không có công cụ nào được thực thi trong lượt này. Văn bản sau đây là câu trả lời của mô hình.",
   "agent.session.unpin.title": "Bỏ ghim nhiệm vụ",
   "agent.session.update.error.failed": "Không cập nhật được phiên",
   "agent.session.workdir.delete.channels_count_one": "{{count}} kênh",

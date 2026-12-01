@@ -1,3 +1,4 @@
+import { hasNoToolExecutedNotice, prependNoToolExecutedNotice } from '@main/utils/toolExecutionNoticeText'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
 import type { AgentPartChange } from '../types'
@@ -8,9 +9,11 @@ type Fragment = { text?: string }
 export class StreamReplyText {
   private order: Fragment[] = []
   private readonly byId = new Map<string, Fragment>()
+  private noToolExecutedNotice = false
 
   reset(message: CherryUIMessage): void {
     this.byId.clear()
+    this.noToolExecutedNotice = hasNoToolExecutedNotice(message.parts)
     this.order = message.parts.map((part, index) => {
       const id = message.partIds?.[index]
       const fragment = { text: part.type === 'text' ? part.text : undefined }
@@ -37,8 +40,11 @@ export class StreamReplyText {
       case 'part-correct': {
         const fragment = this.byId.get(change.partId)
         if (!fragment || change.part.type !== 'text') return false
+        const changedNotice = !this.noToolExecutedNotice && hasNoToolExecutedNotice([change.part])
+        if (changedNotice) this.noToolExecutedNotice = true
+        const changedText = fragment.text !== change.part.text
         fragment.text = change.part.text
-        return true
+        return changedText || changedNotice
       }
       case 'part-finish':
         return false
@@ -51,6 +57,7 @@ export class StreamReplyText {
   }
 
   read(): string {
-    return this.order.map((part) => part.text).join('')
+    const text = this.order.map((part) => part.text).join('')
+    return this.noToolExecutedNotice ? prependNoToolExecutedNotice(text) : text
   }
 }

@@ -18,7 +18,7 @@ import { ClaudeCodeSessionStateService } from '@main/ai/runtime/claudeCode/Claud
 import { surfaceExitPlanModeInput } from '@main/ai/runtime/claudeCode/hooks'
 import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
-import type { AgentRuntimeEvent, RuntimeMessageProjection } from '@main/ai/runtime/types'
+import type { AgentRuntimeEvent, RuntimeMessageProjection, RuntimeReplyEvidence } from '@main/ai/runtime/types'
 import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import type { AgentPartChange, StreamDoneResult, StreamPausedResult } from '@main/ai/streamManager/types'
@@ -31,7 +31,11 @@ import {
   AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY,
   type AgentSessionSlashCommand
 } from '@shared/ai/agentSessionSlashCommands'
-import type { CherryUIMessage } from '@shared/data/types/message'
+import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import { readCherryMeta, TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED } from '@shared/data/types/uiParts'
+
+const readTextNotice = (part: CherryMessagePart | undefined) =>
+  part?.type === 'text' ? readCherryMeta(part)?.toolExecutionNotice : undefined
 import { AsyncEventQueue } from '@shared/utils/async'
 
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
@@ -49,7 +53,8 @@ async function fixture(
   agentType: 'pi' | 'pi-durable' | 'claude-code' = 'pi',
   lastPos = 0,
   onPartAppend: Parameters<typeof pipeMessageStream>[5] = () => {},
-  retainWhileIdle = true
+  retainWhileIdle = true,
+  readReplyEvidence?: (contextId: string, inputIds: readonly string[]) => Promise<RuntimeReplyEvidence | undefined>
 ) {
   dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
   dbh.db
@@ -141,7 +146,8 @@ async function fixture(
               status: 'confirmed' as const,
               value: input ? { found: true as const, input } : { found: false as const }
             }
-          }
+          },
+          ...(readReplyEvidence && { readReplyEvidence })
         }),
         close: async () => {
           connections.closed++
@@ -1824,4 +1830,129 @@ it('keeps a late child tool flow on its originating reply during the next turn',
   await f.emit({ type: 'turn-complete' })
   expect((await done).finalMessage?.parts).toEqual(text('', 'Foreground').parts)
   expect(messages.getSessionMessage('root', f.reply.id).data.parts).toEqual([tool, ...text('', 'Child finished').parts])
+})
+
+it('applies toolExecutionNotice when Stop races a completed Durable run', async () => {
+  MockApplicationUtils.setService('AiStreamManager', {
+    drainRuntimeReply: async () => {},
+    pauseRuntimeTurn: () => false
+  })
+  const answerText = '{"name":"bash","arguments":{"command":"pwd"}}\n/work'
+  const f = await fixture(async () => {}, true, 'pi-durable', 0, () => {}, true, async () => ({
+    answerSourceId: 'native',
+    offeredToolNames: ['bash'],
+    hasToolActivity: false,
+    finalAnswerText: answerText,
+    userTexts: ['Run pwd']
+  }))
+  const terminals: Array<{ status: string; boundary: string }> = []
+  f.service.onTurnTerminal((event) => {
+    if (event.assistantMessageId === f.reply.id) terminals.push({ status: event.status, boundary: event.boundary })
+  })
+  await vi.waitFor(() => expect(f.connections.sent).toHaveLength(1))
+  await f.project([text('native', answerText)])
+  f.handle.abortController.abort('user-requested')
+  const paused: StreamPausedResult = {
+    status: 'paused',
+    isTopicDone: true,
+    finalMessage: (await f.done).finalMessage
+  }
+  for (const listener of f.handle.listeners) await listener.onPaused(paused)
+  const stopping = f.service.stopSession('root', 'user-requested')
+
+  await f.emit({
+    type: 'input-state',
+    contextId: f.context.id,
+    input: { inputId: runtimeId(f.user.id), facts: ['accepted', 'placed'], outcome: 'completed' }
+  })
+  await f.emit({ type: 'turn-complete', status: 'paused' })
+  await f.emit({ type: 'stop-confirmed' })
+  await stopping
+
+  const saved = messages.getSessionMessage('root', f.reply.id)
+  expect(saved.status).toBe('success')
+  expect(saved.data.parts).toHaveLength(1)
+  expect(saved.data.parts?.[0]).toMatchObject({ type: 'text', text: answerText })
+  expect(readTextNotice(saved.data.parts![0])).toBe(TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED)
+  expect(terminals).toEqual([{ status: 'success', boundary: 'turn' }])
+})
+
+it('holds delivery settlement for a followed completed reply and decorates it once drained', async () => {
+  const drainGate = Promise.withResolvers<void>()
+  const drainStarted = Promise.withResolvers<void>()
+  MockApplicationUtils.setService('AiStreamManager', {
+    startRuntimeTurn: () => {},
+    drainRuntimeReply: async () => {
+      drainStarted.resolve()
+      await drainGate.promise
+    }
+  })
+  const answerText = '```json\n{"name":"bash","arguments":{"command":"echo hi"}}\n```\nhi'
+  const f = await fixture(undefined, false, 'pi-durable', 0, () => {}, true, async () => ({
+    answerSourceId: 'first',
+    offeredToolNames: ['bash'],
+    hasToolActivity: false,
+    finalAnswerText: answerText,
+    userTexts: ['Run echo hi']
+  }))
+  const terminals: Array<{ status: string; boundary: string }> = []
+  f.service.onTurnTerminal((event) => {
+    if (event.assistantMessageId === f.reply.id) terminals.push({ status: event.status, boundary: event.boundary })
+  })
+  await vi.waitFor(() => expect(f.connections.sent).toHaveLength(1))
+  await f.project([text('first', answerText)])
+  const followup = savedUser(f.reply.id, 'Second prompt')
+  f.service.enqueueUserMessage('root', followup, { followUp: true })
+  await f.emit({ type: 'run-started', inputIds: [followup.id] })
+  expect(f.service.hasPendingReplySettlement('root', f.reply.id)).toBe(true)
+
+  const first = await f.done
+  const result: StreamDoneResult = { status: 'success', finalMessage: first.finalMessage, isTopicDone: false }
+  for (const listener of f.handle.listeners) await listener.onDone(result)
+  expect(terminals).toEqual([{ status: 'success', boundary: 'row-roll' }])
+  expect(f.service.hasPendingReplySettlement('root', f.reply.id)).toBe(true)
+
+  await f.emit({
+    type: 'input-state',
+    contextId: f.context.id,
+    input: { inputId: runtimeId(f.user.id), facts: ['accepted', 'placed'], outcome: 'completed' }
+  })
+  await drainStarted.promise
+  expect(f.service.hasPendingReplySettlement('root', f.reply.id)).toBe(true)
+
+  drainGate.resolve()
+  await vi.waitFor(() => expect(terminals).toHaveLength(2))
+  expect(terminals[1]).toEqual({ status: 'success', boundary: 'turn' })
+  expect(f.service.hasPendingReplySettlement('root', f.reply.id)).toBe(false)
+  const saved = messages.getSessionMessage('root', f.reply.id)
+  expect(saved.data.parts?.[0]).toMatchObject({ type: 'text', text: answerText })
+  expect(readTextNotice(saved.data.parts![0])).toBe(TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED)
+})
+
+it('applies toolExecutionNotice during native-run-complete before subsequent turn events proceed', async () => {
+  const answerText = '{"name":"bash","arguments":{"command":"ls"}}'
+  const f = await fixture(undefined, false, 'pi-durable', 0, () => {}, true, async () => ({
+    answerSourceId: 'first',
+    offeredToolNames: ['bash'],
+    hasToolActivity: false,
+    finalAnswerText: answerText,
+    userTexts: ['List files']
+  }))
+  await vi.waitFor(() => expect(f.connections.sent).toHaveLength(1))
+  await f.project([text('first', answerText)])
+
+  await f.emit({
+    type: 'native-run-complete',
+    nativeRun: {
+      contextId: f.context.id,
+      inputs: [{ inputId: runtimeId(f.user.id), facts: ['accepted', 'placed'], outcome: 'completed' }]
+    }
+  })
+  expect(readTextNotice(f.views.at(-1)!.parts[0])).toBe(TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED)
+
+  await f.emit({ type: 'turn-complete' })
+  const finalResult = await f.done
+  expect(readTextNotice(finalResult.finalMessage!.parts[0])).toBe(TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED)
+  const saved = messages.getSessionMessage('root', f.reply.id)
+  expect(readTextNotice(saved.data.parts![0])).toBe(TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED)
 })

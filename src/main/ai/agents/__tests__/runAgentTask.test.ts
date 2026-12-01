@@ -107,7 +107,9 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { readHeartbeat } from '@main/ai/agents/heartbeat'
+import { getNoToolExecutedNoticeText } from '@main/utils/toolExecutionNoticeText'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED } from '@shared/data/types/uiParts'
 
 import type * as AgentDataDirectoryModule from '../agentDataDirectory'
 import { runAgentTask } from '../runAgentTask'
@@ -942,5 +944,62 @@ describe('runAgentTask', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('starts task execution result with the no-tool-executed notice when flagged and leaves unflagged replies unchanged', async () => {
+    const notice = getNoToolExecutedNoticeText()
+    const fabricated = [
+      '```json',
+      '{"name":"bash","arguments":{"command":"echo OK > /tmp/marker.txt"}}',
+      '```',
+      '',
+      'Command executed successfully:',
+      'line-1 '.repeat(60)
+    ].join('\n')
+
+    vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
+    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
+    vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
+    vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+
+    const flaggedRun = runAgentTask(makeCtx({ input: { agentId: 'a1', prompt: 'run script', timeoutMinutes: 0 } }))
+    await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalledTimes(1))
+    captured.listeners[0].onDone({
+      status: 'completed',
+      finalMessage: {
+        id: 'reply-flagged',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'text',
+            text: fabricated,
+            providerMetadata: { cherry: { toolExecutionNotice: TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED } }
+          }
+        ]
+      }
+    })
+    const flaggedOutput = await flaggedRun
+    expect(flaggedOutput.kind).toBe('executed')
+    expect(flaggedOutput.result.length).toBeLessThanOrEqual(200)
+    expect(flaggedOutput.result.startsWith(notice)).toBe(true)
+
+    vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
+    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('daily-summary'))
+    vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent())
+    vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession('/ws/a'))
+
+    const plainRun = runAgentTask(makeCtx({ input: { agentId: 'a1', prompt: 'show example', timeoutMinutes: 0 } }))
+    await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalledTimes(2))
+    captured.listeners[0].onDone({
+      status: 'completed',
+      finalMessage: {
+        id: 'reply-plain',
+        role: 'assistant',
+        parts: [{ type: 'text', text: fabricated }]
+      }
+    })
+    const plainOutput = await plainRun
+    expect(plainOutput.result).toBe(fabricated.slice(0, 200))
+    expect(plainOutput.result.startsWith(notice)).toBe(false)
   })
 })

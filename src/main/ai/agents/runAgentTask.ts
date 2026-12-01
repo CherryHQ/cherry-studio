@@ -43,6 +43,7 @@ import { frameScheduledTrigger } from '@main/ai/agents/scheduledTriggerFraming'
 import { LocalAgentSessionRestoreError } from '@main/ai/runtime/LocalAgentSessionRestoreError'
 import { ChannelAdapterListener, startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
 import type { JobContext } from '@main/core/job/types'
+import { formatPartsTextWithToolExecutionNotice } from '@main/utils/toolExecutionNoticeText'
 import { isHeartbeatEnabled } from '@shared/ai/agentHeartbeat'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -292,13 +293,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     // Stream manager already snapshots and invokes every listener, including the
     // channel sinks. Re-invoking them here delivered each cron result twice.
     onDone(result) {
-      complete(() =>
-        resolveExecution(
-          (
-            result.finalMessage?.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('') ?? ''
-          ).trim()
-        )
-      )
+      complete(() => resolveExecution(formatPartsTextWithToolExecutionNotice(result.finalMessage?.parts).trim()))
     },
     onPaused(result) {
       if (runSignal.aborted) {

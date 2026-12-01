@@ -368,3 +368,36 @@ it.each(['pi', 'pi-durable', 'claude-code'] as const)(
     expect(historical.map((row) => row.data.runtimeAnchor)).toEqual([undefined, undefined])
   }
 )
+
+it('strips product toolExecutionNotice from reference history while keeping assistant text and other metadata', async () => {
+  save('assistant', [
+    {
+      type: 'text',
+      text: '{"name":"bash","arguments":{"command":"pwd"}}',
+      state: 'done',
+      providerMetadata: {
+        pi: { textSignature: 'sig-keep' },
+        cherry: {
+          toolExecutionNotice: 'no-tool-executed',
+          references: [{ category: 'citation' }]
+        }
+      }
+    } as CherryMessagePart,
+    {
+      type: 'text',
+      text: 'Second flagged paragraph',
+      state: 'done',
+      providerMetadata: {
+        cherry: { toolExecutionNotice: 'no-tool-executed' }
+      }
+    } as CherryMessagePart
+  ])
+  const current = save('user', [{ type: 'text', text: 'Continue in fresh binding' }])
+  const content = buildAgentUserContent(current, await readSessionHistory('session', current.id))
+  expect(content).toContain('"text":"{\\"name\\":\\"bash\\",\\"arguments\\":{\\"command\\":\\"pwd\\"}}"')
+  expect(content).toContain('Second flagged paragraph')
+  expect(content).toContain('"textSignature":"sig-keep"')
+  expect(content).toContain('"references":[{"category":"citation"}]')
+  expect(content).not.toContain('toolExecutionNotice')
+  expect(content).not.toContain('no-tool-executed')
+})

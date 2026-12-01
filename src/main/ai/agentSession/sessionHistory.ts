@@ -14,6 +14,21 @@ function formatToolExcerpt({ head, tail }: Pick<ReturnType<typeof computeHeadTai
   return `${head}\n[Historical tool output truncated; middle omitted]\n${tail}`
 }
 
+function stripProductTextNotice(part: CherryMessagePart): CherryMessagePart {
+  if (part.type !== 'text' || !part.providerMetadata) return part
+  const cherry = part.providerMetadata.cherry
+  if (!cherry || typeof cherry !== 'object' || !('toolExecutionNotice' in cherry)) return part
+  const { toolExecutionNotice: _dropped, ...restCherry } = cherry as Record<string, unknown>
+  const { cherry: _oldCherry, ...restMeta } = part.providerMetadata
+  const nextCherry = Object.keys(restCherry).length > 0 ? restCherry : undefined
+  const nextMeta = nextCherry ? { ...restMeta, cherry: nextCherry } : restMeta
+  if (Object.keys(nextMeta).length === 0) {
+    const { providerMetadata: _removed, ...restPart } = part
+    return restPart
+  }
+  return { ...part, providerMetadata: nextMeta as typeof part.providerMetadata }
+}
+
 function historyToolOutput(output: unknown): unknown {
   if (isPersistedToolOutput(output)) {
     const ref = output.$persistedToolOutput
@@ -70,7 +85,7 @@ export async function readSessionHistory(
     }
     const parts = (row.data.parts ?? []).map((part) => {
       if (part.type === 'file') files.push(part)
-      if (!isToolUIPart(part)) return part
+      if (!isToolUIPart(part)) return stripProductTextNotice(part)
       return {
         type: part.type,
         toolCallId: part.toolCallId,

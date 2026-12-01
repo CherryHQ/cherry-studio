@@ -413,6 +413,7 @@
   "agent.session.reorder.error.failed": "会话排序失败",
   "agent.session.search.placeholder": "搜索任务",
   "agent.session.search.title": "搜索任务",
+  "agent.session.tool_execution_notice.no_tool_executed": "本轮未执行任何工具，以下内容仅为模型生成的文本回复。",
   "agent.session.unpin.title": "取消固定任务",
   "agent.session.update.error.failed": "更新会话失败",
   "agent.session.workdir.delete.channels_count_one": "{{count}} 个",

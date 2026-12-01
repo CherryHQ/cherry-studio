@@ -2,7 +2,9 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ChannelAdapter } from '@main/ai/channels/ChannelAdapter'
+import { getNoToolExecutedNoticeText } from '@main/utils/toolExecutionNoticeText'
 import type { CherryUIMessage } from '@shared/data/types/message'
+import { TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED } from '@shared/data/types/uiParts'
 
 import { ChannelAdapterListener } from '../ChannelAdapterListener'
 
@@ -266,5 +268,51 @@ describe('ChannelAdapterListener', () => {
     expect(listener.isAlive()).toBe(true)
     alive = false
     expect(listener.isAlive()).toBe(false)
+  })
+
+  it('prepends the no-tool-executed notice once before sanitizing final channel delivery without affecting live updates', async () => {
+    const adapter = makeAdapter({ onStreamComplete: vi.fn().mockResolvedValue(false) })
+    const listener = new ChannelAdapterListener(adapter, 'chat-1')
+    const notice = getNoToolExecutedNoticeText()
+    const fabricated = [
+      '```json',
+      '{"name":"bash","arguments":{"command":"cat secret.txt"}}',
+      '```',
+      '',
+      'Command output:',
+      ...Array.from({ length: 12 }, (_, index) => `line-${index}: token=${SECRET} padded fabricated stdout segment`),
+      'Final line of output.'
+    ].join('\n')
+
+    listener.content.snapshot(message(fabricated), 'chunks')
+    vi.runOnlyPendingTimers()
+    expect(vi.mocked(adapter.onTextUpdate).mock.calls.at(-1)?.[1]).not.toContain(notice)
+
+    const flagged: CherryUIMessage = {
+      id: 'reply',
+      role: 'assistant',
+      partIds: ['p1'],
+      parts: [
+        {
+          type: 'text',
+          text: fabricated,
+          providerMetadata: { cherry: { toolExecutionNotice: TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED } }
+        }
+      ]
+    }
+    await listener.onDone({ status: 'success', finalMessage: flagged })
+
+    const streamCompletedText = vi.mocked(adapter.onStreamComplete).mock.calls[0][1]
+    const deliveredText = vi.mocked(adapter.sendMessage).mock.calls[0][1]
+    expect(streamCompletedText.startsWith(notice)).toBe(true)
+    expect(deliveredText.startsWith(notice)).toBe(true)
+    expect(deliveredText.indexOf(notice)).toBe(deliveredText.lastIndexOf(notice))
+    expect(deliveredText).toContain('[REDACTED]')
+    expect(deliveredText).not.toContain(SECRET)
+
+    const unflaggedAdapter = makeAdapter({ onStreamComplete: vi.fn().mockResolvedValue(true) })
+    const unflaggedListener = new ChannelAdapterListener(unflaggedAdapter, 'chat-2')
+    await unflaggedListener.onDone({ status: 'success', finalMessage: message(fabricated) })
+    expect(vi.mocked(unflaggedAdapter.onStreamComplete).mock.calls[0][1]).not.toContain(notice)
   })
 })

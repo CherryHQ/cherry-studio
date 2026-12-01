@@ -16,6 +16,7 @@ import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/mess
 
 import { PiMessageMetadata } from '../pi/PiMessageMetadata'
 import { readDurableRequest } from './durableRequest'
+import { applyNoToolExecutedNoticeToParts, shouldEmitNoToolExecutedNotice } from './textFormToolCall'
 
 const logger = loggerService.withContext('recoverDurableReplies')
 
@@ -159,11 +160,37 @@ export async function recoverDurableReplies(
             }
             if (!terminal || !isWritable(sessionId, runId)) continue
             const error = terminal.status === 'error' ? serializeError(terminal.error) : undefined
-            const sources = (history?.messages ?? []).map((source) =>
-              projectRuntimeMessage(source, source.parts as CherryUIMessage['parts'], (message) =>
-                metadata.decorate(message)
+            let applyNotice = false
+            if (terminal.status === 'success' && history?.replyEvidence) {
+              const userTexts = rows.flatMap((row) => {
+                try {
+                  const message = messages.getSessionMessage(sessionId, row.inputId)
+                  const text = message.data.parts
+                    ?.flatMap((part) => (part.type === 'text' ? [part.text] : []))
+                    .join('\n')
+                    .trim()
+                  return text ? [text] : []
+                } catch {
+                  return []
+                }
+              })
+              applyNotice = shouldEmitNoToolExecutedNotice({
+                ...history.replyEvidence,
+                userTexts: userTexts.length ? userTexts : history.replyEvidence.userTexts
+              })
+            }
+            const sources = (history?.messages ?? []).map((source) => {
+              const projected = projectRuntimeMessage(
+                source,
+                source.parts as CherryUIMessage['parts'],
+                (message) => metadata.decorate(message)
               )
-            )
+              if (applyNotice && source.id === history?.replyEvidence?.answerSourceId) {
+                const decorated = applyNoToolExecutedNoticeToParts(projected.parts)
+                if (decorated?.changed) return { ...projected, parts: decorated.parts }
+              }
+              return projected
+            })
             const wrote = messages.settleRecoveredReply(
               {
                 sessionId,

@@ -413,6 +413,7 @@
   "agent.session.reorder.error.failed": "無法重新排序工作階段",
   "agent.session.search.placeholder": "搜尋任務",
   "agent.session.search.title": "搜尋任務",
+  "agent.session.tool_execution_notice.no_tool_executed": "本輪未執行任何工具，以下內容僅為模型生成的文字回覆。",
   "agent.session.unpin.title": "取消固定任務",
   "agent.session.update.error.failed": "無法更新工作階段",
   "agent.session.workdir.delete.channels_count_one": "{{count}} 個頻道",
