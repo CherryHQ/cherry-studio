@@ -47,8 +47,9 @@ function AccordionContent({ className, contentClassName, children, ...props }: A
   return (
     <AccordionPrimitive.Content
       data-slot="accordion-content"
+      // The clip only serves the height animation; its margin keeps halos of flush children visible.
       className={cn(
-        'overflow-hidden text-sm leading-5 text-foreground/60 data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down',
+        'overflow-clip text-sm leading-5 text-foreground/60 [overflow-clip-margin:3px] data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down',
         contentClassName
       )}
       {...props}>
