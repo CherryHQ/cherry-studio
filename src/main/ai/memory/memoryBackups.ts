@@ -132,7 +132,8 @@ async function storedBatches(root: string): Promise<StoredBatch[]> {
 }
 
 export function controlledSaveTime(batch: MemoryBatch, step: MemoryBatch['steps'][number]): number | undefined {
-  if (batch.source === 'controlled') return batch.createdAt
+  if (batch.source === 'controlled' || (batch.source === 'dreaming' && step.outcome === 'applied'))
+    return batch.createdAt
   return batch.source === 'recovery' && batch.recoveryOf ? step.controlledSaveAt : undefined
 }
 
@@ -146,7 +147,7 @@ function inheritControlledSaveTimes(parent: MemoryBatch, reverse: MemoryBatch): 
       step.beforeHash === original.afterHash &&
       step.afterHash === original.beforeHash
     )
-      step.controlledSaveAt = controlledSaveTime(parent, original)
+      step.controlledSaveAt = parent.source === 'extraction' ? parent.createdAt : controlledSaveTime(parent, original)
   }
 }
 
