@@ -51,7 +51,10 @@ export const localDocumentToMarkdownHandler: FileProcessingCapabilityHandler<'do
       throw new Error(`Local document processing only supports PDF files, got ${file.ext ?? 'no extension'}`)
     }
     if (!application.get('LocalModelService').isDefaultModelReady('ocr')) {
-      throw new Error('Local OCR model is not downloaded')
+      throw new Error(
+        'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. ' +
+          'System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
+      )
     }
 
     const pdfBytes = await readFile(file.path)
