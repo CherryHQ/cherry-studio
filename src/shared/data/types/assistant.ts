@@ -48,6 +48,10 @@ export type AssistantReplyLanguage = z.infer<typeof AssistantReplyLanguageSchema
 export const MIN_TOOL_CALLS = 1
 export const MAX_TOOL_CALLS = 1000
 
+/** Accepted range for `settings.taskTokenBudget` (total tokens per task). 0 = unlimited. */
+export const MIN_TASK_TOKEN_BUDGET = 1000
+export const MAX_TASK_TOKEN_BUDGET = 10_000_000
+
 /**
  * Assistant settings — inference parameters + context source toggles.
  * Stored as a single JSON column in the database.
@@ -83,6 +87,19 @@ export const AssistantSettingsSchema = z.object({
   enableBrowser: z.boolean().optional(),
   maxToolCalls: z.number().int().positive(),
   enableMaxToolCalls: z.boolean(),
+  /**
+   * Task pre-flight confirm for #25333: when true (default), a task that would
+   * auto-run web / MCP / subtask tools asks the user before the loop starts.
+   * Optional so rows written before this field still parse; resolvers treat
+   * `undefined` as enabled.
+   */
+  enableTaskConfirm: z.boolean().optional(),
+  /**
+   * Per-task total-token budget. 0 / undefined = unlimited. Optional for the
+   * same backward-compat reason; enforced via a loop stop condition.
+   */
+  taskTokenBudget: z.number().int().nonnegative().optional(),
+  enableTaskTokenBudget: z.boolean().optional(),
 
   // -- Context sources --
   /** One switch for the web tool group (search + URL fetch), whichever side executes it. */
@@ -113,6 +130,9 @@ export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
   mcpMode: DEFAULT_MCP_MODE,
   maxToolCalls: 100,
   enableMaxToolCalls: true,
+  enableTaskConfirm: true,
+  taskTokenBudget: 0,
+  enableTaskTokenBudget: false,
   enableWebSearch: false,
   enableGenerateImage: false
 }
