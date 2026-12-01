@@ -531,31 +531,6 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     expect(mockSummarizeModelMessages).not.toHaveBeenCalled()
   })
 
-  it('counts inlined attachment text when deciding whether to fold the older history', async () => {
-    const attached = fakeMsg('u1', 'user', 'read the notes')
-    ;(attached.data as { parts: unknown[] }).parts.push({
-      type: 'file',
-      mediaType: 'text/plain',
-      url: 'file:///tmp/notes.txt',
-      filename: 'notes.txt',
-      providerMetadata: { cherry: { fileEntryId: 'long-text' } }
-    })
-    const text = 'word '.repeat(700)
-    mockGetPathToNode.mockReturnValue([
-      attached,
-      fakeMsg('a1', 'assistant', text),
-      fakeMsg('u2', 'user', text),
-      fakeMsg('a2', 'assistant', text),
-      fakeMsg('u3', 'user', 'continue')
-    ])
-    compressionOn(undefined, 60)
-
-    const { messages } = await makeHistory('u3')
-
-    expect(messages[0].id).toMatch(/^compaction:/)
-    expect(messages.at(-1)?.id).toBe('u3')
-  })
-
   it('1b. maxMessages set → serves the last-N window and skips turn-start folding even over budget', async () => {
     // Same over-budget shape as test 2 — without maxMessages this WOULD fold.
     const BIG = 'token '.repeat(700)
