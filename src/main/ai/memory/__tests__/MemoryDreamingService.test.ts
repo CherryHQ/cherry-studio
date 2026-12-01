@@ -196,6 +196,26 @@ describe('memory organization lifecycle and commit fences', () => {
     }
   )
 
+  it('organizes new facts after Clear without exposing or removing the clear marker', async () => {
+    await save('Forgotten preference')
+    await session.clear((await session.previewClear()).token, approve)
+    await save('New preference')
+    advanceToOrganizationDeadline()
+    generate.mockImplementationOnce(async (input) => {
+      const { files } = JSON.parse(input.prompt!)
+      expect(files[0].content.trim()).toBe('New preference')
+      return {
+        text: JSON.stringify({ writes: [{ path: 'MEMORY.md', content: 'Organized preference' }], deletes: [] }),
+        finishReason: 'stop'
+      }
+    })
+    expect(await dreaming.execute(job())).toMatchObject({ checked: 1, changed: 1 })
+    expect((await session.read('MEMORY.md')).content?.trim()).toBe('Organized preference')
+    const bytes = await readFile(application.getPath('feature.memory.data', 'MEMORY.md'), 'utf8')
+    expect(bytes).toContain('forgotten')
+    expect(bytes).not.toContain('Forgotten preference')
+  })
+
   it('keeps organization eligible for a bounded retry after a model timeout', async () => {
     await save('A durable fact')
     advanceToOrganizationDeadline()
@@ -2076,6 +2096,10 @@ describe('memory organization lifecycle and commit fences', () => {
     expect(preview!.files).toMatchObject([{ path: 'MEMORY.md', conflict: false }])
     expect((await session.recover(preview!.token, approve)).error).toBeUndefined()
     expect(await readFile(file, 'utf8')).toBe(versions[0])
+    const reverse = await session.previewRecovery()
+    expect(reverse!.files).toMatchObject([{ path: 'MEMORY.md', conflict: false }])
+    expect((await session.recover(reverse!.token, approve)).error).toBeUndefined()
+    expect(await readFile(file, 'utf8')).toBe(versions[1])
     expect(versions[0]).not.toContain('Forgotten preference')
   })
 
