@@ -313,11 +313,12 @@ Agent connections may additionally bind `agentSessionId` in this in-memory scope
 request headers cannot override that binding or attribute an unbound scoped key.
 The runtime host resolves the active assistant message at request start. The
 internal listener accepts only those keys, sent in a header. The public listener
-rejects internal credentials. Enabled CherryAI subscription chat models
-are listed and served by the public gateway as `cherryai-subscription:<apiModelId>`,
-including in Code Mate's gateway model picker. Requests use the signed-in CherryAI
-account and its subscription quota; the provider refreshes model entitlements
-before sending, and the server enforces quota. Internal consumers still apply
+rejects internal credentials. The public gateway lists enabled CherryAI subscription
+chat models granted by the current Cherry Cloud entitlement snapshot as
+`cherryai-subscription:<apiModelId>`. If the snapshot refresh fails or takes
+longer than one second, the directory returns the other providers' models.
+The provider checks entitlements before sending
+requests, and the server enforces quota. Internal consumers still apply
 their feature-specific model selection rules. Gateway requests run without
 Cherry's retries or fallback models.
 
@@ -441,6 +442,19 @@ boundaries. Explicit caller caching suppresses automatic marker placement;
 without caller hints, shared automatic caching remains enabled. Trusted reasoning
 overrides do not discard the caller's unrelated provider options. The pinned AI
 SDK patch preserves result metadata separately from tool-call metadata.
+
+For authenticated Claude Code sessions without the `mid-conversation-system`
+beta, the compatibility fallback carries text system messages after the first
+assistant message as user content labeled as Claude Code runtime context.
+Initialization instructions keep their existing serialization. This also
+applies to the `open-responses` adapter, which collects system text into
+top-level `instructions`. Native inline instruction roles are preserved on
+eligible adapters, including the OpenAI Responses adapter.
+
+If a Responses upstream explicitly rejects the `developer` role with HTTP
+400 before output, an authenticated Claude Code request retries once with the
+same route and credential. Startup instructions move to `instructions` and
+text reminders follow the corresponding tool results as user content.
 
 ## Adapter system
 

@@ -30,7 +30,8 @@ export function useAgentSessionSlashCommands(sessionId: string | undefined): Nor
       description: command.description,
       builtin: command.builtin,
       ...(command.aliases && { aliases: command.aliases }),
-      ...(command.subcommands && { subcommands: command.subcommands })
+      ...(command.subcommands && { subcommands: command.subcommands }),
+      ...(command.goalStatus && { goalStatus: command.goalStatus })
     }))
   }, [sessionId, cached])
 }

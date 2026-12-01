@@ -5813,4 +5813,49 @@ describe('ComposerSurface', () => {
       })
     )
   })
+
+  it('clears ProseMirror undo history and closes QuickPanel when replaceDraft runs with resetHistory', async () => {
+    const { createComposerEditorPreset } = await vi.importActual<typeof ComposerPreset>('../composerPreset')
+    const editor = new Editor({ extensions: createComposerEditorPreset({}) })
+    mocks.stabilizeEditor = true
+    mocks.editorInstance = editor
+    mocks.quickPanelIsVisible = true
+
+    render(
+      <ComposerSurface
+        {...baseProps}
+        onActionsChange={(actions) => {
+          mocks.actions = actions
+        }}
+      />
+    )
+    await waitFor(() => expect(mocks.actions).toBeDefined())
+
+    try {
+      // Case 1: user types and deletes text in Topic A (both current and incoming drafts are empty,
+      // yet ProseMirror undo history still holds Topic A's deleted text).
+      editor.commands.insertContent('secret topic A')
+      editor.commands.deleteRange({ from: 1, to: editor.state.doc.content.size })
+      expect(serializeComposerDocument(editor).text).toBe('')
+
+      act(() => {
+        mocks.actions?.replaceDraft({ text: '', tokens: [] }, { emitUpdate: false, resetHistory: true })
+      })
+
+      expect(mocks.quickPanelClose).toHaveBeenCalledWith('external')
+      expect(editor.commands.undo()).toBe(false)
+      expect(serializeComposerDocument(editor).text).toBe('')
+
+      // Case 2: non-empty Topic A switched to non-empty Topic B cannot undo back to Topic A.
+      editor.commands.insertContent('topic A text')
+      act(() => {
+        mocks.actions?.replaceDraft({ text: 'topic B text', tokens: [] }, { emitUpdate: false, resetHistory: true })
+      })
+      expect(serializeComposerDocument(editor).text).toBe('topic B text')
+      expect(editor.commands.undo()).toBe(false)
+      expect(serializeComposerDocument(editor).text).toBe('topic B text')
+    } finally {
+      editor.destroy()
+    }
+  })
 })

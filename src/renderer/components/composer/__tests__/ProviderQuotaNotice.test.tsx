@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   startCherryCloudSubscription: vi.fn()
 }))
 
-vi.mock('@renderer/utils/appEdition', () => ({ getAppEdition: () => mocks.edition }))
+vi.mock('@renderer/hooks/useAppEdition', () => ({ useAppEdition: () => mocks.edition }))
 vi.mock('@renderer/hooks/command', () => ({ useCommandRuntime: () => ({ execute: mocks.execute }) }))
 vi.mock('@renderer/services/cherryCloudSubscription', () => ({
   startCherryCloudSubscription: mocks.startCherryCloudSubscription
