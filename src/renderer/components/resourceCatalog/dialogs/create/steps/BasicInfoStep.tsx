@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { type UseFormReturn, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
@@ -75,6 +75,7 @@ type BasicInfoStepProps = {
   form: UseFormReturn<ResourceCreateWizardFormValues>
   portalContainer: HTMLElement | null
   fallbackAvatar: string
+  runtimeField?: ReactNode
   modelFilter?: ModelSelectorFilter
   isModelDisabled?: ModelSelectorFilter
   showAgentFields?: boolean
@@ -194,6 +195,7 @@ export function BasicInfoStep({
   form,
   portalContainer,
   fallbackAvatar,
+  runtimeField,
   modelFilter,
   isModelDisabled,
   showAgentFields = false,
@@ -213,6 +215,7 @@ export function BasicInfoStep({
         onImagePendingChange={onImagePendingChange}
         required
       />
+      {runtimeField}
 
       {showAgentFields ? (
         <AgentRuntimeModelFields
