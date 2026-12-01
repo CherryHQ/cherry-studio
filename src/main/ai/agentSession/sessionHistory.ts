@@ -18,15 +18,20 @@ function stripProductTextNotice(part: CherryMessagePart): CherryMessagePart {
   if (part.type !== 'text' || !part.providerMetadata) return part
   const cherry = part.providerMetadata.cherry
   if (!cherry || typeof cherry !== 'object' || !('toolExecutionNotice' in cherry)) return part
-  const { toolExecutionNotice: _dropped, ...restCherry } = cherry as Record<string, unknown>
-  const { cherry: _oldCherry, ...restMeta } = part.providerMetadata
-  const nextCherry = Object.keys(restCherry).length > 0 ? restCherry : undefined
-  const nextMeta = nextCherry ? { ...restMeta, cherry: nextCherry } : restMeta
-  if (Object.keys(nextMeta).length === 0) {
-    const { providerMetadata: _removed, ...restPart } = part
-    return restPart
+  const nextCherry = { ...cherry }
+  delete nextCherry.toolExecutionNotice
+  const nextMeta = { ...part.providerMetadata }
+  if (Object.keys(nextCherry).length > 0) {
+    nextMeta.cherry = nextCherry
+  } else {
+    delete nextMeta.cherry
   }
-  return { ...part, providerMetadata: nextMeta as typeof part.providerMetadata }
+  if (Object.keys(nextMeta).length === 0) {
+    const nextPart: Extract<CherryMessagePart, { type: 'text' }> = { ...part }
+    delete nextPart.providerMetadata
+    return nextPart
+  }
+  return { ...part, providerMetadata: nextMeta }
 }
 
 function historyToolOutput(output: unknown): unknown {

@@ -255,7 +255,6 @@ it('resolves inherited historical tool offers, disables tools on later turns, an
 })
 
 it('uses effective post-beforeRequest tool declarations via runtime.readReply', async () => {
-  const ctx = BACKGROUND_CONTEXT
   const storage = new MemoryStorage()
   const models = createModels()
   const faux = fauxProvider()

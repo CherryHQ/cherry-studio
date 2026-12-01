@@ -382,7 +382,7 @@ it('strips product toolExecutionNotice from reference history while keeping assi
           references: [{ category: 'citation' }]
         }
       }
-    } as CherryMessagePart,
+    },
     {
       type: 'text',
       text: 'Second flagged paragraph',
@@ -390,7 +390,7 @@ it('strips product toolExecutionNotice from reference history while keeping assi
       providerMetadata: {
         cherry: { toolExecutionNotice: 'no-tool-executed' }
       }
-    } as CherryMessagePart
+    }
   ])
   const current = save('user', [{ type: 'text', text: 'Continue in fresh binding' }])
   const content = buildAgentUserContent(current, await readSessionHistory('session', current.id))
