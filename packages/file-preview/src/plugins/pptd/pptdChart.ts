@@ -92,32 +92,53 @@ function dashType(style: 'solid' | 'dash' | 'dot' | undefined): 'dashed' | 'dott
   return style === 'dash' ? 'dashed' : style === 'dot' ? 'dotted' : undefined
 }
 
-function labelOption(content: string | undefined): Record<string, unknown> {
+function labelOption(content: string | undefined) {
   const formatter = content === 'percentage' ? '{d}%' : content === 'category' ? '{b}' : '{c}'
   return { show: true, formatter }
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Option = Record<string, any>
+interface PptdAxisConfig {
+  type?: string
+  label?: { fontSize?: number; color?: string }
+}
+
+interface PptdChartRaw extends PptdChart {
+  data?: PptdChartData
+  series?: PptdSeriesConfig[]
+  legend?: unknown
+  title?: string | { text?: string }
+  dataLabels?: { content?: string }
+  fontFamily?: Parameters<typeof pptdFontFamilyCss>[0]
+  xAxis?: PptdAxisConfig | unknown[]
+  yAxis?: PptdAxisConfig | unknown[]
+  barWidth?: number
+  barGap?: number
+  categoryGap?: number
+}
+
+export interface PptdChartAxisOption {
+  type: string | undefined
+  axisLabel: { fontSize: number | undefined; color: string | undefined } | undefined
+}
+
+export type PptdChartOption = {
+  dataset: { source: (string[] | (number | string | null)[])[] }
+  textStyle: { fontFamily: string } | undefined
+  color?: string[]
+  xAxis?: PptdChartAxisOption | PptdChartAxisOption[]
+  yAxis?: PptdChartAxisOption | PptdChartAxisOption[]
+  grid?: { containLabel: boolean; left: number; right: number; top: number; bottom: number }
+  title?: { text: string | undefined; left: 'center' }
+  legend: { show: boolean }
+  series: any[]
+}
 
 /**
  * Builds the ECharts option for a chart element, or null when the config is
  * unusable or a series type is unsupported (caller shows the placeholder).
  */
-export function buildPptdChartOption(element: PptdChart, context: PptdStyleContext): Option | null {
-  const raw = element as unknown as {
-    data?: PptdChartData
-    series?: PptdSeriesConfig[]
-    legend?: boolean | Record<string, unknown>
-    title?: string | { text?: string }
-    dataLabels?: { content?: string }
-    fontFamily?: Parameters<typeof pptdFontFamilyCss>[0]
-    xAxis?: { type?: 'category' | 'value'; label?: { fontSize?: number; color?: string } } | unknown[]
-    yAxis?: { type?: 'category' | 'value'; label?: { fontSize?: number; color?: string } } | unknown[]
-    barWidth?: number
-    barGap?: number
-    categoryGap?: number
-  }
+export function buildPptdChartOption(element: PptdChart, context: PptdStyleContext): PptdChartOption | null {
+  const raw = element as PptdChartRaw
   const data = raw.data
   const seriesList = raw.series
   if (
@@ -133,9 +154,17 @@ export function buildPptdChartOption(element: PptdChart, context: PptdStyleConte
     return null
   }
 
-  const option: Option = {
+  const fontFamily = pptdFontFamilyCss(raw.fontFamily)
+  const option: PptdChartOption = {
     dataset: { source: [data.cols, ...data.rows] },
-    textStyle: pptdFontFamilyCss(raw.fontFamily) ? { fontFamily: pptdFontFamilyCss(raw.fontFamily) } : undefined
+    textStyle: fontFamily ? { fontFamily } : undefined,
+    legend:
+      raw.legend === false
+        ? { show: false }
+        : raw.legend
+          ? { show: true }
+          : { show: seriesList.length > 1 || seriesList.some((s) => s.type === 'pie') },
+    series: []
   }
   const cycle = pptdThemeColorCycle(context)
   if (cycle.length > 0) option.color = cycle
@@ -148,12 +177,9 @@ export function buildPptdChartOption(element: PptdChart, context: PptdStyleConte
     const xColumn = seriesList.find((s) => s.type !== 'pie')?.encode?.x ?? data.cols[0]
     const xIndex = data.cols.indexOf(xColumn ?? '')
     const xIsCategorical = xIndex >= 0 && data.rows.some((row) => typeof row[xIndex] === 'string')
-    const mapAxis = (axis: unknown, inferredType?: 'category'): Option => {
+    const mapAxis = (axis: unknown, inferredType?: 'category'): PptdChartAxisOption => {
       if (Array.isArray(axis)) axis = axis[0]
-      const config = (!axis || typeof axis !== 'object' ? {} : axis) as {
-        type?: string
-        label?: { fontSize?: number; color?: string }
-      }
+      const config = (!axis || typeof axis !== 'object' ? {} : axis) as PptdAxisConfig
       return {
         type: config.type ?? inferredType,
         axisLabel: config.label
@@ -164,7 +190,7 @@ export function buildPptdChartOption(element: PptdChart, context: PptdStyleConte
           : undefined
       }
     }
-    const mapX = (axis: unknown): Option => mapAxis(axis, xIsCategorical ? 'category' : undefined)
+    const mapX = (axis: unknown) => mapAxis(axis, xIsCategorical ? 'category' : undefined)
     option.xAxis = Array.isArray(raw.xAxis) ? raw.xAxis.map(mapX) : mapX(raw.xAxis)
     option.yAxis = Array.isArray(raw.yAxis) ? raw.yAxis.map((a) => mapAxis(a)) : mapAxis(raw.yAxis)
     option.grid = { containLabel: true, left: 8, right: 8, top: 24, bottom: 8 }
@@ -173,13 +199,10 @@ export function buildPptdChartOption(element: PptdChart, context: PptdStyleConte
   if (raw.title) {
     option.title = { text: typeof raw.title === 'string' ? raw.title : raw.title.text, left: 'center' }
   }
-  const hasPie = seriesList.some((s) => s.type === 'pie')
-  option.legend =
-    raw.legend === false ? { show: false } : raw.legend ? { show: true } : { show: seriesList.length > 1 || hasPie }
 
   option.series = seriesList.map((series, index) => {
     const encode = series.encode ?? {}
-    const base: Option = {
+    const base = {
       name: series.name ?? encode.y ?? encode.value,
       xAxisIndex: series.xAxisIndex,
       yAxisIndex: series.yAxisIndex,

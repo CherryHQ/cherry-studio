@@ -7,6 +7,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { TransformStream } from 'node:stream/web'
 
 import { loggerService } from '@logger'
 import { MINI_APP_RESERVED_DIR, MINI_APP_SCHEME } from '@shared/types/miniAppManifest'
@@ -227,22 +228,20 @@ export function createMiniAppProtocolHandler(
       release()
     }
 
-    const body = handle.readableWebStream() as unknown as ReadableStream<Uint8Array>
-    return new Response(
-      body.pipeThrough(
-        // `cancel` is missing from the bundled lib.dom `Transformer` (TS 5.8); Node 24 honours it.
-        new TransformStream({
-          flush: finalize,
-          cancel: finalize
-        } as Transformer<Uint8Array, Uint8Array>)
-      ),
-      {
-        headers: {
-          ...BASE_HEADERS,
-          'content-type': CONTENT_TYPES[path.extname(real).toLowerCase()] ?? 'application/octet-stream',
-          'content-length': String(stat.size)
-        }
-      }
+    const body = handle.readableWebStream().pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        flush: finalize,
+        cancel: finalize
+      })
     )
+    // SAFETY: Node and global web streams share the implementation; DOM typings require a value key
+    // on completed reads, which Node supplies.
+    return new Response(body as typeof body & ReadableStream<Uint8Array>, {
+      headers: {
+        ...BASE_HEADERS,
+        'content-type': CONTENT_TYPES[path.extname(real).toLowerCase()] ?? 'application/octet-stream',
+        'content-length': String(stat.size)
+      }
+    })
   }
 }

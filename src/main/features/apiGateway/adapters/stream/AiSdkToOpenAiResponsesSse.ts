@@ -20,6 +20,7 @@
  */
 
 import type { FinishReason, ProviderMetadata, UIMessageChunk } from 'ai'
+import * as z from 'zod'
 
 import type OpenAI from '@cherrystudio/openai'
 import { loggerService } from '@logger'
@@ -42,6 +43,34 @@ type ResponseStatus = OpenAI.Responses.ResponseStatus
 type ResponseOutputText = OpenAI.Responses.ResponseOutputText
 type ResponseOutputMessage = OpenAI.Responses.ResponseOutputMessage
 type PhasedResponseOutputMessage = ResponseOutputMessage & { phase?: 'commentary' | 'final_answer' }
+
+const outputTextAnnotationSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('file_citation'), file_id: z.string(), filename: z.string(), index: z.number() }),
+  z.object({
+    type: z.literal('url_citation'),
+    url: z.string(),
+    title: z.string(),
+    start_index: z.number(),
+    end_index: z.number()
+  }),
+  z.object({
+    type: z.literal('container_file_citation'),
+    container_id: z.string(),
+    file_id: z.string(),
+    filename: z.string(),
+    start_index: z.number(),
+    end_index: z.number()
+  }),
+  z.object({ type: z.literal('file_path'), file_id: z.string(), index: z.number() })
+])
+
+function parseOutputTextAnnotations(raw: unknown): ResponseOutputText['annotations'] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((entry) => {
+    const parsed = outputTextAnnotationSchema.safeParse(entry)
+    return parsed.success ? [parsed.data] : []
+  })
+}
 
 type ResponseFunctionToolCall = OpenAI.Responses.ResponseFunctionToolCall
 
@@ -411,9 +440,7 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
     this.textItems.delete(id)
     const native = textMetadata(item.ended?.metadata)
     const phase = native?.phase === 'commentary' || native?.phase === 'final_answer' ? native.phase : item.phase
-    const annotations = Array.isArray(native?.annotations)
-      ? (native.annotations as unknown as ResponseOutputText['annotations'])
-      : []
+    const annotations = parseOutputTextAnnotations(native?.annotations)
     const part: ResponseOutputText = { type: 'output_text', text: item.text, annotations }
     const position = { item_id: item.id, output_index: item.outputIndex, content_index: 0 }
     annotations.forEach((annotation, annotation_index) =>

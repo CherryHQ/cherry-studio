@@ -14,12 +14,13 @@ import { IMPORT_LIMITS, type NormalizedMessage, type NormalizedSession, type Ses
 
 export const CODEX_HISTORY_DB = 'thread_history_1.sqlite'
 const stateFile = 'state_5.sqlite'
-interface ThreadMetadata {
-  title: string
-  cwd: string
-  source: string
-  cli_version: string | null
-}
+const ThreadMetadataSchema = z.object({
+  title: z.string().nullish(),
+  cwd: z.string().nullish(),
+  source: z.string().nullish(),
+  cli_version: z.string().nullish()
+})
+type ThreadMetadata = z.infer<typeof ThreadMetadataSchema>
 
 async function metadataFor(history: string, ids: string[]) {
   const metadata = new Map<string, ThreadMetadata>()
@@ -43,8 +44,8 @@ async function metadataFor(history: string, ids: string[]) {
         ' FROM threads WHERE id = ?'
     )
     for (const id of ids) {
-      const row = statement.get(id) as unknown as ThreadMetadata | undefined
-      if (row) metadata.set(id, row)
+      const row = statement.get(id)
+      if (row) metadata.set(id, ThreadMetadataSchema.parse(row))
     }
   })
   return metadata
@@ -114,6 +115,7 @@ function historicalJson(value: unknown) {
   })
 }
 
+// oxlint-disable-next-line quality/no-unsafe-dictionary-type -- External Codex thread_items JSON carries open activity payloads; each branch validates the fields it reads and serializes unknown activities verbatim.
 function itemContent(item: Record<string, unknown>): Pick<NormalizedMessage, 'role' | 'data'> | undefined {
   const parts: MessageData['parts'] = []
   let role: NormalizedMessage['role'] = 'system'
@@ -185,12 +187,12 @@ function itemContent(item: Record<string, unknown>): Pick<NormalizedMessage, 'ro
   return parts.length ? { role, data: { parts } } : undefined
 }
 
-interface ItemRow {
-  item_id: string
-  rollout_ordinal: number
-  created_at_ms: number
-  item_json: string | null
-}
+const ItemRowSchema = z.object({
+  item_id: z.string(),
+  rollout_ordinal: z.number().int(),
+  created_at_ms: z.number(),
+  item_json: z.string().nullable()
+})
 
 // SQLite projects only local items. The source header establishes whether an ancestor range is also visible.
 async function readRootHeader(ref: SessionRef, signal: AbortSignal) {
@@ -257,12 +259,14 @@ export async function readDatabaseSession(ref: SessionRef, signal: AbortSignal):
       `SELECT item_id, rollout_ordinal, created_at_ms, CASE WHEN octet_length(item_json) <= ? THEN item_json END AS item_json
        FROM thread_items WHERE thread_id = ? ORDER BY rollout_ordinal`
     )
-    for (const row of rows.iterate(IMPORT_LIMITS.line, id) as unknown as Iterable<ItemRow>) {
+    for (const raw of rows.iterate(IMPORT_LIMITS.line, id)) {
       signal.throwIfAborted()
+      const row = ItemRowSchema.parse(raw)
       if (row.item_json === null) throw new Error('line_limit')
       session.inputBytes += Buffer.byteLength(row.item_json)
       if (session.inputBytes > IMPORT_LIMITS.session) throw new Error('session_limit')
       hash.update(JSON.stringify([row.item_id, row.rollout_ordinal, row.created_at_ms])).update(row.item_json)
+      // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- External Codex thread_items JSON carries open activity payloads; itemContent validates each supported variant.
       let item: Record<string, unknown>
       try {
         item = object.parse(JSON.parse(row.item_json))
