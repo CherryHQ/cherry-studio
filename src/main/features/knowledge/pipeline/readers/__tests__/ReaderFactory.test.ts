@@ -82,6 +82,9 @@ vi.mock('@vectorstores/readers/json', () => ({
 vi.mock('@vectorstores/readers/markdown', () => ({
   MarkdownReader: class {
     loadData = readerSpies.markdown
+    loadDataAsContent = async (fileContent: Uint8Array) => [
+      { text: Buffer.from(fileContent).toString('utf8'), metadata: {} }
+    ]
   }
 }))
 
