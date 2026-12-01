@@ -1,4 +1,4 @@
-import { Trash2 } from 'lucide-react'
+import { CircleHelp, Trash2 } from 'lucide-react'
 import { type FormEvent, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -11,8 +11,11 @@ import {
   DialogTitle,
   Input,
   Label,
-  Slider
+  NormalTooltip,
+  Slider,
+  usePortalContainer
 } from '@cherrystudio/ui'
+import { removeLocalModel } from '@renderer/hooks/useLocalModel'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { localChatSettingsSchema } from '@shared/data/presets/localLlm'
@@ -24,21 +27,60 @@ interface Props {
   name: string
   capability: LocalModelCapability
   onClose: () => void
-  onRemove: () => Promise<void>
 }
 
 const fields = [
-  { key: 'contextSize', label: 'models.detail.context_window', min: 1, sliderStep: 1, inputStep: 1 },
+  {
+    key: 'contextSize',
+    label: 'models.detail.context_window',
+    help: 'settings.dependencies.localModels.parameters.contextSize',
+    min: 1,
+    sliderStep: 1,
+    inputStep: 1
+  },
+  {
+    key: 'maxInputTokens',
+    label: 'settings.models.add.max_input_tokens.label',
+    help: 'settings.dependencies.localModels.parameters.maxInputTokens',
+    min: 0,
+    sliderStep: 256,
+    inputStep: 1
+  },
+  {
+    key: 'maxOutputTokens',
+    label: 'settings.models.add.max_output_tokens.label',
+    help: 'settings.dependencies.localModels.parameters.maxOutputTokens',
+    min: 0,
+    sliderStep: 128,
+    inputStep: 1
+  },
   {
     key: 'temperature',
     label: 'library.config.basic.temperature',
+    help: 'settings.dependencies.localModels.parameters.temperature',
     min: 0,
     sliderStep: 0.05,
     inputStep: 'any',
     sliderMax: 2
   },
-  { key: 'topK', label: 'library.config.basic.top_k', min: 0, sliderStep: 1, inputStep: 1, sliderMax: 100 },
-  { key: 'topP', label: 'library.config.basic.top_p', min: 0, sliderStep: 0.01, inputStep: 'any', sliderMax: 1 }
+  {
+    key: 'topK',
+    label: 'library.config.basic.top_k',
+    help: 'settings.dependencies.localModels.parameters.topK',
+    min: 0,
+    sliderStep: 1,
+    inputStep: 1,
+    sliderMax: 100
+  },
+  {
+    key: 'topP',
+    label: 'library.config.basic.top_p',
+    help: 'settings.dependencies.localModels.parameters.topP',
+    min: 0,
+    sliderStep: 0.01,
+    inputStep: 'any',
+    sliderMax: 1
+  }
 ] as const
 
 function ParameterSlider({
@@ -53,12 +95,12 @@ function ParameterSlider({
   const { t } = useTranslation()
   const id = useId()
   const label = t(field.label)
+  const dialog = usePortalContainer()
   const [draft, setDraft] = useState(String(initialValue))
   const [sliderMax, setSliderMax] = useState(
     Math.max('sliderMax' in field ? field.sliderMax : contextLimit, initialValue)
   )
-  const limit =
-    field.key === 'contextSize' ? contextLimit : (localChatSettingsSchema.shape[field.key].maxValue ?? undefined)
+  const limit = 'sliderMax' in field ? (localChatSettingsSchema.shape[field.key].maxValue ?? undefined) : contextLimit
   const number = draft === '' ? initialValue : Number(draft)
   const value = Math.max(field.min, Math.min(sliderMax, Number.isFinite(number) ? number : initialValue))
   const useContextSteps = field.key === 'contextSize' && value >= 512
@@ -67,7 +109,22 @@ function ParameterSlider({
   return (
     <div className="grid gap-1">
       <div className="flex items-center justify-between gap-3">
-        <Label htmlFor={id}>{label}</Label>
+        <div className="flex items-center gap-1.5">
+          <Label htmlFor={id}>{label}</Label>
+          <NormalTooltip
+            content={t(field.help)}
+            side="top"
+            align="start"
+            contentProps={{
+              collisionBoundary: dialog,
+              collisionPadding: 12,
+              className: 'max-w-[min(16rem,var(--radix-tooltip-content-available-width))] [overflow-wrap:anywhere]'
+            }}>
+            <button type="button" aria-label={label} className="rounded-sm text-muted-foreground hover:text-foreground">
+              <CircleHelp className="size-3.5" aria-hidden />
+            </button>
+          </NormalTooltip>
+        </div>
         <Input
           id={id}
           className="relative h-7 w-22 px-2 text-center tabular-nums [&::-webkit-inner-spin-button]:absolute [&::-webkit-inner-spin-button]:end-1"
@@ -104,11 +161,16 @@ function ParameterSlider({
   )
 }
 
-export function LocalModelSettingsDialog({ modelId, name, capability, onClose, onRemove }: Props) {
+export function LocalModelSettingsDialog({ modelId, name, capability, onClose }: Props) {
   const { t } = useTranslation()
   const formId = useId()
   const [config, setConfig] = useState<OutputFor<'local_model.get_chat_settings'>>()
-  const [error, setError] = useState<'common.save_failed' | 'settings.dependencies.localModels.settingsLoadFailed'>()
+  const [error, setError] = useState<
+    | 'common.save_failed'
+    | 'settings.dependencies.localModels.settingsLoadFailed'
+    | 'settings.dependencies.localModels.notice.inUse'
+    | 'settings.dependencies.localModels.notice.removeFailed'
+  >()
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -160,8 +222,15 @@ export function LocalModelSettingsDialog({ modelId, name, capability, onClose, o
     })
     if (!confirmed) return
     setBusy(true)
-    await onRemove()
-    onClose()
+    try {
+      const { removed } = await removeLocalModel(modelId)
+      if (removed) onClose()
+      else setError('settings.dependencies.localModels.notice.inUse')
+    } catch {
+      setError('settings.dependencies.localModels.notice.removeFailed')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -175,7 +244,7 @@ export function LocalModelSettingsDialog({ modelId, name, capability, onClose, o
           <DialogTitle>{name}</DialogTitle>
         </DialogHeader>
         {config && (
-          <form id={formId} onSubmit={save} className="grid gap-4">
+          <form id={formId} onSubmit={save} className="grid gap-6">
             {fields.map((field) => (
               <ParameterSlider
                 key={field.key}

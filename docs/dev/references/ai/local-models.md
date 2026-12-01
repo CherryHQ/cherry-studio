@@ -406,7 +406,10 @@ LFM2.5-1.2B-Instruct Q4_K_M, Gemma 4 E4B IT Q4_0, gpt-oss-20b MXFP4, and Qwen3.8
 Settings shows one localized use case per model and the rating as an icon and text. The remaining download size includes missing weights and the selected runtime archives. Before a transfer the installer checks available disk space for both the compressed archives and their extracted contents. On a shared volume it accounts for the archives being discarded before the weights arrive. Choosing a ready chat model opens the agent creation wizard with the local model selected.
 
 The settings button on an installed card opens its controls, including removal. Chat models also
-expose the context window, temperature, Top-K and Top-P. Settings persist per bundle. The next
+expose the context window, input and output token limits, temperature, Top-K and Top-P. Both
+token limits default to zero, which leaves the model without an additional per-request cap.
+An input limit counts the formatted prompt, including history and tool definitions, before generation.
+An output limit caps generation even if the request asks for more tokens. Settings persist per bundle. The next
 request uses the saved defaults, with explicit request sampling options taking precedence.
 Changing the context window creates a new inference context and reuses the resident weights.
 
@@ -415,7 +418,11 @@ The AI SDK side is the `local-llm` provider (`provider/custom/localLlm`), separa
 the bundle id as `modelId`. Rows start **disabled**: the `llm` capability's `syncInstallState`
 enables a row once the bundle is installed and disables it after removal, and
 `LocalModelService` re-syncs from disk at startup. The files on disk remain the install state;
-the row only decides whether the model selector lists the model.
+enabled rows appear in the model selector and under **Local Models** in provider settings.
+The provider appears after the first chat model is installed. Its standard provider header and
+grouped model list support search and filtering. The settings button on each row opens the
+same parameter and removal dialog as the local model card, directly over the provider list.
+Removing the last installed chat model hides the provider.
 
 ## Known limits
 

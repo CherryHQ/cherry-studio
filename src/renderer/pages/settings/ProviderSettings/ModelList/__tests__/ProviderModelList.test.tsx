@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ProviderModelList from '../ProviderModelList'
 
+const { ipcRequest } = vi.hoisted(() => ({ ipcRequest: vi.fn() }))
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: ipcRequest }, useIpcOn: vi.fn() }))
+
 vi.mock('react-i18next', async (importOriginal) => {
   const actual = await importOriginal<object>()
 
@@ -49,7 +52,7 @@ vi.mock('../modelListHealthContext', () => ({
 
 const { modelListGroupMock, modelListStateMock, providerMetaState, searchTextMock } = vi.hoisted(() => ({
   modelListGroupMock: vi.fn(({ groupName }: { groupName: string }) => <div>{groupName}</div>),
-  modelListStateMock: { hasNoModels: false, hasVisibleModels: true },
+  modelListStateMock: { hasNoModels: false, hasVisibleModels: true, editingId: '' },
   providerMetaState: {
     isApiKeyFieldVisible: true,
     provider: { id: 'openai', authOptional: false, apiKeys: [] as Array<{ id: string; isEnabled: boolean }> }
@@ -88,8 +91,8 @@ vi.mock('../useProviderModelList', () => ({
       onDeleteModels: vi.fn()
     },
     editDrawer: {
-      open: false,
-      model: null,
+      open: Boolean(modelListStateMock.editingId),
+      model: modelListStateMock.editingId ? { id: modelListStateMock.editingId } : null,
       onClose: vi.fn()
     }
   })
@@ -100,8 +103,28 @@ describe('ProviderModelList', () => {
     vi.clearAllMocks()
     modelListStateMock.hasNoModels = false
     modelListStateMock.hasVisibleModels = true
+    modelListStateMock.editingId = ''
     providerMetaState.provider = { id: 'openai', authOptional: false, apiKeys: [] }
     searchTextMock.value = ''
+  })
+
+  it('opens the selected local model’s parameter dialog over the provider list', async () => {
+    modelListStateMock.editingId = 'local-llm::lfm2.5-1.2b-q4_k_m'
+    const settings = {
+      contextSize: 8192,
+      maxInputTokens: 2048,
+      maxOutputTokens: 512,
+      temperature: 0.1,
+      topK: 50,
+      topP: 1
+    }
+    ipcRequest.mockResolvedValue({ settings, defaults: settings, maxContextSize: 32768 })
+    render(<ProviderModelList providerId="local-llm" disabled={false} />)
+
+    expect(screen.getByRole('dialog', { name: 'LFM2.5-1.2B-Instruct' })).toBeInTheDocument()
+    expect(await screen.findByRole('spinbutton', { name: 'models.detail.context_window' })).toHaveValue(8192)
+    expect(ipcRequest).toHaveBeenCalledWith('local_model.get_chat_settings', { id: 'lfm2.5-1.2b-q4_k_m' })
+    expect(screen.getByText('settings.models.list_title')).toBeInTheDocument()
   })
 
   it('shows guidance to get models when the provider has no models', () => {

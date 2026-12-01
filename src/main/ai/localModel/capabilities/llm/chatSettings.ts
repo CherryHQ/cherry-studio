@@ -8,20 +8,31 @@ import { getModelBundle } from '../../catalog/catalog'
 
 const key = 'feature.local_model.chat_settings'
 
+function fitsModel(settings: LocalChatSettings, contextWindow: number): boolean {
+  return Math.max(settings.contextSize, settings.maxInputTokens, settings.maxOutputTokens) <= contextWindow
+}
+
 export function getLocalChatSettings(id: LocalModelBundleId) {
   const runtime = getModelBundle(id).runtime?.chat
   const model = LOCAL_LLM_MODELS.find((entry) => entry.bundleId === id)
   if (!runtime || !model) throw new Error(`${id} is not a local chat model`)
   const { temperature, topK, topP } = runtime.sampling
-  const defaults = { contextSize: runtime.maxContextSize, temperature, topK, topP }
+  const defaults = {
+    contextSize: runtime.maxContextSize,
+    maxInputTokens: 0,
+    maxOutputTokens: 0,
+    temperature,
+    topK,
+    topP
+  }
   const stored = localChatSettingsSchema.safeParse(application.get('PreferenceService').get(key)?.[id])
-  const settings = stored.success && stored.data.contextSize <= model.contextWindow ? stored.data : defaults
+  const settings = stored.success && fitsModel(stored.data, model.contextWindow) ? stored.data : defaults
   return { settings, defaults, maxContextSize: model.contextWindow }
 }
 
 export async function setLocalChatSettings(id: LocalModelBundleId, settings: LocalChatSettings): Promise<void> {
   const { defaults, maxContextSize } = getLocalChatSettings(id)
-  if (settings.contextSize > maxContextSize) throw new RangeError('Context size exceeds the local model limit')
+  if (!fitsModel(settings, maxContextSize)) throw new RangeError('Token limit exceeds the native context window')
   const preferences = application.get('PreferenceService')
   const all = { ...preferences.get(key) }
   if (isEqual(settings, defaults)) delete all[id]

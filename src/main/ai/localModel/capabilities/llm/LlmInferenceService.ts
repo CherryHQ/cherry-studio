@@ -62,9 +62,14 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
         const modelDir = localModelStorageService.resolveInstalledDir(bundle)
         if (!modelDir || !bundle.requires.every((id) => localModelStorageService.isArtifactReady(id)))
           throw new Error(t('local_model.errors.chat_not_downloaded'))
-        const { contextSize, ...sampling } = getLocalChatSettings(modelId).settings
+        const { contextSize, maxInputTokens, maxOutputTokens, ...sampling } = getLocalChatSettings(modelId).settings
         return {
           ...input,
+          maxInputTokens: maxInputTokens || undefined,
+          maxOutputTokens:
+            maxOutputTokens > 0
+              ? Math.min(input.maxOutputTokens ?? maxOutputTokens, maxOutputTokens)
+              : input.maxOutputTokens,
           modelPath: path.join(modelDir, bundleFile(bundle, 'weights').relPath),
           runtime: { ...runtime, maxContextSize: contextSize, sampling: { ...runtime.sampling, ...sampling } }
         }

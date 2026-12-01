@@ -5,6 +5,20 @@ import { getLocalChatSettings, setLocalChatSettings } from '../chatSettings'
 
 beforeEach(() => MockMainPreferenceServiceUtils.resetMocks())
 
+it('preserves older preferences and applies independent token limits only to the selected model', async () => {
+  const id = 'lfm2.5-1.2b-q4_k_m'
+  const legacy = { contextSize: 8192, temperature: 0.4, topK: 16, topP: 0.8 }
+  MockMainPreferenceServiceUtils.setMultiplePreferenceValues({ 'feature.local_model.chat_settings': { [id]: legacy } })
+  expect(getLocalChatSettings(id).settings).toEqual({ ...legacy, maxInputTokens: 0, maxOutputTokens: 0 })
+  const settings = { ...legacy, maxInputTokens: 1024, maxOutputTokens: 64 }
+  await setLocalChatSettings(id, settings)
+  expect(getLocalChatSettings(id).settings).toEqual(settings)
+  for (const field of ['maxInputTokens', 'maxOutputTokens']) {
+    await expect(setLocalChatSettings(id, { ...settings, [field]: 32769 })).rejects.toThrow(RangeError)
+  }
+  expect(getLocalChatSettings('qwen3.5-4b-q4_k_m').settings).toMatchObject({ maxInputTokens: 0, maxOutputTokens: 0 })
+})
+
 it.each([
   ['qwen3.5-4b-q4_k_m', 262_144],
   ['qwen3.5-9b-q4_k_m', 262_144],

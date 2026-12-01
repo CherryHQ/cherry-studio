@@ -1,6 +1,9 @@
 import type React from 'react'
 import { useCallback, useEffect, useState } from 'react'
 
+import { LocalModelSettingsDialog } from '@renderer/pages/settings/DependenciesSettings/LocalModelSettingsDialog'
+import { LOCAL_LLM_MODELS, LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
+
 import { useProviderMeta } from '../hooks/providerSetting/useProviderMeta'
 import { modelListClasses } from '../primitives/ProviderSettingsPrimitives'
 import { EditModelDrawer } from './ModelDrawer'
@@ -29,6 +32,12 @@ const ProviderModelList: React.FC<ProviderModelListProps> = ({
     disabled
   })
   const providerMeta = useProviderMeta(providerId)
+  const isLocalProvider = providerId === LOCAL_LLM_PROVIDER_ID
+  const editingModel = modelList.editDrawer.model
+  const localModel =
+    isLocalProvider && editingModel
+      ? LOCAL_LLM_MODELS.find(({ bundleId }) => localLlmUniqueModelId(bundleId) === editingModel.id)
+      : undefined
   const showContinueApiSetup =
     providerMeta.isApiKeyFieldVisible &&
     providerMeta.provider?.authOptional !== true &&
@@ -72,8 +81,8 @@ const ProviderModelList: React.FC<ProviderModelListProps> = ({
           failedModelCount={modelList.header.failedModelCount}
           groupsExpanded={groupExpansionCommand.expanded}
           onToggleGroupsExpanded={toggleGroupsExpanded}
-          docsWebsite={providerMeta.docsWebsite}
-          modelsWebsite={providerMeta.modelsWebsite}
+          docsWebsite={isLocalProvider ? undefined : providerMeta.docsWebsite}
+          modelsWebsite={isLocalProvider ? undefined : providerMeta.modelsWebsite}
           actions={actions?.({
             disabled: toolbarDisabled,
             hasVisibleModels: modelList.header.hasVisibleModels
@@ -90,19 +99,30 @@ const ProviderModelList: React.FC<ProviderModelListProps> = ({
           pendingModelIds={modelList.sections.pendingModelIds}
           defaultModelIds={modelList.sections.defaultModelIds}
           onEditModel={modelList.sections.onEditModel}
-          onDeleteModel={modelList.sections.onDeleteModel}
-          onDeleteModels={modelList.sections.onDeleteModels}
+          onDeleteModel={isLocalProvider ? undefined : modelList.sections.onDeleteModel}
+          onDeleteModels={isLocalProvider ? undefined : modelList.sections.onDeleteModels}
           bulkActionDisabled={toolbarDisabled}
           expansionCommand={groupExpansionCommand}
           onContinueApiSetup={showContinueApiSetup ? onContinueApiSetup : undefined}
         />
       </div>
-      <EditModelDrawer
-        providerId={providerId}
-        open={modelList.editDrawer.open}
-        model={modelList.editDrawer.model}
-        onClose={modelList.editDrawer.onClose}
-      />
+      {localModel && (
+        <LocalModelSettingsDialog
+          key={localModel.bundleId}
+          modelId={localModel.bundleId}
+          name={localModel.name}
+          capability="llm"
+          onClose={modelList.editDrawer.onClose}
+        />
+      )}
+      {!isLocalProvider && (
+        <EditModelDrawer
+          providerId={providerId}
+          open={modelList.editDrawer.open}
+          model={modelList.editDrawer.model}
+          onClose={modelList.editDrawer.onClose}
+        />
+      )}
     </>
   )
 }

@@ -208,6 +208,18 @@ describe('ProviderList', () => {
     )
   })
 
+  it('shows the local provider when a chat model is installed and hides it after the last removal', () => {
+    useProvidersMock.mockReturnValue({
+      providers: [{ id: 'local-llm', presetProviderId: 'local-llm', name: 'Local Models', isEnabled: true }]
+    })
+    const view = render(<ProviderList onSelectProvider={vi.fn()} />)
+    expect(screen.queryByText('Local Models')).not.toBeInTheDocument()
+    view.rerender(<ProviderList hasInstalledLocalModels onSelectProvider={vi.fn()} />)
+    expect(screen.getByText('Local Models')).toBeInTheDocument()
+    view.rerender(<ProviderList onSelectProvider={vi.fn()} />)
+    expect(screen.queryByText('Local Models')).not.toBeInTheDocument()
+  })
+
   it('loads the provider editor only when the user opens it', async () => {
     const user = userEvent.setup()
 

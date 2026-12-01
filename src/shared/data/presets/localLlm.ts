@@ -15,6 +15,8 @@ export const LOCAL_LLM_PROVIDER_NAME = 'Local Models' as const
 
 export const localChatSettingsSchema = z.object({
   contextSize: z.int32().positive(),
+  maxInputTokens: z.int32().nonnegative().default(0),
+  maxOutputTokens: z.int32().nonnegative().default(0),
   temperature: z.number().nonnegative(),
   topK: z.int32().nonnegative(),
   topP: z.number().min(0).max(1)

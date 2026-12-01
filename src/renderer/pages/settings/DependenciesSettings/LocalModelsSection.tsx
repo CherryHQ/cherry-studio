@@ -80,9 +80,7 @@ const CARD_NOTICE_KEYS = {
   downloadFailed: 'settings.dependencies.localModels.notice.downloadFailed',
   insufficientDisk: 'backup.error.disk_full',
   incompleteCache: 'settings.dependencies.localModels.notice.incompleteCache',
-  missingRuntime: 'settings.dependencies.localModels.notice.missingRuntime',
-  removeFailed: 'settings.dependencies.localModels.notice.removeFailed',
-  inUse: 'settings.dependencies.localModels.notice.inUse'
+  missingRuntime: 'settings.dependencies.localModels.notice.missingRuntime'
 } as const
 
 type CardNotice = keyof typeof CARD_NOTICE_KEYS
@@ -166,13 +164,10 @@ const MODEL_CARDS = {
 function useLocalModelCard(id: LocalModelBundleId, onCreateAgent?: (modelId: UniqueModelId) => void) {
   const localModel = useLocalModel(id)
   const [notice, setNotice] = useState<CardNotice | null>(null)
-  const mountedRef = useRef(true)
   const deploying = useRef<AbortController | null>(null)
 
   useEffect(() => {
-    mountedRef.current = true
     return () => {
-      mountedRef.current = false
       deploying.current?.abort()
       deploying.current = null
     }
@@ -207,17 +202,6 @@ function useLocalModelCard(id: LocalModelBundleId, onCreateAgent?: (modelId: Uni
     }
   }
 
-  const remove = async () => {
-    setNotice(null)
-    try {
-      const { removed } = await localModel.remove()
-      if (!mountedRef.current) return
-      if (!removed) setNotice('inUse')
-    } catch {
-      if (mountedRef.current) setNotice('removeFailed')
-    }
-  }
-
   return {
     ...localModel,
     cancel: () => {
@@ -235,8 +219,7 @@ function useLocalModelCard(id: LocalModelBundleId, onCreateAgent?: (modelId: Uni
             : localModel.hintCode === 'missing_shared_runtime'
               ? 'missingRuntime'
               : null)),
-    download,
-    remove
+    download
   }
 }
 
@@ -251,7 +234,7 @@ interface ModelCardProps extends ListedModel {
 const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange, onCreateAgent }) => {
   const { t } = useTranslation()
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const { status, percent, remainingDownloadBytes, notice, download, cancel, remove } = useLocalModelCard(
+  const { status, percent, remainingDownloadBytes, notice, download, cancel } = useLocalModelCard(
     id,
     capability === 'llm' ? onCreateAgent : undefined
   )
@@ -338,15 +321,11 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange,
             name={name}
             capability={capability}
             onClose={() => setSettingsOpen(false)}
-            onRemove={remove}
           />
         )}
       </div>
-      {notice && (
-        <p className={cn('mt-2 text-xs leading-4', notice === 'inUse' ? 'text-muted-foreground' : 'text-destructive')}>
-          {t(CARD_NOTICE_KEYS[notice])}
-        </p>
-      )}
+
+      {notice && <p className="mt-2 text-xs leading-4 text-destructive">{t(CARD_NOTICE_KEYS[notice])}</p>}
 
       {downloading && (
         <div className="mt-3 space-y-1.5">

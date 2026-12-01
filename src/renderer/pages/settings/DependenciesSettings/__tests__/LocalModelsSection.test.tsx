@@ -88,7 +88,7 @@ describe('LocalModelsSection', () => {
 
   it('opens settings for the installed model and saves its sampling and context values without removing it', async () => {
     const id = 'qwen3.5-4b-q4_k_m'
-    const defaults = { contextSize: 65536, temperature: 1, topK: 20, topP: 0.95 }
+    const defaults = { contextSize: 65536, maxInputTokens: 0, maxOutputTokens: 0, temperature: 1, topK: 20, topP: 0.95 }
     mockRequest.mockImplementation(async (route) => {
       if (route === 'local_model.list') return { models: [{ id, capability: 'llm' }] }
       if (route === 'local_model.get_chat_settings') return { defaults, settings: defaults, maxContextSize: 262_144 }
@@ -100,7 +100,13 @@ describe('LocalModelsSection', () => {
     await user.click(await screen.findByRole('button', { name: /common.settings/ }))
     const dialog = within(await screen.findByRole('dialog'))
     const context = await dialog.findByRole('spinbutton', { name: 'models.detail.context_window' })
-    expect(dialog.getAllByRole('slider')).toHaveLength(4)
+    expect(dialog.getAllByRole('slider')).toHaveLength(6)
+    const help = dialog.getByRole('button', { name: 'models.detail.context_window' })
+    await user.hover(help)
+    expect(await dialog.findByRole('tooltip')).toHaveTextContent(
+      'settings.dependencies.localModels.parameters.contextSize'
+    )
+    await user.click(context)
     await user.clear(context)
     await user.type(context, '131072')
     const contextSlider = dialog.getByRole('slider', { name: 'models.detail.context_window' })
@@ -110,6 +116,13 @@ describe('LocalModelsSection', () => {
     contextSlider.focus()
     await user.keyboard('{ArrowRight}')
     expect(context).toHaveValue(131584)
+    const inputLimit = dialog.getByRole('spinbutton', { name: 'settings.models.add.max_input_tokens.label' })
+    await user.clear(inputLimit)
+    await user.type(inputLimit, '4096')
+    const outputSlider = dialog.getByRole('slider', { name: 'settings.models.add.max_output_tokens.label' })
+    outputSlider.focus()
+    await user.keyboard('{Home}{ArrowRight}')
+    expect(dialog.getByRole('spinbutton', { name: 'settings.models.add.max_output_tokens.label' })).toHaveValue(128)
     const topK = dialog.getByRole('spinbutton', { name: 'library.config.basic.top_k' })
     await user.clear(topK)
     await user.type(topK, '250')
@@ -122,7 +135,14 @@ describe('LocalModelsSection', () => {
     await user.click(dialog.getByRole('button', { name: 'common.save' }))
     expect(mockRequest).toHaveBeenCalledWith('local_model.set_chat_settings', {
       id,
-      settings: { ...defaults, contextSize: 131584, temperature: 0.05, topK: 250 }
+      settings: {
+        ...defaults,
+        contextSize: 131584,
+        maxInputTokens: 4096,
+        maxOutputTokens: 128,
+        temperature: 0.05,
+        topK: 250
+      }
     })
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.remove', { id })
   })

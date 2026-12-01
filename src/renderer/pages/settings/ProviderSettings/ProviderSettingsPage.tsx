@@ -5,9 +5,11 @@ import { useTranslation } from 'react-i18next'
 
 import { Alert, Button, Spinner } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
+import { useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import type { AppRouter } from '@renderer/types/router'
 import { isProviderSettingsListVisibleProvider } from '@renderer/utils/providerSettings'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Provider } from '@shared/data/types/provider'
 
 import type { ProviderApiSetupInitialStep } from './ConnectionSettings/ProviderApiSetupDialog'
@@ -22,9 +24,10 @@ interface PendingApiSetup {
 
 interface ProviderSettingsContentProps {
   rawProviders: Provider[]
+  hasInstalledLocalModels: boolean
 }
 
-function ProviderSettingsContent({ rawProviders }: ProviderSettingsContentProps) {
+function ProviderSettingsContent({ rawProviders, hasInstalledLocalModels }: ProviderSettingsContentProps) {
   const search = useSearch<AppRouter, undefined, false>({ strict: false })
   const navigate = useNavigate()
   const [lastSelectedProviderId, setLastSelectedProviderId] = usePersistCache(
@@ -37,7 +40,10 @@ function ProviderSettingsContent({ rawProviders }: ProviderSettingsContentProps)
   const setLastSelectedProviderIdRef = useRef(setLastSelectedProviderId)
 
   const providers = useMemo(() => (Array.isArray(rawProviders) ? rawProviders : []), [rawProviders])
-  const visibleProviders = useMemo(() => providers.filter(isProviderSettingsListVisibleProvider), [providers])
+  const visibleProviders = useMemo(
+    () => providers.filter((provider) => isProviderSettingsListVisibleProvider(provider, hasInstalledLocalModels)),
+    [providers, hasInstalledLocalModels]
+  )
   const filterModeHint = search.filter === 'agent' ? 'agent' : undefined
 
   useEffect(() => {
@@ -118,6 +124,7 @@ function ProviderSettingsContent({ rawProviders }: ProviderSettingsContentProps)
   return (
     <div className="relative flex h-full min-h-0 w-full min-w-0 overflow-hidden">
       <ProviderList
+        hasInstalledLocalModels={hasInstalledLocalModels}
         selectedProviderId={selectedProviderId}
         filterModeHint={filterModeHint}
         onSelectProvider={setSelectedProviderId}
@@ -140,6 +147,10 @@ function ProviderSettingsContent({ rawProviders }: ProviderSettingsContentProps)
 export default function ProviderSettingsPage() {
   const { t } = useTranslation()
   const { providers, hasLoaded, isLoading, error, refetch } = useProviders()
+  const { models: installedLocalModels, isLoading: isLoadingLocalModels } = useModels({
+    providerId: LOCAL_LLM_PROVIDER_ID,
+    enabled: true
+  })
 
   if (error && !hasLoaded) {
     return (
@@ -160,7 +171,7 @@ export default function ProviderSettingsPage() {
     )
   }
 
-  if (isLoading) {
+  if (isLoading || isLoadingLocalModels) {
     return (
       <div className="flex h-full w-full items-center justify-center p-6">
         <Spinner text={t('common.loading')} />
@@ -168,5 +179,5 @@ export default function ProviderSettingsPage() {
     )
   }
 
-  return <ProviderSettingsContent rawProviders={providers} />
+  return <ProviderSettingsContent rawProviders={providers} hasInstalledLocalModels={installedLocalModels.length > 0} />
 }

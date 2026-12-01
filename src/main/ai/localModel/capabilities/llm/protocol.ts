@@ -43,7 +43,7 @@ export interface LlmGenerateResult {
 export type LlmInferenceContract = {
   methods: {
     generate: UtilityProcessMethod<
-      LlmGenerateInput & { modelPath: string; runtime: ChatModelRuntime },
+      LlmGenerateInput & { modelPath: string; runtime: ChatModelRuntime; maxInputTokens?: number },
       LlmGenerateResult,
       LlmGenerateEvent
     >

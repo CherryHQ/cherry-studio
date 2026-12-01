@@ -139,10 +139,8 @@ export function isContextOverflow(error: unknown): boolean {
   )
 }
 
-function contextOverflowError(contextSize: number): Error {
-  return Object.assign(new Error(`Prompt is too long for this local model's ${contextSize}-token context window`), {
-    code: LLM_CONTEXT_OVERFLOW
-  })
+function contextOverflowError(message: string): Error {
+  return Object.assign(new Error(message), { code: LLM_CONTEXT_OVERFLOW })
 }
 
 export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
@@ -159,10 +157,24 @@ export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
       let functionParams = ''
       let textStarted = false
       try {
-        const result = await chat.generateResponse(toChatHistory(input.messages), {
+        const history = toChatHistory(input.messages)
+        const functions = toFunctions(input.tools)
+        if (input.maxInputTokens) {
+          const { contextText } = chat.chatWrapper.generateContextState({
+            chatHistory: history,
+            availableFunctions: functions
+          })
+          const count = contextText.tokenize(sequence.model.tokenizer).length
+          if (count > input.maxInputTokens) {
+            throw contextOverflowError(
+              `Prompt contains ${count} tokens and exceeds the configured input limit of ${input.maxInputTokens}`
+            )
+          }
+        }
+        const result = await chat.generateResponse(history, {
           signal,
           stopOnAbortSignal: true,
-          functions: toFunctions(input.tools),
+          functions,
           budgets: input.thinking ? undefined : { thoughtTokens: 0 },
           maxTokens: input.maxOutputTokens,
           temperature: sampling.temperature,
@@ -199,7 +211,11 @@ export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
           usage: { inputTokens: sequence.contextTokens.length - outputTokens, outputTokens }
         }
       } catch (error) {
-        throw isContextOverflow(error) ? contextOverflowError(sequence.contextSize) : error
+        throw isContextOverflow(error)
+          ? contextOverflowError(
+              `Prompt is too long for this local model's ${sequence.contextSize}-token context window`
+            )
+          : error
       } finally {
         chat.dispose({ disposeSequence: false })
       }
