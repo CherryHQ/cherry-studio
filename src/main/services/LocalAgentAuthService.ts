@@ -34,6 +34,9 @@ const AVAILABLE_COOLDOWN_MS = 5 * 60_000
 const NEGATIVE_CACHE_TTL_MS = 30 * 60_000
 const FAILURE_BACKOFF_BASE_MS = 30_000
 const FAILURE_BACKOFF_MAX_MS = 15 * 60_000
+const STARTUP_PREWARM_DELAY_MS = 2_000
+const STARTUP_PREWARM_CONCURRENCY = 2
+const PREWARM_CACHE_KEY = 'local_agent.subscription_usage.prewarm_agents' as const
 
 type AvailableSubscriptionUsage = Extract<SubscriptionUsageResult, { status: 'available' }>
 type CachedSubscriptionUsage = {
@@ -97,6 +100,26 @@ export class LocalAgentAuthService extends BaseService {
   private readonly accountGenerations = new Map<string, number>()
   private readonly agentGenerations = new Map<string, number>()
   private readonly pending = new Map<string, AuthAttempt>()
+
+  protected override onReady(): void {
+    const runtimeService = application.get('AgentSessionRuntimeService')
+    if (runtimeService?.onTurnTerminal) {
+      this.registerDisposable(
+        runtimeService.onTurnTerminal((event) => {
+          if (event.boundary !== 'turn') return
+          const session = agentSessionService.getById(event.sessionId)
+          if (!session?.agentId) return
+          this.prewarmSubscriptionUsage(session.agentId, event.sessionId)
+        })
+      )
+    }
+
+    const startupTimer = setTimeout(() => {
+      void this.runStartupPrewarm().catch(() => {})
+    }, STARTUP_PREWARM_DELAY_MS)
+    startupTimer.unref?.()
+    this.registerDisposable(() => clearTimeout(startupTimer))
+  }
 
   async authenticate(
     requestId: string,
@@ -261,6 +284,94 @@ export class LocalAgentAuthService extends BaseService {
     }
   }
 
+  prewarmSubscriptionUsage(agentId: string, sessionId?: string): void {
+    if (this.shutdown.signal.aborted) return
+    void this.readSubscriptionUsage(agentId, sessionId).catch(() => {})
+  }
+
+  onLocalAgentEnabled(agentId: string): void {
+    this.invalidateAgentSubscriptionUsage(agentId)
+    if (!agentService.agentExists(agentId)) return
+    const saved = agentProviderService.getBinding(agentId)
+    const config = saved && resolveLocalAgentCredentials(saved)
+    if (!config || !config.enabled || config.sourceModelViaGateway) return
+    this.prewarmSubscriptionUsage(agentId)
+  }
+
+  onLocalAgentDisabled(agentId: string): void {
+    this.invalidateAgentSubscriptionUsage(agentId)
+    this.unmarkPrewarmAgent(agentId)
+    this.broadcastSubscriptionUsage(agentId, { status: 'unsupported' })
+  }
+
+  private readPrewarmAgents(): Record<string, number> {
+    return application.get('CacheService')?.getPersist?.(PREWARM_CACHE_KEY) ?? {}
+  }
+
+  private writePrewarmAgents(entries: Record<string, number>): void {
+    application.get('CacheService')?.setPersist?.(PREWARM_CACHE_KEY, entries)
+  }
+
+  private markPrewarmAgent(agentId: string, observedAt: number): void {
+    const current = this.readPrewarmAgents()
+    this.writePrewarmAgents({ ...current, [agentId]: observedAt })
+  }
+
+  private unmarkPrewarmAgent(agentId: string): void {
+    const current = this.readPrewarmAgents()
+    if (!Object.hasOwn(current, agentId)) return
+    const next = { ...current }
+    delete next[agentId]
+    this.writePrewarmAgents(next)
+  }
+
+  private broadcastSubscriptionUsage(agentId: string, usage: SubscriptionUsageResult): void {
+    application.get('IpcApiService')?.broadcast?.('ai.local_agents.subscription_usage_updated', {
+      agentId,
+      usage
+    })
+  }
+
+  private async runStartupPrewarm(): Promise<void> {
+    if (this.shutdown.signal.aborted) return
+    const prewarmAgents = this.readPrewarmAgents()
+    const candidateIds = Object.keys(prewarmAgents)
+    if (!candidateIds.length) return
+
+    const eligibleIds: string[] = []
+    const staleIds: string[] = []
+    for (const agentId of candidateIds) {
+      if (!agentService.agentExists(agentId)) {
+        staleIds.push(agentId)
+        continue
+      }
+      const saved = agentProviderService.getBinding(agentId)
+      const config = saved && resolveLocalAgentCredentials(saved)
+      if (config && config.enabled && !config.sourceModelViaGateway) {
+        eligibleIds.push(agentId)
+      } else {
+        staleIds.push(agentId)
+      }
+    }
+
+    if (staleIds.length) {
+      const next = { ...prewarmAgents }
+      for (const staleId of staleIds) delete next[staleId]
+      this.writePrewarmAgents(next)
+    }
+
+    let nextIndex = 0
+    const workerCount = Math.min(STARTUP_PREWARM_CONCURRENCY, eligibleIds.length)
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (!this.shutdown.signal.aborted && nextIndex < eligibleIds.length) {
+          const id = eligibleIds[nextIndex++]
+          await this.readSubscriptionUsage(id).catch(() => {})
+        }
+      })
+    )
+  }
+
   private async run(
     senderId: WindowId | null,
     requestId: string,
@@ -410,6 +521,8 @@ export class LocalAgentAuthService extends BaseService {
           expiresAt: settledAt + AVAILABLE_COOLDOWN_MS,
           failureStreak: 0
         })
+        this.markPrewarmAgent(agentId, settledAt)
+        this.broadcastSubscriptionUsage(agentId, result)
         return result
       }
       if (result.status === 'unsupported' || result.status === 'signed-out') {
@@ -421,6 +534,8 @@ export class LocalAgentAuthService extends BaseService {
           expiresAt: settledAt + NEGATIVE_CACHE_TTL_MS,
           failureStreak: 0
         })
+        this.unmarkPrewarmAgent(agentId)
+        if (previous?.lastAvailable) this.broadcastSubscriptionUsage(agentId, result)
         return result
       }
       const failureStreak = (previous?.failureStreak ?? 0) + 1
