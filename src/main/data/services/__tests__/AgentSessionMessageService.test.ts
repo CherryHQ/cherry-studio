@@ -3620,6 +3620,18 @@ describe('AgentSessionMessageService', () => {
     expect(result.items[0].snippet).toContain('unique needle')
   })
 
+  it.each(['équipe', 'é', 'İstanbul', 'ΟΣ', 'თბილისი'])('finds Unicode text in a session message for %s', (q) => {
+    const text = 'Équipe produit · İstanbul · ΚΟΣΜΟΣ · ᲗᲑᲘᲚᲘᲡᲘ'
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: { id: USER_MESSAGE_ID, role: 'user', data: { parts: [{ type: 'text', text }] } }
+    })
+
+    expect(agentSessionMessageService.search({ q }).items).toMatchObject([
+      { messageId: USER_MESSAGE_ID, snippet: text }
+    ])
+  })
+
   it('matches extracted text instead of serialized JSON escapes', async () => {
     await seedSession({
       id: 'session-escaped',
