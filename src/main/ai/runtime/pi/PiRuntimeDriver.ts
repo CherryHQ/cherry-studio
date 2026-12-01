@@ -1,19 +1,25 @@
 import path from 'node:path'
 
 import { application } from '@application'
+import { runtimeId } from '@cherrystudio/agent-runtime'
+import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { loggerService } from '@logger'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { prepareAgentSessionWorkspaceDirectory } from '@main/ai/runtime/agentSessionWorkspace'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { isUniqueModelId } from '@shared/data/types/model'
 
 import { listEntries, reclaimStale } from '../orphanSessionReclaim'
 import type { AgentRuntimeConnectInput, AgentSessionRuntimeDriver, OrphanSessionReclaimOptions } from '../types'
 import { classifyPiFailure } from './failureFacts'
 import { PiForkCheckpointSchema } from './forkCheckpoint'
+import { ensureImportedSessionHistory } from './importedSessionHistory'
+import { piCommandCapabilities } from './piCommandCatalog'
 import { forkPiSession } from './piFork'
 import { PiRuntimeConnection } from './PiRuntimeConnection'
+import { resolveResumeTokenSessionFile } from './piSessionFile'
 import { ensureRetiredSessionHistory, migrateRetiredSessionHistories } from './retiredSessionHistory'
 import { piWorkspaceRelocation } from './workspaceRelocation'
 
@@ -22,13 +28,25 @@ const logger = loggerService.withContext('PiRuntimeDriver')
 export class PiRuntimeDriver implements AgentSessionRuntimeDriver {
   readonly workspaceRelocation = piWorkspaceRelocation
   readonly type = 'pi'
+  readonly commands = piCommandCapabilities
   readonly fork = forkPiSession
   isForkCheckpoint(value: unknown): boolean {
     return PiForkCheckpointSchema.safeParse(value).success
   }
   readonly recoverSessions = migrateRetiredSessionHistories
 
+  async readGoalStatus(context: AgentSessionContextRow) {
+    const thread = context.nativeThreadId
+    if (!thread) return null
+    const file = resolveResumeTokenSessionFile(thread, application.getPath('feature.agents.pi.sessions'))
+    if (!file) return null
+    const { readPiGoalStatus } = await import('@cherrystudio/agent-runtime-pi')
+    const goal = await readPiGoalStatus(file, runtimeId(thread))
+    return goal && { ...goal, armed: false }
+  }
+
   async validateSession(session: AgentSessionEntity, opts?: { headless?: boolean }): Promise<void> {
+    await ensureImportedSessionHistory(session.id)
     await ensureRetiredSessionHistory(session.id)
     const cwd = session.workspace?.path
     if (!cwd) {
@@ -48,6 +66,8 @@ export class PiRuntimeDriver implements AgentSessionRuntimeDriver {
   }
 
   async connect(input: AgentRuntimeConnectInput) {
+    if (!isUniqueModelId(input.modelId)) throw new Error('Provider model required')
+    await ensureImportedSessionHistory(input.sessionId)
     await ensureRetiredSessionHistory(input.sessionId)
     const connection = new PiRuntimeConnection(input)
     try {

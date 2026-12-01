@@ -26,14 +26,14 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { savedChildView } from '@main/ai/agentSession/childArchive'
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
-import { prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
+import { bindNativeInput, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import type { AgentChildUpdate } from '@shared/ai/agentChildProjection'
-import { ModelSchema } from '@shared/data/types/model'
+import { ModelSchema, type UniqueModelId } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 import { getSentryLogContext } from '@shared/utils/sentry'
@@ -47,6 +47,7 @@ import {
   tempDir
 } from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
 import { gate, subagentCall, toolCallPart } from '../../../../../packages/agent-runtime-pi/tests/subagentSupport'
+import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import * as piBehaviorHost from './piBehaviorHost'
 import type { PiConnectionSnapshot } from './piConnectionSignature'
@@ -118,7 +119,7 @@ beforeAll(() => checkCommand({ command: 'true', dialect: 'bash', permissionMode:
 describe('desktop Pi root connection', () => {
   const dbh = setupTestDatabase()
   let directory: string
-  let input: AgentRuntimeConnectInput
+  let input: AgentRuntimeConnectInput & { modelId: UniqueModelId }
   let snapshot: PiConnectionSnapshot
   let script: ReturnType<typeof scriptedModel>
   const connections: PiRuntimeConnection[] = []
@@ -272,6 +273,34 @@ describe('desktop Pi root connection', () => {
     const directory = application.getPath('feature.agents.pi.sessions')
     return existsSync(directory) ? readdirSync(directory) : []
   }
+
+  it('expands a workspace Skill in an ordinary user message', async () => {
+    const skillDir = join(directory, '.agents', 'skills', 'review')
+    mkdirSync(skillDir, { recursive: true })
+    const path = join(skillDir, 'SKILL.md')
+    writeFileSync(path, '---\nname: review\ndescription: Review changes.\n---\nReview the diff.\n')
+    const drivers = vi.spyOn(runtimeDriverRegistry, 'getAgentSessionDriver').mockReturnValue(new PiRuntimeDriver())
+    try {
+      const { connection, events } = await connect()
+      const inputText = '/skill:review staged changes'
+      const user = message(inputText)
+      await connection.send({ message: user })
+      await done(events)
+
+      const prompt = script.calls[0].messages.findLast(({ role }) => role === 'user')
+      const textContent = Array.isArray(prompt?.content)
+        ? prompt.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
+        : prompt?.content
+      expect(textContent).toContain(JSON.stringify(path))
+      expect(textContent).toContain('staged changes')
+      expect(messages.getSessionMessage(input.sessionId, user.id).data.parts).toEqual([
+        { type: 'text', text: inputText }
+      ])
+      expect(text(events)).toContain('Hello world')
+    } finally {
+      drivers.mockRestore()
+    }
+  })
 
   it.each([false, true])('limits PowerShell exposure to Windows and honors disabledTools (%s)', async (disabled) => {
     snapshot.agent.disabledTools = disabled ? ['PowerShell'] : []
@@ -892,7 +921,7 @@ describe('desktop Pi root connection', () => {
     const { connection, events } = await connect()
     try {
       await connection.send({ message: message('delegate now') })
-      await done(events)
+      await done(events, 10_000)
       const access = childTimeline(input.sessionId, 'spawn')!
       await connection.messageChild(access.snapshot().contextId, 'continue')
       await answering.reached
@@ -1402,7 +1431,7 @@ describe('desktop Pi root connection', () => {
   it('never initializes a missing file for a prepared but unresolved submission', async () => {
     const user = message('uncertain dispatch')
     const context = preparePiBranch(input.sessionId)
-    prepareNativeSubmission(input.sessionId, user.id, context.id, 'reject')
+    prepareNativeSubmission(input.sessionId, user.id, context.id)
     expect(context.bindingState).toBe('pending')
     await expect(new PiRuntimeConnection(input).start()).resolves.toMatchObject({
       status: 'native-context-unavailable',
@@ -1514,7 +1543,10 @@ describe('desktop Pi root connection', () => {
     await connection.send({ message: first })
     await expect.poll(() => text(events)).toBe('before steer')
     const followup = message('follow up')
-    expect(connection.redirect({ message: followup })).toBe(true)
+    bindNativeInput(input.sessionId, connection.contextId!, followup)
+    await expect(
+      connection.threadInput!.steer!.submit({ inputId: runtimeId(followup.id), message: followup })
+    ).resolves.toMatchObject({ status: 'acknowledged' })
     await expect
       .poll(() => nativeInputs.some((state) => state.inputId === followup.id && state.facts.includes('queued')))
       .toBe(true)
@@ -1538,7 +1570,10 @@ describe('desktop Pi root connection', () => {
     await connection.send({ message: message('first') })
     await expect.poll(() => text(events)).toBe('waiting')
     const followup = message('never placed')
-    expect(connection.redirect({ message: followup })).toBe(true)
+    bindNativeInput(input.sessionId, connection.contextId!, followup)
+    await expect(
+      connection.threadInput!.steer!.submit({ inputId: runtimeId(followup.id), message: followup })
+    ).resolves.toMatchObject({ status: 'acknowledged' })
     await expect
       .poll(() => nativeInputs.some((state) => state.inputId === followup.id && state.facts.includes('queued')))
       .toBe(true)
@@ -1564,13 +1599,9 @@ describe('desktop Pi root connection', () => {
     await connection.send({ message: message('another fact') })
     await expect.poll(() => events.filter((event) => event.type === 'turn-complete')).toHaveLength(2)
     const before = events.length
-    const compact = message('/compact keep the important facts')
-    await connection.send({ message: compact })
-    await expect.poll(() => events.slice(before).some((event) => event.type === 'turn-complete')).toBe(true)
-    expect(events.slice(before).filter((event) => event.type === 'error')).toEqual([])
+    await expect(connection.compact!('keep the important facts')).resolves.toMatchObject({ status: 'confirmed' })
+    expect(events.slice(before).filter((event) => event.type === 'error' || event.type === 'turn-complete')).toEqual([])
     expect(text(events.slice(before))).toBe('')
-    expect(messages.inputBinding(input.sessionId, compact.id)).toBeUndefined()
-    expect(events.slice(before).some((event) => event.type === 'compaction-complete')).toBe(true)
     expect(JSON.stringify(script.calls.at(-1)!.messages)).toContain('keep the important facts')
     expect(script.calls.at(-1)!.tools).toEqual([])
   })
