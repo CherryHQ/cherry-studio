@@ -45,7 +45,7 @@ export function getTitleFromString(str: string, length: number = 80): string {
  */
 export const processCitations = (content: string, mode: 'remove' | 'normalize' = 'remove'): string => {
   // 使用正则表达式匹配Markdown代码块
-  const codeBlockRegex = /(```[a-zA-Z]*\n[\s\S]*?\n```)/g
+  const codeBlockRegex = /(```[\w+#.-]*[ \t]*\r?\n[\s\S]*?\r?\n```)/g
   const parts = content.split(codeBlockRegex)
 
   const processedParts = parts.map((part, index) => {
@@ -54,7 +54,13 @@ export const processCitations = (content: string, mode: 'remove' | 'normalize' =
       return part
     }
 
-    let result = part
+    const inlineCode: string[] = []
+    let sentinel = '\uE000'
+    while (part.includes(sentinel)) sentinel += '\uE000'
+    let result = part.replace(/(`+)[^\r\n]+?\1/g, (match) => {
+      inlineCode.push(match)
+      return `${sentinel}${inlineCode.length - 1}${sentinel}`
+    })
 
     if (mode === 'remove') {
       // 移除各种形式的引用标记
@@ -87,7 +93,9 @@ export const processCitations = (content: string, mode: 'remove' | 'normalize' =
       return line.replace(/[ ]+/g, ' ').trim()
     })
 
-    return processedLines.join('\n')
+    const restored = processedLines.join('\n')
+    if (inlineCode.length === 0) return restored
+    return restored.replace(new RegExp(`${sentinel}(\\d+)${sentinel}`, 'g'), (_, idx) => inlineCode[Number(idx)])
   })
 
   return processedParts.join('').trim()

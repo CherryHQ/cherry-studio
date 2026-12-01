@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises'
 import { resolve as resolvePath } from 'node:path'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,7 +17,6 @@ const readerSpies = vi.hoisted(() => ({
   csv: vi.fn(async (filePath: string) => [{ metadata: { reader: 'csv', filePath } }]),
   html: vi.fn(async (filePath: string) => [{ metadata: { reader: 'html', filePath } }]),
   json: vi.fn(async (filePath: string) => [{ metadata: { reader: 'json', filePath } }]),
-  markdown: vi.fn(async (filePath: string) => [{ metadata: { reader: 'markdown', filePath } }]),
   pdf: vi.fn(async (filePath: string) => [{ metadata: { reader: 'pdf', filePath } }]),
   text: vi.fn(async (filePath: string) => [{ metadata: { reader: 'text', filePath } }])
 }))
@@ -75,12 +75,6 @@ vi.mock('@vectorstores/readers/html', () => ({
 vi.mock('@vectorstores/readers/json', () => ({
   JSONReader: class {
     loadData = readerSpies.json
-  }
-}))
-
-vi.mock('@vectorstores/readers/markdown', () => ({
-  MarkdownReader: class {
-    loadData = readerSpies.markdown
   }
 }))
 
@@ -200,7 +194,7 @@ describe('loadKnowledgeItemDocuments', () => {
     toMarkdownBytesMock.mockRejectedValue(new Error('anydoc conversion failed'))
   })
 
-  it('can read a processed artifact path while preserving source metadata', async () => {
+  it('can read a processed artifact path while preserving source metadata', async ({ onTestFinished }) => {
     const item = {
       ...createFileItem('.pdf', resolvePath('/tmp/source.pdf')),
       data: {
@@ -210,17 +204,31 @@ describe('loadKnowledgeItemDocuments', () => {
       }
     }
 
+    const read = vi.spyOn(fs, 'readFile').mockResolvedValueOnce(Buffer.from('\uFEFFconverted text', 'utf16le'))
+    onTestFinished(() => read.mockRestore())
     const docs = await loadKnowledgeItemDocuments(item)
 
-    expect(readerSpies.markdown).toHaveBeenCalledWith(
-      resolvePath('/mock/feature.knowledgebase.data/base-1/raw/source.md')
-    )
+    expect(read).toHaveBeenCalledWith(resolvePath('/mock/feature.knowledgebase.data/base-1/raw/source.md'))
     expect(docs[0]).toMatchObject({
+      text: expect.stringContaining('converted text'),
       metadata: {
         source: resolvePath('/tmp/source.pdf')
       }
     })
   })
+
+  it.for(['.md', '.markdown', '.mdx'])(
+    'keeps prose between wiki embeds in %s files',
+    async (ext, { onTestFinished }) => {
+      const source =
+        '![[before.png]] Hold for 30 seconds. ![[after.png]] See [[Checklist]].\n![[map.png]] Read [the guide](guide.md).'
+      const read = vi.spyOn(fs, 'readFile').mockResolvedValueOnce(Buffer.from(source))
+      onTestFinished(() => read.mockRestore())
+
+      const docs = await loadKnowledgeItemDocuments(createFileItem(ext))
+      expect(docs.map((doc) => doc.text.trim())).toEqual(['Hold for 30 seconds.  See [[Checklist]].\n Read the guide.'])
+    }
+  )
 
   it.each(['.ppt', '.pptx', '.xls', '.xlsx', '.odt', '.odp', '.ods', '.rtf'])(
     'throws instead of falling back to TextFileReader for %s when anydoc conversion fails',

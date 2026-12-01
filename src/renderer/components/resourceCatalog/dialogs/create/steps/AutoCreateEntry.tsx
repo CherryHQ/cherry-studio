@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
@@ -15,6 +16,7 @@ type AutoCreateEntryProps = {
   form: UseFormReturn<ResourceCreateWizardFormValues>
   portalContainer: HTMLElement | null
   fallbackAvatar: string
+  runtimeField?: ReactNode
   modelFilter?: ModelSelectorFilter
   includeAgentOnlyModels: boolean
   /** Locks the fields while the resource is being created. */
@@ -32,6 +34,7 @@ export function AutoCreateEntry({
   form,
   portalContainer,
   fallbackAvatar,
+  runtimeField,
   modelFilter,
   includeAgentOnlyModels,
   disabled,
@@ -78,6 +81,7 @@ export function AutoCreateEntry({
             : t('library.config.dialogs.create.auto.assistant_purpose_placeholder')
         }
       />
+      {runtimeField}
       <CreateModelField
         form={form}
         portalContainer={portalContainer}
