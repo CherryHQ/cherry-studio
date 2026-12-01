@@ -1476,6 +1476,41 @@ describe('CherryCloudService', () => {
     })
   })
 
+  describe('gateway default model', () => {
+    it('reads the IDs the China gateway catalog marks as default', async () => {
+      mocks.appEdition = 'cn'
+      const service = await createSignedInService()
+      mockCloudRoute(
+        '/v1/gateway/models',
+        jsonResponse({
+          data: [
+            { id: 'deepseek-free', is_default: true },
+            { id: 'deepseek-go', is_default: false },
+            { id: 'deepseek-other' }
+          ]
+        })
+      )
+
+      await expect(service['getGatewayDefaultModelIds']()).resolves.toEqual(new Set(['deepseek-free']))
+    })
+
+    it('leaves the default model alone when the gateway catalog fails', async () => {
+      mocks.appEdition = 'cn'
+      const service = await createSignedInService()
+      mockCloudRoute('/v1/gateway/models', cloudErrorResponse(503, 'UPSTREAM_UNAVAILABLE'))
+
+      await expect(service['getGatewayDefaultModelIds']()).resolves.toEqual(new Set())
+    })
+
+    it('does not ask the global Cloud, which has no gateway catalog yet', async () => {
+      mocks.appEdition = 'global'
+      const service = await createSignedInService()
+
+      await expect(service['getGatewayDefaultModelIds']()).resolves.toEqual(new Set())
+      expect(requestCalls('/v1/gateway/models')).toHaveLength(0)
+    })
+  })
+
   it('updates capabilities for an existing managed model', async () => {
     const service = await createSignedInService()
     mocks.modelList.mockReturnValue([
