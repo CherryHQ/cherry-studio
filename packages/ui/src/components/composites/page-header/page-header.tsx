@@ -20,8 +20,9 @@ function PageHeader({ title, titleClassName, action, bordered, className, ...pro
       )}
       {...props}>
       <h2
+        // Truncates like `truncate`; the clip margin keeps the halo of a control in the title visible.
         className={cn(
-          'min-w-0 flex-1 truncate text-sm/(--line-height-body-sm) font-medium text-foreground',
+          'min-w-0 flex-1 overflow-clip text-sm/(--line-height-body-sm) font-medium text-ellipsis whitespace-nowrap text-foreground [overflow-clip-margin:3px]',
           titleClassName
         )}>
         {title}
