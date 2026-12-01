@@ -5,7 +5,15 @@
  *
  * The listener folds any error into `finalMessage.parts` upstream, so a
  * single `persistAssistant` handles success / paused / error uniformly.
+ *
+ * #24555: oversized tool outputs are trimmed to `$persistedToolOutput`
+ * envelopes (FileManager blobs + `tool_output` refs) before the synchronous
+ * save — mirroring chat's `MessageServiceBackend`. Without this, native `Read`
+ * results accumulated full in `agent_session_tool_output` (10-15 MB messages,
+ * 303 MB sessions) and `listSessionMessages` OOM'd.
  */
+
+import { isToolUIPart } from 'ai'
 
 import type { RootProjectionCheckpoint } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
@@ -16,10 +24,13 @@ import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
 import { MessagePartBody } from '@main/utils/MessagePartBody'
 import type { AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
-import type { CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
+import { isDeferredToolOutput, toolResultValue } from '@shared/ai/transport'
+import type { ContextSettingsOverride } from '@shared/data/types/contextSettings'
+import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
 
 import type { PersistAssistantInput, PersistedAssistant, PersistenceBackend } from '../../streamManager'
+import { needsToolOutputTrim, trimOversizedToolOutputs } from '../../streamManager'
 
 const logger = loggerService.withContext('AgentSessionMessageBackend')
 
@@ -37,6 +48,12 @@ export interface AgentSessionMessageBackendOptions {
   localSessionCost?: () => AgentSessionCostSnapshot | undefined
   forkAnchor?: () => RuntimeForkAnchor | undefined
   projection?: () => RootProjectionCheckpoint | undefined
+  /**
+   * Assistant-layer context-settings override snapshot (taken at prepare time).
+   * Agents have no per-assistant override today, so callers leave this unset
+   * and the trim resolves globals (same default 50k threshold as chat).
+   */
+  contextSettingsOverride?: ContextSettingsOverride | null
   /** Identities aligned with the saved reply's parts, with their assigned timeline positions. */
   partBody?: (messageId: string) => MessagePartBody | undefined
   /** Runs at the synchronous commit boundary, before any terminal observer or post-save work. */
@@ -55,7 +72,9 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
     this.afterPersist = opts.afterPersist
   }
 
-  persistAssistant(input: PersistAssistantInput): PersistedAssistant<'agents-db'> {
+  persistAssistant(
+    input: PersistAssistantInput
+  ): PersistedAssistant<'agents-db'> | Promise<PersistedAssistant<'agents-db'>> {
     const { finalMessage, status, runtimeStats } = input
     const runtimeResumeToken = this.getRuntimeResumeToken()
     let forkAnchor: RuntimeForkAnchor | undefined
@@ -69,7 +88,122 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
     }
     const projection = this.opts.projection?.()
     const messageId = finalMessage?.id ?? this.opts.assistantMessageId
-    const partBody = this.opts.partBody?.(messageId) ?? MessagePartBody.fromFreshParts(finalMessage?.parts ?? [])
+    const initialBody =
+      this.opts.partBody?.(messageId) ?? MessagePartBody.fromFreshParts(finalMessage?.parts ?? [])
+
+    // Sync fast-path: tiny messages (the common case) skip the async FileManager
+    // offload entirely, so the save below runs synchronously before the first
+    // `await` in the caller (PersistenceListener). That preserves the pre-#24555
+    // synchronous commit timing that `RootMessageProjection` and `closeSession`
+    // tests rely on. Only genuinely oversized outputs — inline or already
+    // deferred to the sidecar by `saveCompletedMessageParts` — take the async lane.
+    let needsTrim = false
+    let hasDeferred = false
+    try {
+      const parts = [...initialBody.parts()]
+      hasDeferred = parts.some(
+        (part) =>
+          isToolUIPart(part) &&
+          part.state === 'output-available' &&
+          isDeferredToolOutput(toolResultValue(part))
+      )
+      needsTrim = needsToolOutputTrim(parts, this.opts.contextSettingsOverride)
+    } catch {
+      needsTrim = false
+      hasDeferred = false
+    }
+    if (!needsTrim && !hasDeferred) {
+      return this.saveWithBody(initialBody, messageId, status, runtimeStats, runtimeResumeToken, forkAnchor, projection)
+    }
+    return (async () => {
+      // Offload oversized tool outputs BEFORE the synchronous save tx (the
+      // FileManager write is async); the tx then writes the envelope data and
+      // its tool_output file refs together. Mirrors MessageServiceBackend.
+      //
+      // Completed native `Read` results (>32k transport budget) are already
+      // deferred to `agent_session_tool_output` by `saveCompletedMessageParts`
+      // before the reply settles. The terminal `finalMessage`/`partBody` then
+      // carries `$deferredToolResult` refs, which the trimmer skips — leaving
+      // the full sidecar row behind. Hydrate those refs back to full outputs so
+      // the trim policy applies to completed results too; the subsequent
+      // `saveMessage` upsert drops the converted sidecar rows (they are no
+      // longer retained) while `tool_output` refs keep the new blobs alive.
+      // Part IDs/positions are preserved so on-demand reads stay addressable.
+      let workingBody = initialBody
+      if (hasDeferred) {
+        try {
+          workingBody = this.hydrateDeferredParts(messageId, initialBody)
+        } catch (error) {
+          logger.warn('Deferred tool-output hydration failed; trimming inline parts only', { error })
+        }
+      }
+      const parts = [...workingBody.parts()]
+      const trimmedParts = await trimOversizedToolOutputs(parts, this.opts.contextSettingsOverride)
+      let finalBody = workingBody
+      if (trimmedParts !== parts) {
+        const ids = [...workingBody.partIds()]
+        finalBody = MessagePartBody.fromEntries(
+          trimmedParts.map((payload, index) => {
+            const id = ids[index]!
+            return [id, { payload, pos: workingBody.get(id)?.pos ?? null }] as const
+          }),
+          { sessionId: this.opts.sessionId, messageId }
+        )
+      }
+      return this.saveWithBody(finalBody, messageId, status, runtimeStats, runtimeResumeToken, forkAnchor, projection)
+    })()
+  }
+
+  /**
+   * Replace `$deferredToolResult` payloads with their full sidecar bodies so the
+   * terminal trim sees completed results. Reads the already-settled pending row
+   * (hydrated, including archived provider metadata) and overlays by toolCallId;
+   * IDs and positions of `body` are preserved.
+   */
+  private hydrateDeferredParts(messageId: string, body: MessagePartBody): MessagePartBody {
+    let hydrated: Map<string, CherryMessagePart>
+    try {
+      const stored = agentSessionMessageService.getSessionMessage(this.opts.sessionId, messageId)
+      hydrated = new Map()
+      for (const part of stored.data.parts ?? []) {
+        if (isToolUIPart(part) && part.state === 'output-available' && !isDeferredToolOutput(part.output)) {
+          hydrated.set(part.toolCallId, part)
+        }
+      }
+    } catch {
+      return body
+    }
+    if (hydrated!.size === 0) return body
+    let changed = false
+    const next = body.mapParts((part) => {
+      if (!isToolUIPart(part) || part.state !== 'output-available') return part
+      if (!isDeferredToolOutput(toolResultValue(part))) return part
+      const full = hydrated!.get(part.toolCallId)
+      if (!full || !isToolUIPart(full) || full.state !== 'output-available') return part
+      if (isDeferredToolOutput(toolResultValue(full))) return part
+      changed = true
+      // Keep the live part's identity fields; only the output (and any archived
+      // provider metadata restored by hydration) comes from storage.
+      const merged: CherryMessagePart = { ...part, output: full.output }
+      if ('resultProviderMetadata' in full && full.resultProviderMetadata !== undefined) {
+        ;(merged as { resultProviderMetadata?: unknown }).resultProviderMetadata = full.resultProviderMetadata
+      } else {
+        delete (merged as { resultProviderMetadata?: unknown }).resultProviderMetadata
+      }
+      return merged as CherryMessagePart
+    })
+    return changed ? next : body
+  }
+
+  private saveWithBody(
+    partBody: MessagePartBody,
+    messageId: string,
+    status: PersistAssistantInput['status'],
+    runtimeStats: PersistAssistantInput['runtimeStats'],
+    runtimeResumeToken: string | undefined,
+    forkAnchor: RuntimeForkAnchor | undefined,
+    projection: RootProjectionCheckpoint | undefined
+  ): PersistedAssistant<'agents-db'> {
     const save = (runtimeAnchor?: RuntimeForkAnchor) => {
       const nativeContext =
         runtimeResumeToken && runtimeAnchor?.checkpoint.runtime === 'pi'
