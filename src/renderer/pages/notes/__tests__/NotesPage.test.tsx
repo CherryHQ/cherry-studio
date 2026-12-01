@@ -244,8 +244,8 @@ vi.mock('@renderer/hooks/useNote', () => ({
   })
 }))
 
-vi.mock('@renderer/hooks/useFileEditSession', () => ({
-  useFileEditSession: () => ({
+vi.mock('@renderer/components/notes/NotesFileEditSessionProvider', () => ({
+  useNotesFileEditSession: () => ({
     status: mocks.sessionStatus,
     sessionId: mocks.activeFilePath,
     documentEpoch: 1,
