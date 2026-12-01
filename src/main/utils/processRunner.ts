@@ -1,5 +1,6 @@
 import { type ChildProcess, execFile, spawn, type SpawnOptions } from 'child_process'
 import path from 'path'
+import { StringDecoder } from 'string_decoder'
 import { promisify } from 'util'
 
 import crossSpawn from 'cross-spawn'
@@ -173,6 +174,32 @@ export function waitForProcessExit(child: ChildProcess, timeoutMs: number): Prom
     child.once('exit', onClose)
     child.once('close', onClose)
   })
+}
+
+/**
+ * Bounded capture of a child-process stream that keeps its last `limitBytes` UTF-8 bytes,
+ * for diagnostics of processes whose total output is unbounded. Characters split across
+ * chunks are decoded intact, and the tail never starts mid-character.
+ */
+export function createOutputTail(limitBytes: number): { append(chunk: Buffer | string): void; read(): string } {
+  const decoder = new StringDecoder('utf8')
+  let text = ''
+  return {
+    append(chunk) {
+      text += typeof chunk === 'string' ? chunk : decoder.write(chunk)
+      // Trim lazily so a stream of small chunks doesn't re-encode the whole tail per chunk.
+      if (text.length > limitBytes * 2) text = utf8Tail(text, limitBytes)
+    },
+    read: () => utf8Tail(text, limitBytes)
+  }
+}
+
+function utf8Tail(text: string, limitBytes: number): string {
+  if (Buffer.byteLength(text) <= limitBytes) return text
+  const bytes = Buffer.from(text)
+  let start = bytes.length - limitBytes
+  while ((bytes[start] & 0xc0) === 0x80) start++
+  return bytes.subarray(start).toString()
 }
 
 /** Rejection of `executeCommand` when output passes `maxOutputBytes`; the command has been killed. */
