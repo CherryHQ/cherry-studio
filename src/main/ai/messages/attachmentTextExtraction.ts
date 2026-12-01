@@ -4,7 +4,8 @@
  * Single home for "turn a non-image, non-natively-consumable file into text":
  *   - `pdf`                          → `extractPdfText` (`@main/utils/pdf`)
  *   - `doc`                          → `word-extractor`
- *   - `docx/pptx/xlsx/xls/od*`       → `officeparser`
+ *   - `xls`                          → SheetJS for legacy binary Excel
+ *   - `docx/pptx/xlsx/od*`           → `officeparser`
  *   - no extension or an unrecognized extension (`FILE_TYPE.OTHER`) → conservative text decoding
  *   - known text / code             → encoding-aware decoding
  *
@@ -15,6 +16,7 @@
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { extractLegacyDocText } from '@main/utils/legacyDoc'
+import { tryExtractLegacyXlsText } from '@main/utils/legacyXls'
 import { extractPdfText } from '@main/utils/pdf'
 import type { FileEntryId } from '@shared/data/types/file'
 import { FILE_TYPE } from '@shared/types/file'
@@ -24,7 +26,7 @@ import { runAttachmentWorker } from './attachmentWorkerClient'
 
 const logger = loggerService.withContext('ai:documentExtraction')
 
-/** Bare extensions officeparser handles — `documentExts` minus PDF (own parser) and `doc` (word-extractor). */
+/** Document extensions routed to officeparser after specialized readers have had a chance to extract text. */
 const OFFICE_PARSER_EXTS = new Set(
   documentExts.map((ext) => ext.replace(/^\./, '')).filter((ext) => ext !== 'pdf' && ext !== 'doc')
 )
@@ -42,6 +44,10 @@ async function extract(entryId: FileEntryId, ext: string, signal?: AbortSignal):
   if (ext === 'pdf') return (await extractPdfText(content)).trim()
 
   if (ext === 'doc') return extractLegacyDocText(Buffer.from(content))
+  if (ext === 'xls') {
+    const text = await tryExtractLegacyXlsText(content)
+    if (text !== null) return text
+  }
   if (OFFICE_PARSER_EXTS.has(ext)) {
     // Delayed loading: officeparser (and the pdf stack it drags in) stays out of the boot path.
     const { default: officeParser } = await import('officeparser')
