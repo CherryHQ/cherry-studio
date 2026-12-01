@@ -319,13 +319,11 @@ export function createMemoryEngine(ports: MemoryEnginePorts) {
                 return due.sourceHash === source.hash ? 'recovered' : 'conflict'
               }
               const expected = new Map([...due.ancestors, ...due.turns].map((turn) => [turn.userId, turn]))
-              const window = automaticWindow(
-                source.turns.map((pair) => {
-                  if (!pair) return null
-                  const ref = expected.get(pair.user.id)
-                  return matchesTurn(pair, ref) ? pair : null
-                })
+              const validated = source.turns.map((pair) =>
+                pair && matchesTurn(pair, expected.get(pair.user.id)) ? pair : null
               )
+              const valid = new Set(validated.flatMap((pair) => (pair ? [pair.user.id] : [])))
+              const window = automaticWindow(validated)
               if (!window.messages.some((m) => m.id === due.end && m.role === 'user')) {
                 await source.validate()
                 check()
@@ -379,7 +377,8 @@ export function createMemoryEngine(ports: MemoryEnginePorts) {
                         after: f.content === null ? null : backend.backup.sha256(new TextEncoder().encode(f.content))
                       }))
                     ],
-                    processed
+                    processed,
+                    valid
                   )
                   return () => {
                     source.assertCurrent()
@@ -391,7 +390,7 @@ export function createMemoryEngine(ports: MemoryEnginePorts) {
               if (applied.length && remaining.size && !result) throw Error('Partial extraction remains pending')
               if (result?.error) throw Error(result.error)
               if (result) await changed(result)
-              await queue.finish(progressKey, due.generation, due.end, processed)
+              await queue.finish(progressKey, due.generation, due.end, processed, valid)
               return 'extracted'
             } catch (error) {
               if (!signal.aborted) await queue.defer(progressKey, due.generation)

@@ -65,7 +65,7 @@ export function retiredMemoryFacts(entries: readonly MemoryEntry[]): Set<string>
 }
 
 export function memoryFactText(line: string): string {
-  const text = line.trim().replace(/^[-*] /, '')
+  const text = line.trim().replace(/^(?:[-*+]|\d{1,9}[.)])[ \t]+/, '')
   try {
     const parsed: unknown = JSON.parse(text)
     return typeof parsed === 'string' ? parsed : text
