@@ -252,7 +252,7 @@ export class PodmanExecutionEnv implements ExecutionEnv {
       if (stderrBuf.length > 8192) stderrBuf = stderrBuf.slice(-8192)
     })
 
-    const rl = createInterface({ input: proc.stdout!, crlfDelay: Infinity })
+    const rl = createInterface({ input: proc.stdout, crlfDelay: Infinity })
     rl.on('line', (line) => this.handleWorkerLine(line))
 
     const exitError = (detail: string) => {

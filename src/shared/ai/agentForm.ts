@@ -353,7 +353,7 @@ export type AgentCreateSettings = Pick<
 export function buildAgentSettingsConfiguration(settings: AgentCreateSettings): AgentConfiguration {
   const blank = buildInitialAgentFormState()
   const cfg: Record<string, unknown> = {
-    ...(diffAgentUpdate(blank, { ...blank, ...settings })?.dto.configuration ?? {})
+    ...diffAgentUpdate(blank, { ...blank, ...settings })?.dto.configuration
   }
   if (settings.podmanSandboxEnabled === false) {
     cfg.sandbox = buildContainerSandboxConfig({
