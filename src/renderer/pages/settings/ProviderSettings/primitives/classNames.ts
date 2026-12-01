@@ -60,7 +60,8 @@ export const providerListClasses = {
     'min-w-0 flex-1 bg-transparent text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground',
   searchClearButton:
     'flex size-[22px] shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground disabled:pointer-events-none disabled:opacity-30',
-  scrollViewport: 'px-2.5 pt-2',
+  // The bottom padding keeps the last row's halo inside the scroll clip; the scroll area's margin cancels it.
+  scrollViewport: 'px-2.5 pt-2 pb-[3px]',
   sectionStack: 'flex flex-col gap-2',
   section: 'space-y-2',
   sectionHeader: 'pb-0.5 pl-2 pr-2 pt-1.5',
