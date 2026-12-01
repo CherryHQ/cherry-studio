@@ -620,3 +620,148 @@ it('retries a transient failure to open the resumed request with the remaining a
   ])
   expect(doStream).toHaveBeenCalledTimes(3)
 })
+
+describe('withStreamContinuation review follow-ups', () => {
+  const interrupted = (extra: LanguageModelV3StreamPart[] = []): Script => ({
+    parts: [{ type: 'text-start', id: 'a' }, { type: 'text-delta', id: 'a', delta: 'Hello ' }, ...extra],
+    readError: new Error('socket hang up')
+  })
+
+  it('drops the replacement provider metadata so the joined part keeps the original item identity', async () => {
+    const { model } = scripted([
+      interrupted(),
+      {
+        parts: [
+          { type: 'text-start', id: 'b', providerMetadata: { openai: { itemId: 'msg_new' } } },
+          { type: 'text-delta', id: 'b', delta: 'world' },
+          { type: 'text-end', id: 'b', providerMetadata: { openai: { itemId: 'msg_new' } } },
+          finish
+        ]
+      }
+    ])
+    const parts = await collect((await withStreamContinuation(model, opts).doStream(callOptions)).stream)
+    expect(JSON.stringify(parts)).not.toContain('msg_new')
+  })
+
+  it('closes the original text part when the replacement finishes without opening one', async () => {
+    const { model } = scripted([interrupted(), { parts: [finish] }])
+    const parts = await collect((await withStreamContinuation(model, opts).doStream(callOptions)).stream)
+    expect(parts.map((p) => p.type)).toEqual(['text-start', 'text-delta', 'text-end', 'finish'])
+  })
+
+  it('does not resume once the text part has ended, so the splice never opens a second part', async () => {
+    const { model, doStream } = scripted([interrupted([{ type: 'text-end', id: 'a' }])])
+    await expect(collect((await withStreamContinuation(model, opts).doStream(callOptions)).stream)).rejects.toThrow(
+      'socket hang up'
+    )
+    expect(doStream).toHaveBeenCalledTimes(1)
+  })
+
+  it('resumes with only the output allowance the prefix has not used, and surfaces when none is left', async () => {
+    const { model, doStream } = scripted([
+      interrupted(),
+      {
+        parts: [
+          { type: 'text-start', id: 'b' },
+          { type: 'text-delta', id: 'b', delta: 'x' },
+          { type: 'text-end', id: 'b' },
+          finish
+        ]
+      }
+    ])
+    await collect((await withStreamContinuation(model, opts).doStream({ ...callOptions, maxOutputTokens: 100 })).stream)
+    const resumed = (doStream.mock.calls[1] as unknown as [{ maxOutputTokens: number }])[0].maxOutputTokens
+    expect(resumed).toBeGreaterThan(0)
+    expect(resumed).toBeLessThan(100)
+
+    const spent = scripted([interrupted()])
+    await expect(
+      collect((await withStreamContinuation(spent.model, opts).doStream({ ...callOptions, maxOutputTokens: 1 })).stream)
+    ).rejects.toThrow('socket hang up')
+    expect(spent.doStream).toHaveBeenCalledTimes(1)
+  })
+
+  it('resumes after a content-length mismatch body error', async () => {
+    const { model, doStream } = scripted([
+      { ...interrupted(), readError: new Error('ERR_CONTENT_LENGTH_MISMATCH') },
+      {
+        parts: [
+          { type: 'text-start', id: 'b' },
+          { type: 'text-delta', id: 'b', delta: 'x' },
+          { type: 'text-end', id: 'b' },
+          finish
+        ]
+      }
+    ])
+    await collect((await withStreamContinuation(model, opts).doStream(callOptions)).stream)
+    expect(doStream).toHaveBeenCalledTimes(2)
+  })
+
+  it('aborts the replacement call signal when the reader cancels', async () => {
+    const signals: AbortSignal[] = []
+    const { model, doStream } = scripted([interrupted(), { parts: [] }])
+    doStream.mockImplementationOnce(doStream.getMockImplementation()!).mockImplementationOnce(async (o: never) => {
+      signals.push((o as { abortSignal: AbortSignal }).abortSignal)
+      return new Promise(() => {}) as never
+    })
+    const result = await withStreamContinuation(model, { ...opts, baseDelayMs: 0 }).doStream(callOptions)
+    const reader = result.stream.getReader()
+    await reader.read()
+    await reader.read()
+    void reader.read()
+    await vi.waitFor(() => expect(signals).toHaveLength(1))
+    await reader.cancel()
+    expect(signals[0].aborted).toBe(true)
+  })
+
+  it('waits for the server Retry-After before resuming', async () => {
+    vi.useFakeTimers()
+    try {
+      const rateLimited = new APICallError({
+        message: 'slow down',
+        url: 'u',
+        requestBodyValues: {},
+        statusCode: 503,
+        isRetryable: true,
+        responseHeaders: { 'retry-after': '7' }
+      })
+      const { model, doStream } = scripted([
+        { ...interrupted(), readError: rateLimited },
+        { parts: [{ type: 'text-start', id: 'b' }, { type: 'text-end', id: 'b' }, finish] }
+      ])
+      const result = await withStreamContinuation(model, opts).doStream(callOptions)
+      const done = collect(result.stream)
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(doStream).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1100)
+      await done
+      expect(doStream).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('continues the operation backoff exponent from retries already used', async () => {
+    vi.useFakeTimers()
+    try {
+      const { model, doStream } = scripted([
+        interrupted(),
+        { parts: [{ type: 'text-start', id: 'b' }, { type: 'text-end', id: 'b' }, finish] }
+      ])
+      const result = await withStreamContinuation(model, {
+        ...opts,
+        baseDelayMs: 1000,
+        backoffEnabled: true,
+        operationRetries: () => 3
+      }).doStream(callOptions)
+      const done = collect(result.stream)
+      await vi.advanceTimersByTimeAsync(3999)
+      expect(doStream).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(2)
+      await done
+      expect(doStream).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

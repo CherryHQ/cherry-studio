@@ -180,10 +180,17 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   // original call in `maxAttempts`, so +1 yields that many same-model retries.
   const retryCount = options.retryPolicy.maxAttempts
   const backoffEnabled = options.retryPolicy.backoffEnabled
-  const retryScope = new AsyncLocalStorage<{ remaining: number }>()
+  type RetryBudget = {
+    remaining: number
+    /** Retries this operation has consumed so far, shared by pre-content retries and continuations. */
+    used: number
+    /** Credential that produced this operation's visible output; the shared `activeCredential` can move under concurrent calls. */
+    credential?: { index: number; fallback: RetryFallback }
+  }
+  const retryScope = new AsyncLocalStorage<RetryBudget>()
   const takeRetry = () => {
     const budget = retryScope.getStore()
-    return !budget || (budget.remaining > 0 && (budget.remaining--, true))
+    return !budget || (budget.remaining > 0 && (budget.remaining--, budget.used++, true))
   }
   // Evaluate the native retry rule first. Consume only an eligible same-model retry,
   // not a result probe, exhausted per-model rule, API-key switch or model fallback.
@@ -306,6 +313,8 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         const model = withActivation(candidate.fallback.model, () => {
           selectedCredential = candidate
           activeCredential = candidate
+          const budget = retryScope.getStore()
+          if (budget) budget.credential = candidate
           options.onFallbackActivated?.(candidate.fallback)
         })
         return sameModelRetries.length ? createRetryableModel({ model, retries: sameModelRetries, onRetry }) : model
@@ -386,7 +395,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
       get(target, prop) {
         if (prop === 'doStream')
           return (callOptions: Parameters<LanguageModelV3['doStream']>[0]) => {
-            const budget = { remaining: retryCount }
+            const budget: RetryBudget = { remaining: retryCount, used: 0 }
             const scopedModel = new Proxy(target, {
               get(model, key) {
                 if (key === 'doStream')
@@ -406,7 +415,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
             // With an API-key pool the resumed request is pinned to the key that produced the visible text:
             // it never goes back through the pool, so a 401/429 on the continuation surfaces the interruption
             // instead of handing that key's output to the next key, which may belong to another project.
-            const activeModel = () => (activeCredential ? activeCredential.fallback.model : base)
+            const activeModel = () => (budget.credential ?? activeCredential)?.fallback.model ?? base
             const resumeModel: LanguageModelV3 | undefined =
               apiKeyFallbacks.length > 0
                 ? {
@@ -423,7 +432,8 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
                 : undefined
             const operation = withStreamContinuation(scopedModel, {
               maxAttempts: retryCount,
-              takeRetry: () => budget.remaining > 0 && (budget.remaining--, true),
+              takeRetry: () => budget.remaining > 0 && (budget.remaining--, budget.used++, true),
+              operationRetries: () => budget.used,
               baseDelayMs: RETRY_BASE_DELAY_MS,
               backoffEnabled,
               ...(resumeModel && { resumeModel }),

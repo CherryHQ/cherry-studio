@@ -14,6 +14,7 @@ import type {
 } from '@ai-sdk/provider'
 import { APICallError, AISDKError, RetryError } from 'ai'
 
+import { tokenxTokenizer } from '@main/ai/tokens/textTokenizer'
 import { isAbortError } from '@main/utils/error'
 
 export interface StreamContinuationOptions {
@@ -21,6 +22,12 @@ export interface StreamContinuationOptions {
   maxAttempts: number
   /** Shares remaining same-model retries with the pre-content retry layer. */
   takeRetry?: () => boolean
+  /**
+   * Number of retries the whole operation has used so far (pre-content retries and continuations),
+   * read after `takeRetry` succeeds. Drives the backoff exponent so a resume continues the operation's
+   * delay sequence instead of restarting at the base delay.
+   */
+  operationRetries?: () => number
   baseDelayMs: number
   backoffEnabled: boolean
   /** Called before each continuation attempt (1-based) with a short reason. */
@@ -54,7 +61,9 @@ function isResumableError(error: unknown, signal?: AbortSignal): boolean {
     return (
       successfulResponse &&
       error.cause instanceof Error &&
-      /terminated|socket|network|incomplete.*chunk|connection.*(?:reset|closed)/i.test(error.cause.message)
+      /terminated|socket|network|incomplete.*chunk|connection.*(?:reset|closed)|content.?length.?mismatch/i.test(
+        error.cause.message
+      )
     )
   }
   // Normalized provider errors can arrive as plain objects with an explicit `isRetryable: false`
@@ -63,6 +72,33 @@ function isResumableError(error: unknown, signal?: AbortSignal): boolean {
     return false
   }
   return !AISDKError.isInstance(error)
+}
+
+const MAX_RETRY_AFTER_MS = 60_000
+
+/** Server-requested wait (`retry-after-ms`, `retry-after` seconds or HTTP date) from a failed attempt, capped. */
+function retryAfterMs(error: unknown): number {
+  const unwrapped = RetryError.isInstance(error) ? error.lastError : error
+  if (!APICallError.isInstance(unwrapped)) return 0
+  const headers = unwrapped.responseHeaders ?? {}
+  const get = (name: string) => Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1]
+  const ms = Number(get('retry-after-ms'))
+  if (Number.isFinite(ms) && ms > 0) return Math.min(ms, MAX_RETRY_AFTER_MS)
+  const raw = get('retry-after')
+  if (!raw) return 0
+  const seconds = Number(raw)
+  if (Number.isFinite(seconds) && seconds > 0) return Math.min(seconds * 1000, MAX_RETRY_AFTER_MS)
+  const date = Date.parse(raw)
+  return Number.isFinite(date) ? Math.min(Math.max(date - Date.now(), 0), MAX_RETRY_AFTER_MS) : 0
+}
+
+/**
+ * Output allowance left for a resume. `undefined` means no explicit cap. `0` means the prefix
+ * already used the whole cap, so the interruption surfaces instead of resuming past it.
+ */
+function remainingOutputTokens(cap: number | undefined, text: string): number | undefined {
+  if (cap === undefined) return undefined
+  return Math.max(cap - tokenxTokenizer.count(text), 0)
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -93,6 +129,9 @@ export function withStreamContinuation(model: LanguageModelV3, options: StreamCo
     let attempts = 0
     let resuming = false
     let cancelled = false
+    // Reader-only cancellation must also stop a replacement that is still being set up (its inner
+    // retry/backoff runs on the call signal), so setup gets a signal that cancel() aborts.
+    const setupAbort = new AbortController()
     // Resumed text-part id -> the original part id the UI already has open.
     const idMap = new Map<string, string>()
     let adoptNextTextStart = false
@@ -148,7 +187,15 @@ export function withStreamContinuation(model: LanguageModelV3, options: StreamCo
               }
               if (!failure) {
                 if (buffer) {
-                  for (const buffered of buffer) controller.enqueue(buffered)
+                  // A replacement that finished without opening a text part leaves the original part open.
+                  let closeOpenPart = adoptNextTextStart && openTextId !== undefined ? openTextId : undefined
+                  for (const buffered of buffer) {
+                    if (closeOpenPart !== undefined && buffered.type === 'finish') {
+                      controller.enqueue({ type: 'text-end', id: closeOpenPart })
+                      closeOpenPart = undefined
+                    }
+                    controller.enqueue(buffered)
+                  }
                   buffer = null
                   snapshot = null
                 }
@@ -191,6 +238,10 @@ export function withStreamContinuation(model: LanguageModelV3, options: StreamCo
             const canResume =
               resumable &&
               text.length > 0 &&
+              // An interruption after `text-end` would open a second text part and split the Markdown at
+              // the splice, so it surfaces instead of resuming.
+              openTextId !== undefined &&
+              remainingOutputTokens(callOptions.maxOutputTokens, text) !== 0 &&
               attempts < options.maxAttempts &&
               !cancelled &&
               isResumableError(failure.error, signal) &&
@@ -210,15 +261,20 @@ export function withStreamContinuation(model: LanguageModelV3, options: StreamCo
               reason: failure.error instanceof Error ? failure.error.message : String(failure.error)
             })
             await reader.cancel().catch(() => {})
-            await sleep(options.baseDelayMs * (options.backoffEnabled ? 2 ** (attempts - 1) : 1), signal)
+            const retryNumber = Math.max(attempts, options.operationRetries?.() ?? attempts)
+            const backoff = options.baseDelayMs * (options.backoffEnabled ? 2 ** (retryNumber - 1) : 1)
+            await sleep(Math.max(backoff, retryAfterMs(failure.error)), signal)
             if (cancelled) {
               settle()
               return
             }
             try {
               signal?.throwIfAborted()
+              const remaining = remainingOutputTokens(callOptions.maxOutputTokens, text)
               const resumed = await (options.resumeModel ?? model).doStream({
                 ...callOptions,
+                ...(remaining !== undefined && { maxOutputTokens: remaining }),
+                abortSignal: signal ? AbortSignal.any([signal, setupAbort.signal]) : setupAbort.signal,
                 prompt: [...callOptions.prompt, { role: 'assistant', content: [{ type: 'text', text }] }]
               })
               const replacement = resumed.stream.getReader()
@@ -255,7 +311,12 @@ export function withStreamContinuation(model: LanguageModelV3, options: StreamCo
             openTextId = chunk.id
           } else if (chunk.type === 'text-delta' || chunk.type === 'text-end') {
             const mapped = idMap.get(chunk.id)
-            if (mapped !== undefined) chunk = { ...chunk, id: mapped }
+            // The joined part keeps the original part's identity: the replacement's provider item id
+            // would otherwise point a stored Responses replay at only the resumed suffix.
+            if (mapped !== undefined) {
+              const { providerMetadata: _replacementMetadata, ...rest } = chunk
+              chunk = { ...rest, id: mapped } as typeof chunk
+            }
             if (chunk.type === 'text-delta') text += chunk.delta
             else if (chunk.id === openTextId) openTextId = undefined
           } else if (
@@ -281,6 +342,7 @@ export function withStreamContinuation(model: LanguageModelV3, options: StreamCo
       },
       async cancel(reason) {
         cancelled = true
+        setupAbort.abort()
         settle()
         await reader.cancel(reason).catch(() => {})
       }
