@@ -19,6 +19,7 @@ import { paintingTable } from '@data/db/schemas/painting'
 import { topicTable } from '@data/db/schemas/topic'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { jobService } from '@data/services/JobService'
 import type { JobContext } from '@main/core/job/types'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
@@ -77,12 +78,18 @@ const OLD = Date.now() - 40 * DAY
 /** Trashed, but still inside the retention window. */
 const RECENT = Date.now() - 1 * DAY
 
-function makeCtx(
-  input: { emptyAll?: boolean; cutoffMs?: number } = {}
-): JobContext<{ emptyAll?: boolean; cutoffMs?: number }> {
+function makeCtx(input: { emptyAll?: boolean } = {}, createdAt = Date.now()): JobContext<{ emptyAll?: boolean }> {
+  const job = jobService.create({
+    type: 'trash.purge',
+    queue: 'trash.purge',
+    status: 'running',
+    input,
+    createdAt,
+    scheduledAt: createdAt
+  })
   return {
-    jobId: 'job-trash-test',
-    input: input.emptyAll ? { cutoffMs: Date.now(), ...input } : input,
+    jobId: job.id,
+    input,
     attempt: 1,
     parentId: null,
     signal: new AbortController().signal,
@@ -109,7 +116,7 @@ describe('trashPurgeJobHandler', () => {
       const ids = agentSessionService.listExpiredTrashIds(cutoffMs, limit)
       const purgedIds = dbh.db.transaction((tx) => agentSessionService.purgeExpiredByIdsTx(tx, ids, cutoffMs))
       agentSessionService.notifyPurged(purgedIds)
-      return { purgedIds, hasMore: ids.length === limit }
+      return { purgedIds, hasMore: ids.length === limit, deferredWorkspacePaths: [] }
     })
     fileManagerMock.runSweep.mockClear()
     fileManagerMock.runSweep.mockImplementation(async () => ({
@@ -529,8 +536,8 @@ describe('trashPurgeJobHandler', () => {
   it('continues Session pagination when a full candidate page purges fewer rows', async () => {
     const firstPage = Array.from({ length: 499 }, (_, index) => `session-first-${index}`)
     agentSessionDeliveryServiceMock.purgeExpiredSessions
-      .mockResolvedValueOnce({ purgedIds: firstPage, hasMore: true })
-      .mockResolvedValueOnce({ purgedIds: ['session-tail'], hasMore: false })
+      .mockResolvedValueOnce({ purgedIds: firstPage, hasMore: true, deferredWorkspacePaths: [] })
+      .mockResolvedValueOnce({ purgedIds: ['session-tail'], hasMore: false, deferredWorkspacePaths: [] })
 
     const result = await trashPurgeJobHandler.execute(makeCtx({}))
 
@@ -590,9 +597,9 @@ describe('trashPurgeJobHandler', () => {
   it('refuses an unbounded manual purge when its saved job cannot be found', async () => {
     await dbh.db.insert(topicTable).values({ id: 'keep-trash', name: 'keep', orderKey: 'a0', deletedAt: OLD })
     const ctx = makeCtx({ emptyAll: true })
-    ctx.input = { emptyAll: true }
+    ctx.jobId = 'missing-job-id'
 
-    await expect(trashPurgeJobHandler.execute(ctx)).rejects.toThrow('no persisted cutoff')
+    await expect(trashPurgeJobHandler.execute(ctx)).rejects.toThrow('Missing Empty Archive job')
     expect(allIds(dbh.db.select({ id: topicTable.id }).from(topicTable).all())).toEqual(['keep-trash'])
   })
 
@@ -608,7 +615,7 @@ describe('trashPurgeJobHandler', () => {
       { id: 'topic-active', name: 'active', orderKey: 'a2' }
     ])
 
-    const result = await trashPurgeJobHandler.execute(makeCtx({ emptyAll: true, cutoffMs: confirmedAt }))
+    const result = await trashPurgeJobHandler.execute(makeCtx({ emptyAll: true }, confirmedAt))
 
     expect(result).toMatchObject({ skipped: false, purged: expect.objectContaining({ topic: 1 }) })
     expect(allIds(dbh.db.select({ id: topicTable.id }).from(topicTable).all()).sort()).toEqual([
@@ -644,7 +651,7 @@ describe('trashPurgeJobHandler', () => {
       role: 'attachment'
     })
 
-    const result = await trashPurgeJobHandler.execute(makeCtx({ emptyAll: true, cutoffMs: now }))
+    const result = await trashPurgeJobHandler.execute(makeCtx({ emptyAll: true }, now))
 
     expect(result).toMatchObject({
       purged: expect.objectContaining({ fileEntry: 1 }),
@@ -653,33 +660,19 @@ describe('trashPurgeJobHandler', () => {
     expect(allIds(dbh.db.select({ id: fileEntryTable.id }).from(fileEntryTable).all()).sort()).toEqual([held, later])
   })
 
-  it('counts only reference-protected files inside the confirmed purge scope', async () => {
-    const cutoffMs = Date.now()
-    const held = '019606a0-0000-7000-8000-00000000de01'
-    const newer = '019606a0-0000-7000-8000-00000000de02'
-    await dbh.db.insert(topicTable).values({ id: 'holder-topic', name: 'holder', orderKey: 'a0' })
-    await dbh.db.insert(messageTable).values([
-      rootRow('holder-topic'),
-      {
-        id: 'holder-message',
-        parentId: 'vroot-holder-topic',
-        topicId: 'holder-topic',
-        role: 'user',
-        data: { parts: [] },
-        status: 'success'
-      }
-    ])
-    await seedFileEntry(held, cutoffMs - 1)
-    await seedFileEntry(newer, cutoffMs + 1)
-    await dbh.db.insert(chatMessageFileRefTable).values({
-      id: 'confirmed-file-ref',
-      fileEntryId: held,
-      sourceId: 'holder-message',
-      role: 'attachment'
+  it('reports reclaimed: false when session purge defers workspace cleanup', async () => {
+    agentSessionDeliveryServiceMock.purgeExpiredSessions.mockResolvedValueOnce({
+      purgedIds: ['session-1'],
+      hasMore: false,
+      deferredWorkspacePaths: ['/mock/workspaces/session-1']
     })
-    const result = await trashPurgeJobHandler.execute(makeCtx({ emptyAll: true, cutoffMs }))
-    expect(result).toMatchObject({ retainedReferencedFileCount: 1 })
-    expect(allIds(dbh.db.select({ id: fileEntryTable.id }).from(fileEntryTable).all()).sort()).toEqual([held, newer])
+
+    const result = await trashPurgeJobHandler.execute(makeCtx({}))
+
+    expect(result).toMatchObject({
+      purged: expect.objectContaining({ session: 1 }),
+      reclaimed: false
+    })
   })
 
   it('does not report reclamation complete when entry cleanup still has pending work', async () => {
