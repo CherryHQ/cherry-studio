@@ -1205,6 +1205,67 @@ describe('useAgentMessageListProviderValue', () => {
       } as Parameters<NonNullable<typeof result.current.actions.canDeleteMessage>>[0]
       expect(result.current.actions.canDeleteMessage?.(interrupted)).toBe(false)
     })
+
+    it('maps single and bulk deletion of a continuation segment back to its durable run', async () => {
+      const splitTopic = {
+        id: 'agent-session:split-delete',
+        assistantId: 'agent-1',
+        name: 'Split',
+        messages: []
+      } as unknown as Topic
+      const run: CherryUIMessage = {
+        id: 'run',
+        role: 'assistant',
+        metadata: { status: 'success' },
+        partIds: ['before', 'after'],
+        partPositions: [1, 3],
+        parts: [
+          { type: 'text', text: 'Before' },
+          { type: 'text', text: 'After' }
+        ]
+      }
+      const steer: CherryUIMessage = {
+        id: 'steer',
+        role: 'user',
+        timeline: { pos: 2 },
+        parts: [{ type: 'text', text: 'Steer' }]
+      }
+      const deleteMessage = vi.fn(async () => {})
+      // Bulk action visibility derives from the current multi-select cache;
+      // the default ['user-1'] fixture matches no row in this split timeline
+      // and would hide the action. Start from an empty selection so the
+      // explicit-id bulk call below exercises the mapped path.
+      cacheHookMocks.selectedMessageIds = []
+      cacheHookMocks.setSelectedMessageIds.mockImplementation((value) => {
+        cacheHookMocks.selectedMessageIds =
+          typeof value === 'function' ? value(cacheHookMocks.selectedMessageIds) : value
+      })
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic: splitTopic,
+          messages: [run, steer],
+          partsByMessageId: { run: run.parts, steer: steer.parts },
+          isLoading: false,
+          messageNavigation: 'none',
+          deleteMessage
+        })
+      )
+      const rows = result.current.state.messages
+      // Timeline splits the durable run into two content rows.
+      expect(rows.map((row) => row.id)).toEqual(['run', 'steer', expect.stringContaining('run:part:')])
+      const continuation = rows.at(-1)!
+      expect(continuation.role).toBe('assistant')
+      expect(result.current.actions.canDeleteMessage?.(continuation)).toBe(true)
+
+      await result.current.actions.deleteMessage?.(continuation.id)
+      expect(deleteMessage).toHaveBeenCalledTimes(1)
+      expect(deleteMessage).toHaveBeenCalledWith('run', undefined)
+
+      deleteMessage.mockClear()
+      await result.current.actions.deleteSelectedMessages?.([continuation.id])
+      expect(deleteMessage).toHaveBeenCalledTimes(1)
+      expect(deleteMessage.mock.calls[0][0]).toBe('run')
+    })
   })
 
   it('does not expose selected delete action without delete capability', () => {

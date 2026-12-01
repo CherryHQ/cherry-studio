@@ -14,6 +14,8 @@ Status: implemented
 
 把网关输入安检拒绝归为 `content`，并让单条消息删除成为 Agent 会话可用的恢复路径：`src/shared/utils/errorCategory.ts` 匹配 `data_inspection`、`datainspection`、`algo_inspection`、`algoinspection`、`inappropriate content` 与 `inappropriate_content`；`src/renderer/utils/errorDiagnosis.ts` 匹配相同信号，其 AI 提示要求 Agent 用户先删除/编辑被污染消息或从其之前 fork，再重试。`canDeleteMessage` 改为允许 `user` 与 `assistant` 行，继续拦截 `system` 与时间线 `marker`/`interrupted` 占位行；适配器在调用 DataApi DELETE 前把任意分段 id 映射回 `sourceMessageId`；当会话没有删除能力时包装器保持 `undefined`，以保留无删除态。
 
+#25867 的两条复审加固规则是本决策的一部分。映射后的删除回调同时供单条删除与多选批量删除使用，因此选中靠后的 continuation 分段（`<id>:part:<partId>`）会删除其持久 Run，而不是报成功但回复仍在；渲染层对未知 id 永不静默成功，交由 Main 抛出 `notFound`。当前置 user 输入仍保持原生绑定（父消息上的 `inputContextId`/`nativeSessionId`）时，删除已落定的 assistant 回复会在 `deleteSessionMessageTx` 以 `native input binding` 被拒绝，因为热发送会复用原生 follow-up 句柄、冷发送会恢复同一原生线程，污染内容仍留在原生 transcript 中。原生绑定会话的恢复路径仍是从干净原生 checkpoint 之前的 fork。
+
 ## 备选方案
 
 - 只精确匹配 `data_inspection_failed` 字符串：不采用，因为上游措辞分散在 message、`type`、code 字段（`AlgoInspectionFailed`、`DataInspectionFailed`、`inappropriate content`），分类器刻意按信号而非原文匹配。
@@ -23,7 +25,7 @@ Status: implemented
 
 ## 后果
 
-被污染的历史消息现在展示为"内容被安全系统拦截"而非原始 400，Agent 用户可删除单条被污染的 user/assistant 消息（单选或多选）或从其之前 fork，再从修复后的 DB 头部重试。`deleteSessionMessageTx` 保留既有保护（root、飞行中投递、原生输入绑定）与 fork 前缀失效，因此修复路径不绕过 Main 侧安全。真正的请求失败与其他 content 信号不受影响。
+被污染的历史消息现在展示为"内容被安全系统拦截"而非原始 400，Agent 用户可删除单条被污染的 user/assistant 消息（单选或多选）或从其之前 fork，再从修复后的 DB 头部重试。`deleteSessionMessageTx` 保留既有保护（root、飞行中投递、原生输入绑定），并在父输入仍保持原生绑定时拒绝 assistant 删除，另有 fork 前缀失效，因此修复路径不绕过 Main 侧安全，也不会在原生线程仍会重放污染内容时把删除呈现为成功的重试修复。真正的请求失败与其他 content 信号不受影响。
 
 ## 验证
 

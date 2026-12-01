@@ -14,6 +14,8 @@ Two product gaps combined: `classifyErrorCategory` in `src/shared/utils/errorCat
 
 Classify gateway input-inspection rejections as `content` and make single-message deletion a working recovery path for agent sessions: `src/shared/utils/errorCategory.ts` matches `data_inspection`, `datainspection`, `algo_inspection`, `algoinspection`, `inappropriate content`, and `inappropriate_content`; `src/renderer/utils/errorDiagnosis.ts` matches the same signals and its AI hint tells agent users to delete/edit the flagged message or fork from before it before retrying. `canDeleteMessage` now allows `user` and `assistant` rows while still blocking `system` and timeline `marker`/`interrupted` placeholders, and the adapter maps any segment id back to its `sourceMessageId` before calling DataApi DELETE; the wrapper stays `undefined` when the session provides no delete capability so the no-delete affordance is preserved.
 
+Two review hardening rules from #25867 are part of this decision. The mapped delete callback is shared by the single-delete action and the bulk selection controller, so selecting a later continuation segment (`<id>:part:<partId>`) deletes its durable run instead of reporting success while the reply remains; the renderer never silently succeeds for an unknown id and lets Main throw `notFound`. Deleting a settled assistant reply while its preceding user input is still natively bound (`inputContextId`/`nativeSessionId` on the parent) is rejected with `native input binding` in `deleteSessionMessageTx`, because a warm send would reuse the native follow-up handle and a cold send would resume the same thread, leaving the flagged content in the native transcript. Fork-from-before through a verified clean native checkpoint remains the recovery path for natively bound runs.
+
 ## Alternatives considered
 
 - Match only the exact `data_inspection_failed` string: rejected because upstream wording varies across message, `type`, and code fields (`AlgoInspectionFailed`, `DataInspectionFailed`, `inappropriate content`) and the classifier deliberately classifies by signal.
@@ -23,7 +25,7 @@ Classify gateway input-inspection rejections as `content` and make single-messag
 
 ## Consequences
 
-A poisoned history message now classifies as `Content blocked by safety system` instead of a raw 400, and an agent user can delete the single flagged user/assistant message (single or multi-select) or fork from before it, then retry from the repaired DB head. `deleteSessionMessageTx` keeps its existing guards (root, in-flight delivery, native input binding) and fork-prefix invalidation, so the repair path does not bypass Main safety. Genuine request failures and other content signals are unaffected.
+A poisoned history message now classifies as `Content blocked by safety system` instead of a raw 400, and an agent user can delete the single flagged user/assistant message (single or multi-select) or fork from before it, then retry from the repaired DB head. `deleteSessionMessageTx` keeps its existing guards (root, in-flight delivery, native input binding) and now also rejects an assistant deletion whose parent input is still natively bound, plus fork-prefix invalidation, so the repair path does not bypass Main safety and does not present deletion as a successful fix when the native thread would still replay the flagged content. Genuine request failures and other content signals are unaffected.
 
 ## Verification
 
