@@ -334,6 +334,7 @@ export type ResourceListProviderProps<T extends ResourceListItemBase> = {
   getItemLabel?: (item: T) => string
   getSectionHeaderAction?: ResourceListMeta<T>['getSectionHeaderAction']
   getGroupHeaderAction?: (group: ResourceListGroup) => ReactNode
+  hasGroupHeaderContextMenu?: ResourceListMeta<T>['hasGroupHeaderContextMenu']
   getGroupHeaderContextMenu?: ResourceListMeta<T>['getGroupHeaderContextMenu']
   getGroupHeaderLeadingAction?: ResourceListMeta<T>['getGroupHeaderLeadingAction']
   getGroupHeaderIcon?: ResourceListMeta<T>['getGroupHeaderIcon']
@@ -557,6 +558,7 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
   getItemLabel = getDefaultItemLabel,
   getSectionHeaderAction,
   getGroupHeaderAction,
+  hasGroupHeaderContextMenu,
   getGroupHeaderContextMenu,
   getGroupHeaderLeadingAction,
   getGroupHeaderIcon,
@@ -946,6 +948,7 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
       sections: viewSections.map((section) => section.section),
       getSectionHeaderAction,
       getGroupHeaderAction,
+      hasGroupHeaderContextMenu,
       getGroupHeaderContextMenu,
       getGroupHeaderLeadingAction,
       getGroupHeaderIcon,
@@ -993,6 +996,7 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
       getGroupHeaderKind,
       onGroupHeaderDeletePermanently,
       isGroupHeaderPermanentDeleteEligible,
+      hasGroupHeaderContextMenu,
       getGroupHeaderContextMenu,
       getGroupHeaderIcon,
       getGroupHeaderLeadingAction,

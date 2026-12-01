@@ -3,6 +3,7 @@ import { instance } from '@viz-js/viz'
 
 import { splitPlantUmlPages } from '../utils/plantUmlPages'
 import { registerPlantUmlOpeniconic } from './plantUmlOpeniconic'
+import { loadPlantUmlStdlib } from './plantUmlStdlib'
 
 export type PlantUmlRenderResponse = { svgs: string[] } | { error: string; line?: number }
 
@@ -10,11 +11,12 @@ type PlantUmlEngineResult =
   | { valid: true; svg: string }
   | { valid: false; errorMessage: string; errorLineNumber?: number }
 
-// PlantUML looks up Viz.js and resource loaders in its worker realm; fail unbundled bundles
-// immediately so TeaVM does not access `document` and wedge subsequent renders.
+// PlantUML looks up Viz.js and resource loaders in its worker realm; serve bundled libraries
+// (C4) and fail the rest immediately so TeaVM does not access `document` and wedge subsequent renders.
 Object.assign(globalThis, {
   Viz: { instance },
-  PLANTUML_STDLIB_LOADER: (name: string, _ok: () => void, fail: (message?: string) => void) => {
+  PLANTUML_STDLIB_LOADER: (name: string, ok: () => void, fail: (message?: string) => void) => {
+    if (loadPlantUmlStdlib(name)) return ok()
     fail(`Unbundled PlantUML resource: ${name}`)
   }
 })
