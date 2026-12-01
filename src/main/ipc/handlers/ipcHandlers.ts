@@ -35,6 +35,7 @@ import { notificationHandlers } from './notification'
 import { oauthHandlers } from './oauth'
 import { openclawHandlers } from './openclaw'
 import { ovmsHandlers } from './ovms'
+import { paintingsHandlers } from './paintings'
 import { pdfjsHandlers } from './pdfjs'
 import { printHandlers } from './print'
 import { profileHandlers } from './profile'
@@ -100,6 +101,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...oauthHandlers,
   ...openclawHandlers,
   ...ovmsHandlers,
+  ...paintingsHandlers,
   ...pdfjsHandlers,
   ...printHandlers,
   ...assistantHandlers,

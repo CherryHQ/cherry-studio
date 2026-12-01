@@ -34,6 +34,7 @@ import type {
   UpdatePaintingDto
 } from '@shared/data/api/schemas/paintings'
 import { PAINTINGS_DEFAULT_LIMIT, PAINTINGS_MAX_LIMIT } from '@shared/data/api/schemas/paintings'
+import type { FileEntryId } from '@shared/data/types/file'
 import { createUniqueModelId, isUniqueModelId } from '@shared/data/types/model'
 import type { Painting, PaintingFiles } from '@shared/data/types/painting'
 
@@ -142,6 +143,74 @@ function loadFilesForPaintings(paintingIds: readonly string[]): Map<string, Pain
 }
 
 class PaintingService {
+  assertGenerationDestination(id: string, expected: Pick<Painting, 'providerId' | 'modelId' | 'prompt'>): void {
+    this.assertGenerationDestinationTx(application.get('DbService').getDb(), id, expected)
+  }
+
+  private assertGenerationDestinationTx(
+    tx: DbOrTx,
+    id: string,
+    expected: Pick<Painting, 'providerId' | 'modelId' | 'prompt'>
+  ): void {
+    const row = tx
+      .select()
+      .from(paintingTable)
+      .where(and(eq(paintingTable.id, id), isNull(paintingTable.deletedAt)))
+      .get()
+    if (!row) throw DataApiErrorFactory.notFound('Painting', id)
+    if (
+      row.providerId !== expected.providerId ||
+      row.modelId !== expected.modelId ||
+      row.prompt.trim() !== expected.prompt.trim()
+    ) {
+      throw DataApiErrorFactory.invalidOperation(
+        'complete painting generation',
+        'Painting no longer matches the generation request'
+      )
+    }
+    const output = tx
+      .select({ id: paintingFileRefTable.fileEntryId })
+      .from(paintingFileRefTable)
+      .where(and(eq(paintingFileRefTable.sourceId, id), eq(paintingFileRefTable.role, 'output')))
+      .get()
+    if (output)
+      throw DataApiErrorFactory.invalidOperation(
+        'complete painting generation',
+        'Painting already has generated output'
+      )
+  }
+
+  /** Commit the entire output set or none; a completed receipt cannot be overwritten. */
+  completeGeneration(
+    id: string,
+    expected: Pick<Painting, 'providerId' | 'modelId' | 'prompt'>,
+    fileIds: readonly FileEntryId[]
+  ): void {
+    application.get('DbService').withWriteTx((tx) => {
+      this.assertGenerationDestinationTx(tx, id, expected)
+      if (fileIds.length === 0 || new Set(fileIds).size !== fileIds.length) {
+        throw DataApiErrorFactory.invalidOperation(
+          'complete painting generation',
+          'Expected a nonempty, unique output set'
+        )
+      }
+      const entries = tx
+        .select({ id: fileEntryTable.id })
+        .from(fileEntryTable)
+        .where(and(inArray(fileEntryTable.id, [...fileIds]), isNull(fileEntryTable.deletedAt)))
+        .all()
+      if (entries.length !== fileIds.length) {
+        throw DataApiErrorFactory.invalidOperation('complete painting generation', 'A generated file no longer exists')
+      }
+      const now = Date.now()
+      tx.insert(paintingFileRefTable)
+        .values(fileIds.map((fileEntryId) => ({ sourceId: id, fileEntryId, role: 'output' as const, createdAt: now })))
+        .run()
+      tx.update(paintingTable).set({ updatedAt: now }).where(eq(paintingTable.id, id)).run()
+    })
+    this.notifyReadModelChange([id], 'projection')
+  }
+
   notifyReadModelChange(paintingIds: readonly string[], kind: 'membership' | 'projection'): void {
     if (paintingIds.length === 0) return
     const entityIds = [...new Set(paintingIds)]

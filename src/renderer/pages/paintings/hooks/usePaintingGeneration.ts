@@ -101,12 +101,6 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
           tab: 'default',
           abortController: controller
         })
-        await updatePainting(targetPainting.id, {
-          files: {
-            output: generatedFiles.map((file) => file.id),
-            input: targetPainting.inputFiles?.map((entry) => entry.id) ?? []
-          }
-        })
         cacheService.set(cacheKey, null)
         applyIfVisible(targetPainting.id, {
           files: generatedFiles,

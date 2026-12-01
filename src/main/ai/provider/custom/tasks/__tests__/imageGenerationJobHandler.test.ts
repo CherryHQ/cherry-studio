@@ -168,7 +168,7 @@ describe('imageGenerationJobHandler.execute', () => {
     )
     expect(ctx.reportProgress).toHaveBeenCalledWith(50, { stage: 'polling' })
     expect(ctx.reportProgress).toHaveBeenCalledWith(100, { stage: 'done' })
-    expect(downloadMock).toHaveBeenCalledWith('https://cdn.example.com/a.png')
+    expect(downloadMock).toHaveBeenCalledWith('https://cdn.example.com/a.png', { signal: ctx.signal })
     expect(recordRequestMock).toHaveBeenCalledWith({
       requestId: 'custom-image:img-job-1',
       context: expect.objectContaining({
@@ -396,7 +396,7 @@ describe('imageGenerationJobHandler.execute', () => {
   it('fails when the remote returned URLs but every download fails (paid no-op guard)', async () => {
     submitMock.mockResolvedValue({ imageUrls: ['https://cdn.example.com/a.png', 'https://cdn.example.com/b.png'] })
     downloadMock.mockResolvedValue(null)
-    await expect(imageGenerationJobHandler.execute(createCtx())).rejects.toThrow(/all downloads failed/i)
+    await expect(imageGenerationJobHandler.execute(createCtx())).rejects.toThrow(/no persistable images/i)
     // The vendor generated (and charged for) both images before the download step,
     // so the usage record must still carry them even though the job surfaces an error.
     expect(recordRequestMock).toHaveBeenCalledWith(
@@ -411,7 +411,8 @@ describe('imageGenerationJobHandler.execute', () => {
     )
     createInternalEntryMock.mockResolvedValueOnce({ id: 'file-a' })
 
-    const result = (await imageGenerationJobHandler.execute(createCtx())) as { files: Array<{ id: string }> }
+    const ctx = createCtx()
+    const result = (await imageGenerationJobHandler.execute(ctx)) as { files: Array<{ id: string }> }
     expect(result.files).toEqual([{ id: 'file-a' }])
     // Bills the generated URL count, not the persisted file count.
     expect(recordRequestMock).toHaveBeenCalledWith(
@@ -424,10 +425,11 @@ describe('imageGenerationJobHandler.execute', () => {
     submitMock.mockResolvedValue({ imageUrls: [inline, 'https://cdn.example.com/b.png'] })
     createInternalEntryMock.mockResolvedValueOnce({ id: 'file-inline' }).mockResolvedValueOnce({ id: 'file-b' })
 
-    const result = (await imageGenerationJobHandler.execute(createCtx())) as { files: Array<{ id: string }> }
+    const ctx = createCtx()
+    const result = (await imageGenerationJobHandler.execute(ctx)) as { files: Array<{ id: string }> }
     expect(result.files).toEqual([{ id: 'file-inline' }, { id: 'file-b' }])
     expect(downloadMock).toHaveBeenCalledTimes(1)
-    expect(downloadMock).toHaveBeenCalledWith('https://cdn.example.com/b.png')
+    expect(downloadMock).toHaveBeenCalledWith('https://cdn.example.com/b.png', { signal: ctx.signal })
     expect(createInternalEntryMock).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({ source: 'base64', data: inline })
