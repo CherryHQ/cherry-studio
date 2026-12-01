@@ -1,4 +1,4 @@
-import { type MemoryRevision } from './entries'
+import { memoryFactText, memoryItems, memoryModelView, type MemoryRevision } from './entries'
 import { extractContextCandidates, type MemoryModel, type ConversationWindow } from './extraction'
 import { MEMORY_ENTRY, utf8Length } from './files'
 import type { MemoryAccess, MemoryStore, MemoryRead, MemoryMutation, MemoryApproval } from './store'
@@ -66,15 +66,17 @@ export async function extractAndSave(
     validate,
     applied
   )
+  const rawFiles = new Map(files.map((file) => [file.path, file.content ?? '']))
+  const currentFacts = new Set(
+    files.flatMap((file) => memoryItems(memoryModelView(rawFiles, file.path, 'current') ?? '').map(memoryFactText))
+  )
   const additions = [
     ...new Set(
       proposal.candidates
         .filter((candidate) => candidate.action === 'add' && candidate.scope === 'personal')
         .map((candidate) => candidate.text)
     )
-  ].filter(
-    (text) => !files.some((file) => file.content?.includes(text) || file.content?.includes(JSON.stringify(text)))
-  )
+  ].filter((text) => !currentFacts.has(text))
   const original = entry.content ?? ''
   const content = additions.length
     ? `${original}${original.endsWith('\n') || !original ? '' : '\n'}${additions.map((text) => `- ${JSON.stringify(text)}`).join('\n')}\n`
