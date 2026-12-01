@@ -5288,6 +5288,46 @@ describe('ChatComposer', () => {
       expect(mocks.selectedKnowledgeBases).toEqual([knowledgeBase])
     })
 
+    it('keeps a parked draft when Edit fires while a direct send is still pending', async () => {
+      cacheService.setCasual('saved-drafts.topic-1:assistant-1', [
+        { id: 'parked-1', draft: { text: 'parked draft text', tokens: [] }, files: [] }
+      ])
+      mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+        text: surfaceProps?.text ?? '',
+        tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+      }))
+
+      const deferredSend = createDeferred<boolean>()
+      const onSend = vi.fn(() => deferredSend.promise)
+      render(<ChatComposer topic={topic} onSend={onSend} />)
+
+      act(() => mocks.surfaceProps?.onTextChange('prompt now sending'))
+      await waitFor(() => expect(mocks.surfaceProps?.text).toBe('prompt now sending'))
+
+      let sendPromise!: Promise<void>
+      act(() => {
+        sendPromise = mocks.surfaceProps!.onSendDraft({ text: 'prompt now sending', tokens: [] }) as Promise<void>
+      })
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1))
+      expect(mocks.surfaceProps?.editable).toBe(false)
+
+      // The dock's Edit fires while the send is in flight; the callback's captured render
+      // state can be stale, so the guard must read the live in-flight ref.
+      await act(async () => savedDraftsDock()?.props.onEdit('parked-1'))
+
+      // The parked draft survives untouched and is not restored mid-send.
+      expect(readSavedDrafts().map((item) => item.id)).toEqual(['parked-1'])
+      expect(mocks.surfaceProps?.text).toBe('prompt now sending')
+
+      await act(async () => {
+        deferredSend.resolve(true)
+        await sendPromise
+      })
+
+      // The completed send clears the composer, but the parked draft must still be there.
+      expect(readSavedDrafts().map((item) => item.id)).toEqual(['parked-1'])
+    })
+
     it('parks the in-progress draft with its attachments when editing a saved draft from a history preview', async () => {
       seedInputHistory(['history entry'])
       const file = { fileTokenSourceId: 'source-1', name: 'doc.pdf', path: '/tmp/doc.pdf' } as any
