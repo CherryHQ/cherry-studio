@@ -12,6 +12,7 @@ import {
   settingsSubmenuItemClassName,
   settingsSubmenuItemLabelClassName,
   settingsSubmenuListClassName,
+  settingsSubmenuScrollAreaClassName,
   settingsSubmenuScrollClassName,
   settingsSubmenuSectionTitleClassName
 } from '@renderer/pages/settings/settingsStyles'
@@ -88,7 +89,7 @@ const DataSettings: FC = () => {
     <RowFlex className="flex-1">
       <div className={`flex flex-col ${settingsSubmenuScrollClassName}`}>
         <PageHeader title={t('settings.data.title')} />
-        <ScrollArea className="min-h-0 flex-1">
+        <ScrollArea className={settingsSubmenuScrollAreaClassName}>
           <MenuList className={settingsSubmenuListClassName}>
             {menuItems.map((item, index) =>
               item.isDivider ? (

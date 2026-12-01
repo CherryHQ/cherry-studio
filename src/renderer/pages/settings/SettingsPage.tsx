@@ -16,6 +16,7 @@ import {
   settingsSubmenuItemClassName,
   settingsSubmenuItemLabelClassName,
   settingsSubmenuListClassName,
+  settingsSubmenuScrollAreaClassName,
   settingsSubmenuScrollClassName,
   settingsSubmenuSectionTitleClassName
 } from '@renderer/pages/settings/settingsStyles'
@@ -89,7 +90,7 @@ const SettingsPage: FC = () => {
                 }
               />
             )}
-            <ScrollArea className="min-h-0 flex-1 select-none">
+            <ScrollArea className={cn(settingsSubmenuScrollAreaClassName, 'select-none')}>
               <MenuList className={settingsSubmenuListClassName}>
                 {settingsMenu.map((item, index) => {
                   if (item.groupKey === BUILTIN_TOOLS_GROUP_KEY) {
@@ -152,7 +153,7 @@ const SettingsPage: FC = () => {
                 aria-label={t(BUILTIN_TOOLS_GROUP_KEY)}
                 className={cn('flex flex-col', settingsSubmenuScrollClassName)}>
                 <PageHeader title={t(BUILTIN_TOOLS_GROUP_KEY)} />
-                <ScrollArea className="min-h-0 flex-1">
+                <ScrollArea className={settingsSubmenuScrollAreaClassName}>
                   <MenuList className={settingsSubmenuListClassName}>
                     {builtinTools.map((tool) => (
                       <MenuItem

@@ -8,6 +8,7 @@ import {
   settingsSubmenuItemClassName,
   settingsSubmenuItemLabelClassName,
   settingsSubmenuListClassName,
+  settingsSubmenuScrollAreaClassName,
   settingsSubmenuScrollClassName
 } from '@renderer/pages/settings/settingsStyles'
 import { getChannelTypeIcon } from '@renderer/utils/agentSession'
@@ -22,7 +23,7 @@ const ChannelsSettings: FC = () => {
     <RowFlex className="flex-1">
       <div className={`flex flex-col ${settingsSubmenuScrollClassName}`}>
         <PageHeader title={t('settings.channels.title')} />
-        <ScrollArea className="min-h-0 flex-1">
+        <ScrollArea className={settingsSubmenuScrollAreaClassName}>
           <MenuList className={settingsSubmenuListClassName}>
             {AVAILABLE_CHANNELS.map((ch) => {
               const iconSrc = getChannelTypeIcon(ch.type)
