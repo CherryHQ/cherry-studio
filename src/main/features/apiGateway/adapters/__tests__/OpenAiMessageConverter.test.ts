@@ -13,6 +13,57 @@ const params = (overrides: Partial<ExtendedChatCompletionCreateParams>): Extende
 })
 
 describe('OpenAiMessageConverter', () => {
+  it('preserves Chat JSON schema mode and inline attachments', async () => {
+    const schema = { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] }
+    const request = params({
+      response_format: { type: 'json_schema', json_schema: { name: 'answer', schema } },
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'file', file: { filename: 'report.pdf', file_data: 'JVBERg==' } },
+            { type: 'input_audio', input_audio: { format: 'wav', data: 'UklGRg==' } }
+          ]
+        }
+      ]
+    })
+    expect(await converter.extractStreamOptions(request).output?.responseFormat).toMatchObject({
+      type: 'json',
+      name: 'answer',
+      schema
+    })
+    expect(converter.toUIMessages(request)[0]?.parts).toEqual([
+      {
+        type: 'file',
+        filename: 'report.pdf',
+        mediaType: 'application/pdf',
+        url: 'data:application/pdf;base64,JVBERg=='
+      },
+      { type: 'file', mediaType: 'audio/wav', url: 'data:audio/wav;base64,UklGRg==' }
+    ])
+  })
+
+  it('preserves mixed-case data URLs in inline file attachments', () => {
+    const fileData = 'DATA:Application/PDF;base64,JVBERg=='
+    const request = params({
+      messages: [
+        {
+          role: 'user',
+          content: [{ type: 'file', file: { filename: 'report.pdf', file_data: fileData } }]
+        }
+      ]
+    })
+
+    expect(converter.toUIMessages(request)[0]?.parts).toEqual([
+      {
+        type: 'file',
+        filename: 'report.pdf',
+        mediaType: 'application/pdf',
+        url: fileData
+      }
+    ])
+  })
+
   it('maps a developer message to a system UIMessage instead of dropping it', () => {
     const messages = converter.toUIMessages(params({ messages: [{ role: 'developer', content: 'Be terse.' }] }))
     expect(messages).toHaveLength(1)

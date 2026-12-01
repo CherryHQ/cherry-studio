@@ -53,7 +53,8 @@ describe('classifyErrorCategory HTTP 400', () => {
     "This model's maximum context length is 1,048,576 tokens",
     'The context window was exceeded',
     'input token count exceeds the maximum',
-    "The input is longer than the model's context length"
+    "The input is longer than the model's context length",
+    'Input length 17063468 exceeds the maximum length 1048566'
   ])('recognizes explicit context overflow: %s', (text) => {
     expect(classifyErrorCategory({ status: 400, text })).toBe('context_length')
   })
@@ -502,6 +503,18 @@ describe('classifyErrorCategory embedded runtime connection codes (#22210)', () 
     ['Response stream ended without a finish reason.', 'parse']
   ] as const)('preserves the specific diagnosis for %s', (text, category) => {
     expect(classifyErrorCategory({ text })).toBe(category)
+  })
+
+  it.each([
+    ['DeepSeek Harness startup timed out', 'dsh'],
+    ['DeepSeek Harness Web UI is unavailable', 'dsh'],
+    ['DeepSeek Harness exited before it was ready (code 1, signal null)', 'dsh']
+  ] as const)('classifies the DSH runtime failure %s as runtime-local instead of network', (text, category) => {
+    expect(classifyErrorCategory({ text })).toBe(category)
+  })
+
+  it('keeps a timeout without DSH markers classified as network', () => {
+    expect(classifyErrorCategory({ text: 'Request timed out after 10000ms' })).toBe('network')
   })
 
   it.each([

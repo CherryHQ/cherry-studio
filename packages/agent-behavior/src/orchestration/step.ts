@@ -2,6 +2,8 @@ import type { JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
 
 import type { Effect, Step, TxOp } from '../core/decisions'
 import type { ConversationFacts } from '../core/facts'
+import { currentGoal } from '../core/goal/goalHistory'
+import { projectGoalStatus } from '../core/goal/goalStatus'
 import type { CallInputs, HostSettingsSnapshot } from '../core/hostFacts'
 import { subagentViews } from '../core/subagents/subagentLedger'
 import type { BoundPorts, MessageResult, RetractResult, StartResult, TransactResult } from '../ports/harness'
@@ -56,12 +58,18 @@ async function execute(
 export async function step<R extends JsonValue>(
   context: Context,
   thread: ThreadId,
-  decide: (facts: ConversationFacts) => Step<R>
+  decide: (facts: ConversationFacts) => Step<R>,
+  refreshGoal = false
 ): Promise<Executed<R>> {
-  let touched = false
+  let touchedChildren = false
+  let touchedGoal = false
   const committed = await context.ports.ledger.transact(thread, (facts) => {
     const decided = dedupe(facts, decide(facts))
-    touched = touchesChildren(decided)
+    touchedChildren = touchesChildren(decided)
+    touchedGoal =
+      facts.lineage.kind === 'root' &&
+      ((refreshGoal && currentGoal(facts.history) !== undefined) ||
+        decided.ops.some((op) => op.type === 'append-record' && op.record.type === 'goal'))
     return decided
   })
   let started: StartResult | undefined
@@ -74,7 +82,7 @@ export async function step<R extends JsonValue>(
     else if (effect.type === 'message-child') messaged = await helpers.message(effect.child, effect.input, effect.key)
     else await execute(context, effect)
   }
-  if (touched) await emitViews(context, thread)
+  if (touchedChildren || touchedGoal) await emitViews(context, thread, touchedChildren, touchedGoal)
   return {
     ...committed,
     ...(started === undefined ? {} : { started }),
@@ -102,8 +110,17 @@ export function gatherInputs(
   return { now: context.ports.clock.now(), settings: settingsSnapshot(context.host.settings, thread), ...extra }
 }
 
-/** P7: the thread's background children as the host shows them, from fresh facts. */
-export async function emitViews(context: Context, thread: ThreadId): Promise<void> {
+/** Publish presentation snapshots from committed facts. */
+export async function emitViews(
+  context: Context,
+  thread: ThreadId,
+  includeSubagents = true,
+  includeEmptyGoal = true
+): Promise<void> {
   const facts = await context.ports.ledger.read(thread)
-  context.host.observation.emit({ type: 'subagents', thread, views: subagentViews(facts) })
+  const { observation } = context.host
+  if (includeSubagents) observation.emit({ type: 'subagents', thread, views: subagentViews(facts) })
+  if (facts.lineage.kind === 'subagent') return
+  const status = projectGoalStatus(facts)
+  if (status || includeEmptyGoal) observation.emit({ type: 'goal-status', thread, status })
 }

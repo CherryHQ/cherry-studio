@@ -3,8 +3,20 @@ import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef
 import { useForm, type UseFormReturn, useFormState, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Dialog, DialogContent, DialogTitle, Form, MenuItem, ScrollArea } from '@cherrystudio/ui'
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  Form,
+  FormField,
+  FormItem,
+  FormLabel,
+  MenuItem,
+  ScrollArea
+} from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
+import { AgentRuntimeSelect } from '@renderer/components/AgentRuntimeOption'
 import { toAgentChannelDraft } from '@renderer/components/channel/channelDraft'
 import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import { type ModelSelectorFilter } from '@renderer/components/ModelSelector'
@@ -13,7 +25,7 @@ import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
 import { useIsCherryCloudModelSelectable } from '@renderer/hooks/cherryCloud/useIsCherryCloudModelSelectable'
 import { type AutoConfigProgressView, useResourceAutoConfigure } from '@renderer/hooks/resourceCatalog'
 import { useDefaultModel, useModels } from '@renderer/hooks/useModel'
-import { useProviderById } from '@renderer/hooks/useProvider'
+import { useProviderById, useProviders } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
@@ -25,11 +37,15 @@ import {
   DEFAULT_HEARTBEAT_ENABLED,
   DEFAULT_HEARTBEAT_TIMEOUT_MINUTES
 } from '@shared/ai/agentHeartbeat'
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import { AGENT_RUNTIME_CAPABILITIES, isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
+import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
+import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
+import type { AgentType } from '@shared/data/types/agent'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
 
+import { getAgentBuiltinTools } from '../components/builtinTools'
 import {
   resourceDialogCloseButtonClassName,
   resourceDialogHeaderClassName,
@@ -303,6 +319,7 @@ export function ResourceCreateWizard({
   const activeModelFilter = kind === 'agent' ? agentModelFilter : modelFilter
   const isModelSelectable = useIsCherryCloudModelSelectable({ includeAgentOnlyModels: kind === 'agent', enabled: open })
   const { models: availableModels } = useModels({ enabled: true }, { fetchEnabled: open })
+  const { providers } = useProviders({ enabled: true }, { enabled: open && kind === 'agent' })
   const { defaultModel, isDefaultModelLoading } = useDefaultModel({ enabled: open })
   const { provider: defaultModelProvider } = useProviderById(open ? defaultModel?.providerId : undefined)
   const selectableDefaultModelId =
@@ -435,6 +452,43 @@ export function ResourceCreateWizard({
   }, [agentType, form, kind, open, selectableDefaultModelId])
 
   const isLast = stepIndex === steps.length - 1
+
+  const changeAgentRuntime = (next: AgentType) => {
+    const { agentType, modelId, permissionMode, channels, disabledTools } = form.getValues()
+    if (next === agentType) return
+
+    const caps = AGENT_RUNTIME_CAPABILITIES[next]
+    form.setValue('agentType', next, { shouldDirty: true })
+    if (!caps.permissionModes.some((mode) => mode === permissionMode)) {
+      form.setValue('permissionMode', caps.createDefaults.permissionMode, { shouldDirty: true })
+    }
+    const nextChannels = channels.map((channel) =>
+      channel.permissionMode && !caps.permissionModes.some((mode) => mode === channel.permissionMode)
+        ? { ...channel, permissionMode: null }
+        : channel
+    )
+    if (nextChannels.some((channel, index) => channel !== channels[index])) {
+      form.setValue('channels', nextChannels, { shouldDirty: true })
+    }
+    if (disabledTools.length > 0) {
+      const tools = new Set(getAgentBuiltinTools(next, true).map((tool) => tool.id))
+      const nextDisabledTools = disabledTools.filter(
+        (id) => tools.has(id) || id === BROWSER_TOOL_GROUP || id === COMPUTER_USE_TOOL_GROUP
+      )
+      if (nextDisabledTools.length !== disabledTools.length) {
+        form.setValue('disabledTools', nextDisabledTools, { shouldDirty: true })
+      }
+    }
+
+    if (modelId) {
+      const model = availableModels.find((model) => model.id === modelId)
+      const provider = model && providers.find((provider) => provider.id === model.providerId)
+      if (!model || !isAgentModelSelectable(next, model, provider)) {
+        autoSelectedDefaultModelIdRef.current = null
+        form.setValue('modelId', null, { shouldDirty: true })
+      }
+    }
+  }
 
   const installDraftMcp = async (install: Promise<McpServer>) => {
     const draft = mcpInstallDraft.current
@@ -676,6 +730,27 @@ export function ResourceCreateWizard({
               : 'library.config.dialogs.create.agent_title'
           )
   const currentStep = steps[Math.min(stepIndex, steps.length - 1)]
+  const runtimeField =
+    kind === 'agent' ? (
+      <FormField
+        control={form.control}
+        name="agentType"
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel className={view === 'entry' ? 'text-muted-foreground text-xs' : 'font-medium'}>
+              {t('library.config.agent.field.runtime.label')}
+            </FormLabel>
+            <AgentRuntimeSelect
+              value={field.value}
+              onValueChange={changeAgentRuntime}
+              portalContainer={dialogContentElement}
+              disabled={submitting}
+              t={t}
+            />
+          </FormItem>
+        )}
+      />
+    ) : null
 
   return (
     <>
@@ -693,7 +768,8 @@ export function ResourceCreateWizard({
           size="xl"
           className={cn(
             // Narrows with the window instead of filling a small one edge to edge.
-            'flex flex-col gap-0 p-0 sm:max-w-[min(720px,85vw)]',
+            'flex flex-col gap-0 p-0',
+            view === 'entry' ? 'sm:max-w-[min(560px,85vw)]' : 'sm:max-w-[min(720px,85vw)]',
             view === 'steps' && 'h-[min(600px,76vh)]',
             resourceDialogCloseButtonClassName
           )}
@@ -715,6 +791,7 @@ export function ResourceCreateWizard({
                       form={form}
                       portalContainer={dialogContentElement}
                       fallbackAvatar={getResourceCreateDefaultAvatar(kind)}
+                      runtimeField={runtimeField}
                       modelFilter={activeModelFilter}
                       includeAgentOnlyModels={kind === 'agent'}
                       disabled={submitting}
@@ -795,6 +872,7 @@ export function ResourceCreateWizard({
                           form={form}
                           portalContainer={dialogContentElement}
                           fallbackAvatar={getResourceCreateDefaultAvatar(kind)}
+                          runtimeField={runtimeField}
                           modelFilter={activeModelFilter}
                           showAgentFields={kind === 'agent'}
                           onSettingsNavigate={closeBeforeAction}

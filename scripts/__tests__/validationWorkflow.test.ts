@@ -10,9 +10,14 @@ import { createPlan } from '../validation/plan.mjs'
 
 const workflow = parse(readFileSync('.github/workflows/ci.yml', 'utf8'))
 const repairWorkflow = parse(readFileSync('.github/workflows/nightly-ci-repair.yml', 'utf8'))
-const verify = (gate: string, jobs: unknown, steps?: unknown) =>
+const verify = (gate: string, jobs: unknown, steps?: unknown, event = 'push') =>
   spawnSync(process.execPath, ['scripts/validation/verify.mjs', gate], {
-    env: { ...process.env, VALIDATION_JOBS: JSON.stringify(jobs), VALIDATION_STEPS: JSON.stringify(steps) }
+    env: {
+      ...process.env,
+      GITHUB_EVENT_NAME: event,
+      VALIDATION_JOBS: JSON.stringify(jobs),
+      VALIDATION_STEPS: JSON.stringify(steps)
+    }
   }).status
 const directories: string[] = []
 afterEach(() => {
@@ -91,14 +96,16 @@ describe('Nightly CI repair', () => {
   })
 })
 
-describe('nine-runner full validation', () => {
-  it('uses seven Linux runners and one runner per native platform', () => {
-    const jobs = Object.values<{
+describe('full CI validation', () => {
+  it('uses eight Linux runners and two dedicated Windows sandbox runners', () => {
+    const jobs = Object.entries<{
       'runs-on': string
       steps: { uses?: string }[]
       strategy?: { matrix: { os?: string[]; shard?: number[] } }
     }>(workflow.jobs)
     const runners = jobs
+      .filter(([id]) => id !== 'affected-test-shard')
+      .map(([, job]) => job)
       .filter((job) => job.steps.some((step) => step.uses === './.github/actions/setup-validation'))
       .flatMap((job) => {
         const matrix = job.strategy?.matrix
@@ -106,7 +113,6 @@ describe('nine-runner full validation', () => {
       })
 
     expect(runners.sort()).toEqual([
-      'macos-latest',
       'ubuntu-latest',
       'ubuntu-latest',
       'ubuntu-latest',
@@ -114,7 +120,9 @@ describe('nine-runner full validation', () => {
       'ubuntu-latest',
       'ubuntu-latest',
       'ubuntu-latest',
-      'windows-2022'
+      'ubuntu-latest',
+      'windows-11-arm',
+      'windows-2025'
     ])
   })
 
@@ -145,7 +153,11 @@ describe('nine-runner full validation', () => {
 })
 
 describe('CI preparation and preflight', () => {
-  it.each([0, 7])('marks workspace exports prepared only after installation succeeds: exit %s', (exitCode) => {
+  it.each([
+    { exitCode: 0, skipBuild: false },
+    { exitCode: 7, skipBuild: false },
+    { exitCode: 0, skipBuild: true }
+  ])('only marks workspace exports prepared after building them: %j', ({ exitCode, skipBuild }) => {
     const action = parse(readFileSync('.github/actions/setup-validation/action.yml', 'utf8'))
     const install = action.runs.steps.find((step: { name?: string }) => step.name === 'Install dependencies')
     const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-install-'))
@@ -153,11 +165,17 @@ describe('CI preparation and preflight', () => {
     writeFileSync(join(cwd, 'pnpm'), '#!/bin/sh\nexit "$INSTALL_EXIT"\n', { mode: 0o755 })
     const envFile = join(cwd, 'environment')
     const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', install.run], {
-      env: { ...process.env, PATH: `${cwd}:${process.env.PATH}`, INSTALL_EXIT: String(exitCode), GITHUB_ENV: envFile }
+      env: {
+        ...process.env,
+        PATH: `${cwd}:${process.env.PATH}`,
+        INSTALL_EXIT: String(exitCode),
+        GITHUB_ENV: envFile,
+        VALIDATION_SKIP_WORKSPACE_BUILD: String(skipBuild)
+      }
     })
     expect(result.status).toBe(exitCode)
     expect(existsSync(envFile) ? readFileSync(envFile, 'utf8') : '').toBe(
-      exitCode === 0 ? 'VALIDATION_WORKSPACE_PREPARED=true\n' : ''
+      exitCode === 0 && !skipBuild ? 'VALIDATION_WORKSPACE_PREPARED=true\n' : ''
     )
   })
 
@@ -186,10 +204,79 @@ describe('CI preparation and preflight', () => {
       )
     ).toBe(false)
   })
+
+  it('reuses CI preflight formatting while still checking documentation', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-format-'))
+    directories.push(cwd)
+    const pnpm = join(cwd, 'pnpm.cjs')
+    writeFileSync(pnpm, 'process.stdout.write(JSON.stringify(process.argv.slice(2)) + "\\n")\n')
+    const args = ['scripts/validation/run.mjs', '--group', 'repository']
+    const options = {
+      encoding: 'utf8' as const,
+      env: { ...process.env, npm_execpath: pnpm, VALIDATION_PLAN: JSON.stringify(createPlan(['README.md'])) }
+    }
+    const local = spawnSync(process.execPath, args, options)
+    expect(local.status).toBe(0)
+    expect(local.stdout).toContain('["format:check"]')
+    const repository = workflow.jobs['basic-checks'].steps.find(
+      (step: { id?: string }) => step.id === 'repository-checks'
+    )
+    const ci = spawnSync(process.execPath, [args[0], ...repository.run.split(' ').slice(2)], options)
+    expect(ci.status).toBe(0)
+    expect(ci.stdout).not.toContain('["format:check"]')
+    expect(ci.stdout).toContain('["docs:check"]')
+  })
 })
 
 describe('CI validation planning', () => {
-  it('runs full validation for release pushes, nightly and manual runs while scoping PR and main checks', () => {
+  it('requires Linux namespace preflight and native sandbox acceptance', () => {
+    const job = workflow.jobs['platform-test']
+    expect(job.strategy.matrix.os).toContain('ubuntu-latest')
+    const steps = job.steps.filter(
+      (step: { if?: string }) =>
+        !step.if || new Function('matrix', 'runner', `return (${step.if})`)({ os: 'ubuntu-latest' }, { os: 'Linux' })
+    )
+    const commands = steps.map((step: { run?: string }) => step.run ?? '').join('\n')
+    expect(commands).toContain('bwrap --unshare-user --unshare-pid --unshare-net')
+    expect(commands).toContain('tests/acceptance/linux.test.ts')
+    expect(commands).toContain('tests/acceptance/cli.test.ts')
+    expect(
+      steps.find((step: { name?: string }) => step.name === 'Linux sandbox contracts and RPC').env.SANDBOX_LINUX_TESTS
+    ).toBe('1')
+    expect(workflow.jobs['general-test'].needs).toContain('platform-test')
+  })
+
+  it('keeps Windows native acceptance required on Windows 11 and off the Server contract runner', () => {
+    const job = workflow.jobs['platform-test']
+    expect(job.strategy.matrix.os).toEqual(['ubuntu-latest', 'windows-2025', 'windows-11-arm'])
+    expect(job.steps.some((step: { run?: string }) => step.run?.includes('pnpm check --group platform'))).toBe(false)
+    expect(workflow.jobs['general-test'].needs).toContain('platform-test')
+    const commands = (os: string) =>
+      job.steps
+        .filter(
+          (step: { if?: string }) =>
+            !step.if || new Function('matrix', 'runner', `return (${step.if})`)({ os }, { os: 'Windows' })
+        )
+        .map((step: { run?: string }) => step.run ?? '')
+        .join('\n')
+    const server = commands('windows-2025')
+    expect(server).toContain('pnpm --dir packages/sandbox exec vitest run --config vitest.config.ts tests/contracts/')
+    expect(server).not.toMatch(/setup:windows|host-prep|tests\/acceptance|tests\/windows\.test/)
+    const native = commands('windows-11-arm')
+    for (const file of [
+      'tests/cli.test.ts',
+      'tests/rpc.test.ts',
+      'tests/windows.test.ts',
+      'tests/acceptance/cli.test.ts',
+      'tests/acceptance/windowsHost.test.ts'
+    ])
+      expect(native).toContain(file)
+    expect(native).not.toMatch(/setup:windows|host-prep/)
+    expect(job['continue-on-error']).toBeUndefined()
+    expect(job.steps.some((step: Record<string, unknown>) => step['continue-on-error'])).toBe(false)
+  })
+
+  it('runs every Linux test project and sandbox acceptance for release, nightly and manual CI', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-plan-'))
     directories.push(cwd)
     const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
@@ -263,10 +350,12 @@ describe('CI validation planning', () => {
       ['render-test', 'renderer']
     ]) {
       const job = workflow.jobs[name]
-      const jobs = Object.fromEntries(job.needs.map((dependency: string) => [dependency, { result: 'success' }]))
+      const dependencies = job.needs.filter((id: string) => id !== 'affected-test-shard')
+      const jobs = Object.fromEntries(dependencies.map((dependency: string) => [dependency, { result: 'success' }]))
+      if (gate === 'general') jobs['affected-test-shard'] = { result: 'skipped' }
       jobs.changes = { result: 'success', outputs: { plan: JSON.stringify(createPlan(['package.json'])) } }
       expect(verify(gate, jobs)).toBe(0)
-      for (const dependency of job.needs) {
+      for (const dependency of dependencies) {
         for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
           jobs[dependency].result = result
           expect(verify(gate, jobs)).not.toBe(0)
@@ -288,6 +377,7 @@ describe('CI validation planning', () => {
       outputs: { plan: JSON.stringify(createPlan(['packages/web-search/src/providers/tavily.ts'])) }
     }
     jobs['platform-test'].result = 'skipped'
+    jobs['affected-test-shard'].result = 'skipped'
     expect(verify('general', jobs)).toBe(0)
     for (const dependency of ['main-test-shard', 'package-test']) {
       jobs[dependency].result = 'skipped'
@@ -334,6 +424,76 @@ describe('CI validation planning', () => {
   })
 })
 
+describe('affected PR test shards', () => {
+  it('starts the matrix only for pull requests that select lint', () => {
+    const job = workflow.jobs['affected-test-shard']
+    const selected = new Function('github', 'needs', `return (${job.if})`)
+    const runsOn = (event_name: string, lint: boolean) =>
+      selected({ event_name }, { changes: { outputs: { lint: String(lint) } } })
+    expect(runsOn('pull_request', true)).toBe(true)
+    expect(runsOn('pull_request', false)).toBe(false)
+    for (const event of ['push', 'schedule', 'workflow_dispatch']) expect(runsOn(event, true)).toBe(false)
+  })
+
+  it('chooses the matrix from inserted and deleted lines relative to the checked-out commit’s first parent', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-shards-'))
+    directories.push(cwd)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' })
+    const commit = () => {
+      git('add', '.')
+      git('-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
+    }
+    git('init', '-q')
+    git('config', 'user.email', 'test@example.com')
+    git('config', 'user.name', 'Test')
+    const source = join(cwd, 'source.ts')
+    const output = join(cwd, '.git', 'output')
+    writeFileSync(source, '// old line\n')
+    commit()
+    const base = git('rev-parse', 'HEAD').trim()
+    const script = workflow.jobs.changes.steps.find((step: { id?: string }) => step.id === 'affected-test-shards').run
+
+    for (const [lines, shards] of [
+      [499, '[1]'],
+      [500, '[1,2]'],
+      [1999, '[1,2]'],
+      [2000, '[1,2,3]']
+    ] as const) {
+      git('checkout', '--detach', '--quiet', base)
+      writeFileSync(source, '// new line\n'.repeat(lines - 1))
+      commit()
+      writeFileSync(output, '')
+      execFileSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
+        cwd,
+        env: { ...process.env, GITHUB_OUTPUT: output }
+      })
+      expect(readFileSync(output, 'utf8').trim()).toBe(`shards=${shards}`)
+    }
+  })
+
+  it('requires affected tests for PRs with lint selected even when the full test plan is empty', () => {
+    const jobs = {
+      changes: {
+        result: 'success',
+        outputs: { plan: JSON.stringify({ tasks: ['lint'], projects: [], platform: false }) }
+      },
+      'affected-test-shard': { result: 'success' as string | undefined },
+      'main-test-shard': { result: 'skipped' },
+      'package-test': { result: 'skipped' },
+      'platform-test': { result: 'skipped' }
+    }
+    expect(verify('general', jobs, undefined, 'pull_request')).toBe(0)
+    for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
+      jobs['affected-test-shard'].result = result
+      expect(verify('general', jobs, undefined, 'pull_request')).not.toBe(0)
+    }
+    jobs['affected-test-shard'].result = 'skipped'
+    expect(verify('general', jobs)).toBe(0)
+    jobs.changes.outputs.plan = JSON.stringify(createPlan(['README.md']))
+    expect(verify('general', jobs, undefined, 'pull_request')).toBe(0)
+  })
+})
+
 describe('basic checks in one runner', () => {
   const job = workflow.jobs['basic-checks']
   it('shares one install and verifies outcomes in the same required job without suppressing failures', () => {
@@ -370,7 +530,7 @@ describe('basic checks in one runner', () => {
   ])('preserves %s selection and readiness for %s', (group, id) => {
     const needs = { changes: { outputs: { [group]: 'true' } } }
     const step = job.steps.find((step: { id?: string }) => step.id === id)
-    if (id !== 'i18n-sync') expect(step.run).toBe(`pnpm check --group ${group}`)
+    if (id !== 'i18n-sync' && id !== 'repository-checks') expect(step.run).toBe(`pnpm check --group ${group}`)
     const condition = step.if.replaceAll('steps.i18n-sync', "steps['i18n-sync']")
     const selected = (outcome: string, cancelled: boolean) =>
       new Function('needs', 'steps', 'cancelled', 'success', `return (${condition})`)(

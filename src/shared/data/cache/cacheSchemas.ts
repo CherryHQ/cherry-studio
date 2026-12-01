@@ -1,4 +1,5 @@
-import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
+import type { AgentSessionFollowupQueue } from '@shared/ai/agentSessionFollowups'
+import type { AgentSessionGoal } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionRuntimeControls } from '@shared/ai/agentSessionRuntimeControls'
 import type { LocalAgentSessionOverrides } from '@shared/ai/localAgent'
 import type { AiUsageRecordListSortBy, AiUsageRecordSortOrder } from '@shared/data/api/schemas/aiUsageRecords'
@@ -148,6 +149,7 @@ export type UseCacheSchema = {
   'ui.window.chat.artifact_pane.width': number
   'ui.window.chat.resource_pane.width': number
   'ui.window.chat.profile_pane.width': number
+  'ui.window.chat.narrow_width': number
   'ui.window.chat.right_pane_open_override': boolean | null
   'ui.window.agent.right_pane_open_override': boolean | null
 
@@ -248,6 +250,7 @@ export const DefaultUseCache: UseCacheSchema = {
   'ui.window.chat.artifact_pane.width': 460,
   'ui.window.chat.resource_pane.width': 275,
   'ui.window.chat.profile_pane.width': 360,
+  'ui.window.chat.narrow_width': 800,
   'ui.window.chat.right_pane_open_override': null,
   'ui.window.agent.right_pane_open_override': null,
   'ui.window.chat.topic.expansion.time': [],
@@ -324,8 +327,9 @@ export type SharedCacheSchema = {
   'agent.model_switch_confirmation.skipped': boolean
   'agent.session.compaction.${sessionId}': CacheValueTypes.CacheAgentSessionCompactionState
   'agent.session.runtime_controls.${sessionId}': AgentSessionRuntimeControls | null
+  'agent.session.goal.${sessionId}': AgentSessionGoal | null
   'agent.session.stream_topic.${sessionId}': string | null
-  'agent.session.followups.${topicId}': AgentSessionFollowup[]
+  'agent.session.followups.${topicId}': AgentSessionFollowupQueue
   'agent.session.closing.${sessionId}': boolean
   'agent.session.api_retry.${sessionId}': CacheValueTypes.CacheAgentSessionApiRetryState
   'agent.session.cost.${sessionId}': CacheValueTypes.CacheAgentSessionCost
@@ -345,6 +349,7 @@ export type SharedCacheSchema = {
   'feature.hermes_dashboard.status': ManagedToolStatusState
   // API gateway  runtime running state.
   'feature.api_gateway.running': boolean
+  'feature.api_gateway.endpoint': { host: string; port: number } | null
   'feature.remote_access.discovery_status': 'inactive' | 'starting' | 'available' | 'unavailable'
   'feature.api_gateway.lan_running': boolean
   // Main-owned, session-only local model status and download progress.
@@ -415,8 +420,9 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'agent.model_switch_confirmation.skipped': false,
   'agent.session.compaction.${sessionId}': null,
   'agent.session.runtime_controls.${sessionId}': null,
+  'agent.session.goal.${sessionId}': null,
   'agent.session.stream_topic.${sessionId}': null,
-  'agent.session.followups.${topicId}': [],
+  'agent.session.followups.${topicId}': { items: [], paused: false },
   'agent.session.closing.${sessionId}': false,
   'agent.session.api_retry.${sessionId}': null,
   'agent.session.cost.${sessionId}': null,
@@ -435,6 +441,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'feature.codebuddy.web_ui.status': { status: 'stopped', owned: false },
   'feature.hermes_dashboard.status': { status: 'stopped' },
   'feature.api_gateway.running': false,
+  'feature.api_gateway.endpoint': null,
   'feature.remote_access.discovery_status': 'inactive',
   'feature.api_gateway.lan_running': false,
   'local_model.statuses': {},
@@ -484,6 +491,7 @@ export type RendererPersistCacheSchema = {
   'ui.chat.resource_pane.width': number
   // Right-pane width for the Assistant / Agent profile; its own key so the other panes keep theirs.
   'ui.chat.profile_pane.width': number
+  'ui.chat.narrow_width': number
   // Generated Agent suggestions / Assistant opening questions, regenerated when the identity hash changes.
   'ui.chat.profile_pane.starters': CacheValueTypes.ProfileStartersCache
   // Assistant / Agent IDs whose suggestions or opening questions the user hid.
@@ -571,6 +579,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.chat.artifact_pane.width': 280,
   'ui.chat.resource_pane.width': 275, // keep in sync with 'ui.chat.sidebar.width'
   'ui.chat.profile_pane.width': 360,
+  'ui.chat.narrow_width': 800,
   'ui.chat.profile_pane.starters': {},
   'ui.chat.profile_pane.hidden_starters': [],
   'ui.composer.input_history': [],

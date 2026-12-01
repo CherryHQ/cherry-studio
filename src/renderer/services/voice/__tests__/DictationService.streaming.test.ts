@@ -25,7 +25,7 @@ afterEach(async () => {
   await Promise.all(services.splice(0).map((service) => service.teardown()))
 })
 
-function harness() {
+function harness(mediaDevices?: Pick<MediaDevices, 'getUserMedia'>) {
   const result = deferred<{ text: string }>()
   const tail = deferred<number>()
   let revision!: (value: TranscriptRevision) => void
@@ -82,7 +82,7 @@ function harness() {
         return 'inserted'
       }
     },
-    createPcmCapture: () => capture,
+    ...(mediaDevices ? { mediaDevices } : { createPcmCapture: () => capture }),
     readMicrophoneDeviceId: async () => null
   })
   services.push(service)
@@ -99,6 +99,55 @@ function harness() {
 }
 
 describe('streaming dictation lifecycle', () => {
+  it.each(['timer', 'manual stop', 'worklet'])(
+    'finishes dictation at the recording limit with %s first',
+    async (first) => {
+      const port = { onmessage: vi.fn<(event: MessageEvent) => void>(), postMessage: vi.fn(), close: vi.fn() }
+      const graphNode = { connect: vi.fn(), disconnect: vi.fn() }
+      vi.stubGlobal(
+        'AudioContext',
+        class {
+          sampleRate = 16000
+          audioWorklet = { addModule: vi.fn() }
+          createAnalyser = () => graphNode
+          createMediaStreamSource = () => graphNode
+          suspend = vi.fn()
+          resume = vi.fn()
+          close = vi.fn().mockResolvedValue(undefined)
+        }
+      )
+      vi.stubGlobal(
+        'AudioWorkletNode',
+        class {
+          port = port
+          connect = graphNode.connect
+          disconnect = graphNode.disconnect
+        }
+      )
+      vi.useFakeTimers()
+      try {
+        const h = harness({ getUserMedia: async () => ({ getTracks: () => [] }) as unknown as MediaStream })
+        vi.mocked(h.operation.finish).mockImplementation(async () => {
+          h.result.resolve({ text: 'Completed dictation.' })
+        })
+        await h.service.start()
+        if (first === 'timer') {
+          await vi.advanceTimersByTimeAsync(300_000)
+        } else if (first === 'manual stop') {
+          void h.service.stop()
+        }
+        expect(h.service.getSnapshot().phase).toBe(first === 'worklet' ? 'recording' : 'stopping')
+        port.onmessage(new MessageEvent('message', { data: { type: 'limit', frames: 4_800_000 } }))
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(h.service.getSnapshot()).toMatchObject({ phase: 'recovery', recoveryAvailable: true })
+        expect(h.operation.finish).toHaveBeenCalledExactlyOnceWith(4_800_000)
+      } finally {
+        vi.useRealTimers()
+        vi.unstubAllGlobals()
+      }
+    }
+  )
+
   it('cancels PCM on Off without waiting for a final transcript', async () => {
     const h = harness()
     await h.service.start()

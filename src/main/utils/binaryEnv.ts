@@ -31,7 +31,8 @@ export function dedupePathSegments(segments: string[]): string[] {
   const seen = new Set<string>()
   const unique: string[] = []
   for (const segment of segments) {
-    const trimmed = segment.trim()
+    // NUL bytes make child_process.spawn throw on `env.Path`; strip them.
+    const trimmed = segment.replaceAll('\u0000', '').trim()
     if (!trimmed) continue
     const canonical = canonicalPathSegment(trimmed)
     if (seen.has(canonical)) continue
@@ -98,7 +99,7 @@ export function getBinaryExecutionEnv(): Record<string, string> {
   return {
     MISE_DATA_DIR: dataDir,
     MISE_CONFIG_DIR: path.join(dataDir, 'config'),
-    MISE_CACHE_DIR: path.join(dataDir, 'cache'),
+    MISE_CACHE_DIR: application.getPath('feature.binary.data.cache'),
     MISE_STATE_DIR: path.join(dataDir, 'state'),
     MISE_SHIMS_DIR: getBinaryShimsDir(),
     // rustup owns rust's binaries, so they live outside MISE_DATA_DIR. Both the

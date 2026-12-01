@@ -49,7 +49,11 @@ export function formatErrorDetails(error: unknown): string {
     return ''
   }
 
-  const formattedJson = JSON.stringify(detailedError, null, 2)
+  const formattedJson = JSON.stringify(
+    detailedError,
+    (_key, value) => (typeof value === 'bigint' ? value.toString() : value),
+    2
+  )
     .split('\n')
     .map((line) => `  ${line}`)
     .join('\n')
