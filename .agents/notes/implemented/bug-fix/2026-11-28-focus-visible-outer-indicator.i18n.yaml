@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-28-focus-visible-outer-indicator.md
-2026-11-28-focus-visible-outer-indicator.md: d39760f98361c321af8a7664a2b0ebd23d887e9d
-2026-11-28-focus-visible-outer-indicator.zh.md: 62e839a180988204615edb6aee0bd5b1f5f66c0b
+2026-11-28-focus-visible-outer-indicator.md: 995f7fe2cf4e6d5035871dec483344883ca05a47
+2026-11-28-focus-visible-outer-indicator.zh.md: 5a81c9efa84ef254602ffb1fef7e06516d67dedf
