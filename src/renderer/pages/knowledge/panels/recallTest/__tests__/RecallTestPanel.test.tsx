@@ -251,6 +251,28 @@ describe('RecallTestPanel', () => {
     expect(screen.queryByText('5 个结果')).not.toBeInTheDocument()
   })
 
+  it.each([{ isComposing: true }, { keyCode: 229 }])(
+    'waits for a separate search Enter after IME confirmation (%j)',
+    async (imeEvent) => {
+      render(<RecallTestPanel baseId="base-1" />)
+      const input = screen.getByPlaceholderText('输入测试 Query...')
+      fireEvent.change(input, { target: { value: 'baishao' } })
+      fireEvent.keyDown(input, { key: 'Enter', ...imeEvent })
+
+      expect(mockIpcRequest).not.toHaveBeenCalled()
+
+      fireEvent.change(input, { target: { value: '白芍' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await waitFor(() => {
+        expect(mockIpcRequest).toHaveBeenCalledExactlyOnceWith('knowledge.search', {
+          baseId: 'base-1',
+          query: '白芍'
+        })
+      })
+      expect(await screen.findByText('2 个结果')).toBeInTheDocument()
+    }
+  )
+
   it('calls runtime IPC, logs the returned data, and renders real result cards after searching', async () => {
     mockIpcRequest.mockImplementation(async () => {
       mockPerformanceNow.mockReturnValue(223)

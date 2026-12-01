@@ -22,7 +22,7 @@ import { loggerService } from '@logger'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { parseDataUrl } from '@shared/utils/dataUrl'
+import { isDataUrl, parseDataUrl } from '@shared/utils/dataUrl'
 
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
 import { openAiOutput } from './openAiOutput'
@@ -167,7 +167,7 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
             type: 'file',
             mediaType,
             filename: part.file.filename,
-            url: part.file.file_data.startsWith('data:')
+            url: isDataUrl(part.file.file_data)
               ? part.file.file_data
               : `data:${mediaType};base64,${part.file.file_data}`
           })

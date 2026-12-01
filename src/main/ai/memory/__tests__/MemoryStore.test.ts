@@ -13,7 +13,7 @@ import { type MemoryAccess, type MemoryApproval, MemoryStore } from '../MemorySt
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>()
-  return { ...actual, lstat: vi.fn(actual.lstat), open: vi.fn(actual.open) }
+  return { ...actual, lstat: vi.fn(actual.lstat), open: vi.fn(actual.open), stat: vi.fn(actual.stat) }
 })
 
 const approve: MemoryApproval = async () => () => undefined
@@ -47,6 +47,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
   vi.mocked(fs.lstat).mockReset()
   vi.mocked(fs.open).mockReset()
+  vi.mocked(fs.stat).mockReset()
   await removeFixtureFiles(fixture)
 })
 
@@ -719,18 +720,27 @@ describe('limits, access, and recovery', () => {
       caller.assertAuthorized = () => {
         if (revoked) throw new Error('Caller revoked')
       }
-      vi.mocked(fs.open).mockImplementation(async (...args) => {
-        const handle = await actual.open(...args)
-        if (String(args[0]).startsWith(path.join(root, 'MEMORY.md.tmp-'))) {
-          const original = handle[stage].bind(handle)
-          vi.spyOn(handle, stage).mockImplementation(async (...values: unknown[]) => {
-            const result = await Reflect.apply(original, handle, values)
-            revoked = true
-            return result
-          })
-        }
-        return handle
-      })
+      const isTemp = (target: unknown) => String(target).startsWith(path.join(root, 'MEMORY.md.tmp-'))
+      if (stage === 'stat') {
+        vi.mocked(fs.stat).mockImplementation(async (...args) => {
+          const stat = await actual.stat(...args)
+          if (isTemp(args[0])) revoked = true
+          return stat
+        })
+      } else {
+        vi.mocked(fs.open).mockImplementation(async (...args) => {
+          const handle = await actual.open(...args)
+          if (isTemp(args[0])) {
+            const original = handle[stage].bind(handle)
+            vi.spyOn(handle, stage).mockImplementation(async (...values: unknown[]) => {
+              const result = await Reflect.apply(original, handle, values)
+              revoked = true
+              return result
+            })
+          }
+          return handle
+        })
+      }
       const result = await save('MEMORY.md', 'Must remain uncommitted')
       expect(result.error).toBe('Caller revoked')
       expect(result.files[0].outcome).toBe('unchanged')
