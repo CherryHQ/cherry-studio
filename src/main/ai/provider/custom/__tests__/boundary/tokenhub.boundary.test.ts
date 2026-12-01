@@ -27,7 +27,7 @@ describe('tokenhub transport — task query', () => {
             signal: new AbortController().signal,
             modelDescriptor: VIDU,
             headers: undefined,
-            providerParams: {}
+            paramValues: {}
           })
         ).rejects.toThrow(/Invalid JSON response/)
       } finally {

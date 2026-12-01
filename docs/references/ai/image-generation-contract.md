@@ -12,8 +12,10 @@ sources:
 
 # Image Generation Contract
 
-Status: accepted target; implementation is staged. Catalog inspection and external
-documentation retrieval: 2026-09-09. This replaces the transport-only refactoring
+Status: accepted target; the preparation, canonical execution, staged outputs and
+Main painting-delivery changes are implemented but unverified as of 2026-10-09.
+The [protocol audit](image-generation-audit.md) records remaining evidence and routing decisions.
+This replaces the transport-only refactoring
 scope and the mode-based assumptions in [the parameter pipeline](image-generation-parameters.md).
 It does not claim that every catalog entry is currently executable.
 
@@ -197,8 +199,8 @@ An unavailable page is not evidence that the provider accepts arbitrary input.
 
 ## Execution and delivery invariants
 
-`PreparedImageRequest` contains validated canonical values and a typed
-`executionTarget`: SDK or custom protocol, or preparation fails as unconfigured.
+`prepareImageExecution` returns validated canonical values, effective capability
+and a typed `target`: SDK or custom protocol, or preparation fails as unavailable.
 Credentials and fetch are resolved from the provider instance, not persisted in
 the Job. Provider-options namespace comes from the actual SDK implementation.
 API model ID is preserved; it is not reconstructed from a display/canonical ID.
@@ -236,6 +238,21 @@ does not roll it back. Tools retain the existing manual policy, promoted only at
 handoff; this is not a durable chat-reference guarantee. No automatic recovery,
 exactly-once delivery or zero-orphan guarantee is introduced.
 
+### Application and release changes
+
+- Painting generation uses the `paintings.generate` command with a precreated receipt;
+  the generic `ai.image.generate` endpoint still returns nonempty FileEntries.
+- Main rejects already completed, deleted or mismatched painting destinations.
+  It does not depend on a renderer output-reference PATCH after the response.
+- Job payloads now contain canonical `paramValues`, not split SDK fields.
+  Existing abandoned payloads are not decoded or resubmitted on startup.
+- Known unsupported masks/MIME fail before the vendor call. Unknown remote MIME
+  is not fetched merely for validation. This is not a new secure-download subsystem.
+- New outputs are automatic until successful delivery; manual retention is
+  promoted atomically. Already referenced/pinned files survive compensation.
+- Registry v4 / minimum application 2.1.5, published older baselines and current
+  application version remain unchanged. No model membership or price refresh is included.
+
 ## Verification
 
 Use real registry producers and migrated database fixtures. Assert both valid and
@@ -244,3 +261,6 @@ and output-reference atomicity. Tests quoting external wire contracts cite their
 source and actual retrieval date. For each boundary, deliberately remove the
 relevant validation/field/order once, observe red, restore and observe green.
 Characterization tests cannot certify external protocol correctness.
+The current worktree's new tests and mutations have not run; their existence is
+not acceptance evidence. No live account generation or Electron validation has
+been performed for these changes.

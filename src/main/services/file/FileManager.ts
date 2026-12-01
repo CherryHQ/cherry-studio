@@ -169,6 +169,8 @@ import {
   batchRestore as internalBatchRestore,
   batchTrash as internalBatchTrash,
   permanentDelete as internalPermanentDelete,
+  discardUnreferencedEntry as internalDiscardUnreferencedEntry,
+  retainEntries as internalRetainEntries,
   restore as internalRestore,
   trash as internalTrash
 } from './internal/entry/lifecycle'
@@ -595,6 +597,11 @@ export interface IFileManager {
    * "both gone".
    */
   permanentDelete(id: FileEntryId): Promise<void>
+
+  /** Roll back newly created automatic entries, preserving references and manual pins. */
+  discardUnreferencedEntry(id: FileEntryId): Promise<void>
+  /** Atomically pin a completed batch before handing its files to a non-owning caller. */
+  retainEntries(ids: readonly FileEntryId[]): FileEntry[]
 
   /** Batch internal-only — external ids in the batch will fail with the same error as `trash`. */
   batchTrash(ids: FileEntryId[]): Promise<BatchMutationResult>
@@ -1192,6 +1199,17 @@ export class FileManager extends BaseService implements IFileManager {
   async permanentDelete(id: FileEntryId): Promise<void> {
     await internalPermanentDelete(this.deps, id)
     this.notifyReadModelChange([id])
+  }
+
+  async discardUnreferencedEntry(id: FileEntryId): Promise<void> {
+    await internalDiscardUnreferencedEntry(this.deps, id)
+    this.notifyReadModelChange([id])
+  }
+
+  retainEntries(ids: readonly FileEntryId[]): FileEntry[] {
+    const entries = internalRetainEntries(this.deps, ids)
+    this.notifyReadModelChange(ids)
+    return entries
   }
 
   async batchTrash(ids: FileEntryId[]): Promise<BatchMutationResult> {

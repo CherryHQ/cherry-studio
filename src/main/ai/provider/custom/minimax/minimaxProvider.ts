@@ -3,7 +3,8 @@ import type { EmbeddingModelV3, ImageModelV3, LanguageModelV3, ProviderV3 } from
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
-import { MinimaxImageModel } from './minimaxImageModel'
+import { createImageGenerationModel } from '../imageGenerationModel'
+import { createMinimaxImageTransport } from './minimaxImageTransport'
 
 export const MINIMAX_PROVIDER_NAME = 'minimax' as const
 
@@ -59,13 +60,23 @@ export function createMinimaxProvider(settings: MinimaxProviderSettings = {}): M
   provider.chatModel = createChatModel
   provider.embeddingModel = createEmbeddingModel
   provider.textEmbeddingModel = createEmbeddingModel
-  provider.imageModel = (modelId: string) =>
-    new MinimaxImageModel(modelId, {
-      provider: `${MINIMAX_PROVIDER_NAME}.image`,
-      url,
-      headers,
-      fetch: customFetch
-    })
+  provider.imageModel = (modelId: string) => ({
+    ...createImageGenerationModel(modelId, {
+      provider: MINIMAX_PROVIDER_NAME,
+      modelDescriptor: undefined,
+      transport: createMinimaxImageTransport({
+        baseURL,
+        apiKey: loadApiKey({
+          apiKey: settings.apiKey,
+          environmentVariableName: 'MINIMAX_API_KEY',
+          description: 'MiniMax'
+        }),
+        headers: settings.headers,
+        fetch: customFetch
+      })
+    }),
+    maxImagesPerCall: 9
+  })
 
   return provider
 }

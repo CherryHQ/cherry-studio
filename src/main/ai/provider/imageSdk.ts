@@ -22,9 +22,7 @@ export async function resolveSdkImageConfig(
 ) {
   const { config: resolvedConfig, credentialReceipt } = await resolveProviderAiSdkConfig(provider, model, {
     apiKeyOverride,
-    resolvedEndpoint: target.endpoint,
-    imageProviderId: 'binding' in target ? target.providerId : undefined,
-    nativeImageTarget: target.scheduling === 'job' ? target.protocol : undefined
+    imageTarget: target
   })
   let config = resolvedConfig
   if ('providerId' in target) {

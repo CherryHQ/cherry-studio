@@ -17,7 +17,7 @@ import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
 import type { EndpointType, Model } from '@shared/data/types/model'
-import { ENDPOINT_TYPE, ImageOperationSchema } from '@shared/data/types/model'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import {
   formatApiHost,
@@ -26,7 +26,6 @@ import {
   isWithTrailingSharp,
   withoutTrailingApiVersion
 } from '@shared/utils/api'
-import { isGenerateImageModel } from '@shared/utils/model'
 import {
   isAzureOpenAIProvider,
   isGeminiProvider,
@@ -55,11 +54,11 @@ import { COPILOT_DEFAULT_HEADERS } from './constants'
 import type { ServingAuthMethod, ServingCredentialReceipt } from './credential'
 import { normalizeComfyuiBaseUrl } from './custom/comfyui/comfyuiHttp'
 import { appendDashScopeWebExtractor } from './custom/dashscope/dashscopeWebExtractor'
-import { dmxapiUsesCustomTransport } from './custom/dmxapi/dmxapiImageRouting'
-import { imageTransportDescriptorFor } from './custom/imageTransport'
-import { type NativeImageTarget, resolveNativeImageTarget } from './custom/imageTransportRegistry'
+import type { NativeImageTarget } from './custom/imageTransportRegistry'
 import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint } from './endpoint'
 import { buildGrokCliRequestHeaders, rewriteGrokCliResponsesBody } from './grokCli'
+import { imageConnectionKey } from './imageConnection'
+import type { ImageExecutionTarget } from './imageExecutionTarget'
 import { transformLmStudioRequestBody } from './lmstudio'
 import { isVertexMaasModelId, normalizeVertexCredentials } from './vertex'
 import { transformZhipuRequestBody } from './zhipuWebSearch'
@@ -84,12 +83,14 @@ type ApiKeyBuilderContext = BuilderContext & {
   apiKeySelection: ResolvedProviderApiKey['apiKeySelection']
 }
 
-interface ProviderToAiSdkConfigOptions {
-  apiKeyOverride?: string
-  resolvedEndpoint?: ResolvedEndpoint
-  nativeImageTarget?: NativeImageTarget
-  imageProviderId?: 'aihubmix' | 'dmxapi'
-}
+type ProviderToAiSdkConfigOptions = { apiKeyOverride?: string } & (
+  | {
+      imageTarget: Exclude<ImageExecutionTarget, { kind: 'unavailable' }>
+      nativeImageTarget?: never
+      resolvedEndpoint?: never
+    }
+  | { imageTarget?: never; nativeImageTarget?: NativeImageTarget; resolvedEndpoint?: ResolvedEndpoint }
+)
 
 export interface ResolvedProviderAiSdkConfig {
   config: ProviderConfig
@@ -129,16 +130,6 @@ function formatBaseURL(baseURL: string, provider: Provider, endpointType?: Endpo
 
   return formatApiHost(baseURL, appendApiVersion)
 }
-
-/** Presets whose IMAGE models route to the extension provider's own transport (see the builder). */
-const IMAGE_EXTENSION_PRESETS = [
-  SystemProviderIds.modelscope,
-  SystemProviderIds.ppio,
-  SystemProviderIds.silicon,
-  SystemProviderIds.doubao,
-  SystemProviderIds.dmxapi,
-  SystemProviderIds.tokenhub
-] as const
 
 // ── SDK Config Building ──
 
@@ -202,19 +193,19 @@ export async function resolveProviderAiSdkConfig(
   model: Model,
   options?: ProviderToAiSdkConfigOptions
 ): Promise<ResolvedProviderAiSdkConfig> {
-  const { endpointType, baseUrl } = options?.resolvedEndpoint ?? resolveEffectiveEndpoint(provider, model)
-
-  const aiSdkProviderId = appProviderIds[resolveAiSdkProviderId(provider, endpointType)]
+  const imageTarget = options?.imageTarget
+  if (imageTarget && imageTarget.connectionKey !== imageConnectionKey(provider, model)) {
+    throw new Error('Image generation connection changed after preparation; submit a new request')
+  }
+  const { endpointType, baseUrl } = imageTarget
+    ? imageTarget.endpoint
+    : (options?.resolvedEndpoint ?? resolveEffectiveEndpoint(provider, model))
+  const aiSdkProviderId = imageTarget
+    ? imageTarget.sdkProviderId
+    : appProviderIds[resolveAiSdkProviderId(provider, endpointType)]
 
   const formattedBaseUrl = formatBaseURL(baseUrl, provider, endpointType)
   const { baseURL, endpoint } = routeToEndpoint(formattedBaseUrl)
-  const imageExtensionPreset = IMAGE_EXTENSION_PRESETS.find((preset) => matchesPreset(provider, preset))
-  const hasDeclaredImageTransport = hasDeclaredImageProtocol(model)
-  const nativeImageRoute = resolveNativeImageTarget(
-    provider.presetProviderId ?? provider.id,
-    model.apiModelId ?? model.id,
-    undefined
-  )
 
   const ctx: BuilderContext = {
     actualProvider: provider,
@@ -263,10 +254,7 @@ export async function resolveProviderAiSdkConfig(
     // DashScope chat is OpenAI-compatible, but Bailian rerank uses a provider-specific URL.
     // Only replace the OpenAI-compatible branch so other DashScope endpoint families stay routed normally.
     {
-      match: (p, id) =>
-        matchesPreset(p, SystemProviderIds.dashscope) &&
-        id === 'openai-compatible' &&
-        (!isGenerateImageModel(model) || hasDeclaredImageTransport),
+      match: (p, id) => matchesPreset(p, SystemProviderIds.dashscope) && id === 'openai-compatible',
       build: withSelectedApiKey(buildDashScopeConfig)
     },
     // Zhipu chat is OpenAI-compatible, but BigModel's built-in web search rides the
@@ -343,45 +331,6 @@ export async function resolveProviderAiSdkConfig(
     // Subset Responses servers (HuggingFace router today) speak the spec-neutral dialect: the
     // minimal body only, no OpenAI-only extras they would reject.
     { match: (_, id) => id === 'open-responses', build: withSelectedApiKey(buildOpenResponsesConfig) },
-    // modelscope / ppio / doubao / dmxapi / tokenhub: chat & embedding are OpenAI-compatible, but IMAGE
-    // generation needs the bespoke transport inside the extension provider
-    // (createXProvider().imageModel()) — a submit/poll loop for most, Ark's own
-    // `/images/generations` protocol for doubao. Override the resolved `openai-compatible` id
-    // to the extension id for image models only — chat/embedding fall through to the generic
-    // openai-compatible builder (which keeps `includeUsage`). Matched by PRESET, not by a bare
-    // `provider.id` — a user-added instance of the same host carries a UUID id, and keying on
-    // the id left it on the generic image model (multipart `/images/edits`, 404 on Ark #18537).
-    // Routing here is also what makes the vendor params land under the `providerOptions` key
-    // the image model reads: the delivery adapter keys the body by this `providerId`, which the
-    // generic branch would leave as `openai-compatible` while the model looked under its own id.
-    {
-      match: (_, id) =>
-        id === 'openai-compatible' &&
-        isGenerateImageModel(model) &&
-        imageExtensionPreset !== undefined &&
-        (hasDeclaredImageTransport || nativeImageRoute.kind !== 'unavailable') &&
-        (imageExtensionPreset !== SystemProviderIds.dmxapi || dmxapiUsesCustomTransport(model.apiModelId ?? model.id)),
-      build: withSelectedApiKey((ctx) => ({
-        // Non-null by the match above.
-        providerId: imageExtensionPreset!,
-        endpoint: ctx.endpoint,
-        providerSettings: {
-          ...ctx.baseConfig,
-          headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
-        }
-      }))
-    },
-    {
-      match: (p, id) => id === 'openai-compatible' && isGenerateImageModel(model) && matchesPreset(p, 'minimax'),
-      build: withSelectedApiKey((ctx) => ({
-        providerId: 'minimax',
-        endpoint: ctx.endpoint,
-        providerSettings: {
-          ...ctx.baseConfig,
-          headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
-        }
-      }))
-    },
     { match: (_, id) => id === 'bedrock', build: buildBedrockConfig },
     // `google-vertex-anthropic` (Vertex on an anthropic-messages endpoint) must route here
     // too — `buildVertexConfig` branches on `isAnthropic`. Otherwise it falls through to the
@@ -400,11 +349,12 @@ export async function resolveProviderAiSdkConfig(
   ]
 
   const builder = builders.find((b) => b.match(provider, aiSdkProviderId))
+  const nativeTarget = imageTarget?.scheduling === 'job' ? imageTarget.protocol : options?.nativeImageTarget
   let resolved: ResolvedProviderConfigBuild
-  if (options?.nativeImageTarget?.providerId === 'comfyui') {
+  if (nativeTarget?.providerId === 'comfyui') {
     resolved = await withoutCredential(buildComfyuiConfig)(ctx)
-  } else if (options?.nativeImageTarget) {
-    const target = options.nativeImageTarget
+  } else if (nativeTarget) {
+    const target = nativeTarget
     resolved = await withSelectedApiKey((ctx) => {
       if (target.providerId === 'dashscope') return buildDashScopeConfig(ctx)
       if (target.providerId === 'dmxapi') return buildDmxapiConfig(ctx)
@@ -417,10 +367,26 @@ export async function resolveProviderAiSdkConfig(
         }
       }
     })(ctx)
-  } else if (options?.imageProviderId) {
-    resolved = await withSelectedApiKey(options.imageProviderId === 'dmxapi' ? buildDmxapiConfig : buildAiHubMixConfig)(
-      ctx
-    )
+  } else if (imageTarget && 'providerId' in imageTarget) {
+    resolved = await withSelectedApiKey((ctx) => {
+      switch (imageTarget.providerId) {
+        case 'aihubmix':
+          return buildAiHubMixConfig(ctx)
+        case 'dmxapi':
+          return buildDmxapiConfig(ctx)
+        case 'ollama':
+          return buildOllamaConfig(ctx)
+        default:
+          return {
+            providerId: imageTarget.providerId,
+            endpoint: ctx.endpoint,
+            providerSettings: {
+              ...ctx.baseConfig,
+              headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
+            }
+          }
+      }
+    })(ctx)
   } else if (builder) {
     resolved = await builder.build(ctx)
   } else if (hasProviderConfig(aiSdkProviderId) && aiSdkProviderId !== 'openai-compatible') {
@@ -430,18 +396,17 @@ export async function resolveProviderAiSdkConfig(
   }
 
   const { config } = resolved
-  const imageTarget = options?.nativeImageTarget
-  if (imageTarget?.providerId === 'ppio' && config.providerId === 'ppio') {
-    config.providerSettings.imageBinding = imageTarget.modelDescriptor
+  if (nativeTarget?.providerId === 'ppio' && config.providerId === 'ppio') {
+    config.providerSettings.imageBinding = nativeTarget.modelDescriptor
   }
-  if (imageTarget?.providerId === 'dashscope' && config.providerId === 'dashscope') {
-    config.providerSettings.imageBinding = imageTarget.modelDescriptor
+  if (nativeTarget?.providerId === 'dashscope' && config.providerId === 'dashscope') {
+    config.providerSettings.imageBinding = nativeTarget.modelDescriptor
   }
-  if (imageTarget?.providerId === 'tokenhub' && config.providerId === 'tokenhub') {
-    config.providerSettings.imageBinding = imageTarget.modelDescriptor
+  if (nativeTarget?.providerId === 'tokenhub' && config.providerId === 'tokenhub') {
+    config.providerSettings.imageBinding = nativeTarget.modelDescriptor
   }
-  if (imageTarget?.providerId === 'dmxapi' && config.providerId === 'dmxapi') {
-    config.providerSettings.imageBinding = { kind: 'custom', binding: imageTarget.binding }
+  if (nativeTarget?.providerId === 'dmxapi' && config.providerId === 'dmxapi') {
+    config.providerSettings.imageBinding = { kind: 'custom', binding: nativeTarget.binding }
   }
   // Default every provider to the proxy-aware net.fetch base so the app proxy
   // (ProxyService → session.setProxy) applies to provider HTTP traffic. Builders
@@ -964,15 +929,6 @@ function buildAiHubMixConfig(ctx: BuilderContext): ProviderConfig<'aihubmix'> {
       headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
     }
   }
-}
-
-function hasDeclaredImageProtocol(model: Pick<Model, 'id' | 'apiModelId' | 'imageGeneration'>): boolean {
-  const modelId = model.apiModelId ?? model.id
-  return ImageOperationSchema.options.some((operation) =>
-    [false, true].some(
-      (hasImages) => imageTransportDescriptorFor(modelId, operation, model.imageGeneration, hasImages) !== undefined
-    )
-  )
 }
 
 function buildDmxapiConfig(ctx: BuilderContext): ProviderConfig<'dmxapi'> {

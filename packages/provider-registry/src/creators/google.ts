@@ -82,11 +82,6 @@ export default defineCreator({
             options: ['1:1', '3:4', '4:3', '9:16', '16:9'],
             render: 'chips',
             type: 'enum'
-          },
-          imageResolution: {
-            options: ['1K', '2K', '4K'],
-            render: 'chips',
-            type: 'enum'
           }
         },
         inputs: {
@@ -273,11 +268,6 @@ export default defineCreator({
         supports: {
           aspectRatio: {
             options: ['1:1', '3:4', '4:3', '9:16', '16:9'],
-            render: 'chips',
-            type: 'enum'
-          },
-          imageResolution: {
-            options: ['1K', '2K', '4K'],
             render: 'chips',
             type: 'enum'
           }

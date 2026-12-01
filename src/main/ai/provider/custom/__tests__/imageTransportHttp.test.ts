@@ -8,7 +8,7 @@ import { createModelscopeTransport } from '../modelscope/modelscopeTransport'
 const context = {
   modelDescriptor: undefined,
   headers: undefined,
-  providerParams: {},
+  paramValues: {},
   signal: new AbortController().signal
 }
 

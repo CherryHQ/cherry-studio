@@ -8,12 +8,10 @@ describe('AihubmixFluxTransport', () => {
   const baseInput = {
     modelId: 'flux-2-pro',
     prompt: undefined,
-    n: 1,
-    size: undefined,
-    seed: undefined,
+
     files: undefined,
     mask: undefined,
-    providerParams: {}
+    paramValues: { numImages: 1, size: undefined, seed: undefined }
   } as const
 
   it('extracts the documented taskId and sends the BFL body', async () => {
@@ -29,9 +27,8 @@ describe('AihubmixFluxTransport', () => {
     const result = await transport.submit({
       ...baseInput,
       prompt: 'a fox',
-      seed: 42,
-      aspectRatio: '16:9',
-      providerParams: { safetyTolerance: 3 },
+
+      paramValues: { seed: 42, aspectRatio: '16:9', safetyTolerance: 3 },
       headers: { 'x-request': 'one' }
     })
 
@@ -98,7 +95,7 @@ describe('AihubmixFluxTransport', () => {
         signal: new AbortController().signal,
         modelDescriptor: undefined,
         headers: undefined,
-        providerParams: {}
+        paramValues: {}
       })
     ).resolves.toEqual(expected)
   })
@@ -114,7 +111,7 @@ describe('AihubmixFluxTransport', () => {
           signal: new AbortController().signal,
           modelDescriptor: undefined,
           headers: undefined,
-          providerParams: {}
+          paramValues: {}
         })
       ).rejects.toThrow()
     }

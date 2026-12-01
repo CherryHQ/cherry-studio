@@ -19,7 +19,7 @@ const context = (signal = new AbortController().signal) => ({
   signal,
   headers: { 'x-call': 'call' },
   modelDescriptor: undefined,
-  providerParams: {}
+  paramValues: {}
 })
 const resume = (transport: ReturnType<typeof createComfyuiTransport>, signal?: AbortSignal) =>
   resumeImageTransport({ transport, taskId: 'pid-1', context: context(signal), onProgress: () => {}, logContext: {} })

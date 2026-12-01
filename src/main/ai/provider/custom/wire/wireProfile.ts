@@ -65,7 +65,11 @@ export const DIFFUSION_WIRE_PROFILE: WireProfile = {
  * profile). Dual-keyed under `openai` + the provider id by the registry.
  */
 export const OPENAI_WIRE_PROFILE: WireProfile = {
-  forward: ['quality', 'background', 'moderation', 'style']
+  forward: ['quality', 'background', 'moderation', 'style'],
+  fields: {
+    outputFormat: { to: 'outputFormat' },
+    outputCompression: { to: 'outputCompression' }
+  }
 }
 
 /** OpenRouter's native `/images` JSON body. `n`/`size`/`seed`/`aspectRatio` are
@@ -180,15 +184,6 @@ export const GOOGLE_WIRE_PROFILE: WireProfile = {
   }
 }
 
-/** MiniMax image API fields that differ from the canonical catalog names. */
-export const MINIMAX_WIRE_PROFILE: WireProfile = {
-  fields: {
-    addWatermark: { to: 'aigc_watermark' },
-    outputFormat: { to: 'response_format' },
-    promptEnhancement: { to: 'prompt_optimizer' }
-  }
-}
-
 /** A provider's engine registration: its body profile + delivery flags. */
 export interface WireRegistration {
   readonly profile: WireProfile
@@ -260,7 +255,7 @@ export const WIRE_REGISTRY = {
   ollama: { profile: {}, passthrough: true },
   ovms: { profile: {}, passthrough: true },
   silicon: { profile: {}, passthrough: true },
-  minimax: { profile: MINIMAX_WIRE_PROFILE },
+  minimax: { profile: {}, passthrough: true },
   // The generic adapter every provider without an `adapterFamily` collapses onto.
   // Its body IS the HTTP body (`OpenAICompatibleImageModel` spreads
   // `providerOptions[name]` verbatim), so its passthrough is wire-named — see
@@ -281,6 +276,9 @@ export const DEFAULT_DIFFUSION_REGISTRATION: WireRegistration = {
 /** Resolve wire placement from the SDK provider and the exact API model ID. */
 export function resolveWireRegistration(sdkProviderId: AppProviderId, modelId: string): WireRegistration {
   if (sdkProviderId === 'openrouter') return { profile: openRouterWireProfile(modelId) }
+  if (sdkProviderId === 'gateway' && modelId.startsWith('openai/')) {
+    return { profile: {}, also: [{ key: 'openai', profile: OPENAI_WIRE_PROFILE }] }
+  }
   // The caller's id is open, the table's keys are closed — widen for the lookup only.
   return (WIRE_REGISTRY as Partial<Record<string, WireRegistration>>)[sdkProviderId] ?? DEFAULT_DIFFUSION_REGISTRATION
 }

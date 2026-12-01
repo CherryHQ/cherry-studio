@@ -1,26 +1,33 @@
 import { fileURLToPath } from 'node:url'
 
+import { setupTestDatabase } from '@test-helpers/db'
+import { eq } from 'drizzle-orm'
+import { net } from 'electron'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { application } from '@application'
 import { jobFileRefTable } from '@data/db/schemas/fileRelations'
 import { jobTable } from '@data/db/schemas/job'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { fileEntryService } from '@data/services/FileEntryService'
+import { fileRefService } from '@data/services/FileRefService'
 import { jobService } from '@data/services/JobService'
 import { modelService } from '@data/services/ModelService'
+import { paintingService } from '@data/services/PaintingService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { executeImageRequest } from '@main/ai/utils/executeImageRequest'
 import { prepareImageExecution } from '@main/ai/utils/prepareImageRequest'
+import { KeyedMutex } from '@main/core/concurrency/KeyedMutex'
 import { JobManager } from '@main/core/job/JobManager'
 import { runStartupRecovery } from '@main/core/job/runtime/recovery'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { danglingCache } from '@main/services/file/danglingCache'
+import { discardUnreferencedEntry, retainEntries } from '@main/services/file/internal/entry/lifecycle'
+import { createVersionCacheImpl } from '@main/services/file/versionCache'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { CreateInternalEntryIpcParams } from '@shared/types/file'
-import { setupTestDatabase } from '@test-helpers/db'
-import { eq } from 'drizzle-orm'
-import { net } from 'electron'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { imageGenerationJobHandler } from '../imageGenerationJobHandler'
 
@@ -42,6 +49,13 @@ describe('prepared image Job execution', () => {
   const dbh = setupTestDatabase()
   let manager: JobManager
   let storedBytes: Map<string, string>
+  const fileDeps = {
+    fileEntryService,
+    fileRefService,
+    danglingCache,
+    versionCache: createVersionCacheImpl(10),
+    contentWriteLock: new KeyedMutex()
+  }
 
   beforeEach(async () => {
     BaseService.resetInstances()
@@ -74,6 +88,13 @@ describe('prepared image Job execution', () => {
       async permanentDelete(id: string) {
         fileEntryService.delete(id)
         storedBytes.delete(id)
+      },
+      async discardUnreferencedEntry(id: string) {
+        await discardUnreferencedEntry(fileDeps, id)
+        if (!fileEntryService.findById(id)) storedBytes.delete(id)
+      },
+      retainEntries(ids: readonly string[]) {
+        return retainEntries(fileDeps, ids)
       }
     })
     vi.mocked(application.getPath).mockImplementation((key, filename) => {
@@ -191,6 +212,70 @@ describe('prepared image Job execution', () => {
     expect(job.maxAttempts).toBe(1)
     expect(JSON.stringify(job.input)).not.toMatch(/initial-secret|rotated-secret|Authorization|apiKey/)
     expect(requests.filter((request) => request.method === 'POST')).toHaveLength(1)
+  })
+
+  it('preserves canonical zero and false through persistence and the vendor body', async () => {
+    // https://help.aliyun.com/zh/model-studio/wanx-text-to-image-api-reference — retrieved 2026-09-09.
+    const request = prepared()
+    request.request.paramValues = { seed: 0, addWatermark: false, numImages: 2 }
+    await executeImageRequest(request, undefined)
+    expect(jobService.list({})[0].input).toHaveProperty('paramValues', request.request.paramValues)
+    expect(await requests[0].json()).toHaveProperty(
+      'parameters',
+      expect.objectContaining({ seed: 0, watermark: false, n: 2 })
+    )
+  })
+
+  it('compensates a generated output when business delivery rejects it', async () => {
+    await expect(
+      executeImageRequest(prepared(), undefined, () => {
+        throw new Error('receipt deleted')
+      })
+    ).rejects.toThrow('receipt deleted')
+    expect(storedBytes.size).toBe(0)
+  })
+
+  it('does not deliver an output cancelled while its file was being created', async () => {
+    const controller = new AbortController()
+    const request = prepared()
+    request.request.requestOptions = { signal: controller.signal }
+    const create = fileEntryService.create.bind(fileEntryService)
+    vi.spyOn(fileEntryService, 'create').mockImplementation((params) => {
+      const entry = create(params)
+      controller.abort()
+      return entry
+    })
+    const deliver = vi.fn<() => undefined>()
+    await expect(executeImageRequest(request, undefined, deliver)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(deliver).not.toHaveBeenCalled()
+    expect(storedBytes.size).toBe(0)
+  })
+
+  it('keeps committed painting output when cancellation follows the synchronous delivery', async () => {
+    const controller = new AbortController()
+    const request = prepared()
+    request.request.requestOptions = { signal: controller.signal }
+    const expected = { providerId: PROVIDER, modelId: request.model.id, prompt: request.request.prompt }
+    const receipt = paintingService.create({ ...expected, files: { input: [], output: [] } })
+    const result = await executeImageRequest(request, undefined, (result) => {
+      paintingService.completeGeneration(
+        receipt.id,
+        expected,
+        result.files.map((file) => file.id)
+      )
+      controller.abort()
+    })
+    expect(paintingService.getById(receipt.id).files.output).toEqual(result.files.map((file) => file.id))
+    expect(storedBytes.get(result.files[0].id)).toBe(PNG)
+  })
+
+  it('only pins manual outputs at delivery, leaving Job inputs automatically reclaimable', async () => {
+    const request = prepared('wanx2-1-imageedit', [IMAGE])
+    request.request.cleanupPolicy = 'manual'
+    const result = await executeImageRequest(request, undefined)
+    expect(result.files[0].cleanupPolicy).toBe('manual')
+    const [inputRef] = dbh.db.select().from(jobFileRefTable).all()
+    expect(fileEntryService.getById(inputRef.fileEntryId).cleanupPolicy).toBe('delete_when_unreferenced')
   })
 
   it('rejects a queued request after its configured endpoint changes', async () => {
@@ -373,7 +458,7 @@ describe('prepared image Job execution', () => {
       })
       const result = executeImageRequest(prepared(), undefined)
       if (allFail) {
-        await expect(result).rejects.toThrow('all downloads failed')
+        await expect(result).rejects.toThrow('no persistable images')
       } else {
         const { files } = await result
         expect(files).toHaveLength(1)

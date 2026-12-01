@@ -8,9 +8,6 @@ import type { ImageGenerationSubmitInput } from '../../imageGenerationModel'
 
 const host = 'https://dashscope.aliyuncs.com'
 const base = {
-  n: 1,
-  size: undefined,
-  seed: undefined,
   files: undefined,
   mask: undefined
 } satisfies Partial<ImageGenerationSubmitInput<DashScopeProviderParams>>
@@ -34,8 +31,8 @@ describe('DashScope request boundary', () => {
       modelId: 'not-the-bound-model',
       modelDescriptor: descriptor('qwen-mt-image', true),
       prompt: 'a fox',
-      seed: 0,
-      providerParams: { promptExtend: false, addWatermark: false }
+
+      paramValues: { seed: 0, promptExtend: false, addWatermark: false }
     })
     expect(requests[0].url).toBe(`${host}/api/v1/services/aigc/text2image/image-synthesis`)
     expect(await requests[0].json()).toEqual({
@@ -114,7 +111,7 @@ describe('DashScope poll resume (restart-safe response family)', () => {
         signal: new AbortController().signal,
         modelDescriptor: descriptor('qwen-mt-image', true),
         headers: undefined,
-        providerParams: {}
+        paramValues: {}
       })
       expect(state).toEqual({ kind: 'completed', imageUrls: ['https://img.example/x.png'] })
     } finally {
@@ -134,7 +131,7 @@ describe('DashScope poll resume (restart-safe response family)', () => {
         signal: new AbortController().signal,
         modelDescriptor: undefined,
         headers: undefined,
-        providerParams: {}
+        paramValues: {}
       })
     ).rejects.toThrow(/persisted modelDescriptor/)
   })
@@ -155,7 +152,7 @@ describe('DashScope poll resume (restart-safe response family)', () => {
           signal: new AbortController().signal,
           modelDescriptor: descriptor('qwen-mt-image', true),
           headers: undefined,
-          providerParams: {}
+          paramValues: {}
         })
       ).rejects.toThrow('Invalid JSON response')
     }
@@ -180,7 +177,7 @@ describe('DashScope poll resume (restart-safe response family)', () => {
       signal: undefined,
       modelDescriptor: descriptor('qwen-mt-image', true),
       headers: { 'x-request': 'two' },
-      providerParams: {}
+      paramValues: {}
     })
 
     expect(fetch).toHaveBeenCalledWith(

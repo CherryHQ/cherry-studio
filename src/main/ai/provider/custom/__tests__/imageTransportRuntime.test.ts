@@ -24,12 +24,10 @@ function input(signal = new AbortController().signal): ImageGenerationSubmitInpu
   return {
     modelId: 'model',
     prompt: 'cat',
-    n: 1,
-    size: undefined,
-    seed: undefined,
+
     files: undefined,
     mask: undefined,
-    providerParams: {},
+    paramValues: { numImages: 1, size: undefined, seed: undefined },
     headers: { 'x-request': 'one' },
     signal
   }
@@ -276,12 +274,12 @@ describe('image transport runtime', () => {
       .mockResolvedValueOnce({ kind: 'completed', imageUrls: ['https://img/1.png'] })
     const transport = asyncTransport({ query })
     const signal = new AbortController().signal
-    const descriptor = { id: 'model', endpoint: '/tasks' }
+    const descriptor = { id: 'model', endpoint: '/tasks', isSync: false }
 
     const result = await resumeImageTransport({
       transport,
       taskId: 'persisted',
-      context: { signal, modelDescriptor: descriptor, headers: { 'x-request': 'one' }, providerParams: {} },
+      context: { signal, modelDescriptor: descriptor, headers: { 'x-request': 'one' }, paramValues: {} },
       onProgress,
       logContext: {}
     })

@@ -10,13 +10,9 @@ const SEEDREAM = registryImageDescriptor('tokenhub', 'seedream-image-v5.0-lite')
 const VIDU = registryImageDescriptor('tokenhub', 'vidu-image-q2')
 
 const baseInput = {
-  n: 1,
-  size: undefined,
-  aspectRatio: undefined,
-  seed: undefined,
   files: undefined,
   mask: undefined,
-  providerParams: {}
+  paramValues: { numImages: 1, size: undefined, aspectRatio: undefined, seed: undefined }
 } satisfies Partial<ImageGenerationSubmitInput>
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -46,8 +42,8 @@ describe('TokenhubTransport', () => {
       modelDescriptor: VIDU,
       prompt: 'combine references',
       files: [{ type: 'url', url: 'https://images.example/reference.png' }],
-      seed: 0,
-      providerParams: { promptEnhancement: false }
+
+      paramValues: { seed: 0, promptEnhancement: false }
     })
     expect(requests[0].url).toBe('https://tokenhub.tencentmaas.com/v1/wand/hunyuan-image/v3-generation')
     expect(await requests[0].json()).toEqual({
@@ -66,7 +62,7 @@ describe('TokenhubTransport', () => {
         transport.task.query('saved-task', {
           signal: new AbortController().signal,
           headers: undefined,
-          providerParams: {},
+          paramValues: {},
           modelDescriptor
         })
       ).rejects.toThrow('persisted Vidu modelDescriptor')
@@ -92,10 +88,9 @@ describe('TokenhubTransport', () => {
       modelId: 'hy-image-v3',
       modelDescriptor: HUNYUAN,
       prompt: 'a fox',
-      size: '1280x768',
-      seed: 42,
+
       files: [{ type: 'url', url: 'https://ref/a.jpg' }],
-      providerParams: { promptEnhancement: true }
+      paramValues: { size: '1280x768', seed: 42, promptEnhancement: true }
     })
 
     const { url, init, body } = lastRequest(fetchMock)
@@ -123,7 +118,7 @@ describe('TokenhubTransport', () => {
       modelId: 'seedream-image-v5.0-lite',
       modelDescriptor: SEEDREAM,
       prompt: 'a cat',
-      providerParams: {
+      paramValues: {
         imageResolution: '4K',
         outputFormat: 'png',
         addWatermark: false,
@@ -146,7 +141,7 @@ describe('TokenhubTransport', () => {
       modelId: 'seedream-image-v5.0-lite',
       modelDescriptor: SEEDREAM,
       prompt: 'a cat',
-      providerParams: { sequentialImageGeneration: 'auto', maxImages: 5 }
+      paramValues: { sequentialImageGeneration: 'auto', maxImages: 5 }
     })
     expect(lastRequest(fetchMock).body).toMatchObject({
       sequential_image_generation: 'auto',
@@ -165,9 +160,8 @@ describe('TokenhubTransport', () => {
       modelId: 'vidu-image-q2',
       modelDescriptor: VIDU,
       prompt: 'a dog',
-      aspectRatio: '9:16',
-      seed: 7,
-      providerParams: { resolution: '2K' }
+
+      paramValues: { aspectRatio: '9:16', seed: 7, resolution: '2K' }
     })
 
     expect(lastRequest(fetchMock).url).toBe('https://tokenhub.tencentmaas.com/v1/wand/vidu-image/generation')
@@ -249,7 +243,7 @@ describe('TokenhubTransport', () => {
           signal: new AbortController().signal,
           modelDescriptor: VIDU,
           headers: undefined,
-          providerParams: {}
+          paramValues: {}
         })
       ).resolves.toEqual({ kind: 'completed', imageUrls: ['https://img/v.png'] })
       expect(lastRequest(fetchMock).url).toBe('https://tokenhub.tencentmaas.com/v1/wand/vidu-image/tasks/task%2F1')
@@ -268,7 +262,7 @@ describe('TokenhubTransport', () => {
         signal: new AbortController().signal,
         modelDescriptor: VIDU,
         headers: undefined,
-        providerParams: {}
+        paramValues: {}
       }
       await expect(transport.task.query('task-1', context)).resolves.toEqual({ kind: 'pending' })
       await expect(transport.task.query('task-1', context)).resolves.toEqual({

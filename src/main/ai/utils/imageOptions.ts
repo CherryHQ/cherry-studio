@@ -8,7 +8,7 @@ import {
 import { nativeBindingFor, type NativeImageParams, type NativeParamKey } from './aiSdkNativeBindings'
 
 /**
- * The job path's bag: catalog keys not routed natively, derived as the complement of
+ * The SDK provider-options bag: catalog keys not routed natively, derived as the complement of
  * the native bindings so adding a binding removes the key here in the same edit.
  * No index signature — reading a wire name off it is a compile error.
  */

@@ -1,9 +1,10 @@
+import { describe, expect, it } from 'vitest'
+
 import {
   ImageGenerationOverrideSchema,
   ImageGenerationSupportSchema,
   resolveImageGenerationSupport
 } from '@cherrystudio/provider-registry'
-import { describe, expect, it } from 'vitest'
 
 import models from '../../../../../packages/provider-registry/data/models.json'
 import providerModels from '../../../../../packages/provider-registry/data/provider-models.json'
@@ -32,7 +33,7 @@ const declarations = providerModels.overrides.flatMap((override) => {
       operation,
       hasImages,
       inputCount: hasImages ? Math.max(1, capability.inputs.images.min) : 0,
-      descriptor: imageTransportDescriptorFor(modelId, operation, support, hasImages)
+      descriptor: imageTransportDescriptorFor(modelId, { kind: 'supported', capability })
     }
   })
 })
@@ -53,15 +54,13 @@ describe('every served native image operation is executable', () => {
         modelId,
         modelDescriptor: descriptor,
         prompt: 'a cat',
-        n: 1,
-        size: undefined,
-        seed: undefined,
+
         files: Array.from({ length: inputCount }, () => ({
           type: 'url' as const,
           url: 'https://images.example/input.png'
         })),
         mask: undefined,
-        providerParams: {}
+        paramValues: { numImages: 1, size: undefined, seed: undefined }
       })
       expect(request.url).toBe(`https://example.invalid${descriptor ? descriptor.endpoint : '/v1/images/generations'}`)
       expect(request.method).toBe('POST')

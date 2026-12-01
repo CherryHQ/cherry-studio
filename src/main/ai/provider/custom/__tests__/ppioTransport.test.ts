@@ -34,12 +34,10 @@ describe('PpioTransport', () => {
     await transport.submit({
       modelId,
       prompt: 'a fox',
-      n: 1,
-      size: undefined,
-      seed: undefined,
+
       files: hasImages ? [{ type: 'url', url: 'https://images.example/reference.png' }] : undefined,
       mask: undefined,
-      providerParams: {}
+      paramValues: { numImages: 1, size: undefined, seed: undefined }
     })
     const body = await requests[0].json()
     for (const key of [
@@ -71,12 +69,10 @@ describe('PpioTransport', () => {
     await transport.submit({
       modelId: 'jimeng-txt2img-v3.1',
       prompt: 'a fox',
-      n: 1,
-      size: undefined,
-      seed: 0,
+
       files: undefined,
       mask: undefined,
-      providerParams: { promptEnhancement: false, addWatermark: false }
+      paramValues: { numImages: 1, size: undefined, seed: 0, promptEnhancement: false, addWatermark: false }
     })
     expect(await requests[0].json()).toEqual({
       prompt: 'a fox',
@@ -101,12 +97,10 @@ describe('PpioTransport', () => {
     await transport.submit({
       modelId: 'qwen-image-edit',
       prompt: 'a fox',
-      n: 1,
-      size: undefined,
-      seed: 5,
+
       files: [{ type: 'file', mediaType: 'image/png', data: new Uint8Array([1, 2, 3]) }],
       mask: undefined,
-      providerParams: { outputFormat: 'png', addWatermark: false }
+      paramValues: { numImages: 1, size: undefined, seed: 5, outputFormat: 'png', addWatermark: false }
     })
     expect(await requests[0].json()).toEqual({
       prompt: 'a fox',
@@ -132,15 +126,13 @@ describe('PpioTransport', () => {
     await transport.submit({
       modelId: descriptor.id,
       prompt: 'combine both references',
-      n: 1,
-      size: undefined,
-      seed: undefined,
+
       files: [
         { type: 'url', url: 'https://images.example/first.png' },
         { type: 'url', url: 'https://images.example/second.png' }
       ],
       mask: undefined,
-      providerParams: { addWatermark: false },
+      paramValues: { numImages: 1, size: undefined, seed: undefined, addWatermark: false },
       modelDescriptor: registryImageDescriptor('ppio', 'qwen-image-txt2img')
     })
     expect(requests[0].url).toBe('https://api.ppio.com/v3/seedream-4.0')
@@ -182,7 +174,7 @@ describe('PpioTransport', () => {
         signal: new AbortController().signal,
         modelDescriptor: undefined,
         headers: undefined,
-        providerParams: {}
+        paramValues: {}
       })
     ).resolves.toEqual({ kind: 'pending', progress: 45 })
   })
@@ -205,7 +197,7 @@ describe('PpioTransport', () => {
         signal: new AbortController().signal,
         modelDescriptor: undefined,
         headers: undefined,
-        providerParams: {}
+        paramValues: {}
       })
     ).resolves.toEqual({ kind: 'failed', message: 'Insufficient credits' })
   })
@@ -225,7 +217,7 @@ describe('PpioTransport', () => {
           signal: new AbortController().signal,
           modelDescriptor: undefined,
           headers: undefined,
-          providerParams: {}
+          paramValues: {}
         })
       ).rejects.toThrow('Invalid JSON response')
     }
@@ -248,7 +240,7 @@ describe('PpioTransport', () => {
         signal: new AbortController().signal,
         modelDescriptor: undefined,
         headers: undefined,
-        providerParams: {}
+        paramValues: {}
       })
       .catch((cause) => cause)
 
@@ -268,15 +260,11 @@ describe('PpioTransport', () => {
     await transport.submit({
       modelId: 'jimeng-txt2img-v3.1',
       prompt: 'a fox',
-      n: 1,
-      size: '1328x1328',
-      seed: undefined,
+
       files: undefined,
       mask: undefined,
-      modelDescriptor: { id: 'jimeng-txt2img-v3.1', endpoint: '/v3/async/jimeng-txt2img-v3.1' },
-      providerParams: {
-        addWatermark: true
-      }
+      modelDescriptor: registryImageDescriptor('ppio', 'jimeng-txt2img-v3.1'),
+      paramValues: { numImages: 1, size: '1328x1328', seed: undefined, addWatermark: true }
     })
 
     // Contract source: https://ppio.com/docs/models/reference-jimeng-txt2img-v3.1
@@ -303,13 +291,11 @@ describe('PpioTransport', () => {
     const result = await transport.submit({
       modelId: 'seedream-4.5',
       prompt: 'a fox',
-      n: 1,
-      size: undefined,
-      seed: undefined,
+
       files: undefined,
       mask: undefined,
       modelDescriptor: { id: 'seedream-4.5', endpoint: '/v3/seedream-4.5', isSync: true },
-      providerParams: {}
+      paramValues: { numImages: 1, size: undefined, seed: undefined }
     })
 
     expect(result).toEqual({ kind: 'completed', imageUrls: ['https://img/a.png'] })
@@ -336,13 +322,11 @@ describe('PpioTransport', () => {
       .submit({
         modelId: 'seedream-4.5',
         prompt: 'a fox',
-        n: 1,
-        size: undefined,
-        seed: undefined,
+
         files: undefined,
         mask: undefined,
         modelDescriptor: { id: 'seedream-4.5', endpoint: '/v3/seedream-4.5', isSync: true },
-        providerParams: {}
+        paramValues: { numImages: 1, size: undefined, seed: undefined }
       })
       .catch((error) => error)
 
@@ -367,12 +351,10 @@ describe('PpioTransport', () => {
         transport.submit({
           modelId: descriptor.id,
           prompt: 'a fox',
-          n: 1,
-          size: undefined,
-          seed: undefined,
+
           files: undefined,
           mask: undefined,
-          providerParams: {}
+          paramValues: { numImages: 1, size: undefined, seed: undefined }
         })
       ).rejects.toThrow()
     }
@@ -390,15 +372,11 @@ describe('PpioTransport', () => {
     const result = await transport.submit({
       modelId: 'glm-image',
       prompt: 'a fox',
-      n: 1,
-      size: '1568x1056',
-      seed: undefined,
+
       files: undefined,
       mask: undefined,
-      modelDescriptor: { id: 'glm-image', endpoint: '/v3/async/glm-image' },
-      providerParams: {
-        addWatermark: false
-      }
+      modelDescriptor: registryImageDescriptor('ppio', 'glm-image'),
+      paramValues: { numImages: 1, size: '1568x1056', seed: undefined, addWatermark: false }
     })
 
     expect(fetchMock.mock.calls[0][0]).toBe('https://api.ppio.com/v3/async/glm-image')

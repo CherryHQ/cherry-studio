@@ -3,6 +3,7 @@ import {
   ImageOperationSchema,
   imageParamsSchema,
   type ParamValues,
+  type ImageCapabilityResolution,
   resolveImageCapability
 } from '@cherrystudio/provider-registry'
 import { loggerService } from '@logger'
@@ -11,6 +12,7 @@ import { imageInputSchema } from '@shared/ai/imageInput'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
 import type { ImageGenerationSupport, Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import { parseDataUrl } from '@shared/utils/dataUrl'
 
 import type { AiImageRequest, AsInProcess } from '../AiService'
 import { resolveImageExecutionTarget } from '../provider/imageExecutionTarget'
@@ -30,17 +32,11 @@ function bindImageRequest(
   model: Model,
   support: ImageGenerationSupport | null | undefined
 ) {
-  const normalized = prepareImageRequest(request, support ?? undefined)
+  const { request: normalized, capability } = prepareImageRequest(request, support ?? undefined)
   const preparedRequest = { ...request, ...normalized }
-  const target = resolveImageExecutionTarget(
-    provider,
-    model,
-    normalized.operation,
-    support,
-    Boolean(normalized.inputImages?.length)
-  )
+  const target = resolveImageExecutionTarget(provider, model, normalized.operation, capability)
   if (target.kind === 'unavailable') throw new Error(target.message)
-  return { request: preparedRequest, provider, model, target }
+  return { request: preparedRequest, provider, model, target, capability }
 }
 
 /** Health checks are callers too: materialize catalog defaults and required inputs before normal preparation. */
@@ -118,6 +114,15 @@ export function prepareImageRequest(
 
   for (const image of [...(inputImages ?? []), ...(request.mask === undefined ? [] : [request.mask])]) {
     if (!imageInputSchema.safeParse(image).success) throw createPaintingGenerateError('IMAGE_HANDLE_REQUIRED')
+    assertImageMediaType(resolution, parseDataUrl(image)?.mediaType)
+  }
+  if (
+    request.mask !== undefined &&
+    resolution.kind === 'supported' &&
+    resolution.capability.inputs.mask === 'unsupported'
+  ) {
+    logger.warn('Image mask is not supported by the selected model', { operation })
+    throw createPaintingGenerateError('OPERATION_FAILED')
   }
 
   const schema =
@@ -136,10 +141,22 @@ export function prepareImageRequest(
   }
 
   return {
-    prompt,
-    paramValues: params.data,
-    inputImages,
-    mask: request.mask,
-    operation
+    request: {
+      prompt,
+      paramValues: params.data,
+      inputImages,
+      mask: request.mask,
+      operation
+    },
+    capability: resolution
+  }
+}
+
+/** Validate known metadata only; URL inputs do not trigger a preflight download. */
+export function assertImageMediaType(resolution: ImageCapabilityResolution, mediaType: string | undefined): void {
+  if (!mediaType || resolution.kind !== 'supported' || resolution.capability.inputs.mediaTypes.kind !== 'known') return
+  if (!resolution.capability.inputs.mediaTypes.values.includes(mediaType.toLowerCase())) {
+    logger.warn('Image media type is not supported by the selected model', { mediaType })
+    throw createPaintingGenerateError('OPERATION_FAILED')
   }
 }

@@ -76,7 +76,7 @@ import type {
   ListModelsRequest
 } from './types'
 import { installProviderUserAgentInterceptor } from './utils/customFetch'
-import { executeImageRequest, probeImageRequest } from './utils/executeImageRequest'
+import { executeImageRequest, probeImageRequest, type ImageResultDelivery } from './utils/executeImageRequest'
 import { prepareImageExecution, prepareImageProbe } from './utils/prepareImageRequest'
 import { routeToEndpoint } from './utils/provider'
 import {
@@ -235,19 +235,11 @@ export interface AiImageRequest extends AiRequest {
   mask?: string
   /** Omitted means ordinary generation, with or without reference images. */
   operation?: ImageOperation
-  /**
-   * Canonical param bag — already a strict, coerced `ParamValues` (the
-   * `ai.image.generate` IPC validated it via the catalog `imageParamsSchema`).
-   * main derives the structured request fields + the vendor bag from it via
-   * `splitParamValues`.
-   */
+  /** Canonical parameters, kept intact until the terminal Transport or SDK encoder. */
   paramValues: ParamValues
   /**
-   * Cleanup policy stamped on the generated **output** FileEntries. AiService is
-   * infrastructure — the calling business feature decides the policy
-   * (file-entry-cleanup.md §4.1). It deliberately does NOT reach the job path's
-   * input / mask copies: those are transport scratch owned by the job, not a
-   * caller-visible artifact.
+   * Retention after delivery. Outputs start automatic; manual callers promote
+   * them atomically before return. Input/mask copies remain Job-owned scratch.
    */
   cleanupPolicy: CleanupPolicy
 }
@@ -858,16 +850,24 @@ export class AiService extends BaseService {
    * `requestId`, so `ai.image.abort` can cancel it. The `ai.image.generate` handler
    * delegates here (the registry is service state).
    */
-  async runImageRequest(requestId: string, payload: AiImageRequest): Promise<AiImageResult> {
+  async runImageRequest(
+    requestId: string,
+    payload: AiImageRequest,
+    deliver?: ImageResultDelivery
+  ): Promise<AiImageResult> {
     return this.runWithAbort(requestId, (signal) =>
-      this.generateImage({ ...payload, requestOptions: { ...payload.requestOptions, signal } })
+      this.generateImage({ ...payload, requestOptions: { ...payload.requestOptions, signal } }, deliver)
     )
   }
 
-  async generateImage(request: AsInProcess<AiImageRequest>): Promise<AiImageResult> {
+  async generateImage(request: AsInProcess<AiImageRequest>, deliver?: ImageResultDelivery): Promise<AiImageResult> {
     logger.info('generateImage started', { assistantId: request.assistantId, uniqueModelId: request.uniqueModelId })
     const { provider, model, assistant } = this.getProviderAndModel(request)
-    return executeImageRequest(prepareImageExecution(request, provider, model), sourceSnapshotForAssistant(assistant))
+    return executeImageRequest(
+      prepareImageExecution(request, provider, model),
+      sourceSnapshotForAssistant(assistant),
+      deliver
+    )
   }
 
   // ── Embedding ──

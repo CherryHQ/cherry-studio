@@ -11,9 +11,6 @@ describe('OvmsTransport', () => {
 
   const baseInput = {
     modelId: 'test-model',
-    n: 1,
-    size: undefined,
-    seed: undefined,
     files: undefined,
     mask: undefined
   } as const
@@ -22,7 +19,7 @@ describe('OvmsTransport', () => {
     const transport = createOvmsTransport({ baseURL: 'http://localhost:8000' })
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ data: [{ b64_json: 'QUJD' }] }))
 
-    await transport.submit({ ...baseInput, modelId: 'sd', prompt: 'p', providerParams: {} })
+    await transport.submit({ ...baseInput, modelId: 'sd', prompt: 'p', paramValues: {} })
 
     expect(JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)).toEqual({ model: 'sd', prompt: 'p' })
   })
@@ -33,7 +30,7 @@ describe('OvmsTransport', () => {
       new Response(JSON.stringify({ error: { message: 'bad model' } }), { status: 500 })
     )
 
-    await expect(transport.submit({ ...baseInput, modelId: 'sd', prompt: 'p', providerParams: {} })).rejects.toThrow(
+    await expect(transport.submit({ ...baseInput, modelId: 'sd', prompt: 'p', paramValues: {} })).rejects.toThrow(
       'bad model'
     )
   })
@@ -55,7 +52,7 @@ describe('OvmsTransport', () => {
       ...baseInput,
       modelId: 'sd',
       prompt: 'p',
-      providerParams: {},
+      paramValues: {},
       signal: controller.signal
     })
     controller.abort()

@@ -65,12 +65,10 @@ describe('DMXAPI custom protocol boundary', () => {
       modelId: 'unrelated-model',
       modelDescriptor: descriptor,
       prompt: 'a fox',
-      n: 1,
-      size: undefined,
-      seed: undefined,
+
       files: undefined,
       mask: undefined,
-      providerParams: {},
+      paramValues: { numImages: 1, size: undefined, seed: undefined },
       headers: { 'x-call': 'once' }
     })
     expect(requests).toHaveLength(1)
@@ -104,12 +102,17 @@ describe('DMXAPI custom protocol boundary', () => {
     const input = {
       modelId: 'wan2.6-t2i',
       prompt: 'a fox',
-      n: 2,
-      size: '1280x1280',
-      seed: 0,
+
       files: undefined,
       mask: undefined,
-      providerParams: { promptExtend: false, addWatermark: false, negativePrompt: 'blur' }
+      paramValues: {
+        numImages: 2,
+        size: '1280x1280',
+        seed: 0,
+        promptExtend: false,
+        addWatermark: false,
+        negativePrompt: 'blur'
+      }
     } satisfies ImageGenerationSubmitInput
     await transport.submit(input)
     expect(await requests[0].json()).toEqual({

@@ -1,9 +1,12 @@
 import { APICallError } from '@ai-sdk/provider'
 import { createJsonResponseHandler, type FetchFunction, postJsonToApi } from '@ai-sdk/provider-utils'
+import * as z from 'zod'
+
+import type { ParamValues } from '@cherrystudio/provider-registry'
+import { resolveImageRequestSize } from '@main/ai/utils/aiSdkNativeBindings'
 import type { VendorBag } from '@main/ai/utils/imageOptions'
 import { t } from '@main/i18n'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
-import * as z from 'zod'
 
 import type { ImageGenerationSubmitInput } from '../imageTransport'
 import {
@@ -17,7 +20,9 @@ import type { DmxapiCustomImageBinding } from './dmxapiImageRouting'
 
 export const DEFAULT_DMXAPI_BASE_URL = 'https://www.dmxapi.com'
 
-type NormalizedInput = Pick<ImageGenerationSubmitInput<DmxapiProviderParams>, 'modelId' | 'n' | 'size' | 'seed'> & {
+type NormalizedInput = Pick<ParamValues, 'size' | 'seed'> & {
+  modelId: string
+  n: number
   prompt: string
 }
 
@@ -111,13 +116,15 @@ class DmxapiTransport implements ImmediateImageGenerationTransport<DmxapiProvide
   }
 
   async submit(input: ImageGenerationSubmitInput<DmxapiProviderParams>) {
-    const params = input.providerParams
+    const size = resolveImageRequestSize(input.paramValues.size)
+    const numImages = input.paramValues.numImages ?? 1
+    const params = input.paramValues
     const normalized: NormalizedInput = {
       modelId: this.binding.modelId,
       prompt: input.prompt ?? '',
-      n: input.n,
-      size: input.size,
-      seed: input.seed
+      n: numImages,
+      size: size,
+      seed: input.paramValues.seed
     }
     try {
       switch (this.binding.family) {

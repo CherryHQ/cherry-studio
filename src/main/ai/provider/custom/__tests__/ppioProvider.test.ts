@@ -74,12 +74,10 @@ describe('createPpioProvider', () => {
       const result = await transport.submit({
         modelId: descriptor.id,
         prompt: 'a fox',
-        n: 1,
-        size: undefined,
-        seed: undefined,
+
         files: undefined,
         mask: undefined,
-        providerParams: {},
+        paramValues: { numImages: 1, size: undefined, seed: undefined },
         headers: { 'x-call': 'once' }
       })
       // https://ppio.com/docs/models/reference-qwen-image-txt2img — retrieved 2026-09-09.

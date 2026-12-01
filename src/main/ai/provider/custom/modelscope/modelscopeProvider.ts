@@ -2,6 +2,7 @@ import { OpenAICompatibleChatLanguageModel, OpenAICompatibleEmbeddingModel } fro
 import type { EmbeddingModelV3, ImageModelV3, LanguageModelV3, ProviderV3 } from '@ai-sdk/provider'
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
+
 import type { VendorBag } from '@main/ai/utils/imageOptions'
 
 import { createImageGenerationModel, type ImageGenerationTransport } from '../imageGenerationModel'
@@ -31,7 +32,7 @@ export interface ModelscopeProvider extends ProviderV3 {
 /**
  * Build the ModelScope submit/poll image transport from provider settings.
  * Shared by the provider factory and the image-generation job's transport
- * registry (`resolveImageTransport`) so both paths use the same re-resolved
+ * factory (`createNativeImageTransport`) so both paths use the same re-resolved
  * provider settings.
  */
 export function buildModelscopeTransport(settings: ModelscopeProviderSettings): ImageGenerationTransport<VendorBag> {

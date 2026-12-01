@@ -49,7 +49,7 @@ function googleImageModel(modelId: string, opts: CreateAihubmixImageModelOptions
       const bag = parseImageVendorParams(options.providerOptions.aihubmix ?? {})
       const aspectRatio = options.aspectRatio
       const personGeneration = bag.personGeneration?.toLowerCase()
-      const imageSize = bag.imageResolution?.toUpperCase()
+      const imageSize = bag.imageResolution === 'auto' ? undefined : bag.imageResolution?.toUpperCase()
       const googleOptions: Record<string, JSONValue> = {
         ...(aspectRatio && { aspectRatio }),
         ...(personGeneration && { personGeneration })
@@ -109,13 +109,16 @@ export function createAihubmixImageModel(modelId: string, opts: CreateAihubmixIm
       const input = {
         modelId,
         prompt: options.prompt,
-        n: options.n,
-        size: options.size,
-        aspectRatio: options.aspectRatio,
-        seed: options.seed,
+
         files: options.files,
         mask: options.mask,
-        providerParams: parseImageVendorParams(options.providerOptions.aihubmix ?? {}),
+        paramValues: {
+          numImages: options.n,
+          size: options.size,
+          aspectRatio: options.aspectRatio,
+          seed: options.seed,
+          ...parseImageVendorParams(options.providerOptions.aihubmix ?? {})
+        },
         headers: options.headers,
         signal: options.abortSignal
       }

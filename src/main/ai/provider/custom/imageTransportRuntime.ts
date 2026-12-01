@@ -1,5 +1,6 @@
 import { APICallError } from '@ai-sdk/provider'
 import { delay, isAbortError } from '@ai-sdk/provider-utils'
+
 import { loggerService } from '@logger'
 
 import type {
@@ -54,7 +55,7 @@ export async function executeImageTransport<P>({
     signal: input.signal ?? new AbortController().signal,
     modelDescriptor: input.modelDescriptor,
     headers: input.headers,
-    providerParams: input.providerParams
+    paramValues: input.paramValues
   }
   try {
     await onTaskSubmitted(submission.taskId)

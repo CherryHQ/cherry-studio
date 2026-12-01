@@ -7,11 +7,13 @@ import {
   postJsonToApi,
   withoutTrailingSlash
 } from '@ai-sdk/provider-utils'
+import * as z from 'zod'
+
 import type { ParamValues } from '@cherrystudio/provider-registry'
+import { resolveImageRequestSize } from '@main/ai/utils/aiSdkNativeBindings'
 import { downloadImageAsBase64 } from '@main/utils/downloadAsBase64'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
 import { parseDataUrl } from '@shared/utils/dataUrl'
-import * as z from 'zod'
 
 import {
   completedImageTransportSubmission,
@@ -131,17 +133,19 @@ class AihubmixImageTransport implements ImmediateImageGenerationTransport<Aihubm
     input: ImageGenerationSubmitInput<AihubmixImageOptions>,
     binding: Extract<AihubmixCustomImageBinding, { kind: 'qianfan' }>
   ) {
+    const size = resolveImageRequestSize(input.paramValues.size)
+    const numImages = input.paramValues.numImages ?? 1
     const images = (input.files ?? []).map(fileToDataUrl)
     if (binding.requiresImages && images.length === 0) throw createPaintingGenerateError('IMAGE_RETRY_REQUIRED')
 
-    const bag = input.providerParams
+    const bag = input.paramValues
     const body: Record<string, unknown> = {
       prompt: input.prompt ?? '',
       ...(images.length > 0 && { images }),
-      n: input.n
+      n: numImages
     }
-    if (input.size !== undefined) body.size = input.size
-    if (input.seed !== undefined) body.seed = input.seed
+    if (size !== undefined) body.size = size
+    if (input.paramValues.seed !== undefined) body.seed = input.paramValues.seed
     if (bag.negativePrompt) body.negative_prompt = bag.negativePrompt
     if (bag.addWatermark !== undefined) body.watermark = bag.addWatermark
 
@@ -165,16 +169,18 @@ class AihubmixImageTransport implements ImmediateImageGenerationTransport<Aihubm
     input: ImageGenerationSubmitInput<AihubmixImageOptions>,
     mode: Exclude<IdeogramMode, 'upscale'>
   ) {
-    const bag = input.providerParams
+    const numImages = input.paramValues.numImages ?? 1
+    const requestedRatio = input.paramValues.aspectRatio === 'auto' ? undefined : input.paramValues.aspectRatio
+    const bag = input.paramValues
     const formData = new FormData()
     formData.append('prompt', input.prompt ?? '')
     if (bag.renderingSpeed !== undefined) formData.append('rendering_speed', bag.renderingSpeed)
-    formData.append('num_images', String(input.n))
+    formData.append('num_images', String(numImages))
 
-    const aspectRatio = aspectRatioToIdeogramV3(input.aspectRatio)
+    const aspectRatio = aspectRatioToIdeogramV3(requestedRatio)
     if (aspectRatio) formData.append('aspect_ratio', aspectRatio)
     if (bag.styleType) formData.append('style_type', bag.styleType)
-    if (input.seed !== undefined) formData.append('seed', String(input.seed))
+    if (input.paramValues.seed !== undefined) formData.append('seed', String(input.paramValues.seed))
     if (bag.negativePrompt) formData.append('negative_prompt', bag.negativePrompt)
     if (bag.magicPromptOption !== undefined) {
       formData.append('magic_prompt', bag.magicPromptOption ? 'ON' : 'OFF')
@@ -208,8 +214,10 @@ class AihubmixImageTransport implements ImmediateImageGenerationTransport<Aihubm
   }
 
   private async submitIdeogramV1V2(input: ImageGenerationSubmitInput<AihubmixImageOptions>, mode: IdeogramMode) {
-    const bag = input.providerParams
-    const aspectRatio = aspectRatioToIdeogramV1V2(input.aspectRatio)
+    const numImages = input.paramValues.numImages ?? 1
+    const requestedRatio = input.paramValues.aspectRatio === 'auto' ? undefined : input.paramValues.aspectRatio
+    const bag = input.paramValues
+    const aspectRatio = aspectRatioToIdeogramV1V2(requestedRatio)
     const url = `${this.settings.apiRoot}/ideogram/${modeEndpoint[mode]}`
 
     if (mode === 'generate') {
@@ -225,9 +233,9 @@ class AihubmixImageTransport implements ImmediateImageGenerationTransport<Aihubm
             prompt: input.prompt ?? '',
             model: input.modelId,
             aspect_ratio: aspectRatio,
-            num_images: input.n,
+            num_images: numImages,
             style_type: bag.styleType,
-            seed: input.seed,
+            seed: input.paramValues.seed,
             negative_prompt: bag.negativePrompt || undefined,
             ...(bag.magicPromptOption !== undefined && { magic_prompt_option: bag.magicPromptOption ? 'ON' : 'OFF' })
           }
@@ -249,8 +257,8 @@ class AihubmixImageTransport implements ImmediateImageGenerationTransport<Aihubm
             aspect_ratio: aspectRatio,
             image_weight: bag.imageWeight,
             style_type: bag.styleType,
-            num_images: input.n,
-            seed: input.seed,
+            num_images: numImages,
+            seed: input.paramValues.seed,
             negative_prompt: bag.negativePrompt || undefined,
             ...(bag.magicPromptOption !== undefined && { magic_prompt_option: bag.magicPromptOption ? 'ON' : 'OFF' })
           }
@@ -258,8 +266,8 @@ class AihubmixImageTransport implements ImmediateImageGenerationTransport<Aihubm
             prompt: input.prompt ?? '',
             resemblance: bag.resemblance,
             detail: bag.detail,
-            num_images: input.n,
-            seed: input.seed,
+            num_images: numImages,
+            seed: input.paramValues.seed,
             ...(bag.magicPromptOption !== undefined && { magic_prompt_option: bag.magicPromptOption ? 'AUTO' : 'OFF' })
           }
     const formData = new FormData()
@@ -294,13 +302,15 @@ class AihubmixImageTransport implements ImmediateImageGenerationTransport<Aihubm
 }
 
 function buildDoubaoBody(input: ImageGenerationSubmitInput<AihubmixImageOptions>): Record<string, unknown> {
-  const bag = input.providerParams
+  const size = resolveImageRequestSize(input.paramValues.size)
+  const numImages = input.paramValues.numImages ?? 1
+  const bag = input.paramValues
   const parsed = doubaoParamsSchema.parse({
     // `size` is the native AI SDK channel; `imageResolution` is the existing
     // AiHubMix provider-option channel used by direct ImageModel callers.
-    size: input.size !== undefined ? input.size : bag.imageResolution,
-    n: input.n,
-    seed: input.seed,
+    size: size !== undefined ? size : bag.imageResolution,
+    n: numImages,
+    seed: input.paramValues.seed,
     watermark: bag.addWatermark,
     sequentialImageGeneration: bag.sequentialImageGeneration,
     maxImages: bag.maxImages

@@ -1,7 +1,7 @@
 import { vi } from 'vitest'
 
-import type { ContentHash, FileEntryId } from '@shared/data/types/file'
-import type { FileUrlString } from '@shared/types/file'
+import type { ContentHash, FileEntry, FileEntryId } from '@shared/data/types/file'
+import type { CreateInternalEntryIpcParams, FileUrlString } from '@shared/types/file'
 
 export interface MockFileSweepStats {
   entriesInDb: number
@@ -48,6 +48,9 @@ function emptyOrphanFileReport(): MockFileSweepReport {
  * Deterministic path so assertions can predict it.
  */
 const mockFileManager = {
+  createInternalEntry: vi.fn<(params: CreateInternalEntryIpcParams) => Promise<FileEntry>>(),
+  discardUnreferencedEntry: vi.fn<(id: FileEntryId) => Promise<void>>(),
+  retainEntries: vi.fn<(ids: readonly FileEntryId[]) => FileEntry[]>(),
   getUrl: vi.fn((id: FileEntryId): FileUrlString => `file:///mock/files/${id}.webp` as FileUrlString),
   findInternalByContentHash: vi.fn((_contentHash: ContentHash) => []),
   inspectOrphanFiles: vi.fn(async () => emptyOrphanFileReport()),

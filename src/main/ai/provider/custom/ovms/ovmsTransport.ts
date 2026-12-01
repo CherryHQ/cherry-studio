@@ -1,6 +1,8 @@
 import { createJsonResponseHandler, type FetchFunction, postJsonToApi } from '@ai-sdk/provider-utils'
-import type { VendorBag } from '@main/ai/utils/imageOptions'
 import * as z from 'zod'
+
+import { resolveImageRequestSize } from '@main/ai/utils/aiSdkNativeBindings'
+import type { VendorBag } from '@main/ai/utils/imageOptions'
 
 import type { ImageGenerationSubmitInput } from '../imageTransport'
 import {
@@ -45,14 +47,15 @@ class OvmsTransport implements ImmediateImageGenerationTransport<VendorBag> {
   }
 
   async submit(input: ImageGenerationSubmitInput<VendorBag>) {
-    const bag = input.providerParams
+    const size = resolveImageRequestSize(input.paramValues.size)
+    const bag = input.paramValues
 
     const requestBody = {
       model: input.modelId,
       prompt: input.prompt ?? '',
-      size: input.size,
+      size: size,
       num_inference_steps: bag.numInferenceSteps,
-      rng_seed: input.seed
+      rng_seed: input.paramValues.seed
     }
 
     const response = await postJsonToApi({

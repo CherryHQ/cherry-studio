@@ -8,8 +8,6 @@ import type { FileEntry } from '@shared/data/types/file'
  *
  * Used by:
  *   - `generatePainting` (direct generation result)
- *   - `runPainting.resolvePaintingFiles` (base64 branch)
- *   - `downloadImages` (url branch)
  *   - `recordToPaintingData` (history hydration)
  *
  * TODO(#15353): Delete this whole module once the `cherrystudio://file/internal/{uuid}`

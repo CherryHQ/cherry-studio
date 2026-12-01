@@ -149,7 +149,13 @@ export function buildVendorProviderOptions(
   // registry declared, the form rendered, and the user set, that never reaches the
   // vendor: either the profile needs a rule for it or the registry shouldn't declare it.
   if (!registration.passthrough) {
-    const dropped = Object.keys(extras)
+    const siblingKeys = new Set(
+      (registration.also ?? []).flatMap(({ profile }) => [
+        ...(profile.forward ?? []),
+        ...Object.keys(profile.fields ?? {})
+      ])
+    )
+    const dropped = Object.keys(extras).filter((key) => !siblingKeys.has(key))
     if (dropped.length > 0) {
       logger.warn('Vendor image params dropped: profile maps none of them and passthrough is off', {
         providerOptionsKey: deliveryKey,

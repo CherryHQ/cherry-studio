@@ -1,5 +1,6 @@
-import { ImageGenerationSupportSchema } from '@cherrystudio/provider-registry'
 import { describe, expect, it } from 'vitest'
+
+import { ImageGenerationSupportSchema } from '@cherrystudio/provider-registry'
 
 import { prepareImageRequest } from '../prepareImageRequest'
 
@@ -48,6 +49,31 @@ const declaration = ImageGenerationSupportSchema.parse({
 })
 
 describe('prepareImageRequest', () => {
+  it('rejects declared unsupported masks but does not invent a restriction for unknown masks', () => {
+    const request = { prompt: 'a fox', paramValues: {}, inputImages: [inputImage], mask: inputImage }
+    expect(() =>
+      prepareImageRequest(request, {
+        ...declaration,
+        inputs: { ...declaration.inputs, mask: 'unsupported' }
+      })
+    ).toThrowError(expect.objectContaining({ code: 'OPERATION_FAILED' }))
+    expect(prepareImageRequest(request, declaration).request.mask).toBe(inputImage)
+  })
+
+  it('checks known inline media types without downloading or guessing the type of remote URLs', () => {
+    const support = ImageGenerationSupportSchema.parse({
+      ...declaration,
+      inputs: { ...declaration.inputs, mediaTypes: { kind: 'known', values: ['image/jpeg'] } }
+    })
+    expect(() =>
+      prepareImageRequest({ prompt: 'a fox', paramValues: {}, inputImages: [inputImage] }, support)
+    ).toThrowError(expect.objectContaining({ code: 'OPERATION_FAILED' }))
+    const url = 'https://example.com/reference.png'
+    expect(
+      prepareImageRequest({ prompt: 'a fox', paramValues: {}, inputImages: [url] }, support).request.inputImages
+    ).toEqual([url])
+  })
+
   it.each(['ASPECT_16_9', '16x9', '16_9', '0:1', '-1:9', 'Infinity:1', 'invalid', null])(
     'rejects invalid ratio %s even without a model capability',
     (aspectRatio) => {
@@ -69,7 +95,7 @@ describe('prepareImageRequest', () => {
       prepareImageRequest({ prompt: 'a fox', paramValues: { aspectRatio: 'auto' } }, undefined)
     ).toThrowError(expect.objectContaining({ code: 'OPERATION_FAILED' }))
     expect(
-      prepareImageRequest({ prompt: 'a fox', paramValues: { aspectRatio: '16:9' } }, undefined).paramValues
+      prepareImageRequest({ prompt: 'a fox', paramValues: { aspectRatio: '16:9' } }, undefined).request.paramValues
     ).toEqual({ aspectRatio: '16:9' })
   })
 
@@ -79,7 +105,7 @@ describe('prepareImageRequest', () => {
       paramValues: { seed: 0, addWatermark: false },
       inputImages: [inputImage, 'https://example.com/reference.png']
     }
-    expect(prepareImageRequest(input, declaration)).toEqual({
+    expect(prepareImageRequest(input, declaration).request).toEqual({
       ...input,
       prompt: 'a fox',
       mask: undefined,
@@ -89,7 +115,7 @@ describe('prepareImageRequest', () => {
   })
 
   it('normalizes an empty input array to no images and keeps omitted values omitted', () => {
-    expect(prepareImageRequest({ prompt: 'a fox', paramValues: {}, inputImages: [] }, declaration)).toEqual({
+    expect(prepareImageRequest({ prompt: 'a fox', paramValues: {}, inputImages: [] }, declaration).request).toEqual({
       prompt: 'a fox',
       paramValues: {},
       inputImages: undefined,
@@ -125,7 +151,7 @@ describe('prepareImageRequest', () => {
     )
     expect(
       prepareImageRequest({ prompt: '', operation: 'upscale', paramValues: {}, inputImages: [inputImage] }, declaration)
-        .prompt
+        .request.prompt
     ).toBe('')
   })
 

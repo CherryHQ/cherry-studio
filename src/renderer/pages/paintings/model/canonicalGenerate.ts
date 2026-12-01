@@ -94,6 +94,7 @@ export async function canonicalGenerate(
     : undefined
   abortController.signal.throwIfAborted()
   return generatePainting({
+    paintingId: painting.id,
     provider,
     signal: abortController.signal,
     modelId: painting.model,

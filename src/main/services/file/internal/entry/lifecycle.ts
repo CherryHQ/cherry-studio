@@ -18,6 +18,7 @@
  *   never removes their user-owned paths.
  */
 
+import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
 import { remove as fsRemove } from '@main/utils/file'
@@ -89,6 +90,34 @@ export async function cleanupDeletedEntry(deps: FileManagerDeps, entry: FileEntr
 export async function permanentDelete(deps: FileManagerDeps, id: FileEntryId): Promise<void> {
   const entry = deps.fileEntryService.withWriteTx((tx) => permanentDeleteTx(deps, tx, id))
   await cleanupDeletedEntry(deps, entry)
+}
+
+/** Compensate a newly created entry without deleting an attached or pinned result. */
+export async function discardUnreferencedEntry(deps: FileManagerDeps, id: FileEntryId): Promise<void> {
+  if (hasPendingRestore()) return
+  const entry = deps.fileEntryService.withWriteTx((tx) => {
+    const row = deps.fileEntryService.findByIdTx(tx, id)
+    if (!row || row.origin !== 'internal' || row.cleanupPolicy !== 'delete_when_unreferenced') return null
+    if (deps.fileRefService.countPersistentRefsByEntryIdTx(tx, id) > 0) return null
+    deps.fileEntryService.deleteTx(tx, id)
+    return row
+  })
+  if (entry) await cleanupDeletedEntry(deps, entry)
+}
+
+/** Promote a complete delivery atomically; never downgrade an existing manual entry. */
+export function retainEntries(deps: FileManagerDeps, ids: readonly FileEntryId[]): FileEntry[] {
+  return deps.fileEntryService.withWriteTx((tx) =>
+    ids.map((id) => {
+      const entry = deps.fileEntryService.getByIdTx(tx, id)
+      if (entry.origin !== 'internal' || entry.deletedAt !== undefined) {
+        throw DataApiErrorFactory.invalidOperation('retain entries', `File entry ${id} is not an active internal entry`)
+      }
+      return entry.cleanupPolicy === 'manual'
+        ? entry
+        : deps.fileEntryService.updateTx(tx, id, { cleanupPolicy: 'manual' })
+    })
+  )
 }
 
 function assertUnreferenced(deps: FileManagerDeps, tx: DbOrTx, id: FileEntryId, operation: string): void {

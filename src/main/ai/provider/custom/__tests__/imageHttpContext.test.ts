@@ -144,14 +144,12 @@ describe('image HTTP request context', () => {
         const submitted = await transport.submit({
           modelId: entry.modelId,
           prompt: 'a fox',
-          n: 1,
-          size: undefined,
-          seed: undefined,
+
           files:
             entry.provider === 'dashscope' ? [{ type: 'url', url: 'https://images.example/input.png' }] : undefined,
           mask: undefined,
           modelDescriptor: entry.descriptor,
-          providerParams: {},
+          paramValues: { numImages: 1, size: undefined, seed: undefined },
           headers
         })
         if (submitted.kind === 'submitted') {
@@ -159,7 +157,7 @@ describe('image HTTP request context', () => {
           expect(
             await transport.task.query(submitted.taskId, {
               modelDescriptor: entry.descriptor,
-              providerParams: {},
+              paramValues: {},
               headers,
               signal: new AbortController().signal
             })
@@ -167,7 +165,7 @@ describe('image HTTP request context', () => {
           if (transport.task.cancel.kind === 'supported') {
             await transport.task.cancel.cancelRemote(submitted.taskId, {
               modelDescriptor: entry.descriptor,
-              providerParams: {},
+              paramValues: {},
               headers,
               signal: undefined
             })

@@ -2,35 +2,53 @@ import { application } from '@application'
 import { generateImage as aiCoreGenerateImage } from '@cherrystudio/ai-core'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { jobService } from '@data/services/JobService'
-import { loggerService } from '@logger'
 import type { JobHandle } from '@main/core/job/types'
 import { downloadImageAsBase64 } from '@main/utils/downloadAsBase64'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
-import { type Base64String, Base64StringSchema } from '@shared/types/file'
+import { Base64StringSchema } from '@shared/types/file'
 
 import type { AiImageRequest, AiImageResult, AsInProcess } from '../AiService'
 import type { NativeImageTarget } from '../provider/custom/imageTransportRegistry'
 import { deleteImageInputEntries } from '../provider/custom/tasks/imageGenerationJobHandler'
-import { imageJobConnectionKey } from '../provider/custom/tasks/imageJobConnection'
-import type {
-  ImageGenerationJobOutput,
-  ImageGenerationJobPayload,
-  ImageJobInput
-} from '../provider/custom/tasks/jobTypes'
+import type { ImageGenerationJobPayload, ImageJobInput } from '../provider/custom/tasks/jobTypes'
+import { imageGenerationJobOutputSchema } from '../provider/custom/tasks/jobTypes'
 import { buildSdkImageOptions, resolveSdkImageConfig } from '../provider/imageSdk'
 import type { AppProviderSettingsMap } from '../types'
-import { resolveImageRequestSize } from './aiSdkNativeBindings'
 import { customFetch } from './customFetch'
-import { splitParamValues } from './imageOptions'
-import type { prepareImageExecution } from './prepareImageRequest'
+import { assertImageRequestActive, discardImageResults, stageImageResults } from './imageResults'
+import { assertImageMediaType, type prepareImageExecution } from './prepareImageRequest'
 import { createModelUsageCaptureContext, createProviderCallHandler } from './usageCapture'
 
-const logger = loggerService.withContext('imageExecution')
 type PreparedImageExecution = ReturnType<typeof prepareImageExecution>
+
+/** Synchronous business commit, before the abort registry releases this request. */
+export type ImageResultDelivery = (result: AiImageResult) => undefined
 
 /** Execute the prepared scheduling decision, then deliver persisted image files. */
 export async function executeImageRequest(
+  prepared: PreparedImageExecution,
+  source: SourceSnapshot | undefined,
+  deliver?: ImageResultDelivery
+): Promise<AiImageResult> {
+  let result: AiImageResult | undefined
+  const signal = prepared.request.requestOptions?.signal
+  try {
+    assertImageRequestActive(signal)
+    result = await stageImageRequest(prepared, source)
+    assertImageRequestActive(signal)
+    if (deliver) deliver(result)
+    else if (prepared.request.cleanupPolicy === 'manual') {
+      result = { files: application.get('FileManager').retainEntries(result.files.map((file) => file.id)) }
+    }
+    return result
+  } catch (error) {
+    if (result) await discardImageResults(result.files)
+    throw error
+  }
+}
+
+async function stageImageRequest(
   prepared: PreparedImageExecution,
   source: SourceSnapshot | undefined
 ): Promise<AiImageResult> {
@@ -42,37 +60,15 @@ export async function executeImageRequest(
       source,
       target.protocol,
       target.modelId,
-      imageJobConnectionKey(prepared.provider, prepared.model)
+      target.connectionKey
     )
   }
-  const { result, sdkConfig } = await executeDirectImageRequest(prepared, source)
-  const dataUrls: Base64String[] = []
-  let filteredCount = 0
-  for (const image of result.images ?? []) {
-    if (image.base64) {
-      dataUrls.push(`data:${image.mediaType || 'image/png'};base64,${image.base64}`)
-      continue
-    }
-
-    filteredCount += 1
-  }
-
-  if (filteredCount > 0) {
-    logger.warn('Filtered invalid generated images', {
-      uniqueModelId: request.uniqueModelId,
-      providerId: sdkConfig.providerId,
-      modelId: sdkConfig.modelId,
-      filteredCount
-    })
-  }
-  const fileManager = application.get('FileManager')
-  const files = await Promise.all(
-    dataUrls.map((data) =>
-      fileManager.createInternalEntry({ source: 'base64', data, cleanupPolicy: request.cleanupPolicy })
-    )
-  )
-
-  return { files }
+  const { result } = await executeDirectImageRequest(prepared, source)
+  const urls = result.images.map((image) => {
+    if (!image.base64 || !image.mediaType) throw new Error('Image generation returned an invalid image')
+    return `data:${image.mediaType};base64,${image.base64}`
+  })
+  return { files: await stageImageResults(urls, request.requestOptions?.signal) }
 }
 
 /** Probes use the same prepared adapter and runtime, without creating an undeliverable Job or output files. */
@@ -89,9 +85,9 @@ async function executeDirectImageRequest(prepared: PreparedImageExecution, sourc
       ? {
           ...request,
           inputImages: request.inputImages
-            ? await Promise.all(request.inputImages.map((image) => downloadSdkImageInput(image, signal)))
+            ? await Promise.all(request.inputImages.map((image) => downloadSdkImageInput(image, prepared, signal)))
             : undefined,
-          mask: request.mask ? await downloadSdkImageInput(request.mask, signal) : undefined
+          mask: request.mask ? await downloadSdkImageInput(request.mask, prepared, signal) : undefined
         }
       : request
   const imageParams = {
@@ -131,10 +127,15 @@ async function executeDirectImageRequest(prepared: PreparedImageExecution, sourc
   }
 }
 
-async function downloadSdkImageInput(image: string, signal: AbortSignal | undefined): Promise<string> {
+async function downloadSdkImageInput(
+  image: string,
+  prepared: PreparedImageExecution,
+  signal: AbortSignal | undefined
+): Promise<string> {
   if (image.startsWith('data:')) return image
   const downloaded = await downloadImageAsBase64(image, { signal, fetch: customFetch })
   if (!downloaded) throw createPaintingGenerateError('IMAGE_RETRY_REQUIRED')
+  assertImageMediaType(prepared.capability, downloaded.media_type)
   return `data:${downloaded.media_type};base64,${downloaded.data}`
 }
 
@@ -146,7 +147,6 @@ async function executeImageJob(
   modelId: string,
   connectionKey: string
 ): Promise<AiImageResult> {
-  const { structured, vendorBag: providerParams } = splitParamValues(request.paramValues)
   const uniqueModelId = request.uniqueModelId
   if (!uniqueModelId) throw new Error('executeImageJob requires a uniqueModelId')
 
@@ -176,23 +176,17 @@ async function executeImageJob(
     const inputImages = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
     const mask = request.mask ? await persistInputImage(request.mask) : undefined
     if (signal?.aborted) throw new DOMException('Image generation aborted', 'AbortError')
-    const requestSize = resolveImageRequestSize(structured.size)
 
     const payload: ImageGenerationJobPayload = {
       uniqueModelId,
       modelId,
       connectionKey,
       prompt: request.prompt,
-      n: structured.n ?? 1,
-      ...(requestSize !== undefined && { size: requestSize }),
-      ...(structured.aspectRatio && { aspectRatio: structured.aspectRatio }),
-      seed: structured.seed,
+      paramValues: request.paramValues,
       inputImages,
       mask,
       target,
-      ...(source && { source }),
-      providerParams,
-      cleanupPolicy: request.cleanupPolicy
+      ...(source && { source })
     }
     // Publish the Job and its input ownership atomically, before GC can reclaim the inputs.
     handle = application.get('DbService').withWriteTx((tx) => {
@@ -233,8 +227,7 @@ async function executeImageJob(
   }
 
   if (snapshot.status === 'completed') {
-    const output = snapshot.output as ImageGenerationJobOutput | null
-    return { files: output?.files ?? [] }
+    return imageGenerationJobOutputSchema.parse(snapshot.output)
   }
   if (snapshot.status === 'cancelled') {
     throw new DOMException('Image generation aborted', 'AbortError')

@@ -5,12 +5,10 @@ import { createOvmsTransport } from '../../ovms/ovmsTransport'
 const input = {
   modelId: 'OpenVINO/stable-diffusion-v1-5',
   prompt: 'a fox',
-  n: 1,
-  size: undefined,
-  seed: undefined,
+
   files: undefined,
   mask: undefined,
-  providerParams: {}
+  paramValues: { numImages: 1, size: undefined, seed: undefined }
 }
 
 // https://docs.openvino.ai/2026/model-server/ovms_docs_rest_api_image_generation.html — retrieved 2026-09-09.

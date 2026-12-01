@@ -1,8 +1,11 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 
+import { ImageGenerationSupportSchema, type ImageOperation } from '@cherrystudio/provider-registry'
+
 import providerModels from '../../../../../packages/provider-registry/data/provider-models.json'
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
+import { prepareImageRequest } from '../../utils/prepareImageRequest'
 import {
   bindNativeImageTarget,
   type BoundNativeImageTarget,
@@ -21,7 +24,9 @@ describe('image execution target', () => {
         providerId: provider.id,
         apiModelId: 'wire-image'
       })
-      expect(resolveImageExecutionTarget(provider, model, 'generate', undefined)).toMatchObject({
+      const { request, capability } = prepareImageRequest({ prompt: 'a fox', paramValues: {} }, undefined)
+      expect(capability.kind).toBe('unconfigured')
+      expect(resolveImageExecutionTarget(provider, model, request.operation, capability)).toMatchObject({
         kind: 'unavailable',
         providerInstanceId: 'connection-uuid',
         modelId: 'wire-image'
@@ -42,7 +47,8 @@ describe('image execution target', () => {
       providerId: provider.id,
       apiModelId: row.apiModelId
     })
-    const result = resolveImageExecutionTarget(provider, model, 'generate', support)
+    const { request, capability } = prepareImageRequest({ prompt: 'a fox', paramValues: {} }, support)
+    const result = resolveImageExecutionTarget(provider, model, request.operation, capability)
     expect(result).toMatchObject({
       kind: 'custom',
       providerInstanceId: provider.id,
@@ -52,13 +58,59 @@ describe('image execution target', () => {
         modelDescriptor: { id: row.apiModelId, endpoint: support.protocol.endpoint, isSync: support.protocol.isSync }
       }
     })
-    expect(resolveImageExecutionTarget(provider, model, 'upscale', support).kind).toBe('unavailable')
+    expect(() => prepareImageRequest({ prompt: 'a fox', operation: 'upscale', paramValues: {} }, support)).toThrowError(
+      expect.objectContaining({ code: 'OPERATION_FAILED' })
+    )
+  })
+
+  it('keeps parameter constraints and protocol selection on the same input and operation branch', () => {
+    // These endpoints exercise the application capability contract, not a vendor HTTP contract.
+    const support = ImageGenerationSupportSchema.parse({
+      supports: { numImages: { type: 'range', min: 1, max: 2 } },
+      inputs: {
+        images: { min: 0, max: { kind: 'known', value: 1 } },
+        prompt: 'required',
+        mask: 'unknown',
+        mediaTypes: { kind: 'unknown' }
+      },
+      protocol: { kind: 'custom', endpoint: '/contract/generate', isSync: false },
+      withImages: {
+        supports: { numImages: { type: 'range', min: 1, max: 1 } },
+        protocol: { kind: 'custom', endpoint: '/contract/with-images', isSync: true }
+      },
+      operations: {
+        upscale: {
+          inputs: { images: { min: 1 } },
+          protocol: { kind: 'custom', endpoint: '/contract/upscale', isSync: false }
+        }
+      }
+    })
+    const provider = makeProvider({ id: 'private-modelscope', presetProviderId: 'modelscope' })
+    const model = makeModel({ id: 'capability-fixture', providerId: provider.id, apiModelId: 'wire-image' })
+    const prepare = (operation: ImageOperation, inputImages: string[], numImages: number) =>
+      prepareImageRequest({ prompt: 'a fox', operation, inputImages, paramValues: { numImages } }, support)
+    const images = ['data:image/png;base64,AQI=']
+    expect(() => prepare('generate', images, 2)).toThrowError(expect.objectContaining({ code: 'OPERATION_FAILED' }))
+    expect(() => prepare('upscale', [], 2)).toThrowError(expect.objectContaining({ code: 'EDIT_IMAGE_REQUIRED' }))
+
+    for (const [prepared, endpoint, isSync] of [
+      [prepare('generate', [], 2), '/contract/generate', false],
+      [prepare('generate', images, 1), '/contract/with-images', true],
+      [prepare('upscale', images, 2), '/contract/upscale', false]
+    ] as const) {
+      const target = resolveImageExecutionTarget(provider, model, prepared.request.operation, prepared.capability)
+      expect(target).toMatchObject({
+        kind: 'custom',
+        scheduling: 'job',
+        protocol: { modelDescriptor: { id: 'wire-image', endpoint, isSync } }
+      })
+    }
   })
 
   it('does not bind a prepared protocol to settings from another executor', () => {
     const target: NativeImageTarget = {
       providerId: 'ppio',
-      modelDescriptor: { id: 'image', endpoint: '/declared/image' }
+      modelDescriptor: { id: 'image', endpoint: '/declared/image', isSync: false }
     }
     expect(() => bindNativeImageTarget(target, { providerId: 'tokenhub', providerSettings: {} })).toThrow(
       "cannot use 'tokenhub' settings"

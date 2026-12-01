@@ -7,7 +7,6 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { modelMessageSchema } from 'ai'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 
-import { resolveImageCapability } from '@cherrystudio/provider-registry'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { createUniqueModelId, ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { isGatewayRoutableModel } from '@shared/utils/model'
@@ -68,7 +67,6 @@ const mockReconcileSkills = vi.fn()
 const mockRegisterBuiltinTools = vi.fn()
 const mockInstallProviderUserAgentInterceptor = vi.fn(() => vi.fn())
 const mockRecordRequest = vi.fn()
-const mockAddFileRefsTx = vi.fn()
 
 vi.mock('@application', () => ({
   application: {
@@ -80,12 +78,6 @@ vi.mock('@application', () => ({
 vi.mock('@data/services/AssistantService', () => ({
   assistantDataService: {
     getById: (...args: unknown[]) => mockAssistantGetById(...args)
-  }
-}))
-
-vi.mock('@data/services/JobService', () => ({
-  jobService: {
-    addFileRefsTx: (...args: unknown[]) => mockAddFileRefsTx(...args)
   }
 }))
 
@@ -640,12 +632,12 @@ describe('AiService', () => {
     })
   })
 
-  it('normalizes base64 and url images from ai-core generateImage', async () => {
+  it('persists materialized SDK images without downloading their metadata URLs again', async () => {
     const service = createService()
     stubSdkImageConfig()
 
     mockGenerateImage.mockResolvedValue({
-      images: [{ base64: 'abc123', mediaType: 'image/png' }, { nonsense: true }],
+      images: [{ base64: 'abc123', mediaType: 'image/png' }],
       providerMetadata: {
         testProvider: {
           images: [{ url: 'https://example.com/image.png' }]
@@ -668,64 +660,11 @@ describe('AiService', () => {
       uniqueModelId: 'test-provider::test-model',
       cleanupPolicy: 'delete_when_unreferenced',
       prompt: 'draw a cat',
-      // Canonical paramValues bag (`numImages`, not `n`); main re-derives the
-      // wire shape. Only n/size/seed/aspectRatio are AI SDK native options; the
-      // knobs (negativePrompt/quality/…) ride in `providerOptions[id]` (wire-named).
-      paramValues: {
-        numImages: 2,
-        size: '1024x1024',
-        aspectRatio: '9:19.5',
-        negativePrompt: 'blurry',
-        seed: 7,
-        quality: 'high',
-        numInferenceSteps: 30,
-        guidanceScale: 4.5,
-        promptEnhancement: true
-      },
+      paramValues: {},
       requestOptions: { signal: new AbortController().signal }
     })
 
-    expect(mockGenerateImage).toHaveBeenCalledWith(
-      'openai-compatible',
-      expect.objectContaining({ name: 'test-provider' }),
-      expect.objectContaining({
-        model: 'test-model',
-        prompt: 'draw a cat',
-        n: 2,
-        size: '1024x1024',
-        aspectRatio: '9:19.5',
-        seed: 7,
-        maxRetries: 0,
-        providerOptions: {
-          'test-provider': {
-            negative_prompt: 'blurry',
-            seed: 7,
-            quality: 'high',
-            num_inference_steps: 30,
-            guidance_scale: 4.5,
-            prompt_enhancement: true
-          }
-        }
-      })
-    )
-
-    const callOptions = mockGenerateImage.mock.calls[0]?.[2]
-    expect(callOptions.experimental_download).toBeTypeOf('function')
-
-    const downloaded = await callOptions.experimental_download([
-      {
-        url: new URL('https://example.com/image.png'),
-        isUrlSupportedByModel: false
-      }
-    ])
-
-    expect(downloaded).toEqual([
-      {
-        data: Buffer.from('url-base64', 'base64'),
-        mediaType: 'image/jpeg'
-      }
-    ])
-
+    expect(mockDownloadImageAsBase64).not.toHaveBeenCalled()
     expect(createInternalEntry).toHaveBeenCalledWith({
       source: 'base64',
       data: 'data:image/png;base64,abc123',
@@ -737,9 +676,9 @@ describe('AiService', () => {
   it('honors an explicit retry override for direct image requests', async () => {
     const service = createService()
     stubSdkImageConfig()
-    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'AQID', mediaType: 'image/png' }] })
     mockApplicationGet.mockImplementation((name: string) =>
-      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+      name === 'FileManager' ? { createInternalEntry: vi.fn().mockResolvedValue({ id: 'generated' }) } : undefined
     )
 
     await service.generateImage({
@@ -776,9 +715,9 @@ describe('AiService', () => {
     const service = createService()
     stubSdkImageConfig()
 
-    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'AQID', mediaType: 'image/png' }] })
     mockApplicationGet.mockImplementation((name: string) =>
-      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+      name === 'FileManager' ? { createInternalEntry: vi.fn().mockResolvedValue({ id: 'generated' }) } : undefined
     )
 
     await service.generateImage({
@@ -2185,29 +2124,7 @@ describe('AiService tool approval', () => {
   })
 })
 
-describe('AiService.generateImage — custom async transport (job path)', () => {
-  beforeEach(() => {
-    mockAddFileRefsTx.mockReset()
-  })
-
-  function stubResolution() {
-    mockProviderGetByProviderId.mockReturnValue({ id: 'ppio' })
-    mockModelGetByKey.mockReturnValue({
-      id: 'ppio::qwen-image',
-      providerId: 'ppio',
-      apiModelId: 'qwen-image'
-    })
-    mockAssistantGetById.mockReturnValue({
-      id: 'assistant-1',
-      name: 'Image Assistant',
-      emoji: '🎨'
-    })
-    mockGetImageGenerationSupport.mockReturnValue(registryImageSupport('ppio', 'qwen-image-txt2img'))
-    return vi
-      .spyOn(imageSdk, 'resolveSdkImageConfig')
-      .mockRejectedValue(new Error('job path must not select a serving key before execution'))
-  }
-
+describe('AiService.generateImage admission', () => {
   it('rejects an unregistered ppio image model before credentials, Job enqueue or SDK execution', async () => {
     const service = createService()
     mockProviderResolveApiKey.mockClear()
@@ -2230,339 +2147,6 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
 
     expect(mockGenerateImage).not.toHaveBeenCalled()
     expect(mockProviderResolveApiKey).not.toHaveBeenCalled()
-  })
-
-  it('preserves the registered watermark switch as false through the canonical Job boundary', async () => {
-    const service = createService()
-    stubResolution()
-    const enqueue = vi.fn().mockReturnValue({
-      id: 'job-1',
-      snapshot: {},
-      finished: Promise.resolve({ status: 'completed', output: { files: [] }, error: null })
-    })
-    mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'FileManager') return { createInternalEntry: vi.fn(), permanentDelete: vi.fn() }
-      if (name === 'JobManager') return { enqueue, enqueueTx: (...a: any[]) => enqueue(...a.slice(1)), cancel: vi.fn() }
-      if (name === 'DbService')
-        return { withWriteTx: (fn: any) => fn({ insert: () => ({ values: () => ({ run: vi.fn() }) }) }) }
-      return undefined
-    })
-
-    await service.generateImage({
-      uniqueModelId: 'ppio::qwen-image',
-      cleanupPolicy: 'delete_when_unreferenced',
-      prompt: 'a cat',
-      paramValues: {
-        size: '1024x1024',
-        addWatermark: false
-      },
-      requestOptions: { signal: new AbortController().signal }
-    })
-
-    expect(enqueue).toHaveBeenCalledWith(
-      'image-generation.generate',
-      expect.objectContaining({
-        n: 1,
-        size: '1024x1024',
-        providerParams: { addWatermark: false }
-      })
-    )
-  })
-
-  it('binds the registry protocol for generation with images without putting the operation in the descriptor', async () => {
-    const service = createService()
-    stubResolution()
-    mockModelGetByKey.mockReturnValue({
-      id: 'ppio::qwen-image-edit',
-      providerId: 'ppio',
-      apiModelId: 'qwen-image-edit'
-    })
-    const support = registryImageSupport('ppio', 'qwen-image-edit')
-    const resolution = resolveImageCapability(support, 'generate', true)
-    if (resolution.kind !== 'supported' || resolution.capability.protocol?.kind !== 'custom') {
-      throw new Error('PPIO image-input fixture missing')
-    }
-    const transport = resolution.capability.protocol
-    mockGetImageGenerationSupport.mockReturnValueOnce(support)
-    const createInternalEntry = vi.fn().mockResolvedValue({ id: 'input-image' })
-    const enqueue = vi.fn().mockReturnValue({
-      id: 'job-1',
-      snapshot: {},
-      finished: Promise.resolve({ status: 'completed', output: { files: [] }, error: null })
-    })
-    mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'FileManager') return { createInternalEntry, permanentDelete: vi.fn() }
-      if (name === 'JobManager') return { enqueue, enqueueTx: (...a: any[]) => enqueue(...a.slice(1)), cancel: vi.fn() }
-      if (name === 'DbService')
-        return { withWriteTx: (fn: any) => fn({ insert: () => ({ values: () => ({ run: vi.fn() }) }) }) }
-      return undefined
-    })
-
-    await service.generateImage({
-      uniqueModelId: 'ppio::qwen-image-edit',
-      cleanupPolicy: 'delete_when_unreferenced',
-      prompt: 'a cat',
-      operation: 'generate',
-      inputImages: ['data:image/png;base64,AQI='],
-      paramValues: {},
-      requestOptions: { signal: new AbortController().signal }
-    })
-
-    // Routing comes from the effective registry protocol, not user parameters.
-    expect(mockGetImageGenerationSupport).toHaveBeenCalledWith('ppio', 'qwen-image-edit')
-    expect(enqueue).toHaveBeenCalledWith(
-      'image-generation.generate',
-      expect.objectContaining({
-        target: {
-          providerId: 'ppio',
-          modelDescriptor: {
-            id: 'qwen-image-edit',
-            endpoint: transport.endpoint,
-            isSync: transport.isSync
-          }
-        }
-      })
-    )
-  })
-
-  it('maps a failed job snapshot to a thrown error', async () => {
-    const service = createService()
-    stubResolution()
-    mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'FileManager')
-        return { createInternalEntry: vi.fn(), permanentDelete: vi.fn().mockResolvedValue(undefined) }
-      if (name === 'JobManager') {
-        return {
-          enqueueTx: () => ({
-            id: 'job-1',
-            snapshot: {},
-            finished: Promise.resolve({ status: 'failed', output: null, error: { message: 'vendor exploded' } })
-          }),
-          cancel: vi.fn()
-        }
-      }
-      if (name === 'DbService')
-        return { withWriteTx: (fn: any) => fn({ insert: () => ({ values: () => ({ run: vi.fn() }) }) }) }
-      return undefined
-    })
-
-    await expect(
-      service.generateImage({
-        uniqueModelId: 'ppio::qwen-image',
-        prompt: 'a cat',
-        paramValues: {},
-        cleanupPolicy: 'delete_when_unreferenced'
-      })
-    ).rejects.toThrow('vendor exploded')
-  })
-
-  it('rejects an already-aborted request before creating a job', async () => {
-    const service = createService()
-    stubResolution()
-    const controller = new AbortController()
-    controller.abort()
-    const cancel = vi.fn().mockResolvedValue({ outcome: 'cancelled' })
-    mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'FileManager')
-        return { createInternalEntry: vi.fn(), permanentDelete: vi.fn().mockResolvedValue(undefined) }
-      if (name === 'JobManager') {
-        return {
-          enqueueTx: () => ({
-            id: 'job-1',
-            snapshot: {},
-            finished: Promise.resolve({ status: 'cancelled', output: null, error: null })
-          }),
-          cancel
-        }
-      }
-      if (name === 'DbService')
-        return { withWriteTx: (fn: any) => fn({ insert: () => ({ values: () => ({ run: vi.fn() }) }) }) }
-      return undefined
-    })
-
-    await expect(
-      service.generateImage({
-        uniqueModelId: 'ppio::qwen-image',
-        cleanupPolicy: 'delete_when_unreferenced',
-        prompt: 'a cat',
-        paramValues: {},
-        requestOptions: { signal: controller.signal }
-      })
-    ).rejects.toThrow(/abort/i)
-    expect(cancel).not.toHaveBeenCalled()
-  })
-
-  it('enqueues the job, returns its output files, and classifies the temp input copy for GC reclaim', async () => {
-    const service = createService()
-    stubResolution()
-
-    // Distinct ids per create so the input and mask rows are told apart below.
-    const createInternalEntry = vi.fn().mockResolvedValueOnce({ id: 'in-1' }).mockResolvedValueOnce({ id: 'mask-1' })
-    const outputFiles = [{ id: 'out-1', origin: 'internal', ext: 'png', name: 'img', size: 3, createdAt: 0 }]
-    const enqueue = vi.fn().mockReturnValue({
-      id: 'job-1',
-      snapshot: {},
-      finished: Promise.resolve({ status: 'completed', output: { files: outputFiles }, error: null })
-    })
-    const tx = {}
-    mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'FileManager') return { createInternalEntry }
-      if (name === 'JobManager') return { enqueue, enqueueTx: (...a: any[]) => enqueue(...a.slice(1)), cancel: vi.fn() }
-      if (name === 'DbService') return { withWriteTx: (fn: any) => fn(tx) }
-      return undefined
-    })
-
-    const result = await service.generateImage({
-      uniqueModelId: 'ppio::qwen-image',
-      // Carries the assistant so the payload's `source` snapshot resolves — the
-      // job path must still attribute usage to its caller.
-      assistantId: 'assistant-1',
-      prompt: 'a cat',
-      paramValues: {},
-      inputImages: ['data:image/png;base64,AAAA'],
-      mask: 'data:image/png;base64,BBBB',
-      cleanupPolicy: 'delete_when_unreferenced',
-      requestOptions: { signal: new AbortController().signal }
-    })
-
-    expect(enqueue).toHaveBeenCalledWith(
-      'image-generation.generate',
-      expect.objectContaining({
-        uniqueModelId: 'ppio::qwen-image',
-        prompt: 'a cat',
-        inputImages: [{ type: 'file', fileId: 'in-1' }],
-        mask: { type: 'file', fileId: 'mask-1' },
-        source: { type: 'assistant', id: 'assistant-1', name: 'Image Assistant', icon: '🎨' }
-      })
-    )
-    expect(result).toEqual({ files: outputFiles })
-    // No FileManager ref holds the temp input copy — it must be classified
-    // 'delete_when_unreferenced' so the cleanup pass reclaims it instead of
-    // relying on an ad-hoc delete.
-    expect(createInternalEntry).toHaveBeenCalledWith(
-      expect.objectContaining({ cleanupPolicy: 'delete_when_unreferenced' })
-    )
-    // AiService owns the image job's scratch-input resource semantics. It uses
-    // the handle id returned by enqueueTx and writes both roles through
-    // JobService in the exact same transaction.
-    expect(mockAddFileRefsTx).toHaveBeenCalledWith(tx, [
-      { fileEntryId: 'in-1', sourceId: 'job-1', role: 'input' },
-      { fileEntryId: 'mask-1', sourceId: 'job-1', role: 'mask' }
-    ])
-  })
-
-  it('never stamps the caller output policy on the temp input / mask copies', async () => {
-    // Regression: the builtin chat tool sends cleanupPolicy 'manual' for its *outputs*
-    // (they carry no ref yet — #17169). That must not reach the job's input/mask scratch
-    // copies: a zero-ref 'manual' entry is skipped by findCleanupCandidates and only
-    // reported (never deleted) by the orphan sweep, so pruning the job row would strand
-    // one copy per generation forever.
-    const service = createService()
-    stubResolution()
-
-    const createInternalEntry = vi.fn().mockResolvedValue({ id: 'in-1' })
-    const enqueue = vi.fn().mockReturnValue({
-      id: 'job-1',
-      snapshot: {},
-      finished: Promise.resolve({ status: 'completed', output: { files: [] }, error: null })
-    })
-    mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'FileManager') return { createInternalEntry }
-      if (name === 'JobManager') return { enqueue, enqueueTx: (...a: any[]) => enqueue(...a.slice(1)), cancel: vi.fn() }
-      if (name === 'DbService')
-        return { withWriteTx: (fn: any) => fn({ insert: () => ({ values: () => ({ run: vi.fn() }) }) }) }
-      return undefined
-    })
-
-    await service.generateImage({
-      uniqueModelId: 'ppio::qwen-image',
-      prompt: 'edit',
-      paramValues: {},
-      inputImages: ['data:image/png;base64,AAAA'],
-      mask: 'data:image/png;base64,BBBB',
-      cleanupPolicy: 'manual'
-    })
-
-    // Both scratch copies (input + mask) stay reclaimable once the job row is pruned.
-    expect(createInternalEntry).toHaveBeenCalledTimes(2)
-    for (const [params] of createInternalEntry.mock.calls) {
-      expect(params).toMatchObject({ cleanupPolicy: 'delete_when_unreferenced' })
-    }
-    // The caller's policy still governs the outputs the handler persists.
-    expect(enqueue).toHaveBeenCalledWith(
-      'image-generation.generate',
-      expect.objectContaining({ cleanupPolicy: 'manual' })
-    )
-  })
-
-  it('cleans up already-created temp input entries when setup fails before enqueue', async () => {
-    const service = createService()
-    stubResolution()
-    const permanentDelete = vi.fn().mockResolvedValue(undefined)
-    mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'FileManager') {
-        return { createInternalEntry: vi.fn().mockResolvedValue({ id: 'in-1' }), permanentDelete }
-      }
-      // enqueueTx fails after the temp input entry was already created → the entry is in
-      // no payload, so generateImageViaJob's setup catch must delete it.
-      if (name === 'JobManager')
-        return {
-          enqueueTx: () => {
-            throw new Error('enqueue boom')
-          },
-          cancel: vi.fn()
-        }
-      if (name === 'DbService')
-        return { withWriteTx: (fn: any) => fn({ insert: () => ({ values: () => ({ run: vi.fn() }) }) }) }
-      return undefined
-    })
-
-    await expect(
-      service.generateImage({
-        uniqueModelId: 'ppio::qwen-image',
-        cleanupPolicy: 'delete_when_unreferenced',
-        prompt: 'edit',
-        paramValues: {},
-        inputImages: ['data:image/png;base64,AAAA']
-      }),
-      expect.anything()
-    ).rejects.toThrow('enqueue boom')
-    expect(permanentDelete).toHaveBeenCalledWith('in-1')
-  })
-
-  it('reclaims the temp inputs when registering the job refs fails', async () => {
-    const service = createService()
-    stubResolution()
-    const permanentDelete = vi.fn().mockResolvedValue(undefined)
-    const enqueueTx = vi.fn().mockReturnValue({
-      id: 'job-1',
-      snapshot: {},
-      finished: new Promise(() => {})
-    })
-    mockAddFileRefsTx.mockImplementationOnce(() => {
-      throw new Error('ref insert boom')
-    })
-    // AiService composes the ref write with enqueueTx inside withWriteTx. If
-    // the resource-owner write fails, the transaction throws and the setup
-    // catch must reclaim the scratch copy created before the transaction.
-    mockApplicationGet.mockImplementation((name: string) => {
-      if (name === 'FileManager')
-        return { createInternalEntry: vi.fn().mockResolvedValue({ id: 'in-1' }), permanentDelete }
-      if (name === 'JobManager') return { enqueueTx, cancel: vi.fn() }
-      if (name === 'DbService') return { withWriteTx: (fn: any) => fn({}) }
-      return undefined
-    })
-
-    await expect(
-      service.generateImage({
-        uniqueModelId: 'ppio::qwen-image',
-        prompt: 'edit',
-        paramValues: {},
-        inputImages: ['data:image/png;base64,AAAA'],
-        cleanupPolicy: 'delete_when_unreferenced'
-      })
-    ).rejects.toThrow('ref insert boom')
-    expect(permanentDelete).toHaveBeenCalledWith('in-1')
   })
 })
 

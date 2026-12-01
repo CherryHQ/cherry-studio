@@ -68,8 +68,9 @@ describe('painting capability to IPC', () => {
     const result = await paintingGenerate(input())
     expect(result).toMatchObject([{ id: 'result', path: '/output/result.png' }])
     expect(request).toHaveBeenCalledWith(
-      'ai.image.generate',
+      'paintings.generate',
       expect.objectContaining({
+        paintingId: 'p1',
         payload: expect.objectContaining({ operation: 'generate', inputImages: ['data:image/png;base64,AQID'] })
       })
     )

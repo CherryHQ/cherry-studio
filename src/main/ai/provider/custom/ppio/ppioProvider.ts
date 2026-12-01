@@ -2,6 +2,7 @@ import { OpenAICompatibleChatLanguageModel, OpenAICompatibleEmbeddingModel } fro
 import type { EmbeddingModelV3, ImageModelV3, LanguageModelV3, ProviderV3 } from '@ai-sdk/provider'
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
+
 import type { VendorBag } from '@main/ai/utils/imageOptions'
 
 import { createImageGenerationModel, type ImageGenerationTransport } from '../imageGenerationModel'
@@ -33,7 +34,7 @@ export interface PpioProvider extends ProviderV3 {
 /**
  * Build the PPIO submit/poll image transport from provider settings. Shared by
  * the provider factory (`createPpioProvider`) and the image-generation job's
- * transport registry (`resolveImageTransport`), so both paths use the same
+ * transport factory (`createNativeImageTransport`), so both paths use the same
  * re-resolved provider settings.
  */
 export function buildPpioTransport(

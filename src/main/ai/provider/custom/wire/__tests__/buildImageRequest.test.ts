@@ -91,4 +91,23 @@ describe('image option encoding responsibilities', () => {
     ).toEqual({ aihubmix: params })
     expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
   })
+
+  it('only reports values absent from both the primary and sibling namespaces', () => {
+    const params: ParamValues = { quality: 'high', negativePrompt: 'private text' }
+    const { vendorBag } = splitParamValues(params)
+    const result = buildVendorProviderOptions(
+      resolveProviderOptionsKey('gateway'),
+      params,
+      {
+        profile: {},
+        also: [{ key: 'openai', profile: { forward: ['quality'] } }]
+      },
+      vendorBag
+    )
+    expect(result).toEqual({ openai: { quality: 'high' } })
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(expect.any(String), {
+      providerOptionsKey: 'gateway',
+      dropped: ['negativePrompt']
+    })
+  })
 })

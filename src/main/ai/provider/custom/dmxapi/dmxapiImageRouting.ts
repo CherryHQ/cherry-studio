@@ -36,10 +36,6 @@ export function resolveDmxapiFamily(modelId: string): DmxapiFamily {
   return DMXAPI_FAMILY_TABLE.find((entry) => entry.match(modelId))?.family ?? 'openai-flat'
 }
 
-export function dmxapiUsesCustomTransport(modelId: string): boolean {
-  return resolveDmxapiImageBinding(modelId).kind === 'custom'
-}
-
 export function resolveDmxapiImageBinding(modelId: string): DmxapiImageBinding {
   const nativeFamily = resolveDmxapiNativeImageFamily(modelId)
   if (nativeFamily !== 'openai-compat-image') return { kind: 'sdk', modelId, family: nativeFamily }

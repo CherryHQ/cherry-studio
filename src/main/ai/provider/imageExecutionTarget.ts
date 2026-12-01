@@ -1,7 +1,9 @@
-import { resolveImageCapability } from '@cherrystudio/provider-registry'
-import type { ImageGenerationSupport, ImageOperation, Model } from '@shared/data/types/model'
+import type { ImageCapabilityResolution } from '@cherrystudio/provider-registry'
+import type { ImageOperation, Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import { matchesPreset } from '@shared/utils/provider'
 
+import type { AppProviderId } from '../types'
 import {
   type AihubmixCustomImageBinding,
   type AihubmixSdkImageBinding,
@@ -11,11 +13,14 @@ import { type DmxapiImageBinding, resolveDmxapiImageBinding } from './custom/dmx
 import { imageTransportDescriptorFor } from './custom/imageTransport'
 import { type NativeImageTarget, resolveNativeImageTarget } from './custom/imageTransportRegistry'
 import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint, resolveWireModelId } from './endpoint'
+import { imageConnectionKey } from './imageConnection'
 
 interface ImageExecutionIdentity {
   providerInstanceId: Provider['id']
   modelId: string
   endpoint: ResolvedEndpoint
+  sdkProviderId: AppProviderId
+  connectionKey: string
 }
 
 export type ImageExecutionTarget = ImageExecutionIdentity &
@@ -25,6 +30,7 @@ export type ImageExecutionTarget = ImageExecutionIdentity &
     | { kind: 'sdk'; scheduling: 'direct'; providerId: 'aihubmix'; binding: AihubmixSdkImageBinding }
     | { kind: 'sdk'; scheduling: 'direct'; providerId: 'dmxapi'; binding: Extract<DmxapiImageBinding, { kind: 'sdk' }> }
     | { kind: 'custom'; scheduling: 'direct'; providerId: 'silicon' | 'ollama' | 'ovms' }
+    | { kind: 'sdk'; scheduling: 'direct'; providerId: 'doubao' | 'minimax' | 'silicon' }
     | { kind: 'sdk'; scheduling: 'direct'; delegation: 'configured-provider' }
     | { kind: 'unavailable'; message: string }
   )
@@ -34,16 +40,20 @@ export function resolveImageExecutionTarget(
   provider: Provider,
   model: Model,
   operation: ImageOperation,
-  support: ImageGenerationSupport | null | undefined,
-  hasImages = false
+  capability: Exclude<ImageCapabilityResolution, { kind: 'unsupported' }>
 ): ImageExecutionTarget {
   const endpoint = resolveEffectiveEndpoint(provider, model)
   const modelId = resolveWireModelId(model, endpoint.endpointType)
-  const identity = { providerInstanceId: provider.id, modelId, endpoint }
-  const descriptor = imageTransportDescriptorFor(modelId, operation, support, hasImages)
   const sdkProviderId = resolveAiSdkProviderId(provider, endpoint.endpointType)
+  const identity = {
+    providerInstanceId: provider.id,
+    modelId,
+    endpoint,
+    sdkProviderId,
+    connectionKey: imageConnectionKey(provider, model)
+  }
+  const descriptor = imageTransportDescriptorFor(modelId, capability)
   if (sdkProviderId === 'aihubmix' || (provider.presetProviderId ?? provider.id) === 'aihubmix') {
-    const capability = resolveImageCapability(support ?? undefined, operation, hasImages)
     const requiresImages = capability.kind === 'supported' && capability.capability.inputs.images.min > 0
     const resolution = resolveAihubmixImageBinding(modelId, operation, descriptor, requiresImages)
     if (resolution.kind === 'unavailable') return { ...identity, ...resolution }
@@ -51,6 +61,15 @@ export function resolveImageExecutionTarget(
   }
   for (const providerId of ['silicon', 'ollama', 'ovms'] as const) {
     if (sdkProviderId === providerId) return { ...identity, kind: 'custom', scheduling: 'direct', providerId }
+  }
+  // Compatible Silicon connections keep their existing SDK-side input materialization.
+  for (const providerId of ['doubao', 'minimax', 'silicon'] as const) {
+    if (
+      sdkProviderId === providerId ||
+      (sdkProviderId === 'openai-compatible' && matchesPreset(provider, providerId))
+    ) {
+      return { ...identity, kind: 'sdk', scheduling: 'direct', providerId }
+    }
   }
   if (sdkProviderId === 'dmxapi' || (provider.presetProviderId ?? provider.id) === 'dmxapi') {
     const binding = resolveDmxapiImageBinding(modelId)

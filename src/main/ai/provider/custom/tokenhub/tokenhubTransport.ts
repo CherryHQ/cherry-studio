@@ -1,6 +1,7 @@
 import { createJsonResponseHandler, type FetchFunction, getFromApi, postJsonToApi } from '@ai-sdk/provider-utils'
 import * as z from 'zod'
 
+import { resolveImageRequestSize } from '@main/ai/utils/aiSdkNativeBindings'
 import type { VendorBag } from '@main/ai/utils/imageOptions'
 
 import type { ImageGenerationSubmitInput, ImageTransportDescriptor } from '../imageTransport'
@@ -84,11 +85,12 @@ function buildHunyuanBody(
   input: ImageGenerationSubmitInput<VendorBag>,
   bag: TokenhubProviderParams
 ): Record<string, unknown> {
+  const size = resolveImageRequestSize(input.paramValues.size)
   const body: Record<string, unknown> = { model: input.modelId, prompt: input.prompt ?? '' }
   const images = imagesOf(input)
   if (images) body.images = images
-  if (input.size) body.size = input.size
-  if (typeof input.seed === 'number') body.seed = input.seed
+  if (size) body.size = size
+  if (typeof input.paramValues.seed === 'number') body.seed = input.paramValues.seed
   if (bag.promptEnhancement !== undefined) body.revise = bag.promptEnhancement
   return body
 }
@@ -97,10 +99,11 @@ function buildSeedreamBody(
   input: ImageGenerationSubmitInput<VendorBag>,
   bag: TokenhubProviderParams
 ): Record<string, unknown> {
+  const requestSize = resolveImageRequestSize(input.paramValues.size)
   const body: Record<string, unknown> = { model: input.modelId, prompt: input.prompt ?? '', response_format: 'url' }
   const images = imagesOf(input)
   if (images) body.images = images
-  const size = input.size ?? bag.imageResolution
+  const size = requestSize ?? bag.imageResolution
   if (size) body.size = size
   if (bag.outputFormat) body.output_format = bag.outputFormat
   if (bag.addWatermark !== undefined) body.watermark = bag.addWatermark
@@ -117,12 +120,13 @@ function buildViduBody(
   input: ImageGenerationSubmitInput<VendorBag>,
   bag: TokenhubProviderParams
 ): Record<string, unknown> {
+  const aspectRatio = input.paramValues.aspectRatio === 'auto' ? undefined : input.paramValues.aspectRatio
   const body: Record<string, unknown> = { model: input.modelId, prompt: input.prompt ?? '' }
   const images = imagesOf(input)
   if (images) body.images = images
-  if (input.aspectRatio) body.aspect_ratio = input.aspectRatio
+  if (aspectRatio) body.aspect_ratio = aspectRatio
   if (bag.resolution) body.resolution = bag.resolution
-  if (typeof input.seed === 'number') body.seed = input.seed
+  if (typeof input.paramValues.seed === 'number') body.seed = input.paramValues.seed
   return body
 }
 
@@ -169,7 +173,7 @@ class TokenhubTransport implements TaskImageGenerationTransport<VendorBag> {
     const descriptor = this.modelDescriptor
     const family = this.protocol
     input = { ...input, modelId: descriptor.id }
-    const bag = input.providerParams
+    const bag = input.paramValues
     const url = `${this.baseURL}${descriptor.endpoint}`
     const headers = combineImageTransportHeaders(
       { Authorization: `Bearer ${this.apiKey}` },

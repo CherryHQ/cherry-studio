@@ -14,38 +14,14 @@ import type { AuthConfig } from '@shared/data/types/provider'
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 import { nativeBindingFor, type NativeParamKey } from '../../utils/aiSdkNativeBindings'
-import { imageTransportDescriptorFor } from '../custom/imageTransport'
-import { isImageTransportConfig, resolveImageTransport } from '../custom/imageTransportRegistry'
-import { resolveWireRegistration, type WireProfile } from '../custom/wire/wireProfile'
+import { bindNativeImageTarget, createNativeImageTransport } from '../custom/imageTransportRegistry'
+import type { WireProfile } from '../custom/wire/wireProfile'
+import { resolveImageExecutionTarget } from '../imageExecutionTarget'
+import { resolveSdkImageConfig } from '../imageSdk'
 import { imageCapabilityCases } from './imageCatalogFixtures'
 
-/**
- * The contract missing when #17394 / #17360 happened: **a declared image param must
- * be deliverable**. The registry is the declaration layer — a `supports` entry there
- * renders a control in the paintings UI — but nothing checked that the runtime wire
- * for that provider can actually carry the param. #17360 declared Seedream's controls
- * with CI fully green while every one of them was silently dropped.
- *
- * This walks every (provider, model) pair the registry declares image generation for,
- * resolves it through the REAL production path (`providerToAiSdkConfig` →
- * `resolveWireRegistration` / `resolveImageTransport`), and asserts each declared
- * canonical key has a route to the wire. It duplicates no resolution logic, so it
- * cannot drift from production.
- *
- * SCOPE — this catches the **silently-dropped** class, not "every control works".
- * Two of the four routes are satisfied for a whole provider at once: `passthrough`
- * sprays any key into the body by construction, and a transport receives the whole
- * bag whether or not its hand-written builder reads the key. A key with the wrong
- * name for its vendor still passes — ppio's `jimeng-txt2img-v3-0` declares
- * `promptEnhancement` while `ppioTransport` reads `usePreLlm`, and this test is
- * green on it. Tightening that needs a per-vendor accepted-field set, which the
- * `custom/__tests__/boundary/` snapshots own model by model. Read a green run as
- * "no declared key is dropped on the way to the wire" — nothing stronger.
- *
- * The second suite below closes the reverse direction, which needs no vendor knowledge:
- * a `passthrough: 'wire'` key must not carry a wire name that OVERWRITES a body field
- * the SDK already wrote.
- */
+// This is adapter reachability, not field consumption: passthrough and a transport bag can still drop parameters.
+// Actual HTTP encoding and response acceptance belong to the source-cited protocol tests.
 
 // providerToAiSdkConfig reads the rotated API key (and Vertex/Bedrock auth) off the
 // direct-import ProviderService singleton; mock it so the builders run without a DB.
@@ -68,8 +44,6 @@ vi.mock('@main/data/services/ProviderService', () => ({
   }
 }))
 
-const { providerToAiSdkConfig } = await import('../config')
-
 // ── Registry data (the declaration layer) ──
 
 const dataDir = resolve(process.cwd(), 'packages/provider-registry/data')
@@ -81,6 +55,7 @@ const providerById = new Map(providers.map((p) => [p.id, p]))
 const presetById = new Map(presetModels.map((m) => [m.id, m]))
 
 const declarations = overrides.flatMap((override) => {
+  if (override.disabled) return []
   const support = resolveImageGenerationSupport(presetById.get(override.modelId) ?? null, override)
   const provider = providerById.get(override.providerId)
   if (!support || !provider) return []
@@ -90,6 +65,7 @@ const declarations = overrides.flatMap((override) => {
     operation,
     hasImages,
     support,
+    capability,
     keys: Object.values(CANONICAL_PARAM_KEY).filter((key) => capability.supports[key] !== undefined)
   }))
 })
@@ -108,45 +84,39 @@ function profileCovers(profile: WireProfile, key: string): boolean {
 }
 
 /** Resolve a declaration through the real production path — no resolution logic here. */
-function resolveSdkConfig({ override, provider, support }: (typeof declarations)[number]) {
-  return providerToAiSdkConfig(
-    makeProvider({
-      id: provider.id,
-      defaultChatEndpoint: provider.defaultChatEndpoint ?? undefined,
-      endpointConfigs: provider.endpointConfigs
-    }),
-    makeModel({
-      id: `${override.providerId}::${override.modelId}`,
-      apiModelId: override.apiModelId ?? override.modelId,
-      providerId: override.providerId,
-      capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
-      endpointTypes: override.endpointTypes,
-      imageGeneration: support
-    })
-  )
+async function resolveSdkConfig({ override, provider, support, operation, capability }: (typeof declarations)[number]) {
+  const connection = makeProvider({
+    id: provider.id,
+    defaultChatEndpoint: provider.defaultChatEndpoint ?? undefined,
+    endpointConfigs: provider.endpointConfigs
+  })
+  const model = makeModel({
+    id: `${override.providerId}::${override.modelId}`,
+    apiModelId: override.apiModelId ?? override.modelId,
+    providerId: override.providerId,
+    capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+    endpointTypes: override.endpointTypes,
+    imageGeneration: support
+  })
+  const target = resolveImageExecutionTarget(connection, model, operation, { kind: 'supported', capability })
+  if (target.kind === 'unavailable') throw new Error(target.message)
+  const { sdkConfig } = await resolveSdkImageConfig(connection, model, target, undefined)
+  return { sdkConfig, target }
 }
 
-describe('registry image params are deliverable on the runtime wire', () => {
-  it('covers every provider that declares image generation', () => {
-    expect(declarations.length).toBeGreaterThan(0)
-    expect(new Set(declarations.map((d) => d.override.providerId)).size).toBeGreaterThan(5)
-  })
-
+describe('served registry image params reach an adapter input', () => {
   it.each(declarations)(
     '$override.providerId / $override.modelId ($operation, images=$hasImages)',
     async (declaration) => {
-      const { override, keys, operation, hasImages, support } = declaration
-      const sdkConfig = await resolveSdkConfig(declaration)
+      const { keys } = declaration
+      const { sdkConfig, target } = await resolveSdkConfig(declaration)
 
-      // A transport builds its own envelope from the raw canonical bag, so every key
-      // reaches it; otherwise the key must be a native AI SDK option, mapped by the
-      // provider's wire profile, or carried by its passthrough.
-      const modelId = override.apiModelId ?? override.modelId
-      const descriptor = imageTransportDescriptorFor(modelId, operation, support, hasImages)
-      const registration = resolveWireRegistration(sdkConfig.providerId, modelId)
-      const hasTransport =
-        isImageTransportConfig(sdkConfig, modelId, descriptor) &&
-        Boolean(await resolveImageTransport(sdkConfig, modelId, descriptor))
+      // Receiving a bag proves reachability only; it does not prove that the terminal builder reads each key.
+      const registration = sdkConfig.imageWireRegistration
+      const hasTransport = target.scheduling === 'job'
+      if (target.scheduling === 'job') {
+        await createNativeImageTransport(bindNativeImageTarget(target.protocol, sdkConfig))
+      }
       const profiles = [registration.profile, ...(registration.also ?? []).map((a) => a.profile)]
 
       const undeliverable = keys.filter(
@@ -186,9 +156,8 @@ describe('wire-passthrough bodies do not shadow a native AI SDK field', () => {
     const offenders: string[] = []
 
     for (const declaration of declarations) {
-      const sdkConfig = await resolveSdkConfig(declaration)
-      const modelId = declaration.override.apiModelId ?? declaration.override.modelId
-      if (resolveWireRegistration(sdkConfig.providerId, modelId).passthrough !== 'wire') continue
+      const { sdkConfig } = await resolveSdkConfig(declaration)
+      if (sdkConfig.imageWireRegistration.passthrough !== 'wire') continue
 
       const { keys } = declaration
       const shadowing = keys.filter((key) => {

@@ -32,7 +32,10 @@ export function registryImageDescriptor(
   hasImages = false
 ) {
   const support = registryImageSupport(providerId, apiModelId)
-  const descriptor = imageTransportDescriptorFor(apiModelId, operation, support, hasImages)
+  const descriptor = imageTransportDescriptorFor(
+    apiModelId,
+    resolveImageCapability(support ?? undefined, operation, hasImages)
+  )
   if (!descriptor) throw new Error(`Missing registry descriptor: ${providerId}/${apiModelId}/${operation}`)
   return descriptor
 }

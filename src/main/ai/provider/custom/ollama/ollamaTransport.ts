@@ -1,6 +1,7 @@
 import { createJsonResponseHandler, type FetchFunction, postJsonToApi } from '@ai-sdk/provider-utils'
 import * as z from 'zod'
 
+import { resolveImageRequestSize } from '@main/ai/utils/aiSdkNativeBindings'
 import type { VendorBag } from '@main/ai/utils/imageOptions'
 
 import type { ImageGenerationSubmitInput } from '../imageTransport'
@@ -40,8 +41,9 @@ class OllamaTransport implements ImmediateImageGenerationTransport<VendorBag> {
   }
 
   async submit(input: ImageGenerationSubmitInput<VendorBag>) {
-    const [width, height] = input.size?.split('x').map(Number) ?? []
-    const steps = input.providerParams.numInferenceSteps
+    const size = resolveImageRequestSize(input.paramValues.size)
+    const [width, height] = size?.split('x').map(Number) ?? []
+    const steps = input.paramValues.numInferenceSteps
     const response = await postJsonToApi({
       url: `${this.baseURL}/generate`,
       headers: combineImageTransportHeaders(this.headers, input.headers),
@@ -51,7 +53,7 @@ class OllamaTransport implements ImmediateImageGenerationTransport<VendorBag> {
         stream: false,
         ...(width !== undefined && height !== undefined && { width, height }),
         ...(typeof steps === 'number' && { steps }),
-        ...(input.seed !== undefined && { options: { seed: input.seed } })
+        ...(input.paramValues.seed !== undefined && { options: { seed: input.paramValues.seed } })
       },
       abortSignal: input.signal,
       fetch: this.fetch,

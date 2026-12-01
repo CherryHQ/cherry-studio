@@ -1,5 +1,6 @@
-import type { VendorBag } from '@main/ai/utils/imageOptions'
 import { describe, expect, it, vi } from 'vitest'
+
+import type { VendorBag } from '@main/ai/utils/imageOptions'
 
 import { createImageGenerationModel } from '../imageGenerationModel'
 import type { ImageGenerationSubmitInput, ImageGenerationTransport, ImageTransportTaskState } from '../imageTransport'
@@ -118,7 +119,7 @@ describe('createImageGenerationModel.doGenerate', () => {
     const query = vi.fn().mockResolvedValue({ kind: 'completed', imageUrls: ['https://img/1.png'] })
     const transport = taskTransport(query)
     const submit = vi.fn(async (input: ImageGenerationSubmitInput<VendorBag>) => {
-      expect(input.providerParams).toMatchObject({ numInferenceSteps: 20 })
+      expect(input.paramValues).toMatchObject({ numInferenceSteps: 20 })
       expect(input.headers).toEqual({ 'x-request': 'one' })
       return { kind: 'submitted' as const, taskId: 'task-1' }
     })

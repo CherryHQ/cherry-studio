@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { resolveProviderOptionsKey } from '../../../endpoint'
 import { buildImageRequest, buildVendorProviderOptions } from '../../wire/buildImageRequest'
 import { WIRE_REGISTRY } from '../../wire/wireProfile'
-import { captureWithFetch } from './captureRequest'
+import { captureImageWithFetch } from './captureRequest'
 
 describe('protocol-specific automatic image options', () => {
   it('preserves auto explicitly emitted by a terminal rule in a nested contribution', () => {
@@ -21,7 +21,7 @@ describe('protocol-specific automatic image options', () => {
   // https://developers.openai.com/api/reference/resources/images; retrieved 2026-10-08.
   it('delivers auto quality, background and moderation to the real SDK HTTP body', async () => {
     const params = { quality: 'auto', background: 'auto', moderation: 'auto' }
-    const req = await captureWithFetch((fetch) =>
+    const req = await captureImageWithFetch({ created: 1, data: [{ b64_json: 'AQID' }] }, (fetch) =>
       createOpenAI({ apiKey: 'test', fetch })
         .image('gpt-image-1')
         .doGenerate({
@@ -53,26 +53,35 @@ describe('protocol-specific automatic image options', () => {
   ] as const)(
     'omits only Google automatic dimensions, preserving explicit dimensions: $params',
     async ({ params, imageConfig }) => {
-      const req = await captureWithFetch((fetch) =>
-        createGoogleGenerativeAI({ apiKey: 'test', fetch })
-          .image('gemini-3.1-flash-image')
-          .doGenerate({
-            prompt: 'a fox',
-            n: 1,
-            size: undefined,
-            aspectRatio: undefined,
-            seed: undefined,
-            files: undefined,
-            mask: undefined,
-            abortSignal: undefined,
-            headers: undefined,
-            providerOptions: buildVendorProviderOptions(
-              resolveProviderOptionsKey('google'),
-              params,
-              WIRE_REGISTRY.google,
-              params
-            )
-          })
+      const req = await captureImageWithFetch(
+        {
+          candidates: [
+            {
+              content: { role: 'model', parts: [{ inlineData: { mimeType: 'image/png', data: 'AQID' } }] },
+              finishReason: 'STOP'
+            }
+          ]
+        },
+        (fetch) =>
+          createGoogleGenerativeAI({ apiKey: 'test', fetch })
+            .image('gemini-3.1-flash-image')
+            .doGenerate({
+              prompt: 'a fox',
+              n: 1,
+              size: undefined,
+              aspectRatio: undefined,
+              seed: undefined,
+              files: undefined,
+              mask: undefined,
+              abortSignal: undefined,
+              headers: undefined,
+              providerOptions: buildVendorProviderOptions(
+                resolveProviderOptionsKey('google'),
+                params,
+                WIRE_REGISTRY.google,
+                params
+              )
+            })
       )
       expect(req.body).toHaveProperty('generationConfig')
       if (imageConfig === undefined) {

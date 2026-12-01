@@ -115,12 +115,6 @@ export function usePaintingGeneration({ painting, onPaintingChange }: UsePaintin
           tab: 'default',
           abortController: controller
         })
-        await updatePainting(targetPainting.id, {
-          files: {
-            output: generatedFiles.map((file) => file.id),
-            input: targetPainting.inputFiles?.map((entry) => entry.id) ?? []
-          }
-        })
         cacheService.set(cacheKey, null)
         // Merge the freshly-generated output into the in-memory draft; do not
         // re-read from the DB record (which would drop params / mode again).

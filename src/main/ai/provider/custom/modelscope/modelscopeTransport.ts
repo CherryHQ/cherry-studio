@@ -1,6 +1,8 @@
 import { createJsonResponseHandler, type FetchFunction, getFromApi, postJsonToApi } from '@ai-sdk/provider-utils'
-import type { VendorBag } from '@main/ai/utils/imageOptions'
 import * as z from 'zod'
+
+import { resolveImageRequestSize } from '@main/ai/utils/aiSdkNativeBindings'
+import type { VendorBag } from '@main/ai/utils/imageOptions'
 
 import type { ImageGenerationSubmitInput } from '../imageTransport'
 import {
@@ -86,7 +88,8 @@ class ModelscopeTransport implements TaskImageGenerationTransport<ModelscopeProv
   }
 
   async submit(input: ImageGenerationSubmitInput<ModelscopeProviderParams>) {
-    const bag = input.providerParams
+    const size = resolveImageRequestSize(input.paramValues.size)
+    const bag = input.paramValues
 
     const body: Record<string, unknown> = {
       model: input.modelId,
@@ -95,7 +98,7 @@ class ModelscopeTransport implements TaskImageGenerationTransport<ModelscopeProv
 
     // ModelScope's `size` is the WxH string itself — NOT split into
     // width / height (api-inference docs).
-    if (input.size) body.size = input.size
+    if (size) body.size = size
 
     // Image-edit models (Qwen-Image-Edit-*) require `image_url`. AI SDK
     // normalizes attached input images into `input.files` (post `prompt: { text,
@@ -111,7 +114,7 @@ class ModelscopeTransport implements TaskImageGenerationTransport<ModelscopeProv
     if (typeof bag.guidanceScale === 'number') body.guidance = bag.guidanceScale
     if (typeof bag.negativePrompt === 'string' && bag.negativePrompt) body.negative_prompt = bag.negativePrompt
 
-    if (input.seed !== undefined) body.seed = input.seed
+    if (input.paramValues.seed !== undefined) body.seed = input.paramValues.seed
 
     const url = `${this.baseURL}/v1/images/generations`
     const response = await withImageTransportRequestTimeout(

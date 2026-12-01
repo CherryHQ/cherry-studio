@@ -22,6 +22,7 @@ import { prepareImageRequest } from '../../utils/prepareImageRequest'
 import { extensions } from '../extensions'
 import { resolveImageExecutionTarget } from '../imageExecutionTarget'
 import { buildSdkImageOptions, resolveSdkImageConfig } from '../imageSdk'
+import { registryImageSupport } from './imageCatalogFixtures'
 
 const { resolveApiKey } = vi.hoisted(() => ({ resolveApiKey: vi.fn() }))
 vi.mock('@main/data/services/ProviderService', () => ({ providerService: { resolveApiKey } }))
@@ -64,7 +65,7 @@ async function configuration(
     endpointConfigs: { [endpointType]: { baseUrl: 'https://image.example/v1', adapterFamily } }
   })
   const model = makeModel({ id: `${provider.id}::${modelId}`, providerId: provider.id, apiModelId: modelId })
-  const target = resolveImageExecutionTarget(provider, model, 'generate', undefined)
+  const target = resolveImageExecutionTarget(provider, model, 'generate', { kind: 'unconfigured' })
   if (target.kind !== 'sdk') throw new Error('Expected an SDK delegation fixture')
   return resolveSdkImageConfig(provider, model, target, undefined)
 }
@@ -73,7 +74,203 @@ function request(paramValues: ParamValues, overrides: Partial<AiImageRequest> = 
   return { prompt: 'a red circle', paramValues, cleanupPolicy: 'delete_when_unreferenced', ...overrides }
 }
 
+describe('prepared image connections', () => {
+  const provider = makeProvider({
+    id: 'private-openai',
+    presetProviderId: 'openai',
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: 'https://image.example/v1', adapterFamily: 'openai' }
+    }
+  })
+  const model = makeModel({
+    id: 'private-openai::gpt-image-1',
+    providerId: provider.id,
+    apiModelId: 'gpt-image-1',
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]
+  })
+
+  it('rejects a changed connection or wire model before credential selection', async () => {
+    const target = resolveImageExecutionTarget(provider, model, 'generate', { kind: 'unconfigured' })
+    if (target.kind === 'unavailable') throw new Error(target.message)
+    resolveApiKey.mockClear()
+    for (const [currentProvider, currentModel] of [
+      [makeProvider({ ...provider, id: 'another-instance' }), model],
+      [makeProvider({ ...provider, presetProviderId: 'another-preset' }), model],
+      [
+        makeProvider({
+          ...provider,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: 'https://changed.example/v1', adapterFamily: 'openai' }
+          }
+        }),
+        model
+      ],
+      [
+        makeProvider({
+          ...provider,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: {
+              baseUrl: 'https://image.example/v1',
+              adapterFamily: 'openai-compatible'
+            }
+          }
+        }),
+        model
+      ],
+      [provider, makeModel({ ...model, apiModelId: 'different-wire-model' })]
+    ] as const) {
+      await expect(resolveSdkImageConfig(currentProvider, currentModel, target, undefined)).rejects.toThrow(
+        'connection changed after preparation'
+      )
+    }
+    expect(resolveApiKey).not.toHaveBeenCalled()
+    expect(requests).toEqual([])
+  })
+
+  it('keeps the prepared route while selecting fresh credentials for each invocation', async () => {
+    const target = resolveImageExecutionTarget(provider, model, 'generate', { kind: 'unconfigured' })
+    if (target.kind === 'unavailable') throw new Error(target.message)
+    for (const key of ['first-key', 'rotated-key']) {
+      resolveApiKey.mockReturnValue({ value: key, apiKeySelection: { attribution: 'unknown' } })
+      const { sdkConfig } = await resolveSdkImageConfig(provider, model, target, undefined)
+      await generateImage<AppProviderSettingsMap>(
+        sdkConfig.providerId,
+        sdkConfig.providerSettings,
+        buildSdkImageOptions(request({}), sdkConfig, undefined)
+      )
+    }
+    expect(requests.map((request) => request.headers.get('authorization'))).toEqual([
+      'Bearer first-key',
+      'Bearer rotated-key'
+    ])
+    expect(requests.map((request) => new URL(request.url).origin)).toEqual([
+      'https://image.example',
+      'https://image.example'
+    ])
+  })
+})
+
 describe('canonical request to actual SDK image model', () => {
+  // https://doc.dmxapi.cn/img-25flash-images.html — retrieved 2026-10-09.
+  // https://ai.google.dev/api/generate-content#ImageConfig — retrieved 2026-10-09.
+  it('delivers the DMX Gemini 2.5 square capability through its existing native protocol', async () => {
+    const support = registryImageSupport('dmxapi', 'gemini-2.5-flash-image')
+    if (!support) throw new Error('Missing DMX Gemini 2.5 producer fixture')
+    const { sdkConfig } = await configuration('dmxapi', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'gemini-2.5-flash-image')
+    vi.mocked(net.fetch).mockImplementation(async (input, init) => {
+      requests.push(new Request(input, init))
+      return Response.json({
+        candidates: [
+          {
+            content: { role: 'model', parts: [{ inlineData: { mimeType: 'image/png', data: PNG } }] },
+            finishReason: 'STOP'
+          }
+        ]
+      })
+    })
+    for (const hasImages of [false, true]) {
+      const inputImages = hasImages ? [`data:image/png;base64,${PNG}`] : undefined
+      for (const params of [{ size: '1x1' }, { aspectRatio: '16:9' }, { imageResolution: '2K' }] as const) {
+        expect(() => prepareImageRequest(request(params, { inputImages }), support)).toThrow()
+      }
+      const { request: prepared } = prepareImageRequest(request({ aspectRatio: '1:1' }, { inputImages }), support)
+      const index = requests.length
+      const result = await generateImage<AppProviderSettingsMap>(
+        sdkConfig.providerId,
+        sdkConfig.providerSettings,
+        buildSdkImageOptions(prepared, sdkConfig, undefined)
+      )
+      expect(new URL(requests[index].url).pathname).toBe('/v1beta/models/gemini-2.5-flash-image:generateContent')
+      const body = await requests[index].json()
+      expect(body.generationConfig.imageConfig).toEqual({ aspectRatio: '1:1' })
+      expect(body).not.toHaveProperty('size')
+      if (hasImages) {
+        expect(body.contents[0].parts).toEqual(
+          expect.arrayContaining([expect.objectContaining({ inlineData: { mimeType: 'image/png', data: PNG } })])
+        )
+      }
+      expect(result.images[0].base64).toBe(PNG)
+    }
+  })
+
+  // https://ai.google.dev/gemini-api/docs/generate-content/image-generation — retrieved 2026-10-09.
+  it.each(['gemini-2-5-flash-image', 'gemini-2-5-flash-image-preview'])(
+    '%s does not advertise Gemini 3-only output resolution controls',
+    (modelId) => {
+      const model = registryModels.find((row) => row.id === modelId)
+      if (!model?.imageGeneration) throw new Error('Missing Gemini 2.5 producer fixture')
+      for (const hasImages of [false, true]) {
+        const inputImages = hasImages ? [`data:image/png;base64,${PNG}`] : undefined
+        for (const imageResolution of ['1K', '2K', '4K'] as const) {
+          expect(() =>
+            prepareImageRequest(request({ imageResolution }, { inputImages }), model.imageGeneration)
+          ).toThrow()
+        }
+        expect(
+          prepareImageRequest(request({ aspectRatio: '16:9' }, { inputImages }), model.imageGeneration).request
+            .paramValues
+        ).toEqual({ aspectRatio: '16:9' })
+      }
+      expect(requests).toEqual([])
+    }
+  )
+
+  // https://developers.openai.com/api/reference/resources/images — retrieved 2026-10-09.
+  it.each(['openai', 'dmxapi', 'newapi'])(
+    'delivers %s output encoding options on both generation and edits',
+    async (adapterFamily) => {
+      const { sdkConfig } = await configuration(adapterFamily, ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, 'gpt-image-1.5')
+      for (const hasImages of [false, true]) {
+        const index = requests.length
+        const result = await generateImage<AppProviderSettingsMap>(
+          sdkConfig.providerId,
+          sdkConfig.providerSettings,
+          buildSdkImageOptions(
+            request(
+              { outputFormat: 'webp', outputCompression: 0 },
+              {
+                inputImages: hasImages ? [`data:image/png;base64,${PNG}`] : undefined
+              }
+            ),
+            sdkConfig,
+            undefined
+          )
+        )
+        if (hasImages) {
+          const body = await requests[index].formData()
+          expect(body.get('output_format')).toBe('webp')
+          expect(body.get('output_compression')).toBe('0')
+        } else {
+          const body = await requests[index].json()
+          expect(body).toMatchObject({ output_format: 'webp', output_compression: 0 })
+          expect(body).not.toHaveProperty('outputFormat')
+        }
+        expect(result.images[0].base64).toBe(PNG)
+      }
+    }
+  )
+
+  // https://vercel.com/docs/ai-gateway/models-and-providers/provider-options — retrieved 2026-10-09.
+  it('places Gateway OpenAI controls in the provider namespace, not Gateway routing settings', async () => {
+    vi.mocked(net.fetch).mockImplementation(async (input, init) => {
+      requests.push(new Request(input, init))
+      return Response.json({ images: [PNG] })
+    })
+    const { sdkConfig } = await configuration('gateway', ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, 'openai/gpt-image-1')
+    const result = await generateImage<AppProviderSettingsMap>(
+      sdkConfig.providerId,
+      sdkConfig.providerSettings,
+      buildSdkImageOptions(
+        request({ quality: 'high', background: 'transparent', moderation: 'low' }),
+        sdkConfig,
+        undefined
+      )
+    )
+    const body = await requests[0].json()
+    expect(body.providerOptions).toEqual({ openai: { quality: 'high', background: 'transparent', moderation: 'low' } })
+    expect(result.images[0].base64).toBe(PNG)
+  })
+
   // https://openrouter.ai/docs/guides/overview/multimodal/image-generation — retrieved 2026-10-08.
   // https://developers.openai.com/api/reference/resources/images/methods/generate — moderation values, retrieved 2026-10-08.
   it.each([
@@ -92,7 +289,7 @@ describe('canonical request to actual SDK image model', () => {
       const { sdkConfig } = await configuration('openrouter', ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, modelId)
       for (const hasImages of [false, true]) {
         for (const value of values) {
-          const prepared = prepareImageRequest(
+          const { request: prepared } = prepareImageRequest(
             request({ [key]: value }, { inputImages: hasImages ? [`data:image/png;base64,${PNG}`] : undefined }),
             support
           )
@@ -148,7 +345,7 @@ describe('canonical request to actual SDK image model', () => {
           expect(() => prepareImageRequest(request({ resolution }, inputs), support)).toThrow()
           continue
         }
-        const prepared = prepareImageRequest(request({ resolution }, inputs), support)
+        const { request: prepared } = prepareImageRequest(request({ resolution }, inputs), support)
         const requestIndex = requests.length
         await generateImage<AppProviderSettingsMap>(
           sdkConfig.providerId,
@@ -183,7 +380,7 @@ describe('canonical request to actual SDK image model', () => {
         apiModelId: 'gpt-image-1',
         endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]
       })
-      const target = resolveImageExecutionTarget(provider, model, 'generate', undefined)
+      const target = resolveImageExecutionTarget(provider, model, 'generate', { kind: 'unconfigured' })
       if (target.kind === 'unavailable') throw new Error(target.message)
       const { sdkConfig } = await resolveSdkImageConfig(provider, model, target, undefined)
       const result = await generateImage<AppProviderSettingsMap>(
@@ -231,7 +428,7 @@ describe('canonical request to actual SDK image model', () => {
       apiModelId: 'gpt-image-1',
       endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]
     })
-    const target = resolveImageExecutionTarget(provider, model, 'generate', undefined)
+    const target = resolveImageExecutionTarget(provider, model, 'generate', { kind: 'unconfigured' })
     if (target.kind === 'unavailable') throw new Error(target.message)
     const { sdkConfig } = await resolveSdkImageConfig(provider, model, target, undefined)
     await generateImage<AppProviderSettingsMap>(
@@ -271,7 +468,7 @@ describe('canonical request to actual SDK image model', () => {
         apiModelId: 'gemini-3.1-flash-image-preview',
         endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]
       })
-      const target = resolveImageExecutionTarget(provider, model, 'generate', undefined)
+      const target = resolveImageExecutionTarget(provider, model, 'generate', { kind: 'unconfigured' })
       if (target.kind === 'unavailable') throw new Error(target.message)
       const { sdkConfig } = await resolveSdkImageConfig(provider, model, target, undefined)
       await generateImage<AppProviderSettingsMap>(
@@ -326,7 +523,7 @@ describe('canonical request to actual SDK image model', () => {
         'gemini-3.1-flash-image'
       )
       for (const aspectRatio of ['16:9', 'auto', undefined] as const) {
-        const prepared = prepareImageRequest(
+        const { request: prepared } = prepareImageRequest(
           request({ imageResolution: '2K', ...(aspectRatio !== undefined && { aspectRatio }) }),
           support
         )

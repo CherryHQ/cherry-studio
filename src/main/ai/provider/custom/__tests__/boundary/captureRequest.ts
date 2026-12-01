@@ -1,7 +1,3 @@
-import { vi } from 'vitest'
-
-import type { ImageGenerationSubmitInput, ImageGenerationTransport } from '../../imageTransport'
-
 export interface CapturedRequest {
   url: string
   method: string
@@ -25,13 +21,11 @@ function normalizeBody(raw: BodyInit | null | undefined): unknown {
   return raw
 }
 
-function makeCapturingFetch() {
+function makeCapturingFetch(responseBody: unknown) {
   let captured: { url: string; init?: RequestInit } | undefined
-  // The canned `{}` 200 response is lenient enough that every caller's response
-  // parser yields nothing *without throwing* — we only care about what went out.
   const fetch = (url: RequestInfo | URL, init?: RequestInit) => {
     captured = { url: String(url), init }
-    return Promise.resolve(new Response('{}', { status: 200 }))
+    return Promise.resolve(Response.json(responseBody))
   }
 
   return {
@@ -44,23 +38,13 @@ function makeCapturingFetch() {
   }
 }
 
-/**
- * Capture the outbound request of a `submit`-based transport using its default
- * fetch path. Dedicated boundary tests separately prove injected fetch wins.
- */
-export async function captureImageRequest<P>(
-  transport: ImageGenerationTransport<P>,
-  input: ImageGenerationSubmitInput<P>
+/** Image contract tests must complete response parsing, not merely reach fetch. */
+export async function captureImageWithFetch(
+  responseBody: unknown,
+  run: (fetch: typeof globalThis.fetch) => PromiseLike<unknown>
 ): Promise<CapturedRequest> {
-  const cap = makeCapturingFetch()
-  const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(cap.fetch)
-  try {
-    await transport.submit(input)
-  } catch (err) {
-    if (!cap.wasCaptured()) throw err
-  } finally {
-    spy.mockRestore()
-  }
+  const cap = makeCapturingFetch(responseBody)
+  await run(cap.fetch)
   return cap.result()
 }
 
@@ -85,7 +69,8 @@ export function runWithResponse<T>(
 export async function captureWithFetch(
   run: (fetch: typeof globalThis.fetch) => PromiseLike<unknown>
 ): Promise<CapturedRequest> {
-  const cap = makeCapturingFetch()
+  // Legacy chat request-only tests do not claim response-contract coverage.
+  const cap = makeCapturingFetch({})
   try {
     await run(cap.fetch)
   } catch (err) {

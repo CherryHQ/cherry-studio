@@ -1,9 +1,10 @@
-import { generateImage } from '@cherrystudio/ai-core'
-import { extensionRegistry } from '@cherrystudio/ai-core/provider'
-import type { ParamValues } from '@cherrystudio/provider-registry'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { net } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { generateImage } from '@cherrystudio/ai-core'
+import { extensionRegistry } from '@cherrystudio/ai-core/provider'
+import { type ParamValues, resolveImageCapability } from '@cherrystudio/provider-registry'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import providerModels from '../../../../../packages/provider-registry/data/provider-models.json'
 import { makeModel } from '../../__tests__/fixtures/model'
@@ -95,7 +96,9 @@ describe('native ImageModelV3 adapters execute prepared protocols', () => {
       providerId: provider.id,
       apiModelId: entry.modelId
     })
-    const target = resolveImageExecutionTarget(provider, model, 'generate', support)
+    const capability = resolveImageCapability(support, 'generate', false)
+    if (capability.kind === 'unsupported') throw new Error('Expected supported native operation')
+    const target = resolveImageExecutionTarget(provider, model, 'generate', capability)
     if (target.kind === 'unavailable' || target.scheduling !== 'job') throw new Error('Expected native Job protocol')
     const { sdkConfig } = await resolveSdkImageConfig(provider, model, target, undefined)
     const params: ParamValues = entry.params

@@ -6,7 +6,7 @@ import * as z from 'zod'
 import { resolveProviderOptionsKey } from '../../../endpoint'
 import { buildVendorProviderOptions } from '../../wire/buildImageRequest'
 import { WIRE_REGISTRY } from '../../wire/wireProfile'
-import { captureWithFetch } from './captureRequest'
+import { captureImageWithFetch } from './captureRequest'
 
 /**
  * Doubao (Volcengine Ark) image boundary — `@ai-sdk/bytedance` on Ark's single
@@ -46,7 +46,7 @@ const deliver = (paramValues: Record<string, unknown>) =>
 
 describe('Doubao (Ark) image boundary', () => {
   it('maps the whole canonical bag onto Ark option names', async () => {
-    const req = await captureWithFetch((fetch) =>
+    const req = await captureImageWithFetch({ created: 1, data: [{ b64_json: 'AQID' }] }, (fetch) =>
       imageModel('doubao-seedream-5-0-lite', fetch).doGenerate(
         opts({
           providerOptions: deliver({

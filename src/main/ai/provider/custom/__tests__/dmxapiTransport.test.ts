@@ -8,12 +8,10 @@ vi.mock('@main/i18n', () => ({ t: (key: string) => key }))
 const input = {
   modelId: 'qwen-image',
   prompt: 'a fox',
-  n: 1,
-  size: undefined,
-  seed: undefined,
+
   files: undefined,
   mask: undefined,
-  providerParams: {}
+  paramValues: { numImages: 1, size: undefined, seed: undefined }
 }
 const transport = (fetch: FetchFunction) =>
   createDmxapiTransport({ binding: { family: 'openai-flat-async', modelId: 'qwen-image' }, apiKey: 'token', fetch })

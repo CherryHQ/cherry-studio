@@ -73,14 +73,17 @@ export function createImageGenerationModel(
       const submitInput: ImageGenerationSubmitInput<VendorBag> = {
         modelId,
         prompt: options.prompt,
-        n: options.n,
-        size: options.size,
-        aspectRatio: options.aspectRatio,
-        seed: options.seed,
+
         files: options.files,
         mask: options.mask,
         modelDescriptor,
-        providerParams,
+        paramValues: {
+          numImages: options.n,
+          size: options.size,
+          aspectRatio: options.aspectRatio,
+          seed: options.seed,
+          ...providerParams
+        },
         headers: options.headers,
         signal: abortSignal
       }

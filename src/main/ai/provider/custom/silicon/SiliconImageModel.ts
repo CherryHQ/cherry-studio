@@ -63,13 +63,10 @@ export class SiliconImageModel implements ImageModelV3 {
       input: {
         modelId: this.modelId,
         prompt,
-        n,
-        size,
-        aspectRatio,
-        seed,
+
         files,
         mask,
-        providerParams,
+        paramValues: { numImages: n, size: size, aspectRatio: aspectRatio, seed: seed, ...providerParams },
         headers,
         signal: abortSignal
       },

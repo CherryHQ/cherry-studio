@@ -1,9 +1,10 @@
+import { net } from 'electron'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { generateImage } from '@cherrystudio/ai-core'
 import { extensionRegistry } from '@cherrystudio/ai-core/provider'
 import { ImageGenerationSupportSchema, type ParamValues } from '@cherrystudio/provider-registry'
 import { ENDPOINT_TYPE, type ImageOperation } from '@shared/data/types/model'
-import { net } from 'electron'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import providerModels from '../../../../../packages/provider-registry/data/provider-models.json'
 import openai from '../../../../../packages/provider-registry/src/creators/openai'
@@ -64,15 +65,9 @@ async function execute(modelId: string, operation: ImageOperation, paramValues: 
     inputImages,
     cleanupPolicy: 'delete_when_unreferenced'
   }
-  const normalized = prepareImageRequest(request, support)
+  const { request: normalized, capability } = prepareImageRequest(request, support)
   const prepared = { ...request, ...normalized }
-  const target = resolveImageExecutionTarget(
-    provider,
-    model,
-    normalized.operation,
-    support,
-    Boolean(normalized.inputImages?.length)
-  )
+  const target = resolveImageExecutionTarget(provider, model, normalized.operation, capability)
   if (target.kind === 'unavailable') throw new Error(target.message)
   if (target.scheduling !== 'direct') throw new Error('AiHubMix must preserve direct scheduling')
   const { sdkConfig } = await resolveSdkImageConfig(provider, model, target, undefined)

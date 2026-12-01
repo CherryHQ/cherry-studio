@@ -8283,11 +8283,6 @@
             "options": ["1:1", "3:4", "4:3", "9:16", "16:9"],
             "render": "chips",
             "type": "enum"
-          },
-          "imageResolution": {
-            "options": ["1K", "2K", "4K"],
-            "render": "chips",
-            "type": "enum"
           }
         }
       },
@@ -8350,11 +8345,6 @@
         "supports": {
           "aspectRatio": {
             "options": ["1:1", "3:4", "4:3", "9:16", "16:9"],
-            "render": "chips",
-            "type": "enum"
-          },
-          "imageResolution": {
-            "options": ["1K", "2K", "4K"],
             "render": "chips",
             "type": "enum"
           }
@@ -22787,5 +22777,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "4612bb81c4435c8c"
+  "version": "a3c05b4997cc14d4"
 }

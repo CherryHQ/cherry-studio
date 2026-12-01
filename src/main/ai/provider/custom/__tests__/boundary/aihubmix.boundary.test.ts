@@ -2,7 +2,7 @@ import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createAihubmixImageModel } from '../../aihubmix/aihubmixImageModel'
-import { captureWithFetch } from './captureRequest'
+import { captureImageWithFetch } from './captureRequest'
 
 vi.mock('@main/i18n', () => ({ t: (key: string) => key }))
 
@@ -31,7 +31,7 @@ const config = {
 
 describe('AiHubMix image-model boundary (Ideogram branches)', () => {
   it('ideogram/V3 generate → FormData to /ideogram/v1/ideogram-v3/generate', async () => {
-    const req = await captureWithFetch((fetch) =>
+    const req = await captureImageWithFetch({ data: [{ url: 'https://images.example/result.png' }] }, (fetch) =>
       createAihubmixImageModel('ideogram/V3', {
         ...config,
         fetch,
@@ -67,7 +67,7 @@ describe('AiHubMix image-model boundary (Ideogram branches)', () => {
 
   // V1 has no style_type: https://developer.ideogram.ai/v1/api-reference/legacy-endpoints/generate — retrieved 2026-10-08.
   it('V_1 encodes a canonical ratio without requiring V2-only options', async () => {
-    const req = await captureWithFetch((fetch) =>
+    const req = await captureImageWithFetch({ data: [{ url: 'https://images.example/result.png' }] }, (fetch) =>
       createAihubmixImageModel('V_1', {
         ...config,
         fetch,
@@ -79,7 +79,7 @@ describe('AiHubMix image-model boundary (Ideogram branches)', () => {
   })
 
   it('V_2 encodes the canonical ratio alongside its supported options', async () => {
-    const req = await captureWithFetch((fetch) =>
+    const req = await captureImageWithFetch({ data: [{ url: 'https://images.example/result.png' }] }, (fetch) =>
       createAihubmixImageModel('V_2', {
         ...config,
         fetch,
@@ -115,7 +115,7 @@ describe('AiHubMix image-model boundary (Ideogram branches)', () => {
   })
 
   it('doubao-seedream → JSON to /v1/images/generations with response_format + sequential', async () => {
-    const req = await captureWithFetch((fetch) =>
+    const req = await captureImageWithFetch({ data: [{ url: 'https://images.example/result.png' }] }, (fetch) =>
       createAihubmixImageModel('doubao-seedream-5.0-lite', {
         ...config,
         fetch,
@@ -153,19 +153,49 @@ describe('AiHubMix image-model boundary (Ideogram branches)', () => {
 })
 
 // Google ImageConfig: https://ai.google.dev/api/generate-content#ImageConfig — retrieved 2026-10-08.
+it('omits automatic AiHubMix Google resolution instead of sending AUTO', async () => {
+  const req = await captureImageWithFetch(
+    {
+      candidates: [
+        {
+          content: { role: 'model', parts: [{ inlineData: { mimeType: 'image/png', data: 'AQID' } }] },
+          finishReason: 'STOP'
+        }
+      ]
+    },
+    (fetch) =>
+      createAihubmixImageModel('gemini-3-pro-image-preview', {
+        ...config,
+        fetch,
+        binding: { kind: 'google-gemini' }
+      }).doGenerate(opts({ providerOptions: { aihubmix: { imageResolution: 'auto' } } }))
+  )
+  expect(req.body).not.toHaveProperty('generationConfig.imageConfig.imageSize')
+})
+
+// Google ImageConfig: https://ai.google.dev/api/generate-content#ImageConfig — retrieved 2026-10-08.
 it('does not infer an AiHubMix Google ratio from the size field', async () => {
-  const req = await captureWithFetch((fetch) =>
-    createAihubmixImageModel('gemini-3-pro-image-preview', {
-      ...config,
-      fetch,
-      binding: { kind: 'google-gemini' }
-    }).doGenerate(
-      opts({
-        // @ts-expect-error The app's size bag may contain a ratio-looking string; it must not become a ratio.
-        size: '16:9',
-        providerOptions: { aihubmix: { imageResolution: '2K' } }
-      })
-    )
+  const req = await captureImageWithFetch(
+    {
+      candidates: [
+        {
+          content: { role: 'model', parts: [{ inlineData: { mimeType: 'image/png', data: 'AQID' } }] },
+          finishReason: 'STOP'
+        }
+      ]
+    },
+    (fetch) =>
+      createAihubmixImageModel('gemini-3-pro-image-preview', {
+        ...config,
+        fetch,
+        binding: { kind: 'google-gemini' }
+      }).doGenerate(
+        opts({
+          // @ts-expect-error The app's size bag may contain a ratio-looking string; it must not become a ratio.
+          size: '16:9',
+          providerOptions: { aihubmix: { imageResolution: '2K' } }
+        })
+      )
   )
   expect(req.body).toMatchObject({ generationConfig: { imageConfig: { imageSize: '2K' } } })
   expect(req.body).not.toHaveProperty('generationConfig.imageConfig.aspectRatio')

@@ -32,9 +32,7 @@ import { fileToDataUrl } from '../transportUtils'
  *            resp  `{ status: 'Pending'|'Ready'|'Error'|…,
  *                     result: { sample: 'https://...' } }`
  *
- * Field sourcing — `aspectRatio` / `seed` / `files` arrive on the typed submit input;
- * `safetyTolerance` is the one vendor knob, and it is a catalog key so
- * `imageParamsSchema` has already coerced it to an int.
+ * Parameter values arrive in canonical form; only this endpoint encodes vendor field names.
  */
 export interface AihubmixFluxTransportSettings {
   apiRoot: string
@@ -79,19 +77,14 @@ class AihubmixFluxTransport implements TaskImageGenerationTransport<AihubmixFlux
   }
 
   async submit(input: ImageGenerationSubmitInput<AihubmixFluxBag>) {
+    const aspectRatio = input.paramValues.aspectRatio === 'auto' ? undefined : input.paramValues.aspectRatio
     const inputBody: Record<string, unknown> = {}
     if (input.prompt) inputBody.prompt = input.prompt
 
-    // One canonical read each. `aspectRatio` is already normalized to `X:Y` by the
-    // native binding's `map`, `seed` is the native channel, and `safetyTolerance` is an
-    // `optInt` catalog key the IPC boundary already coerced. The previous four-arm
-    // probe chain (`aspect_ratio ?? aspectRatio`, three `seed` arms, `safetyTolerance ??
-    // safety_tolerance`) laundered all three through the bag; only the caller-stamped
-    // `aspect_ratio` could ever arrive, and only because the caller stamped it.
-    if (input.aspectRatio) inputBody.aspect_ratio = input.aspectRatio
-    if (input.seed !== undefined) inputBody.seed = input.seed
-    if (input.providerParams.safetyTolerance !== undefined) {
-      inputBody.safety_tolerance = input.providerParams.safetyTolerance
+    if (aspectRatio) inputBody.aspect_ratio = aspectRatio
+    if (input.paramValues.seed !== undefined) inputBody.seed = input.paramValues.seed
+    if (input.paramValues.safetyTolerance !== undefined) {
+      inputBody.safety_tolerance = input.paramValues.safetyTolerance
     }
 
     const firstFile = input.files?.[0]

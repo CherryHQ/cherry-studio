@@ -1,6 +1,8 @@
 import { createJsonResponseHandler, type FetchFunction, postJsonToApi } from '@ai-sdk/provider-utils'
-import type { VendorBag } from '@main/ai/utils/imageOptions'
 import * as z from 'zod'
+
+import { resolveImageRequestSize } from '@main/ai/utils/aiSdkNativeBindings'
+import type { VendorBag } from '@main/ai/utils/imageOptions'
 
 import {
   completedImageTransportSubmission,
@@ -38,19 +40,21 @@ class SiliconTransport implements ImmediateImageGenerationTransport<VendorBag> {
   }
 
   async submit(input: ImageGenerationSubmitInput<VendorBag>) {
+    const size = resolveImageRequestSize(input.paramValues.size)
+    const numImages = input.paramValues.numImages ?? 1
     const limits = siliconImageLimits(input.modelId)
     if ((input.files?.length ?? 0) > limits.inputs)
       throw new Error(`SiliconFlow accepts at most ${limits.inputs} input images for ${input.modelId}`)
-    if (input.n > limits.outputs)
+    if (numImages > limits.outputs)
       throw new Error(`SiliconFlow accepts at most ${limits.outputs} output images per call for ${input.modelId}`)
-    const bag = input.providerParams
+    const bag = input.paramValues
     const body: Record<string, unknown> = {
       model: input.modelId,
       prompt: input.prompt ?? ''
     }
-    if (input.size) body.image_size = input.size
-    if (input.n > 1) body.batch_size = input.n
-    if (input.seed !== undefined) body.seed = input.seed
+    if (size) body.image_size = size
+    if (numImages > 1) body.batch_size = numImages
+    if (input.paramValues.seed !== undefined) body.seed = input.paramValues.seed
 
     if (bag.negativePrompt !== undefined) body.negative_prompt = bag.negativePrompt
     if (bag.numInferenceSteps !== undefined) body.num_inference_steps = bag.numInferenceSteps

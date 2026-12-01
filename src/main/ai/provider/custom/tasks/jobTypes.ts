@@ -1,10 +1,11 @@
 import type { ImageModelV3File } from '@ai-sdk/provider'
+import * as z from 'zod'
+
+import type { ParamValues } from '@cherrystudio/provider-registry'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
-import type { VendorBag } from '@main/ai/utils/imageOptions'
-import type { CleanupPolicy, FileEntry } from '@shared/data/types/file'
+import { FileEntrySchema, type FileEntry } from '@shared/data/types/file'
 import type { UniqueModelId } from '@shared/data/types/model'
 
-import type { ImageSizeToken } from '../../../utils/aiSdkNativeBindings'
 import type { NativeImageTarget } from '../imageTransportRegistry'
 
 export type ImageJobInput = Extract<ImageModelV3File, { type: 'url' }> | { type: 'file'; fileId: FileEntry['id'] }
@@ -15,12 +16,8 @@ export interface ImageGenerationJobPayload {
   uniqueModelId: UniqueModelId
   modelId: string
   connectionKey: string
-  prompt?: string
-  n: number
-  /** Pixels or a vendor shorthand; the protocol owns final encoding. */
-  size?: ImageSizeToken
-  aspectRatio?: string
-  seed?: number
+  prompt: string
+  paramValues: ParamValues
   inputImages: ImageJobInput[]
   mask: ImageJobInput | undefined
   /** Per-model transport routing, derived in main from the registry — persisted
@@ -29,15 +26,11 @@ export interface ImageGenerationJobPayload {
   target: NativeImageTarget
   /** Non-secret request source captured when the job is enqueued. */
   source?: SourceSnapshot
-  providerParams: VendorBag
-  /** Stamped on the persisted output FileEntries — decided by the requesting business feature. */
-  cleanupPolicy: CleanupPolicy
 }
 
 /** Job output — the persisted result FileEntries the IPC layer returns verbatim. */
-export interface ImageGenerationJobOutput {
-  files: FileEntry[]
-}
+export const imageGenerationJobOutputSchema = z.object({ files: z.array(FileEntrySchema).min(1) })
+export type ImageGenerationJobOutput = z.infer<typeof imageGenerationJobOutputSchema>
 
 declare module '@main/core/job/jobRegistry' {
   interface JobRegistry {

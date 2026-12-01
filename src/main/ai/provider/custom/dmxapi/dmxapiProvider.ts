@@ -22,8 +22,6 @@ import { combineImageTransportHeaders } from '../imageTransportHttp'
 import { type DmxapiCustomImageBinding, type DmxapiImageBinding, resolveDmxapiImageBinding } from './dmxapiImageRouting'
 import { createDmxapiTransport } from './dmxapiTransport'
 
-export { dmxapiUsesCustomTransport } from './dmxapiImageRouting'
-
 export const DMXAPI_PROVIDER_NAME = 'dmxapi' as const
 
 export interface DmxapiProviderSettings {

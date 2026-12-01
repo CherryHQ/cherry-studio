@@ -1,7 +1,7 @@
 import type { ProviderConfig } from '../../types'
 import type { VendorBag } from '../../utils/imageOptions'
 import { resolveDashScopeImageProtocol } from './dashscope/dashscopeImageBinding'
-import { type DmxapiCustomImageBinding, resolveDmxapiImageBinding } from './dmxapi/dmxapiImageRouting'
+import type { DmxapiCustomImageBinding } from './dmxapi/dmxapiImageRouting'
 import type { ImageGenerationTransport, ImageTransportDescriptor } from './imageGenerationModel'
 import { resolvePpioImageProtocol } from './ppio/ppioImageBinding'
 import { resolveTokenhubImageProtocol } from './tokenhub/tokenhubImageBinding'
@@ -45,11 +45,6 @@ export function resolveNativeImageTarget(
     case 'comfyui':
     case 'modelscope':
       return { kind: 'custom', target: { providerId, modelDescriptor } }
-    case 'dmxapi': {
-      const resolution = resolveDmxapiImageBinding(modelId)
-      if (resolution.kind === 'custom')
-        return { kind: 'custom', target: { providerId, binding: resolution.binding, modelDescriptor } }
-    }
   }
   return { kind: 'adapter' }
 }
@@ -113,32 +108,4 @@ export async function createNativeImageTransport(
       return buildTokenhubTransport(target.settings, target.modelDescriptor)
     }
   }
-}
-
-export type ImageTransportProviderId = NativeImageTarget['providerId']
-
-export function hasImageTransport(
-  providerId: string,
-  modelId: string,
-  modelDescriptor?: ImageTransportDescriptor
-): providerId is ImageTransportProviderId {
-  return resolveNativeImageTarget(providerId, modelId, modelDescriptor).kind === 'custom'
-}
-
-export function isImageTransportConfig(
-  config: ProviderConfig,
-  modelId: string,
-  modelDescriptor?: ImageTransportDescriptor
-): config is ProviderConfig<ImageTransportProviderId> {
-  return hasImageTransport(config.providerId, modelId, modelDescriptor)
-}
-
-export async function resolveImageTransport(
-  config: ProviderConfig<ImageTransportProviderId>,
-  modelId: string,
-  modelDescriptor?: ImageTransportDescriptor
-): Promise<ImageGenerationTransport<VendorBag> | null> {
-  const resolution = resolveNativeImageTarget(config.providerId, modelId, modelDescriptor)
-  if (resolution.kind !== 'custom') return null
-  return createNativeImageTransport(bindNativeImageTarget(resolution.target, config))
 }

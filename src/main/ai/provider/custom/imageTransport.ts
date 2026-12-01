@@ -1,22 +1,20 @@
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
-import { resolveImageCapability } from '@cherrystudio/provider-registry'
-import type { ImageSizeToken } from '@main/ai/utils/aiSdkNativeBindings'
-import type { VendorBag } from '@main/ai/utils/imageOptions'
-import type { ImageGenerationSupport, ImageOperation } from '@shared/data/types/model'
 
-export interface ImageTransportDescriptor {
+import type { ImageCapabilityResolution, ImageGenerationSupport, ParamValues } from '@cherrystudio/provider-registry'
+import type { NativeParamKey } from '@main/ai/utils/aiSdkNativeBindings'
+import type { VendorBag } from '@main/ai/utils/imageOptions'
+
+export interface ImageTransportDescriptor extends Pick<
+  Extract<ImageGenerationSupport['protocol'], { kind: 'custom' }>,
+  'endpoint' | 'isSync'
+> {
   id: string
-  endpoint: string
-  isSync?: boolean
 }
 
 export function imageTransportDescriptorFor(
   modelId: string,
-  operation: ImageOperation,
-  support: ImageGenerationSupport | null | undefined,
-  hasImages = false
+  resolution: ImageCapabilityResolution
 ): ImageTransportDescriptor | undefined {
-  const resolution = resolveImageCapability(support ?? undefined, operation, hasImages)
   if (resolution.kind !== 'supported' || resolution.capability.protocol?.kind !== 'custom') return undefined
   const { endpoint, isSync } = resolution.capability.protocol
   return { id: modelId, endpoint, isSync }
@@ -82,7 +80,7 @@ export interface ImageTransportTaskContext<P, S extends AbortSignal | undefined>
   signal: S
   modelDescriptor: ImageTransportDescriptor | undefined
   headers: Record<string, string | undefined> | undefined
-  providerParams: P
+  paramValues: P & Pick<ParamValues, NativeParamKey>
 }
 
 /** Both Job and SDK callers provide canonical parameters. */
@@ -107,14 +105,10 @@ export type ImageGenerationTransport<P = VendorBag> =
 export interface ImageGenerationSubmitInput<P = VendorBag> {
   modelId: string
   prompt: string | undefined
-  n: number
-  size: ImageSizeToken | undefined
-  aspectRatio?: string
-  seed: number | undefined
   files: ImageModelV3CallOptions['files']
   mask: ImageModelV3CallOptions['mask']
   modelDescriptor?: ImageTransportDescriptor
-  providerParams: P
+  paramValues: P & Pick<ParamValues, NativeParamKey>
   headers?: Record<string, string | undefined>
   signal?: AbortSignal
 }

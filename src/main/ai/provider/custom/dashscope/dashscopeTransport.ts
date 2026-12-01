@@ -5,8 +5,10 @@ import {
   postJsonToApi,
   postToApi
 } from '@ai-sdk/provider-utils'
-import type { VendorBag } from '@main/ai/utils/imageOptions'
 import * as z from 'zod'
+
+import { resolveImageRequestSize } from '@main/ai/utils/aiSdkNativeBindings'
+import type { VendorBag } from '@main/ai/utils/imageOptions'
 
 import type { ImageGenerationSubmitInput, ImageTransportDescriptor } from '../imageTransport'
 import {
@@ -167,10 +169,11 @@ function resolveSizeParameter(
   input: ImageGenerationSubmitInput<DashScopeProviderParams>,
   bag: DashScopeProviderParams
 ): string | undefined {
+  const size = resolveImageRequestSize(input.paramValues.size)
   if (typeof bag.imageResolution === 'string' && bag.imageResolution) {
     return bag.imageResolution
   }
-  return toDashScopeSize(input.size)
+  return toDashScopeSize(size)
 }
 
 /**
@@ -181,6 +184,7 @@ function buildText2ImageBody(
   input: ImageGenerationSubmitInput<DashScopeProviderParams>,
   bag: DashScopeProviderParams
 ): Record<string, unknown> {
+  const numImages = input.paramValues.numImages ?? 1
   const inputBlock: Record<string, unknown> = {}
   if (input.prompt) inputBlock.prompt = input.prompt
   if (bag.negativePrompt) inputBlock.negative_prompt = bag.negativePrompt
@@ -188,8 +192,8 @@ function buildText2ImageBody(
   const parameters: Record<string, unknown> = {}
   const sizeWire = resolveSizeParameter(input, bag)
   if (sizeWire) parameters.size = sizeWire
-  if (input.n && input.n > 1) parameters.n = input.n
-  if (typeof input.seed === 'number') parameters.seed = input.seed
+  if (numImages && numImages > 1) parameters.n = numImages
+  if (typeof input.paramValues.seed === 'number') parameters.seed = input.paramValues.seed
   if (bag.promptExtend !== undefined) parameters.prompt_extend = bag.promptExtend
   if (bag.addWatermark !== undefined) parameters.watermark = bag.addWatermark
 
@@ -214,6 +218,7 @@ function buildChatLikeBody(
   input: ImageGenerationSubmitInput<DashScopeProviderParams>,
   bag: DashScopeProviderParams
 ): Record<string, unknown> {
+  const numImages = input.paramValues.numImages ?? 1
   const content: Array<{ text?: string; image?: string }> = []
   if (input.prompt) content.push({ text: input.prompt })
   for (const file of input.files ?? []) content.push({ image: fileToDataUrl(file) })
@@ -221,8 +226,8 @@ function buildChatLikeBody(
   const parameters: Record<string, unknown> = {}
   const sizeWire = resolveSizeParameter(input, bag)
   if (sizeWire) parameters.size = sizeWire
-  if (input.n && input.n > 1) parameters.n = input.n
-  if (typeof input.seed === 'number') parameters.seed = input.seed
+  if (numImages && numImages > 1) parameters.n = numImages
+  if (typeof input.paramValues.seed === 'number') parameters.seed = input.paramValues.seed
   if (bag.negativePrompt) parameters.negative_prompt = bag.negativePrompt
   if (bag.promptExtend !== undefined) parameters.prompt_extend = bag.promptExtend
   if (bag.thinkingMode !== undefined) parameters.thinking_mode = bag.thinkingMode
@@ -245,6 +250,7 @@ function buildWanxV1Body(
   input: ImageGenerationSubmitInput<DashScopeProviderParams>,
   bag: DashScopeProviderParams
 ): Record<string, unknown> {
+  const numImages = input.paramValues.numImages ?? 1
   const inputBlock: Record<string, unknown> = {}
   if (input.prompt) inputBlock.prompt = input.prompt
   if (bag.negativePrompt) inputBlock.negative_prompt = bag.negativePrompt
@@ -254,8 +260,8 @@ function buildWanxV1Body(
   const parameters: Record<string, unknown> = {}
   const sizeWire = resolveSizeParameter(input, bag)
   if (sizeWire) parameters.size = sizeWire
-  if (input.n && input.n > 1) parameters.n = input.n
-  if (typeof input.seed === 'number') parameters.seed = input.seed
+  if (numImages && numImages > 1) parameters.n = numImages
+  if (typeof input.paramValues.seed === 'number') parameters.seed = input.paramValues.seed
   if (bag.style) parameters.style = bag.style
   if (typeof bag.refStrength === 'number') parameters.ref_strength = bag.refStrength
   if (bag.refMode) parameters.ref_mode = bag.refMode
@@ -275,6 +281,7 @@ function buildWan25I2IBody(
   input: ImageGenerationSubmitInput<DashScopeProviderParams>,
   bag: DashScopeProviderParams
 ): Record<string, unknown> {
+  const numImages = input.paramValues.numImages ?? 1
   const inputBlock: Record<string, unknown> = {}
   if (input.prompt) inputBlock.prompt = input.prompt
   if (bag.negativePrompt) inputBlock.negative_prompt = bag.negativePrompt
@@ -285,8 +292,8 @@ function buildWan25I2IBody(
   const parameters: Record<string, unknown> = {}
   const sizeWire = resolveSizeParameter(input, bag)
   if (sizeWire) parameters.size = sizeWire
-  if (input.n && input.n > 1) parameters.n = input.n
-  if (typeof input.seed === 'number') parameters.seed = input.seed
+  if (numImages && numImages > 1) parameters.n = numImages
+  if (typeof input.paramValues.seed === 'number') parameters.seed = input.paramValues.seed
   if (bag.promptExtend !== undefined) parameters.prompt_extend = bag.promptExtend
   if (bag.addWatermark !== undefined) parameters.watermark = bag.addWatermark
 
@@ -325,6 +332,7 @@ function buildWanxImageEditBody(
   input: ImageGenerationSubmitInput<DashScopeProviderParams>,
   bag: DashScopeProviderParams
 ): Record<string, unknown> {
+  const numImages = input.paramValues.numImages ?? 1
   const inputBlock: Record<string, unknown> = {}
   if (bag.function) inputBlock.function = bag.function
   if (input.prompt) inputBlock.prompt = input.prompt
@@ -333,8 +341,8 @@ function buildWanxImageEditBody(
   if (input.mask) inputBlock.mask_image_url = fileToDataUrl(input.mask)
 
   const parameters: Record<string, unknown> = {}
-  if (input.n && input.n > 1) parameters.n = input.n
-  if (typeof input.seed === 'number') parameters.seed = input.seed
+  if (numImages && numImages > 1) parameters.n = numImages
+  if (typeof input.paramValues.seed === 'number') parameters.seed = input.paramValues.seed
   if (bag.addWatermark !== undefined) parameters.watermark = bag.addWatermark
   if (typeof bag.strength === 'number') parameters.strength = bag.strength
   if (typeof bag.upscaleFactor === 'number') parameters.upscale_factor = bag.upscaleFactor
@@ -355,7 +363,7 @@ function buildRequestBody(
   input: ImageGenerationSubmitInput<DashScopeProviderParams>,
   protocol: NonNullable<ReturnType<typeof resolveDashScopeImageProtocol>>
 ): Record<string, unknown> {
-  const bag = input.providerParams
+  const bag = input.paramValues
   switch (protocol) {
     case 'chat':
       return buildChatLikeBody(input, bag)

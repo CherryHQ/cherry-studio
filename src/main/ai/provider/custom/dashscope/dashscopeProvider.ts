@@ -54,7 +54,7 @@ const getDashScopeRerankBaseURL = (baseURL: string) => {
 /**
  * Build the DashScope submit/poll image transport from provider settings.
  * Shared by the provider factory and the image-generation job's transport
- * registry (`resolveImageTransport`) so both paths use the same re-resolved
+ * factory (`createNativeImageTransport`) so both paths use the same re-resolved
  * provider settings.
  */
 export function buildDashScopeTransport(

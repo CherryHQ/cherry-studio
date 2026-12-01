@@ -12,7 +12,7 @@ const cancel = (transport: ReturnType<typeof createComfyuiTransport>) => {
     signal: undefined,
     headers: undefined,
     modelDescriptor: undefined,
-    providerParams: {}
+    paramValues: {}
   })
 }
 const createFetch = (version: string) =>

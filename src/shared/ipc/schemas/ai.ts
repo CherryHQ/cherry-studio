@@ -132,15 +132,9 @@ const aiChatRequestShape = {
   mcpToolIds: z.array(z.string()).optional()
 }
 
-const aiImagePayloadSchema = z.strictObject({
+export const aiImagePayloadSchema = z.strictObject({
   ...aiRequestShape,
-  /**
-   * REQUIRED here, unlike the shared shape: the image path routes on model identity —
-   * it picks the delivery adapter (`resolveImageTransport`) and, on the transport
-   * branch, persists the id so a restart-resumed job can rebuild the same transport.
-   * Optional it would mean "no identity ⇒ silently fall back to the SDK adapter", a
-   * branch no caller exercises and every transport provider is broken on.
-   */
+  /** Required so Main can validate model capabilities and prepare an explicit execution target. */
   uniqueModelId: UniqueModelIdSchema,
   prompt: z.string(),
   /** Ordinary generation accepts independent reference images; other operations are explicit. */
@@ -163,7 +157,9 @@ const aiImagePayloadSchema = z.strictObject({
 })
 
 // Keep the public output named so declaration emit does not expose FileEntry's private path brand.
-const aiImageOutputSchema: z.ZodType<{ files: FileEntry[] }> = z.object({ files: z.array(FileEntrySchema) })
+export const aiImageOutputSchema: z.ZodType<{ files: FileEntry[] }> = z.object({
+  files: z.array(FileEntrySchema).min(1)
+})
 
 const aiStreamRegenerateShape = {
   trigger: z.literal('regenerate-message'),

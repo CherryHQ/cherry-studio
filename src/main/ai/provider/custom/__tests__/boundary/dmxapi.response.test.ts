@@ -25,12 +25,10 @@ describe('DMXAPI malformed responses', () => {
       transport.submit({
         modelId,
         prompt: 'a fox',
-        n: 1,
-        size: undefined,
-        seed: undefined,
+
         files: undefined,
         mask: undefined,
-        providerParams: {}
+        paramValues: { numImages: 1, size: undefined, seed: undefined }
       })
     ).rejects.toThrow()
   })
@@ -52,12 +50,10 @@ describe('DMXAPI bound Responses contracts', () => {
     }).submit({
       modelId,
       prompt: 'a fox',
-      n: 1,
-      size: undefined,
-      seed: undefined,
+
       files: undefined,
       mask: undefined,
-      providerParams: {}
+      paramValues: { numImages: 1, size: undefined, seed: undefined }
     })
   }
 

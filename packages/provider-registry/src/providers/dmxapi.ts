@@ -409,13 +409,13 @@ export default defineProvider({
             min: 1,
             type: 'range'
           },
-          size: {
-            default: '1x1',
-            options: ['1x1'],
+          aspectRatio: {
+            default: '1:1',
+            options: ['1:1'],
             render: 'chips',
             type: 'enum'
           },
-          aspectRatio: null,
+          size: null,
           imageResolution: null
         },
         inputs: {

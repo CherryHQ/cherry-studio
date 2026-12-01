@@ -1,7 +1,9 @@
 import { createJsonResponseHandler, type FetchFunction, getFromApi, postJsonToApi } from '@ai-sdk/provider-utils'
-import { DEFAULT_TIMEOUT } from '@main/ai/constants'
-import type { VendorBag } from '@main/ai/utils/imageOptions'
 import * as z from 'zod'
+
+import { DEFAULT_TIMEOUT } from '@main/ai/constants'
+import { resolveImageRequestSize } from '@main/ai/utils/aiSdkNativeBindings'
+import type { VendorBag } from '@main/ai/utils/imageOptions'
 
 import type { ImageGenerationSubmitInput, ImageTransportDescriptor } from '../imageTransport'
 import {
@@ -167,26 +169,27 @@ class PpioTransport implements TaskImageGenerationTransport<PpioBag> {
   }
 
   private buildJimengParams(input: ImageGenerationSubmitInput<PpioBag>): Record<string, unknown> {
+    const size = resolveImageRequestSize(input.paramValues.size)
     const params: Record<string, unknown> = {
       prompt: input.prompt,
-      seed: input.seed
+      seed: input.paramValues.seed
     }
 
-    if (input.providerParams.promptEnhancement !== undefined) {
-      params.use_pre_llm = input.providerParams.promptEnhancement
+    if (input.paramValues.promptEnhancement !== undefined) {
+      params.use_pre_llm = input.paramValues.promptEnhancement
     }
 
-    if (input.size) {
-      const [width, height] = input.size.split('x').map(Number)
+    if (size) {
+      const [width, height] = size.split('x').map(Number)
       if (width && height) {
         params.width = width
         params.height = height
       }
     }
 
-    if (input.providerParams.addWatermark !== undefined) {
+    if (input.paramValues.addWatermark !== undefined) {
       params.logo_info = {
-        add_logo: input.providerParams.addWatermark
+        add_logo: input.paramValues.addWatermark
       }
     }
 
@@ -194,19 +197,21 @@ class PpioTransport implements TaskImageGenerationTransport<PpioBag> {
   }
 
   private buildHunyuanParams(input: ImageGenerationSubmitInput<PpioBag>): Record<string, unknown> {
+    const size = resolveImageRequestSize(input.paramValues.size)
     return {
       prompt: input.prompt,
-      size: input.size?.replace('x', '*'),
-      seed: input.seed,
-      watermark: input.providerParams.addWatermark
+      size: size?.replace('x', '*'),
+      seed: input.paramValues.seed,
+      watermark: input.paramValues.addWatermark
     }
   }
 
   private buildQwenTxt2ImgParams(input: ImageGenerationSubmitInput<PpioBag>): Record<string, unknown> {
+    const size = resolveImageRequestSize(input.paramValues.size)
     return {
       prompt: input.prompt,
-      size: input.size?.replace('x', '*'),
-      watermark: input.providerParams.addWatermark
+      size: size?.replace('x', '*'),
+      watermark: input.paramValues.addWatermark
     }
   }
 
@@ -215,56 +220,61 @@ class PpioTransport implements TaskImageGenerationTransport<PpioBag> {
     return {
       prompt: input.prompt,
       image: firstFile ? fileToDataUrl(firstFile) : undefined,
-      seed: input.seed,
-      output_format: input.providerParams.outputFormat,
-      watermark: input.providerParams.addWatermark
+      seed: input.paramValues.seed,
+      output_format: input.paramValues.outputFormat,
+      watermark: input.paramValues.addWatermark
     }
   }
 
   private buildGlmParams(input: ImageGenerationSubmitInput<PpioBag>): Record<string, unknown> {
+    const size = resolveImageRequestSize(input.paramValues.size)
     return {
       prompt: input.prompt,
-      size: input.size,
+      size: size,
       quality: 'hd',
-      watermark_enabled: input.providerParams.addWatermark
+      watermark_enabled: input.paramValues.addWatermark
     }
   }
 
   private buildZImageParams(input: ImageGenerationSubmitInput<PpioBag>): Record<string, unknown> {
+    const size = resolveImageRequestSize(input.paramValues.size)
     return {
       prompt: input.prompt,
-      size: input.size?.replace('x', '*'),
-      seed: input.seed
+      size: size?.replace('x', '*'),
+      seed: input.paramValues.seed
     }
   }
 
   private buildZImageLoraParams(input: ImageGenerationSubmitInput<PpioBag>): Record<string, unknown> {
+    const size = resolveImageRequestSize(input.paramValues.size)
     return {
       prompt: input.prompt,
-      size: input.size?.replace('x', '*'),
-      seed: input.seed,
+      size: size?.replace('x', '*'),
+      seed: input.paramValues.seed,
       loras: []
     }
   }
 
   private buildSeedreamParams(input: ImageGenerationSubmitInput<PpioBag>): Record<string, unknown> {
+    const size = resolveImageRequestSize(input.paramValues.size)
     return {
       prompt: input.prompt,
-      size: input.size,
-      watermark: input.providerParams.addWatermark,
+      size: size,
+      watermark: input.paramValues.addWatermark,
       sequential_image_generation: 'disabled'
     }
   }
 
   private buildSeedreamReferenceParams(input: ImageGenerationSubmitInput<PpioBag>): Record<string, unknown> {
+    const size = resolveImageRequestSize(input.paramValues.size)
     const firstFile = input.files?.[0]
     const rawImage = firstFile ? fileToDataUrl(firstFile) : ''
     if (this.protocol === 'seedream-images') {
       return {
         prompt: input.prompt,
         images: input.files?.map(fileToDataUrl),
-        size: input.size,
-        watermark: input.providerParams.addWatermark,
+        size: size,
+        watermark: input.paramValues.addWatermark,
         sequential_image_generation: 'disabled'
       }
     }
@@ -273,8 +283,8 @@ class PpioTransport implements TaskImageGenerationTransport<PpioBag> {
     return {
       prompt: input.prompt,
       image: base64Image ? [base64Image] : [],
-      size: input.size,
-      watermark: input.providerParams.addWatermark,
+      size: size,
+      watermark: input.paramValues.addWatermark,
       sequential_image_generation: 'disabled'
     }
   }

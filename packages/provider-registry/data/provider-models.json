@@ -9484,7 +9484,12 @@
           "prompt": "required"
         },
         "supports": {
-          "aspectRatio": null,
+          "aspectRatio": {
+            "default": "1:1",
+            "options": ["1:1"],
+            "render": "chips",
+            "type": "enum"
+          },
           "imageResolution": null,
           "numImages": {
             "default": 1,
@@ -9492,12 +9497,7 @@
             "min": 1,
             "type": "range"
           },
-          "size": {
-            "default": "1x1",
-            "options": ["1x1"],
-            "render": "chips",
-            "type": "enum"
-          }
+          "size": null
         }
       },
       "modelId": "gemini-2-5-flash-image",
@@ -24953,7 +24953,6 @@
             "options": ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"],
             "type": "enum"
           },
-          "imageResolution": null,
           "numImages": {
             "max": 1,
             "min": 1,
@@ -40652,5 +40651,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "f4119570aa61f126"
+  "version": "20fc32246254eef4"
 }

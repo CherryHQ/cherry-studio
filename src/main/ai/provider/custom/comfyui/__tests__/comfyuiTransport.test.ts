@@ -100,12 +100,10 @@ const switchWorkflow = {
 const submitInput = {
   modelId: 'flow',
   prompt: 'a cat',
-  n: 1,
-  size: undefined,
-  seed: 42,
+
   files: [] as never[],
   mask: undefined,
-  providerParams: {}
+  paramValues: { numImages: 1, size: undefined, seed: 42 }
 }
 
 describe('ComfyuiTransport', () => {
@@ -137,12 +135,10 @@ describe('ComfyuiTransport', () => {
       .submit({
         modelId: 'flow',
         prompt: 'a cat',
-        n: 1,
-        size: undefined,
-        seed: 1,
+
         files: [],
         mask: undefined,
-        providerParams: {}
+        paramValues: { numImages: 1, size: undefined, seed: 1 }
       })
       .catch((e) => e)
 
@@ -181,12 +177,10 @@ describe('ComfyuiTransport', () => {
     const submission = transport.submit({
       modelId: 'flow',
       prompt: 'a cat',
-      n: 1,
-      size: undefined,
-      seed: 1,
+
       files: [],
       mask: undefined,
-      providerParams: {}
+      paramValues: { numImages: 1, size: undefined, seed: 1 }
     })
     const rejected = expect(submission).rejects.toThrow(/request_timeout/)
     await vi.advanceTimersByTimeAsync(60_000)
@@ -218,12 +212,10 @@ describe('ComfyuiTransport', () => {
     const result = await transport.submit({
       modelId: 'flow',
       prompt: 'a cat',
-      n: 1,
-      size: undefined,
-      seed: 42,
+
       files: [],
       mask: undefined,
-      providerParams: {}
+      paramValues: { numImages: 1, size: undefined, seed: 42 }
     })
 
     expect(result.taskId).toBe('pid-1')

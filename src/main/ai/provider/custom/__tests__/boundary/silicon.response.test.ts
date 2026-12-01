@@ -5,12 +5,10 @@ import { createSiliconTransport } from '../../silicon/siliconTransport'
 const input = {
   modelId: 'Qwen/Qwen-Image',
   prompt: 'a fox',
-  n: 1,
-  size: undefined,
-  seed: undefined,
+
   files: undefined,
   mask: undefined,
-  providerParams: {}
+  paramValues: { numImages: 1, size: undefined, seed: undefined }
 }
 
 // https://api-docs.siliconflow.cn/docs/api/images-generations-post — retrieved 2026-09-09.

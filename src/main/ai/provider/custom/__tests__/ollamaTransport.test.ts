@@ -33,12 +33,10 @@ describe('OllamaTransport', () => {
 
   const baseInput = {
     modelId: 'x/z-image-turbo',
-    n: 1,
-    size: undefined,
-    seed: undefined,
+
     files: undefined,
     mask: undefined,
-    providerParams: {}
+    paramValues: { numImages: 1, size: undefined, seed: undefined }
   } as const
 
   it('posts a minimal JSON body to /generate', async () => {

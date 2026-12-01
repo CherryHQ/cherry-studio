@@ -6,6 +6,9 @@ sources:
   - src/renderer/pages/paintings
   - src/main/ai/provider/custom/wire/wireProfile.ts
   - src/main/ai/provider/custom/tasks/imageGenerationJobHandler.ts
+  - src/main/ai/utils/imageResults.ts
+  - src/main/services/paintingGeneration.ts
+  - src/shared/ipc/schemas/paintings.ts
 ---
 
 # Image-Generation Parameterized Architecture
@@ -14,15 +17,17 @@ sources:
 
 This page describes the current image-capability design revision v2 and request pipeline. The
 [capability and execution contract](image-generation-contract.md) records the
-accepted target, including delivery work that is not implemented yet.
+accepted target and its remaining verification boundaries.
 
 The catalog and resolver now use base capabilities plus differences, not
 `modes` or whole-block provider overrides. The image contract is published in
 registry schema v4 with minimum application version 2.1.5; its frozen validator
 checks combined creator/provider input and operation differences. Published
 registry v1/v2/v3 baselines remain unchanged. Consumers and fixtures use the new
-contract. Focused capability and parameter acceptance has run; output staging
-and Main-owned painting delivery remain separate unfinished work.
+contract. Output staging and Main-owned painting delivery are now implemented.
+The 2026-10-09 changes are **not yet verified**: tests, typechecks and runtime
+acceptance are paused. Historical green results do not cover this worktree.
+The [protocol audit](image-generation-audit.md) lists coverage and unresolved declarations.
 
 ## Current request flow
 
@@ -35,7 +40,10 @@ creator base + provider differences
   → prepareImageExecution → fixed ImageExecutionTarget
       ├─ scheduling: job → existing Job → custom transport
       └─ scheduling: direct → SDK model or custom ImageModelV3 adapter
-  → Main persists generated output → AiImageResult.files
+  → Main stages automatic-cleanup output files
+      ├─ painting: synchronous output-reference transaction
+      └─ generic caller: manual retention when requested
+  → AiImageResult.files (nonempty)
 ```
 
 `operation` is `generate`, `remix` or `upscale`; `inputImages` is independent
@@ -125,10 +133,11 @@ removes empty or inactive draft fields and composes custom dimensions. It uses
 for strict submitted-value validation. Invalid explicit values fail; there is
 no soft fallback to the raw draft.
 
-It sends `operation`, `paramValues` and independent `inputImages` through
-`ai.image.generate`. The [IPC schema](../../../src/shared/ipc/schemas/ai.ts)
-validates the canonical input shape; it does not replace Main's model-specific
-validation.
+Painting requests send the frozen `paintingId`, `requestId`, `operation`,
+`paramValues` and independent `inputImages` through `paintings.generate`.
+Its [IPC schema](../../../src/shared/ipc/schemas/paintings.ts) reuses the canonical
+AI payload without caller-selectable cleanup policy. Generic image callers retain
+`ai.image.generate`; both use Main's model-specific validation.
 
 The [image Tool schema](../../../src/main/ai/tools/generateImageTool.ts) uses the
 same field constraints, restricted to the Tool's ordinary-generation subset.
@@ -142,24 +151,50 @@ fail as invalid input. The auxiliary key and sentinel never reach execution.
 [`AiService.generateImage`](../../../src/main/ai/AiService.ts) resolves provider
 and model, then delegates to
 [`prepareImageExecution`](../../../src/main/ai/utils/prepareImageRequest.ts).
-Preparation validates operation, prompt, image count, input representation and
-canonical parameters before credential resolution or execution.
+Preparation validates operation, prompt, image count, mask support, known input MIME and
+canonical parameters before credential resolution or execution. Its internal
+`prepareImageRequest` result pairs the normalized canonical request with the
+effective capability used for validation. Unsupported operations fail here;
+missing declarations remain explicitly `unconfigured`.
 
 [`resolveImageExecutionTarget`](../../../src/main/ai/provider/imageExecutionTarget.ts)
-binds the API model ID, endpoint and SDK/custom execution choice. Native protocols
-without a required binding fail as unavailable rather than silently becoming
-SDK calls. Capability declarations alone do not prove an endpoint is executable.
+consumes that same capability result to bind the API model ID, endpoint and
+SDK/custom execution choice; it does not resolve the full support block again
+or infer image presence. Native protocols without a required binding fail as
+unavailable rather than silently becoming SDK calls. Capability declarations
+alone do not prove an endpoint is executable.
 
 For registry custom protocols,
 [`imageTransportDescriptorFor`](../../../src/main/ai/provider/custom/imageTransport.ts)
-derives `{ id, endpoint, isSync }` from the effective protocol. The descriptor is
-typed backend routing data, not a user parameter, and contains no `mode`.
+projects `{ id, endpoint, isSync }` from the supplied effective protocol. The
+descriptor is typed backend routing data, not a user parameter, and contains
+no `mode`.
+
+Health checks materialize a probe request with catalog defaults and required
+inputs, then use the same validation and target binding. Preparation retains
+the effective capability for validating MIME when SDK inputs are materialized.
+URL-only protocols remain URL-only: unknown remote MIME does not trigger a
+preflight download. Unknown mask/MIME capability is not invented as support or rejection.
+
+[`resolveSdkImageConfig`](../../../src/main/ai/provider/imageSdk.ts) passes the
+prepared target to the shared connection builder. The target fixes the endpoint,
+configured SDK adapter and any image-specific executor/binding; configuration
+does not scan image operations or infer a protocol from a missing descriptor.
+Chat and embedding keep their normal connection builders, independent of an
+image-capability marker on the model.
+
+The [connection fingerprint](../../../src/main/ai/provider/imageConnection.ts)
+guards both direct preparation-to-execution and queued Jobs against changes to
+provider identity, authentication method, selected endpoint/adapter or wire
+model ID. Credentials are excluded so key selection and rotation still happen
+at execution. Jobs retain their persisted native binding and existing fingerprint
+format; their transport factory only pairs settings and constructs that binding.
 
 ### 3. Terminal encoding and dispatch
 
 [`executeImageRequest`](../../../src/main/ai/utils/executeImageRequest.ts)
-dispatches the prepared scheduling choice. The current branches partition
-canonical parameters independently; they do not both encode one request:
+dispatches the prepared scheduling choice. Canonical values survive until the
+terminal encoder:
 
 - The direct path uses [`buildSdkImageOptions`](../../../src/main/ai/provider/imageSdk.ts).
   `splitParamValues` and `AI_SDK_NATIVE_BINDINGS` map native options such as
@@ -171,17 +206,24 @@ canonical parameters independently; they do not both encode one request:
   forwarding or nested placement, and `wireName` supplies the default field
   spelling. Delivery uses `sdkConfig.providerOptionsKey`, the namespace the
   actual SDK model reads, not necessarily the provider ID.
-- The Job path currently calls `splitParamValues` before enqueueing. Its payload
-  carries the fixed native target, structured values and canonical
-  `providerParams`. The custom transport builds its vendor-specific envelope;
-  it must not read SDK wire spellings from this bag.
+- The Job payload carries the fixed native target and the complete `paramValues`
+  object. Job scheduling does not split native fields from vendor parameters.
+  Each transport consumes canonical names and builds its own protocol envelope.
+- Custom `ImageModelV3` adapters reconstruct canonical `paramValues` from SDK
+  options; they do not run another capability/operation resolver. MiniMax also
+  uses a transport, preserving its nine-image SDK batch limit.
 
 The generic wire encoder does not interpret `'auto'`. A terminal rule owns
 whether a value is sent or omitted: OpenAI `quality`, `background` and
 `moderation` retain literal `auto`; Google automatic aspect ratio and image
 resolution omit their individual `imageConfig` fields. Other explicitly set
 fields remain intact. The encoder still omits absent/empty contributions, not
-`0` or `false`. Broader terminal-encoding consolidation remains follow-up work.
+`0` or `false`.
+
+OpenAI SDK options use camelCase `outputFormat` and `outputCompression`; that SDK
+emits the snake_case HTTP fields. Gateway OpenAI image options belong under
+`providerOptions.openai`, not the `gateway` routing namespace. These are terminal
+namespace choices, not another capability vocabulary.
 
 OpenRouter has two distinct namespaces: SDK options go under `openrouter`, while
 vendor-specific controls are nested inside the HTTP body at
@@ -209,10 +251,27 @@ resumption does not imply Jobs automatically resume after restart. The direct
 path and Job path return persisted output files through `AiImageResult.files`,
 not raw data URLs across IPC.
 
-Output staging with complete failed-delivery compensation and painting
-association-before-response remain targets in the
-[execution and delivery contract](image-generation-contract.md#execution-and-delivery-invariants).
-This page does not claim those guarantees are implemented.
+[`stageImageResults`](../../../src/main/ai/utils/imageResults.ts) persists SDK
+data URLs without redownloading and downloads transport URLs through the existing
+proxy-aware resource path. New files start `delete_when_unreferenced`. Sequential
+creation ensures no started write remains outstanding when compensation begins.
+A nonempty downloaded subset can succeed; empty results, write failures and
+pre-delivery cancellation fail. Cleanup preserves the original error and only
+removes automatic internal files that still have no persistent reference.
+
+[`generatePainting`](../../../src/main/services/paintingGeneration.ts) checks
+the receipt before generation and delivers through a synchronous callback within
+AiService's request-abort lifetime. `PaintingService.completeGeneration` rechecks
+an active, matching, uncompleted receipt and atomically attaches the whole file
+set. Only then does IPC return. Renderer no longer downloads outputs or PATCHes
+output references after generation. A successful transaction wins a later abort;
+losing the IPC response does not remove the committed history entry.
+
+Generic manual callers atomically promote staged outputs immediately before
+handoff; their scratch inputs stay automatic. This does not establish durable
+chat ownership. Remote usage is recorded before local saving and survives a
+local failure. Restart recovery still abandons Jobs, with automatic files left
+to existing GC; no exactly-once or zero-orphan guarantee is made.
 
 ## Changing a model or parameter
 

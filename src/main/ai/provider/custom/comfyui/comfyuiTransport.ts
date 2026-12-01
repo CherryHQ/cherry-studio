@@ -215,7 +215,7 @@ class ComfyuiTransport implements TaskImageGenerationTransport<VendorBag> {
     }
     if (target) {
       graph[target.nodeId].inputs[target.input] = input.prompt ?? ''
-      applySeed(graph, input.seed, target.samplerId)
+      applySeed(graph, input.paramValues.seed, target.samplerId)
     } else {
       // Nothing in the graph says which node the run's seed belongs to, so the
       // whole run — the seed included — stays exactly as the workflow saved it.
