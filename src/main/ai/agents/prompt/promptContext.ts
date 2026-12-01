@@ -136,6 +136,7 @@ export class PromptBuilder {
     hasUserInstructions = false,
     agentDataPath = workspacePath,
     agentName?: string | null,
+    configTool?: string,
     legacyFacts = true
   ): Promise<AgentPromptParts> {
     const contextParts: string[] = []
@@ -153,7 +154,7 @@ export class PromptBuilder {
     // Bootstrap detection: inject bootstrap instructions if not completed
     const needsBootstrap = await this.shouldRunBootstrap(agentDataPath, config)
     const bootstrap = needsBootstrap
-      ? `${buildBootstrapInstructions(hasUserInstructions, agentName)}\n\nDuring bootstrap, write persona and user-profile files at these exact absolute paths:\n- ${path.join(agentDataPath, 'SOUL.md')}\n- ${path.join(agentDataPath, 'USER.md')}`
+      ? `${buildBootstrapInstructions(hasUserInstructions, agentName, configTool)}\n\nDuring bootstrap, write persona and user-profile files at these exact absolute paths:\n- ${path.join(agentDataPath, 'SOUL.md')}\n- ${path.join(agentDataPath, 'USER.md')}`
       : undefined
     if (bootstrap) {
       contextParts.push(bootstrap)

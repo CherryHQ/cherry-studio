@@ -24,6 +24,12 @@ describe('local agent model search', () => {
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
       return this.hasAttribute('data-index') ? 42 : 320
     })
+    const getRect = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.matches('[data-slot="scroll-area-viewport"], .dynamic-virtual-list')
+        ? new DOMRect(0, 0, 400, 320)
+        : getRect.call(this)
+    })
   })
 
   afterEach(() => {

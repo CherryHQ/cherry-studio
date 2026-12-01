@@ -1,3 +1,4 @@
+import { mockDataApiService } from '@test-mocks/renderer/DataApiService'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { mockUseDataChange, mockUseInvalidateCache, mockUseMutation } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
@@ -12,6 +13,7 @@ import type * as RendererIpc from '@renderer/ipc'
 import type * as EventServiceModule from '@renderer/services/EventService'
 import { messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import type { ComposerChatTarget } from '@shared/ai/transport'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 import ChatContent from '../ChatContent'
@@ -1581,5 +1583,168 @@ describe('ChatContent', () => {
     // Waiting another frame here lets the initial scroll restoration overwrite the requested target.
     expect(mockEventEmit).toHaveBeenCalledWith('LOCATE_MESSAGE:target-message', true)
     expect(onLocateMessageHandled).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps up to 3 recent topics mounted in Activity slots and evicts the least-recently-used topic on the 4th', () => {
+    const makeTopic = (id: string) => ({
+      ...topic,
+      id
+    })
+
+    mockUseTopicMessages.mockImplementation((topicId?: string) => ({
+      uiMessages: [createUiMessage(`msg-${topicId ?? 'unknown'}`, 'assistant')],
+      siblingsMap: {},
+      isLoading: false,
+      isStale: false,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: `msg-${topicId ?? 'unknown'}`,
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn()
+    }))
+
+    const view = render(<ChatContent topic={makeTopic('topic-a')} />)
+    const getRenderedMessageIds = () =>
+      Array.from(view.container.querySelectorAll('[data-testid="messages"]')).map((node) => ({
+        text: node.textContent,
+        hidden: (node as HTMLElement).style.display === 'none'
+      }))
+
+    expect(getRenderedMessageIds()).toEqual([{ text: 'msg-topic-a', hidden: false }])
+
+    view.rerender(<ChatContent topic={makeTopic('topic-b')} />)
+    expect(getRenderedMessageIds()).toEqual([
+      { text: 'msg-topic-a', hidden: true },
+      { text: 'msg-topic-b', hidden: false }
+    ])
+
+    // Switch back to topic-a to promote it as MRU; sibling DOM order must remain stable
+    view.rerender(<ChatContent topic={makeTopic('topic-a')} />)
+    expect(getRenderedMessageIds()).toEqual([
+      { text: 'msg-topic-a', hidden: false },
+      { text: 'msg-topic-b', hidden: true }
+    ])
+
+    view.rerender(<ChatContent topic={makeTopic('topic-c')} />)
+    expect(getRenderedMessageIds()).toEqual([
+      { text: 'msg-topic-a', hidden: true },
+      { text: 'msg-topic-b', hidden: true },
+      { text: 'msg-topic-c', hidden: false }
+    ])
+
+    // 4th distinct topic evicts LRU (topic-b) while preserving topic-a and topic-c
+    view.rerender(<ChatContent topic={makeTopic('topic-d')} />)
+    expect(getRenderedMessageIds()).toEqual([
+      { text: 'msg-topic-a', hidden: true },
+      { text: 'msg-topic-c', hidden: true },
+      { text: 'msg-topic-d', hidden: false }
+    ])
+  })
+
+  it('preserves warm slot messages while pagesBelongToTopic is false and updates live during background revalidation', () => {
+    const makeTopic = (id: string) => ({ ...topic, id })
+
+    mockUseTopicMessages.mockReturnValue({
+      uiMessages: [createUiMessage('msg-a-1', 'assistant')],
+      siblingsMap: {},
+      isLoading: false,
+      isStale: false,
+      pagesBelongToTopic: true,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: 'msg-a-1',
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn()
+    })
+    const view = render(<ChatContent topic={makeTopic('topic-a')} />)
+
+    mockUseTopicMessages.mockReturnValue({
+      uiMessages: [createUiMessage('msg-b-1', 'assistant')],
+      siblingsMap: {},
+      isLoading: false,
+      isStale: false,
+      pagesBelongToTopic: true,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: 'msg-b-1',
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn()
+    })
+    view.rerender(<ChatContent topic={makeTopic('topic-b')} />)
+
+    // Pass 1 on revisit: SWR still exposes topic-b's pages (`pagesBelongToTopic: false`).
+    mockUseTopicMessages.mockReturnValue({
+      uiMessages: [createUiMessage('msg-b-1', 'assistant')],
+      siblingsMap: {},
+      isLoading: true,
+      isStale: true,
+      pagesBelongToTopic: false,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: 'msg-b-1',
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn()
+    })
+    view.rerender(<ChatContent topic={makeTopic('topic-a')} />)
+
+    const getVisibleMessagesText = () =>
+      Array.from(view.container.querySelectorAll<HTMLElement>('[data-testid="messages"]'))
+        .filter((node) => node.style.display !== 'none')
+        .map((node) => node.textContent)
+    expect(getVisibleMessagesText()).toEqual(['msg-a-1'])
+
+    // Background SQLite revalidation (`isStale: true`, `pagesBelongToTopic: true`) must render live updates.
+    mockUseTopicMessages.mockReturnValue({
+      uiMessages: [createUiMessage('msg-a-1', 'assistant'), createUiMessage('msg-a-2', 'assistant')],
+      siblingsMap: {},
+      isLoading: false,
+      isStale: true,
+      pagesBelongToTopic: true,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: 'msg-a-2',
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn()
+    })
+    view.rerender(<ChatContent topic={makeTopic('topic-a')} />)
+    expect(getVisibleMessagesText()).toEqual(['msg-a-1,msg-a-2'])
+  })
+
+  it('evicts a warm inactive topic slot when /topics emits a membership deletion', async () => {
+    const makeTopic = (id: string) => ({ ...topic, id })
+    mockUseTopicMessages.mockImplementation((topicId?: string) => ({
+      uiMessages: [createUiMessage(`msg-${topicId ?? 'unknown'}`, 'assistant')],
+      siblingsMap: {},
+      isLoading: false,
+      isStale: false,
+      pagesBelongToTopic: true,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: `msg-${topicId ?? 'unknown'}`,
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn()
+    }))
+
+    const view = render(<ChatContent topic={makeTopic('topic-a')} />)
+    view.rerender(<ChatContent topic={makeTopic('topic-b')} />)
+    expect(view.container.querySelectorAll('[data-testid="messages"]')).toHaveLength(2)
+
+    mockDataApiService.get.mockImplementation(async (path: string) => {
+      if (path === '/topics/topic-a') {
+        throw DataApiErrorFactory.notFound('Topic', 'topic-a')
+      }
+      return { id: 'topic-b' } as never
+    })
+
+    const topicsListener = mockUseDataChange.mock.calls.findLast(([endpoint]) => endpoint === '/topics')?.[1]
+    expect(topicsListener).toBeDefined()
+    await act(async () => {
+      topicsListener?.([{ endpoint: '/topics', kind: 'membership' }])
+    })
+
+    await waitFor(() => {
+      const slots = Array.from(view.container.querySelectorAll<HTMLElement>('[data-testid="messages"]'))
+      expect(slots.map((node) => node.textContent)).toEqual(['msg-topic-b'])
+    })
   })
 })

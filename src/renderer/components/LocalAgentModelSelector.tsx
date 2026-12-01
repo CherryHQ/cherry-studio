@@ -124,7 +124,12 @@ export function LocalAgentModelSelector({
       if (!visible.length) continue
       rows.push({ type: 'group', key, label })
       for (const { key, label, model } of visible) {
-        const item = { key, label, model, restriction: sourceRestrictions?.[model?.source ?? 'native'] }
+        const item = {
+          key,
+          label,
+          model,
+          restriction: model?.restriction ?? sourceRestrictions?.[model?.source ?? 'native']
+        }
         optionIndexes.set(item.key, rows.length)
         rows.push({ ...item, type: 'option' })
         if (!disabled && !item.restriction) items.push(item)

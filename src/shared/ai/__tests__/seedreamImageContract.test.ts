@@ -50,7 +50,7 @@ describe('Seedream image contract', () => {
       imageResolution: 'custom',
       customSize_width: 960,
       customSize_height: 960,
-      addWatermark: false,
+      addWatermark: true,
       numImages: 4,
       sequentialImageGeneration: 'auto',
       maxImages: 4,
@@ -62,14 +62,14 @@ describe('Seedream image contract', () => {
       size: '960x960',
       outputFormat: 'jpeg',
       background: 'auto',
-      addWatermark: false
+      addWatermark: true
     })
     expect(input.numImages).toBe(4)
     expect(sanitizeSeedreamImageParams({})).toEqual({
       imageResolution: '1K',
       outputFormat: 'jpeg',
       background: 'auto',
-      addWatermark: true
+      addWatermark: false
     })
   })
 })

@@ -1,4 +1,5 @@
 import fs from 'fs/promises'
+import { isUtf8 } from 'node:buffer'
 import path from 'path'
 
 import type { CallToolResult } from '@modelcontextprotocol/server'
@@ -16,7 +17,7 @@ export const EditToolSchema = z.object({
 
 // Tool definition with detailed description
 export const editToolDefinition = {
-  description: `Replace an exact string in a workspace file. Read it first; old_string must be unique unless replace_all.`,
+  description: `Replace an exact string in a UTF-8 workspace text file. Read it first; old_string must be unique unless replace_all.`,
   inputSchema: EditToolSchema
 }
 
@@ -62,7 +63,7 @@ export async function handleEditTool(args: z.infer<typeof EditToolSchema>, baseD
   }
 
   // Read current content
-  const content = await fs.readFile(validPath, 'utf-8')
+  const bytes = await fs.readFile(validPath)
 
   // Handle special case: old_string is empty (create file with content)
   if (oldString === '') {
@@ -81,7 +82,10 @@ export async function handleEditTool(args: z.infer<typeof EditToolSchema>, baseD
     }
   }
 
-  // Perform the replacement with fuzzy matching
+  if (!isUtf8(bytes) || bytes.includes(0)) {
+    throw new Error(`Cannot partially edit ${filePath}: expected UTF-8 text without NUL bytes.`)
+  }
+  const content = bytes.toString('utf8')
   const newContent = replaceWithFuzzyMatch(content, oldString, newString, replaceAll)
 
   // Write the modified content
