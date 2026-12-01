@@ -1,3 +1,4 @@
+import { format } from 'jsonc-parser'
 import { Check, ChevronsLeft, Copy } from 'lucide-react'
 import type { FC } from 'react'
 import { useMemo, useState } from 'react'
@@ -240,6 +241,23 @@ function formatDate(timestamp: number | null): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${date.getMilliseconds().toString().padStart(3, '0')}`
 }
 
+function formatJsonString(data: string): string {
+  JSON.parse(data)
+  const source = data.replace(/\r\n?/g, '\n')
+  const edits = format(source, undefined, { tabSize: 2, insertSpaces: true, eol: '\n' })
+  if (edits.length === 0) return source
+
+  // Formatter edits are ordered and disjoint, so one pass avoids repeated string copies.
+  const parts: string[] = []
+  let cursor = 0
+  for (const edit of edits) {
+    parts.push(source.slice(cursor, edit.offset), edit.content)
+    cursor = edit.offset + edit.length
+  }
+  parts.push(source.slice(cursor))
+  return parts.join('')
+}
+
 /** Formatted tab payload. `content` is always the FULL text; the caller slices the preview. */
 export interface FormattedTabData {
   content: string
@@ -272,7 +290,7 @@ export function formatTabData(node: TraceNode, tabs: SpanTab[], activeTab: strin
   }
   if (typeof data === 'string' && (data.startsWith('{') || data.startsWith('['))) {
     try {
-      formatted = JSON.stringify(JSON.parse(data), null, 2)
+      formatted = formatJsonString(data)
       contentLanguage = 'json'
     } catch {
       // Not JSON; render the raw string as text.

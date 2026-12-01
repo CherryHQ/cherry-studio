@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loggerService } from '@logger'
 import { toast } from '@renderer/services/toast'
 
-import SpanDetail, { formatTabData, SPAN_DETAIL_PREVIEW_CHARS } from '../SpanDetail'
+import SpanDetail, { formatTabData, SPAN_DETAIL_LARGE_CONTENT_CHARS, SPAN_DETAIL_PREVIEW_CHARS } from '../SpanDetail'
 import type { TraceNode } from '../traceNode'
 
 const mocks = vi.hoisted(() => ({
@@ -167,13 +167,14 @@ describe('SpanDetail copy', () => {
 
   it('copies output, HTTP header, and raw content from the active tab without sharing success state', async () => {
     const user = setupUser()
+    const expectedOutput = '{\n  "recordId": 9007199254740993,\n  "status": "ready"\n}'
     render(
       <SpanDetail
         node={node({
           attributes: {
             tags: 'HTTP',
             inputs: 'request body',
-            outputs: 'response body',
+            outputs: '{"recordId":9007199254740993,"status":"ready"}',
             'http.request.headers': { authorization: '***' }
           }
         })}
@@ -182,8 +183,12 @@ describe('SpanDetail copy', () => {
     )
 
     await user.click(screen.getByRole('tab', { name: 'trace.outputs' }))
+    const viewer = screen.getByTestId('code-viewer')
+    expect(viewer.textContent).toBe(expectedOutput)
+    expect(viewer).toHaveAttribute('data-language', 'json')
+
     await user.click(screen.getByRole('button', { name: 'common.copy' }))
-    expect(mocks.writeText).toHaveBeenLastCalledWith('response body')
+    expect(mocks.writeText).toHaveBeenLastCalledWith(expectedOutput)
 
     await user.click(screen.getByRole('tab', { name: 'trace.requestHeaders' }))
 
@@ -243,6 +248,29 @@ describe('SpanDetail copy', () => {
   })
 })
 
+describe('formatTabData JSON strings', () => {
+  it('formats JSON whitespace while preserving literals, duplicate keys, and key order', () => {
+    const raw =
+      '{\r\n"id":9007199254740993,"id":-9007199254740993,"z":1e25,"2":"two","1":"one",\r"text":"a  b\\/\\u003c\\r\\n"}'
+    const expected =
+      '{\n  "id": 9007199254740993,\n  "id": -9007199254740993,\n  "z": 1e25,\n  "2": "two",\n  "1": "one",\n  "text": "a  b\\/\\u003c\\r\\n"\n}'
+    const result = formatTabData(node({}), [{ value: 'outputs', label: 'outputs', data: raw }], 'outputs')
+
+    expect(result.content).toBe(expected)
+    expect(result.contentLanguage).toBe('json')
+    expect(result.isLarge).toBe(false)
+  })
+
+  it('preserves the original CRLF in invalid JSON', () => {
+    const raw = '{\r\n  "recordId": 9007199254740993,\r\n}'
+    const result = formatTabData(node({}), [{ value: 'outputs', label: 'outputs', data: raw }], 'outputs')
+
+    expect(result.content).toBe(raw)
+    expect(result.contentLanguage).toBe('text')
+    expect(result.isLarge).toBe(false)
+  })
+})
+
 describe('formatTabData large-payload guard (issue #19564)', () => {
   it('flags payloads above the threshold as large', () => {
     const big = 'x'.repeat(150_000)
@@ -275,6 +303,23 @@ describe('formatTabData large-payload guard (issue #19564)', () => {
     expect(result.isLarge).toBe(true)
     expect(result.content).toBe(minifiedJson)
     expect(result.contentLanguage).toBe('json')
+  })
+
+  it('flags JSON at the threshold as large after formatting expands it', () => {
+    const prefix = '{"recordId":9007199254740993,"data":"'
+    const suffix = '"}'
+    const padding = 'x'.repeat(SPAN_DETAIL_LARGE_CONTENT_CHARS - prefix.length - suffix.length)
+    const raw = prefix + padding + suffix
+    expect(raw.length).toBe(SPAN_DETAIL_LARGE_CONTENT_CHARS)
+
+    const result = formatTabData(node({}), [{ value: 'outputs', label: 'outputs', data: raw }], 'outputs')
+
+    expect(result.isLarge).toBe(true)
+    expect(result.contentLanguage).toBe('json')
+    expect(result.fullLength).toBe(result.content.length)
+    expect(result.fullLength).toBeGreaterThan(SPAN_DETAIL_LARGE_CONTENT_CHARS)
+    expect(result.content.startsWith('{\n  "recordId": 9007199254740993,\n  "data": "')).toBe(true)
+    expect(result.content.endsWith('"\n}')).toBe(true)
   })
 
   it('never throws on circular payloads', () => {
