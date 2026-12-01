@@ -11,6 +11,7 @@ import {
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { AgentSessionMessageTreeSeeder } from '@data/db/seeding/seeders/AgentSessionMessageTreeSeeder'
 import { agentSessionMessageService as service } from '@data/services/AgentSessionMessageService'
+import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode'
 
 // Catch lost branches, orphaned descendants, and output retargeted by a later UI selection.
 describe('Agent message tree', () => {
@@ -403,5 +404,68 @@ describe('Agent message tree', () => {
     new AgentSessionMessageTreeSeeder().run(dbh.db)
     expect(dbh.db.select().from(messages).all()).toEqual(rows)
     expect(dbh.db.select().from(sessions).where(eq(sessions.id, sessionId)).get()).toEqual(session)
+  })
+
+  it('names the session, message, and duplicate partId as a local error when part IDs collide', () => {
+    const messageId = crypto.randomUUID()
+    const duplicatePartId = 'dup-part-id'
+    let caught: unknown
+    try {
+      service.saveMessage({
+        sessionId,
+        partIds: [duplicatePartId, duplicatePartId],
+        message: {
+          id: messageId,
+          role: 'assistant',
+          status: 'success',
+          data: {
+            parts: [
+              { type: 'text', text: 'first' },
+              { type: 'text', text: 'second' }
+            ]
+          }
+        }
+      })
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(Error)
+    const err = caught as Error & { errorSource?: string }
+    expect(err.message).toContain('Agent session message part IDs must be unique')
+    expect(err.message).toContain(sessionId)
+    expect(err.message).toContain(messageId)
+    expect(err.message).toContain(duplicatePartId)
+    expect(err.errorSource).toBe('local')
+  })
+
+  it('does not duplicate a stored data part ID when replaceMessageParts updates that part ID in place', () => {
+    const context = prepareClaudeBranch(sessionId, '/work')
+    const partId = crypto.randomUUID()
+    const saved = service.saveMessage({
+      sessionId,
+      partIds: [partId],
+      message: {
+        role: 'assistant',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'data-error',
+              id: 'old-id',
+              data: { name: 'Error', message: 'old', stack: null }
+            }
+          ]
+        }
+      }
+    })
+    const updated = service.replaceMessageParts(
+      sessionId,
+      saved.id,
+      [{ type: 'data-error', id: 'new-id', data: { name: 'Error', message: 'new', stack: null } }],
+      { contextId: context.id, root: { version: 3, sources: {}, removed: [] } },
+      [partId]
+    )
+    expect(updated.data.parts).toHaveLength(1)
+    expect(service.getSessionMessage(sessionId, saved.id, { deferToolOutputs: true }).partIds).toEqual([partId])
   })
 })

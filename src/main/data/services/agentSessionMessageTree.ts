@@ -16,6 +16,7 @@ import type { DbOrTx } from '@data/db/types'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { createLocalError } from '@shared/utils/localError'
 
 import { messageProvenanceSql } from './importedSessionHistory'
 
@@ -150,8 +151,15 @@ export function writeAgentSessionMessagePartsTx(
     }
     ids = stored
   } else ids = order
-  const seqById = new Map(ids.map((id, seq) => [id, seq]))
-  if (seqById.size !== ids.length) throw new Error('Agent session message part IDs must be unique')
+  const seqById = new Map<string, number>()
+  for (const [seq, id] of ids.entries()) {
+    if (seqById.has(id)) {
+      throw createLocalError(
+        `Agent session message part IDs must be unique in session "${sessionId}", message "${messageId}", part "${id}"`
+      )
+    }
+    seqById.set(id, seq)
+  }
   let textChanged = [...parts.values()].some((part) => part.type === 'text')
   const removed = existing.filter((row) => !seqById.has(row.id))
   const moved = existing.filter((row) => seqById.has(row.id) && seqById.get(row.id) !== row.seq)
@@ -183,7 +191,11 @@ export function writeAgentSessionMessagePartsTx(
   let lastPos = 0
   for (const [id, part] of parts) {
     const seq = seqById.get(id)
-    if (seq === undefined) throw new Error('Agent session message part is outside the message order')
+    if (seq === undefined) {
+      throw createLocalError(
+        `Agent session message part is outside the message order in session "${sessionId}", message "${messageId}", part "${id}"`
+      )
+    }
     const stored = existingById.get(id)
     const pos = stored?.pos ?? positions?.get(id)
     if (stored?.pos == null && pos !== undefined) lastPos = Math.max(lastPos, pos)
@@ -210,7 +222,11 @@ export function writeAgentSessionMessagePartsTx(
         )
       })
       .run()
-    if (!result.changes && !stored) throw new Error('Agent session message part ID belongs to a different message')
+    if (!result.changes && !stored) {
+      throw createLocalError(
+        `Agent session message part ID belongs to a different message in session "${sessionId}", message "${messageId}", part "${id}"`
+      )
+    }
   }
   if (lastPos > 0) advanceAgentSessionPositionTx(db, sessionId, lastPos)
   if (!textChanged) return
@@ -247,7 +263,11 @@ export function replaceAgentSessionMessagePartsTx(
   }
 ): void {
   const { parts, partIds = parts.map(() => uuidv7()) } = input
-  if (partIds.length !== parts.length) throw new Error('Agent session message part IDs must parallel its parts')
+  if (partIds.length !== parts.length) {
+    throw createLocalError(
+      `Agent session message part IDs must parallel its parts in session "${input.sessionId}", message "${input.messageId}"`
+    )
+  }
   writeAgentSessionMessagePartsTx(db, {
     ...input,
     order: partIds,

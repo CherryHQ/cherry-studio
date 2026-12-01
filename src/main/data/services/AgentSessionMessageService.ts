@@ -4273,19 +4273,22 @@ export class AgentSessionMessageService {
 
       const updatedAt = Date.now()
       const storedIds = partIds && readAgentSessionMessagePartIdsTx(tx, messageId)
+      const incomingIds = partIds && new Set(partIds)
       const retained = projection
-        ? (existingRow.data.parts ?? []).flatMap((part, index) =>
-            isDataUIPart(part) &&
-            !parts?.some((native) => isDataUIPart(native) && native.type === part.type && native.id === part.id)
-              ? [{ part, id: storedIds?.[index] }]
+        ? (existingRow.data.parts ?? []).flatMap((part, index) => {
+            const storedId = storedIds?.[index]
+            return isDataUIPart(part) &&
+              (!storedId || !incomingIds?.has(storedId)) &&
+              !parts?.some((native) => isDataUIPart(native) && native.type === part.type && native.id === part.id)
+              ? [{ part, id: storedId ?? uuidv7() }]
               : []
-          )
+          })
         : []
       const data = {
         ...existingRow.data,
         parts: projection ? [...(parts ?? []), ...retained.map((item) => item.part)] : parts
       }
-      const nextPartIds = partIds && [...partIds, ...retained.map((item) => item.id!)]
+      const nextPartIds = partIds && [...partIds, ...retained.map((item) => item.id)]
       const { storedData, offloaded, retainedToolCallIds, hasDeferredInput } = this.extractMessageToolOutputs(
         sessionId,
         messageId,

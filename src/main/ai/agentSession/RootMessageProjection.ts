@@ -136,14 +136,24 @@ export class RootMessageProjection {
     })
     const byId = new Map(body.map((slot) => [slot.partId, slot]))
     const extras = new Set(body)
+    const claimed = new Set<string>()
     for (const id of ids) {
       const range = this.sources.get(id)!
-      if ('entries' in range) continue
-      const entries =
+      if ('entries' in range) {
+        for (const entry of range.entries) claimed.add(entry.partId)
+        continue
+      }
+      const candidates =
         'partIds' in range
-          ? range.partIds.flatMap((id) => byId.get(id) ?? [])
+          ? range.partIds.flatMap((partId) => byId.get(partId) ?? [])
           : body.slice(range.offset, range.offset + range.count)
-      for (const entry of entries) extras.delete(entry)
+      const entries: SourcePart[] = []
+      for (const entry of candidates) {
+        if (claimed.has(entry.partId)) continue
+        claimed.add(entry.partId)
+        extras.delete(entry)
+        entries.push(entry)
+      }
       this.sources.set(id, { messageId, entries })
     }
     this.extras.set(messageId, [...extras])
@@ -180,7 +190,10 @@ export class RootMessageProjection {
       }
       const first = old[0]
       const previous = old.flatMap((key) => this.activeSource(key)!.entries)
-      const merged = { messageId: owner, entries: this.sourceEntries(owner, previous, message.parts) }
+      const merged = {
+        messageId: owner,
+        entries: this.sourceEntries(owner, previous, message.parts, new Set(old))
+      }
       const ordered = [...this.sources].flatMap(([key, value]) =>
         key === first ? [[id, merged] as const] : old.includes(key) ? [] : [[key, value] as const]
       )
@@ -226,7 +239,7 @@ export class RootMessageProjection {
       if (!owner || !this.restoreReply(owner)) continue
       if (!this.extras.has(owner)) this.extras.set(owner, [])
       const before = this.activeSource(message.id)?.entries
-      const entries = this.sourceEntries(owner, before, message.parts)
+      const entries = this.sourceEntries(owner, before, message.parts, new Set([message.id]))
       if (before?.length !== entries.length || entries.some((part, index) => part !== before[index])) changed.add(owner)
       this.sources.set(message.id, { messageId: owner, entries })
       for (const part of message.parts) {
@@ -304,7 +317,14 @@ export class RootMessageProjection {
     return changes.map(({ edit, part }) => {
       const entry = entries[edit.part]
       const toolId = isToolUIPart(part) ? part.toolCallId : undefined
-      const known = entry ?? (toolId ? this.toolIds.get(toolId)?.identity : undefined)
+      const knownTool = toolId ? this.toolIds.get(toolId) : undefined
+      const reusableTool =
+        knownTool &&
+        knownTool.messageId === messageId &&
+        !this.usedReplyPartIds(messageId).has(knownTool.identity.partId)
+          ? knownTool.identity
+          : undefined
+      const known = entry ?? reusableTool
       const { identity, placement } = this.admit(messageId, known)
       const { partId } = identity
       if (placement && toolId) this.toolIds.set(toolId, { messageId, identity })
@@ -337,7 +357,10 @@ export class RootMessageProjection {
         case 'put': {
           const value = this.decorate(part)
           if (value.type === 'text' || value.type === 'reasoning') throw new Error('Invalid non-text part')
-          if (isToolUIPart(value) && value.state.startsWith('output-')) this.pendingTools.delete(value.toolCallId)
+          if (isToolUIPart(value)) {
+            if (value.state.startsWith('output-')) this.pendingTools.delete(value.toolCallId)
+            this.removeExtraPart(messageId, partId, value.toolCallId)
+          }
           patch = {
             archiveMessageId: messageId,
             partId,
@@ -451,9 +474,12 @@ export class RootMessageProjection {
     if (!sources.length && !this.extras.has(messageId)) return undefined
     const slots = sources.flatMap((source) => source.entries)
     const read = this.sourcePartReader(messageId)
+    const seen = new Set<string>()
     const project = (entry: SourcePart, decorate: (part: Part) => Part): ExecutionPart[] => {
+      if (seen.has(entry.partId)) return []
       const part = read(entry)
       if (!part) return []
+      seen.add(entry.partId)
       const payload = decorate(part)
       if (entry.value.kind === 'stored' && isDeepStrictEqual(part, payload)) this.committedValues.add(payload)
       return [{ partId: entry.partId, pos: entry.pos, payload }]
@@ -465,6 +491,33 @@ export class RootMessageProjection {
     const parts = [...entries, ...extras]
     parts.push(...this.pendingParts(messageId, parts))
     return orderAgentTimelineParts(parts, () => messages.getStoredMessagePartFacts(this.sessionId, messageId))
+  }
+
+  private usedReplyPartIds(messageId: string, excludeSourceIds?: ReadonlySet<string>): Set<string> {
+    const used = new Set<string>()
+    for (const id of this.replySources.get(messageId) ?? []) {
+      if (excludeSourceIds?.has(id)) continue
+      const source = this.sources.get(id)
+      if (source && 'entries' in source) {
+        for (const entry of source.entries) used.add(entry.partId)
+      }
+    }
+    return used
+  }
+
+  private removeExtraPart(messageId: string, partId: string, toolCallId?: string): void {
+    const extras = this.extras.get(messageId)
+    if (!extras?.length) return
+    this.extras.set(
+      messageId,
+      extras.filter((slot) => {
+        const matches =
+          slot.partId === partId || (toolCallId !== undefined && sourcePartFacts(slot).toolCallId === toolCallId)
+        if (!matches) return true
+        if (this.liveParts.get(slot.partId) === slot) this.liveParts.delete(slot.partId)
+        return false
+      })
+    )
   }
 
   private sourcePartReader(messageId: string): (slot: SourcePart) => Part | undefined {
@@ -493,37 +546,72 @@ export class RootMessageProjection {
   private sourceEntries(
     messageId: string,
     previous: readonly SourcePart[] | undefined,
-    parts: readonly Part[]
+    parts: readonly Part[],
+    excludeSourceIds?: ReadonlySet<string>
   ): SourcePart[] {
-    let dataIds: Map<string, PartIdentity> | undefined
+    let dataIds: Map<string, PartIdentity[]> | undefined
+    let previousToolIds: Map<string, PartIdentity[]> | undefined
     const known = new Map(previous?.map((slot) => [slot.partId, slot]))
+    const claimed = this.usedReplyPartIds(messageId, excludeSourceIds)
     const read = this.sourcePartReader(messageId)
+    const claimNext = (queue: PartIdentity[] | undefined): PartIdentity | undefined => {
+      while (queue?.length) {
+        const candidate = queue.shift()!
+        if (!claimed.has(candidate.partId)) return candidate
+      }
+      return undefined
+    }
     const accept = (identity: PartIdentity, payload: Part): SourcePart => {
-      const slot = known.get(identity.partId)
-      known.delete(identity.partId)
+      const unique = claimed.has(identity.partId) ? this.newIdentity() : identity
+      claimed.add(unique.partId)
+      const slot = known.get(unique.partId)
+      known.delete(unique.partId)
       if (slot) {
         const before = read(slot)
         if (before === payload || (slot.value.kind === 'stored' && isDeepStrictEqual(before, payload))) return slot
       }
-      return this.ownPart(identity, payload)
+      return this.ownPart(unique, payload)
     }
     const entries = parts.map((part, index) => {
-      if (isToolUIPart(part)) return accept(this.toolIdentity(messageId, part.toolCallId), part)
+      if (isToolUIPart(part)) {
+        if (!previousToolIds) {
+          previousToolIds = new Map()
+          for (const entry of previous ?? []) {
+            const { toolCallId } = sourcePartFacts(entry)
+            if (toolCallId !== undefined) {
+              const queue = previousToolIds.get(toolCallId) ?? []
+              queue.push(entry)
+              previousToolIds.set(toolCallId, queue)
+            }
+          }
+        }
+        const reused = claimNext(previousToolIds.get(part.toolCallId))
+        return accept(reused ?? this.toolIdentity(messageId, part.toolCallId, claimed), part)
+      }
       if (isDataUIPart(part) && part.id !== undefined) {
         if (!dataIds) {
           dataIds = new Map()
           for (const entry of previous ?? []) {
             const { type, dataId } = sourcePartFacts(entry)
-            if (dataId !== undefined) dataIds.set(JSON.stringify([type, dataId]), entry)
+            if (dataId !== undefined) {
+              const key = JSON.stringify([type, dataId])
+              const queue = dataIds.get(key) ?? []
+              queue.push(entry)
+              dataIds.set(key, queue)
+            }
           }
         }
-        const identity = dataIds.get(JSON.stringify([part.type, part.id])) ?? this.newIdentity()
+        const identity = claimNext(dataIds.get(JSON.stringify([part.type, part.id]))) ?? this.newIdentity()
         return accept(identity, part)
       }
       const before = previous?.[index]
       const facts = before && sourcePartFacts(before)
       return accept(
-        before && facts?.type === part.type && !facts.toolCallId && facts.dataId === undefined
+        before &&
+          !claimed.has(before.partId) &&
+          facts?.type === part.type &&
+          !facts.toolCallId &&
+          facts.dataId === undefined
           ? before
           : this.newIdentity(),
         part
@@ -543,9 +631,9 @@ export class RootMessageProjection {
     return { identity, placement: { messageId, pos: identity.pos } }
   }
 
-  private toolIdentity(messageId: string, toolCallId: string): PartIdentity {
+  private toolIdentity(messageId: string, toolCallId: string, claimed?: ReadonlySet<string>): PartIdentity {
     const known = this.toolIds.get(toolCallId)
-    if (known) return known.identity
+    if (known && known.messageId === messageId && !claimed?.has(known.identity.partId)) return known.identity
     const identity = this.newIdentity()
     this.toolIds.set(toolCallId, { messageId, identity })
     return identity
@@ -553,6 +641,7 @@ export class RootMessageProjection {
 
   private pendingParts(messageId: string, sources: readonly ExecutionPart[]): ExecutionPart[] {
     const entries: ExecutionPart[] = []
+    const existingIds = new Set(sources.map(({ partId }) => partId))
     for (const [toolCallId, pending] of this.pendingTools) {
       if (
         pending.messageId !== messageId ||
@@ -560,9 +649,16 @@ export class RootMessageProjection {
         (!pending.approvalId && !this.retiredToolApprovals.has(toolCallId))
       )
         continue
-      if (sources.some(({ payload }) => isToolUIPart(payload) && payload.toolCallId === toolCallId)) continue
+      const identity = this.toolIds.get(toolCallId)?.identity
+      if (
+        !identity ||
+        existingIds.has(identity.partId) ||
+        sources.some(({ payload }) => isToolUIPart(payload) && payload.toolCallId === toolCallId)
+      )
+        continue
+      existingIds.add(identity.partId)
       entries.push({
-        ...this.toolIds.get(toolCallId)!.identity,
+        ...identity,
         payload: this.decorate({
           type: 'dynamic-tool',
           toolCallId,
