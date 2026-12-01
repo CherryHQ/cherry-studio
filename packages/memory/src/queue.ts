@@ -18,8 +18,10 @@ export interface ExtractionProgress {
   settledAt: number
   settledIds: string[]
   recent?: TurnRef[]
+  previewReceipts?: TurnRef[]
   budgetSkipped?: string[]
   preparedMembers?: string[]
+  preparedBudgetSkipped?: string[]
   members?: string[]
   end?: string
   retryAt: number
@@ -108,6 +110,7 @@ export class ExtractionQueue {
         s.generation++
         delete s.members
         delete s.end
+        delete s.preparedBudgetSkipped
         delete s.preparedMembers
         delete s.intent
       }
@@ -140,7 +143,10 @@ export class ExtractionQueue {
     })
   }
   admissions(key: string) {
-    return this.change(key, (s) => ({ generation: s.generation, turns: [...(s.recent ?? []), ...s.pending] }))
+    return this.change(key, (s) => ({
+      generation: s.generation,
+      turns: [...(s.previewReceipts ?? s.recent ?? []), ...s.pending]
+    }))
   }
 
   skipEndpoint(key: string, generation: number, end: string) {
@@ -166,16 +172,18 @@ export class ExtractionQueue {
     generation: number,
     sourceHash: string,
     intent: NonNullable<ExtractionProgress['intent']>,
-    processed?: ReadonlySet<string>
+    processed?: ReadonlySet<string>,
+    valid?: ReadonlySet<string>
   ) {
     return this.change(key, (s) => {
       if (s.generation !== generation) throw Error('Extraction invalidated')
       s.sourceHash = sourceHash
       s.preparedMembers = processed && s.members?.filter((id) => processed.has(id))
+      s.preparedBudgetSkipped = s.members?.filter((id) => valid?.has(id) && !processed?.has(id))
       s.intent = intent
     })
   }
-  finish(key: string, generation: number, end: string, processed?: ReadonlySet<string>) {
+  finish(key: string, generation: number, end: string, processed?: ReadonlySet<string>, valid?: ReadonlySet<string>) {
     return this.change(key, (s) => {
       if (s.generation !== generation || s.end !== end) throw Error('Extraction invalidated')
       const members = s.members ?? []
@@ -183,7 +191,12 @@ export class ExtractionQueue {
       const completed = s.pending.filter((t) => covered.includes(t.userId))
       if (!completed.length) throw Error('Empty extraction batch')
       const settled = s.pending.filter((t) => members.includes(t.userId))
-      s.budgetSkipped = members.filter((id) => !covered.includes(id))
+      const skipped = processed
+        ? members.filter((id) => valid?.has(id) && !processed.has(id))
+        : (s.preparedBudgetSkipped ?? [])
+      s.budgetSkipped = skipped
+      const admitted = settled.filter((turn) => covered.includes(turn.userId) || skipped.includes(turn.userId))
+      s.previewReceipts = [...(s.previewReceipts ?? s.recent ?? []), ...admitted].slice(-8)
       s.pending = s.pending.filter((t) => !members.includes(t.userId))
       s.recent = [...(s.recent ?? []), ...completed].slice(-8)
       const last = settled[settled.length - 1].createdAt
@@ -197,6 +210,7 @@ export class ExtractionQueue {
       s.retryAt = 0
       delete s.members
       delete s.end
+      delete s.preparedBudgetSkipped
       delete s.preparedMembers
       delete s.intent
     })
@@ -212,10 +226,13 @@ export class ExtractionQueue {
     return this.change(key, (s) => {
       s.generation++
       s.recent = []
+      s.previewReceipts = []
+      s.budgetSkipped = []
       s.pending = []
       s.submitted = {}
       delete s.members
       delete s.end
+      delete s.preparedBudgetSkipped
       delete s.preparedMembers
       delete s.intent
       s.attempts = 0
