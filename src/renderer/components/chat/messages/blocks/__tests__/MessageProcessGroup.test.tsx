@@ -53,7 +53,8 @@ describe('MessageProcessGroup', () => {
     expect(screen.getByText('Cancelled tool detail')).toBeVisible()
   })
 
-  it('updates only the active header while elapsed time advances', () => {
+  it('updates elapsed time at each whole second after the request starts', () => {
+    vi.advanceTimersByTime(600)
     const renderHistory = vi.fn(() => <div>Process history</div>)
     const message = {
       id: 'message-1',
@@ -72,11 +73,14 @@ describe('MessageProcessGroup', () => {
 
     expect(screen.getByTestId('process-header')).toHaveTextContent('0 seconds')
 
-    act(() => {
-      vi.advanceTimersByTime(3000)
-    })
+    void act(() => vi.advanceTimersByTime(399))
+    expect(screen.getByTestId('process-header')).toHaveTextContent('0 seconds')
 
-    expect(screen.getByTestId('process-header')).toHaveTextContent('3 seconds')
+    void act(() => vi.advanceTimersByTime(1))
+    expect(screen.getByTestId('process-header')).toHaveTextContent('1 seconds')
+
+    void act(() => vi.advanceTimersByTime(1000))
+    expect(screen.getByTestId('process-header')).toHaveTextContent('2 seconds')
   })
 
   it('excludes overlapping approval waits from the completed processing time', () => {
