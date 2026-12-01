@@ -258,10 +258,13 @@ export async function executeCommand(
     let outputLimitError: Error | undefined
     let timeoutId: ReturnType<typeof setTimeout> | undefined
 
-    const collectOutput = (chunk: unknown): string | null => {
+    const stdoutDecoder = new StringDecoder('utf8')
+    const stderrDecoder = new StringDecoder('utf8')
+
+    const collectOutput = (chunk: Buffer | string, decoder: StringDecoder): string | null => {
       if (outputLimitError) return null
-      const text = String(chunk)
-      const chunkBytes = Buffer.isBuffer(chunk) ? chunk.byteLength : Buffer.byteLength(text)
+      const text = typeof chunk === 'string' ? chunk : decoder.write(chunk)
+      const chunkBytes = typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.byteLength
       const nextOutputBytes = outputBytes + chunkBytes
       if (options?.maxOutputBytes !== undefined && nextOutputBytes > options.maxOutputBytes) {
         outputLimitError = new CommandOutputLimitError(options.maxOutputBytes)
@@ -273,12 +276,12 @@ export async function executeCommand(
       return text
     }
 
-    child.stdout?.on('data', (chunk) => {
-      stdout += collectOutput(chunk) ?? ''
+    child.stdout?.on('data', (chunk: Buffer | string) => {
+      stdout += collectOutput(chunk, stdoutDecoder) ?? ''
     })
 
-    child.stderr?.on('data', (chunk) => {
-      stderr += collectOutput(chunk) ?? ''
+    child.stderr?.on('data', (chunk: Buffer | string) => {
+      stderr += collectOutput(chunk, stderrDecoder) ?? ''
     })
 
     if (options?.timeout) {
