@@ -31,7 +31,11 @@ export function joinMarkdownMessages(messages: string[]): string {
   if (messages.filter((text) => numericDefinition.test(text)).length < 2) return messages.join(separator)
 
   const sections = messages.map(readSection)
-  const reserved = new Set(sections.flatMap(({ definitions }) => [...definitions.keys()]))
+  // Introducing a definition for an unresolved [^N] would turn existing prose into a link.
+  const reserved = new Set<string>()
+  for (const text of messages) {
+    for (const [, label] of text.matchAll(/\[\^(\d+)\]/g)) reserved.add(label)
+  }
   const variants = new Map<string, Map<string, string>>()
   let nextNumber = 1
 

@@ -651,14 +651,16 @@ describe('ExportService', () => {
         ])
       const north = reply('North', 'a1b2c3d4-1', 'https://example.org/north')
       const south = reply('South', 'b5c6d7e8-1', 'https://example.org/south')
-      const other = createExportView([{ type: 'text', text: 'Margin note[^2].\n\n[^2]: Original note.' }], 'user')
+      const userText = 'Margin note[^2]. Undefined marker [^3].\n\n[^2]: Original note.'
+      const other = createExportView([{ type: 'text', text: userText }], 'user')
       const markdown = await messagesToMarkdown(withPriorCitationParts([north, south, other]))
 
       expect(markdown).toContain('North results. [^1] Literal: `[^1]`.')
       expect(markdown).toContain('[^1]: [North](https://example.org/north)')
-      expect(markdown).toContain('South results. [^3] Literal: `[^1]`.')
-      expect(markdown).toContain('[^3]: [South](https://example.org/south)')
-      expect(markdown).toContain('Margin note[^2].\n\n[^2]: Original note.')
+      expect(markdown).toContain('South results. [^4] Literal: `[^1]`.')
+      expect(markdown).toContain('[^4]: [South](https://example.org/south)')
+      expect(markdown).toContain(userText)
+      expect(markdown).not.toContain('[^3]:')
     })
 
     it('should resolve tool-part [cite:id] markers and list their sources', async () => {
