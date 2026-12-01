@@ -240,7 +240,7 @@ function ChatComposerContextUsage({ usage }: { usage?: ChatContextUsageSource | 
         <ContextUsageSummary
           title={label}
           emptyLabel={t('common.none')}
-          data={{ usedTokens: usage.contextTokens, maxTokens, percentage, modelName: model.name, estimated: true }}
+          data={{ usedTokens: usage.contextTokens, maxTokens, percentage, modelName: model.name }}
         />
       }>
       <ContextUsageMeter label={label} percentage={percentage} />
@@ -971,7 +971,7 @@ const ChatComposerInner = ({
   // Snapshot of what the last in-place scope switch restored. Restored-but-untouched
   // content already lives in the cache; writing it back would push a stale memory-tier
   // snapshot over another window's newer shared draft and refresh its expiry.
-  const restoredDraftRef = useRef<{ scopeKey: string; serialized: string } | null>(null)
+  const restoredDraftRef = useRef<{ scopeKey: string; serialized: string | null } | null>(null)
   useEffect(() => {
     if (activeDraftScopeKeyRef.current !== draftCacheScopeKey) return
     if (isInputHistoryActive || !isKnowledgeBaseDraftHydrated || !isMentionedModelDraftHydrated) return
@@ -995,7 +995,14 @@ const ChatComposerInner = ({
     }
     const restored = restoredDraftRef.current
     if (restored && restored.scopeKey === draftCacheScopeKey) {
-      if (restored.serialized === JSON.stringify(payload)) return
+      const serialized = JSON.stringify(payload)
+      if (restored.serialized === null) {
+        // First run after the restore: adopt the editor's settled representation as the
+        // baseline. Restoration alone must never take the ordinary edit-write path.
+        restored.serialized = serialized
+        return
+      }
+      if (restored.serialized === serialized) return
       restoredDraftRef.current = null
     }
     writeChatDraftCache(draftCacheScopeKey, payload, { owner: draftOwnerRef.current })
@@ -1063,17 +1070,12 @@ const ChatComposerInner = ({
     // another window's write, the stale revision stays paired with it so onlyIfOwned
     // cleanup is rejected instead of erasing the newer shared draft.
     draftOwnerRef.current = createChatDraftOwner(nextScopeKey, nextDraft)
-    restoredDraftRef.current = {
-      scopeKey: nextScopeKey,
-      serialized: JSON.stringify({
-        text: nextDraft.text,
-        tokens: nextDraft.tokens,
-        files: nextDraft.files,
-        knowledgeBaseIds: nextDraft.knowledgeBaseIds,
-        mentionedModelIds: nextDraft.mentionedModelIds,
-        modelMultiSelectMode: nextDraft.modelMultiSelectMode
-      })
-    }
+    // Baseline is captured lazily from the editor's POST-RESTORE representation (first
+    // persistence-effect run below), not from the cache-read snapshot: the editor can
+    // normalize restored content (e.g. folding a quote's trailing space into a
+    // restoredTextSuffix), and comparing against the pre-restore snapshot would treat
+    // that normalization as an edit and write the stale restore over a newer shared draft.
+    restoredDraftRef.current = { scopeKey: nextScopeKey, serialized: null }
     resetKnowledgeBaseDraftScope(nextDraft.knowledgeBaseIds)
     mentionedModelDraftRef.current = {
       mentionedModelIds: [...nextDraft.mentionedModelIds],

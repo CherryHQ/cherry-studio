@@ -1,33 +1,25 @@
 import * as numfmt from 'numfmt'
 
-/**
- * numfmt wrapper: renders numbers, dates, and booleans as display text using Excel number formats.
- * Date inputs are converted to Excel serials before calling numfmt. Formatting failures fall back to String(raw).
- *
- * Note 1: numfmt.format types require pattern to be a string, not optional, but both docs and runtime treat a missing
- * pattern as General. Passing numFmt ?? 'General' satisfies type checking and behaves like passing undefined.
- * Note 2: numfmt dateToSerial/dateFromSerial only implement the 1900 date system, with no public date1904 option.
- * Inputs here are always JS Date values already parsed by ExcelJS as absolute instants. ExcelJS uses
- * workbook.properties.date1904 during read to convert 1904-system source serials into the correct Date.
- * Therefore converting Date back to serial only needs the 1900-system serial for that real date so numfmt can render
- * it using its native 1900 convention. No second date1904 offset is needed. The `date1904` parameter stays in the
- * signature so callers pass the date system explicitly. If a future path passes raw date serial numbers instead of
- * Date objects, such as direct formula-engine date serial output, apply the offset on that path:
- * 1904-system serial = 1900-system serial - 1462.
- */
+/** Reverse ExcelJS's epoch conversion, including serials below 61 that represent short durations. */
+export function dateToExcelSerial(date: Date, date1904 = false): number {
+  const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30)
+  return (date.getTime() - epoch) / 86_400_000
+}
 
-/** JS Date read from UTC components, matching ExcelJS Date semantics, -> 1900-system Excel serial. */
-export function dateToExcelSerial(date: Date): number {
-  return (
-    numfmt.dateToSerial([
-      date.getUTCFullYear(),
-      date.getUTCMonth() + 1,
-      date.getUTCDate(),
-      date.getUTCHours(),
-      date.getUTCMinutes(),
-      date.getUTCSeconds()
-    ]) ?? 0
-  )
+function selectFormatSection(pattern: string, serial: number): string | undefined {
+  if (!/;|\[[<=>]/.test(pattern)) return pattern
+
+  const sections = [{ condition: '', format: '' }]
+  for (const token of numfmt.tokenize(pattern)) {
+    const section = sections[sections.length - 1]
+    if (token.type === numfmt.tokenTypes.BREAK) sections.push({ condition: '', format: '' })
+    else if (token.type === numfmt.tokenTypes.CONDITION) section.condition += token.raw
+    else section.format += token.raw
+  }
+  // Ask numfmt to select the section on the original serial, before shifting any calendar date.
+  const selector = sections.map(({ condition, format }, index) => `${condition}${format}"section${index}"`).join(';')
+  const match = /section(\d+)$/.exec(numfmt.format(selector, serial))
+  return match ? sections[Number(match[1])].format : undefined
 }
 
 /** Fixed Date.prototype.toISOString() shape with milliseconds and Z; the only accepted string date path. */
@@ -35,19 +27,9 @@ const ISO_DATE_STRING_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
 
 export function formatCellValue(raw: unknown, numFmt: string | undefined, date1904: boolean): string {
   const pattern = numFmt ?? 'General'
-  void date1904
 
   if (raw === null || raw === undefined) {
     return ''
-  }
-
-  if (raw instanceof Date) {
-    const serial = dateToExcelSerial(raw)
-    try {
-      return numfmt.format(pattern, serial, { throws: true })
-    } catch {
-      return String(raw)
-    }
   }
 
   // ISO-shaped dates may arrive as strings, such as formula result backfill. parseWorkbook stores Date raw values as
@@ -56,12 +38,25 @@ export function formatCellValue(raw: unknown, numFmt: string | undefined, date19
   if (typeof raw === 'string' && numFmt && numfmt.isDateFormat(numFmt) && ISO_DATE_STRING_RE.test(raw)) {
     const parsed = new Date(raw)
     if (!Number.isNaN(parsed.getTime())) {
-      const serial = dateToExcelSerial(parsed)
-      try {
-        return numfmt.format(pattern, serial, { throws: true })
-      } catch {
-        return String(raw)
+      raw = parsed
+    }
+  }
+
+  if (raw instanceof Date) {
+    try {
+      const serial = dateToExcelSerial(raw, date1904)
+      if (!date1904) return numfmt.format(pattern, serial, { throws: true })
+
+      // Only calendar fields need numfmt's 1900 origin. Elapsed time uses the original day count.
+      const section = selectFormatSection(pattern, serial)
+      if (section === '' && pattern) return ''
+      if (section) {
+        const { year, month, day } = numfmt.getFormatDateInfo(section)
+        if (year || month || day) return numfmt.format(section, dateToExcelSerial(raw), { throws: true })
       }
+      return numfmt.format(serial >= 0 ? (section ?? pattern) : pattern, serial, { throws: true })
+    } catch {
+      return String(raw)
     }
   }
 

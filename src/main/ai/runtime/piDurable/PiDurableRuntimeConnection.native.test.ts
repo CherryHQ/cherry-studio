@@ -199,7 +199,7 @@ const APPROVAL_WAIT = { timeout: 10_000 } as const
 const CHILD_WAIT = { timeout: 10_000 } as const
 
 describe('desktop Pi Durable connection', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ wal: true })
   let directory: string
   let input: AgentRuntimeConnectInput
   let snapshot: PiConnectionSnapshot
@@ -1744,6 +1744,7 @@ describe('desktop Pi Durable connection', () => {
 
   it.runIf(process.platform === 'win32')(
     'runs PowerShell file commands with Unicode paths and preserves the configured PATH',
+    { tags: ['native/windows'] },
     async () => {
       const binDirectory = join(directory, 'test bin')
       mkdirSync(binDirectory)
@@ -3115,45 +3116,67 @@ describe('desktop Pi Durable connection', () => {
     expect(events.filter((event) => event.type === 'error')).toEqual([])
   })
 
-  // Overflow requires over 100 persisted inputs, which exceeds the default budget on Windows CI.
-  it(
-    'resynchronizes the root projection after an observation overflow without ending the turn',
-    { timeout: 60_000 },
-    async () => {
-      const held = gate()
-      script = respondingModel((call) => {
-        const last = JSON.stringify(call.messages.findLast((entry) => entry.role === 'user'))
-        const queued = /queued-(\d+)/.exec(last)
-        return queued ? assistantReply(`answer-${queued[1]} `) : held.wait(assistantReply('first '))
-      })
-      const { connection, events } = await connect()
-      await connection.send({ message: message('first') })
-      await held.reached
-      // A consumer that falls behind is what makes Durable replace its backlog with a gap.
-      const observe = connection['onObservation'].bind(connection)
-      const gaps: string[] = []
-      let release!: () => void
-      const released = new Promise<void>((resolve) => (release = resolve))
-      connection['onObservation'] = async (batch: DurableObservation) => {
-        for (const event of batch.events) if (event.type === 'gap') gaps.push(event.reason)
-        await released
-        return observe(batch)
+  it('resynchronizes the root projection after an observation overflow without ending the turn', async () => {
+    const held = gate()
+    const observer = gate()
+    script = respondingModel((call) => {
+      const last = JSON.stringify(call.messages.findLast((entry) => entry.role === 'user'))
+      const queued = /queued-(\d+)/.exec(last)
+      return queued ? assistantReply(`answer-${queued[1]} `) : held.wait(assistantReply('first '))
+    })
+    const { connection, events } = await connect()
+    await connection.send({ message: message('first') })
+    await held.reached
+    const observe = connection['onObservation'].bind(connection)
+    const delivered: DurableObservation['events'][number][] = []
+    connection['onObservation'] = async (batch) => {
+      await observer.wait(undefined)
+      delivered.push(...batch.events)
+      observe(batch)
+    }
+    const queued = [message('queued-0'), message('queued-1')]
+    const rootFeed = Promise.withResolvers<ThreadFeed>()
+    const publish = ThreadFeed.prototype.publish
+    const publisher = vi.spyOn(ThreadFeed.prototype, 'publish').mockImplementation(function (this: ThreadFeed, event) {
+      const result = publish.call(this, event)
+      if (event.type === 'input.changed' && event.input.inputId === queued[0].id) rootFeed.resolve(this)
+      return result
+    })
+    try {
+      for (const user of queued) {
+        await expect(submitBusy(connection, 'followUp', user)).resolves.toMatchObject({ status: 'acknowledged' })
       }
-      // Each queued input is one observation; the backlog limit is 100.
-      const queued = Array.from({ length: 120 }, (_, index) => message(`queued-${index}`))
-      await Promise.all(queued.map((user) => submitBusy(connection, 'followUp', user)))
-      release()
-      await expect.poll(() => gaps).toContain('overflow')
+      await observer.reached
+      const feed = await rootFeed.promise
+      const { activity } = feed.snapshot
+      // Fill the real observation buffer without persisting unrelated inputs.
+      for (let index = 0; index < 101; index++) feed.publish({ type: 'activity.changed', activity })
+      observer.open()
+      await expect
+        .poll(() => delivered)
+        .toEqual(
+          expect.arrayContaining([
+            { type: 'gap', reason: 'overflow' },
+            expect.objectContaining({
+              type: 'snapshot',
+              inputs: expect.arrayContaining(queued.map(({ id }) => expect.objectContaining({ inputId: id })))
+            })
+          ])
+        )
+      expect(events.some(({ type }) => type === 'turn-complete')).toBe(false)
       held.open()
 
-      await expect.poll(() => text(events), { timeout: 10_000 }).toContain('answer-1 ')
-      // Answering every queued input only adds runtime; Stop withdraws the rest.
+      await expect.poll(() => text(events), CHILD_WAIT).toContain('answer-1 ')
       await connection.interrupt()
-      await done(events)
+      await done(events, CHILD_WAIT.timeout)
       expect(text(events)).toContain('first answer-0 answer-1 ')
       expect(events.filter((event) => event.type === 'error')).toEqual([])
+    } finally {
+      observer.open()
+      held.open()
+      publisher.mockRestore()
     }
-  )
+  })
 
   it('keeps the turn and the access when the Durable backend reports a diagnostic', async () => {
     const held = gate()

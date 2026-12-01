@@ -360,7 +360,6 @@ export function readChatDraftCache(topicId: string): ChatComposerDraftCache {
   }
 
   // After a window reload the memory tier is empty; rehydrate it from the persisted mirror.
-  const emptyRevision = readDraftRevision(topicId)
   const persisted = readPersistedChatDraft(topicId)
   if (persisted) {
     const remaining = persisted.expiresAt - Date.now()
@@ -377,8 +376,12 @@ export function readChatDraftCache(topicId: string): ChatComposerDraftCache {
     return persisted.value
   }
 
+  // No snapshot anywhere: pair the empty fallback with NO revision, never the current one.
+  // The current revision belongs to whichever window last wrote; adopting it here would let
+  // this window's onlyIfOwned cleanup pass during another window's write gap (revision set,
+  // entry not yet committed) and delete that window's newer unsent draft.
   const empty = { ...EMPTY_DRAFT_CACHE }
-  snapshotRevisions.set(empty, emptyRevision)
+  snapshotRevisions.set(empty, null)
   return empty
 }
 
