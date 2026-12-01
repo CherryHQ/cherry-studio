@@ -26,11 +26,15 @@ export function createProviderStateReplayMiddleware({
   responsesOptionsKey,
   filterCurrentTurn
 }: ProviderStateReplay): LanguageModelMiddleware {
-  const stamp = <T extends { type: string }>(part: T, store?: boolean): T => {
+  const stamp = <T extends { type: string }>(
+    part: T,
+    store?: boolean,
+    options?: { bound?: boolean; plainRequired?: boolean; capturePlain?: boolean }
+  ): T => {
     const metadata = 'providerMetadata' in part ? (part.providerMetadata as SharedV3ProviderMetadata) : undefined
-    const bound = hasState(metadata)
-    if (!bound && !(capturePlainReasoning && (part.type === 'reasoning' || part.type === 'reasoning-start')))
-      return part
+    const bound = options?.bound === true || hasState(metadata)
+    const plainRequired = options?.plainRequired === true && !bound
+    if (!bound && !options?.capturePlain && !plainRequired) return part
     return {
       ...part,
       providerMetadata: {
@@ -38,7 +42,8 @@ export function createProviderStateReplayMiddleware({
         cherry: {
           ...metadata?.cherry,
           replayRouteId: routeId,
-          replayRequiresRoute: bound || requirePlainReasoning === true,
+          replayRequiresRoute: bound || plainRequired,
+          ...(plainRequired && { replayPlainReasoning: true }),
           ...(store !== undefined && { responsesStore: store })
         }
       }
@@ -50,17 +55,64 @@ export function createProviderStateReplayMiddleware({
     wrapGenerate: async ({ doGenerate, params }) => {
       const result = await doGenerate()
       const store = responsesOptionsKey ? params.providerOptions?.[responsesOptionsKey]?.store !== false : undefined
-      return { ...result, content: result.content.map((part) => stamp(part, store)) }
+      return {
+        ...result,
+        content: result.content.map((part) =>
+          stamp(part, store, {
+            plainRequired: requirePlainReasoning === true && part.type === 'reasoning' && part.text.length > 0,
+            capturePlain: capturePlainReasoning === true && part.type === 'reasoning'
+          })
+        )
+      }
     },
     wrapStream: async ({ doStream, params }) => {
       const result = await doStream()
       const store = responsesOptionsKey ? params.providerOptions?.[responsesOptionsKey]?.store !== false : undefined
+      const nonEmptyReasoning = new Set<string>()
+      const boundReasoning = new Set<string>()
       return {
         ...result,
         stream: result.stream.pipeThrough(
           new TransformStream<LanguageModelV3StreamPart, LanguageModelV3StreamPart>({
             transform(part, controller) {
-              controller.enqueue(part.type === 'finish' ? part : stamp(part, store))
+              if (part.type === 'finish') {
+                controller.enqueue(part)
+                return
+              }
+              if (part.type === 'reasoning-start') {
+                if (hasState(part.providerMetadata)) boundReasoning.add(part.id)
+                controller.enqueue(stamp(part, store, { capturePlain: capturePlainReasoning === true }))
+                return
+              }
+              if (part.type === 'reasoning-delta') {
+                if (part.delta.length > 0) nonEmptyReasoning.add(part.id)
+                if (hasState(part.providerMetadata)) boundReasoning.add(part.id)
+                const hasMeta = part.providerMetadata !== undefined
+                controller.enqueue(
+                  stamp(part, store, {
+                    bound: hasMeta && boundReasoning.has(part.id),
+                    capturePlain: capturePlainReasoning === true && hasMeta
+                  })
+                )
+                return
+              }
+              if (part.type === 'reasoning-end') {
+                const wasBound = boundReasoning.has(part.id)
+                const hasText = nonEmptyReasoning.has(part.id)
+                boundReasoning.delete(part.id)
+                nonEmptyReasoning.delete(part.id)
+                const isBound = wasBound || hasState(part.providerMetadata)
+                const hasMeta = part.providerMetadata !== undefined
+                controller.enqueue(
+                  stamp(part, store, {
+                    bound: hasMeta && isBound,
+                    plainRequired: requirePlainReasoning === true && hasText && !isBound,
+                    capturePlain: capturePlainReasoning === true && hasMeta
+                  })
+                )
+                return
+              }
+              controller.enqueue(stamp(part, store))
             }
           })
         )

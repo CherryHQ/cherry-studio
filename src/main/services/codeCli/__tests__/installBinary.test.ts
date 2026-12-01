@@ -214,6 +214,7 @@ describe('system binary installation', () => {
     if (process.platform !== 'win32') expect((await exec(entry)).stdout).toBe('bzip-ready\n')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The archive fixture uses POSIX symlinks.
   it.skipIf(process.platform === 'win32')(
     'rejects tar symlinks without publishing files outside the bundle',
     async () => {
