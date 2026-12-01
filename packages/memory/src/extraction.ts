@@ -82,15 +82,7 @@ export async function extractContextCandidates(
   const retiredMemory = [...rawFiles.values()]
     .flatMap((text) => entriesIn(parseMemoryEntries(text)))
     .filter(isMemoryRevision)
-  existing = existing.map((file) => {
-    const parts = parseMemoryEntries(file.content ?? '')
-    return {
-      ...file,
-      content: entriesIn(parts).every(isMemoryRevision)
-        ? parts.filter((part): part is string => typeof part === 'string').join('')
-        : memoryModelView(rawFiles, file.path, 'current')
-    }
-  })
+  existing = existing.map((file) => ({ ...file, content: memoryModelView(rawFiles, file.path, 'current') }))
   const startedAt = Date.now()
   let candidates: z.infer<typeof MemoryCandidateSchema>[] = []
   const batches: { outcome: 'candidates' | 'no_eligible' | 'insufficient'; reason: string }[] = []
