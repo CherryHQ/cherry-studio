@@ -16,15 +16,18 @@ import { fileToDataUrl } from '../transportUtils'
 
 type MinimaxParams = Pick<VendorBag, 'addWatermark' | 'promptEnhancement' | 'outputFormat'>
 
-const responseSchema = z.object({
-  base_resp: z.object({ status_code: z.number().int(), status_msg: z.string().optional() }),
-  data: z
-    .object({
-      image_urls: z.array(z.string().min(1)).optional(),
-      image_base64: z.array(z.string().min(1)).optional()
-    })
-    .optional()
-})
+const responseSchema = z
+  .object({
+    base_resp: z.object({ status_code: z.number().int(), status_msg: z.string().nullish() }).passthrough(),
+    data: z
+      .object({
+        image_urls: z.array(z.string().min(1)).nullish(),
+        image_base64: z.array(z.string().min(1)).nullish()
+      })
+      .passthrough()
+      .nullish()
+  })
+  .passthrough()
 
 export function createMinimaxImageTransport(settings: {
   baseURL: string

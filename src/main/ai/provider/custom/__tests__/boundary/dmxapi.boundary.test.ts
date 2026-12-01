@@ -39,7 +39,11 @@ const cases = [
     path: '/v1/responses',
     response: { output: [{ type: 'message', content: [{ type: 'image', text: 'https://image.example/wan.png' }] }] },
     urls: ['https://image.example/wan.png'],
-    body: { model: 'wan2.6-t2i', input: { messages: [{ role: 'user', content: [{ text: 'a fox' }] }] } }
+    body: {
+      model: 'wan2.6-t2i',
+      input: { messages: [{ role: 'user', content: [{ text: 'a fox' }] }] },
+      parameters: { size: '1280*1280', n: 1 }
+    }
   }
 ]
 

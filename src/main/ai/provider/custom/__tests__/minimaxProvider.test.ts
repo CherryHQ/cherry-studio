@@ -1,3 +1,4 @@
+import { APICallError } from '@ai-sdk/provider'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createMinimaxProvider } from '../minimax/minimaxProvider'
@@ -168,5 +169,56 @@ describe('createMinimaxProvider', () => {
     expect(requests[0].headers.get('x-call')).toBe('kept')
     expect(result.warnings).toContainEqual({ type: 'unsupported', feature: 'mask' })
     expect(await requests[0].json()).not.toHaveProperty('mask')
+  })
+
+  it('surfaces MiniMax base_resp business errors when HTTP 200 returns data: null', async () => {
+    const provider = createMinimaxProvider({
+      apiKey: 'key',
+      fetch: async () =>
+        Response.json({
+          id: 'req-1',
+          data: null,
+          base_resp: { status_code: 1008, status_msg: 'insufficient balance' }
+        })
+    })
+    let error: unknown
+    try {
+      await provider.imageModel('image-01').doGenerate({
+        prompt: 'a fox',
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: {}
+      })
+    } catch (cause) {
+      error = cause
+    }
+    expect(APICallError.isInstance(error)).toBe(true)
+    expect(error).toMatchObject({ statusCode: 200, message: 'insufficient balance' })
+  })
+
+  it('parses URL output when sibling image_base64 field is null', async () => {
+    const provider = createMinimaxProvider({
+      apiKey: 'key',
+      fetch: async () =>
+        Response.json({
+          data: { image_urls: ['https://cdn.example.com/a.png'], image_base64: null },
+          base_resp: { status_code: 0, status_msg: 'success' }
+        })
+    })
+    const result = await provider.imageModel('image-01').doGenerate({
+      prompt: 'a fox',
+      n: 1,
+      size: undefined,
+      aspectRatio: undefined,
+      seed: undefined,
+      files: undefined,
+      mask: undefined,
+      providerOptions: {}
+    })
+    expect(result.images).toEqual(['https://cdn.example.com/a.png'])
   })
 })

@@ -116,4 +116,52 @@ describe('AihubmixFluxTransport', () => {
       ).rejects.toThrow()
     }
   })
+
+  it('completes synchronously when submit returns b64_json with bare mimeType and empty urls', async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      Response.json({
+        output: { b64_json: [{ bytesBase64: 'AQID', mimeType: 'jpg' }], urls: [] },
+        usage: null
+      })
+    )
+    const transport = createAihubmixFluxTransport({ ...settings, fetch })
+    await expect(transport.submit({ ...baseInput, prompt: 'a fox' })).resolves.toEqual({
+      kind: 'completed',
+      imageUrls: ['data:image/jpeg;base64,AQID']
+    })
+  })
+
+  it('completes synchronously when submit returns urls with null b64_json', async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      Response.json({
+        output: { b64_json: null, urls: ['https://img/a.png'] }
+      })
+    )
+    const transport = createAihubmixFluxTransport({ ...settings, fetch })
+    await expect(transport.submit({ ...baseInput, prompt: 'a fox' })).resolves.toEqual({
+      kind: 'completed',
+      imageUrls: ['https://img/a.png']
+    })
+  })
+
+  it('rejects empty sync submit output with neither urls nor b64_json', async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ output: { b64_json: [], urls: [] } }))
+    const transport = createAihubmixFluxTransport({ ...settings, fetch })
+    await expect(transport.submit({ ...baseInput, prompt: 'a fox' })).rejects.toThrow('Invalid JSON response')
+  })
+
+  it('treats Pending poll payload with null result and detail as pending', async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ status: 'Pending', result: null, detail: null }))
+    const transport = createAihubmixFluxTransport({ ...settings, fetch })
+    if (transport.task.kind !== 'supported') throw new Error('expected task transport')
+
+    await expect(
+      transport.task.query('task-1', {
+        signal: new AbortController().signal,
+        modelDescriptor: undefined,
+        headers: undefined,
+        paramValues: {}
+      })
+    ).resolves.toEqual({ kind: 'pending' })
+  })
 })
