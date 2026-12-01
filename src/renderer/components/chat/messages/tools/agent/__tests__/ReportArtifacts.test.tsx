@@ -6,12 +6,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import enUs from '@renderer/i18n/locales/en-us.json'
+import { ipcApi } from '@renderer/ipc'
 import { setInlineFilePathHomePath } from '@renderer/utils/filePath'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 
 import { MessageListProvider } from '../../../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListProviderValue } from '../../../types'
-import { getReportArtifactsViewModel, isReportArtifactsToolResponse, MessageReportArtifacts } from '../ReportArtifacts'
+import {
+  getLocalWrittenFilePaths,
+  getReportArtifactsViewModel,
+  isReportArtifactsToolResponse,
+  MessageReportArtifacts
+} from '../ReportArtifacts'
 
 // The global UI mock does not implement DropdownMenuTrigger's asChild contract,
 // so use the real menu primitives for these interaction tests.
@@ -38,6 +44,8 @@ const { externalOpenTargets, mockOpenTarget, mockUseExternalOpenTargets } = vi.h
     )
   }
 })
+
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn().mockResolvedValue(undefined) } }))
 
 vi.mock('@renderer/hooks/useExternalOpenTargets', () => ({
   useExternalOpenTargets: mockUseExternalOpenTargets
@@ -336,6 +344,36 @@ describe('MessageReportArtifacts', () => {
     })
   })
 
+  it('reveals an artifact while the external application list is still loading', async () => {
+    const user = userEvent.setup()
+    await mockUseExternalOpenTargets.withImplementation(
+      () => ({ data: undefined, error: undefined, targets: [], openTarget: mockOpenTarget }),
+      async () => {
+        renderWithProvider(
+          <MessageReportArtifacts
+            toolResponses={[
+              {
+                id: 'tool-call-1',
+                toolCallId: 'tool-call-1',
+                tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
+                status: 'done',
+                arguments: { artifacts: [{ path: '/workspace/report.md' }] }
+              }
+            ]}
+          />
+        )
+        await user.click(screen.getByRole('button', { name: 'Open with report.md' }))
+        await user.click(await screen.findByRole('menuitem', { name: 'Finder' }))
+        await waitFor(() => {
+          expect(ipcApi.request).toHaveBeenCalledWith('file.show_in_folder', {
+            kind: 'path',
+            path: '/workspace/report.md'
+          })
+        })
+      }
+    )
+  })
+
   it('runs artifact actions from the right-click context menu', async () => {
     const user = userEvent.setup()
     const copyText = vi.fn().mockResolvedValue(undefined)
@@ -372,7 +410,10 @@ describe('MessageReportArtifacts', () => {
 
     await waitFor(() => {
       expect(mockOpenTarget).toHaveBeenCalledWith('/workspace/dist/report.md', externalOpenTargets[0])
-      expect(mockOpenTarget).toHaveBeenCalledWith('/workspace/dist/report.md', externalOpenTargets[1])
+      expect(ipcApi.request).toHaveBeenCalledWith('file.show_in_folder', {
+        kind: 'path',
+        path: '/workspace/dist/report.md'
+      })
       expect(copyText).toHaveBeenCalledWith('/workspace/dist/report.md', { successMessage: 'Copied' })
     })
   })
@@ -432,4 +473,139 @@ it('keeps foreign artifact-named calls in the generic tool stream', () => {
       }
     })
   ).toBe(false)
+})
+
+describe('getLocalWrittenFilePaths', () => {
+  it('collects deduplicated completed written files across localAcpTool, ACP: Write, and Codex fileChange while skipping deletes and failures', () => {
+    const paths = getLocalWrittenFilePaths([
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'acp-edit',
+        toolName: 'Edit',
+        state: 'output-available',
+        input: {
+          localAcpTool: {
+            title: 'Edit HTML',
+            kind: 'edit',
+            status: 'completed',
+            locations: [{ path: 'out/pelican.html' }],
+            content: [{ type: 'diff', path: 'out/extra.css', newText: 'body{}' }]
+          }
+        },
+        output: {}
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'acp-write-dup',
+        toolName: 'ACP: Write',
+        state: 'output-available',
+        input: { path: 'out/pelican.html', content: '<html />' },
+        output: {}
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'acp-failed',
+        toolName: 'Edit',
+        state: 'output-available',
+        input: {
+          localAcpTool: {
+            title: 'Failed edit',
+            kind: 'edit',
+            status: 'failed',
+            locations: [{ path: 'out/failed.html' }]
+          }
+        },
+        output: {}
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'codex-fc',
+        toolName: 'fileChange',
+        state: 'output-available',
+        input: {
+          changes: [
+            { path: 'src/created.ts', kind: { type: 'add' } },
+            { path: 'src/deleted.ts', kind: { type: 'delete' } },
+            { path: 'src/removed.ts', kind: 'delete' },
+            { path: 'src/updated.ts', kind: 'update' }
+          ]
+        },
+        output: { status: 'completed' }
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'codex-declined',
+        toolName: 'fileChange',
+        state: 'output-available',
+        input: { changes: [{ path: 'src/declined.ts', kind: 'add' }] },
+        output: { status: 'declined' }
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'pending-write',
+        toolName: 'ACP: Write',
+        state: 'input-available',
+        input: { path: 'out/in-progress.html' }
+      }
+    ] as any)
+
+    expect(paths).toEqual(['out/extra.css', 'out/pelican.html', 'src/created.ts', 'src/updated.ts'])
+  })
+
+  it('extracts ACP rawInput fallback paths and local Claude Code writes while ignoring non-local or failed writes', () => {
+    const paths = getLocalWrittenFilePaths([
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'acp-raw-only',
+        toolName: 'Edit',
+        state: 'output-available',
+        input: {
+          localAcpTool: {
+            title: 'Edit HTML',
+            kind: 'edit',
+            status: 'completed',
+            rawInput: { TargetFile: 'out/raw-only.html' }
+          }
+        },
+        output: {}
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'claude-write',
+        toolName: 'Write',
+        state: 'output-available',
+        input: { file_path: 'claude/index.html', content: '<h1>hi</h1>' },
+        output: { ok: true },
+        callProviderMetadata: { cherry: { localAgentProtocol: 'claude' } }
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'claude-notebook',
+        toolName: 'NotebookEdit',
+        state: 'output-available',
+        input: { notebook_path: 'claude/analysis.ipynb' },
+        output: { ok: true },
+        providerMetadata: { cherry: { localAgentProtocol: 'claude' } }
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'claude-failed',
+        toolName: 'Write',
+        state: 'output-available',
+        input: { file_path: 'claude/failed.html' },
+        output: { isError: true },
+        callProviderMetadata: { cherry: { localAgentProtocol: 'claude' } }
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'non-local-write',
+        toolName: 'Write',
+        state: 'output-available',
+        input: { file_path: 'ignored/non-local.html' },
+        output: { ok: true }
+      }
+    ] as any)
+
+    expect(paths).toEqual(['out/raw-only.html', 'claude/index.html', 'claude/analysis.ipynb'])
+  })
 })

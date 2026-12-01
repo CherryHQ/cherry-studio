@@ -32,7 +32,7 @@ export function idleDriver(host: HostPorts): JobHandler {
     for (;;) {
       await ports.waits.untilIdle(thread)
       const inputs = gatherInputs(context, thread)
-      const decided = await step(context, thread, (facts) => decideAtIdle(facts, inputs))
+      const decided = await step(context, thread, (facts) => decideAtIdle(facts, inputs), true)
       const decision = decided.result
       if (decision.kind === 'done') {
         // A permission change can reuse this still-live job before its exit record advances the generation.

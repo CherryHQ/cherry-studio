@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { SerializedError } from '@renderer/types/error'
 
-import { classifyError, getLocalModelResolutionFailure } from '../errorClassifier'
+import { classifyError, getLocalModelResolutionFailure, isUnattributedClaudeCodeExit } from '../errorClassifier'
 import { serializeToastError } from '../errorToast'
 
 function makeError(overrides: Partial<SerializedError> = {}): SerializedError {
@@ -79,6 +79,32 @@ describe('classifyError', () => {
       })
       expect(error.message).toBe(message)
       expect(classifyError(makeError({ name: 'StreamError', message })).category).toBe('unknown')
+    }
+  )
+
+  it.each([
+    ['write', '{"path":"draft.md","content":"unfinished markdown'],
+    ['AskUserQuestion', '{"questions":[{"label":"connection reset']
+  ])('reports malformed %s arguments as a parse failure', (toolName, input) => {
+    const message = `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${input}`
+    const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
+
+    expect(classifyError(error)).toEqual({
+      category: 'parse',
+      i18nKey: 'error.diagnosis.parse',
+      navTarget: null
+    })
+  })
+
+  it.each(['[SQLITE_BUSY] database is locked', 'Local initialization failed — operation timed out'])(
+    'keeps local diagnostics out of provider and stream guidance (%s)',
+    (message) => {
+      const error = makeError({ errorSource: 'local', message, streamStage: 'response-stream' })
+      expect(classifyError(error)).toEqual({
+        category: 'unknown',
+        i18nKey: 'error.diagnosis.unknown',
+        navTarget: null
+      })
     }
   )
 
@@ -172,9 +198,27 @@ required service tier.`
     [Object.assign(new Error('Too many requests'), { status: 429 }), 'rate_limit'],
     [{ name: 'Error', message: 'Process exited', stack: null, claudeCodeExitCategory: 'proxy' }, 'proxy'],
     ['net::ERR_INTERNET_DISCONNECTED', 'network'],
+    ['DeepSeek Harness startup timed out', 'dsh'],
+    ['DeepSeek Harness Web UI is unavailable', 'dsh'],
+    ['DeepSeek Harness exited before it was ready (code 1, signal null)', 'dsh'],
+    ['DeepSeek Harness failed during startup', 'dsh'],
     ['Unexplained failure', 'unknown']
   ] as const)('preserves the diagnosis when a thrown value enters a toast (%s)', (error, category) => {
     expect(classifyError(serializeToastError(error)).category).toBe(category)
+  })
+  describe('DSH startup guidance boundaries', () => {
+    // Config-class DeepSeek Harness failures must NOT get retry/restart startup guidance. #21912
+    it.each([
+      'The selected DeepSeek Harness model is disabled',
+      'DeepSeek Harness is not installed',
+      'DeepSeek Harness startup was cancelled'
+    ])('does not misclassify config-class failure %s as a retryable startup failure', (text) => {
+      expect(classifyError({ name: 'Error', message: text, stack: null }).category).toBe('unknown')
+    })
+
+    it('keeps plain network timeouts on the network category', () => {
+      expect(classifyError({ name: 'Error', message: 'Request timed out', stack: null }).category).toBe('network')
+    })
   })
   it.each([
     ['auth', '/settings/provider?id=anthropic'],
@@ -203,6 +247,46 @@ required service tier.`
       'anthropic'
     )
     expect(result.category).toBe('rate_limit')
+  })
+
+  it('routes ACP local-agent Authentication required errors (without HTTP status or API key mention) to local_agent_auth', () => {
+    expect(classifyError(makeError({ message: 'Authentication required: Authentication is required.' }))).toEqual({
+      category: 'auth',
+      i18nKey: 'error.diagnosis.local_agent_auth',
+      navTarget: '/settings/provider'
+    })
+
+    // HTTP 401 or explicit API key mentions keep the standard auth diagnosis.
+    expect(classifyError(makeError({ message: 'Authentication required', statusCode: 401 }))).toMatchObject({
+      category: 'auth',
+      i18nKey: 'error.diagnosis.auth'
+    })
+    expect(
+      classifyError(makeError({ message: 'Authentication required', statusCode: undefined }), 'openai')
+    ).toMatchObject({ category: 'auth', i18nKey: 'error.diagnosis.auth' })
+  })
+
+  it('routes LOCAL_AGENT_HOST_REQUIRED errors (top-level or nested) to local_agent_host_required', () => {
+    expect(
+      classifyError(
+        makeError({
+          code: 'LOCAL_AGENT_HOST_REQUIRED',
+          message: 'ZCode requires ZCode Desktop / zcode CLI to be installed (or configured via ZCODE_BIN).'
+        })
+      )
+    ).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.local_agent_host_required',
+      navTarget: '/settings/provider'
+    })
+
+    expect(
+      classifyError(makeCopiedRetry('Agent host missing', [makeError({ code: 'LOCAL_AGENT_HOST_REQUIRED' })]))
+    ).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.local_agent_host_required',
+      navTarget: '/settings/provider'
+    })
   })
 
   it('returns unknown for undefined error', () => {
@@ -908,6 +992,8 @@ describe('getLocalModelResolutionFailure', () => {
 
   it.each([
     ["Model with id 'openai/gpt-test' not found", { modelId: 'openai/gpt-test' }],
+    ["Provider with id 'team's-relay' not found", { providerId: "team's-relay" }],
+    ["Provider with id 'team\nrelay' not found", { providerId: 'team\nrelay' }],
     ['Cannot resolve modelId: not-a-real-model', { modelId: 'not-a-real-model' }],
     ['Cannot resolve modelId="gpt-test" providerId="openai"', { providerId: 'openai', modelId: 'gpt-test' }],
     ['Cannot resolve modelId [gpt-test,other-model]', { modelId: 'gpt-test' }]
@@ -940,4 +1026,43 @@ it('uses the terminal structured quota identity ahead of copied retry text, pres
     makeApiCallAttempt({ statusCode: 429, message: 'Too Many Requests' })
   ])
   expect(classifyError(unmarkedTerminal).category).toBe('rate_limit')
+})
+
+describe('isUnattributedClaudeCodeExit', () => {
+  it.each([
+    ['POSIX code', { processExitCode: 134 }, true],
+    ['code 3 control', { processExitCode: 3 }, true],
+    ['Windows status', { processExitCode: 3221225785 }, true],
+    ['signal only', { processExitSignal: 'SIGABRT' }, true],
+    ['null code with signal', { processExitCode: null, processExitSignal: 'SIGABRT' }, true],
+    ['recognised category', { claudeCodeExitCategory: 'auth', processExitCode: 1 }, false],
+    ['invalid category', { claudeCodeExitCategory: 'future-category', processExitCode: 134 }, false],
+    ['missing reference', { diagnosticReference: undefined, processExitCode: 134 }, false],
+    ['empty reference', { diagnosticReference: '', processExitCode: 134 }, false],
+    ['blank reference', { diagnosticReference: ' \t ', processExitCode: 134 }, false],
+    ['code zero', { processExitCode: 0 }, false],
+    ['code zero with signal', { processExitCode: 0, processExitSignal: 'SIGABRT' }, false],
+    ['no exit status', {}, false],
+    ['blank signal', { processExitSignal: ' \t ' }, false],
+    ['string code', { processExitCode: '134' }, false],
+    ['string code with signal', { processExitCode: '134', processExitSignal: 'SIGABRT' }, false],
+    ['fractional code', { processExitCode: 1.5 }, false],
+    ['unsafe integer', { processExitCode: Number.MAX_SAFE_INTEGER + 1 }, false],
+    ['non-finite code', { processExitCode: Infinity }, false],
+    ['ordinary error mentioning 134', { claudeCodeExitCategory: undefined, message: 'Unmapped failure 134' }, false]
+  ] as const)('%s', (_case, fields, expected) => {
+    expect(
+      isUnattributedClaudeCodeExit(
+        makeError({
+          claudeCodeExitCategory: 'unknown',
+          diagnosticReference: 'diagnostic-ref',
+          ...fields
+        })
+      )
+    ).toBe(expected)
+  })
+
+  it('does not attribute an absent error', () => {
+    expect(isUnattributedClaudeCodeExit()).toBe(false)
+  })
 })

@@ -1,6 +1,7 @@
 import { estimateTokenCount } from 'tokenx'
 
 import type { KnowledgeChunkStrategy } from '@shared/data/types/knowledge'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 /**
  * A chunk of source text together with its code-unit offsets into that source.
@@ -148,6 +149,9 @@ export function splitTextWithOffsets(text: string, options: SplitOptions): TextC
       if (cutoff > cursor && cutoff <= endPos) {
         endPos = cutoff
       }
+      endPos = clampSurrogateBoundary(text, endPos)
+      // A one-code-unit budget must still consume the whole first character.
+      if (endPos === cursor) endPos += 2
     }
 
     const chunk = trimToChunk(text, cursor, endPos)
@@ -158,7 +162,7 @@ export function splitTextWithOffsets(text: string, options: SplitOptions): TextC
     if (endPos >= text.length) {
       break
     }
-    const nextCursor = endPos - overlapChars
+    const nextCursor = clampSurrogateBoundary(text, endPos - overlapChars)
     cursor = nextCursor > cursor ? nextCursor : endPos
   }
 
