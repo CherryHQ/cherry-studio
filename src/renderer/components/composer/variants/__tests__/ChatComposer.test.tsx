@@ -5794,6 +5794,111 @@ describe('ChatComposer', () => {
     }
   )
 
+  it.each([true, false])(
+    'isolates an in-flight retained edit from ordinary sends and edits in a switched-in topic (%s)',
+    async (accepted) => {
+      const file = {
+        fileTokenSourceId: 'queued-source',
+        name: 'queued.pdf',
+        origin_name: 'queued.pdf',
+        path: '/tmp/queued.pdf',
+        ext: '.pdf'
+      } as any
+      const fileToken = {
+        id: 'file:queued-source',
+        kind: 'file' as const,
+        label: 'queued.pdf',
+        payload: file,
+        index: 0,
+        textOffset: 0
+      }
+      const topicTwo = { ...topic, id: 'topic-2' }
+      await followupQueue.handle('ai.followups.enqueue', {
+        topicId: topic.id,
+        draft: { text: 'original attachment text', tokens: [fileToken] },
+        payload: {
+          text: 'original attachment text',
+          attachments: [file],
+          userMessageParts: [{ type: 'text', text: 'original attachment text' }]
+        }
+      })
+      await followupQueue.handle('ai.followups.enqueue', {
+        topicId: topicTwo.id,
+        draft: { text: 'topic 2 queued item', tokens: [] },
+        payload: { text: 'topic 2 queued item', userMessageParts: [{ type: 'text', text: 'topic 2 queued item' }] }
+      })
+      mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+        text: surfaceProps?.text ?? '',
+        tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+      }))
+      const acceptance = createDeferred<boolean>()
+      const onSend = vi.fn((text: string) =>
+        text === 'revised attachment text' ? acceptance.promise : Promise.resolve(true)
+      )
+      const view = render(<ChatComposer topic={topic} onSend={onSend} />)
+      const dock = () => (mocks.surfaceProps?.queueContent as any)?.props
+      const queued = dock().items[0]
+
+      await act(async () => {
+        dock().onEdit(queued.id)
+      })
+      await waitFor(() => expect(dock().items[0]).toMatchObject({ id: queued.id, editing: true }))
+
+      const prepareAttachment = createDeferred<void>()
+      ;(window.api.file.createInternalEntry as any).mockImplementationOnce(async () => {
+        await prepareAttachment.promise
+        return { id: 'fe-1', ext: 'pdf' }
+      })
+      let sendPromise!: Promise<void>
+      act(() => {
+        sendPromise = mocks.surfaceProps!.onSendDraft({
+          text: 'revised attachment text',
+          tokens: [fileToken]
+        }) as Promise<void>
+      })
+      await waitFor(() => expect(window.api.file.createInternalEntry).toHaveBeenCalled())
+
+      view.rerender(<ChatComposer topic={topicTwo} onSend={onSend} />)
+      const topic2Queued = dock().items[0]
+      await act(async () => {
+        await mocks.surfaceProps!.onSendDraft({ text: 'topic 2 ordinary send', tokens: [] })
+      })
+      await act(async () => {
+        dock().onEdit(topic2Queued.id)
+      })
+      await waitFor(() => expect(dock().items[0]).toMatchObject({ id: topic2Queued.id, editing: true }))
+
+      expect(
+        followupQueue.snapshot(topic.id)?.items?.[0],
+        'ordinary send and queued edit in topic 2 must not release or overwrite topic 1 retained lease'
+      ).toMatchObject({ id: queued.id, editing: true })
+
+      await act(async () => {
+        prepareAttachment.resolve(undefined)
+      })
+      await waitFor(() => expect(onSend).toHaveBeenCalledWith('revised attachment text', expect.anything()))
+      await act(async () => {
+        acceptance.resolve(accepted)
+        await sendPromise
+      })
+
+      const originalRow = followupQueue.snapshot(topic.id)?.items?.find((entry: any) => entry.id === queued.id)
+      if (accepted) {
+        expect(originalRow, 'accepted direct send must still consume topic 1 row').toBeUndefined()
+      } else {
+        expect(originalRow, 'failed direct send must still preserve and unlock topic 1 row').toMatchObject({
+          id: queued.id,
+          draft: { text: 'original attachment text' }
+        })
+        expect(originalRow).not.toMatchObject({ editing: true })
+      }
+      expect(
+        followupQueue.snapshot(topicTwo.id)?.items?.[0],
+        'settling topic 1 retained lease must not disturb topic 2 active edit'
+      ).toMatchObject({ id: topic2Queued.id, editing: true })
+    }
+  )
+
   it('routes a delayed ADD_CHAT_COMPOSER_IMAGE_REFERENCE attachment to the originating topic draft cache after switching topics', async () => {
     mocks.model = { ...model, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }
     const drafts = new Map<string, unknown>()

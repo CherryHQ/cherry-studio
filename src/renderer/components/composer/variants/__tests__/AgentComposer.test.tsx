@@ -4995,6 +4995,91 @@ describe('AgentComposer', () => {
     })
   })
 
+  it.each([true, false])(
+    'keeps an edited queued follow-up held across unmount until direct-send acceptance (%s)',
+    async (accepted) => {
+      const draftCacheKey = 'agent.composer_draft.session_feedback-session'
+      const drafts = new Map<string, unknown>([
+        [
+          draftCacheKey,
+          {
+            text: 'ordinary draft',
+            tokens: [],
+            files: [],
+            knowledgeBaseIds: [],
+            workspaceKey: '',
+            agentId: 'agent-1'
+          }
+        ]
+      ])
+      vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+      vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+        drafts.set(key, value)
+      })
+      const enqueued = await followupQueue.handle('ai.followups.enqueue', {
+        topicId: 'agent-session:feedback-session',
+        draft: { text: 'queued followup text', tokens: [] },
+        payload: {
+          text: 'queued followup text',
+          userMessageParts: [{ type: 'text', text: 'queued followup text' }]
+        }
+      })
+      const queuedItem = (enqueued as { handled: true; result: { id: string } }).result
+      const acceptance = createDeferred<boolean>()
+      mocks.sendMessage.mockImplementationOnce(() => acceptance.promise)
+      const view = render(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="feedback-session"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+
+      await act(async () => {
+        await getQueueDock().props.onEdit(queuedItem.id)
+      })
+      await waitFor(() => expect(getQueueDock().props.items[0]).toMatchObject({ id: queuedItem.id, editing: true }))
+
+      let sendPromise!: Promise<void>
+      act(() => {
+        sendPromise = mocks.surfaceProps!.onSendDraft({ text: 'revised followup text', tokens: [] }) as Promise<void>
+      })
+      await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalled())
+
+      view.unmount()
+      expect(
+        followupQueue.snapshot('agent-session:feedback-session')?.items?.[0],
+        'unmounting while direct send is in flight must retain the exact row lock'
+      ).toMatchObject({ id: queuedItem.id, editing: true })
+      expect(drafts.get(draftCacheKey), 'unmounting must keep the ordinary draft intact').toMatchObject({
+        text: 'ordinary draft'
+      })
+
+      await act(async () => {
+        acceptance.resolve(accepted)
+        await sendPromise
+      })
+
+      const row = followupQueue
+        .snapshot('agent-session:feedback-session')
+        ?.items?.find((entry: any) => entry.id === queuedItem.id)
+      if (accepted) {
+        expect(row, 'accepted direct send after unmount must consume the exact row').toBeUndefined()
+      } else {
+        expect(row, 'failed direct send after unmount must preserve the original queued content').toMatchObject({
+          id: queuedItem.id,
+          draft: { text: 'queued followup text' }
+        })
+        expect(row, 'failed direct send after unmount must release the edit lock').not.toMatchObject({
+          editing: true
+        })
+      }
+      expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'ordinary draft' })
+    }
+  )
+
   it('carries an edited launch draft across a workspace change instead of re-seeding the template', () => {
     const defaultProps = {
       agentId: 'agent-1',

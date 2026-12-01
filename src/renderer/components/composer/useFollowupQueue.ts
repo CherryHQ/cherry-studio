@@ -50,7 +50,8 @@ export interface FollowupQueueController {
   items: FollowupQueueItem[]
   enqueue: (
     draft: ComposerSerializedDraft,
-    payload: ComposerQueuedMessagePayload
+    payload: ComposerQueuedMessagePayload,
+    options?: { retainedEdit?: FollowupEditLease | null }
   ) => Promise<ComposerFollowupQueueItem | null>
   sendId: (id: string) => Promise<boolean>
   removeId: (id: string) => void
@@ -150,13 +151,15 @@ export function useFollowupQueue({
   const snapshot = useSharedCacheValue(COMPOSER_FOLLOWUPS_CACHE_KEY(scopeKey))
   const scopeKeyRef = useRef(scopeKey)
   scopeKeyRef.current = scopeKey
+  const latestSnapshotRef = useRef(snapshot)
+  latestSnapshotRef.current = snapshot
   const mountedRef = useRef(true)
-  const editingRef = useRef<{ scopeKey: string; item: FollowupQueueItem; retained?: boolean } | null>(null)
+  const editingRef = useRef<{ scopeKey: string; item: FollowupQueueItem } | null>(null)
+  const retainedEditsRef = useRef<Map<string, { scopeKey: string; item: FollowupQueueItem }>>(new Map())
   const items = useMemo(() => (snapshot?.items ?? []).map(materializeItem), [snapshot?.items])
 
   const clearEditing = useCallback((releaseMain: boolean) => {
     const editing = editingRef.current
-    if (editing?.retained) return
     editingRef.current = null
     if (releaseMain && editing) {
       void ipcApi
@@ -165,31 +168,46 @@ export function useFollowupQueue({
     }
   }, [])
 
-  const matchesLease = (lease: FollowupEditLease) => {
-    const editing = editingRef.current
-    return editing?.scopeKey === lease.scopeKey && editing.item.id === lease.id ? editing : null
-  }
-
-  const settleRetainedEdit = useCallback((lease: FollowupEditLease, resolution: 'restore' | 'release' | 'consume') => {
-    const editing = matchesLease(lease)
-    if (!editing?.retained) return
-    if (resolution === 'restore') {
-      editingRef.current = { ...editing, retained: false }
-      return
-    }
-    editingRef.current = null
-    void ipcApi
-      .request('ai.followups.release_edit', {
-        topicId: editing.scopeKey,
-        id: editing.item.id,
-        ...(resolution === 'consume' ? { consume: true } : {})
-      })
-      .catch(() => false)
-  }, [])
+  const settleRetainedEdit = useCallback(
+    (lease: FollowupEditLease, resolution: 'restore' | 'release' | 'consume') => {
+      const retained = retainedEditsRef.current.get(lease.id)
+      if (!retained || retained.scopeKey !== lease.scopeKey) return
+      retainedEditsRef.current.delete(lease.id)
+      if (resolution === 'restore') {
+        const rowStillExists = latestSnapshotRef.current?.items.some((item) => item.id === retained.item.id)
+        if (
+          mountedRef.current &&
+          scopeKeyRef.current === retained.scopeKey &&
+          isScopeActive?.(retained.scopeKey) !== false &&
+          !editingRef.current &&
+          rowStillExists
+        ) {
+          editingRef.current = retained
+          return
+        }
+      }
+      void ipcApi
+        .request('ai.followups.release_edit', {
+          topicId: retained.scopeKey,
+          id: retained.item.id,
+          ...(resolution === 'consume' ? { consume: true } : {})
+        })
+        .catch(() => false)
+    },
+    [isScopeActive]
+  )
 
   const enqueue = useCallback(
-    async (draft: ComposerSerializedDraft, payload: ComposerQueuedMessagePayload) => {
-      const editing = editingRef.current?.scopeKey === scopeKey ? editingRef.current : null
+    async (
+      draft: ComposerSerializedDraft,
+      payload: ComposerQueuedMessagePayload,
+      options?: { retainedEdit?: FollowupEditLease | null }
+    ) => {
+      const retainedEdit = options?.retainedEdit
+      const retained = retainedEdit ? retainedEditsRef.current.get(retainedEdit.id) : undefined
+      const matchingRetained = retained && retained.scopeKey === scopeKey ? retained : null
+      const editing =
+        matchingRetained ?? (!retainedEdit && editingRef.current?.scopeKey === scopeKey ? editingRef.current : null)
       try {
         const serialized = await serializeForMain(draft, payload)
         const item = await ipcApi.request('ai.followups.enqueue', {
@@ -198,7 +216,11 @@ export function useFollowupQueue({
           ...serialized,
           ...(editing ? { consumeEditId: editing.item.id } : {})
         })
-        if (editing && editingRef.current === editing) editingRef.current = null
+        if (matchingRetained) {
+          retainedEditsRef.current.delete(matchingRetained.item.id)
+        } else if (editing && editingRef.current === editing) {
+          editingRef.current = null
+        }
         return item
       } catch {
         return null
@@ -244,18 +266,19 @@ export function useFollowupQueue({
   const retainEdit = useCallback(() => {
     const editing = editingRef.current?.scopeKey === scopeKey ? editingRef.current : null
     if (!editing) return null
-    editingRef.current = { ...editing, retained: true }
+    editingRef.current = null
+    retainedEditsRef.current.set(editing.item.id, editing)
     return { scopeKey: editing.scopeKey, id: editing.item.id }
   }, [scopeKey])
 
   const consumeEdit = useCallback(() => {
     const editing = editingRef.current
+    if (!editing || editing.scopeKey !== scopeKey) return
     editingRef.current = null
-    if (!editing) return
     void ipcApi
       .request('ai.followups.release_edit', { topicId: editing.scopeKey, id: editing.item.id, consume: true })
       .catch(() => false)
-  }, [])
+  }, [scopeKey])
 
   useEffect(() => {
     const editing = editingRef.current
@@ -274,7 +297,7 @@ export function useFollowupQueue({
   useEffect(() => {
     return () => {
       const editing = editingRef.current
-      if (editing?.scopeKey !== scopeKey || editing.retained) return
+      if (editing?.scopeKey !== scopeKey) return
       editingRef.current = null
       void ipcApi
         .request('ai.followups.release_edit', { topicId: editing.scopeKey, id: editing.item.id })

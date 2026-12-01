@@ -86,7 +86,7 @@ import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import { isAgentSkillName, parseAgentSlashCommand, type AgentCommandIntent } from '@shared/ai/agentSessionSlashCommands'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
-import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY } from '@shared/ai/composerFollowups'
+import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY, type ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
 import { getLocalAgentProtocol, getLocalSessionPermission } from '@shared/ai/localAgent'
 import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
@@ -110,7 +110,7 @@ import { NativeQueuedFollowups } from '../NativeQueuedFollowups'
 import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock'
 import type { ComposerDraftToken, ComposerSerializedDraft, ComposerSerializedToken } from '../tokens'
-import { type FollowupQueueItem, useFollowupQueue } from '../useFollowupQueue'
+import { type FollowupEditLease, type FollowupQueueItem, useFollowupQueue } from '../useFollowupQueue'
 import { useInputHistory } from '../useInputHistory'
 import { getPathComparisonKey } from './agent/accessiblePath'
 import {
@@ -803,6 +803,13 @@ const AgentComposerInner = ({
   const inputDelivery = runtimeControls?.delivery?.status
   const [isDirectSending, setIsDirectSending] = useState(false)
   const directSendInFlightRef = useRef(false)
+  const composerMountedRef = useRef(true)
+  useEffect(() => {
+    composerMountedRef.current = true
+    return () => {
+      composerMountedRef.current = false
+    }
+  }, [])
   const releaseFollowupEditRef = useRef<() => void>(() => {})
   const consumeFollowupEditRef = useRef<() => void>(() => {})
   const draftTokensRef = useRef(draftTokens)
@@ -1754,6 +1761,8 @@ const AgentComposerInner = ({
     workspaceKey
   ])
 
+  const isActiveQueueScope = useCallback(() => composerMountedRef.current, [])
+
   // Queue mode (same as chat): while the session streams, follow-ups queue here and auto-drain on idle.
   const runtimeTopicId = useAgentSessionStreamTopic(sessionId)
   const {
@@ -1765,11 +1774,14 @@ const AgentComposerInner = ({
     editItem: editFollowup,
     releaseEdit,
     consumeEdit,
+    retainEdit: retainFollowupEdit,
+    settleRetainedEdit: settleRetainedFollowupEdit,
     paused: followupPaused,
     setPaused: setFollowupPaused
   } = useFollowupQueue({
     scopeKey: launchOptions?.editing ? `${sessionTopicId}:edit:${launchOptions.editing.messageId}` : sessionTopicId,
-    statusTopicId: sendDisabled || launchOptions?.editing ? undefined : runtimeTopicId
+    statusTopicId: sendDisabled || launchOptions?.editing ? undefined : runtimeTopicId,
+    isScopeActive: isActiveQueueScope
   })
   const endQueuedEditOwnership = useCallback(
     (resolution: 'restore-ordinary' | 'replace-draft') => {
@@ -1803,6 +1815,13 @@ const AgentComposerInner = ({
   }, [consumeEdit, endQueuedEditOwnership])
   releaseFollowupEditRef.current = releaseFollowupEditWithOwnership
   consumeFollowupEditRef.current = consumeFollowupEditWithOwnership
+  const settleFailedRetainedEdit = useCallback(
+    (lease: FollowupEditLease | null) => {
+      if (!lease) return
+      settleRetainedFollowupEdit(lease, composerMountedRef.current ? 'restore' : 'release')
+    },
+    [settleRetainedFollowupEdit]
+  )
   useEffect(() => {
     if (!queuedEditOwnership) return
     const ownedItem = queuedFollowups.find((item) => item.id === queuedEditOwnership.itemId)
@@ -1967,27 +1986,40 @@ const AgentComposerInner = ({
       // A runtime with a durable native queue receives the follow-up at once so it survives a crash.
       const followUp = isStreaming && !options?.steer && !steerWhileBusy
       if (followUp && !hasDurableFollowUp) {
+        const retainedEdit = retainFollowupEdit()
         setQueuedEditConsumptionPending(true)
-        const queued = await enqueueFollowup(draft, payload)
-        setQueuedEditConsumptionPending(false)
+        let queued: ComposerFollowupQueueItem | null = null
+        try {
+          queued = await enqueueFollowup(draft, payload, { retainedEdit })
+        } finally {
+          if (composerMountedRef.current) setQueuedEditConsumptionPending(false)
+        }
         if (queued) {
           if (launchOnSent) {
-            setLocalLaunchQueuedItemId(queued.id)
+            if (composerMountedRef.current) setLocalLaunchQueuedItemId(queued.id)
             launchOnQueued?.(queued.id)
           }
-          clearCurrentDraft()
+          if (composerMountedRef.current) clearCurrentDraft()
+        } else {
+          settleFailedRetainedEdit(retainedEdit)
         }
         return
       }
 
+      const retainedEdit = retainFollowupEdit()
+      let sent = false
       directSendInFlightRef.current = true
       setIsDirectSending(true)
       try {
-        const sent = await sendQueuedPayload(payload, followUp)
-        if (sent) clearCurrentDraft()
+        sent = await sendQueuedPayload(payload, followUp)
+        if (sent) {
+          if (retainedEdit) settleRetainedFollowupEdit(retainedEdit, 'consume')
+          if (composerMountedRef.current) clearCurrentDraft()
+        }
       } finally {
+        if (!sent) settleFailedRetainedEdit(retainedEdit)
         directSendInFlightRef.current = false
-        setIsDirectSending(false)
+        if (composerMountedRef.current) setIsDirectSending(false)
       }
     },
     [
@@ -2002,9 +2034,12 @@ const AgentComposerInner = ({
       launchOptions?.editing,
       launchOnQueued,
       launchOnSent,
+      retainFollowupEdit,
       sessionId,
       sendDisabled,
       sendQueuedPayload,
+      settleFailedRetainedEdit,
+      settleRetainedFollowupEdit,
       setQueuedEditConsumptionPending,
       steerWhileBusy,
       t,

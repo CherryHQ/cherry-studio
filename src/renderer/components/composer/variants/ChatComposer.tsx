@@ -1860,7 +1860,7 @@ const ChatComposerInner = ({
       // dock lets the user steer/edit/remove it; the head auto-drains when the turn goes idle.
       if (canSteer) {
         const retainedEdit = retainFollowupEdit()
-        const queued = await enqueueFollowup(draft, payload)
+        const queued = await enqueueFollowup(draft, payload, { retainedEdit })
         if (queued) {
           if (isActiveQueueScope(sendScopeKey)) {
             clearCurrentDraft()
