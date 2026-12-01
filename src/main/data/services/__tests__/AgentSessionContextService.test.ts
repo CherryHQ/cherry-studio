@@ -10,6 +10,7 @@ import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
 
 describe('native association transactions', () => {
@@ -103,5 +104,66 @@ describe('native association transactions', () => {
       checkpointMapping: { fork: { edited: 'new checkpoint' } }
     })
     expect(messages.hasRuntimeResumeToken('session', '2', target.id)).toBe(true)
+  })
+
+  it('resolves the nearest ancestor context deterministically across stacked branch contexts', () => {
+    const rootId = ensureAgentSessionRootTx(dbh.db, 'session')
+    const u1 = messages.saveMessage({ sessionId: 'session', message: { role: 'user', data: { parts: [] } } })
+    const a1 = messages.saveMessage({
+      sessionId: 'session',
+      message: { role: 'assistant', status: 'success', data: { parts: [] } }
+    })
+    const u2 = messages.saveMessage({ sessionId: 'session', message: { role: 'user', data: { parts: [] } } })
+    const a2 = messages.saveMessage({
+      sessionId: 'session',
+      message: { role: 'assistant', status: 'success', data: { parts: [] } }
+    })
+    const u3 = messages.saveMessage({ sessionId: 'session', message: { role: 'user', data: { parts: [] } } })
+    const a3 = messages.saveMessage({
+      sessionId: 'session',
+      message: { role: 'assistant', status: 'success', data: { parts: [] } }
+    })
+
+    const backendA = contexts.ensureBackendTx(dbh.db, { version: 1, kind: 'pi' }, 'bound')
+    const backendB = contexts.ensureBackendTx(
+      dbh.db,
+      { version: 1, kind: 'claude-code', configDir: '/test/claude' },
+      'bound'
+    )
+    const backendA2 = contexts.ensureBackendTx(
+      dbh.db,
+      { version: 1, kind: 'pi-durable', fileName: 'second.sqlite' },
+      'bound'
+    )
+
+    // Assign IDs in reverse lexical order so only path.depth ASC can pick the nearest ancestor.
+    const rootContext = contexts.reserveBranchTx(dbh.db, {
+      id: 'ctx-9-root',
+      sessionId: 'session',
+      backendId: backendA.id,
+      anchorMessageId: rootId,
+      nativeThreadId: 'a1'
+    })
+    const middleContext = contexts.reserveBranchTx(dbh.db, {
+      id: 'ctx-5-mid',
+      sessionId: 'session',
+      backendId: backendB.id,
+      anchorMessageId: u2.id,
+      nativeThreadId: 'b1'
+    })
+    const leafContext = contexts.reserveBranchTx(dbh.db, {
+      id: 'ctx-1-leaf',
+      sessionId: 'session',
+      backendId: backendA2.id,
+      anchorMessageId: u3.id,
+      nativeThreadId: 'a2'
+    })
+
+    expect(contexts.branchTx(dbh.db, 'session', u1.id)?.id).toBe(rootContext.id)
+    expect(contexts.branchTx(dbh.db, 'session', a1.id)?.id).toBe(rootContext.id)
+    expect(contexts.branchTx(dbh.db, 'session', u2.id)?.id).toBe(middleContext.id)
+    expect(contexts.branchTx(dbh.db, 'session', a2.id)?.id).toBe(middleContext.id)
+    expect(contexts.branchTx(dbh.db, 'session', u3.id)?.id).toBe(leafContext.id)
+    expect(contexts.branchTx(dbh.db, 'session', a3.id)?.id).toBe(leafContext.id)
   })
 })

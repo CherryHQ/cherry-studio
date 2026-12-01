@@ -729,6 +729,35 @@ export class AgentSessionMessageService {
     }
   }
 
+  hasUnsettledWorkTx(tx: DbOrTx, sessionId: string): boolean {
+    return Boolean(
+      tx
+        .select({ id: sessionMessagesTable.id })
+        .from(sessionMessagesTable)
+        .where(
+          or(
+            and(
+              eq(sessionMessagesTable.sessionId, sessionId),
+              or(
+                inArray(sessionMessagesTable.status, ['pending', 'streaming']),
+                inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
+              )
+            ),
+            and(
+              eq(sessionMessagesTable.deliverySenderSessionId, sessionId),
+              inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
+            )
+          )
+        )
+        .limit(1)
+        .get()
+    )
+  }
+
+  hasUnsettledWork(sessionId: string): boolean {
+    return this.hasUnsettledWorkTx(application.get('DbService').getDb(), sessionId)
+  }
+
   hasContextInput(sessionId: string, contextId: string): boolean {
     return Boolean(
       application
@@ -1547,29 +1576,7 @@ export class AgentSessionMessageService {
     const user = rows.find((row) => row.id === messageId)
     if (!user || user.role !== 'user' || user.delivery || source.session.type !== 'conversation')
       throw new AgentSessionEditError('invalid_target')
-    if (
-      tx
-        .select({ id: sessionMessagesTable.id })
-        .from(sessionMessagesTable)
-        .where(
-          or(
-            and(
-              eq(sessionMessagesTable.sessionId, sessionId),
-              or(
-                inArray(sessionMessagesTable.status, ['pending', 'streaming']),
-                inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
-              )
-            ),
-            and(
-              eq(sessionMessagesTable.deliverySenderSessionId, sessionId),
-              inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
-            )
-          )
-        )
-        .limit(1)
-        .get()
-    )
-      throw new AgentSessionEditError('busy')
+    if (this.hasUnsettledWorkTx(tx, sessionId)) throw new AgentSessionEditError('busy')
     return {
       ...source,
       rows,

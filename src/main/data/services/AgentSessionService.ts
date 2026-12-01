@@ -1168,7 +1168,6 @@ export class AgentSessionService {
           )
         )
         .all()
-      if (owners.some((owner) => owner.type === 'local')) this.assertSessionHasNoMessagesTx(tx, id)
       const target = owners.find((owner) => owner.id === patch.agentId)
       if (target?.type === 'local' && !agentProviderService.isEnabledTx(tx, target.id)) {
         throw DataApiErrorFactory.invalidOperation('change agent', 'Local agent is disabled')
@@ -1177,7 +1176,9 @@ export class AgentSessionService {
         // A cross-runtime reassignment may make the override unservable, so clear it atomically;
         // same-runtime reassignment keeps the override.
         const typeOf = new Map(owners.map((row) => [row.id, row.type]))
-        if (previousAgentId != null) {
+        if (target?.type === 'local') {
+          patch.model = null
+        } else if (previousAgentId != null) {
           if (typeOf.get(previousAgentId) !== typeOf.get(patch.agentId as string)) {
             patch.model = null
           }
