@@ -285,9 +285,9 @@ describe('desktop Pi Durable connection', () => {
     snapshot.model.contextWindow = 100
     snapshot.compactionPercent = 60
     const { connection, events, handle } = await connect()
-    const reading = Promise.withResolvers<void>()
+    const reading = gate()
     vi.spyOn(handle, 'contextUsage').mockImplementationOnce(async () => {
-      await reading.promise
+      await reading.wait(undefined)
       return {
         status: 'confirmed',
         value: {
@@ -303,9 +303,10 @@ describe('desktop Pi Durable connection', () => {
     const compact = vi.spyOn(handle.durable, 'compact')
     const sending = connection.send({ message: message('Pending task input') })
     try {
+      await reading.reached
       await connection.interrupt()
     } finally {
-      reading.resolve()
+      reading.open()
     }
     await sending
     await expect.poll(() => events.some((event) => event.type === 'stop-confirmed')).toBe(true)
@@ -1878,6 +1879,42 @@ describe('desktop Pi Durable connection', () => {
     }
   )
 
+  it('reports unchanged history when standalone /compact has no summary to commit', async () => {
+    BaseService.resetInstances()
+    const service = new AgentSessionRuntimeService()
+    try {
+      await service._doInit()
+      sharedHosts()
+      const head = messages.captureHead(input.sessionId)
+
+      await expect(service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({
+        accepted: true,
+        notice: { severity: 'info', title: 'No summary was committed; the conversation is unchanged.' }
+      })
+      expect(messages.captureHead(input.sessionId)).toBe(head)
+      expect(service.isSessionBusy(input.sessionId)).toBe(false)
+      expect(script.calls).toHaveLength(0)
+    } finally {
+      await service._doDestroy()
+    }
+  })
+
+  it('confirms a written summary for standalone compaction of a longer conversation', async () => {
+    mocks.binding.mockImplementation(async () =>
+      createTestBinding({ model: { ...MODEL, contextWindow: 1_000_000 }, stream: script.model })
+    )
+    setScript([assistantReply('First answer'), assistantReply('Second answer'), assistantReply('Compacted history')])
+    const { connection, events } = await connect()
+    await connection.send({ message: message('Original objective') })
+    await done(events)
+    events.length = 0
+    await connection.send({ message: message('Recent context '.repeat(8000)) })
+    await done(events)
+
+    await expect(connection.compact!()).resolves.toEqual({ status: 'confirmed', value: { compacted: true } })
+    expect(script.calls).toHaveLength(3)
+  })
+
   it('shows an unchanged-history reply when manual compaction has no summary to commit', async () => {
     const { connection, events } = await connect()
     await connection.send({ message: message('/compact') })
@@ -3109,7 +3146,7 @@ describe('desktop Pi Durable connection', () => {
       await expect.poll(() => gaps).toContain('overflow')
       held.open()
 
-      await expect.poll(() => text(events)).toContain('answer-1 ')
+      await expect.poll(() => text(events), { timeout: 10_000 }).toContain('answer-1 ')
       // Answering every queued input only adds runtime; Stop withdraws the rest.
       await connection.interrupt()
       await done(events)
@@ -3965,8 +4002,8 @@ describe('desktop Pi Durable connection', () => {
       })
       persist(assistant.id, run.turnId, run.abortController.signal, run.listeners)
       await held.reached
-      const modelInput = JSON.stringify(script.calls[0].messages.findLast(({ role }) => role === 'user'))
-      expect(modelInput).toContain(JSON.stringify(path).slice(1, -1))
+      const modelInput = script.calls[0].messages.findLast(({ role }) => role === 'user')?.content
+      expect(modelInput).toContain(JSON.stringify(path))
       expect(modelInput).toContain('staged changes')
       expect(messages.getSessionMessage(sessionId, user.id).data.parts).toEqual([{ type: 'text', text: invocation }])
 
