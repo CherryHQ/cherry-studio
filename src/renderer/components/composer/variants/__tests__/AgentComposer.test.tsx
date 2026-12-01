@@ -4840,6 +4840,161 @@ describe('AgentComposer', () => {
     expect(items[0].draft.text).toBe(revisedText)
   })
 
+  it('keeps queue-edit ownership when main rejects a same-row edit retry', async () => {
+    const { draftCacheKey, drafts, initialDraft, queuedItemId } = await setupQueuedLaunchWithRestoredOrdinaryDraft()
+
+    await act(async () => {
+      await getQueueDock().props.onEdit(queuedItemId)
+    })
+    expect(mocks.surfaceProps?.text).toBe(initialDraft.text)
+
+    await act(async () => {
+      await getQueueDock().props.onEdit(queuedItemId)
+    })
+
+    expect(mocks.surfaceProps?.text, 'the rejected retry must leave the first edit active').toBe(initialDraft.text)
+    expect(getQueueDock()?.props.items).toEqual([expect.objectContaining({ id: queuedItemId, editing: true })])
+    expect(drafts.get(draftCacheKey), 'the rejected retry must not overwrite the ordinary draft').toMatchObject({
+      text: 'ordinary draft'
+    })
+
+    const revisedText = 'Use the issue-reporter skill, retried and revised.'
+    act(() => {
+      mocks.surfaceProps?.onTextChange(revisedText)
+    })
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: revisedText, tokens: [] })
+    })
+
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('ordinary draft'))
+    expect(drafts.get(draftCacheKey), 'sending after the rejected retry must restore the ordinary draft').toMatchObject(
+      {
+        text: 'ordinary draft'
+      }
+    )
+  })
+
+  it('restores the ordinary draft after removing a queued launch edit and switching away and back', async () => {
+    const { draftCacheKey, drafts, Harness, initialDraft, queuedItemId, view } =
+      await setupQueuedLaunchWithRestoredOrdinaryDraft()
+
+    await act(async () => {
+      await getQueueDock().props.onEdit(queuedItemId)
+    })
+    expect(mocks.surfaceProps?.text).toBe(initialDraft.text)
+
+    act(() => {
+      getQueueDock().props.onRemove(queuedItemId)
+    })
+
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('ordinary draft'))
+    expect(drafts.get(draftCacheKey), 'removing the edited row must not cache its queued text').toMatchObject({
+      text: 'ordinary draft'
+    })
+
+    view.rerender(<Harness sessionId="other-session" />)
+    expect(drafts.get(draftCacheKey), 'leaving after removal must preserve the ordinary draft').toMatchObject({
+      text: 'ordinary draft'
+    })
+
+    view.rerender(<Harness sessionId="feedback-session" />)
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('ordinary draft'))
+  })
+
+  it('restores the ordinary draft when the queue edit lock is released without consumption', async () => {
+    const { draftCacheKey, drafts, initialDraft, queuedItemId } = await setupQueuedLaunchWithRestoredOrdinaryDraft()
+
+    await act(async () => {
+      await getQueueDock().props.onEdit(queuedItemId)
+    })
+    expect(mocks.surfaceProps?.text).toBe(initialDraft.text)
+
+    await act(async () => {
+      await followupQueue.handle('ai.followups.release_edit', {
+        topicId: 'agent-session:feedback-session',
+        id: queuedItemId
+      })
+    })
+
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('ordinary draft'))
+    expect(drafts.get(draftCacheKey), 'cancelling the edit lock must restore the ordinary draft').toMatchObject({
+      text: 'ordinary draft'
+    })
+    expect(followupQueue.snapshot('agent-session:feedback-session')?.items).toEqual([
+      expect.objectContaining({ id: queuedItemId })
+    ])
+  })
+
+  it('keeps queue-edit ownership and the ordinary draft when resubmitting the edit fails', async () => {
+    const { draftCacheKey, drafts, initialDraft, queuedItemId } = await setupQueuedLaunchWithRestoredOrdinaryDraft()
+
+    await act(async () => {
+      await getQueueDock().props.onEdit(queuedItemId)
+    })
+    const defaultRequest = mocks.ipcApiRequest.getMockImplementation()
+    mocks.ipcApiRequest.mockImplementation(async (route: string, input: any) => {
+      if (route === 'ai.followups.enqueue') throw new Error('enqueue rejected')
+      return defaultRequest?.(route, input)
+    })
+    const revisedText = 'Use the issue-reporter skill, failed revision.'
+    act(() => {
+      mocks.surfaceProps?.onTextChange(revisedText)
+    })
+
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: revisedText, tokens: [] })
+    })
+
+    expect(mocks.surfaceProps?.text, 'a failed resubmission must leave the queue edit active').toBe(revisedText)
+    expect(getQueueDock()?.props.items).toEqual([expect.objectContaining({ id: queuedItemId, editing: true })])
+    expect(drafts.get(draftCacheKey), 'a failed resubmission must not overwrite the ordinary draft').toMatchObject({
+      text: 'ordinary draft'
+    })
+    expect(initialDraft.text, 'the test must start from a distinct queued text').not.toBe('ordinary draft')
+  })
+
+  it('keeps queue-edit ownership through unrelated queue snapshot updates', async () => {
+    const { draftCacheKey, drafts, initialDraft, queuedItemId } = await setupQueuedLaunchWithRestoredOrdinaryDraft()
+
+    await act(async () => {
+      await getQueueDock().props.onEdit(queuedItemId)
+    })
+    await act(async () => {
+      await followupQueue.handle('ai.followups.enqueue', {
+        topicId: 'agent-session:feedback-session',
+        draft: { text: 'another queued follow-up', tokens: [] },
+        payload: {
+          text: 'another queued follow-up',
+          userMessageParts: [{ type: 'text', text: 'another queued follow-up' }]
+        }
+      })
+    })
+
+    expect(mocks.surfaceProps?.text, 'an unrelated snapshot must not replace the owned edit').toBe(initialDraft.text)
+    expect(getQueueDock()?.props.items).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: queuedItemId, editing: true })])
+    )
+    expect(drafts.get(draftCacheKey), 'an unrelated snapshot must not overwrite the ordinary draft').toMatchObject({
+      text: 'ordinary draft'
+    })
+  })
+
+  it('preserves the ordinary draft cache when unmounting while a queue edit owns the editor', async () => {
+    const { draftCacheKey, drafts, initialDraft, queuedItemId, view } =
+      await setupQueuedLaunchWithRestoredOrdinaryDraft()
+
+    await act(async () => {
+      await getQueueDock().props.onEdit(queuedItemId)
+    })
+    expect(mocks.surfaceProps?.text).toBe(initialDraft.text)
+
+    view.unmount()
+
+    expect(drafts.get(draftCacheKey), 'unmounting must not cache the queued edit text').toMatchObject({
+      text: 'ordinary draft'
+    })
+  })
+
   it('carries an edited launch draft across a workspace change instead of re-seeding the template', () => {
     const defaultProps = {
       agentId: 'agent-1',

@@ -522,6 +522,7 @@ interface InputHistoryToolSnapshot {
 interface QueuedEditOwnership {
   itemId: string
   ordinaryDraft: RestoredAgentComposerDraftCache
+  consumptionPending?: boolean
 }
 
 interface InnerProps {
@@ -989,7 +990,6 @@ const AgentComposerInner = ({
   })
   const [queuedEditOwnership, setQueuedEditOwnership] = useState<QueuedEditOwnership | null>(null)
   const queuedEditOwnershipRef = useRef<QueuedEditOwnership | null>(null)
-  const queueEditConsumptionPendingRef = useRef(false)
   const ordinaryDraftPersistenceEnabled = draftPersistenceEnabled && !queuedEditOwnership
   const handleTextChange = useCallback(
     (nextText: string) => {
@@ -1715,12 +1715,9 @@ const AgentComposerInner = ({
   )
 
   const clearCurrentDraft = useCallback(() => {
-    const ownership = queuedEditOwnershipRef.current
+    const hadQueuedEditOwnership = queuedEditOwnershipRef.current !== null
     consumeFollowupEditRef.current()
-    if (ownership) {
-      applyOrdinaryDraft(ownership.ordinaryDraft)
-      setTimeoutTimer('agentComposerSendMessage', () => setText(ownership.ordinaryDraft.text), 500)
-    } else {
+    if (!hadQueuedEditOwnership) {
       setText('')
       setFiles([])
       setSelectedSkills([])
@@ -1747,7 +1744,6 @@ const AgentComposerInner = ({
     inputHistoryToolsRef.current = null
   }, [
     agentId,
-    applyOrdinaryDraft,
     draftCacheKey,
     ordinaryDraftPersistenceEnabled,
     knowledgeBaseIdsRef,
@@ -1775,26 +1771,44 @@ const AgentComposerInner = ({
     scopeKey: launchOptions?.editing ? `${sessionTopicId}:edit:${launchOptions.editing.messageId}` : sessionTopicId,
     statusTopicId: sendDisabled || launchOptions?.editing ? undefined : runtimeTopicId
   })
-  const clearQueuedEditOwnership = useCallback(() => {
-    queuedEditOwnershipRef.current = null
-    setQueuedEditOwnership(null)
+  const endQueuedEditOwnership = useCallback(
+    (resolution: 'restore-ordinary' | 'replace-draft') => {
+      const ownership = queuedEditOwnershipRef.current
+      if (!ownership) return false
+      queuedEditOwnershipRef.current = null
+      setQueuedEditOwnership(null)
+      if (resolution === 'restore-ordinary') {
+        if (draftPersistenceEnabled) writeAgentDraftCache(draftCacheKey, ownership.ordinaryDraft)
+        applyOrdinaryDraft(ownership.ordinaryDraft)
+        setTimeoutTimer('agentComposerSendMessage', () => setText(ownership.ordinaryDraft.text), 500)
+      }
+      return true
+    },
+    [applyOrdinaryDraft, draftCacheKey, draftPersistenceEnabled, setText, setTimeoutTimer]
+  )
+  const setQueuedEditConsumptionPending = useCallback((pending: boolean) => {
+    const ownership = queuedEditOwnershipRef.current
+    if (!ownership || ownership.consumptionPending === pending) return
+    const next = { ...ownership, consumptionPending: pending }
+    queuedEditOwnershipRef.current = next
+    setQueuedEditOwnership(next)
   }, [])
   const releaseFollowupEditWithOwnership = useCallback(() => {
-    clearQueuedEditOwnership()
+    endQueuedEditOwnership('replace-draft')
     releaseEdit()
-  }, [clearQueuedEditOwnership, releaseEdit])
+  }, [endQueuedEditOwnership, releaseEdit])
   const consumeFollowupEditWithOwnership = useCallback(() => {
-    clearQueuedEditOwnership()
+    endQueuedEditOwnership('restore-ordinary')
     consumeEdit()
-  }, [clearQueuedEditOwnership, consumeEdit])
+  }, [consumeEdit, endQueuedEditOwnership])
   releaseFollowupEditRef.current = releaseFollowupEditWithOwnership
   consumeFollowupEditRef.current = consumeFollowupEditWithOwnership
   useEffect(() => {
     if (!queuedEditOwnership) return
     const ownedItem = queuedFollowups.find((item) => item.id === queuedEditOwnership.itemId)
-    if (ownedItem?.editing || queueEditConsumptionPendingRef.current) return
-    clearQueuedEditOwnership()
-  }, [clearQueuedEditOwnership, queuedEditOwnership, queuedFollowups])
+    if (ownedItem?.editing || queuedEditOwnership.consumptionPending) return
+    endQueuedEditOwnership('restore-ordinary')
+  }, [endQueuedEditOwnership, queuedEditOwnership, queuedFollowups])
   const launchQueuedItemPending = launchQueuedItemId
     ? queuedFollowups.some((item) => item.id === launchQueuedItemId)
     : false
@@ -1953,9 +1967,9 @@ const AgentComposerInner = ({
       // A runtime with a durable native queue receives the follow-up at once so it survives a crash.
       const followUp = isStreaming && !options?.steer && !steerWhileBusy
       if (followUp && !hasDurableFollowUp) {
-        queueEditConsumptionPendingRef.current = queuedEditOwnershipRef.current !== null
+        setQueuedEditConsumptionPending(true)
         const queued = await enqueueFollowup(draft, payload)
-        queueEditConsumptionPendingRef.current = false
+        setQueuedEditConsumptionPending(false)
         if (queued) {
           if (launchOnSent) {
             setLocalLaunchQueuedItemId(queued.id)
@@ -1991,6 +2005,7 @@ const AgentComposerInner = ({
       sessionId,
       sendDisabled,
       sendQueuedPayload,
+      setQueuedEditConsumptionPending,
       steerWhileBusy,
       t,
       workspaceWarning
@@ -2271,31 +2286,22 @@ const AgentComposerInner = ({
                     if (directSendInFlightRef.current) return
                     const priorOwnership = queuedEditOwnershipRef.current
                     const ordinaryDraft = priorOwnership?.ordinaryDraft ?? captureOrdinaryDraft()
-                    let restored = false
                     void editFollowup(id, {
                       editingMessage: Boolean(launchOptions?.editing),
                       getDraft: () => actionsRef.current.getDraft(),
                       buildPayload: buildQueuedPayload,
                       hasFiles: files.length > 0,
                       restore: (item) => {
-                        restored = true
                         if (!launchOptions?.editing) {
                           const ownership = { itemId: item.id, ordinaryDraft }
                           queuedEditOwnershipRef.current = ownership
                           setQueuedEditOwnership(ownership)
                         } else {
-                          clearQueuedEditOwnership()
+                          endQueuedEditOwnership('replace-draft')
                         }
                         restoreFollowupDraft(item)
                       }
-                    }).then(
-                      () => {
-                        if (!restored && priorOwnership) clearQueuedEditOwnership()
-                      },
-                      () => {
-                        if (priorOwnership) clearQueuedEditOwnership()
-                      }
-                    )
+                    }).catch(() => undefined)
                   }}
                   onRemove={removeFollowup}
                   onReorder={reorderFollowups}
