@@ -1,0 +1,40 @@
+diff --git a/dist/index.js b/dist/index.js
+index a935d35f01a2818c12cee6933a8a16bfe6a74bf8..4f64e71d6f4e3efa796e340608671a7ec587491a 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -176,6 +176,7 @@ var PopoverContentModal = React.forwardRef(
+     const contentRef = React.useRef(null);
+     const composedRefs = (0, import_react_compose_refs.useComposedRefs)(forwardedRef, contentRef);
+     const isRightClickOutsideRef = React.useRef(false);
++    (0, import_react_focus_guards.useFocusGuards)();
+     React.useEffect(() => {
+       const content = contentRef.current;
+       if (content) return (0, import_aria_hidden.hideOthers)(content);
+@@ -266,7 +267,6 @@ var PopoverContentImpl = React.forwardRef(
+     } = props;
+     const context = usePopoverContext(CONTENT_NAME, __scopePopover);
+     const popperScope = usePopperScope(__scopePopover);
+-    (0, import_react_focus_guards.useFocusGuards)();
+     return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+       import_react_focus_scope.FocusScope,
+       {
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 2577ab21b08f9d11781fd29e6ab23750df7a30a9..dc45c0073e48da1e65e7d8cfd6b75a1ab13e54eb 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -127,6 +127,7 @@ var PopoverContentModal = React.forwardRef(
+     const contentRef = React.useRef(null);
+     const composedRefs = useComposedRefs(forwardedRef, contentRef);
+     const isRightClickOutsideRef = React.useRef(false);
++    useFocusGuards();
+     React.useEffect(() => {
+       const content = contentRef.current;
+       if (content) return hideOthers(content);
+@@ -217,7 +218,6 @@ var PopoverContentImpl = React.forwardRef(
+     } = props;
+     const context = usePopoverContext(CONTENT_NAME, __scopePopover);
+     const popperScope = usePopperScope(__scopePopover);
+-    useFocusGuards();
+     return /* @__PURE__ */ jsx(
+       FocusScope,
+       {
