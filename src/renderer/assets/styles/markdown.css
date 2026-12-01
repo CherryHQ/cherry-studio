@@ -866,10 +866,6 @@
   border-radius: inherit;
 }
 
-.cm-editor.cm-focused {
-  outline: none;
-}
-
 .code-editor .cm-editor .cm-scroller {
   font-family: var(--code-font-family);
   border-radius: inherit;
