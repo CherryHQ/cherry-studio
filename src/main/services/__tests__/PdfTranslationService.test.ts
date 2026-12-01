@@ -44,7 +44,8 @@ vi.mock('@data/services/TranslateHistoryService', () => ({
 }))
 vi.mock('@main/utils/binaryResolver', () => ({ getBinaryPath: mocks.getBinaryPath }))
 vi.mock('@main/services/RegionService', () => ({ regionService: { isInChina: mocks.isInChina } }))
-vi.mock('@main/utils/processRunner', () => ({
+vi.mock('@main/utils/processRunner', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   crossPlatformSpawn: mocks.spawn,
   killProcessTree: (child: { kill: () => void }) => child.kill()
 }))
