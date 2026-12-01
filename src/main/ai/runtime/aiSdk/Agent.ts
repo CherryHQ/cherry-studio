@@ -47,6 +47,25 @@ function normalizeStreamError(error: unknown, providerId: string, modelId: strin
   return error
 }
 
+// The pinned AI SDK (`ai@6.0.185`) emits `start` (and `start-step`) before any
+// model output. Those framing chunks — plus internal `data-*` retry signals,
+// usage `message-metadata`, and `abort` — are not observable content: a retry
+// after only framing cannot duplicate user-visible output. Every other chunk
+// (text/reasoning deltas, tool calls/outputs, sources, files, finish-step)
+// arms the wrote-content guard and disables the pre-output transport retry.
+function isSemanticOutputChunk(chunk: UIMessageChunk): boolean {
+  if (chunk.type.startsWith('data-')) return false
+  switch (chunk.type) {
+    case 'start':
+    case 'start-step':
+    case 'message-metadata':
+    case 'abort':
+      return false
+    default:
+      return true
+  }
+}
+
 type ObserverMap = {
   [K in keyof AgentLoopHooks]?: Array<NonNullable<AgentLoopHooks[K]>>
 }
@@ -391,11 +410,14 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
       // abort the turn with no response. Retry once when nothing observable
       // was emitted yet so the retry cannot duplicate partial output; partial
       // chunks already written stay in the writer and are preserved by the
-      // accumulator when a retry is unsafe.
+      // accumulator when a retry is unsafe. The pinned AI SDK emits `start`
+      // (and `start-step`) before any model output, so framing chunks must not
+      // arm the wrote-content guard — only semantic output disables the retry.
       let attempt = 0
-      let hasUsedProvidedMessageId = false
+      let responseMessageId: string | undefined
       for (;;) {
         let wroteContent = false
+        let isFirstMessageIdForAttempt = true
         let readFailure: { error: unknown } | undefined
         let pendingFinish: Extract<UIMessageChunk, { type: 'finish' }> | undefined
         try {
@@ -420,9 +442,15 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
               return error instanceof Error ? error.message : String(error)
             },
             generateMessageId: () => {
-              if (!hasUsedProvidedMessageId && params.messageId) {
-                hasUsedProvidedMessageId = true
-                return params.messageId
+              // Preserve the response ID across the pre-output retry so the
+              // second attempt's `start` does not fork a duplicate message.
+              // Subsequent messages within an attempt still get fresh IDs.
+              if (isFirstMessageIdForAttempt) {
+                isFirstMessageIdForAttempt = false
+                if (responseMessageId) return responseMessageId
+                const id = params.messageId ?? crypto.randomUUID()
+                responseMessageId = id
+                return id
               }
               return crypto.randomUUID()
             }
@@ -454,7 +482,7 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
                 pendingFinish = value
                 continue
               }
-              if (!value.type.startsWith('data-')) wroteContent = true
+              if (isSemanticOutputChunk(value)) wroteContent = true
               await writer.write(value)
             }
           } catch (error) {
@@ -502,7 +530,13 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
         } catch (error) {
           const terminal = getTerminalModelError(error)
           const recoverable = recoverableModelTransportFailure(terminal) !== undefined
-          if (recoverable && attempt === 0 && !signal.aborted && !wroteContent) {
+          // Caller-owned requests (gateway object transports for Pi) delegate
+          // transport recovery to the Harness/object layer
+          // (`onModelTransportFailure`): retrying here as well would double
+          // budgeted attempts (3 becomes 6 for connection resets). Work-mode
+          // turns (non-caller) own their retry here.
+          const delegated = params.contextOwner === 'caller'
+          if (recoverable && attempt === 0 && !signal.aborted && !wroteContent && !delegated) {
             attempt += 1
             didRetry = true
             const reason =

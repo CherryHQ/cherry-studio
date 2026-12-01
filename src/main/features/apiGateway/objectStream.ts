@@ -208,6 +208,20 @@ async function openObjectMessage<T>(
   // the projection and the session remains usable for the next turn.
   let lastStartupError: unknown
   for (let attempt = 0; attempt < 2; attempt++) {
+    const streamId = `gateway-object-${randomUUID()}`
+    let controller!: ReadableStreamDefaultController<ObjectItem<T>>
+    let closed = false
+    let started = false
+    let retryActive = false
+    const settleRetry = () => {
+      if (!retryActive) return
+      retryActive = false
+      config.agentContext?.onRetryEvent?.({ state: 'settled' })
+    }
+    // The outer startup retry drives the same retry-status lifecycle as inner
+    // `data-retry` frames: emitting `retrying` arms `retryActive` so `close()`
+    // (via `fail()`) settles it, and the explicit `settleRetry()` on success
+    // or terminal second failure is a no-op when already settled.
     if (attempt > 0) {
       config.signal?.throwIfAborted()
       const terminal = getTerminalModelError(lastStartupError)
@@ -223,17 +237,13 @@ async function openObjectMessage<T>(
         attempt: attempt + 1,
         reason
       })
+      retryActive = true
     }
-    const streamId = `gateway-object-${randomUUID()}`
-    let controller!: ReadableStreamDefaultController<ObjectItem<T>>
-    let closed = false
-    let started = false
-    let retryActive = false
-    const settleRetry = () => {
-      if (!retryActive) return
-      retryActive = false
-      config.agentContext?.onRetryEvent?.({ state: 'settled' })
-    }
+    // The listener `onError` shapes the dialect response via
+    // `objectGatewayError`, which drops `cause` and (outside dev) replaces a
+    // status-less message with a generic envelope. Keep the original listener
+    // error for transport-retry eligibility before shaping.
+    let rawStartupError: unknown
     let resolveStart!: () => void
     let rejectStart!: (error: unknown) => void
     const startup = new Promise<void>((resolve, reject) => {
@@ -318,7 +328,16 @@ async function openObjectMessage<T>(
           fail(error)
         }
       },
-      onError: (result, error) => fail(objectGatewayError(error, result.error, request.outputFormat)),
+      onError: (result, error) => {
+        rawStartupError = error
+        const wrapped = objectGatewayError(error, result.error, request.outputFormat)
+        // Preserve the original transport error for `isUpstreamHttp2StreamFailure`
+        // (which walks `cause`): the dialect wrapper carries no `cause`.
+        if (error instanceof Error && (wrapped as { cause?: unknown }).cause === undefined) {
+          ;(wrapped as { cause?: unknown }).cause = error
+        }
+        fail(wrapped)
+      },
       onPaused: () => fail(streamInterruptedError()),
       isAlive: () => !closed
     }
@@ -346,18 +365,26 @@ async function openObjectMessage<T>(
       // with backoff in the Harness; retrying here as well would double the
       // attempts (3 → 6). Callers without transport handling (non-durable Pi,
       // direct object calls) get one immediate retry before any content.
+      // Eligibility uses the original listener error: the dialect wrapper
+      // above carries the actionable message with no HTTP/2 marker.
       const delegated = config.agentContext?.onModelTransportFailure !== undefined
+      const candidate = rawStartupError ?? error
       const recoverable =
         !delegated &&
         !config.signal?.aborted &&
-        recoverableModelTransportFailure(getTerminalModelError(error)) !== undefined
+        recoverableModelTransportFailure(getTerminalModelError(candidate)) !== undefined
       if (recoverable && attempt === 0) {
         manager.abort(streamId, 'object model transport retry')
         continue
       }
+      // A recoverable first failure followed by a terminal second failure must
+      // still settle the outer `retrying` status: `fail()` → `close()` settles
+      // via `retryActive`, and this explicit settle is a no-op when already
+      // settled, so a Pi child never keeps displaying retry after failure.
+      settleRetry()
       throw error
     }
-    if (attempt > 0) config.agentContext?.onRetryEvent?.({ state: 'settled' })
+    settleRetry()
     return {
       status: 200,
       headers: new Headers(),
