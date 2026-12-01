@@ -671,6 +671,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
     else if (event.type === 'goal-notice') {
       if (!this.slashCommands.has(event.requestKey)) this.projection?.notice(event.notice.text)
     } else if (event.type === 'subagents') this.childTasks.showSubagents(event.views, true)
+    else if (event.type === 'goal-status') this.eventQueue.push({ type: 'goal-status', status: event.status })
   }
 
   private childKey(id: string): string {
