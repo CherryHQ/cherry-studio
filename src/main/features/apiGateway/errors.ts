@@ -233,7 +233,7 @@ function normalizeProviderError(error: unknown): {
       type,
       category
     }
-  if (name === 'AI_InvalidArgumentError') {
+  if (name === 'AI_InvalidArgumentError' || UnsupportedFunctionalityError.isInstance(error)) {
     return { statusCode: 400, message: getSafeProviderErrorMessage({ message }) || 'Invalid request parameters', type }
   }
   if (

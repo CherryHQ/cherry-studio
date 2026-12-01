@@ -107,6 +107,37 @@ describe('HeaderNavbar accessibility', () => {
     expect(moreButton).toHaveFocus()
   })
 
+  it('discards a title edit on Escape and still saves a later edit on blur', async () => {
+    const note: NotesTreeNode = {
+      id: '/notes/note.md',
+      name: 'note',
+      type: 'file',
+      treePath: '/note',
+      externalPath: '/notes/note.md',
+      createdAt: '',
+      updatedAt: ''
+    }
+    notesQueryMock.activeNode = note
+    const onRenameNode = vi.fn(async (): Promise<NoteRenameResult> => ({ ok: true, name: 'Keep me' }))
+    const user = userEvent.setup()
+    render(<HeaderNavbar notesTree={[note]} activeFilePath={note.externalPath} onRenameNode={onRenameNode} />)
+    const title = screen.getByRole('textbox')
+
+    await user.clear(title)
+    await user.type(title, 'Discard me')
+    await user.keyboard('{Escape}')
+
+    expect(title).toHaveValue('note')
+    expect(title).not.toHaveFocus()
+    expect(onRenameNode).not.toHaveBeenCalled()
+
+    await user.clear(title)
+    await user.type(title, 'Keep me')
+    await user.tab()
+
+    expect(onRenameNode).toHaveBeenCalledExactlyOnceWith(note.id, 'Keep me')
+  })
+
   it.each([
     ['blur', true],
     ['blur', false],

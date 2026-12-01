@@ -236,4 +236,47 @@ describe('useTopicMessages', () => {
 
     expect(loadNext).toHaveBeenCalledOnce()
   })
+
+  it('distinguishes cross-topic stale pages from same-topic background refreshes via pagesBelongToTopic', () => {
+    const topicOneMessage = createAssistantMessage('reply-t1', 'provider::model', '2026-01-01T00:00:01.000Z')
+    const topicTwoMessage = {
+      ...createAssistantMessage('reply-t2', 'provider::model', '2026-01-01T00:00:02.000Z'),
+      topicId: 'topic-2'
+    }
+    let pages = [{ items: [{ message: topicOneMessage }], activeNodeId: topicOneMessage.id }]
+    let isLoading = true
+    let isRefreshing = false
+
+    mockUseInfiniteQuery.mockImplementation(
+      () =>
+        ({
+          pages,
+          isLoading,
+          isRefreshing,
+          error: undefined,
+          hasNext: false,
+          loadNext: vi.fn(),
+          refresh: vi.fn(),
+          reset: vi.fn(),
+          mutate: vi.fn()
+        }) as never
+    )
+
+    const { result, rerender } = renderHook(({ id }) => useTopicMessages(id), {
+      initialProps: { id: 'topic-2' }
+    })
+
+    // Pass 1 after switching to topic-2 while SWR still holds topic-1's pages:
+    expect(result.current.isStale).toBe(true)
+    expect(result.current.pagesBelongToTopic).toBe(false)
+
+    // Background SQLite refresh on topic-2 (`isRefreshing: true`, `isStale: true`, but pages belong to topic-2):
+    pages = [{ items: [{ message: topicTwoMessage }], activeNodeId: topicTwoMessage.id }]
+    isLoading = false
+    isRefreshing = true
+    rerender({ id: 'topic-2' })
+
+    expect(result.current.isStale).toBe(true)
+    expect(result.current.pagesBelongToTopic).toBe(true)
+  })
 })

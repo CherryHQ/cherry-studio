@@ -457,6 +457,40 @@ describe('MessageHeader', () => {
     expect(getByText('From Agent A / Research')).toBeTruthy()
   })
 
+  it.each(['accepted', 'failed'] as const)('shows sender attribution for a %s delivery', (status) => {
+    providerState.actions = { navigateToRoute: vi.fn() }
+    const sender = { agentId: 'agent-a', sessionId: 'session-a' }
+    render(
+      <MessageHeader
+        message={createMessage('user', {
+          delivery: {
+            version: 1,
+            sender,
+            receiver: { agentId: 'agent-b', sessionId: 'session-b' },
+            senderSnapshot: { agentName: 'Agent A', sessionName: 'Research' },
+            receiverSnapshot: { agentName: 'Agent B', sessionName: 'Build' },
+            replyPolicy: 'none',
+            turnRef: null,
+            sourceMessageId: null,
+            outcome: status === 'failed' ? 'failed' : null,
+            error: status === 'failed' ? { code: 'TARGET_UNAVAILABLE', message: 'No model configured' } : null,
+            statusAt: '2026-06-06T00:00:01.000Z',
+            status,
+            inReplyTo: null
+          }
+        })}
+      />
+    )
+
+    expect(screen.getByText('From Agent A / Research')).toBeVisible()
+    if (status === 'failed') {
+      expect(screen.getByText('agent.session_delivery.status.failed')).toBeVisible()
+      expect(screen.getByRole('button', { name: /From Agent A/ })).toHaveAccessibleDescription('No model configured')
+    } else {
+      expect(screen.queryByText('agent.session_delivery.status.failed')).not.toBeInTheDocument()
+    }
+  })
+
   it('opens the sending session from durable attribution', async () => {
     const user = userEvent.setup()
     const navigateToRoute = vi.fn()

@@ -77,6 +77,7 @@ vi.mock('@application', async () => {
       }
     },
     ...{
+      ClaudeCodeBinaryService: { getInstalledExecutable: () => undefined },
       LocalAgentWebUiService: { stop: async () => {} },
       CodeBuddyWebUiService: { stop: async () => {} },
       HermesDashboardService: { stop: async () => {} },
@@ -604,6 +605,7 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
       manager: 'npm'
     })
   })
+  // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32')('uninstalls only the npm package owning the detected CLI', async () => {
     const directory = path.join(state.root, '@kilocode/cli')
     await mkdir(directory, { recursive: true })
@@ -620,6 +622,7 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     expect(await readFile(path.join(state.root, 'calls'), 'utf8')).toContain('["uninstall","--global","@kilocode/cli"]')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32')(
     'removes the globally installed native CLI using its package owner',
     async () => {
@@ -650,6 +653,7 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32')(
     'still removes a receipt-verified legacy Hermes uv installation',
     async () => {
@@ -670,6 +674,7 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     }
   )
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32').each([false, true])(
     'uninstalls Trae and only its owned aliases (versioned=%s)',
     async (versioned) => {
@@ -748,6 +753,7 @@ else process.exit(1);
     expect(dashboardRunning).toBe(true)
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32')(
     'preserves the OpenClaw installation when its Gateway cannot be safely stopped',
     async () => {
@@ -807,6 +813,7 @@ else process.exit(1);
     expect(agentSessionService.listIdsByAgent('matching-kilo')).toHaveLength(2)
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32')('matches an adapter when uninstalling its native terminal CLI', async () => {
     state.name = 'pi'
     const matching = createLocalSession('matching-pi', 'pi-acp')
@@ -827,6 +834,7 @@ else process.exit(1);
     expect(fs.existsSync(directory)).toBe(false)
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32')('removes both Amp components when uninstalling the adapter', async () => {
     const adapter = await npmEntry('amp-acp', 'amp-acp')
     const cli = await npmEntry('amp', '@ampcode/cli')
@@ -837,6 +845,7 @@ else process.exit(1);
     expect(fs.existsSync(path.join(state.target, '@ampcode/cli'))).toBe(false)
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32')(
     'retains all components when native CLI ownership cannot be verified',
     async () => {
@@ -852,6 +861,7 @@ else process.exit(1);
     }
   )
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32').each(['KEEP_PACKAGE', 'KEEP_PACKAGE_FILES'])(
     'reports partial removal when a successful package command leaves files behind (%s)',
     async (retention) => {
@@ -870,6 +880,7 @@ else process.exit(1);
     }
   )
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32')(
     'rejects a changed component list before deleting any confirmed installation',
     async () => {
@@ -885,6 +896,7 @@ else process.exit(1);
     }
   )
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32')(
     'removes the verified Antigravity CLI and preserves its configuration and unrelated binaries',
     async () => {
@@ -915,6 +927,7 @@ else process.exit(1);
     }
   )
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32').each([false, true])(
     'removes only the verified standalone Kiro binary (symlink=%s)',
     async (linked) => {

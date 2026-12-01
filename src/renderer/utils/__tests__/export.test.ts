@@ -615,6 +615,24 @@ describe('processCitations', () => {
     expect(processCitations(input, 'normalize')).toBe(expectedNormalize)
   })
 
+  test.each([
+    { name: 'LF', newline: '\n' },
+    { name: 'CRLF', newline: '\r\n' }
+  ])('preserves array subscripts in a fenced C++ example with $name line endings', ({ newline }) => {
+    const code = ['```c++', 'int first = values[1];', '```'].join(newline)
+    const input = `Example [2].\n${code}`
+
+    expect(processCitations(input, 'remove')).toBe(`Example .\n${code}`)
+    expect(processCitations(input, 'normalize')).toBe(`Example [^2].\n${code}`)
+  })
+
+  test('preserves bracketed numbers inside inline code spans while processing surrounding citations', () => {
+    const input = 'Compare `values[1]` and `` `items[2]` `` [3].'
+
+    expect(processCitations(input, 'remove')).toBe('Compare `values[1]` and `` `items[2]` `` .')
+    expect(processCitations(input, 'normalize')).toBe('Compare `values[1]` and `` `items[2]` `` [^3].')
+  })
+
   test('should handle multiple code blocks and citations', () => {
     const input =
       "Text [1].\n```python\nprint('hello [2]')\n```\nMore text [3].\n```typescript\nconst b = [4];\n```\nFinal text [5]."
