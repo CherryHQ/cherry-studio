@@ -141,6 +141,74 @@ async function trimGenericTextField(output: unknown, threshold: number): Promise
 }
 
 /**
+ * Synchronous fast-path check: does any part look oversized enough to need the
+ * async FileManager offload? Mirrors the lane rule in
+ * `trimOversizedToolOutputs` without doing any I/O, so the common small-message
+ * case can stay on the synchronous commit path (the DB write happens before
+ * the first `await`, preserving the pre-#24555 timing that callers rely on).
+ * Returns `false` on any unexpected error (keep the full output, stay sync).
+ */
+export function needsToolOutputTrim(
+  parts: CherryMessagePart[],
+  assistantOverride?: ContextSettingsOverride | null
+): boolean {
+  let threshold: number
+  try {
+    const settings = resolveContextSettings({
+      globals: resolveGlobalContextSettings(),
+      assistant: assistantOverride
+    })
+    if (!settings.enabled) return false
+    threshold = settings.truncateThreshold
+  } catch {
+    return false
+  }
+  let builtins: Map<string, ToolEntry>
+  try {
+    builtins = new Map(registry.getAll().map((entry) => [entry.name, entry]))
+  } catch {
+    return false
+  }
+  for (const part of parts) {
+    try {
+      if (!isToolUIPart(part) || part.state !== 'output-available') continue
+      if (isPersistedToolOutput(part.output) || isDeferredToolOutput(part.output)) continue
+      const entry = builtins.get(getToolName(part))
+      if (!entry?.codec && entry?.truncatable === false) continue
+      if (entry?.codec) {
+        const deflated = entry.codec.deflate(part.output)
+        if (!deflated) continue
+        if (
+          deflated.blobs.some(
+            (blob) => blob.text.length > threshold && PERSIST_HEAD_CHARS + PERSIST_TAIL_CHARS < blob.text.length
+          )
+        )
+          return true
+        continue
+      }
+      const extracted = extractPersistableText(part.output)
+      if (extracted) {
+        if (extracted.text.length > threshold && PERSIST_HEAD_CHARS + PERSIST_TAIL_CHARS < extracted.text.length)
+          return true
+        continue
+      }
+      const output = part.output
+      if (typeof output !== 'object' || output === null || Array.isArray(output)) continue
+      const record = output as Record<string, unknown>
+      const text = record.text
+      if (typeof text !== 'string') continue
+      if (record.isError) continue
+      if (text.length > threshold && PERSIST_HEAD_CHARS + PERSIST_TAIL_CHARS < text.length) return true
+    } catch {
+      // A single malformed part must not force the whole message async; the
+      // async trimmer logs per-part failures and keeps the full output.
+      continue
+    }
+  }
+  return false
+}
+
+/**
  * Replace oversized terminal tool outputs with persisted envelopes.
  * Returns the same array when nothing needed trimming. Storage failures are
  * per-part and non-fatal — the full output stays in the message data (never

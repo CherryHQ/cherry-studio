@@ -55,6 +55,7 @@ import { asMessagePartId, MessagePartBody, newMessagePartId } from '@main/utils/
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import { AiUsageRecordStatsQuerySchema } from '@shared/data/api/schemas/aiUsageRecords'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({
   notifyDataApiDataChangeMock: vi.fn()
@@ -460,7 +461,7 @@ describe('AgentSessionMessageService', () => {
                   ]
                 }
               }
-            } as unknown as Extract<import('@shared/data/types/message').CherryMessagePart, { type: 'dynamic-tool' }>
+            } as unknown as Extract<CherryMessagePart, { type: 'dynamic-tool' }>
           ]
         }
       }
