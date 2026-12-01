@@ -140,6 +140,11 @@ export const cloudModelListSchema = z.looseObject({
   )
 })
 
+/** `GET /v1/gateway/models`: the models the gateway may serve; `is_default` marks the one adopted after sign-in. */
+export const gatewayModelListSchema = z.looseObject({
+  data: z.array(z.looseObject({ id: cloudModelIdSchema, is_default: z.boolean().nullish() }))
+})
+
 // The fields of the CN client notification protocol (cloud-api `api/control-cn/notifications.yaml`) the client relies on.
 export const notificationReadySchema = z.looseObject({ cursor: z.string().min(1) })
 
