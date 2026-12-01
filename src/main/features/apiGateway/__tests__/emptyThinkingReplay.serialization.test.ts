@@ -22,7 +22,7 @@ function history(content: MessageParam['content']): UIMessage[] {
   })
 }
 
-async function replay(messages: UIMessage[]) {
+async function replay(messages: UIMessage[], nativeMessages = false) {
   let body: MessageCreateParams | undefined
   const model = createAnthropic({
     apiKey: 'test',
@@ -31,7 +31,9 @@ async function replay(messages: UIMessage[]) {
       const invalid = body.messages.some(
         (message) =>
           Array.isArray(message.content) &&
-          message.content.some((block) => block.type === 'thinking' && !block.thinking.trim())
+          message.content.some(
+            (block) => block.type === 'thinking' && !block.thinking.trim() && !(nativeMessages && block.signature)
+          )
       )
       return new Response(
         JSON.stringify(
@@ -57,7 +59,13 @@ async function replay(messages: UIMessage[]) {
       )
     }
   })('claude-sonnet-4-5')
-  const result = await generateText({ model, messages: await toModelMessages(messages), maxRetries: 0 })
+  const result = await generateText({
+    model,
+    messages: await toModelMessages(messages, undefined, undefined, undefined, {
+      preserveEmptyAnthropicThinking: nativeMessages
+    }),
+    maxRetries: 0
+  })
   expect(result.text).toBe('Recovered')
   return body!.messages.flatMap((message) =>
     message.role === 'assistant' && Array.isArray(message.content) ? message.content : []
@@ -65,6 +73,12 @@ async function replay(messages: UIMessage[]) {
 }
 
 describe('empty Anthropic thinking history replay', () => {
+  it('serializes a native omitted-thinking signature without keeping unsigned placeholders', async () => {
+    const signed = { type: 'thinking', thinking: '', signature: 'native-signature' } as const
+    const text = { type: 'text', text: 'Previous answer' } as const
+    expect(await replay(history([signed, { ...signed, signature: '' }, text]), true)).toEqual([signed, text])
+  })
+
   it.each([
     { thinking: '', signature: '' },
     { thinking: ' \n\t', signature: '' },
@@ -75,6 +89,7 @@ describe('empty Anthropic thinking history replay', () => {
       { type: 'thinking', ...block },
       { type: 'text', text: 'Previous answer' }
     ])
+    // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const original = structuredClone(messages)
     expect(await replay(messages)).toEqual([{ type: 'text', text: 'Previous answer' }])
     expect(messages).toEqual(original)

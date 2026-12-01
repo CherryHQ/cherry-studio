@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-13-seedream-5-5-image-model.md
+2026-11-13-seedream-5-5-image-model.md: 3764e26d890a3b986a0c209d6c85376c80590f97
+2026-11-13-seedream-5-5-image-model.zh.md: 9fbf65e2657d228912c438779299bdba39f15be1

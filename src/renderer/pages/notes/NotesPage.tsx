@@ -79,18 +79,18 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   const noteByPathRef = useRef(noteByPath)
   const { activeNode } = useActiveNode(notesTree, activeFilePath)
 
+  const noteFilePath = activeFilePath || activeNode?.externalPath
+  const imageBaseDir = noteFilePath?.slice(
+    0,
+    Math.max(noteFilePath.lastIndexOf('/'), noteFilePath.lastIndexOf('\\')) + 1
+  )
+
   const activeFileHandle = useMemo(
     () => (activeFilePath ? createFilePathHandle(activeFilePath) : undefined),
     [activeFilePath]
   )
   const fileSession = useFileEditSession(activeFileHandle, 'notes')
-  const {
-    flush: flushFileDraft,
-    prepareMutation,
-    notifyExternalChange,
-    reload: reloadFileDraft,
-    setDraft: setFileDraft
-  } = fileSession
+  const { flush: flushFileDraft, prepareMutation, reload: reloadFileDraft, setDraft: setFileDraft } = fileSession
   // Render from the in-memory draft so a failed save survives normal
   // re-renders and editor-mode changes until retry or explicit discard.
   const currentContent = fileSession.draft
@@ -109,6 +109,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   const [showConflict, setShowConflict] = useState(false)
   const [isComposing, setIsComposing] = useState(false)
   const isRenamingRef = useRef(false)
+  const pendingMovedPathRef = useRef<string | undefined>(undefined)
   const isCreatingNoteRef = useRef(false)
   const pendingScrollRef = useRef<{ lineNumber: number; lineContent?: string } | null>(null)
 
@@ -122,7 +123,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
     treeId,
     isLoading: isTreeLoading,
     error: treeError
-  } = useDirectoryTree(notesPath || undefined, NOTES_TREE_OPTIONS, notifyExternalChange)
+  } = useDirectoryTree(notesPath || undefined, NOTES_TREE_OPTIONS)
 
   // Surface tree-create failures (missing ripgrep, EACCES on the notes
   // folder, deleted root). Without this, the user sees a silently-empty
@@ -318,6 +319,9 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
 
   // 处理树同步时的状态管理
   useEffect(() => {
+    if (pendingMovedPathRef.current === activeFilePath && (activeNode || fileSession.status === 'error')) {
+      pendingMovedPathRef.current = undefined
+    }
     // 如果有activeFilePath但找不到对应节点，清空选择
     // 但要排除正在同步树结构、重命名或创建笔记的情况，避免在这些操作中误清空
     const shouldClearPath =
@@ -326,6 +330,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
       activeFilePath &&
       !activeNode &&
       !shouldRetainMissingDraft &&
+      pendingMovedPathRef.current !== activeFilePath &&
       !isRenamingRef.current &&
       !isCreatingNoteRef.current
 
@@ -342,6 +347,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
     isTreeLoading,
     activeFilePath,
     activeNode,
+    fileSession.status,
     shouldRetainMissingDraft,
     requestFileTransition,
     setActiveFilePath
@@ -641,7 +647,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           throw fileError
         }
 
-        await prepared.finish()
+        await prepared.finish({ displacedPaths: [nodeToDelete.externalPath] })
 
         const normalizedActivePath = activeFilePath ? normalizePathValue(activeFilePath) : undefined
         const normalizedDeletePath = normalizePathValue(nodeToDelete.externalPath)
@@ -742,7 +748,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           return result
         }
 
-        await prepared.finish()
+        await prepared.finish({ displacedPaths: [oldPath] })
 
         if (nextActivePath) {
           setActiveFilePath(AbsoluteFilePathSchema.parse(nextActivePath))
@@ -935,9 +941,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           }
         }
 
-        await prepared.finish()
+        await prepared.finish({ displacedPaths: [sourceNode.externalPath] })
 
         if (nextActivePath) {
+          pendingMovedPathRef.current = nextActivePath
           setActiveFilePath(AbsoluteFilePathSchema.parse(nextActivePath))
         }
 
@@ -1119,7 +1126,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={fileSession.isSaving}
+                  disabled={fileSession.isSaving || fileSession.readOnly}
                   onClick={() => void handleRetrySave()}>
                   {t('common.retry')}
                 </Button>
@@ -1140,6 +1147,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
               key={`${fileSession.sessionId}:${fileSession.documentEpoch}`}
               readOnly={fileSession.readOnly}
               activeNodeId={editorNodeId}
+              imageBaseDir={imageBaseDir}
               voiceNoteId={activeNode?.type === 'file' ? voiceNoteId : undefined}
               currentContent={currentContent}
               contentLoadError={contentLoadError}

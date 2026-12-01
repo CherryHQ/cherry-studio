@@ -29,7 +29,7 @@ vi.mock('react-i18next', () => ({
 }))
 
 vi.mock('@cherrystudio/ui', async () => {
-  const React = (await vi.importActual('react')) as ReactTestRuntime
+  const React = await vi.importActual<ReactTestRuntime>('react')
   return {
     Button: ({
       variant,
@@ -260,22 +260,6 @@ describe('ClaudeConfigFields', () => {
     ).toEqual(['', '', '', ''])
   })
 
-  it('writes a raw model id override when the user selects a different role model', () => {
-    const { onChange } = renderFields()
-
-    const fableRow = screen.getByText('code.adv.claude.fable_model').closest('div')
-    expect(fableRow).not.toBeNull()
-
-    fireEvent.click(within(fableRow as HTMLElement).getByText('select role model'))
-
-    expect(onChange).toHaveBeenCalledWith({
-      env: {
-        ANTHROPIC_DEFAULT_FABLE_MODEL: 'claude-opus-4-1',
-        ANTHROPIC_DEFAULT_FABLE_MODEL_NAME: 'claude-opus-4-1'
-      }
-    })
-  })
-
   it('round-trips detailed role models through gateway addresses', () => {
     const gatewayModels = new Map<UniqueModelId, Model>([
       [
@@ -316,5 +300,17 @@ describe('ClaudeConfigFields', () => {
     expect(onChange).toHaveBeenCalledWith({
       env: { CLAUDE_CODE_SUBAGENT_MODEL: 'claude-opus-4-1' }
     })
+  })
+
+  it('explains that the auto-mode classifier follows Sonnet, not Haiku', () => {
+    renderFields({ section: 'advanced' })
+
+    expect(screen.getByText('code.adv.claude.auto_mode_classifier_hint')).toBeInTheDocument()
+  })
+
+  it('hides the auto-mode classifier hint with the basic section', () => {
+    renderFields({ section: 'basic' })
+
+    expect(screen.queryByText('code.adv.claude.auto_mode_classifier_hint')).not.toBeInTheDocument()
   })
 })

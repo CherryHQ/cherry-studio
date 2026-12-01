@@ -3,10 +3,10 @@
  *
  * Policy lives in the declarative guard table (guardRules.ts) and is enforced by ONE hook that
  * evaluates it — new policy is a table row, never a new hook. The remaining hooks are mechanical
- * (context injection, command rewrite, steer delivery, timing), kept separate so the SDK's
+ * (context injection, command rewrite, timing), kept separate so the SDK's
  * parallel fold still runs them when the guard denies.
  *
- * All hooks resolve live session state (policy snapshot, steer holder, interaction state) by
+ * All hooks resolve live session state (policy snapshot, interaction state) by
  * session id at fire-time through ClaudeCodeSessionStateService — never by closure capture — so a
  * warm-pooled query's prewarm-baked hooks observe mid-session updates.
  */
@@ -112,17 +112,19 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
       // Soft tier of the bash-repeat-no-progress guard (the hard deny is the guard rule): the
       // first call past the soft threshold is allowed with a one-shot warning so the model can
       // self-correct; exactly-at-threshold fires it once, before the run grows past it.
-      if (toolName === 'Bash' && typeof toolInput?.command === 'string') {
+      if ((toolName === 'Bash' || toolName === 'PowerShell') && typeof toolInput?.command === 'string') {
         const run = sessionState().getBashNoProgressRun(sessionId, toolInput.command, input.agent_id)
         if (run === BASH_NO_PROGRESS_THRESHOLD) {
           return {
             hookSpecificOutput: {
               hookEventName: 'PreToolUse',
-              additionalContext: `Loop warning: this exact Bash command has already run ${run} times in a row with byte-identical output, and is denied outright once the run reaches ${BASH_NO_PROGRESS_HARD_THRESHOLD}. If you are waiting for a change, make the edit first; if you are stuck, diagnose the cause or report the blocker instead of retrying.`
+              additionalContext: `Loop warning: this exact ${toolName} command has already run ${run} times in a row with byte-identical output, and is denied outright once the run reaches ${BASH_NO_PROGRESS_HARD_THRESHOLD}. If you are waiting for a change, make the edit first; if you are stuck, diagnose the cause or report the blocker instead of retrying.`
             }
           }
         }
       }
+      if (toolName === 'Bash' && snapshot?.getPermissionMode() === 'auto')
+        return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' } }
       return {}
     }
     if (decision.effect === 'deny') {
@@ -198,7 +200,7 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
     }
     const agentId = input.agent_id
 
-    if (input.tool_name !== 'Bash') {
+    if (input.tool_name !== 'Bash' && input.tool_name !== 'PowerShell') {
       // A completed mutating tool changed the workspace: break the run so a verifier still printing
       // the same remaining errors is not misread as a stuck loop. Read-only tools do not break it —
       // an agent alternating Bash with Read is still looping.

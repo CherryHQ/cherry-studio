@@ -109,6 +109,12 @@ export const entries: SettingsSearchEntry[] = [
     groupKey: messagesGroup
   },
   {
+    anchorId: 'narrow-mode-resizable',
+    titleKey: 'settings.messages.narrow_mode_resizable.label',
+    groupKey: messagesGroup,
+    aliases: ['narrow width', 'resize width', 'drag width', '拖拽宽度', '对话宽度', '窄模式宽度']
+  },
+  {
     anchorId: 'use-serif-font',
     titleKey: 'settings.messages.use_serif_font',
     groupKey: messagesGroup,
@@ -124,6 +130,12 @@ export const entries: SettingsSearchEntry[] = [
     anchorId: 'user-message-default-expanded',
     titleKey: 'settings.messages.user_content.default_expanded.label',
     descriptionKey: 'settings.messages.user_content.default_expanded.hint',
+    groupKey: messagesGroup
+  },
+  {
+    anchorId: 'scroll-to-bottom-on-send',
+    titleKey: 'settings.messages.scroll_to_bottom_on_send.label',
+    descriptionKey: 'settings.messages.scroll_to_bottom_on_send.hint',
     groupKey: messagesGroup
   },
   {

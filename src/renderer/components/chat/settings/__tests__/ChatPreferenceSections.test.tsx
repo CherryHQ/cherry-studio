@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
     'chat.message.confirm_delete': true,
     'chat.message.navigation_mode': 'none',
     'chat.narrow_mode': true,
+    'chat.narrow_mode.resizable': false,
     'chat.message.thought.auto_collapse': true,
     'chat.message.keep_intermediate_text': false,
     'chat.message.user_content.default_expanded': false,
@@ -29,6 +30,7 @@ const mocks = vi.hoisted(() => ({
     'chat.input.paste_long_text_threshold': 1500,
     'chat.message.render_as_markdown': false,
     'chat.message.show_outline': false,
+    'chat.message.scroll_to_bottom_on_send': true,
     'chat.code.show_line_numbers': false,
     'chat.code.collapsible': false,
     'chat.code.wrappable': false,
@@ -122,8 +124,10 @@ vi.mock('react-i18next', () => ({
 
 describe('ChatPreferenceSections', () => {
   beforeEach(() => {
+    mocks.preferenceValues['chat.message.scroll_to_bottom_on_send'] = true
     mocks.preferenceValues['chat.message.font_size'] = 14
     mocks.preferenceValues['chat.narrow_mode'] = true
+    mocks.preferenceValues['chat.narrow_mode.resizable'] = false
     mocks.preferenceValues['chat.message.user_content.default_expanded'] = false
     mocks.preferenceValues['chat.input.paste_long_text_as_file'] = false
     mocks.preferenceValues['chat.input.paste_long_text_threshold'] = 1500
@@ -176,6 +180,23 @@ describe('ChatPreferenceSections', () => {
     expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.user_content.default_expanded', false)
   })
 
+  it('saves the send-scroll choice and reads it again after remounting', async () => {
+    const user = userEvent.setup()
+    const view = render(<ChatPreferenceSections />)
+    const name = 'settings.messages.scroll_to_bottom_on_send.label'
+    expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'true')
+    await user.click(screen.getByRole('button', { name }))
+    expect(mocks.setPreference).toHaveBeenLastCalledWith('chat.message.scroll_to_bottom_on_send', false)
+    view.unmount()
+    const remounted = render(<ChatPreferenceSections />)
+    expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'false')
+    await user.click(screen.getByRole('button', { name }))
+    expect(mocks.setPreference).toHaveBeenLastCalledWith('chat.message.scroll_to_bottom_on_send', true)
+    remounted.unmount()
+    render(<ChatPreferenceSections />)
+    expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'true')
+  })
+
   it('lets the user update the long paste threshold through the real number field', async () => {
     const user = userEvent.setup()
     mocks.preferenceValues['chat.input.paste_long_text_as_file'] = true
@@ -200,6 +221,21 @@ describe('ChatPreferenceSections', () => {
     fireEvent.click(wideModeSwitch)
 
     expect(mocks.setPreference).toHaveBeenCalledWith('chat.narrow_mode', false)
+  })
+
+  it('shows the narrow-width drag toggle only when wide mode is off and defaults it to off', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<ChatPreferenceSections />)
+
+    const resizeSwitch = screen.getByRole('button', { name: 'settings.messages.narrow_mode_resizable.label' })
+    expect(resizeSwitch).toHaveAttribute('data-checked', 'false')
+
+    await user.click(resizeSwitch)
+    expect(mocks.setPreference).toHaveBeenCalledWith('chat.narrow_mode.resizable', true)
+
+    mocks.preferenceValues['chat.narrow_mode'] = false
+    rerender(<ChatPreferenceSections />)
+    expect(screen.queryByRole('button', { name: 'settings.messages.narrow_mode_resizable.label' })).toBeNull()
   })
 
   it('lets the user enable intermediate assistant text from message settings', async () => {

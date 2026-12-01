@@ -11,9 +11,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { buildWorktreeContext } from '@main/ai/agents/prompt/buildAgentPrompt'
 import { callBuiltinTool, toolText } from '@main/ai/mcp/servers/__tests__/builtinMcpClient'
 import { registerAutonomyTools } from '@main/ai/mcp/servers/cherryAutonomyTools'
-import { buildWorktreeContext } from '@main/ai/runtime/agentPrompt'
 import { findBuiltinToolPolicy } from '@main/ai/toolApproval/builtinToolPolicy'
 
 // Catch wrong-repository adoption, lost persistence and cross-session tool writes with real Git and SQLite.

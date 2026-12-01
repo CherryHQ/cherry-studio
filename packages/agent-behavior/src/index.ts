@@ -33,7 +33,6 @@ export type {
 export { callKeyOf, ENTRY_KINDS } from './core/facts'
 export type {
   CallRef,
-  ApprovalOutcome,
   ToolCategory,
   ApprovalHostFacts,
   ApprovalAnswer,
@@ -51,6 +50,7 @@ export type {
   HostSettingsSnapshot
 } from './core/hostFacts'
 export type { EncodedEntry, RawEntry } from './core/entryCodec'
+export { needsReopen } from './core/driver/lifecycle'
 export { decodeEntry, encodeEntry } from './core/entryCodec'
 export type {
   TurnInput,
@@ -59,14 +59,17 @@ export type {
   JobKind,
   JobSpec,
   SubagentView,
+  GoalStatus,
   BehaviorEvent,
   TxOp,
   Effect,
   Step
 } from './core/decisions'
 export type { Key } from './core/keys'
-export { nativeSummaryKey } from './core/keys'
+export { nativeSummaryKey, subagentMessageKey } from './core/keys'
+export { goalCommandDescriptor } from './core/goal/goalCommand'
 export { goalForRequest, turnOrigin } from './core/goal/goalHistory'
+export { projectGoalStatus } from './core/goal/goalStatus'
 export { delegationStatus, subagentViews, subagentResults } from './core/subagents/subagentLedger'
 export type { DelegationStatus, SubagentResults } from './core/subagents/subagentLedger'
 export { DEFAULT_MAX_BACKGROUND, FORK_PLACEHOLDER_RESULT, INTERRUPTED_CALL_RESULT } from './core/subagents/subagentText'
