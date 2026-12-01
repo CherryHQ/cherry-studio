@@ -30,7 +30,7 @@ import { loggerService } from '@logger'
 import type { SerializeErrorContext } from '@main/ai/utils/serializeError'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
-import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../provider/replayRoute'
+import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../replay/routePolicy'
 import { getTerminalModelError } from '../../../utils/retryError'
 import type { AgentLoopHooks } from '../loop/types'
 import { chatStreamOptionsRetry } from './chatStreamOptionsRetry'
@@ -54,6 +54,7 @@ export type FallbackCallOptions = LanguageModelRetryCallOptions
 export interface RetryFallback {
   model: LanguageModelV3
   replayRouteId?: string
+  requiresPlainReasoning?: boolean
   options?: FallbackCallOptions
   repairToolCall?: ToolCallRepairFunction<ToolSet>
   /** Checked on every actual retry dispatch, even when resolution was cached. */
@@ -78,6 +79,7 @@ export type FallbackResolver = () => Promise<RetryFallback | null>
 
 export interface CreateRetryableWrapOptions {
   primaryReplayRouteId?: string
+  primaryRequiresPlainReasoning?: boolean
   /** Same-provider, same-model alternatives using the remaining enabled API keys. */
   apiKeyFallbacks?: FallbackResolver[]
   /**
@@ -185,12 +187,18 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
     ...requestRepairs,
     ...(options.retryPolicy.enabled ? [retryTransient] : [])
   ]
-  const canSwitchModel = error((_cause, { current }) => !getPendingReplayRoute(current.options.prompt))
+  const canSwitchModel = error(
+    (_cause, { current }) => !getPendingReplayRoute(current.options.prompt, { targetRequiresPlainReasoning: false })
+  )
   const crossModelRetries = options.retryPolicy.enabled
     ? fallbackResolvers.map<Retryable<LanguageModel>>((resolve) => async (context) => {
         if (!(await canSwitchModel.evaluate(context))) return
         const fallback = await resolve()
         if (!fallback) return
+        const required = getPendingReplayRoute(context.current.options.prompt, {
+          targetRequiresPlainReasoning: fallback.requiresPlainReasoning ?? true
+        })
+        if (required && required !== fallback.replayRouteId) return
         // ai-retry merges each fallback against the operation's original call,
         // not the previous fallback's overrides. The first attempt retains that
         // exact prompt/reservation for this operation (including later tool turns).
@@ -250,7 +258,11 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           }
         })
 
-      const route = options.primaryReplayRouteId ? getPendingReplayRoute(params.prompt) : undefined
+      const route = options.primaryReplayRouteId
+        ? getPendingReplayRoute(params.prompt, {
+            targetRequiresPlainReasoning: options.primaryRequiresPlainReasoning ?? true
+          })
+        : undefined
       if (route && route !== options.primaryReplayRouteId) {
         for (const resolve of fallbackResolvers) {
           const fallback = await resolve()

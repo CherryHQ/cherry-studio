@@ -18,6 +18,7 @@ import { loggerService } from '@logger'
 import { isFallbackCallWithinWindow } from '@main/ai/messages/attachmentBudget'
 import type { ServingCredentialReceipt } from '@main/ai/provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
+import { needsPlainToolReasoning } from '@main/ai/replay/routePolicy'
 import { isFallbackEligibleForRequestShape } from '@main/ai/utils/fallbackEligibility'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
@@ -161,7 +162,7 @@ async function resolveFallback(
   }
 
   const repairUsagePlugins: { current?: AiPlugin[] } = {}
-  const { sdkConfig, replayRouteId, credentialReceipt, plugins, options, nativeFileSupport, hookParts } =
+  const { sdkConfig, replayRouteId, endpointType, credentialReceipt, plugins, options, nativeFileSupport, hookParts } =
     await buildAgentParams({
       request: args.request,
       signal: args.signal,
@@ -224,6 +225,7 @@ async function resolveFallback(
   return {
     model: resolved,
     replayRouteId,
+    requiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
     options: pickFallbackCallOptions(options),
     repairToolCall: options.repairToolCall,
     streamErrorSerialization: requestContext?.ollamaNumCtx ? { ollamaNumCtx: requestContext.ollamaNumCtx } : null,

@@ -4,7 +4,7 @@ import { definePlugin } from '@cherrystudio/ai-core'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { isDeepSeekModel } from '@shared/utils/model'
 
-import { getReplayEndpoint } from '../../../../provider/replayRoute'
+import { getReplayEndpoint } from '../../../../replay/routePolicy'
 import type { RequestFeature } from '../feature'
 
 function createDeepseekResponsesToolOrderMiddleware(): LanguageModelMiddleware {
