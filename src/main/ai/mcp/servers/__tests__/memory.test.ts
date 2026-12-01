@@ -90,6 +90,7 @@ describe('memory MCP server', () => {
     expect(await fs.readdir(tempDir)).toEqual(['memory.json'])
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses POSIX permissions and symlinks.
   it.skipIf(process.platform === 'win32')(
     'persists an entity when the call is retried after a failed write',
     async () => {
@@ -112,6 +113,7 @@ describe('memory MCP server', () => {
     }
   )
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses POSIX permissions and symlinks.
   it.skipIf(process.platform === 'win32')('writes through a symlinked memory path', async () => {
     const realPath = path.join(tempDir, 'synced', 'memory.json')
     const linkPath = path.join(tempDir, 'memory-link.json')
@@ -128,6 +130,7 @@ describe('memory MCP server', () => {
     ])
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses POSIX permissions and symlinks.
   it.skipIf(process.platform === 'win32')('keeps the permissions of an existing memory file', async () => {
     const memoryPath = path.join(tempDir, 'memory.json')
     await fs.writeFile(memoryPath, JSON.stringify({ entities: [], relations: [] }))
