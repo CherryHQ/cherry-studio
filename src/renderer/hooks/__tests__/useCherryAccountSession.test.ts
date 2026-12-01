@@ -110,7 +110,7 @@ describe('useCherryAccountSession receipt projection', () => {
       ).toBe(false)
     }
   )
-  it('does not report an abandoned component action failure', async () => {
+  it('still reports a login failure after the owner unmounts, as when the account menu closes on window blur', async () => {
     const pending = Promise.withResolvers<never>()
     const hook = renderHook(() => useCherryAccountSession(), { wrapper: wrapper() })
     await waitFor(() => expect(hook.result.current.loadState).toBe('ready'))
@@ -121,6 +121,39 @@ describe('useCherryAccountSession receipt projection', () => {
       pending.reject(new Error('late'))
       await login
     })
+    expect(toast.error).toHaveBeenCalledOnce()
+  })
+  it('does not report a failure that a newer action has superseded', async () => {
+    const { result } = renderHook(() => useCherryAccountSession(), { wrapper: wrapper() })
+    await waitFor(() => expect(result.current.loadState).toBe('ready'))
+    const first = Promise.withResolvers<never>()
+    request.mockReturnValueOnce(first.promise)
+    let login!: Promise<void>
+    act(() => {
+      login = result.current.login()
+    })
+    await act(() => result.current.cancelLogin())
+    await act(async () => {
+      first.reject(new Error('cancelled'))
+      await login
+    })
     expect(toast.error).not.toHaveBeenCalled()
+  })
+  it('shows one error for a coalesced login rejection observed by two mounts of the hook', async () => {
+    const first = renderHook(() => useCherryAccountSession(), { wrapper: wrapper() })
+    await waitFor(() => expect(first.result.current.loadState).toBe('ready'))
+    const shared = Promise.withResolvers<never>()
+    request.mockReturnValueOnce(shared.promise)
+    const loginOne = first.result.current.login()
+    first.unmount()
+    const second = renderHook(() => useCherryAccountSession(), { wrapper: wrapper() })
+    await waitFor(() => expect(second.result.current.loadState).toBe('ready'))
+    request.mockReturnValueOnce(shared.promise)
+    const loginTwo = second.result.current.login()
+    await act(async () => {
+      shared.reject(new Error('timeout'))
+      await Promise.all([loginOne, loginTwo])
+    })
+    expect(toast.error).toHaveBeenCalledOnce()
   })
 })

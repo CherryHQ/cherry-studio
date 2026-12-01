@@ -156,4 +156,30 @@ describe('FeedbackDialog', () => {
     )
     expect(mocks.toastError).toHaveBeenCalledWith(enUs['settings.about.feedback.github.error'])
   })
+
+  it('restores focus to the saved element after Escape, once the dialog has closed', async () => {
+    function Host() {
+      const [open, setOpen] = useState(true)
+      return (
+        <>
+          <button type="button">Account</button>
+          <FeedbackDialog
+            open={open}
+            onOpenChange={setOpen}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault()
+              screen.getByRole('button', { name: 'Account', hidden: true }).focus()
+            }}
+          />
+        </>
+      )
+    }
+    render(<Host />)
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+
+    await userEvent.setup().keyboard('{Escape}')
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Account' })).toHaveFocus()
+  })
 })

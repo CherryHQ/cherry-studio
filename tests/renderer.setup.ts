@@ -178,6 +178,7 @@ vi.mock('@cherrystudio/ui', async () => {
   const { withManagerProbe } = await import('./__mocks__/dndDriver')
   const SelectContext = React.createContext({ value: undefined, onValueChange: undefined })
   const PopoverContext = React.createContext({ open: false, onOpenChange: undefined })
+  const MockDropdownRadioContext = React.createContext(null)
   // Mirrors MenuList's opt-in menu mode: role/tabindex wiring only; keyboard
   // behavior is unit-tested in packages/ui.
   const MockMenuListMenuContext = React.createContext(false)
@@ -394,14 +395,44 @@ vi.mock('@cherrystudio/ui', async () => {
     DropdownMenuSeparator: () => React.createElement('hr'),
     DropdownMenuLabel: ({ children }) => React.createElement('div', null, children),
     DropdownMenuPortal: ({ children }) => React.createElement(React.Fragment, null, children),
-    DropdownMenuRadioGroup: ({ children }) => React.createElement('div', { role: 'group' }, children),
-    DropdownMenuRadioItem: ({ children, disabled, value }) =>
-      React.createElement('button', { type: 'button', role: 'menuitemradio', disabled, value }, children),
+    DropdownMenuRadioGroup: ({ children, value, onValueChange, ...props }) =>
+      React.createElement(
+        MockDropdownRadioContext.Provider,
+        { value: { value, onValueChange } },
+        React.createElement('div', { role: 'group', ...props }, children)
+      ),
+    DropdownMenuRadioItem: ({ children, disabled, value, ...props }) => {
+      const group = React.use(MockDropdownRadioContext)
+      return React.createElement(
+        'button',
+        {
+          type: 'button',
+          role: 'menuitemradio',
+          'aria-checked': group?.value === value,
+          disabled,
+          onClick: () => group?.onValueChange?.(value),
+          ...props
+        },
+        children
+      )
+    },
     DropdownMenuSub: ({ children }) => React.createElement('div', null, children),
     DropdownMenuSubContent: ({ children }) => React.createElement('div', null, children),
-    DropdownMenuSubTrigger: ({ children }) => React.createElement('div', null, children),
-    DropdownMenuCheckboxItem: ({ children, disabled, onCheckedChange }) =>
-      React.createElement('button', { type: 'button', disabled, onClick: onCheckedChange }, children),
+    DropdownMenuSubTrigger: ({ children, ...props }) =>
+      React.createElement('button', { type: 'button', 'aria-haspopup': 'menu', ...props }, children),
+    DropdownMenuCheckboxItem: ({ children, checked, disabled, onCheckedChange, ...props }) =>
+      React.createElement(
+        'button',
+        {
+          type: 'button',
+          role: 'menuitemcheckbox',
+          'aria-checked': checked,
+          disabled,
+          onClick: () => onCheckedChange?.(!checked),
+          ...props
+        },
+        children
+      ),
     DropdownMenuItem: ({ children, disabled, onSelect }) =>
       React.createElement('button', { type: 'button', disabled, onClick: onSelect }, children),
     ContextMenu: ({ children, defaultOpen = false, open: controlledOpen, onOpenChange, ...props }) => {

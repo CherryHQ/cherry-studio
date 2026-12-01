@@ -1,5 +1,5 @@
 import { ChevronRight, CreditCard, Gauge, LogIn, RotateCcw, Settings } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -7,6 +7,8 @@ import {
   AvatarImage,
   Button,
   ColFlex,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
   EmojiAvatar,
   HoverCard,
   HoverCardContent,
@@ -104,12 +106,15 @@ export function UserAccountPanel({
   ) : (
     <span className="text-link">{t('settings.subscription.go_to_subscribe')}</span>
   )
-  const handleSubscriptionClick = () => {
+  const handleSubscriptionClick = (event: Event) => {
     if (cloudStatusLoadState === 'error') {
+      // Retry in place: keep the menu open like the header retry action.
+      event.preventDefault()
       void loadCloudStatus()
     } else if (!isCloudSignedIn) {
       void startCherryCloudSubscription()
     } else if (!isPlansReady && !paidPlanName) {
+      event.preventDefault()
       void reloadPlans().catch(() => {})
     } else if (plans) {
       onRequestClose?.()
@@ -120,6 +125,16 @@ export function UserAccountPanel({
       }
     }
   }
+  // Retry recovering to a signed-in status removes the focused Retry item. Radix does not move focus to a
+  // replacement, so close the menu instead: focus returns to its trigger.
+  const retryActivatedRef = useRef(false)
+  const cloudHeaderActionRemoved = isCloudSignedIn
+  useEffect(() => {
+    if (cloudHeaderActionRemoved && retryActivatedRef.current) {
+      retryActivatedRef.current = false
+      onRequestClose?.()
+    }
+  }, [cloudHeaderActionRemoved, onRequestClose])
   const cloudHeaderAction: {
     label: string
     loading: boolean
@@ -138,7 +153,10 @@ export function UserAccountPanel({
         ? {
             label: t('common.retry'),
             loading: false,
-            onClick: loadCloudStatus,
+            onClick: async () => {
+              retryActivatedRef.current = true
+              await loadCloudStatus()
+            },
             icon: <RotateCcw className="!text-muted-foreground size-4" aria-hidden />
           }
         : !isGlobalEdition
@@ -156,13 +174,7 @@ export function UserAccountPanel({
     void openCherryCloudAccountPortal()
   }
   const subscriptionRow = (
-    <Button
-      type="button"
-      className="h-8 min-h-8 w-full justify-start gap-2 rounded-md bg-transparent px-2 py-0 text-[13px] text-foreground leading-5"
-      disabled={subscriptionLoading}
-      onClick={handleSubscriptionClick}
-      size="sm"
-      variant="ghost">
+    <DropdownMenuItem className="gap-2" disabled={subscriptionLoading} onSelect={handleSubscriptionClick}>
       {paidPlanName ? (
         <Gauge className="!text-muted-foreground size-4 shrink-0" aria-hidden />
       ) : (
@@ -182,19 +194,16 @@ export function UserAccountPanel({
         )}
         <ChevronRight className="size-4 shrink-0" aria-hidden />
       </span>
-    </Button>
+    </DropdownMenuItem>
   )
 
   return (
-    <ColFlex className="w-56 p-1.5 [&_button]:transition-[color]">
-      <ColFlex className="pb-1">
-        <Button
-          type="button"
-          variant="ghost"
+    <div className="flex flex-col">
+      <div className="pb-1">
+        <DropdownMenuItem
           aria-label={t('settings.general.user_name.label')}
-          className="h-auto min-h-9 w-full items-center justify-start gap-2 px-2 py-1 text-left"
-          onClick={handleOpenAccountDetails}
-          size="sm">
+          className="h-auto min-h-9 items-center gap-2 px-2 py-1"
+          onSelect={handleOpenAccountDetails}>
           <span className="flex w-4 shrink-0 items-center justify-center">
             {isEmoji(avatar) ? (
               <EmojiAvatar size={20} fontSize={12} className="shrink-0">
@@ -216,9 +225,10 @@ export function UserAccountPanel({
               </span>
             ) : null}
           </ColFlex>
-        </Button>
-      </ColFlex>
-      <ColFlex className="border-border-subtle gap-0.5 border-t py-1">
+        </DropdownMenuItem>
+      </div>
+      <DropdownMenuSeparator />
+      <div className="flex flex-col gap-0.5 py-1">
         {activePaidPlan ? (
           <HoverCard openDelay={150} closeDelay={120}>
             <HoverCardTrigger asChild>{subscriptionRow}</HoverCardTrigger>
@@ -250,32 +260,31 @@ export function UserAccountPanel({
         <AppearanceMenu onRequestClose={onRequestClose} />
         {children}
         {cloudHeaderAction ? (
-          <Button
-            type="button"
-            className="h-8 min-h-8 w-full justify-start gap-2 rounded-md bg-transparent px-2 py-0 text-[13px] text-foreground leading-5"
-            loading={cloudHeaderAction.loading}
-            onClick={() => void cloudHeaderAction.onClick()}
-            size="sm"
-            variant="ghost">
+          <DropdownMenuItem
+            className="gap-2"
+            disabled={cloudHeaderAction.loading}
+            onSelect={(event) => {
+              // Keep the menu mounted: closing it unmounts the session hook before a login timeout can
+              // report its error, and hides the pending Cancel control.
+              event.preventDefault()
+              void cloudHeaderAction.onClick()
+            }}>
             {!cloudHeaderAction.loading ? cloudHeaderAction.icon : null}
             {cloudHeaderAction.label}
-          </Button>
+          </DropdownMenuItem>
         ) : null}
-      </ColFlex>
-      <ColFlex className="border-border-subtle border-t pt-1">
-        <Button
-          className="h-8 min-h-8 w-full justify-start gap-2 rounded-md bg-transparent px-2 py-0 text-[13px] text-foreground leading-5"
-          onClick={handleOpenSettings}
-          size="sm"
-          variant="ghost">
+      </div>
+      <DropdownMenuSeparator />
+      <div className="pt-1">
+        <DropdownMenuItem className="gap-2" onSelect={handleOpenSettings}>
           <Settings className="!text-muted-foreground size-4" aria-hidden />
           <span className="min-w-0 flex-1 text-left">{t('common.settings')}</span>
           <CommandShortcut
             command="app.settings.open"
             className="ml-auto h-auto min-w-0 rounded-none bg-transparent p-0 text-[13px] shadow-none"
           />
-        </Button>
-      </ColFlex>
-    </ColFlex>
+        </DropdownMenuItem>
+      </div>
+    </div>
   )
 }

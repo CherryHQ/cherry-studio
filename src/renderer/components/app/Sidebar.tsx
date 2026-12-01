@@ -16,9 +16,10 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherrystudio/ui'
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, Tooltip } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
+import { loggerService } from '@logger'
 import useAvatar from '@renderer/hooks/useAvatar'
 import { useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
@@ -46,6 +47,8 @@ import {
   useSidebarShortcutActivation,
   useSidebarShortcutRegistry
 } from './sidebarShortcuts'
+
+const logger = loggerService.withContext('Sidebar')
 
 const FeedbackDialog = lazy(() => import('../feedback/FeedbackDialog'))
 
@@ -84,8 +87,9 @@ export default function Sidebar({
   const [feedbackDialogMounted, setFeedbackDialogMounted] = useState(false)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
-  const userMenuOpenedByPointerRef = useRef(false)
   const openingNotificationsRef = useRef(false)
+  const feedbackReturnFocusRef = useRef<HTMLElement | null>(null)
+  const pendingMenuActionRef = useRef<(() => void | Promise<void>) | null>(null)
   const [hoverVisible, setHoverVisible] = useState(false)
   const activeSidebarWidth = previewSidebarWidth ?? sidebarWidth
   const layout = getSidebarLayout(activeSidebarWidth)
@@ -113,16 +117,28 @@ export default function Sidebar({
 
   const avatar = useAvatar()
   const showSubscribeDot = useCherryCloudSubscribeReminder()
+  const runPendingMenuAction = useCallback(() => {
+    const action = pendingMenuActionRef.current
+    if (!action) return
+    pendingMenuActionRef.current = null
+    window.setTimeout(() => {
+      void Promise.resolve()
+        .then(action)
+        .catch((error) => logger.error('Failed to run help menu action', error as Error))
+    }, 0)
+  }, [])
   const handleUserMenuOpenChange = useCallback(
     (open: boolean) => {
+      if (open) {
+        openingNotificationsRef.current = false
+        // Reopening inside the exit animation can keep the old content mounted so onCloseAutoFocus never
+        // fires. A committed action still runs exactly once.
+        runPendingMenuAction()
+      }
       setUserMenuOpen(open)
       if (!open && layout === 'hidden') setHoverVisible(false)
     },
-    [layout]
-  )
-  const handleUserMenuToggle = useCallback(
-    () => handleUserMenuOpenChange(!userMenuOpen),
-    [handleUserMenuOpenChange, userMenuOpen]
+    [layout, runPendingMenuAction]
   )
   useEffect(() => {
     if (!userMenuOpen) return
@@ -147,52 +163,58 @@ export default function Sidebar({
                 .join(' · ')}
             </span>
           </span>
-        ) : undefined,
-      onClick: handleUserMenuToggle
+        ) : undefined
     }),
-    [avatar, handleUserMenuToggle, notificationCenter?.hasUnread, showSubscribeDot, unreadDescriptionId, t, userName]
+    [avatar, notificationCenter?.hasUnread, showSubscribeDot, unreadDescriptionId, t, userName]
   )
   const renderSidebarUserTrigger = useCallback(
     (trigger: ReactElement) => (
-      <PopoverTrigger
+      <DropdownMenuTrigger
         asChild
         className="relative"
         data-notification-anchor="left"
-        aria-describedby={notificationCenter?.hasUnread || showSubscribeDot ? unreadDescriptionId : undefined}
-        onPointerDown={() => (userMenuOpenedByPointerRef.current = true)}
-        onKeyDown={() => (userMenuOpenedByPointerRef.current = false)}>
+        aria-describedby={notificationCenter?.hasUnread || showSubscribeDot ? unreadDescriptionId : undefined}>
         {trigger}
-      </PopoverTrigger>
+      </DropdownMenuTrigger>
     ),
     [notificationCenter?.hasUnread, showSubscribeDot, unreadDescriptionId]
   )
-  const renderUserMenu = () =>
-    userMenuOpen ? (
-      <PopoverContent
-        aria-label={t('sidebar.account_menu')}
-        align="start"
-        side={showUserInFooter ? 'top' : 'bottom'}
-        sideOffset={8}
-        className="w-56 rounded-md p-0"
-        onOpenAutoFocus={(event) => {
-          if (userMenuOpenedByPointerRef.current) event.preventDefault()
-        }}
-        onCloseAutoFocus={(event) => {
-          if (openingNotificationsRef.current) {
-            event.preventDefault()
-            openingNotificationsRef.current = false
-          }
-        }}
-        onClick={(event) => event.stopPropagation()}>
-        <UserAccountPanel
-          onRequestClose={() => handleUserMenuOpenChange(false)}
-          onNotificationsOpen={() => {
-            openingNotificationsRef.current = true
-          }}>
-          <HelpMenu onFeedbackClick={handleOpenFeedback} onRequestClose={() => handleUserMenuOpenChange(false)} />
-        </UserAccountPanel>
-      </PopoverContent>
-    ) : null
+  const renderUserMenu = () => (
+    <DropdownMenuContent
+      aria-label={t('sidebar.account_menu')}
+      // Radix names the menu after its trigger; without this the label above would be shadowed.
+      aria-labelledby={undefined}
+      align="start"
+      side={showUserInFooter ? 'top' : 'bottom'}
+      sideOffset={8}
+      className="w-56 rounded-md p-1.5"
+      onCloseAutoFocus={(event) => {
+        if (openingNotificationsRef.current) {
+          event.preventDefault()
+          openingNotificationsRef.current = false
+        }
+        // Help actions open popups: run them only now, after the exit animation and focus restore, so the
+        // popup does not capture a closing menu item as its previously focused element.
+        // Radix restores focus to the trigger right after this callback; the action is queued behind it so
+        // the popup captures the trigger, not a closing menu item, as the element to return focus to.
+        runPendingMenuAction()
+      }}
+      onClick={(event) => event.stopPropagation()}>
+      <UserAccountPanel
+        onRequestClose={() => handleUserMenuOpenChange(false)}
+        onNotificationsOpen={() => {
+          openingNotificationsRef.current = true
+        }}>
+        <HelpMenu
+          onFeedbackClick={handleOpenFeedback}
+          scheduleAfterClose={(action) => {
+            pendingMenuActionRef.current = action
+            handleUserMenuOpenChange(false)
+          }}
+        />
+      </UserAccountPanel>
+    </DropdownMenuContent>
+  )
 
   const resolvedEntries = useMemo(
     () =>
@@ -282,6 +304,12 @@ export default function Sidebar({
   )
 
   const handleOpenFeedback = useCallback(() => {
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    // A reopen inside the menu's exit animation runs this while focus is still on a closing menu item.
+    // Return focus to the account trigger instead of an element that is about to unmount.
+    feedbackReturnFocusRef.current = active?.closest('[role="menu"]')
+      ? document.querySelector<HTMLElement>('#app-sidebar [data-notification-anchor="left"]')
+      : active
     setFeedbackDialogMounted(true)
     setFeedbackOpen(true)
   }, [])
@@ -322,7 +350,7 @@ export default function Sidebar({
 
   return (
     <div ref={ref} id="app-sidebar" data-ui="app.sidebar" className="relative h-full [-webkit-app-region:no-drag]">
-      <Popover open={layout !== 'hidden' && userMenuOpen} onOpenChange={handleUserMenuOpenChange}>
+      <DropdownMenu modal={false} open={layout !== 'hidden' && userMenuOpen} onOpenChange={handleUserMenuOpenChange}>
         <UISidebar
           width={activeSidebarWidth}
           setWidth={setSidebarWidth}
@@ -331,9 +359,9 @@ export default function Sidebar({
           {...sidebarProps}
         />
         {layout !== 'hidden' && renderUserMenu()}
-      </Popover>
+      </DropdownMenu>
       {hoverVisible && layout === 'hidden' && (
-        <Popover open={userMenuOpen} onOpenChange={handleUserMenuOpenChange}>
+        <DropdownMenu modal={false} open={userMenuOpen} onOpenChange={handleUserMenuOpenChange}>
           <UISidebar
             width={activeSidebarWidth}
             setWidth={setSidebarWidth}
@@ -344,11 +372,24 @@ export default function Sidebar({
             {...sidebarProps}
           />
           {renderUserMenu()}
-        </Popover>
+        </DropdownMenu>
       )}
       {feedbackDialogMounted ? (
         <Suspense fallback={null}>
-          <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} />
+          <FeedbackDialog
+            open={feedbackOpen}
+            onOpenChange={setFeedbackOpen}
+            onCloseAutoFocus={(event) => {
+              // Radix would focus nothing here (no DialogTrigger), so focus would fall to body once the
+              // dialog's exit animation removes the focused control. Restore the saved element instead.
+              const target = feedbackReturnFocusRef.current
+              feedbackReturnFocusRef.current = null
+              if (target?.isConnected) {
+                event.preventDefault()
+                target.focus()
+              }
+            }}
+          />
         </Suspense>
       ) : null}
     </div>
