@@ -10,8 +10,8 @@ The [duplicate clear button fix](https://github.com/CherryHQ/cherry-studio/pull/
 
 ## Performance of the unused-translation check
 
-Replay the scan portion of [the CI validation optimization](https://github.com/CherryHQ/cherry-studio/pull/25694) on baseline `80a6f8dca1584ea14d957bea75d4a6963e4ffafc` and candidate `7122c967b400d2da86bbe5fab21bf2cd90276a8c`. Install the locked dependencies in both worktrees and use the same Node and pnpm versions. Keep the source trees clean and use a quiet machine.
+Replay the scan portion of [the CI validation optimization](https://github.com/CherryHQ/cherry-studio/pull/25694). Use a scratch worktree at `80a6f8dca1584ea14d957bea75d4a6963e4ffafc` as the fixed input tree and install its locked dependencies. Use the `scripts/i18n-check-unused.ts` from that commit as the baseline scanner, and the same file from `7122c967b400d2da86bbe5fab21bf2cd90276a8c` as the candidate. Extract each version with `git show <revision>:scripts/i18n-check-unused.ts` and switch only that file in the scratch tree. The candidate commit also changes scanned files, so holding the input tree fixed isolates the scanner change.
 
-1. Warm both sides once, then alternate `pnpm i18n:unused:check` runs. For each run, save wall time, exit status, and complete stdout and stderr outside the worktree.
+1. On the same machine with the same Node, pnpm, and `TRANSLATION_BASE_LOCALE=en-us`, use comparable warm-up runs and alternate `pnpm i18n:unused:check`. For each run, save wall time, exit status, and complete stdout and stderr outside the worktree.
 2. Compare the catalog output on both sides. Equivalent findings and a successful scan on each side are prerequisites for a speedup claim. Investigate changes to the work or failures before comparing timings.
-3. Report the median and range in seconds, sample count, delta, and raw runs. This measures the translation scan command, with the same workload on each side. Use hosted job measurements for claims about total CI time.
+3. Report the median and range in seconds, sample count, delta, and raw runs. Restore the baseline scanner or remove the scratch worktree afterward. This measures the translation scan command. Use hosted job measurements for claims about total CI time.
