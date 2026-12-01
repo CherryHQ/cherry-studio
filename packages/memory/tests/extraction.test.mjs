@@ -88,11 +88,11 @@ void test('ordinary restart resumes registered turns at local 21:00', async () =
 })
 for (const recover of [false, true]) {
   void test('settlement preserves preview receipts and distinguishes invalid turns, recovery=' + recover, async () => {
-    let state
+    let saved
     const states = {
       async update(_, fn) {
-        const next = fn(structuredClone(state))
-        state = next.state
+        const next = fn(saved ? JSON.parse(saved) : undefined)
+        saved = JSON.stringify(next.state)
         return next.value
       }
     }
@@ -115,7 +115,7 @@ for (const recover of [false, true]) {
       await queue.prepare('c', due.generation, 'source', [], processed, valid)
       await new ExtractionQueue(states, () => 0).finish('c', due.generation, due.end)
     } else await queue.finish('c', due.generation, due.end, processed, valid)
-    assert.deepEqual(state.budgetSkipped, ['u0'])
+    assert.deepEqual(JSON.parse(saved).budgetSkipped, ['u0'])
     assert.deepEqual(
       (await queue.admissions('c')).turns.map((t) => t.userId),
       [...valid]
