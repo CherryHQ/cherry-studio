@@ -1,21 +1,27 @@
 import type { ReactNode } from 'react'
-import { createContext, use, useCallback, useMemo, useRef, useState } from 'react'
+import { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { useLatest } from '@renderer/hooks/useLatest'
+import {
+  type EditingMessageSnapshot as ServiceEditingMessageSnapshot,
+  messageEditingSessionService,
+  type SavedComposerDraft,
+  type StoredMessageEditDraft,
+  type StoredMessageEditSession as ServiceStoredMessageEditSession
+} from '@renderer/services/MessageEditingSessionService'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 
 import type { MessageListItem } from '../messages/types'
 
-export interface EditingMessageSnapshot {
-  message: MessageListItem
-  parts: CherryMessagePart[]
-  lockedMentionedModels?: Model[]
-  editingSessionId: number
-}
+export type EditingMessageSnapshot = ServiceEditingMessageSnapshot<MessageListItem>
+export type StoredMessageEditSession = ServiceStoredMessageEditSession<MessageListItem>
+export type { SavedComposerDraft, StoredMessageEditDraft }
 
 interface MessageEditingContextType {
   editingMessageId: string | null
   editingMessage: EditingMessageSnapshot | null
+  isSavingEditing: boolean
   startEditing: (
     message: MessageListItem,
     parts: CherryMessagePart[],
@@ -23,6 +29,13 @@ interface MessageEditingContextType {
   ) => void
   cancelEditing: () => void
   stopEditing: () => void
+  syncTopic: (topicId: string | undefined) => void
+}
+
+interface ProviderEditingState {
+  scopeKey?: string
+  snapshot: EditingMessageSnapshot
+  isSaving: boolean
 }
 
 const MessageEditingContext = createContext<MessageEditingContextType | null>(null)
@@ -30,58 +43,115 @@ const MessageEditingContext = createContext<MessageEditingContextType | null>(nu
 const IDLE_MESSAGE_EDITING_CONTEXT: MessageEditingContextType = {
   editingMessageId: null,
   editingMessage: null,
+  isSavingEditing: false,
   startEditing: () => {},
   cancelEditing: () => {},
-  stopEditing: () => {}
+  stopEditing: () => {},
+  syncTopic: () => {}
+}
+
+function readProviderState(scopeKey: string | undefined): ProviderEditingState | null {
+  if (!scopeKey) return null
+  const stored = messageEditingSessionService.getSession<MessageListItem>(scopeKey)
+  return stored ? { scopeKey, snapshot: stored.snapshot, isSaving: stored.isSaving } : null
 }
 
 export function MessageEditingProvider({ children, scopeKey }: { children: ReactNode; scopeKey?: string }) {
   const parent = use(MessageEditingContext)
   const [prevScopeKey, setPrevScopeKey] = useState(scopeKey)
-  const [editingState, setEditingState] = useState<{
-    scopeKey?: string
-    snapshot: EditingMessageSnapshot
-  } | null>(null)
-  const editingSessionIdRef = useRef(0)
-  const scopeKeyRef = useRef(scopeKey)
-  scopeKeyRef.current = scopeKey
+  const [editingState, setEditingState] = useState<ProviderEditingState | null>(() => readProviderState(scopeKey))
+  const activeScopeKeyRef = useRef<string | undefined>(scopeKey)
+
   if (prevScopeKey !== scopeKey) {
     setPrevScopeKey(scopeKey)
-    if (editingState !== null) {
-      setEditingState(null)
-    }
+    activeScopeKeyRef.current = scopeKey
+    setEditingState(readProviderState(scopeKey))
   }
-  const editingMessage = editingState && editingState.scopeKey === scopeKey ? editingState.snapshot : null
+
+  const effectiveScopeKey = scopeKey ?? activeScopeKeyRef.current
+  const activeState =
+    editingState && (effectiveScopeKey === undefined || editingState.scopeKey === effectiveScopeKey)
+      ? editingState
+      : null
+  const editingMessage = activeState?.snapshot ?? null
+  const isSavingEditing = activeState?.isSaving ?? false
+  const editingMessageRef = useLatest(editingMessage)
+
+  const syncTopic = useCallback((nextTopicId: string | undefined) => {
+    activeScopeKeyRef.current = nextTopicId
+    const nextState = readProviderState(nextTopicId)
+    setEditingState((current) => {
+      if (current === nextState) return current
+      if (
+        current &&
+        nextState &&
+        current.scopeKey === nextState.scopeKey &&
+        current.snapshot.editingSessionId === nextState.snapshot.editingSessionId &&
+        current.isSaving === nextState.isSaving
+      ) {
+        return current
+      }
+      return nextState
+    })
+  }, [])
+
+  useEffect(() => {
+    if (parent) return
+    const syncFromService = () => {
+      const currentScopeKey = activeScopeKeyRef.current
+      if (!currentScopeKey) return
+      const nextState = readProviderState(currentScopeKey)
+      setEditingState((current) => {
+        if (current === nextState) return current
+        if (
+          current &&
+          nextState &&
+          current.scopeKey === nextState.scopeKey &&
+          current.snapshot.editingSessionId === nextState.snapshot.editingSessionId &&
+          current.isSaving === nextState.isSaving
+        ) {
+          return current
+        }
+        return nextState
+      })
+    }
+    syncFromService()
+    return messageEditingSessionService.subscribe(syncFromService)
+  }, [parent])
 
   const startEditing = useCallback(
     (message: MessageListItem, parts: CherryMessagePart[], options?: { lockedMentionedModels?: Model[] }) => {
-      editingSessionIdRef.current += 1
+      const targetScopeKey = message.topicId || activeScopeKeyRef.current
+      if (targetScopeKey) activeScopeKeyRef.current = targetScopeKey
+      const snapshot = messageEditingSessionService.startSession(message, parts, options)
       setEditingState({
-        scopeKey: scopeKeyRef.current,
-        snapshot: {
-          message,
-          parts,
-          lockedMentionedModels: options?.lockedMentionedModels,
-          editingSessionId: editingSessionIdRef.current
-        }
+        scopeKey: targetScopeKey,
+        snapshot,
+        isSaving: false
       })
     },
     []
   )
 
   const stopEditing = useCallback(() => {
+    const current = editingMessageRef.current
+    if (current?.message.topicId) {
+      messageEditingSessionService.clearSession(current.message.topicId, current.editingSessionId)
+    }
     setEditingState(null)
-  }, [])
+  }, [editingMessageRef])
 
   const value = useMemo<MessageEditingContextType>(
     () => ({
       editingMessageId: editingMessage?.message.id ?? null,
       editingMessage,
+      isSavingEditing,
       startEditing,
       cancelEditing: stopEditing,
-      stopEditing
+      stopEditing,
+      syncTopic
     }),
-    [editingMessage, startEditing, stopEditing]
+    [editingMessage, isSavingEditing, startEditing, stopEditing, syncTopic]
   )
 
   if (parent) return <>{children}</>
