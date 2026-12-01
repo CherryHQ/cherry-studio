@@ -18,6 +18,7 @@ export interface ExtractionProgress {
   settledAt: number
   settledIds: string[]
   recent?: TurnRef[]
+  budgetSkipped?: string[]
   preparedMembers?: string[]
   members?: string[]
   end?: string
@@ -181,19 +182,21 @@ export class ExtractionQueue {
       const covered = processed ? members.filter((id) => processed.has(id)) : (s.preparedMembers ?? members)
       const completed = s.pending.filter((t) => covered.includes(t.userId))
       if (!completed.length) throw Error('Empty extraction batch')
-      s.pending = s.pending.filter((t) => !covered.includes(t.userId))
+      const settled = s.pending.filter((t) => members.includes(t.userId))
+      s.budgetSkipped = members.filter((id) => !covered.includes(id))
+      s.pending = s.pending.filter((t) => !members.includes(t.userId))
       s.recent = [...(s.recent ?? []), ...completed].slice(-8)
-      const last = completed[completed.length - 1].createdAt
+      const last = settled[settled.length - 1].createdAt
       s.settledIds = [
         ...(s.settledAt >= last ? s.settledIds : []),
-        ...completed.filter((t) => t.createdAt === last).map((t) => t.userId)
+        ...settled.filter((t) => t.createdAt === last).map((t) => t.userId)
       ]
       s.settledAt = Math.max(s.settledAt, last)
       s.generation++
       s.attempts = 0
       s.retryAt = 0
-      s.members = members.filter((id) => !covered.includes(id))
-      s.end = s.members.at(-1)
+      delete s.members
+      delete s.end
       delete s.preparedMembers
       delete s.intent
     })
