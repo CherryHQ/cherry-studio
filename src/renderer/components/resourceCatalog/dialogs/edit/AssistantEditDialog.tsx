@@ -73,7 +73,6 @@ import {
   FieldLabelWithHelp,
   type ModelLabels,
   PromptVariablesPopover,
-  setFormValues,
   useDebouncedAutoSave
 } from '../components/EditDialogShared'
 import { GroupSelector } from '../components/GroupSelector'
@@ -120,7 +119,6 @@ type AssistantEditFormValues = {
 }
 
 type CustomParameter = AssistantFormState['customParameters'][number]
-type CustomParameterType = CustomParameter['type']
 
 const logger = loggerService.withContext('AssistantEditDialog')
 const UI_DEFAULT_MAX_TOKENS = 4096
@@ -131,6 +129,7 @@ const MCP_MODE_ORDER: AssistantFormState['mcpMode'][] = ['auto', 'manual', 'disa
 
 function defaultValuesForAssistant(resource: AssistantEditDialogResource): AssistantEditFormValues {
   const form = initialAssistantFormState(resource)
+
   return {
     name: form.name,
     description: form.description,
@@ -250,6 +249,7 @@ function AssistantEditDialogContent({
   const { groups, isLoading: isGroupsLoading, error: groupsError } = useGroups('assistant')
   const { createGroup } = useGroupMutations('assistant')
   const { updateAssistant } = useAssistantMutationsById(resource.id)
+
   const saveIntent = useMemo(() => {
     return diffAssistantSaveIntent(buildAssistantFormState(formBaseline, values), formBaseline, resource)
   }, [formBaseline, resource, values])
@@ -262,10 +262,13 @@ function AssistantEditDialogContent({
   useEffect(() => {
     const justOpened = open && !wasOpenRef.current
     wasOpenRef.current = open
+
     if (!open) {
       setCreateGroupDialogOpen(false)
+
       return
     }
+
     if (!justOpened) return
 
     form.reset(defaultValues)
@@ -299,9 +302,11 @@ function AssistantEditDialogContent({
   const persist = async () => {
     // oxlint-disable-next-line no-restricted-globals -- Capture one submitted form across async save while the user continues editing.
     const submittedValues = structuredClone(form.getValues())
+
     if (!submittedValues.name.trim()) return
     const submittedFormState = buildAssistantFormState(formBaselineRef.current, submittedValues)
     const pending = diffAssistantSaveIntent(submittedFormState, formBaselineRef.current, resource)
+
     if (!pending) return
     const attemptedKey = JSON.stringify(submittedValues)
 
@@ -319,6 +324,7 @@ function AssistantEditDialogContent({
       failedSaveKeyRef.current = attemptedKey
       form.setError('root', { message: saveFailedMessage })
       toast.error(saveFailedMessage)
+
       return
     }
 
@@ -336,30 +342,39 @@ function AssistantEditDialogContent({
   const handleOpenChange = async (next: boolean, allowDiscard = true): Promise<boolean> => {
     if (next) {
       onOpenChange(next)
+
       return true
     }
+
     const valuesBeforeSave = JSON.stringify(form.getValues())
     const pendingSave = getPendingSave()
+
     if (pendingSave) await pendingSave
+
     if (JSON.stringify(form.getValues()) !== valuesBeforeSave) return false
 
     const currentValues = form.getValues()
     const pending = getCurrentSaveIntent()
     if (!pending) {
       onOpenChange(false)
+
       return true
     }
     if (!currentValues.name.trim()) {
       if (allowDiscard) setConfirmDiscard(true)
       return false
     }
+
     if (failedSaveKeyRef.current === JSON.stringify(currentValues)) {
       toast.error(saveFailedMessage)
+
       if (!allowDiscard || pendingSave) return false
       setConfirmDiscard(true)
       return false
     }
+
     await flush()
+
     if (
       failedSaveKeyRef.current !== null ||
       JSON.stringify(form.getValues()) !== valuesBeforeSave ||
@@ -367,8 +382,10 @@ function AssistantEditDialogContent({
     )
       return false
     onOpenChange(false)
+
     return true
   }
+
   const closeBeforeAction = useCloseBeforeAction((next) => handleOpenChange(next, false))
 
   const handleCreateGroup = async (name: string) => {
@@ -389,14 +406,12 @@ function AssistantEditDialogContent({
   }
 
   const handleAssistantModelChange = (modelId: UniqueModelId | null, model?: Model) => {
-    const patch: Partial<AssistantEditFormValues> = { modelId }
     const nameLower = model?.name.toLowerCase() ?? ''
-    if (nameLower.includes('kimi-k2')) {
-      patch.temperature = 0.6
-    } else if (nameLower.includes('moonshot')) {
-      patch.temperature = 0.3
-    }
-    setFormValues(form, patch)
+    const temperature = nameLower.includes('kimi-k2') ? 0.6 : nameLower.includes('moonshot') ? 0.3 : undefined
+
+    form.setValue('modelId', modelId, { shouldDirty: true })
+
+    if (temperature !== undefined) form.setValue('temperature', temperature, { shouldDirty: true })
   }
   const pageTitles: Record<EditPage, string> = {
     settings: t('library.config.dialogs.edit.assistant_title'),
@@ -778,7 +793,11 @@ function AssistantSettingsCards({
           <span className="text-foreground text-sm">{t('library.config.agent.field.language.label')}</span>
           <ReplyLanguageSelect
             value={{ languageMode: values.languageMode, languageCustom: values.languageCustom }}
-            onChange={(patch) => setFormValues<AssistantEditFormValues>(form, patch)}
+            onChange={(patch) => {
+              if (patch.languageMode !== undefined) set('languageMode', patch.languageMode)
+
+              if (patch.languageCustom !== undefined) set('languageCustom', patch.languageCustom)
+            }}
             portalContainer={portalContainer}
             triggerClassName={cn(settingsPillClassName, 'w-auto')}
           />
@@ -1137,17 +1156,10 @@ function CustomParametersField({
   const { t } = useTranslation()
   const add = () => onChange([...value, { name: '', type: 'string', value: '' }])
   const remove = (index: number) => onChange(value.filter((_, i) => i !== index))
-  const updateField = (index: number, patch: Partial<CustomParameter>) => {
-    const next = [...value] as CustomParameter[]
-    if (patch.type && patch.type !== next[index].type) {
-      next[index] = {
-        name: next[index].name,
-        type: patch.type,
-        value: defaultValueForType(patch.type)
-      } as CustomParameter
-    } else {
-      next[index] = { ...next[index], ...patch } as CustomParameter
-    }
+
+  const update = (index: number, parameter: CustomParameter) => {
+    const next = [...value]
+    next[index] = parameter
     onChange(next)
   }
 
@@ -1173,9 +1185,7 @@ function CustomParametersField({
               key={index}
               param={param}
               portalContainer={portalContainer}
-              onNameChange={(name) => updateField(index, { name })}
-              onTypeChange={(type) => updateField(index, { type })}
-              onValueChange={(nextValue) => updateField(index, { value: nextValue })}
+              onChange={(parameter) => update(index, parameter)}
               onDelete={() => remove(index)}
             />
           ))}
@@ -1186,49 +1196,55 @@ function CustomParametersField({
   )
 }
 
-function defaultValueForType(type: CustomParameterType): CustomParameter['value'] {
+function changeCustomParameterType(param: CustomParameter, type: string): CustomParameter | undefined {
+  if (type === param.type) return { ...param }
+
   switch (type) {
     case 'number':
-      return 0
+      return { name: param.name, type, value: 0 }
     case 'boolean':
-      return false
+      return { name: param.name, type, value: false }
     case 'json':
-      return ''
+      return { name: param.name, type, value: '' }
+    case 'string':
+      return { name: param.name, type, value: '' }
     default:
-      return ''
+      return undefined
   }
 }
 
 function CustomParameterRow({
   param,
   portalContainer,
-  onNameChange,
-  onTypeChange,
-  onValueChange,
+  onChange,
   onDelete
 }: {
   param: CustomParameter
   portalContainer: HTMLElement | null
-  onNameChange: (name: string) => void
-  onTypeChange: (type: CustomParameterType) => void
-  onValueChange: (value: CustomParameter['value']) => void
+  onChange: (parameter: CustomParameter) => void
   onDelete: () => void
 }) {
   const { t } = useTranslation()
+
   const parameterValueLabel = param.name.trim()
     ? `${t('library.config.basic.custom_params_value')}: ${param.name.trim()}`
     : t('library.config.basic.custom_params_value')
+
   const jsonString =
     param.type === 'json'
       ? typeof param.value === 'string'
         ? param.value
         : JSON.stringify(param.value ?? '', null, 2)
       : ''
+
   const jsonInvalid = (() => {
     if (param.type !== 'json') return false
+
     if (!jsonString.trim()) return false
+
     try {
       JSON.parse(jsonString)
+
       return false
     } catch {
       return true
@@ -1241,10 +1257,16 @@ function CustomParameterRow({
         <Input
           placeholder={t('library.config.basic.custom_params_name')}
           value={param.name}
-          onChange={(event) => onNameChange(event.target.value)}
+          onChange={(event) => onChange({ ...param, name: event.target.value })}
           className="flex-1"
         />
-        <Select value={param.type} onValueChange={(value) => onTypeChange(value as CustomParameterType)}>
+        <Select
+          value={param.type}
+          onValueChange={(value) => {
+            const next = changeCustomParameterType(param, value)
+
+            if (next) onChange(next)
+          }}>
           <SelectTrigger size="sm" className="w-[100px]">
             <SelectValue />
           </SelectTrigger>
@@ -1263,15 +1285,20 @@ function CustomParameterRow({
               <InputNumber
                 aria-label={parameterValueLabel}
                 value={typeof param.value === 'number' ? param.value : null}
-                onValueChange={(value) => onValueChange(value ?? 0)}
+                onValueChange={(value) => onChange({ ...param, type: 'number', value: value ?? 0 })}
                 // Settles an abandoned `-` / `1e` back to what the edit started
                 // from; the live callback stays silent on those, so without this
                 // the field keeps whatever the clear before them wrote.
-                onBlur={(value) => onValueChange(value ?? 0)}
+                onBlur={(value) => onChange({ ...param, type: 'number', value: value ?? 0 })}
               />
             ) : null}
             {param.type === 'boolean' ? (
-              <Select value={String(param.value)} onValueChange={(value) => onValueChange(value === 'true')}>
+              <Select
+                value={String(param.value)}
+                onValueChange={(value) => {
+                  if (value === 'true' || value === 'false')
+                    onChange({ ...param, type: 'boolean', value: value === 'true' })
+                }}>
                 <SelectTrigger size="sm">
                   <SelectValue />
                 </SelectTrigger>
@@ -1285,7 +1312,7 @@ function CustomParameterRow({
               <Input
                 aria-label={parameterValueLabel}
                 value={String(param.value)}
-                onChange={(event) => onValueChange(event.target.value)}
+                onChange={(event) => onChange({ ...param, type: 'string', value: event.target.value })}
               />
             ) : null}
           </div>
@@ -1304,7 +1331,7 @@ function CustomParameterRow({
         <div className="mt-2">
           <Textarea.Input
             value={jsonString}
-            onValueChange={onValueChange}
+            onValueChange={(value) => onChange({ ...param, type: 'json', value })}
             rows={4}
             spellCheck={false}
             placeholder='{"key": "value"}'

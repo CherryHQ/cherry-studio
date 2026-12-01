@@ -1,18 +1,22 @@
 import { useLayoutEffect, useMemo, useRef } from 'react'
 
-const layouts = new WeakMap<object, object>()
+export interface HistoryPageLayout {
+  readonly kind: 'history-page-layout'
+}
+
+const layouts = new WeakMap<readonly unknown[], HistoryPageLayout>()
 
 /** An addressed replacement keeps the page's positions. A server page has a fresh layout. */
-export function historyPageLayout(items: object): object {
+export function historyPageLayout<Item>(items: readonly Item[]): HistoryPageLayout {
   let layout = layouts.get(items)
   if (!layout) {
-    layout = {}
+    layout = { kind: 'history-page-layout' }
     layouts.set(items, layout)
   }
   return layout
 }
 
-export function keepHistoryPageLayout(previousItems: object, nextItems: object): void {
+export function keepHistoryPageLayout<Item>(previousItems: readonly Item[], nextItems: readonly Item[]): void {
   layouts.set(nextItems, historyPageLayout(previousItems))
 }
 
