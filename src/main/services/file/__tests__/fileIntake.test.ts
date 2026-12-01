@@ -185,6 +185,26 @@ describe('managed file intake publication', () => {
     await intake._doStop()
   })
 
+  it('accepts uploads again after a stop and restart', async () => {
+    Object.assign(application.get('FileManager'), { intakes: manager.intakes })
+    const intake = new FileIntakeService()
+    const owner = { ownerId: 'phone', quotaKey: 'phone' }
+    const input = { filename: 'a.txt', mediaType: 'text/plain', byteLength: 4 }
+    await intake._doInit()
+    await intake._doStop()
+    await expect(intake.prepare(owner, { uploadId: 'while-stopped', ...input })).rejects.toMatchObject({
+      code: 'UNAVAILABLE'
+    })
+    await intake._doInit()
+    const changed = vi.fn()
+    intake.onChanged(changed)
+    await expect(intake.prepare(owner, { uploadId: 'after-restart', ...input })).resolves.toMatchObject({
+      uploadId: 'after-restart'
+    })
+    expect(changed).toHaveBeenCalledWith({ ownerId: 'phone', uploadId: 'after-restart' })
+    await intake._doStop()
+  })
+
   it('rejects corrupt bytes before exposing a FileEntry', async () => {
     const input = await source()
     const reservation = { entryId: input.entryId }

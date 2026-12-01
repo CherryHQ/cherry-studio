@@ -54,13 +54,31 @@ function blockKeys(blocks: readonly ContentBlockParam[]): Array<string | undefin
   })
 }
 
+const SYSTEM_REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/g
+
+function hasVisibleUserText(text: string): boolean {
+  return text.replace(SYSTEM_REMINDER_RE, '').trim().length > 0
+}
+
+function isUserTurnMessage({ role, content }: MessageParam): boolean {
+  if (role !== 'user') return false
+  if (typeof content === 'string') return hasVisibleUserText(content)
+  return content.some((block) =>
+    block.type === 'tool_result' ? false : block.type === 'text' ? hasVisibleUserText(block.text) : true
+  )
+}
+
 export function saveClaudeCodeReplay(
   sessionId: string,
   modelAddress: string,
   endpointType: EndpointType | undefined,
   blocks: readonly ClaudeCodeReplayBlock[]
 ): void {
-  const required = blocks.find(({ metadata }) => metadata?.cherry?.replayRequiresRoute === true)?.metadata?.cherry
+  const required =
+    blocks.find(
+      ({ metadata }) => metadata?.cherry?.replayRequiresRoute === true && metadata.cherry.replayPlainReasoning !== true
+    )?.metadata?.cherry ??
+    blocks.find(({ metadata }) => metadata?.cherry?.replayRequiresRoute === true)?.metadata?.cherry
   const keys = blockKeys(blocks.map(({ block }) => block))
   const entries = blocks.flatMap<[string, ClaudeCodeReplayState | null]>(({ block, metadata }, index) => {
     const key = keys[index]
@@ -81,7 +99,12 @@ export function saveClaudeCodeReplay(
   if (entries.length) agentSessionContextService.saveClaudeCodeReplay(sessionId, entries)
 }
 
-export function readClaudeCodeReplay(sessionId: string, messages: readonly MessageParam[]) {
+export function readClaudeCodeReplay(
+  sessionId: string,
+  messages: readonly MessageParam[],
+  options?: { requirePlainReasoning?: boolean }
+) {
+  const requirePlainReasoning = options?.requirePlainReasoning ?? true
   const incomingKeys = new Map<ContentBlockParam, string>()
   const seen = new Set<string>()
   const repeated = new Set<string>()
@@ -104,14 +127,7 @@ export function readClaudeCodeReplay(sessionId: string, messages: readonly Messa
     const state = states?.[key]
     return state && repeated.has(key) ? 'ambiguous' : state
   }
-  const currentTurn = messages.findLastIndex(
-    ({ role, content }) =>
-      role === 'user' &&
-      (typeof content === 'string'
-        ? content.trim().length > 0
-        : content.some((block) => block.type !== 'text' || block.text.trim()) &&
-          !content.some((block) => block.type === 'tool_result'))
-  )
+  const currentTurn = messages.findLastIndex(isUserTurnMessage)
   const completed = new Set<string>()
   for (const { role, content } of messages.slice(currentTurn + 1)) {
     if (role === 'user' && Array.isArray(content)) {
@@ -128,7 +144,11 @@ export function readClaudeCodeReplay(sessionId: string, messages: readonly Messa
         return []
       }
       const cherry = source?.metadata.cherry
-      return source && typeof cherry?.replayRouteId === 'string' && cherry.replayRequiresRoute === true
+      const isPlainOnly = cherry?.replayPlainReasoning === true
+      return source &&
+        typeof cherry?.replayRouteId === 'string' &&
+        cherry.replayRequiresRoute === true &&
+        (requirePlainReasoning || !isPlainOnly)
         ? [{ source, toolCallIds, requiredRoutes: [cherry.replayRouteId] }]
         : []
     })
