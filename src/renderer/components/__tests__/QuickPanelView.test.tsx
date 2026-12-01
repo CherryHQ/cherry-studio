@@ -513,7 +513,7 @@ describe('QuickPanelView', () => {
       expect(screen.getByText('Prompt 2')).toBeInTheDocument()
     })
 
-    it('only consumes the composer query once while selecting multiple non-root items', async () => {
+    it('preserves the composer draft while selecting multiple items in an untracked panel', () => {
       const input = createInputAdapter('/Prompt')
       const secondAction = vi.fn()
       const list: QuickPanelListItem[] = [
@@ -522,9 +522,7 @@ describe('QuickPanelView', () => {
           label: 'Prompt 1',
           filterText: 'Prompt 1',
           icon: 'Prompt Icon 1',
-          action: () => {
-            queueMicrotask(() => input.setText('[Prompt 1] '))
-          }
+          action: () => input.adapter.insertText(' [Prompt 1]')
         },
         {
           id: 'prompt-2',
@@ -540,21 +538,17 @@ describe('QuickPanelView', () => {
         list,
         symbol: 'multi-select-panel',
         panelOptions: { multiple: true },
-        trackInputQuery: true,
         triggerInfo: { type: 'input', position: 0, originalText: '/Prompt' }
       })
 
       fireEvent.keyDown(screen.getByTestId('quick-panel-body'), { key: 'Enter' })
 
-      await waitFor(() => expect(input.adapter.getText()).toBe('[Prompt 1] '))
-      expect(input.adapter.deleteTriggerRange).toHaveBeenCalledTimes(1)
-      expect(input.adapter.deleteTriggerRange).toHaveBeenCalledWith({ from: 0, to: 7 })
+      expect(input.adapter.getText()).toBe('/Prompt [Prompt 1]')
 
       fireEvent.click(screen.getByText('Prompt 2'))
 
       expect(secondAction).toHaveBeenCalled()
-      expect(input.adapter.deleteTriggerRange).toHaveBeenCalledTimes(1)
-      expect(input.adapter.getText()).toBe('[Prompt 1] ')
+      expect(input.adapter.getText()).toBe('/Prompt [Prompt 1]')
     })
 
     it('does not close a replacement panel opened by a leaf action', async () => {

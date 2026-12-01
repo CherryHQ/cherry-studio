@@ -3165,6 +3165,9 @@ describe('desktop Pi Durable connection', () => {
         )
       expect(events.some(({ type }) => type === 'turn-complete')).toBe(false)
       held.open()
+
+      await expect.poll(() => text(events), CHILD_WAIT).toContain('answer-1 ')
+      await connection.interrupt()
       await done(events, CHILD_WAIT.timeout)
       expect(text(events)).toContain('first answer-0 answer-1 ')
       expect(events.filter((event) => event.type === 'error')).toEqual([])
@@ -4022,8 +4025,8 @@ describe('desktop Pi Durable connection', () => {
       })
       persist(assistant.id, run.turnId, run.abortController.signal, run.listeners)
       await held.reached
-      const modelInput = JSON.stringify(script.calls[0].messages.findLast(({ role }) => role === 'user'))
-      expect(modelInput).toContain(JSON.stringify(path).slice(1, -1))
+      const modelInput = script.calls[0].messages.findLast(({ role }) => role === 'user')?.content
+      expect(modelInput).toContain(JSON.stringify(path))
       expect(modelInput).toContain('staged changes')
       expect(messages.getSessionMessage(sessionId, user.id).data.parts).toEqual([{ type: 'text', text: invocation }])
 

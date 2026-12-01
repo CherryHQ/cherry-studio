@@ -1182,6 +1182,21 @@ decorator retains only display metadata. Main still freezes pricing and owns usa
 Local `/goal` answers publish complete host message projections. They remain visible
 outside native model history, including when no model turn starts.
 
+A harness that marks its native `/goal` command with `goalStatus` and publishes goal snapshots
+gets a composer bar with the objective and phase for the selected native context. Pause,
+resume and clear run the native command and preserve the message draft when the harness
+advertises the subcommands and they apply to the goal. The harness reports whether the
+goal can resume, including when it has exhausted a round or budget limit. Use `/goal` to
+read native details or invoke other subcommands the harness advertises.
+
+Pi and Pi Durable read committed goal facts from native history and restore without
+activating continuation. Pi Durable can read older stores that lack usage documents.
+Codex discovers Goal support on the opened or resumed thread, then reads the goal and
+observes native goal updates and clears. The selected branch keeps its last goal snapshot
+and controls when the connection closes after idling. Codex pause, resume and clear use
+App Server goal requests during a turn. The original turn retains its native lifecycle
+and the harness owns whether more work follows.
+
 Child reply composition belongs to Main: only observed user-message placement starts
 a new reply boundary. Queued inputs do not split the current reply. Existing split
 archive rows retain their IDs and branch edges; a versioned checkpoint composes them

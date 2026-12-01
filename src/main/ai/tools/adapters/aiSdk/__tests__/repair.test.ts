@@ -5,7 +5,10 @@ import * as z from 'zod'
 
 import { KB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 
-const { createExecutor, generateText } = vi.hoisted(() => ({ createExecutor: vi.fn(), generateText: vi.fn() }))
+const { createExecutor, generateText } = vi.hoisted(() => {
+  const generateText = vi.fn()
+  return { createExecutor: vi.fn(async () => ({ generateText })), generateText }
+})
 
 vi.mock('@cherrystudio/ai-core', () => ({ createExecutor }))
 
@@ -52,7 +55,7 @@ async function callRepair(
 
 describe('createAiRepair', () => {
   beforeEach(() => {
-    createExecutor.mockReset().mockResolvedValue({ generateText })
+    createExecutor.mockClear()
     generateText.mockReset()
   })
 
@@ -63,11 +66,8 @@ describe('createAiRepair', () => {
 
     expect(repaired).not.toBeNull()
     expect(JSON.parse(repaired!.input)).toEqual({ query: 'hello world' })
-    expect(generateText).toHaveBeenCalledTimes(1)
-    const [providerId, providerSettings] = createExecutor.mock.calls[0]
+    expect(createExecutor).toHaveBeenCalledWith('openai', { apiKey: 'test' }, undefined)
     const [params] = generateText.mock.calls[0]
-    expect(providerId).toBe('openai')
-    expect(providerSettings).toEqual({ apiKey: 'test' })
     expect(params.model).toBe('gpt-4o-mini')
     expect(params.prompt).toContain(KB_SEARCH_TOOL_NAME)
     // Structured-output mode is engaged via output

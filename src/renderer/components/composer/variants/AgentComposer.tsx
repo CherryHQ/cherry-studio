@@ -99,6 +99,7 @@ import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/fil
 import type { LocalSkill } from '@shared/types/skill'
 import { archiveExts, audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
 
+import { AgentGoalPanel } from '../AgentGoalPanel'
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
 import { useComposerLayerActive } from '../ComposerContext'
 import { excludeComposerDraftTokens } from '../composerDraft'
@@ -378,21 +379,38 @@ const AgentComposerRoot = ({
   const compact = useSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId ?? '__none__'))?.compact
   const { t } = useTranslation()
   const sessionSlashCommands = useMemo(() => {
-    const catalog =
-      commands?.map((command) =>
-        command.builtin && command.command === '/goal' && (agent?.type === 'pi' || agent?.type === 'pi-durable')
-          ? { ...command, description: t('chat.input.slash_commands.commands.goal') }
-          : command
-      ) ??
-      (agent &&
-        AGENT_RUNTIME_CAPABILITIES[agent.type].slashCommands.map((command) => ({
-          ...command,
-          builtin: true,
-          description: command.command === '/goal' ? t('chat.input.slash_commands.commands.goal') : command.description
-        })))
-    if (!compact || catalog?.some(({ command }) => command === '/compact')) return catalog
+    const builtins =
+      agent &&
+      AGENT_RUNTIME_CAPABILITIES[agent.type].slashCommands.map((command) => ({
+        ...command,
+        builtin: true
+      }))
+    const goal = builtins?.find((command) => command.goalStatus)
+    // Tiptap installs slash completion before the agent query necessarily resolves.
+    let catalog = commands ?? builtins ?? []
+    if (goal) {
+      if (catalog.some((command) => command.command === goal.command)) {
+        catalog = catalog.map((command) =>
+          command.command === goal.command && command.builtin !== false
+            ? {
+                ...goal,
+                ...command,
+                builtin: true,
+                goalStatus: true,
+                subcommands: command.subcommands ?? goal.subcommands
+              }
+            : command
+        )
+      } else {
+        catalog = [...catalog, goal]
+      }
+    }
+    catalog = catalog.map((command) =>
+      command.goalStatus ? { ...command, description: t('chat.input.slash_commands.commands.goal') } : command
+    )
+    if (!compact || catalog.some(({ command }) => command === '/compact')) return catalog
     return [
-      ...(catalog ?? []),
+      ...catalog,
       {
         command: '/compact',
         description: t('chat.input.slash_commands.commands.compact'),
@@ -834,6 +852,7 @@ const AgentComposerInner = ({
     [agent?.type, canAddAudioFile, canAddImageFile, fileCapabilities.supportedExts]
   )
   const supportedExtsRef = useLatest(supportedExts)
+  const goalCommand = agentSlashCommands?.find(({ goalStatus, builtin }) => goalStatus && builtin)
 
   useEffect(() => {
     if (model?.supportsFastMode !== true) setFastMode(false)
@@ -2087,6 +2106,9 @@ const AgentComposerInner = ({
             <>
               {quotaExhaustion ? <CherryCloudQuotaNotice exhaustion={quotaExhaustion} /> : null}
               {showProviderQuotaNotice ? <ProviderQuotaNotice /> : null}
+              {sessionId && goalCommand && !launchOptions?.editing && (
+                <AgentGoalPanel sessionId={sessionId} active={layerActive} subcommands={goalCommand.subcommands} />
+              )}
               {inputDelivery && (
                 <div role="status" className="mb-2 text-xs text-muted-foreground">
                   {t(
