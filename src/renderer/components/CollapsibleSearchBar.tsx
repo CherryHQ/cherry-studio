@@ -102,7 +102,7 @@ const CollapsibleSearchBar = ({
             placeholder={placeholder}
             value={searchText}
             tabIndex={searchVisible ? 0 : -1}
-            className="h-8 rounded-full pr-8 text-sm shadow-none focus-visible:border-ring focus-visible:ring-0"
+            className="h-8 rounded-full pr-8 text-sm shadow-none focus-visible:border-ring focus-visible:ring-0 [&::-webkit-search-cancel-button]:hidden"
             onChange={(e) => handleTextChange(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {

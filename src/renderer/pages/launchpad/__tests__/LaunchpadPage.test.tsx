@@ -475,6 +475,21 @@ describe('LaunchpadPage', () => {
     expect(screen.queryByRole('button', { name: 'Scratch' })).not.toBeInTheDocument()
   })
 
+  it('keeps a lone pinned mini app in the first Apps column instead of centering it across the row', () => {
+    const calculator = createMiniApp('calculator', { orderKey: 'a' })
+    mocks.pinnedMiniApps = [calculator]
+    mocks.openedMiniApps = [calculator]
+
+    render(<LaunchpadPage />)
+
+    // jsdom does no layout, so assert the track rule: `auto-fit` collapses empty tracks and lets a single
+    // tile's 1fr track span the whole row, while `auto-fill` keeps the Apps columns.
+    const miniAppGrid = screen.getByRole('button', { name: 'Calculator' }).closest('[class*="grid-cols-"]')
+    expect(miniAppGrid).not.toBeNull()
+    expect(miniAppGrid?.className).toContain('repeat(auto-fill,')
+    expect(miniAppGrid?.className).not.toContain('auto-fit')
+  })
+
   it('hides the mini apps section when only opened-but-unpinned apps exist', () => {
     const scratch = createMiniApp('scratch', { orderKey: 'b', status: 'enabled' })
     mocks.pinnedMiniApps = []

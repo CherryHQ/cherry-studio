@@ -235,7 +235,7 @@ function ChatComposerContextUsage({ usage }: { usage?: ChatContextUsageSource | 
         <ContextUsageSummary
           title={label}
           emptyLabel={t('common.none')}
-          data={{ usedTokens: usage.contextTokens, maxTokens, percentage, modelName: model.name, estimated: true }}
+          data={{ usedTokens: usage.contextTokens, maxTokens, percentage, modelName: model.name }}
         />
       }>
       <ContextUsageMeter label={label} percentage={percentage} />
