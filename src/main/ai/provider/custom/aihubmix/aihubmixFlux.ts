@@ -5,6 +5,7 @@ import type { VendorBag } from '@main/ai/utils/imageOptions'
 
 import {
   AIHUBMIX_FLUX_POLL_POLICY,
+  completedImageTransportSubmission,
   completedImageTransportTask,
   type ImageGenerationSubmitInput,
   type ImageTransportTaskContext,
@@ -44,17 +45,43 @@ export interface AihubmixFluxTransportSettings {
 /** The one vendor knob BFL takes beyond the native params. */
 export type AihubmixFluxBag = Pick<VendorBag, 'safetyTolerance'>
 
-const aihubmixFluxSubmitSchema = z
+function normalizeImageMime(mimeType: string | null | undefined): string {
+  const normalized = mimeType?.trim().toLowerCase()
+  if (!normalized) return 'image/png'
+  if (normalized.startsWith('image/')) return normalized
+  if (normalized === 'jpg' || normalized === 'jpeg') return 'image/jpeg'
+  if (normalized === 'png' || normalized === 'webp' || normalized === 'gif') return `image/${normalized}`
+  return 'image/png'
+}
+
+const aihubmixFluxAsyncSubmitSchema = z
   .object({ output: z.array(z.object({ taskId: z.string().min(1) }).passthrough()).min(1) })
   .passthrough()
+const aihubmixFluxSyncSubmitSchema = z
+  .object({
+    output: z
+      .object({
+        b64_json: z
+          .array(z.object({ bytesBase64: z.string().min(1), mimeType: z.string().nullish() }).passthrough())
+          .nullish(),
+        urls: z.array(z.string().min(1)).nullish()
+      })
+      .passthrough()
+      .refine((output) => (output.urls?.length ?? 0) + (output.b64_json?.length ?? 0) > 0, {
+        message: 'Expected non-empty image urls or b64_json'
+      }),
+    usage: z.unknown().nullish()
+  })
+  .passthrough()
+const aihubmixFluxSubmitSchema = z.union([aihubmixFluxAsyncSubmitSchema, aihubmixFluxSyncSubmitSchema])
 const aihubmixFluxQuerySchema = z
   .object({
     status: z.enum(['Pending', 'Ready', 'Error', 'Request Moderated', 'Content Moderated', 'Task not found']),
     result: z
-      .object({ sample: z.string().min(1).optional(), samples: z.array(z.string().min(1)).min(1).optional() })
+      .object({ sample: z.string().min(1).nullish(), samples: z.array(z.string().min(1)).min(1).nullish() })
       .passthrough()
-      .optional(),
-    detail: z.string().optional()
+      .nullish(),
+    detail: z.string().nullish()
   })
   .passthrough()
 
@@ -104,7 +131,16 @@ class AihubmixFluxTransport implements TaskImageGenerationTransport<AihubmixFlux
       failedResponseHandler: createImageTransportErrorResponseHandler(),
       successfulResponseHandler: createJsonResponseHandler(aihubmixFluxSubmitSchema)
     })
-    return submittedImageTransportSubmission(response.value.output[0].taskId, 'AiHubMix FLUX')
+    if (Array.isArray(response.value.output)) {
+      return submittedImageTransportSubmission(response.value.output[0].taskId, 'AiHubMix FLUX')
+    }
+    const images = [
+      ...(response.value.output.urls ?? []),
+      ...(response.value.output.b64_json ?? []).map(
+        (item) => `data:${normalizeImageMime(item.mimeType)};base64,${item.bytesBase64}`
+      )
+    ]
+    return completedImageTransportSubmission(images, 'AiHubMix FLUX')
   }
 
   private async query(

@@ -215,8 +215,8 @@ class DmxapiTransport implements ImmediateImageGenerationTransport<DmxapiProvide
     for (const file of input.files ?? []) content.push({ image: fileToDataUrl(file) })
 
     const parameters = {
-      ...(normalized.size !== undefined && { size: normalized.size.replace(/x/i, '*') }),
-      ...(normalized.n > 1 && { n: normalized.n }),
+      size: (normalized.size ?? '1280x1280').replace(/x/i, '*'),
+      n: normalized.n,
       ...(normalized.seed !== undefined && { seed: normalized.seed }),
       ...(params.negativePrompt !== undefined && { negative_prompt: params.negativePrompt }),
       ...(params.promptExtend !== undefined && { prompt_extend: params.promptExtend }),
@@ -226,7 +226,7 @@ class DmxapiTransport implements ImmediateImageGenerationTransport<DmxapiProvide
     const body = {
       model: normalized.modelId,
       input: { messages: [{ role: 'user', content }] },
-      ...(Object.keys(parameters).length > 0 && { parameters })
+      parameters
     }
 
     const response = await postJsonToApi({

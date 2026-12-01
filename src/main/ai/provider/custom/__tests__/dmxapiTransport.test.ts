@@ -54,4 +54,36 @@ describe('DMXAPI application error and abort contract', () => {
     controller.abort()
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
   })
+
+  it('defaults size and n for Wan responses-messages and forwards explicit overrides', async () => {
+    const requests: Request[] = []
+    const wanTransport = createDmxapiTransport({
+      binding: { family: 'responses-messages', modelId: 'wan2.6-t2i' },
+      apiKey: 'token',
+      fetch: async (url, init) => {
+        requests.push(new Request(url, init))
+        return Response.json({
+          output: [{ type: 'message', content: [{ type: 'image', text: 'https://image.example/wan.png' }] }]
+        })
+      }
+    })
+
+    await wanTransport.submit({
+      modelId: 'wan2.6-t2i',
+      prompt: 'a fox',
+      files: undefined,
+      mask: undefined,
+      paramValues: { numImages: 1, size: undefined, seed: undefined }
+    })
+    await wanTransport.submit({
+      modelId: 'wan2.6-t2i',
+      prompt: 'a fox',
+      files: undefined,
+      mask: undefined,
+      paramValues: { numImages: 2, size: '1664x928', seed: 7 }
+    })
+
+    expect((await requests[0].json()).parameters).toEqual({ size: '1280*1280', n: 1 })
+    expect((await requests[1].json()).parameters).toEqual({ size: '1664*928', n: 2, seed: 7 })
+  })
 })
