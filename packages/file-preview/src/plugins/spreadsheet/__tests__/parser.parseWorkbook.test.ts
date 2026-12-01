@@ -330,6 +330,20 @@ describe('parseWorkbook — per-sheet defaults + cell-less row definitions', () 
 describe('parseWorkbook — formulas: three states', () => {
   let model: WorkbookRenderModel
 
+  it.each([false, true])('reads cached zero and false in a workbook with date1904=%s', async (date1904) => {
+    const wb = new ExcelJS.Workbook()
+    wb.properties.date1904 = date1904
+    const ws = wb.addWorksheet('Inventory')
+    ws.getCell('A1').value = 12
+    ws.getCell('A2').value = 0
+    ws.fillFormula('B1:B2', 'A1*2', [24, 0])
+    ws.getCell('C2').value = { formula: 'B2>0', result: false }
+
+    const { sheets } = await parseWorkbook(await toArrayBuffer(wb), 'inventory.xlsx')
+    expect(sheets[0].cells['2:2']).toMatchObject({ formulaState: 'cached', raw: 0, text: '0' })
+    expect(sheets[0].cells['2:3']).toMatchObject({ formulaState: 'cached', raw: false, text: 'FALSE' })
+  })
+
   beforeAll(async () => {
     const wb = new ExcelJS.Workbook()
     const ws = wb.addWorksheet('S1')
