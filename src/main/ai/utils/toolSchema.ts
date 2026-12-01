@@ -1,4 +1,4 @@
-import type { JSONSchema7, JSONSchema7Definition } from '@ai-sdk/provider'
+import type { JSONObject, JSONSchema7, JSONSchema7Definition, JSONValue } from '@ai-sdk/provider'
 
 export interface NormalizeRootObjectSchemaOptions {
   /**
@@ -8,11 +8,20 @@ export interface NormalizeRootObjectSchemaOptions {
   preserveRootRef?: boolean
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+type RefTargetResolution = {
+  resolved: JSONObject | undefined
+  nextVisited: Set<string>
+}
+
+function isPlainObject(value: unknown): value is JSONObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function fallbackObjectSchema(node?: Record<string, unknown>): JSONSchema7 {
+function isJsonObject(value: JSONValue | undefined): value is JSONObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function fallbackObjectSchema(node?: JSONObject): JSONSchema7 {
   const fallback: JSONSchema7 = { type: 'object', properties: {} }
   if (node && typeof node.description === 'string') {
     fallback.description = node.description
@@ -30,16 +39,16 @@ function decodePointerSegment(segment: string): string {
   return decoded.replace(/~1/g, '/').replace(/~0/g, '~')
 }
 
-function resolveLocalPointer(root: Record<string, unknown>, ref: string): unknown {
+function resolveLocalPointer(root: JSONObject, ref: string): JSONValue | undefined {
   if (!ref.startsWith('#/')) return undefined
   const segments = ref.slice(2).split('/').map(decodePointerSegment)
-  let current: unknown = root
+  let current: JSONValue | undefined = root
   for (const segment of segments) {
     if (Array.isArray(current)) {
       const index = Number(segment)
       if (!Number.isInteger(index) || index < 0 || index >= current.length) return undefined
       current = current[index]
-    } else if (isPlainObject(current) && Object.hasOwn(current, segment)) {
+    } else if (isJsonObject(current) && Object.hasOwn(current, segment)) {
       current = current[segment]
     } else {
       return undefined
@@ -53,16 +62,12 @@ function hasObjectCompatibleType(type: unknown): boolean {
   return Array.isArray(type) && type.includes('object')
 }
 
-function resolveRefTarget(
-  node: Record<string, unknown>,
-  root: Record<string, unknown>,
-  visited: Set<string>
-): { resolved: unknown; nextVisited: Set<string> } {
+function resolveRefTarget(node: JSONObject, root: JSONObject, visited: Set<string>): RefTargetResolution {
   const nextVisited = new Set(visited)
-  const siblingLayers: Record<string, unknown>[] = []
-  let current: unknown = node
+  const siblingLayers: JSONObject[] = []
+  let current: JSONValue | undefined = node
 
-  while (isPlainObject(current) && typeof current.$ref === 'string') {
+  while (isJsonObject(current) && typeof current.$ref === 'string') {
     if (nextVisited.has(current.$ref)) return { resolved: undefined, nextVisited }
     nextVisited.add(current.$ref)
     const { $ref: ref, ...siblings } = current
@@ -71,24 +76,23 @@ function resolveRefTarget(
   }
 
   if (current === true) {
-    return { resolved: Object.assign({}, ...siblingLayers.reverse()), nextVisited }
+    const resolved: JSONObject = Object.assign({}, ...siblingLayers.reverse())
+    return { resolved, nextVisited }
   }
-  if (!isPlainObject(current)) return { resolved: undefined, nextVisited }
+  if (!isJsonObject(current)) return { resolved: undefined, nextVisited }
 
-  return {
-    resolved: Object.assign({}, current, ...siblingLayers.reverse()),
-    nextVisited
-  }
+  const resolved: JSONObject = Object.assign({}, current, ...siblingLayers.reverse())
+  return { resolved, nextVisited }
 }
 
-function resolveRootRef(root: Record<string, unknown>): Record<string, unknown> | undefined {
+function resolveRootRef(root: JSONObject): JSONObject | undefined {
   if (typeof root.$ref !== 'string') return root
 
   const visited = new Set<string>()
-  const siblingLayers: Record<string, unknown>[] = []
-  let current: unknown = root
+  const siblingLayers: JSONObject[] = []
+  let current: JSONValue | undefined = root
 
-  while (isPlainObject(current) && typeof current.$ref === 'string') {
+  while (isJsonObject(current) && typeof current.$ref === 'string') {
     if (visited.has(current.$ref)) return undefined
     visited.add(current.$ref)
     const { $ref: ref, ...siblings } = current
@@ -97,25 +101,27 @@ function resolveRootRef(root: Record<string, unknown>): Record<string, unknown> 
   }
 
   if (current === true) {
-    return Object.assign({}, ...siblingLayers.reverse())
+    const resolved: JSONObject = Object.assign({}, ...siblingLayers.reverse())
+    return resolved
   }
-  if (!isPlainObject(current) || !hasObjectCompatibleType(current.type)) return undefined
+  if (!isJsonObject(current) || !hasObjectCompatibleType(current.type)) return undefined
 
   // Merge innermost-to-outermost so root siblings override defaults while keeping `$defs`/`definitions`.
-  return Object.assign({}, current, ...siblingLayers.reverse())
+  const resolved: JSONObject = Object.assign({}, current, ...siblingLayers.reverse())
+  return resolved
 }
 
 function isObjectCompatibleSchema(
-  node: unknown,
-  root: Record<string, unknown>,
+  node: JSONValue | undefined,
+  root: JSONObject,
   visited: Set<string> = new Set()
 ): boolean {
   if (node === true) return true
-  if (!isPlainObject(node)) return false
+  if (!isJsonObject(node)) return false
 
   if (typeof node.$ref === 'string') {
     const { resolved, nextVisited } = resolveRefTarget(node, root, visited)
-    if (!isPlainObject(resolved)) return false
+    if (!resolved) return false
     return isObjectCompatibleSchema(resolved, root, nextVisited)
   }
 
@@ -134,25 +140,22 @@ function isObjectCompatibleSchema(
   return true
 }
 
-function collectObjectProperties(
-  node: Record<string, unknown>,
-  root: Record<string, unknown>
-): Record<string, JSONSchema7Definition> {
+function collectObjectProperties(node: JSONObject, root: JSONObject) {
   const collected = new Map<string, JSONSchema7Definition[]>()
 
-  const visit = (current: unknown, seen: Set<string>): void => {
-    if (!isPlainObject(current)) return
-    let target: Record<string, unknown> = current
+  const visit = (current: JSONValue | undefined, seen: Set<string>): void => {
+    if (!isJsonObject(current)) return
+    let target: JSONObject = current
     let nextSeen = seen
     if (typeof current.$ref === 'string') {
       const refResult = resolveRefTarget(current, root, seen)
-      if (!isPlainObject(refResult.resolved)) return
+      if (!refResult.resolved) return
       target = refResult.resolved
       nextSeen = refResult.nextVisited
     }
     if (!isObjectCompatibleSchema(target, root, nextSeen)) return
 
-    if (isPlainObject(target.properties)) {
+    if (isJsonObject(target.properties)) {
       for (const [key, propSchema] of Object.entries(target.properties)) {
         const list = collected.get(key)
         if (list) list.push(propSchema as JSONSchema7Definition)
@@ -171,7 +174,7 @@ function collectObjectProperties(
 
   visit(node, new Set())
 
-  const properties: Record<string, JSONSchema7Definition> = {}
+  const properties = new Map<string, JSONSchema7Definition>()
   for (const [key, variants] of collected) {
     const deduped = new Map<string, JSONSchema7Definition>()
     for (const variant of variants) {
@@ -179,9 +182,9 @@ function collectObjectProperties(
       if (!deduped.has(signature)) deduped.set(signature, variant)
     }
     const unique = [...deduped.values()]
-    properties[key] = unique.length === 1 ? unique[0] : { anyOf: unique }
+    properties.set(key, unique.length === 1 ? unique[0] : { anyOf: unique })
   }
-  return properties
+  return Object.fromEntries(properties)
 }
 
 /**
@@ -296,8 +299,8 @@ export function isPortableSchemaPattern(pattern: unknown): boolean {
   }
 }
 
-function stripPatternsFromMap(map: Record<string, unknown>): Record<string, unknown> {
-  const result: Record<string, unknown> = {}
+function stripPatternsFromMap(map: JSONObject): JSONObject {
+  const result: JSONObject = {}
   let changed = false
   for (const [key, entry] of Object.entries(map)) {
     const next = stripIncompatibleSchemaPatterns(entry)
@@ -307,7 +310,7 @@ function stripPatternsFromMap(map: Record<string, unknown>): Record<string, unkn
   return changed ? result : map
 }
 
-function stripPatternsFromList(list: unknown[]): unknown[] {
+function stripPatternsFromList(list: JSONValue[]): JSONValue[] {
   let changed = false
   const result = list.map((entry) => {
     const next = stripIncompatibleSchemaPatterns(entry)
@@ -323,9 +326,9 @@ function stripPatternsFromList(list: unknown[]): unknown[] {
  * Returns the original reference when nothing changes.
  */
 export function stripIncompatibleSchemaPatterns<T>(schema: T): T {
-  if (!isPlainObject(schema)) return schema
+  if (typeof schema !== 'object' || schema === null || Array.isArray(schema)) return schema
 
-  const result: Record<string, unknown> = {}
+  const result: JSONObject = {}
   let changed = false
   for (const [key, value] of Object.entries(schema)) {
     if (key === 'pattern' && !isPortableSchemaPattern(value)) {

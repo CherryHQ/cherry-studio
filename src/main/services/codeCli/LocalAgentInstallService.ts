@@ -32,7 +32,9 @@ import {
 import { CODE_CLI_TOOL_PRESET_BY_EXECUTABLE, type CodeCliToolPreset } from '@shared/data/presets/codeCliTools'
 import type { BinaryInstallByNameRequest } from '@shared/types/binary'
 import { LOCAL_AGENT_WEB_UI_IDS } from '@shared/types/managedTool'
+import type { Serializable } from '@shared/types/serializable'
 import { redactSecretText } from '@shared/utils/redaction'
+import { SerializableSchema } from '@shared/utils/serializable'
 
 import { installBinaryAgent } from './installBinary'
 import { cliInstallers, customRemoval, stopAgentHostForUninstall } from './installPolicy'
@@ -468,12 +470,16 @@ export class LocalAgentInstallService extends BaseService {
     } catch (error) {
       const detail = redactSecretText(error instanceof Error ? error.message : String(error)).slice(-2000)
       logger.warn('Local agent uninstall failed', { presetId: preset.id, detail })
-      return {
+      const failure: LocalAgentUninstallResult = {
         ok: false,
         reason: removed.length ? 'partial' : 'failed',
-        detail,
-        ...(removed.length ? { removed, remaining } : {})
+        detail
       }
+      if (removed.length) {
+        failure.removed = removed
+        failure.remaining = remaining
+      }
+      return failure
     } finally {
       await refreshShellEnv()
       application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
@@ -695,12 +701,12 @@ export class LocalAgentInstallService extends BaseService {
     return [...CHINA_PIP_INDEXES.map((index) => ({ ...env, UV_DEFAULT_INDEX: index })), env]
   }
 
-  private async fetchRegistry(): Promise<unknown> {
+  private async fetchRegistry(): Promise<Serializable> {
     const response = await fetch(REGISTRY_URL, {
       signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(30_000)])
     })
     if (!response.ok) throw new Error(`Registry HTTP ${response.status}`)
-    return response.json()
+    return SerializableSchema.parse(await response.json())
   }
 
   private async isManagedPath(candidate: string): Promise<boolean> {

@@ -48,12 +48,18 @@ export function isDeferredToolOutput(value: unknown): value is DeferredToolOutpu
   )
 }
 
+export interface ArchivedToolError {
+  isError: true
+  content: [{ type: 'text'; text: string }]
+  resultProviderMetadata?: ProviderMetadata
+}
+
 /** The value served under the same archive key before and after a tool completes. */
-export function toolResultValue(
+export function toolResultValue<TOutput>(
   part:
-    | { state: 'output-available'; output: unknown }
+    | { state: 'output-available'; output: TOutput }
     | { state: 'output-error'; errorText: string; resultProviderMetadata?: ProviderMetadata }
-): unknown {
+): TOutput | DeferredToolOutput | ArchivedToolError {
   if (part.state === 'output-available') return part.output
   const deferred = part.resultProviderMetadata?.cherry?.deferredToolOutput
   if (isDeferredToolOutput(deferred)) return deferred

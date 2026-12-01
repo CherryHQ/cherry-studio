@@ -21,13 +21,20 @@ vi.mock('@renderer/utils/platform', async (importOriginal) => {
 })
 
 import { useInfiniteQuery, useQuery } from '../useDataApi'
-import { useReorder } from '../useReorder'
+import { type UseReorderOptions, useReorder } from '../useReorder'
 
 // --- dataApiService mock ---
 // We mock at the `dataApiService.*` boundary (not `useMutation`) so the
 // observable request shape matches what the server would receive.
-const patchMock = vi.fn<(path: string, options?: { body?: unknown; query?: unknown }) => Promise<unknown>>()
-const getMock = vi.fn<(path: string, options?: { query?: unknown }) => Promise<unknown>>()
+const patchMock =
+  vi.fn<(path: string, options?: { body?: unknown; query?: unknown }) => Promise<Record<string, never>>>()
+const getMock =
+  vi.fn<
+    (
+      path: string,
+      options?: { query?: unknown }
+    ) => Promise<Item[] | (CollectionValue & { total?: number; nextCursor?: string | null })>
+  >()
 
 vi.mock('@data/DataApiService', () => ({
   dataApiService: {
@@ -69,10 +76,10 @@ function readCollection(cache: Map<string, { data?: unknown }>): CollectionValue
  * collection, because `useMutation`'s `refresh` option uses a matcher-based
  * `globalMutate` which only revalidates keys with a live subscriber.
  */
-function renderReorder(
+function renderReorder<Cache = CollectionValue>(
   collectionUrl: typeof COLLECTION,
   wrapper: React.ComponentType<{ children: React.ReactNode }>,
-  opts?: Parameters<typeof useReorder>[1]
+  opts?: UseReorderOptions<Cache>
 ) {
   return renderHook(
     () => {
@@ -181,12 +188,13 @@ describe('useReorder - template collection paths', () => {
     const template = '/prompt-bindings/:targetType/:targetId' as const
     const resolved = '/prompt-bindings/assistant/assistant-1'
     const initial: Item[] = [{ id: 'a' }, { id: 'b' }]
+    getMock.mockResolvedValue(initial)
     const { Wrapper, cache } = createSWRTestWrapper([[[resolved], initial]])
     patchMock.mockResolvedValue({})
 
     const { result } = renderHook(
       () => {
-        useSWR([resolved], ([path]) => getMock(path, {}) as Promise<Item[]>, {
+        useSWR([resolved], ([path]) => getMock(path, {}), {
           revalidateOnMount: false,
           revalidateIfStale: false,
           revalidateOnFocus: false,
@@ -280,7 +288,7 @@ describe('useReorder - isPending toggle', () => {
     const initial: CollectionValue = { items: [{ id: 'a' }, { id: 'b' }] }
     const { Wrapper } = makeWrapper(initial)
 
-    let resolvePatch: (v: unknown) => void = () => {}
+    let resolvePatch: (v: Awaited<ReturnType<typeof patchMock>>) => void = () => {}
     patchMock.mockImplementation(
       () =>
         new Promise((resolve) => {
@@ -614,14 +622,11 @@ describe('useReorder - custom accessors', () => {
 
     const { result } = renderReorder(COLLECTION, Wrapper, {
       revalidateOnSuccess: false,
-      selectItems: (c) => (c as GroupedView).groups[0].items as unknown as Array<Record<string, unknown>>,
-      updateItems: (c, items) => {
-        const v = c as GroupedView
-        return {
-          ...v,
-          groups: [{ ...v.groups[0], items: items as unknown as Item[] }, ...v.groups.slice(1)]
-        }
-      }
+      selectItems: (cache: GroupedView) => cache.groups[0].items as unknown as Array<Record<string, unknown>>,
+      updateItems: (cache, items) => ({
+        ...cache,
+        groups: [{ ...cache.groups[0], items: items as unknown as Item[] }, ...cache.groups.slice(1)]
+      })
     })
 
     await act(async () => {
@@ -634,6 +639,23 @@ describe('useReorder - custom accessors', () => {
     expect(overlay.groups[1]).toEqual({ id: 'g2', items: [{ id: 'x' }, { id: 'y' }] })
     // Non-items metadata preserved.
     expect(overlay.version).toBe(7)
+  })
+
+  it('preserves a primitive cache representation when custom accessors rebuild it', async () => {
+    const { Wrapper, cache } = makeWrapper('a,b,c')
+    patchMock.mockResolvedValue({})
+    const { result } = renderReorder(COLLECTION, Wrapper, {
+      revalidateOnSuccess: false,
+      selectItems: (value: string) => value.split(',').map((id) => ({ id })),
+      updateItems: (_value, items) => items.map((item) => item.id).join(',')
+    })
+
+    await act(async () => {
+      await result.current.applyReorderedList([{ id: 'c' }, { id: 'a' }, { id: 'b' }])
+    })
+
+    expect(cache.get(COLLECTION_CACHE_KEY)?.data).toBe('c,a,b')
+    expect(patchMock.mock.calls).toEqual([[`${COLLECTION}/c/order`, { body: { position: 'first' }, query: undefined }]])
   })
 
   it('throws at hook construction when only one of selectItems/updateItems is provided', () => {

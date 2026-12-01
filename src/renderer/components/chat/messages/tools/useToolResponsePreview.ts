@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 
 import { useToolResult } from '@renderer/hooks/useToolResult'
-import { normalizeToolOutputResponse } from '@renderer/utils/message/toolOutput'
+import { extractOutputMetadata } from '@renderer/utils/message/toolOutput'
 import {
   type DeferredToolOutput,
   envelopeDisplayExcerpt,
@@ -36,12 +36,12 @@ export function useToolResponsePreview<T extends ToolResponseLike>(toolResponse:
   const preview = useMemo(() => {
     if (!enabled || !deferredOutput) return toolResponse
     const preview = output ?? deferredOutput.skeleton
-    if (preview !== undefined) return { ...toolResponse, response: normalizeToolOutputResponse(preview) }
+    if (preview !== undefined) return { ...toolResponse, response: extractOutputMetadata(preview).response }
     const excerpt = deferredOutput.excerpt
     return {
       ...toolResponse,
       response: excerpt
-        ? normalizeToolOutputResponse([excerpt.head, '…', excerpt.tail].filter(Boolean).join('\n'))
+        ? extractOutputMetadata([excerpt.head, '…', excerpt.tail].filter(Boolean).join('\n')).response
         : undefined
     }
   }, [deferredOutput, enabled, output, toolResponse])

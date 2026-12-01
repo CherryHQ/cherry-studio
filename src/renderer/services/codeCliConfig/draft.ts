@@ -153,7 +153,7 @@ export async function writeCliConfigDraft(args: {
   files?: CliConfigFileDraft[]
   writePrimaryModel?: boolean
   gateway?: CliConfigGatewayContext
-}): Promise<unknown> {
+}): Promise<void> {
   if (args.cliTool === CodeCli.DEEPSEEK_HARNESS) {
     if (!args.modelId) throw new Error('Cannot write CLI config without a model id')
     const result = await ipcApi.request('deepseek_harness.apply_model', {

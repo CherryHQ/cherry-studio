@@ -9,16 +9,15 @@ const shared = new WeakSet<object>()
  * @param value - Observation data owned by the caller.
  * @returns An immutable value safe to share between the publisher, the feed state and every observer.
  */
-export function immutable<T>(value: T): T
-export function immutable(value: unknown): unknown {
+export function immutable<T>(value: T): T {
   const copies = new WeakMap<object, unknown>()
-  const copy = (source: unknown): unknown => {
+  const copy = <U>(source: U): U => {
     if (typeof source === 'function' || typeof source === 'symbol') {
       // oxlint-disable-next-line no-restricted-globals -- Preserve the native clone error for unsupported payloads.
       return structuredClone(source)
     }
     if (source === null || typeof source !== 'object' || shared.has(source)) return source
-    if (copies.has(source)) return copies.get(source)
+    if (copies.has(source)) return copies.get(source) as U
     const array = Array.isArray(source)
     const prototype = Object.getPrototypeOf(source)
     if (!array && prototype !== Object.prototype && prototype !== null) {
@@ -28,14 +27,14 @@ export function immutable(value: unknown): unknown {
       shared.add(result)
       return result
     }
-    const result: Record<string, unknown> | unknown[] = array ? new Array(source.length) : {}
+    const result = array ? new Array<unknown>(source.length) : {}
     copies.set(source, result)
     for (const [key, child] of Object.entries(source)) {
       Object.defineProperty(result, key, { value: copy(child), enumerable: true, writable: true, configurable: true })
     }
     Object.freeze(result)
     shared.add(result)
-    return result
+    return result as U
   }
   return copy(value)
 }

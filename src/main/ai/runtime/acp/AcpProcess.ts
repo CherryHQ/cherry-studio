@@ -13,6 +13,7 @@ import { acpPreset } from './acpPresets'
 const logger = loggerService.withContext('AcpProcess')
 type ClientLifetime = Pick<AcpClient, 'signal' | 'close'>
 type Launch = Omit<Awaited<ReturnType<typeof resolveAcpLaunch>>, 'modelBinding'>
+type CloseSession = Parameters<ReturnType<typeof launchAcpStdio>['close']>[0]
 
 export class AcpProcess {
   private connection?: ReturnType<typeof launchAcpStdio>
@@ -59,14 +60,14 @@ export class AcpProcess {
     return connection.client
   }
 
-  close(closeSession?: () => Promise<unknown>): Promise<void> {
+  close(closeSession?: CloseSession): Promise<void> {
     return (this.closing ??= this.stop(closeSession).catch((error: unknown) => {
       this.closing = undefined
       throw error
     }))
   }
 
-  private async stop(closeSession?: () => Promise<unknown>) {
+  private async stop(closeSession?: CloseSession) {
     try {
       await this.connection?.close(closeSession, (error) =>
         logger.warn('ACP session close failed; terminating owned process', { error })

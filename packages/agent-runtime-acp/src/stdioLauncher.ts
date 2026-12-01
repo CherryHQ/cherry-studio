@@ -34,7 +34,7 @@ export function launchAcpStdio<T extends Pick<AcpClient, 'signal' | 'close'>>(
     get stderr() {
       return stderr
     },
-    close(closeSession?: () => Promise<unknown>, report?: (error: unknown) => void) {
+    close<S = void>(closeSession?: () => Promise<S>, report?: (error: unknown) => void) {
       return (closing ??= stop(closeSession, report).catch((error: unknown) => {
         closing = undefined
         throw error
@@ -42,7 +42,7 @@ export function launchAcpStdio<T extends Pick<AcpClient, 'signal' | 'close'>>(
     }
   }
 
-  async function stop(closeSession?: () => Promise<unknown>, report?: (error: unknown) => void) {
+  async function stop<S = void>(closeSession?: () => Promise<S>, report?: (error: unknown) => void) {
     if (closeSession && !client.signal.aborted) {
       let timer: ReturnType<typeof setTimeout> | undefined
       try {

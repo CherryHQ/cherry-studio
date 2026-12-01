@@ -32,14 +32,17 @@ export async function readConfigFilesForDraft(
   const read = uncovered.length ? await reader(uncovered) : new Map<CliConfigTarget, CliConfigReadFile>()
   for (const target of targets) {
     const draft = getDraftFile(files, target)
+
     if (draft && !read.has(target)) read.set(target, { path: draft.path, content: draft.content })
   }
+
   return read
 }
 
 /** Draft entry for freshly-rendered content; the path is the main-resolved one from the batch read. */
 export function makeDraftFile(target: CliConfigTarget, content: string, read: CliConfigReadFiles): CliConfigFileDraft {
   const spec = CLI_CONFIG_FILE_SPECS[target]
+
   return { target, label: spec.label, path: requireReadFile(target, read).path, language: spec.language, content }
 }
 
@@ -57,7 +60,9 @@ export function readDraftFileText(
   read: CliConfigReadFiles
 ): string {
   const draft = getDraftFile(files, target)
+
   if (draft) return draft.content
+
   return requireReadFile(target, read).content ?? ''
 }
 
@@ -69,6 +74,7 @@ export function readAndParseDraftFile<T>(
   read: CliConfigReadFiles
 ): T {
   const content = readDraftFileText(target, files, read)
+
   try {
     return parseFn(content)
   } catch (err) {
@@ -88,6 +94,7 @@ export function parseDraftFileOrThrow<T>(
 ): T {
   const draft = getDraftFile(files, target)
   const spec = CLI_CONFIG_FILE_SPECS[target]
+
   try {
     return parseFn(draft?.content ?? '')
   } catch (err) {
@@ -97,21 +104,25 @@ export function parseDraftFileOrThrow<T>(
   }
 }
 
-function parseDraftFile(file: CliConfigFileDraft): unknown {
-  switch (file.language) {
-    case 'json':
-      return parseJsonOrThrow(file.content)
-    case 'toml':
-      return parseTomlOrThrow(file.content)
-    case 'dotenv':
-      return parseDotenv(file.content)
-    case 'yaml':
-      return CLI_CONFIG_FILE_SPECS[file.target].yamlRoot === 'sequence'
-        ? parseYamlOrThrow(file.content, 'sequence')
-        : parseYamlOrThrow(file.content)
-  }
-}
-
 export function validateCliConfigDraftForWrite(files: CliConfigFileDraft[]): void {
-  for (const file of files) parseDraftFile(file)
+  for (const file of files) {
+    switch (file.language) {
+      case 'json':
+        parseJsonOrThrow(file.content)
+        break
+      case 'toml':
+        parseTomlOrThrow(file.content)
+        break
+      case 'dotenv':
+        parseDotenv(file.content)
+        break
+      case 'yaml':
+        if (CLI_CONFIG_FILE_SPECS[file.target].yamlRoot === 'sequence') {
+          parseYamlOrThrow(file.content, 'sequence')
+        } else {
+          parseYamlOrThrow(file.content)
+        }
+        break
+    }
+  }
 }

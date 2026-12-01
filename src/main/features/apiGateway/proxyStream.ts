@@ -5,7 +5,7 @@ import { loggerService } from '@logger'
 import { SseListener, type StreamListener } from '@main/ai/streamManager'
 import type { SerializedError } from '@shared/types/error'
 
-import type { ISseFormatter, IStreamAdapter } from './adapters'
+import type { ISseFormatter } from './adapters'
 import { StreamAdapterFactory } from './adapters'
 import { buildStreamErrorFrame, internalGatewayError } from './errors'
 import type { MessageConfig } from './gatewayRequest'
@@ -31,17 +31,20 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
   const request = await prepareGatewayMessage(config)
   const { messages, convertedMessages, adapterOptions, internal, outputFormat, logContext, isStreaming } = request
   const { onError, onComplete, signal } = config
-  const adapter: IStreamAdapter = StreamAdapterFactory.createAdapter(outputFormat, adapterOptions)
+  const adapter = StreamAdapterFactory.createAdapter(outputFormat, adapterOptions)
   const formatter: ISseFormatter = StreamAdapterFactory.getFormatter(outputFormat)
+
   const usageContext = config.requestHeaders
     ? application.get('ApiGatewayService').resolveAgentSessionUsage(config.requestHeaders, adapter.getMessageId())
     : undefined
 
   const promptOptions = gatewayPromptOptions(request, usageContext)
   const streamId = `gateway-${uuidv4()}`
+
   if (messages !== convertedMessages) {
     logger.info('Appended assistant-tail continuation for internal agent request', { ...logContext, streamId })
   }
+
   const aiStreamManager = application.get('AiStreamManager')
 
   if (isStreaming) {
@@ -51,10 +54,12 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
     let startupState: StartupState = 'pending'
     let resolveStartup!: () => void
     let rejectStartup!: (error: unknown) => void
+
     const startup = new Promise<void>((resolve, reject) => {
       resolveStartup = resolve
       rejectStartup = reject
     })
+
     const bufferedFrames: Uint8Array[] = []
     let abortStream: (() => void) | undefined
 
@@ -65,22 +70,26 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
         const commit = () => {
           if (startupState !== 'pending') return
           startupState = 'committed'
+
           for (const frame of bufferedFrames) controller.enqueue(frame)
           bufferedFrames.length = 0
           resolveStartup()
         }
+
         const fail = (error: unknown) => {
           if (startupState !== 'pending') return
           startupState = 'failed'
           bufferedFrames.length = 0
           rejectStartup(error)
         }
+
         const abandon = () => {
           if (startupState !== 'pending') return
           startupState = 'abandoned'
           bufferedFrames.length = 0
           resolveStartup()
         }
+
         const safeClose = () => {
           if (closed) return
           closed = true
@@ -92,15 +101,18 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
             // already closed
           }
         }
+
         const complete = () => {
           commit()
           safeClose()
           logger.info('Message completed', { ...logContext, streaming: true })
           onComplete?.()
         }
+
         const write = (data: string) => {
           if (closed) return
           const frame = encoder.encode(data)
+
           if (startupState === 'pending') bufferedFrames.push(frame)
           else if (startupState === 'committed') controller.enqueue(frame)
         }
@@ -110,6 +122,7 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
           aiStreamManager.abort(streamId, 'gateway client disconnected')
           safeClose()
         }
+
         abortStream = onAbort
 
         if (signal) {
@@ -118,6 +131,7 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
         }
 
         let callbackError: SerializedError | undefined
+
         const sseListener = new SseListener(write, complete, () => !closed, {
           id: `gateway:${streamId}`,
           // Keep commit-before-transform for existing startup chunks such as finish(error).
@@ -128,6 +142,7 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
               return [...opening, ...events].map((event) => formatter.formatEvent(event))
             }
             if (isStartupCommitChunk(chunk)) commit()
+
             return adapter.transformChunk(chunk).map((event) => formatter.formatEvent(event))
           },
           formatDone: () =>
@@ -140,22 +155,27 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
               ...logContext,
               streamId
             })
+
             return buildStreamErrorFrame(outputFormat, streamInterruptedError())
           },
           formatError: (error) => {
             onError?.(callbackError ?? error)
+
             return buildStreamErrorFrame(outputFormat, error)
           }
         })
+
         const listener: StreamListener = {
           id: sseListener.id,
           onChunk: (chunk) => {
             if (closed) return
+
             try {
               sseListener.onChunk(chunk)
             } catch (error) {
               if (startupState === 'pending') fail(error)
               else write(buildStreamErrorFrame(outputFormat, error))
+
               try {
                 onError?.(error)
               } finally {
@@ -169,19 +189,24 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
             if (startupState === 'pending') {
               fail(streamInterruptedError())
               complete()
+
               return
             }
+
             return sseListener.onPaused(result)
           },
           onError: (result, originalError) => {
             logger.warn('Gateway stream failed', { ...logContext, streamId, error: result.error })
             const upstream = internal ? internalGatewayError(originalError, result.error) : result.error
+
             if (startupState !== 'pending') {
               callbackError = result.error
+
               return sseListener.onError({ ...result, error: upstream })
             }
 
             fail(upstream)
+
             try {
               onError?.(result.error)
             } finally {
@@ -192,6 +217,7 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
         }
 
         if (closed) return
+
         try {
           aiStreamManager.streamPrompt({
             ...promptOptions,
@@ -200,6 +226,7 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
           })
         } catch (error) {
           fail(error)
+
           try {
             onError?.(error)
           } finally {
@@ -220,7 +247,9 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
         'X-Accel-Buffering': 'no'
       }
     })
+
     await startup
+
     return response
   }
 
@@ -228,6 +257,7 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
   // Terminal barrier: resolved on done/paused, rejected on error.
   let resolveDone!: () => void
   let rejectDone!: (error: unknown) => void
+
   const done = new Promise<void>((resolve, reject) => {
     resolveDone = resolve
     rejectDone = reject
@@ -236,11 +266,13 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
   let aborted = false
   let adapterFailed = false
   let callbackError: SerializedError | undefined
+
   const onAbort = () => {
     aborted = true
     aiStreamManager.abort(streamId, 'gateway client disconnected')
     resolveDone()
   }
+
   if (signal) {
     if (signal.aborted) onAbort()
     else signal.addEventListener('abort', onAbort, { once: true })
@@ -250,6 +282,7 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
     id: `gateway:${streamId}`,
     onChunk: (chunk) => {
       if (adapterFailed) return
+
       try {
         adapter.transformChunk(chunk)
       } catch (error) {
@@ -266,8 +299,10 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
       // not returned as a successful 200.
       if (aborted) {
         resolveDone()
+
         return
       }
+
       logger.warn('Gateway non-streaming request paused before completion (idle timeout)', {
         ...logContext,
         streamId

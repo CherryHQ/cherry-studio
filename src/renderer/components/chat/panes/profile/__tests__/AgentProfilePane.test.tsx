@@ -71,7 +71,7 @@ function serveAgentData({ tasks = [] }: { tasks?: ScheduledTaskEntity[] } = {}) 
 function recordPrefills() {
   const requests: { topicId: string; text: string }[] = []
   const stop = EventEmitter.on(EVENT_NAMES.PREFILL_COMPOSER, (payload) => {
-    requests.push(payload as { topicId: string; text: string })
+    requests.push(payload)
   })
   return { requests, stop }
 }
@@ -98,7 +98,7 @@ describe('AgentProfilePane', () => {
     MockUseCacheUtils.resetMocks()
     fetchGenerate.mockReset()
     vi.spyOn(window.api.ipcApi, 'request').mockImplementation(async (route, input) => {
-      if (route !== 'ai.profile_starters.generate') return undefined
+      if (route !== 'ai.profile_starters.generate') return { ok: true, data: undefined }
       const { mode, system, prompt } = aiRequestSchemas['ai.profile_starters.generate'].input.parse(input)
       return { ok: true, data: parseProfileStarters(await fetchGenerate({ prompt: system, content: prompt }), mode) }
     })

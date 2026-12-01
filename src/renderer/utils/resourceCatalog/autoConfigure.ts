@@ -122,14 +122,17 @@ const DraftSchema = z.object({
   enableWebSearch: z.boolean().catch(false)
 })
 
-function extractJsonObject(text: string): unknown {
+type RawAutoConfigDraft = z.infer<typeof DraftSchema>
+
+function parseRawDraft(text: string): RawAutoConfigDraft | null {
   const start = text.indexOf('{')
   const end = text.lastIndexOf('}')
-  if (start < 0 || end <= start) return undefined
+  if (start < 0 || end <= start) return null
   try {
-    return JSON.parse(text.slice(start, end + 1))
+    const parsed = DraftSchema.safeParse(JSON.parse(text.slice(start, end + 1)))
+    return parsed.success ? parsed.data : null
   } catch {
-    return undefined
+    return null
   }
 }
 
@@ -143,10 +146,8 @@ export function parseAutoConfigDraft(
   text: string,
   { kind, agentType, catalogs }: { kind: AutoConfigKind; agentType: AgentType; catalogs: AutoConfigCatalogs }
 ): AutoConfigDraft | null {
-  const parsed = DraftSchema.safeParse(extractJsonObject(text))
-  if (!parsed.success) return null
-
-  const raw = parsed.data
+  const raw = parseRawDraft(text)
+  if (!raw) return null
   const name = raw.name.trim()
   const prompt = raw.prompt.trim()
   if (!name || !prompt) return null
@@ -228,15 +229,20 @@ export function readAutoConfigProgress(text: string, kind: AutoConfigKind): Auto
   const permission = readStringValue(text, 'permissionMode')
   const webSearch = /"enableWebSearch"\s*:\s*(true|false)/.exec(text)?.[1]
   const toolsDone = kind === 'agent' ? Boolean(permission?.closed || skills) : webSearch !== undefined
+  const tools: AutoConfigProgress['tools'] = {
+    done: toolsDone,
+    mcpServerIds: mcp?.items ?? []
+  }
+  if (permission?.closed) {
+    tools.permissionMode = permission.value
+  }
+  if (webSearch !== undefined) {
+    tools.enableWebSearch = webSearch === 'true'
+  }
   return {
     prompt: prompt?.value ?? '',
     promptDone: prompt?.closed ?? false,
-    tools: {
-      done: toolsDone,
-      mcpServerIds: mcp?.items ?? [],
-      ...(permission?.closed ? { permissionMode: permission.value } : {}),
-      ...(webSearch === undefined ? {} : { enableWebSearch: webSearch === 'true' })
-    },
+    tools,
     skills: { done: skills?.closed ?? false, skillIds: skills?.items ?? [] }
   }
 }

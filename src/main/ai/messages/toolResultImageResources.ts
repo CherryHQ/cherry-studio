@@ -34,20 +34,31 @@ export function parseToolResultImageUrl(url: URL) {
   }
 }
 
+type ToolResultImageResourceLink = {
+  type: 'resource_link'
+  uri: string
+  name: string
+  mimeType: string
+}
+
 /** Image bytes stay with their latest-result owner; resource URLs retain no additional payload. */
+// oxlint-disable-next-line quality/no-unknown-returns -- Preserves unvalidated tool-result payloads outside image nodes and beyond depth limit; callers bound/preview outputs.
 export function projectToolResultImageResources(output: unknown, ref: DeferredToolResultRef): unknown {
   let imageIndex = 0
   const prefix = [ref.topicId, ref.messageId, ref.toolCallId].map(encodeURIComponent).join('/')
+  // oxlint-disable-next-line quality/no-unknown-returns -- Recursive traversal preserves arbitrary non-image tool output values verbatim.
   const visit = (value: unknown, depth: number): unknown => {
     if (depth > 12 || !value || typeof value !== 'object') return value
     const image = imageSchema.safeParse(value)
     if (image.success) {
-      return {
+      const link: ToolResultImageResourceLink = {
         type: 'resource_link',
         uri: `cherry-media://tool-result/${prefix}/${imageIndex++}${ref.partId ? `?part=${encodeURIComponent(ref.partId)}` : ''}`,
         name: 'image',
         mimeType: image.data.mimeType
       }
+      // oxlint-disable-next-line quality/no-known-value-widening -- Resource link replaces matching image blocks inside an opaque tool output tree.
+      return link
     }
     if (Array.isArray(value)) return value.map((item) => visit(item, depth + 1))
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, visit(item, depth + 1)]))

@@ -2,6 +2,7 @@ import { formatAcpError } from '@cherrystudio/agent-runtime-acp/v1'
 import { t } from '@main/i18n'
 import { redactSecretText, redactSecretTokens } from '@shared/utils/redaction'
 
+// oxlint-disable-next-line quality/no-unknown-returns -- Wraps @cherrystudio/agent-runtime-acp formatAcpError boundary; passes through non-Error values and undefined unchanged.
 export function acpError(error: unknown, stderr?: string): unknown {
   return formatAcpError(error, stderr, (originalMessage, detail) => {
     const diagnostic = redactSecretTokens(redactSecretText(detail)).slice(-4000)

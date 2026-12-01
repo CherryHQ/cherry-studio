@@ -33,7 +33,11 @@ import { composeHooks } from './params/composeHooks'
 
 type AppProviderKey = StringKeys<AppProviderSettingsMap>
 
-function normalizeStreamError(error: unknown, providerId: string, modelId: string): unknown {
+function normalizeStreamError<TError>(
+  error: TError,
+  providerId: string,
+  modelId: string
+): TError | MissingFinishReasonError {
   if (isMissingFinishReason(error)) {
     return new MissingFinishReasonError(error, providerId, modelId)
   }

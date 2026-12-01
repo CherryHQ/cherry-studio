@@ -17,23 +17,33 @@ import { projectToolResultImageResources } from './toolResultImageResources'
 export const TOOL_RESULT_PREVIEW_BYTES = 32 * 1024
 export const TOOL_RESULT_RANGE_BYTES = 256 * 1024
 
+export type ToolResultPreviewValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | ToolResultPreviewValue[]
+  | { [key: string]: ToolResultPreviewValue }
+
 /** Slice serialized bytes without splitting a UTF-8 code point. */
 export function toolResultTextRange(bytes: Buffer, cursor: number, hasMore = false): AiToolResultResponse {
   let end = Math.min(bytes.length, TOOL_RESULT_RANGE_BYTES)
   while (end > 0 && end < bytes.length && (bytes[end] & 0xc0) === 0x80) end--
-  return {
+  const response: Extract<AiToolResultResponse, { purpose: 'text-range' }> = {
     status: 'ready',
     purpose: 'text-range',
-    text: bytes.subarray(0, end).toString('utf8'),
-    ...(hasMore || end < bytes.length ? { nextCursor: cursor + end } : {})
+    text: bytes.subarray(0, end).toString('utf8')
   }
+  if (hasMore || end < bytes.length) response.nextCursor = cursor + end
+  return response
 }
 
 /** Preserve typed presentation fields while bounding strings, collections and total payload. */
 export function toolResultPreview(output: unknown): Extract<AiToolResultResponse, { purpose: 'preview' }> {
   let remaining = TOOL_RESULT_PREVIEW_BYTES - 1024
   let truncated = false
-  const visit = (value: unknown, depth: number): unknown => {
+  const visit = (value: unknown, depth: number): ToolResultPreviewValue => {
     if (remaining <= 0 || depth > 12) {
       truncated = true
       return null
@@ -51,23 +61,35 @@ export function toolResultPreview(output: unknown): Extract<AiToolResultResponse
     }
     if (!value || typeof value !== 'object') {
       remaining -= 16
-      return value
+      if (value === null || value === undefined || typeof value === 'boolean' || typeof value === 'number') {
+        return value
+      }
+      return undefined
     }
-    const entries = Array.isArray(value) ? value.entries() : Object.entries(value)
-    const result: Record<string, unknown> = {}
-    const items: unknown[] = []
+    if (Array.isArray(value)) {
+      const items: ToolResultPreviewValue[] = []
+      let count = 0
+      for (const [index, item] of value.entries()) {
+        if (remaining <= 0 || count++ >= 128) {
+          truncated = true
+          break
+        }
+        remaining -= Buffer.byteLength(String(index)) + 8
+        items.push(visit(item, depth + 1))
+      }
+      return items
+    }
+    const result: { [key: string]: ToolResultPreviewValue } = {}
     let count = 0
-    for (const [key, item] of entries) {
+    for (const [key, item] of Object.entries(value)) {
       if (remaining <= 0 || count++ >= 128) {
         truncated = true
         break
       }
-      remaining -= Buffer.byteLength(String(key)) + 8
-      const projected = visit(item, depth + 1)
-      if (Array.isArray(value)) items.push(projected)
-      else result[key] = projected
+      remaining -= Buffer.byteLength(key) + 8
+      result[key] = visit(item, depth + 1)
     }
-    return Array.isArray(value) ? items : result
+    return result
   }
   const preview = visit(output, 0)
   const response = { status: 'ready', purpose: 'preview', output: preview, truncated } as const

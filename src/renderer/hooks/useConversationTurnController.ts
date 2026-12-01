@@ -12,11 +12,11 @@ export type ConversationTurnPhase = 'draft' | 'persisting' | 'opening' | 'stream
 
 export interface UseConversationTurnControllerOptions<TInput, TConversation> {
   scopeKey: string
-  onRollback: () => Promise<unknown> | unknown
+  onRollback: () => Promise<void> | void
   ensureConversation: (input: TInput) => Promise<TConversation | null> | TConversation | null
   buildStreamRequest: (input: TInput, conversation: TConversation) => AiStreamOpenRequest
   openStream?: (request: AiStreamOpenRequest, input: TInput) => Promise<AiStreamOpenResponse>
-  refreshMetadata?: (conversation: TConversation, ack: AiStreamOpenResponse) => Promise<unknown> | unknown
+  refreshMetadata?: (conversation: TConversation, ack: AiStreamOpenResponse) => Promise<void> | void
   onAccepted?: (ack: Exclude<AiStreamOpenResponse, { mode: 'blocked' }>, input: TInput) => Promise<void> | void
   onError?: (error: unknown, input: TInput) => void
 }

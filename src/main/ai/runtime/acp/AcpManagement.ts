@@ -18,7 +18,7 @@ import { acpProtocolInfo } from './acpSessionInfo'
 export class AcpManagement {
   private readonly process = new AcpProcess()
   private readonly controller = new AbortController()
-  private closeSession?: () => Promise<unknown>
+  private closeSession?: Awaited<ReturnType<AcpManagementAgent['readModels']>>['closeSession']
 
   constructor(private readonly config: LocalAgentConfiguration) {}
 

@@ -363,7 +363,7 @@ function setRunHandoff(service: InstanceType<typeof AgentSessionRuntimeService>,
   ;(service as any).handleRuntimeEvent(entry, { type: 'run-started', inputIds: [input.message.id] })
 }
 
-function createAsyncQueue<T>(beforeClose?: () => unknown | Promise<unknown>) {
+function createAsyncQueue<T>(beforeClose?: () => void | Promise<void>) {
   let ended = false
   const items: T[] = []
   const waiters: Array<(value: IteratorResult<T>) => void> = []

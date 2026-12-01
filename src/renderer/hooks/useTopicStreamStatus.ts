@@ -62,7 +62,7 @@ export function useTopicAwaitingApproval(topicId: string): boolean {
 
 // Fire `refresh` once when a live turn pauses for approval.
 // useHistoryReplies handles settled attempts once history can display them.
-export function useTopicDbRefreshOnAwaitingApproval(topicId: string, refresh: () => Promise<unknown>): void {
+export function useTopicDbRefreshOnAwaitingApproval<TResult>(topicId: string, refresh: () => Promise<TResult>): void {
   const entry = useSharedCacheValue(`topic.stream.statuses.${topicId}` as const)
   const status = entry?.status
   const refreshRef = useRef(refresh)

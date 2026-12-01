@@ -120,11 +120,11 @@ export const acpHostError = {
   cancelled: (): Error => RequestError.requestCancelled()
 }
 
-export function formatAcpError(
-  error: unknown,
+export function formatAcpError<T>(
+  error: T,
   stderr: string | undefined,
   format: (message: string, detail: string) => string
-): unknown {
+): T | Error {
   if (!(error instanceof Error)) return error
   const data: unknown = error instanceof RequestError ? error.data : undefined
   let detail =

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toolResultService } from '@renderer/services/aiTransport'
 import type { McpToolResponse } from '@renderer/types/mcpTool'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { IpcErrorCode } from '@shared/ipc/errors/IpcError'
 
 import { MessagePartsScopeProvider, ToolPartScopeProvider } from '../../blocks/MessagePartsContext'
 import MessageTools from '../MessageTools'
@@ -97,7 +98,10 @@ describe('latest deferred tool disclosure', () => {
   })
 
   it('keeps completed execution status when detail loading fails', async () => {
-    vi.mocked(window.api.ipcApi.request).mockResolvedValue({ ok: false, error: { message: 'Read failed' } })
+    vi.mocked(window.api.ipcApi.request).mockResolvedValue({
+      ok: false,
+      error: { code: IpcErrorCode.INTERNAL, message: 'Read failed' }
+    })
     const user = userEvent.setup()
     render(<MessageTools toolResponse={response} />)
     await user.click(screen.getByRole('button', { name: /Server : execute/ }))

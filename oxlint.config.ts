@@ -539,7 +539,6 @@ export default defineConfig({
     'quality/no-chained-type-assertions': 'off',
     'quality/no-conditional-empty-object-spread': 'off',
     'quality/no-known-value-widening': 'off',
-    'quality/no-unknown-returns': 'off',
     'quality/no-unsafe-dictionary-type': 'off',
     'copy/no-json-roundtrip': 'error',
     'import/first': 'error',

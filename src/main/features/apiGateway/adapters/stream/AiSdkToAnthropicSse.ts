@@ -34,7 +34,6 @@ import type {
   TextDelta,
   ThinkingBlock,
   ThinkingDelta,
-  ToolUseBlock,
   Usage
 } from '@anthropic-ai/sdk/resources/messages'
 import type { FinishReason, UIMessageChunk } from 'ai'
@@ -48,11 +47,9 @@ import { BaseStreamAdapter, remainingToolArguments } from './BaseStreamAdapter'
 const logger = loggerService.withContext('AiSdkToAnthropicSse')
 
 /**
- * Newer `@anthropic-ai/sdk` requires fields the gateway has no real source for
- * (cache TTL breakdown, inference geo, service tier, code-execution container,
- * tool caller). The gateway forwards models the client invokes, so these are
- * always client-side null; supply the SDK-required defaults to satisfy the type
- * while keeping the emitted SSE shapes otherwise unchanged.
+ * The gateway does not project cache TTL breakdown, inference geo, service tier
+ * or a code-execution container. Those fields remain null; client tools are
+ * reported as direct calls.
  */
 const NULL_CACHE_CREATION = null
 const NULL_INFERENCE_GEO = null
@@ -73,8 +70,9 @@ type AnthropicStreamEvent =
  * const outputStream = adapter.transform(aiSdkStream)
  * ```
  */
-export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent> {
+export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent, Message> {
   private readonly toClientToolName?: (toolName: string) => string
+  private stopReason: StopReason | null = null
   private readonly captureReplay?: StreamAdapterOptions['captureReplay']
   /** Split cache writes from the cache-inclusive input total for Anthropic usage. */
   private cacheWriteTokens?: number
@@ -132,6 +130,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
   protected processChunk(chunk: UIMessageChunk): void {
     // Log only the chunk type — full payloads can carry prompt/tool/reasoning content.
     logger.silly('AiSdkToAnthropicSse - Processing chunk', { type: chunk.type })
+
     switch (chunk.type) {
       // === Text Events ===
       case 'text-start':
@@ -188,10 +187,12 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
         if (!this.captureReplay && typeof thoughtSignature === 'string') {
           googleReasoningCache.set(`google-${chunk.toolCallId}`, thoughtSignature)
         }
+
         const reasoningDetails = meta?.openrouter?.reasoning_details
         if (!this.captureReplay && Array.isArray(reasoningDetails)) {
           openRouterReasoningCache.set(`openrouter-${chunk.toolCallId}`, reasoningDetails)
         }
+
         this.handleToolCall({
           toolCallId: chunk.toolCallId,
           toolName: chunk.toolName,
@@ -216,6 +217,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
         break
 
       case 'message-metadata':
+        // SAFETY: Gateway usage comes from the AI SDK observer's MessageStats projection; stream listeners erase its metadata type without changing the payload.
         this.applyUsageMetadata(chunk.messageMetadata as GatewayUsageMetadata | undefined)
         break
 
@@ -247,13 +249,16 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
       this.stopSequence = stopSequence
     }
     if (metadata.stats?.inputTokens !== undefined) this.state.inputTokens = metadata.stats.inputTokens
+
     if (metadata.stats?.outputTokens !== undefined) this.state.outputTokens = metadata.stats.outputTokens
+
     if (metadata.stats?.inputTokenDetails?.cacheReadTokens !== undefined) {
       this.state.cacheReadTokens = metadata.stats.inputTokenDetails.cacheReadTokens
     }
     if (metadata.stats?.outputTokenDetails?.reasoningTokens !== undefined) {
       this.state.reasoningTokens = metadata.stats.outputTokenDetails.reasoningTokens
     }
+
     if (metadata.stats?.inputTokenDetails?.cacheWriteTokens !== undefined) {
       this.cacheWriteTokens = metadata.stats.inputTokenDetails.cacheWriteTokens
     }
@@ -268,13 +273,10 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
    * Without a projected breakdown there is nothing to split, so the total is
    * reported as-is and the cache buckets keep their SDK defaults.
    */
-  private splitAnthropicInputUsage(): {
-    inputTokens: number
-    cacheCreationInputTokens: number
-    cacheReadInputTokens: number | null
-  } {
+  private splitAnthropicInputUsage() {
     const cacheRead = this.state.cacheReadTokens
     const cacheWrite = this.cacheWriteTokens
+
     if (cacheRead === undefined && cacheWrite === undefined) {
       return { inputTokens: this.state.inputTokens, cacheCreationInputTokens: 0, cacheReadInputTokens: null }
     }
@@ -282,6 +284,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
     const cacheCreationInputTokens = cacheWrite ?? 0
     const cacheReadInputTokens = cacheRead ?? 0
     const inputTokens = Math.max(0, this.state.inputTokens - cacheCreationInputTokens - cacheReadInputTokens)
+
     return { inputTokens, cacheCreationInputTokens, cacheReadInputTokens }
   }
 
@@ -321,6 +324,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
 
     const index = this.state.textBlockIndex!
     const block = this.state.blocks.get(index)
+
     if (block) {
       block.content += text
     }
@@ -384,19 +388,24 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
     if (!text) return
 
     const targetId = reasoningId || this.state.currentThinkingId
+
     if (!targetId) {
       const newId = `reasoning_${Date.now()}`
       this.startThinkingBlock(newId)
+
       return this.emitThinkingDelta(text, newId)
     }
 
     const index = this.state.thinkingBlocks.get(targetId)
+
     if (index === undefined) {
       this.startThinkingBlock(targetId)
+
       return this.emitThinkingDelta(text, targetId)
     }
 
     const block = this.state.blocks.get(index)
+
     if (block) {
       block.content += text
     }
@@ -416,26 +425,36 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
   }
 
   /** Store the upstream thinking signature so clients get a replayable block. */
-  private captureThinkingSignature(reasoningId: string | undefined, providerMetadata: unknown): void {
-    const signature = (providerMetadata as { anthropic?: { signature?: unknown } } | undefined)?.anthropic?.signature
+  private captureThinkingSignature(
+    reasoningId: string | undefined,
+    providerMetadata: Extract<UIMessageChunk, { type: 'reasoning-start' | 'reasoning-delta' }>['providerMetadata']
+  ): void {
+    const signature = providerMetadata?.anthropic?.signature
+
     if (typeof signature !== 'string' || !signature) return
 
     const targetId = reasoningId || this.state.currentThinkingId
+
     if (!targetId) return
     const index = this.state.thinkingBlocks.get(targetId)
+
     if (index === undefined) return
     const block = this.state.blocks.get(index)
+
     if (block) block.signature = signature
   }
 
   private stopThinkingBlock(reasoningId?: string): void {
     const targetId = reasoningId || this.state.currentThinkingId
+
     if (!targetId) return
 
     const index = this.state.thinkingBlocks.get(targetId)
+
     if (index === undefined) return
 
     const signature = this.state.blocks.get(index)?.signature
+
     if (signature) {
       const delta: SignatureDelta = { type: 'signature_delta', signature }
       const deltaEvent: RawContentBlockDeltaEvent = { type: 'content_block_delta', index, delta }
@@ -495,31 +514,31 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
     this.appendToolArguments(toolCallId, remainingToolArguments(block.content, args))
     block.toolInput = block.content
     this.emit({ type: 'content_block_stop', index })
-    this.state.stopReason = 'tool_use'
+    this.stopReason = 'tool_use'
   }
 
   private handleFinish(chunk: { finishReason?: FinishReason; messageMetadata?: unknown }): void {
-    // `finish` may also carry the final usage projection.
+    // SAFETY: Gateway metadata is the observer-owned MessageStats projection or absent; the listener interface erases that type.
     this.applyUsageMetadata(chunk.messageMetadata as GatewayUsageMetadata | undefined)
 
     if (chunk.finishReason === 'stop' && this.stopSequence !== null) {
-      this.state.stopReason = 'stop_sequence'
+      this.stopReason = 'stop_sequence'
       return
     }
     switch (chunk.finishReason) {
       case 'length':
-        this.state.stopReason = 'max_tokens'
+        this.stopReason = 'max_tokens'
         break
       case 'tool-calls':
-        this.state.stopReason = 'tool_use'
+        this.stopReason = 'tool_use'
         break
       case 'content-filter':
-        this.state.stopReason = 'refusal'
+        this.stopReason = 'refusal'
         break
       case 'stop':
       case 'other':
       default:
-        this.state.stopReason = this.state.stopReason === 'tool_use' ? 'tool_use' : 'end_turn'
+        this.stopReason = this.stopReason === 'tool_use' ? 'tool_use' : 'end_turn'
     }
   }
 
@@ -531,6 +550,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
     if (this.state.textBlockIndex !== null) {
       this.stopTextBlock()
     }
+
     // Close all open thinking blocks
     for (const reasoningId of this.state.thinkingBlocks.keys()) {
       this.stopThinkingBlock(reasoningId)
@@ -540,9 +560,6 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
     const inputUsage = this.splitAnthropicInputUsage()
     const usage: MessageDeltaUsage & ThinkingUsage = {
       output_tokens: this.state.outputTokens,
-      ...(this.state.reasoningTokens !== undefined
-        ? { output_tokens_details: { thinking_tokens: this.state.reasoningTokens } }
-        : {}),
       input_tokens: inputUsage.inputTokens,
       // The usage projection carries cache reads/writes on `inputTokenDetails`
       // (split above); there is no breakdown when the runtime reports totals only.
@@ -550,14 +567,17 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
       cache_read_input_tokens: inputUsage.cacheReadInputTokens,
       server_tool_use: null
     }
+    if (this.state.reasoningTokens !== undefined) {
+      usage.output_tokens_details = { thinking_tokens: this.state.reasoningTokens }
+    }
 
     const messageDeltaEvent: AnthropicStreamEvent = {
       type: 'message_delta',
       delta: {
         container: NULL_CONTAINER,
         stop_details: null,
-        stop_reason: (this.state.stopReason as StopReason) || 'end_turn',
-        stop_sequence: this.state.stopReason === 'stop_sequence' ? this.stopSequence : null
+        stop_reason: this.stopReason || 'end_turn',
+        stop_sequence: this.stopReason === 'stop_sequence' ? this.stopSequence : null
       },
       usage
     }
@@ -607,13 +627,27 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
             type: 'tool_use',
             id: block.toolId!,
             name: block.toolName!,
-            input: JSON.parse(block.toolInput || '{}')
-          } as ToolUseBlock)
+            input: JSON.parse(block.toolInput || '{}'),
+            caller: { type: 'direct' }
+          })
           break
       }
     }
 
     const inputUsage = this.splitAnthropicInputUsage()
+    const usage: Usage & ThinkingUsage = {
+      input_tokens: inputUsage.inputTokens,
+      output_tokens: this.state.outputTokens,
+      cache_creation: NULL_CACHE_CREATION,
+      cache_creation_input_tokens: inputUsage.cacheCreationInputTokens,
+      cache_read_input_tokens: inputUsage.cacheReadInputTokens ?? 0,
+      inference_geo: NULL_INFERENCE_GEO,
+      server_tool_use: null,
+      service_tier: NULL_SERVICE_TIER
+    }
+    if (this.state.reasoningTokens !== undefined) {
+      usage.output_tokens_details = { thinking_tokens: this.state.reasoningTokens }
+    }
 
     return {
       id: this.state.messageId,
@@ -623,21 +657,9 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<AnthropicStreamEvent>
       container: NULL_CONTAINER,
       model: this.state.model,
       stop_details: null,
-      stop_reason: (this.state.stopReason as StopReason) || 'end_turn',
-      stop_sequence: this.state.stopReason === 'stop_sequence' ? this.stopSequence : null,
-      usage: {
-        input_tokens: inputUsage.inputTokens,
-        output_tokens: this.state.outputTokens,
-        ...(this.state.reasoningTokens !== undefined
-          ? { output_tokens_details: { thinking_tokens: this.state.reasoningTokens } }
-          : {}),
-        cache_creation: NULL_CACHE_CREATION,
-        cache_creation_input_tokens: inputUsage.cacheCreationInputTokens,
-        cache_read_input_tokens: inputUsage.cacheReadInputTokens ?? 0,
-        inference_geo: NULL_INFERENCE_GEO,
-        server_tool_use: null,
-        service_tier: NULL_SERVICE_TIER
-      }
+      stop_reason: this.stopReason || 'end_turn',
+      stop_sequence: this.stopReason === 'stop_sequence' ? this.stopSequence : null,
+      usage
     }
   }
 }

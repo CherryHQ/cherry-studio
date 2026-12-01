@@ -304,7 +304,9 @@ export class ArtifactService {
         sessionId: agentSessionTable.id,
         workspaceId: agentWorkspaceTable.id,
         workspacePath: agentWorkspaceTable.path,
-        input: sql`${part.payload} -> '$.input'`.mapWith((value: string): unknown => JSON.parse(value)),
+        input: sql`${part.payload} -> '$.input'`.mapWith((value: string) =>
+          reportArtifactsInputSchema.safeParse(JSON.parse(value))
+        ),
         createdAt: agentSessionMessageTable.createdAt
       })
       .from(part)
@@ -322,7 +324,7 @@ export class ArtifactService {
 
     const reports = new Map<string, PastAgentReport>()
     for (const call of calls) {
-      const input = reportArtifactsInputSchema.safeParse(call.input)
+      const input = call.input
       if (!input.success) continue
       for (const artifact of input.data.artifacts) {
         const relativePath =
