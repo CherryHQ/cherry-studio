@@ -146,6 +146,7 @@
     "@earendil-works/pi-codemode": "1.7.0",
     "@earendil-works/pi-coding-agent": "1.7.0",
     "@earendil-works/pi-durable": "1.7.0",
+    "@earendil-works/pi-tui": "1.7.0",
     "@firecrawl/anydoc": "0.2.5",
     "@google/genai": "3.6.1",
     "@huggingface/transformers": "4.2.0",

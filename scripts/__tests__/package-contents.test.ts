@@ -130,6 +130,7 @@ describe('packaged dependency contents', () => {
       'node_modules/mammoth/lib/index.js',
       'node_modules/selection-hook/index.js',
       'node_modules/@earendil-works/pi-coding-agent/dist/index.js',
+      'node_modules/@earendil-works/pi-tui/index.js',
       'node_modules/onnxruntime-node/dist/index.js',
       'node_modules/sherpa-onnx-node/sherpa-onnx.js',
       // tesseract.js defaults to the LSTM_ONLY OEM and picks the SIMD build wherever wasm SIMD exists.
