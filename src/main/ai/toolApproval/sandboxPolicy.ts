@@ -1,3 +1,4 @@
+import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 
 /**
@@ -75,4 +76,43 @@ function isProtectedWritePath(entry: string, homeDir: string): boolean {
   const containsHome = entry === '/' || entry === home || home.startsWith(`${entry}/`)
   const isStartupFile = path.posix.dirname(entry) === home && SHELL_STARTUP_FILES.has(path.posix.basename(entry))
   return containsHome || isStartupFile
+}
+
+/**
+ * Keeps only the `PATH` entries a session cannot plant a binary in: empty and relative entries
+ * (which resolve against a working directory) and entries inside `untrustedRoots`, such as the
+ * workspace, are dropped. A sandboxed command and the sandbox's own dependencies are looked up here.
+ */
+export async function trustedSandboxPath(
+  value: string | undefined,
+  untrustedRoots: readonly string[]
+): Promise<string> {
+  const roots = [
+    ...new Set([
+      ...untrustedRoots.map((root) => path.resolve(root)),
+      ...(await Promise.all(untrustedRoots.map(canonicalPath)))
+    ])
+  ]
+  const inside = (target: string) =>
+    roots.some((root) => target === root || target.startsWith(root.endsWith(path.sep) ? root : root + path.sep))
+  const kept = await Promise.all(
+    (value ?? '').split(path.delimiter).map(async (entry) => {
+      if (!path.isAbsolute(entry)) return undefined
+      // A link inside a root can be repointed later, so the spelling counts as well as the target.
+      return inside(path.resolve(entry)) || inside(await canonicalPath(entry)) ? undefined : entry
+    })
+  )
+  return kept.filter((entry): entry is string => entry !== undefined).join(path.delimiter)
+}
+
+// Resolves symlinks through the deepest existing ancestor, so a missing entry under a linked
+// directory still maps to where a later write would land.
+async function canonicalPath(target: string): Promise<string> {
+  const absolute = path.resolve(target)
+  try {
+    return await realpath(absolute)
+  } catch {
+    const parent = path.dirname(absolute)
+    return parent === absolute ? absolute : path.join(await canonicalPath(parent), path.basename(absolute))
+  }
 }

@@ -56,7 +56,7 @@ import {
 } from '@main/ai/toolApproval/builtinToolPolicy'
 import { checkCommand, commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall } from '@main/ai/toolApproval/dependencyGuard'
-import { resolveSandboxPolicy } from '@main/ai/toolApproval/sandboxPolicy'
+import { resolveSandboxPolicy, trustedSandboxPath } from '@main/ai/toolApproval/sandboxPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
 import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/adapters/claudeCode/toolConditions'
@@ -96,8 +96,7 @@ import { buildMcpServers, buildMcpToolMetadata, warmAgentMcpToolCaches } from '.
 import {
   checkClaudeCodeSandboxAvailability,
   claudeCodeSandboxTempRoots,
-  toClaudeCodeSandboxSettings,
-  trustedSandboxPath
+  toClaudeCodeSandboxSettings
 } from './sandboxSettings'
 import { buildPluginDirectoryIndex } from './skillDependencies'
 import { decisionToPermissionResult } from './ToolApprovalRegistry'
