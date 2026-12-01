@@ -643,6 +643,24 @@ describe('ExportService', () => {
       expect(markdown.match(/\[\^1\]: \[Example\]\(https:\/\/example\.com\)/g)).toHaveLength(2)
     })
 
+    it('keeps conflicting turn-local citations linked to their own sources in a conversation export', async () => {
+      const reply = (title: string, id: string, url: string) =>
+        createExportView([
+          toolSearchPart([{ id, title, url, content: 'snippet' }]),
+          { type: 'text', text: `${title} results. [cite:${id}] Literal: \`[^1]\`.` }
+        ])
+      const north = reply('North', 'a1b2c3d4-1', 'https://example.org/north')
+      const south = reply('South', 'b5c6d7e8-1', 'https://example.org/south')
+      const other = createExportView([{ type: 'text', text: 'Margin note[^2].\n\n[^2]: Original note.' }], 'user')
+      const markdown = await messagesToMarkdown(withPriorCitationParts([north, south, other]))
+
+      expect(markdown).toContain('North results. [^1] Literal: `[^1]`.')
+      expect(markdown).toContain('[^1]: [North](https://example.org/north)')
+      expect(markdown).toContain('South results. [^3] Literal: `[^1]`.')
+      expect(markdown).toContain('[^3]: [South](https://example.org/south)')
+      expect(markdown).toContain('Margin note[^2].\n\n[^2]: Original note.')
+    })
+
     it('should resolve tool-part [cite:id] markers and list their sources', async () => {
       // Tool-derived citations carry no `cherry.references`; the marker lives in the
       // text, so an unresolved export leaks the internal id and lists no sources.

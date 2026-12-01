@@ -31,6 +31,7 @@ import {
   captureScrollableAsDataUrl as captureScrollableAsDataUrlUtil
 } from '@renderer/utils/image'
 import { convertLatexMathToDollars, markdownToPlainText } from '@renderer/utils/markdown'
+import { joinMarkdownMessages } from '@renderer/utils/markdownFootnotes'
 import { stripCitationMarkers } from '@renderer/utils/message/citations'
 import { getComposerTextFromMessage } from '@renderer/utils/message/composerTokens'
 import {
@@ -432,7 +433,7 @@ export const messagesToMarkdown = async (
       converter(message, excludeCitations, rawContentOverrides?.get(message.id), attributeModel)
     )
   )
-  return markdowns.join('\n---\n')
+  return joinMarkdownMessages(markdowns)
 }
 
 export const topicToMarkdown = async (
