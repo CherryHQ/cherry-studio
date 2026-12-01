@@ -37,7 +37,7 @@ import {
 } from './resourceListLayout'
 import { ResourceListLeadingSlot, type ResourceListLeadingSlotProps } from './ResourceListLeadingSlot'
 import { ResourceListProvider } from './ResourceListProvider'
-import { VirtualDraggableItems, VirtualItems } from './ResourceListVirtual'
+import { VirtualDraggableItems, type VirtualDraggableItemsProps, VirtualItems } from './ResourceListVirtual'
 import { ResourceListPermanentDelete } from './useResourceListPermanentDelete'
 
 export type {
@@ -656,6 +656,7 @@ function ItemActions({ active, children, className, pinned, ref, ...props }: Ite
 type BodyProps<T extends ResourceListItemBase> = {
   draggable?: boolean
   scrollExpandedGroups?: boolean
+  scrollToItemRef?: VirtualDraggableItemsProps<T>['scrollToItemRef']
   emptyFallback?: ReactNode
   errorFallback?: ReactNode
   listRef?: Ref<HTMLDivElement>
@@ -668,6 +669,7 @@ type BodyProps<T extends ResourceListItemBase> = {
 function Body<T extends ResourceListItemBase>({
   draggable = false,
   scrollExpandedGroups = false,
+  scrollToItemRef,
   emptyFallback,
   errorFallback,
   listRef,
@@ -700,6 +702,7 @@ function Body<T extends ResourceListItemBase>({
         ariaLabel={ariaLabel}
         renderItem={renderItem}
         scrollExpandedGroups={scrollExpandedGroups}
+        scrollToItemRef={scrollToItemRef}
       />
     )
   }

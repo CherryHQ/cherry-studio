@@ -563,6 +563,7 @@ export function VirtualItems<T extends ResourceListItemBase>({
 export type VirtualDraggableItemsProps<T extends ResourceListItemBase> = {
   className?: string
   scrollExpandedGroups?: boolean
+  scrollToItemRef?: RefObject<ScrollToVirtualItem | null>
   renderItem: (item: T, context: ResourceListContextValue<T>) => ReactNode
   ref?: Ref<HTMLDivElement>
   /** Accessible name for the listbox scroller (e.g. "Topics", "Sessions"). */
@@ -574,7 +575,8 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
   ref,
   ariaLabel,
   renderItem,
-  scrollExpandedGroups = false
+  scrollExpandedGroups = false,
+  scrollToItemRef: providedScrollToItemRef
 }: VirtualDraggableItemsProps<T>) {
   const actions = useResourceListActions()
   const meta = useResourceListMeta<T>()
@@ -598,7 +600,8 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
   const groups = useMemo(() => buildVirtualGroups(view, Boolean(meta.groupEmptyLabel)), [meta.groupEmptyLabel, view])
   const virtualRows = useMemo(() => buildGroupedVirtualRows(groups, true, true), [groups])
   const virtualListRef = useRef<DynamicVirtualListRef>(null)
-  const scrollToItemRef = useRef<ScrollToVirtualItem>(null)
+  const internalScrollToItemRef = useRef<ScrollToVirtualItem>(null)
+  const scrollToItemRef = providedScrollToItemRef ?? internalScrollToItemRef
   const listboxRef = useRef<HTMLDivElement>(null)
   const [windowHeight, setWindowHeight] = useState(() => window.innerHeight)
   const [outerHeight, setOuterHeight] = useState<number | undefined>()

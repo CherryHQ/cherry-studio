@@ -18,6 +18,8 @@ Pending scroll requests identify the conversation rather than holding a group in
 
 For expanded groups, position virtual rows with their layout `top` instead of a transform. The drag library's keyboard sensor uses layout offsets when it brings the source into view; transformed virtual rows otherwise appear to it at the top of the list and it resets the inner scroll position. Lists without expanded group viewports keep their existing positioning.
 
+Number shortcuts reveal the selected conversation in both viewports. Keyboard navigation measures the option itself and scrolls each viewport only as far as needed to expose it. Pointer drops over expanded conversations use the visible part of each row so clipped rows cannot intercept drops on the assistant header or the Collapse action.
+
 Apply this behavior only to assistant-grouped conversations in the left Chat panel. Time grouping, the right Chat panel, and Agent sessions retain their current behavior. No new user setting or translated label is needed.
 
 This interaction builds on the existing [conversation scrollbar](../../implemented/bug-fix/2026-11-04-conversation-scrollbar-spacing.md) and [grouped drag list](../architecture/2026-11-19-grouped-drag-lists-on-dnd-kit-react.md) decisions; it does not supersede either one.
@@ -32,8 +34,8 @@ This interaction builds on the existing [conversation scrollbar](../../implement
 
 - AC1 — In the left Chat panel grouped by assistant, Show more reveals the group's conversations in a bounded scroll viewport with the assistant header and Collapse action outside that viewport; Collapse returns to the initial five conversations. (verification: renderer, Electron)
 - AC2 — Two expanded assistants scroll independently, retain their positions when the outer list scrolls them off screen and back, and allow normal wheel chaining at the inner viewport's boundaries. (verification: Electron)
-- AC3 — Mouse and keyboard navigation, selection, shortcuts, and reveal requests can reach a conversation inside or outside either viewport without losing the active item. (verification: renderer, Electron)
-- AC4 — Existing within-group and permitted cross-group dragging, insertion indicators, keyboard dragging, and auto-scroll continue to work, including when the source or target is in an expanded group. (verification: renderer, Electron)
+- AC3 — Mouse and keyboard navigation, selection, shortcuts, and reveal requests can reach a conversation inside or outside either viewport without losing the active item. Clipping only the row padding leaves the outer scroll position in place. (verification: renderer, Electron)
+- AC4 — Existing within-group and permitted cross-group dragging, insertion indicators, keyboard dragging, and auto-scroll continue to work, including when the source or target is in an expanded group. An item dropped on its own assistant header keeps its order, and a drop on Collapse places the item at the end of the group. (verification: renderer, Electron)
 - AC5 — Conversation rows remain virtualized for long histories; time grouping, the right Chat panel, and Agent sessions retain their existing pagination and interactions. (verification: renderer, Electron)
 - AC6 — The bounded viewport, header, action, and scrollbar remain usable in light and dark themes and at short window heights. (verification: Electron)
 

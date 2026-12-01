@@ -1,3 +1,4 @@
+import { getVisibleBoundingRectangle, isPointerEvent } from '@dnd-kit/dom/utilities'
 import {
   type DragEndEvent,
   type DragMoveEvent,
@@ -622,6 +623,29 @@ type RowRegistrationProps<TGroup, TItem> = {
   id: string
 }
 
+function useClippedPointerCollision(id: string, element: React.RefObject<HTMLDivElement | null>) {
+  const manager = useDragDropManager()
+  useLayoutEffect(() => {
+    const node = element.current
+    if (!node?.closest('[data-group-viewport]')) return
+
+    // Update the registered entity. The React hook exposes a read proxy.
+    const droppable = manager?.registry.droppables.get(id)
+    if (!droppable) return
+    const detect = droppable.collisionDetector
+    droppable.collisionDetector = (input) => {
+      const collision = detect(input)
+      if (!collision || !isPointerEvent(input.dragOperation.activatorEvent)) return collision
+      const { x, y } = input.dragOperation.position.current
+      const { left, right, top, bottom } = getVisibleBoundingRectangle(node)
+      return x >= left && x < right && y >= top && y < bottom ? collision : null
+    }
+    return () => {
+      droppable.collisionDetector = detect
+    }
+  }, [element, id, manager])
+}
+
 // The library sets these on the row and never removes them when the draggable unregisters.
 const DRAG_ATTRIBUTES = [
   'role',
@@ -635,12 +659,14 @@ const DRAG_ATTRIBUTES = [
 
 function RowSortable<TGroup, TItem>({
   element,
+  id,
   ...input
 }: RowRegistrationProps<TGroup, TItem> & {
   disabled: boolean | { draggable: boolean; droppable: boolean }
   index: number
 }) {
-  useSortable({ ...input, element, plugins: ROW_STEP_SORTABLE_PLUGINS, transition: null })
+  useSortable({ ...input, element, id, plugins: ROW_STEP_SORTABLE_PLUGINS, transition: null })
+  useClippedPointerCollision(id, element)
 
   useEffect(() => {
     const node = element.current
@@ -652,6 +678,7 @@ function RowSortable<TGroup, TItem>({
 
 function RowDroppable<TGroup, TItem>(props: RowRegistrationProps<TGroup, TItem> & { disabled: boolean }) {
   useDroppable(props)
+  useClippedPointerCollision(props.id, props.element)
   return null
 }
 
@@ -873,7 +900,7 @@ function GroupItemsViewport<TRow>({
       size={height}
       initialOffset={initialOffset}
       role="group"
-      scrollerProps={{ 'aria-label': label }}
+      scrollerProps={{ 'aria-label': label, 'data-group-viewport': true }}
       autoHideScrollbar
       scrollHideDelay={1200}
       overscan={6}
@@ -1225,19 +1252,30 @@ function GroupedSortableVirtualList<TGroup, TItem, THeader = TGroup, TFooter = u
       cancelPendingScroll()
       const location = scrollLocationsRef.current.get(itemId)
       if (!location) return
-      if (location.type === 'group-viewport' && (options?.align ?? 'auto') === 'auto') {
-        const outer = outerListRef.current?.scrollElement()
-        const inner = viewportRefs.current.get(location.groupId)?.scrollElement()
-        const item = inner?.querySelector(`[data-index="${location.innerIndex}"]`)
-        if (outer && inner && item) {
-          const outerBounds = outer.getBoundingClientRect()
-          const innerBounds = inner.getBoundingClientRect()
-          const itemBounds = item.getBoundingClientRect()
-          if (
-            itemBounds.top >= Math.max(outerBounds.top, innerBounds.top) &&
-            itemBounds.bottom <= Math.min(outerBounds.bottom, innerBounds.bottom)
-          )
-            return
+      if (
+        location.type === 'group-viewport' &&
+        (options?.align ?? 'auto') === 'auto' &&
+        options?.behavior !== 'smooth'
+      ) {
+        const inner = viewportRefs.current.get(location.groupId)
+        const item = inner?.scrollElement()?.querySelector(`[data-index="${location.innerIndex}"]`)
+        if (item) {
+          let { top, bottom } = (item.querySelector('[role="option"]') ?? item).getBoundingClientRect()
+          for (const viewport of [inner, outerListRef.current]) {
+            const scroller = viewport?.scrollElement()
+            if (!viewport || !scroller) continue
+            const viewportTop = scroller.getBoundingClientRect().top + scroller.clientTop
+            const viewportBottom = viewportTop + scroller.clientHeight
+            const distance =
+              top < viewportTop ? Math.floor(top - viewportTop) : Math.max(0, Math.ceil(bottom - viewportBottom))
+            if (distance === 0) continue
+            const previousOffset = scroller.scrollTop
+            viewport.scrollToOffset(previousOffset + distance)
+            const scrolled = scroller.scrollTop - previousOffset
+            top -= scrolled
+            bottom -= scrolled
+          }
+          return
         }
       }
       outerListRef.current?.scrollToIndex(location.displayIndex, options)

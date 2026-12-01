@@ -1,7 +1,7 @@
 import dayjs from 'dayjs'
 import { FilePenLine, PinIcon } from 'lucide-react'
 import type { RefObject } from 'react'
-import { memo, useCallback, useMemo, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Kbd, Tooltip } from '@cherrystudio/ui'
@@ -187,7 +187,20 @@ export function TopicListBody(props: TopicListBodyProps) {
     ]
   )
 
-  const shortcutHints = useConversationListShortcuts(onSwitchTopic)
+  const scrollExpandedGroups = displayMode === 'assistant'
+  const scrollToItemRef = useRef<(itemId: string | number) => void>(null)
+  const { setActiveItem } = useResourceListActions()
+  const openShortcutTopic = useCallback(
+    (topic: Topic) => {
+      if (scrollToItemRef.current) {
+        setActiveItem(topic.id)
+        scrollToItemRef.current(topic.id)
+      }
+      onSwitchTopic(topic)
+    },
+    [onSwitchTopic, setActiveItem]
+  )
+  const shortcutHints = useConversationListShortcuts(openShortcutTopic)
   const activeTopicId = activeTopic?.id
   const renderItem = useCallback(
     (topic: Topic) => (
@@ -206,7 +219,8 @@ export function TopicListBody(props: TopicListBodyProps) {
     <ResourceList.Body<Topic>
       listRef={listRef}
       draggable={variant === 'draggable'}
-      scrollExpandedGroups={displayMode === 'assistant'}
+      scrollExpandedGroups={scrollExpandedGroups}
+      scrollToItemRef={scrollExpandedGroups ? scrollToItemRef : undefined}
       errorFallback={<ResourceList.ErrorState message={t('error.boundary.default.message')} />}
       emptyFallback={
         <div className="text-muted-foreground mx-auto flex h-full w-full max-w-sm items-center justify-center px-5 py-10 text-center text-xs break-words">
