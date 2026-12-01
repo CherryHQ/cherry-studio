@@ -116,6 +116,7 @@ import type {
 } from './types'
 import { installProviderUserAgentInterceptor } from './utils/customFetch'
 import { type SplitImageParams, splitParamValues } from './utils/imageOptions'
+import { assertImageRequestActive, discardImageResults, stageImageResults } from './utils/imageResults'
 import { normalizeImageEditInputs } from './utils/normalizeImageEditInputs'
 import { routeToEndpoint } from './utils/provider'
 import { createAiUsageCaptureContext, resolveUsageFreeQuota } from './utils/usageCapture'
@@ -387,6 +388,9 @@ export interface AiImageRequest extends AiRequest {
 export interface AiImageResult {
   files: FileEntry[]
 }
+
+/** Synchronous business commit, before the abort registry releases this request. */
+export type ImageResultDelivery = (result: AiImageResult) => void
 
 /**
  * Map a painting input-image / mask string to FileManager create params. Preserves
@@ -1161,9 +1165,13 @@ export class AiService extends BaseService {
    * `requestId`, so `ai.image.abort` can cancel it. The `ai.image.generate` handler
    * delegates here (the registry is service state).
    */
-  async runImageRequest(requestId: string, payload: AiImageRequest): Promise<AiImageResult> {
+  async runImageRequest(
+    requestId: string,
+    payload: AiImageRequest,
+    deliver?: ImageResultDelivery
+  ): Promise<AiImageResult> {
     return this.runWithAbort(requestId, (signal) =>
-      this.generateImage({ ...payload, requestOptions: { ...payload.requestOptions, signal } })
+      this.generateImage({ ...payload, requestOptions: { ...payload.requestOptions, signal } }, deliver)
     )
   }
 
@@ -1192,9 +1200,10 @@ export class AiService extends BaseService {
     return params
   }
 
-  async generateImage(request: AsInProcess<AiImageRequest>): Promise<AiImageResult> {
+  async generateImage(request: AsInProcess<AiImageRequest>, deliver?: ImageResultDelivery): Promise<AiImageResult> {
     logger.info('generateImage started', { assistantId: request.assistantId, uniqueModelId: request.uniqueModelId })
     const signal = request.requestOptions?.signal
+    assertImageRequestActive(signal)
 
     const { provider, model, assistant } = this.getProviderAndModel(request)
     const source = sourceSnapshotForAssistant(assistant)
@@ -1208,6 +1217,23 @@ export class AiService extends BaseService {
     const params = this.#applySeedream5xGate(request.paramValues, model, provider)
     const { structured, vendorBag } = splitParamValues(params)
     const inputImages = request.inputImages ? await normalizeImageEditInputs(request.inputImages, signal) : undefined
+
+    const deliverStaged = async (stage: () => Promise<AiImageResult>): Promise<AiImageResult> => {
+      let result: AiImageResult | undefined
+      try {
+        assertImageRequestActive(signal)
+        result = await stage()
+        assertImageRequestActive(signal)
+        if (deliver) deliver(result)
+        else if (request.cleanupPolicy === 'manual') {
+          result = { files: application.get('FileManager').retainEntries(result.files.map((file) => file.id)) }
+        }
+        return result
+      } catch (error) {
+        if (result) await discardImageResults(result.files)
+        throw error
+      }
+    }
 
     // Async custom-provider transports (ppio / dashscope / modelscope /
     // dmxapi-bespoke) run the submit/poll loop on the job system so it survives
@@ -1224,146 +1250,145 @@ export class AiService extends BaseService {
     // keep their native routing instead of dropping to the generic image path.
     const effectiveUniqueModelId = request.uniqueModelId ?? assistant?.modelId
     if (effectiveUniqueModelId && hasImageTransport(transportProviderId, model.apiModelId ?? model.id)) {
-      return await this.generateImageViaJob(
-        { ...request, uniqueModelId: effectiveUniqueModelId, inputImages },
-        structured,
-        vendorBag,
-        signal,
-        source
+      return await deliverStaged(() =>
+        this.generateImageViaJob(
+          { ...request, uniqueModelId: effectiveUniqueModelId, inputImages },
+          structured,
+          vendorBag,
+          signal,
+          source
+        )
       )
     }
 
-    const { sdkConfig, credentialReceipt } = await this.resolveTransportFor(request)
-    const imageDownloadSettings =
-      sdkConfig.providerId === 'openai-compatible'
-        ? (sdkConfig.providerSettings as AppProviderSettingsMap['openai-compatible'])
-        : undefined
-    const promptParam = inputImages
-      ? { text: request.prompt, images: inputImages, ...(request.mask && { mask: request.mask }) }
-      : request.prompt
+    return await deliverStaged(async () => {
+      const { sdkConfig, credentialReceipt } = await this.resolveTransportFor(request)
+      const imageDownloadSettings =
+        sdkConfig.providerId === 'openai-compatible'
+          ? (sdkConfig.providerSettings as AppProviderSettingsMap['openai-compatible'])
+          : undefined
+      const promptParam = inputImages
+        ? { text: request.prompt, images: inputImages, ...(request.mask && { mask: request.mask }) }
+        : request.prompt
 
-    // Vendor body (`providerOptions[providerId]`): the WireProfile engine maps the
-    // canonical bag to each provider's wire — a registered profile for the
-    // OpenAI / google / dashscope / aihubmix / dmxapi families, else the diffusion
-    // catch-all (DEFAULT_DIFFUSION_REGISTRATION).
-    const wireProviderId =
-      sdkConfig.providerId === 'newapi' && sdkConfig.providerOptionsKey === 'google' ? 'google' : sdkConfig.providerId
-    const registration = WIRE_REGISTRY[wireProviderId] ?? DEFAULT_DIFFUSION_REGISTRATION
-    // OpenAI-compatible models read providerOptions[actualProviderId], not the adapter id.
-    const deliveryKey = sdkConfig.providerId === 'openai-compatible' ? sdkConfig.providerOptionsKey : wireProviderId
-    const imageProviderOptions = buildVendorProviderOptions(deliveryKey, params, registration, vendorBag)
+      // Vendor body (`providerOptions[providerId]`): the WireProfile engine maps the
+      // canonical bag to each provider's wire — a registered profile for the
+      // OpenAI / google / dashscope / aihubmix / dmxapi families, else the diffusion
+      // catch-all (DEFAULT_DIFFUSION_REGISTRATION).
+      const wireProviderId =
+        sdkConfig.providerId === 'newapi' && sdkConfig.providerOptionsKey === 'google' ? 'google' : sdkConfig.providerId
+      const registration = WIRE_REGISTRY[wireProviderId] ?? DEFAULT_DIFFUSION_REGISTRATION
+      // OpenAI-compatible models read providerOptions[actualProviderId], not the adapter id.
+      const deliveryKey = sdkConfig.providerId === 'openai-compatible' ? sdkConfig.providerOptionsKey : wireProviderId
+      const imageProviderOptions = buildVendorProviderOptions(deliveryKey, params, registration, vendorBag)
 
-    // `structured.aspectRatio` is already normalized to `X:Y` by the aspectRatio
-    // native binding's `map` (in `splitParamValues`).
-    const requestSize = resolveImageRequestSize(structured.size)
+      // `structured.aspectRatio` is already normalized to `X:Y` by the aspectRatio
+      // native binding's `map` (in `splitParamValues`).
+      const requestSize = resolveImageRequestSize(structured.size)
 
-    // Only the genuine AI SDK `ImageModelV3CallOptions` image params (n/size/seed/
-    // aspectRatio). The vendor knobs (negativePrompt/quality/numInferenceSteps/…)
-    // are NOT typed SDK options — they reach the wire via `providerOptions[id]`
-    // (the WireProfile engine), which the image models read; passing them here is
-    // dropped by `generateImage`, so they're omitted.
-    let imageDownloadFailed = false
-    let imageDownloadErrorDetails: string | undefined
-    const imageParams = {
-      model: sdkConfig.modelId,
-      prompt: promptParam,
-      n: structured.n ?? 1,
-      maxRetries: request.requestOptions?.maxRetries ?? 0,
-      ...(requestSize !== undefined && { size: requestSize as `${number}x${number}` }),
-      ...(structured.seed !== undefined ? { seed: structured.seed } : {}),
-      ...(structured.aspectRatio ? { aspectRatio: structured.aspectRatio as `${number}:${number}` } : {}),
-      ...(Object.keys(imageProviderOptions).length > 0 ? { providerOptions: imageProviderOptions } : {}),
-      ...(signal ? { abortSignal: signal } : {}),
-      experimental_download: async (downloads) => {
-        return Promise.all(
-          downloads.map(async ({ url }) => {
-            if (signal?.aborted) return null
-            const downloaded =
-              sdkConfig.providerId === 'google'
-                ? await downloadPublicImageAsBase64(url.href, signal)
-                : imageDownloadSettings
-                  ? await downloadImageAsBase64(url.href, {
-                      baseURL: imageDownloadSettings.baseURL,
-                      apiKey: imageDownloadSettings.apiKey,
-                      signal,
-                      onHttpError: (host, status) => {
-                        imageDownloadErrorDetails = `${host}, HTTP ${status}`
-                      }
-                    })
-                  : await downloadImageAsBase64(url.href)
-            if (signal?.aborted) return null
-            if (!downloaded) {
-              imageDownloadFailed = true
-              if (imageDownloadSettings) imageDownloadErrorDetails ??= url.host
-              return null
-            }
-            return {
-              data: Buffer.from(downloaded.data, 'base64'),
-              mediaType: downloaded.media_type
-            }
-          })
-        )
+      // Only the genuine AI SDK `ImageModelV3CallOptions` image params (n/size/seed/
+      // aspectRatio). The vendor knobs (negativePrompt/quality/numInferenceSteps/…)
+      // are NOT typed SDK options — they reach the wire via `providerOptions[id]`
+      // (the WireProfile engine), which the image models read; passing them here is
+      // dropped by `generateImage`, so they're omitted.
+      let imageDownloadFailed = false
+      let imageDownloadErrorDetails: string | undefined
+      const imageParams = {
+        model: sdkConfig.modelId,
+        prompt: promptParam,
+        n: structured.n ?? 1,
+        maxRetries: request.requestOptions?.maxRetries ?? 0,
+        ...(requestSize !== undefined && { size: requestSize as `${number}x${number}` }),
+        ...(structured.seed !== undefined ? { seed: structured.seed } : {}),
+        ...(structured.aspectRatio ? { aspectRatio: structured.aspectRatio as `${number}:${number}` } : {}),
+        ...(Object.keys(imageProviderOptions).length > 0 ? { providerOptions: imageProviderOptions } : {}),
+        ...(signal ? { abortSignal: signal } : {}),
+        experimental_download: async (downloads) => {
+          return Promise.all(
+            downloads.map(async ({ url }) => {
+              if (signal?.aborted) return null
+              const downloaded =
+                sdkConfig.providerId === 'google'
+                  ? await downloadPublicImageAsBase64(url.href, signal)
+                  : imageDownloadSettings
+                    ? await downloadImageAsBase64(url.href, {
+                        baseURL: imageDownloadSettings.baseURL,
+                        apiKey: imageDownloadSettings.apiKey,
+                        signal,
+                        onHttpError: (host, status) => {
+                          imageDownloadErrorDetails = `${host}, HTTP ${status}`
+                        }
+                      })
+                    : await downloadImageAsBase64(url.href)
+              if (signal?.aborted) return null
+              if (!downloaded) {
+                imageDownloadFailed = true
+                if (imageDownloadSettings) imageDownloadErrorDetails ??= url.host
+                return null
+              }
+              return {
+                data: Buffer.from(downloaded.data, 'base64'),
+                mediaType: downloaded.media_type
+              }
+            })
+          )
+        }
       }
-    }
 
-    const imageUsageContext = createCaptureContext({
-      provider,
-      model,
-      sdkModelId: sdkConfig.modelId,
-      credentialReceipt,
-      source,
-      messageRef: null
-    })
-    return this.withRuntimeActivity('ai:generate-image', async () => {
-      const result = await aiCoreGenerateImage<AppProviderSettingsMap>(
-        sdkConfig.providerId,
-        sdkConfig.providerSettings,
-        {
-          ...imageParams,
-          onProviderCallStart: () => createProviderCallHandler(imageUsageContext())
-        }
-      ).catch((error: unknown) => {
-        if (
-          (sdkConfig.providerId === 'google' || imageDownloadSettings) &&
-          imageDownloadFailed &&
-          !signal?.aborted &&
-          NoImageGeneratedError.isInstance(error)
-        ) {
-          const message = t('paintings.image_download_failed')
-          throw createPaintingGenerateError('REMOTE_ERROR', {
-            message: imageDownloadErrorDetails ? `${message} (${imageDownloadErrorDetails})` : message
-          })
-        }
-        throw error
+      const imageUsageContext = createCaptureContext({
+        provider,
+        model,
+        sdkModelId: sdkConfig.modelId,
+        credentialReceipt,
+        source,
+        messageRef: null
       })
+      return this.withRuntimeActivity('ai:generate-image', async () => {
+        const result = await aiCoreGenerateImage<AppProviderSettingsMap>(
+          sdkConfig.providerId,
+          sdkConfig.providerSettings,
+          {
+            ...imageParams,
+            onProviderCallStart: () => createProviderCallHandler(imageUsageContext())
+          }
+        ).catch((error: unknown) => {
+          if (
+            (sdkConfig.providerId === 'google' || imageDownloadSettings) &&
+            imageDownloadFailed &&
+            !signal?.aborted &&
+            NoImageGeneratedError.isInstance(error)
+          ) {
+            const message = t('paintings.image_download_failed')
+            throw createPaintingGenerateError('REMOTE_ERROR', {
+              message: imageDownloadErrorDetails ? `${message} (${imageDownloadErrorDetails})` : message
+            })
+          }
+          throw error
+        })
 
-      const dataUrls: Base64String[] = []
-      let filteredCount = 0
-      for (const image of result.images ?? []) {
-        if (image.base64) {
-          dataUrls.push(`data:${image.mediaType || 'image/png'};base64,${image.base64}`)
-          continue
+        const dataUrls: Base64String[] = []
+        let filteredCount = 0
+        for (const image of result.images ?? []) {
+          if (image.base64) {
+            dataUrls.push(`data:${image.mediaType || 'image/png'};base64,${image.base64}`)
+            continue
+          }
+
+          filteredCount += 1
         }
 
-        filteredCount += 1
-      }
+        if (filteredCount > 0) {
+          logger.warn('Filtered invalid generated images', {
+            uniqueModelId: request.uniqueModelId,
+            providerId: sdkConfig.providerId,
+            modelId: sdkConfig.modelId,
+            filteredCount
+          })
+        }
+        const files = await stageImageResults(dataUrls, signal)
 
-      if (filteredCount > 0) {
-        logger.warn('Filtered invalid generated images', {
-          uniqueModelId: request.uniqueModelId,
-          providerId: sdkConfig.providerId,
-          modelId: sdkConfig.modelId,
-          filteredCount
-        })
-      }
-      const fileManager = application.get('FileManager')
-      const files = await Promise.all(
-        dataUrls.map((data) =>
-          fileManager.createInternalEntry({ source: 'base64', data, cleanupPolicy: request.cleanupPolicy })
-        )
-      )
-
-      return { files }
+        return { files }
+      })
     })
   }
 

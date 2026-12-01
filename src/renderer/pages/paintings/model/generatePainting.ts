@@ -7,15 +7,12 @@ import { runPainting } from './runPainting'
 import type { PaintingProviderRuntime } from './types/paintingProviderRuntime'
 
 /**
- * Shared painting generate skeleton. Image generation runs in the MAIN process
- * via the `ai.image.generate` IpcApi route (`ipcApi.request`): the renderer
- * sends one canonical `paramValues` bag (+ encoded input images); main derives
- * the AI SDK request + per-vendor `providerOptions` from it (`splitParamValues`
- * + the WireProfile engine), runs any async submit/poll loop, and returns
- * base64 data URLs. Validation (model / prompt required, custom-size rules,
- * param coercion) stays in the caller (`canonicalGenerate`).
+ * Shared painting generate skeleton. Image generation and atomic output delivery
+ * run in the MAIN process via `paintings.generate` (`ipcApi.request`): Main returns
+ * persisted files only after attaching them to the frozen painting receipt.
  */
 export interface GeneratePaintingOptions {
+  readonly paintingId: string
   /** Painting provider runtime (id, name, apiHost, isEnabled). */
   readonly provider: PaintingProviderRuntime
   /** Abort signal — usually `input.abortController.signal`. */
@@ -50,7 +47,8 @@ export function generatePainting(opts: GeneratePaintingOptions): Promise<FileMet
     const onAbort = () => void ipcApi.request('ai.image.abort', { requestId })
     opts.signal.addEventListener('abort', onAbort, { once: true })
     const result = await ipcApi
-      .request('ai.image.generate', {
+      .request('paintings.generate', {
+        paintingId: opts.paintingId,
         requestId,
         payload: {
           uniqueModelId: `${opts.provider.id}::${opts.modelId}`,
@@ -58,8 +56,6 @@ export function generatePainting(opts: GeneratePaintingOptions): Promise<FileMet
           ...(opts.mode && { mode: opts.mode }),
           paramValues: opts.paramValues,
           ...(opts.requestTimeoutMs && { requestTimeoutMs: opts.requestTimeoutMs }),
-          // Painting-owned images: reaped once no painting references them (file-entry-cleanup.md §4.1).
-          cleanupPolicy: 'delete_when_unreferenced',
           ...(opts.inputImages && opts.inputImages.length > 0 && { inputImages: opts.inputImages })
         }
       })
@@ -72,17 +68,7 @@ export function generatePainting(opts: GeneratePaintingOptions): Promise<FileMet
       })
       .finally(() => opts.signal.removeEventListener('abort', onAbort))
 
-    if (opts.signal.aborted) {
-      throw new DOMException('Image generation aborted', 'AbortError')
-    }
-    if (result.files.length === 0) {
-      return undefined
-    }
-
-    // main already persisted the images (`createInternalEntry`); just adapt the
-    // returned v2 `FileEntry` rows to the v1 `FileMetadata` the painting state
-    // still consumes. No base64 round-trip.
-    const files = await Promise.all(result.files.map(fileEntryToMetadata))
-    return files.length > 0 ? { files } : undefined
+    // Main already committed file ownership; a late abort cannot undo that delivery.
+    return Promise.all(result.files.map(fileEntryToMetadata))
   })
 }

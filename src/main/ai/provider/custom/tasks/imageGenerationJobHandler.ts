@@ -3,15 +3,13 @@ import type { ImageModelV3File } from '@ai-sdk/provider'
 import { application } from '@application'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import { loggerService } from '@logger'
+import { assertImageRequestActive, discardImageResults, stageImageResults } from '@main/ai/utils/imageResults'
 import { createAiUsageCaptureContext, resolveUsageFreeQuota } from '@main/ai/utils/usageCapture'
 import type { JobContext, JobHandler } from '@main/core/job/types'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
-import { downloadImageAsBase64 } from '@main/utils/downloadAsBase64'
 import { normalizeImageSize, normalizePixelSize } from '@shared/ai/imageSize'
-import type { CleanupPolicy, FileEntry } from '@shared/data/types/file'
 import { parseUniqueModelId } from '@shared/data/types/model'
-import type { Base64String } from '@shared/types/file'
 
 import { resolveProviderAiSdkConfig } from '../../config'
 import { resolveEffectiveEndpoint, resolveWireModelId } from '../../endpoint'
@@ -143,9 +141,15 @@ export const imageGenerationJobHandler: JobHandler<ImageGenerationJobPayload> = 
       throw new Error(`Image generation for '${sdkConfig.modelId}' completed but returned no image URLs`)
     }
 
-    const files = await downloadAndPersistImageUrls(urls, ctx.signal, input.cleanupPolicy)
-    ctx.reportProgress(100, { stage: 'done' })
-    return { files } satisfies ImageGenerationJobOutput
+    const files = await stageImageResults(urls, ctx.signal)
+    try {
+      assertImageRequestActive(ctx.signal)
+      ctx.reportProgress(100, { stage: 'done' })
+      return { files } satisfies ImageGenerationJobOutput
+    } catch (error) {
+      await discardImageResults(files)
+      throw error
+    }
   }
 }
 
@@ -212,41 +216,6 @@ async function pollUntilDone(
   } finally {
     if (cancelRemote) ctx.signal.removeEventListener('abort', cancelRemote)
   }
-}
-
-/** Resolve a transport result to a base64 data URL: inline `data:` results (from
- *  `b64_json`-style responses) are used as-is; anything else is downloaded. */
-async function resolveImageDataUrl(url: string): Promise<Base64String | null> {
-  if (url.startsWith('data:')) return url as Base64String
-  const downloaded = await downloadImageAsBase64(url)
-  if (!downloaded) return null
-  return `data:${downloaded.media_type || 'image/png'};base64,${downloaded.data}`
-}
-
-/** Persist result URLs (always non-empty — the caller guards) as internal FileEntries. */
-async function downloadAndPersistImageUrls(
-  urls: string[],
-  signal: AbortSignal,
-  cleanupPolicy: CleanupPolicy
-): Promise<FileEntry[]> {
-  const fileManager = application.get('FileManager')
-  const files: FileEntry[] = []
-  for (const url of urls) {
-    if (signal.aborted) throw createAbortError('Image generation aborted')
-    const data = await resolveImageDataUrl(url)
-    if (!data) continue
-    files.push(await fileManager.createInternalEntry({ source: 'base64', data, cleanupPolicy }))
-  }
-  // The remote generation succeeded (it returned URLs); surfacing a hard failure
-  // when none could be downloaded avoids reporting a paid generation as an empty,
-  // silent success. A partial failure still returns what we have, with a warning.
-  if (files.length === 0) {
-    throw new Error(`Image generation produced ${urls.length} URL(s) but all downloads failed`)
-  }
-  if (files.length < urls.length) {
-    logger.warn('Some generated image downloads failed', { requested: urls.length, persisted: files.length })
-  }
-  return files
 }
 
 /**

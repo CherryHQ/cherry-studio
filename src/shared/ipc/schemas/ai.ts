@@ -189,7 +189,7 @@ const aiChatRequestShape = {
   mcpToolIds: z.array(z.string()).optional()
 }
 
-const aiImagePayloadSchema = z.strictObject({
+export const aiImagePayloadSchema = z.strictObject({
   ...aiRequestShape,
   prompt: z.string(),
   /**
@@ -226,7 +226,9 @@ const aiImagePayloadSchema = z.strictObject({
 })
 
 // Keep the public output named so declaration emit does not expose FileEntry's private path brand.
-const aiImageOutputSchema: z.ZodType<{ files: FileEntry[] }> = z.object({ files: z.array(FileEntrySchema) })
+export const aiImageOutputSchema: z.ZodType<{ files: FileEntry[] }> = z.object({
+  files: z.array(FileEntrySchema).min(1)
+})
 
 const aiStreamRegenerateShape = {
   trigger: z.literal('regenerate-message'),

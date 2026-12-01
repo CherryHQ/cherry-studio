@@ -11,7 +11,7 @@ vi.mock('../runPainting', () => ({
   runPainting: (generate: () => Promise<unknown>) => runPaintingMock(generate)
 }))
 
-// Image generation goes through ipcApi.request('ai.image.generate', { requestId, payload }).
+// Image generation goes through ipcApi.request('paintings.generate', { paintingId, requestId, payload }).
 const { ipcRequestMock } = vi.hoisted(() => ({ ipcRequestMock: vi.fn() }))
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: ipcRequestMock } }))
 
@@ -23,6 +23,7 @@ function makeOptions(
   signal: AbortSignal = new AbortController().signal
 ): GeneratePaintingOptions {
   return {
+    paintingId: 'p1',
     provider: {
       id: 'aihubmix',
       name: 'AiHubMix',
@@ -42,14 +43,37 @@ describe('generatePainting', () => {
     runPaintingMock.mockClear()
     ipcRequestMock.mockReset()
     ipcRequestMock.mockImplementation(async (route: string) =>
-      route === 'ai.image.generate' ? { files: [] } : undefined
+      route === 'paintings.generate'
+        ? {
+            files: [
+              {
+                id: '00000000-0000-4000-8000-000000000001',
+                origin: 'internal',
+                name: 'fox',
+                ext: 'png',
+                size: 3,
+                contentHash: null,
+                cleanupPolicy: 'delete_when_unreferenced',
+                createdAt: 0,
+                updatedAt: 0
+              }
+            ]
+          }
+        : undefined
     )
+    Object.assign(window, {
+      api: {
+        file: {
+          getPhysicalPath: vi.fn().mockResolvedValue('/output/fox.png')
+        }
+      }
+    })
   })
 
-  // The image payload now rides in the second arg as `{ requestId, payload }`.
+  // The image payload now rides in the second arg as `{ paintingId, requestId, payload }`.
   const imagePayload = (): Record<string, unknown> => {
-    const call = ipcRequestMock.mock.calls.find(([route]) => route === 'ai.image.generate')
-    if (!call) throw new Error('ai.image.generate was not requested')
+    const call = ipcRequestMock.mock.calls.find(([route]) => route === 'paintings.generate')
+    if (!call) throw new Error('paintings.generate was not requested')
     return (call[1] as { payload: Record<string, unknown> }).payload
   }
 
@@ -63,11 +87,9 @@ describe('generatePainting', () => {
     })
   })
 
-  it("stamps painting outputs as 'delete_when_unreferenced' (reaped once no painting references them)", async () => {
-    // Value-locks the policy: TS already blocks omitting cleanupPolicy, but not
-    // flipping it to 'manual', which would leak painting images forever.
+  it('never accepts a caller cleanupPolicy on paintings.generate', async () => {
     await generatePainting(makeOptions({ size: '1024x1024' }))
-    expect(imagePayload()).toMatchObject({ cleanupPolicy: 'delete_when_unreferenced' })
+    expect(imagePayload()).not.toHaveProperty('cleanupPolicy')
   })
 
   it('passes paramValues verbatim — no top-level wire fields', async () => {
@@ -80,7 +102,7 @@ describe('generatePainting', () => {
 
   // The pipeline awaits model-support prefetch, provider checks and input-image reads before
   // reaching generatePainting. An abort during those must not fire the billable request.
-  it('never requests ai.image.generate when the signal is already aborted', async () => {
+  it('never requests paintings.generate when the signal is already aborted', async () => {
     const controller = new AbortController()
     controller.abort()
 
@@ -94,7 +116,7 @@ describe('generatePainting', () => {
   it('re-throws a real AbortError when the request rejects after the user aborted', async () => {
     const controller = new AbortController()
     ipcRequestMock.mockImplementation(async (route: string) => {
-      if (route === 'ai.image.generate') {
+      if (route === 'paintings.generate') {
         controller.abort()
         throw new Error('cancelled by main')
       }
@@ -107,7 +129,7 @@ describe('generatePainting', () => {
   it('re-throws the original error when the request rejects without a user abort', async () => {
     const failure = new Error('provider exploded')
     ipcRequestMock.mockImplementation(async (route: string) => {
-      if (route === 'ai.image.generate') throw failure
+      if (route === 'paintings.generate') throw failure
       return undefined
     })
 

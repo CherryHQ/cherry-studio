@@ -47,7 +47,7 @@ function makeInput(overrides: Partial<PaintingData> = {}): GenerateInput {
 }
 
 function sentPayload() {
-  return ipcRequestMock.mock.calls.find(([route]) => route === 'ai.image.generate')?.[1]?.payload
+  return ipcRequestMock.mock.calls.find(([route]) => route === 'paintings.generate')?.[1]?.payload
 }
 
 describe('paintingGenerate', () => {
