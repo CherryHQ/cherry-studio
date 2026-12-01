@@ -11,6 +11,7 @@ import { classifyErrorCategory } from '@shared/utils/errorCategory'
 
 import { markTrustedLocalToolTerminalFailure } from '../localToolTerminalOutcome'
 import {
+  createTokenBudgetStopCondition,
   createToolCallLimitStopCondition,
   getLastTerminalToolFailure,
   resolveContentFilterTerminalError,
@@ -159,6 +160,25 @@ describe('tool-loop termination', () => {
     await Promise.all(stopWhen.map(async (condition) => condition({ steps })))
 
     expect(resolveToolLoopTerminalError({ steps, stopWhen })).toBeUndefined()
+  })
+
+  it('trips the per-task token budget on cumulative usage', async () => {
+    const steps = [
+      { usage: { inputTokens: 60, outputTokens: 40, totalTokens: 100 }, toolResults: [] },
+      { usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 }, toolResults: [] }
+    ] as never
+    const stopWhen = createTokenBudgetStopCondition(100)
+    expect(stopWhen).toBeDefined()
+    expect(await stopWhen!({ steps })).toBe(true)
+    expect(resolveToolLoopTerminalError({ steps, stopWhen })).toMatchObject({
+      name: 'ToolLoopTerminalError',
+      i18nKey: 'task_token_budget_reached'
+    })
+  })
+
+  it('ignores unlimited or zero token budgets', async () => {
+    expect(createTokenBudgetStopCondition(undefined)).toBeUndefined()
+    expect(createTokenBudgetStopCondition(0)).toBeUndefined()
   })
 })
 
