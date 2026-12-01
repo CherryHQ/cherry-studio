@@ -1147,6 +1147,51 @@ describe('NotesPage print payloads', () => {
     await waitFor(() => expect(mocks.setActiveFilePath).toHaveBeenCalledWith(undefined))
   })
 
+  it('lets a verified root transition supersede a pending moved-path guard', async () => {
+    const folder = {
+      ...mocks.noteNode,
+      id: '/notes/folder',
+      name: 'folder',
+      type: 'folder' as const,
+      treePath: '/folder',
+      externalPath: '/notes/folder',
+      children: []
+    }
+    mocks.projectedNodes = [mocks.noteNode, folder]
+    mocks.showWorkspace = true
+    mocks.patchNode.mockResolvedValue(undefined)
+    const { rerender } = await renderReadyNotesPage()
+    const destination = '/notes/folder/note.md'
+
+    await act(async () => mocks.moveNote!(mocks.noteNode.id, folder.id, 'inside'))
+    expect(mocks.setActiveFilePath).toHaveBeenCalledWith(destination)
+    mocks.activeFilePath = destination
+    mocks.setActiveFilePath.mockClear()
+
+    // The root switches before the old tree ever projects the moved note.
+    const migrated = {
+      ...mocks.noteNode,
+      id: '/new/notes/folder/note.md',
+      externalPath: '/new/notes/folder/note.md',
+      treePath: '/folder/note'
+    }
+    cacheService.setShared('notes.directory_root_transition', { roots: ['/notes', '/new/notes'] })
+    mocks.notesPath = '/new/notes'
+    mocks.projectedNodes = [
+      {
+        ...folder,
+        id: '/new/notes/folder',
+        externalPath: '/new/notes/folder',
+        children: [migrated]
+      }
+    ]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+
+    await waitFor(() => expect(mocks.setActiveFilePath).toHaveBeenCalledWith('/new/notes/folder/note.md'))
+    expect(mocks.setActiveFilePath).not.toHaveBeenCalledWith(undefined)
+  })
+
   it.each([
     'collision',
     'preparation',

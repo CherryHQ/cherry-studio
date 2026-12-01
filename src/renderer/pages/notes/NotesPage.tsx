@@ -404,17 +404,21 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
     }
     // 如果有activeFilePath但找不到对应节点，清空选择
     // 但要排除正在同步树结构、重命名或创建笔记的情况，避免在这些操作中误清空
-    const shouldClearPath =
+    const pendingMove = pendingMovedPathRef.current === activeFilePath
+    const shouldResolveMissingPath =
       hasProjectedTree &&
       !isTreeLoading &&
       activeFilePath &&
       !activeNode &&
       !shouldRetainMissingDraft &&
-      pendingMovedPathRef.current !== activeFilePath &&
       !isRenamingRef.current &&
       !isCreatingNoteRef.current
+    // A pending in-library move normally suppresses clearing until the tree
+    // projects the new path. A verified root transition may supersede that
+    // guard, but only to follow the selection: it never clears during a move.
+    const shouldClearPath = shouldResolveMissingPath && !pendingMove
 
-    if (shouldClearPath) {
+    if (shouldResolveMissingPath) {
       // A notes-root change may have moved the selected note to the same
       // relative location in the new directory — follow it instead of clearing.
       const chain = notesRootTransitionRef.current
@@ -437,9 +441,11 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
       const mappedPath = sourceRoot && liveRoot ? `${liveRoot}${activePath.slice(sourceRoot.length)}` : undefined
       if (mappedPath && findNodeByPath(notesTree, mappedPath)?.type === 'file') {
         notesRootTransitionRef.current = null
+        pendingMovedPathRef.current = undefined
         requestFileTransition(() => setActiveFilePath(AbsoluteFilePathSchema.parse(mappedPath)))
         return
       }
+      if (!shouldClearPath) return
       logger.warn('Clearing activeFilePath - node not found in tree', {
         activeFilePath,
         reason: 'Node not found in current tree'
