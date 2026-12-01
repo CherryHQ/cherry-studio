@@ -38,7 +38,6 @@ vi.mock('@main/data/services/ProviderRegistryService', () => ({
 vi.mock('@main/data/services/AiUsageRecordService', () => ({ aiUsageRecordService: { recordInvocation } }))
 extensionRegistry.registerAll(extensions)
 
-const OUTPUT = 'data:image/png;base64,AQID'
 const requests: Request[] = []
 beforeEach(() => {
   vi.clearAllMocks()
@@ -223,15 +222,13 @@ describe('Main image downloads use the application request path', () => {
 
 // https://help.aliyun.com/zh/model-studio/qwen-mt-image-api — retrieved 2026-09-09.
 describe('image health checks use prepared execution', () => {
-  it('uses the selected credential, required reference and language defaults through submit and query', async () => {
+  it('uses the selected credential, required reference and language defaults through submit and best-effort cancel', async () => {
     vi.mocked(net.fetch).mockImplementation(async (url, init) => {
       const request = new Request(url, init)
       requests.push(request)
-      return Response.json(
-        request.method === 'POST'
-          ? { output: { task_id: 'probe-task' } }
-          : { output: { task_status: 'SUCCEEDED', image_url: OUTPUT } }
-      )
+      if (request.url.endsWith('/tasks/probe-task/cancel')) return Response.json({ output: {} })
+      if (request.method === 'GET') throw new Error('Probe must not poll for task completion')
+      return Response.json({ output: { task_id: 'probe-task' } })
     })
     const service = new AiService()
     const result = await service.checkModel({
@@ -239,7 +236,8 @@ describe('image health checks use prepared execution', () => {
       apiKeyOverride: 'selected-key'
     })
     expect(result.latency).toBeGreaterThanOrEqual(0)
-    expect(requests.map((request) => request.method)).toEqual(['POST', 'GET'])
+    expect(requests.map((request) => request.method)).toEqual(['POST', 'POST'])
+    expect(requests[1].url).toBe('https://dashscope.example/api/v1/tasks/probe-task/cancel')
     expect(requests.every((request) => request.headers.get('authorization') === 'Bearer selected-key')).toBe(true)
     expect(await requests[0].json()).toMatchObject({
       model: 'qwen-mt-image',
@@ -253,20 +251,18 @@ describe('image health checks use prepared execution', () => {
     expect(vi.mocked(application.get).mock.calls.map(([name]) => name)).not.toContain('FileManager')
   })
 
-  it('does not report an accepted submission as healthy when the task subsequently fails', async () => {
+  it('passes connectivity check on async task acceptance even if cancel fails and output would arrive later', async () => {
     vi.mocked(net.fetch).mockImplementation(async (url, init) => {
       const request = new Request(url, init)
       requests.push(request)
-      return Response.json(
-        request.method === 'POST'
-          ? { output: { task_id: 'probe-task' } }
-          : { output: { task_status: 'FAILED', message: 'invalid image' } }
-      )
+      if (request.url.endsWith('/cancel')) return Response.json({ message: 'already running' }, { status: 400 })
+      if (request.method === 'GET') throw new Error('Probe timed out polling slow output')
+      return Response.json({ output: { task_id: 'probe-task' } })
     })
     await expect(
       new AiService().checkModel({ uniqueModelId: 'private-dashscope::qwen-mt-image', apiKeyOverride: 'selected-key' })
-    ).rejects.toThrow('invalid image')
-    expect(requests.some((request) => request.method === 'GET')).toBe(true)
+    ).resolves.toMatchObject({ latency: expect.any(Number) })
+    expect(requests.some((request) => request.method === 'GET')).toBe(false)
   })
 
   it('rejects missing protocol before selecting credentials or starting HTTP', async () => {

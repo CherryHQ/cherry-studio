@@ -170,4 +170,28 @@ describe('generate_image input contract', () => {
     expect(schema.safeParse({ prompt: 'a cat', image_ids: ['f1', 'f2'] }).success).toBe(true)
     expect(schema.safeParse({ prompt: 'a cat', image_ids: ['f1', 'f2', 'f3'] }).success).toBe(false)
   })
+
+  it.each([
+    ['dashscope', 'qwen-image-2.0', 3],
+    ['openrouter', 'openai/gpt-image-1', 16]
+  ] as const)(
+    'keeps image_ids optional for %s %s while capping supplied references at %d',
+    (providerId, apiModelId, maxImages) => {
+      const schema = buildGenerateImageToolSchema(registrySupport(providerId, apiModelId))
+      expect(schema.safeParse({ prompt: 'a sunlit courtyard' }).success).toBe(true)
+      expect(schema.safeParse({ prompt: 'a sunlit courtyard', image_ids: [] }).success).toBe(false)
+      expect(
+        schema.safeParse({
+          prompt: 'a sunlit courtyard',
+          image_ids: Array.from({ length: maxImages }, (_, idx) => `file-${idx + 1}`)
+        }).success
+      ).toBe(true)
+      expect(
+        schema.safeParse({
+          prompt: 'a sunlit courtyard',
+          image_ids: Array.from({ length: maxImages + 1 }, (_, idx) => `file-${idx + 1}`)
+        }).success
+      ).toBe(false)
+    }
+  )
 })

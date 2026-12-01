@@ -455,7 +455,9 @@ const PaintingComposer: FC<PaintingComposerProps> = (props) => {
   )
   const support = useImageGenerationSupport(painting.providerId, painting.model)
   const resolution = resolveImageCapability(support, paintingOperation(painting.mode), true)
-  const couldAddImageFile = resolution.kind === 'supported'
+  const maxImageInputs = resolution.kind === 'supported' ? resolution.capability.inputs.images.max : undefined
+  const couldAddImageFile =
+    resolution.kind === 'supported' && (maxImageInputs?.kind !== 'known' || maxImageInputs.value > 0)
 
   return (
     // A different painting re-seeds the draft; model switches reconcile capabilities

@@ -80,7 +80,7 @@ export function buildGenerateImageToolSchema(
         .min(Math.max(1, imageInputs.min))
         .describe('FileEntry ids of images to use as references.')
       const boundedImages = imageInputs.max.kind === 'known' ? imageIds.max(imageInputs.max.value) : imageIds
-      inputShape.image_ids = imageInputs.min > 0 ? boundedImages : boundedImages.optional()
+      inputShape.image_ids = inputs.images.min > 0 ? boundedImages : boundedImages.optional()
     }
   }
   return z.object(inputShape).strict()

@@ -94,17 +94,6 @@ export interface ResolvedProviderAiSdkConfig {
   credentialReceipt: ServingCredentialReceipt
 }
 
-/** Presets whose IMAGE models route to the extension provider's own transport (see the builder). */
-const IMAGE_EXTENSION_PRESETS = [
-  SystemProviderIds.modelscope,
-  SystemProviderIds.ppio,
-  SystemProviderIds.silicon,
-  SystemProviderIds.doubao,
-  SystemProviderIds.dmxapi,
-  SystemProviderIds.tokenhub,
-  SystemProviderIds.qwencloud
-] as const
-
 // ── SDK Config Building ──
 
 type ProviderConfigBuilder = (ctx: BuilderContext) => ProviderConfig | Promise<ProviderConfig>

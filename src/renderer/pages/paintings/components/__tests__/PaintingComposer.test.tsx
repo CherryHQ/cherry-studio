@@ -1,11 +1,18 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import {
+  ModelListSchema,
+  ProviderModelListSchema,
+  resolveImageGenerationSupport
+} from '@cherrystudio/provider-registry'
 import type { ComposerSurfaceProps } from '@renderer/components/composer/ComposerSurface'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import type { FileEntry } from '@shared/data/types/file'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 
+import modelCatalog from '../../../../../../packages/provider-registry/data/models.json'
+import providerModelCatalog from '../../../../../../packages/provider-registry/data/provider-models.json'
 import type { PaintingData } from '../../model/types/paintingData'
 
 // Keep t() returning raw keys: the renderer setup now initializes real i18n, but
@@ -15,7 +22,11 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }))
 
-const captured = { surfaceProps: undefined as ComposerSurfaceProps | undefined }
+const captured = {
+  surfaceProps: undefined as ComposerSurfaceProps | undefined,
+  couldAddImageFile: undefined as boolean | undefined,
+  inputCapability: undefined as string | undefined
+}
 const mockUseImageGenerationSupport = vi.hoisted(() => vi.fn())
 const mockMaterializeInputs = vi.hoisted(() => vi.fn())
 // The composer's live draft attachments. Mutable because the image-required gate
@@ -90,7 +101,16 @@ vi.mock('@renderer/components/composer/ComposerSurface', () => ({
 
 vi.mock('@renderer/components/composer/ComposerToolRuntime', () => ({
   ComposerToolRuntimeProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  ComposerToolDerivedStateProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  ComposerToolDerivedStateProvider: ({
+    children,
+    couldAddImageFile
+  }: {
+    children: React.ReactNode
+    couldAddImageFile?: boolean
+  }) => {
+    captured.couldAddImageFile = couldAddImageFile
+    return <>{children}</>
+  },
   ComposerToolRuntimeHost: () => null,
   useComposerToolState: () => ({ files: composerState.files, isExpanded: false }),
   useComposerToolDispatch: () => ({ setFiles: vi.fn(), setIsExpanded: vi.fn() }),
@@ -131,7 +151,10 @@ vi.mock('@renderer/data/hooks/usePreference', () => ({
 
 vi.mock('@renderer/hooks/useModel', () => ({
   useModels: () => ({
-    models: [{ providerId: 'openai', apiModelId: 'gpt-image-1', name: 'GPT Image', type: ['image_gen'] }]
+    models: [
+      { providerId: 'openai', apiModelId: 'gpt-image-1', name: 'GPT Image', type: ['image_gen'] },
+      { providerId: 'ollama', apiModelId: 'x/z-image-turbo', name: 'Z-Image Turbo', type: ['image_gen'] }
+    ]
   })
 }))
 
@@ -141,7 +164,10 @@ vi.mock('../PaintingImageGallery', () => ({
 }))
 
 vi.mock('../../hooks/usePaintingComposerInputFiles', () => ({
-  usePaintingComposerInputFiles: () => ({ materializeInputs: mockMaterializeInputs })
+  usePaintingComposerInputFiles: (params: { inputCapability?: string }) => {
+    captured.inputCapability = params.inputCapability
+    return { materializeInputs: mockMaterializeInputs }
+  }
 }))
 
 vi.mock('../../hooks/useImageGenerationSupport', () => ({
@@ -322,6 +348,28 @@ describe('PaintingComposer', () => {
     renderComposer({ painting: makePainting({ prompt: 'a cat' }) })
     expect(screen.getByRole('button', { name: 'send' })).toBeEnabled()
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('disables image attachments for Ollama x/z-image-turbo (images.max = known(0)) while allowing prompt-only send', () => {
+    const models = ModelListSchema.parse(modelCatalog).models
+    const override = ProviderModelListSchema.parse(providerModelCatalog).overrides.find(
+      (entry) => entry.providerId === 'ollama' && entry.apiModelId === 'x/z-image-turbo'
+    )
+    const support = resolveImageGenerationSupport(
+      models.find((entry) => entry.id === override?.modelId) ?? null,
+      override ?? null
+    )
+    mockUseImageGenerationSupport.mockReturnValue(support)
+
+    renderComposer({
+      painting: makePainting({ providerId: 'ollama', model: 'x/z-image-turbo', prompt: 'a serene lake' })
+    })
+
+    expect(captured.couldAddImageFile).toBe(false)
+    expect(captured.inputCapability).toBe('reject')
+    expect(captured.surfaceProps?.leadingContent).toBeUndefined()
+    expect(captured.surfaceProps?.topContent).toBeUndefined()
+    expect(screen.getByRole('button', { name: 'send' })).toBeEnabled()
   })
 
   it('enforces the reference limit from the capability, including a generate-only declaration', () => {

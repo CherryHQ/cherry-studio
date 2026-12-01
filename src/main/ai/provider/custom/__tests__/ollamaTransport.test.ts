@@ -41,7 +41,31 @@ describe('OllamaTransport', () => {
     expect(call[0]).toBe('http://localhost:11434/api/generate')
     const init = call[1] as RequestInit
     expect(JSON.parse(init.body as string)).toEqual({ model: 'x/z-image-turbo', prompt: 'a cat', stream: false })
-    expect(result).toEqual({ kind: 'completed', imageUrls: ['QUJD'] })
+    expect(result).toEqual({ kind: 'completed', imageUrls: ['data:image/png;base64,QUJD'] })
+  })
+
+  it.each([
+    ['PNG', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString('base64'), 'image/png'],
+    ['JPEG', Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]).toString('base64'), 'image/jpeg'],
+    ['WEBP', Buffer.from('RIFF\x00\x00\x00\x00WEBP', 'latin1').toString('base64'), 'image/webp'],
+    ['GIF', Buffer.from('GIF89a\x01\x00', 'latin1').toString('base64'), 'image/gif']
+  ])('normalizes bare %s base64 responses to MIME-qualified data URLs', async (_label, payload, mime) => {
+    const transport = createOllamaTransport({
+      baseURL: 'http://localhost:11434/api',
+      fetch: vi.fn().mockResolvedValue(new Response(JSON.stringify({ image: payload }), { status: 200 }))
+    })
+    const result = await transport.submit({ ...baseInput, prompt: 'a cat' })
+    expect(result).toEqual({ kind: 'completed', imageUrls: [`data:${mime};base64,${payload}`] })
+  })
+
+  it('preserves responses already formatted as data URLs', async () => {
+    const existing = 'data:image/webp;base64,UklGRg=='
+    const transport = createOllamaTransport({
+      baseURL: 'http://localhost:11434/api',
+      fetch: vi.fn().mockResolvedValue(new Response(JSON.stringify({ image: existing }), { status: 200 }))
+    })
+    const result = await transport.submit({ ...baseInput, prompt: 'a cat' })
+    expect(result).toEqual({ kind: 'completed', imageUrls: [existing] })
   })
 
   it('prefers an injected fetch (e.g. the proxy-aware customFetch) over global fetch', async () => {

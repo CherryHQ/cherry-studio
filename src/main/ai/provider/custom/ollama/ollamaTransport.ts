@@ -15,6 +15,29 @@ import { combineImageTransportHeaders, createImageTransportErrorResponseHandler 
 /** Single-shot Ollama image protocol: top-level dimensions/steps and nested options.seed. */
 const ollamaImageResponseSchema = z.object({ image: z.string().min(1) }).passthrough()
 
+function sniffBase64ImageMimeType(base64: string): string {
+  const header = Buffer.from(base64.slice(0, 16), 'base64')
+  if (header.length >= 4 && header[0] === 0x89 && header[1] === 0x50 && header[2] === 0x4e && header[3] === 0x47) {
+    return 'image/png'
+  }
+  if (header.length >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) {
+    return 'image/jpeg'
+  }
+  if (header.length >= 12 && header.toString('ascii', 0, 4) === 'RIFF' && header.toString('ascii', 8, 12) === 'WEBP') {
+    return 'image/webp'
+  }
+  if (header.length >= 3 && header.toString('ascii', 0, 3) === 'GIF') {
+    return 'image/gif'
+  }
+  return 'image/png'
+}
+
+function toOllamaImageDataUrl(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed.startsWith('data:')) return trimmed
+  return `data:${sniffBase64ImageMimeType(trimmed)};base64,${trimmed}`
+}
+
 export interface OllamaTransportSettings {
   /** Already carries the `/api` suffix, matching `ollama-ai-provider-v2`'s own baseURL convention. */
   baseURL: string
@@ -60,8 +83,7 @@ class OllamaTransport implements ImmediateImageGenerationTransport<VendorBag> {
       failedResponseHandler: createImageTransportErrorResponseHandler(),
       successfulResponseHandler: createJsonResponseHandler(ollamaImageResponseSchema)
     })
-    // The SDK accepts bare base64 results directly; the vendor already encoded these bytes.
-    return completedImageTransportSubmission([response.value.image], 'Ollama')
+    return completedImageTransportSubmission([toOllamaImageDataUrl(response.value.image)], 'Ollama')
   }
 }
 

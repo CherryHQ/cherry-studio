@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import type { ParamValues } from '@cherrystudio/provider-registry'
+
 import { splitParamValues } from '../imageOptions'
 
 describe('splitParamValues', () => {
@@ -24,7 +26,7 @@ describe('splitParamValues', () => {
       aspectRatio: '10:16',
       size: '1024x1024'
     })
-    expect(splitParamValues({ aspectRatio: 'ASPECT_1_1' }).structured).toEqual({
+    expect(splitParamValues({ aspectRatio: 'ASPECT_1_1' } as unknown as ParamValues).structured).toEqual({
       aspectRatio: '1:1'
     })
     expect(splitParamValues({ aspectRatio: 'auto' }).structured).not.toHaveProperty('aspectRatio')

@@ -7,7 +7,7 @@ import * as aiCore from '@cherrystudio/ai-core'
 import { extensionRegistry } from '@cherrystudio/ai-core/provider'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { type FileEntry, FileEntrySchema } from '@shared/data/types/file'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
@@ -41,7 +41,7 @@ vi.mock('@main/data/services/AiUsageRecordService', () => ({
 extensionRegistry.registerAll(extensions)
 
 const { prepareImageExecution } = await import('../prepareImageRequest')
-const { executeImageRequest } = await import('../executeImageRequest')
+const { executeImageRequest, probeImageRequest } = await import('../executeImageRequest')
 
 const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jD1sAAAAASUVORK5CYII='
 const PNG_DATA_URL = `data:image/png;base64,${PNG_BASE64}`
@@ -317,5 +317,95 @@ describe('executeImageRequest', () => {
     await expect(executeImageRequest(prepared, undefined)).rejects.toThrow(/connection changed after preparation/i)
     expect(resolveApiKey).not.toHaveBeenCalled()
     expect(net.fetch).not.toHaveBeenCalled()
+  })
+
+  it('stages a bare base64 PNG from Ollama x/z-image-turbo into a persistent FileEntry', async () => {
+    const support = registryImageSupport('ollama', 'x/z-image-turbo')
+    getSupport.mockReturnValue(support)
+    const provider = makeProvider({
+      id: 'ollama',
+      presetProviderId: 'ollama',
+      defaultChatEndpoint: ENDPOINT_TYPE.OLLAMA_CHAT,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OLLAMA_CHAT]: { baseUrl: 'http://localhost:11434', adapterFamily: 'ollama' }
+      }
+    })
+    const model = makeModel({
+      id: 'ollama::x/z-image-turbo',
+      providerId: 'ollama',
+      apiModelId: 'x/z-image-turbo'
+    })
+    vi.mocked(net.fetch).mockImplementation(async (input, init) => {
+      requests.push(new Request(input, init))
+      return Response.json({ image: PNG_BASE64 })
+    })
+
+    const prepared = prepareImageExecution(
+      {
+        uniqueModelId: model.id,
+        prompt: 'a pine forest',
+        paramValues: {},
+        cleanupPolicy: 'delete_when_unreferenced'
+      },
+      provider,
+      model
+    )
+    const result = await executeImageRequest(prepared, undefined)
+
+    expect(requests.map((r) => r.url)).toEqual(['http://localhost:11434/api/generate'])
+    expect(createInternalEntry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'base64',
+        data: PNG_DATA_URL
+      })
+    )
+    expect(result.files).toHaveLength(1)
+  })
+
+  it('probes an async DashScope custom target via submit and best-effort cancel without polling', async () => {
+    const support = registryImageSupport('dashscope', 'qwen-mt-image')
+    getSupport.mockReturnValue(support)
+    const provider = makeProvider({
+      id: 'private-dashscope',
+      presetProviderId: 'dashscope',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://dashscope.example/compatible-mode/v1'
+        }
+      }
+    })
+    const model = makeModel({
+      id: 'private-dashscope::qwen-mt-image',
+      providerId: provider.id,
+      apiModelId: 'qwen-mt-image',
+      capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+    })
+    vi.mocked(net.fetch).mockImplementation(async (input, init) => {
+      const req = new Request(input, init)
+      requests.push(req)
+      if (req.url.endsWith('/cancel')) return Response.json({ output: {} })
+      if (req.method === 'GET') throw new Error('Probe must not poll after async submission acceptance')
+      return Response.json({ output: { task_id: 'probe-async-1' } })
+    })
+
+    const prepared = prepareImageExecution(
+      {
+        uniqueModelId: model.id,
+        prompt: 'probe',
+        paramValues: { sourceLang: 'auto', targetLang: 'en' },
+        inputImages: ['https://help-static-aliyun-doc.aliyuncs.com/file-manage-files/zh-CN/20250916/ordhsk/1.webp'],
+        cleanupPolicy: 'delete_when_unreferenced'
+      },
+      provider,
+      model
+    )
+    await expect(probeImageRequest(prepared)).resolves.toBeUndefined()
+
+    expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual([
+      expect.stringContaining('POST https://dashscope.example/api/v1/services/aigc/'),
+      'POST https://dashscope.example/api/v1/tasks/probe-async-1/cancel'
+    ])
   })
 })

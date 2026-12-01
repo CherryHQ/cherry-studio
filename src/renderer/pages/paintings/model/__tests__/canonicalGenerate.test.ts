@@ -726,4 +726,18 @@ describe('DashScope newly registered image models (A2)', () => {
     expect(binaryImage).not.toHaveBeenCalled()
     expect(generatePaintingMock).not.toHaveBeenCalled()
   })
+
+  it('normalizes legacy saved ASPECT_W_H aspect ratios before schema validation', async () => {
+    const support = ModelListSchema.parse(modelCatalog).models.find(
+      (model) => model.id === 'gemini-2-5-flash-image'
+    )?.imageGeneration
+    if (!support) throw new Error('Expected gemini-2-5-flash-image capability')
+
+    await canonicalGenerate(
+      makeInput({ aspectRatio: 'ASPECT_1_1' }, { providerId: 'google', model: 'gemini-2.5-flash-image' }),
+      { support, operation: 'generate' }
+    )
+
+    expect(lastGenerateCall().paramValues.aspectRatio).toBe('1:1')
+  })
 })

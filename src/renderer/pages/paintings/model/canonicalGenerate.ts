@@ -5,7 +5,7 @@ import {
   resolveImageCapability
 } from '@cherrystudio/provider-registry'
 import type { FileMetadata } from '@renderer/types/file'
-import { normalizeImageSize } from '@shared/ai/imageSize'
+import { normalizeAspectRatio, normalizeImageSize } from '@shared/ai/imageSize'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
 import type { ImageGenerationSupport } from '@shared/data/types/model'
 import { FILE_TYPE } from '@shared/types/file'
@@ -96,6 +96,9 @@ export async function canonicalGenerate(
   }
   if (typeof source.size === 'string') {
     source.size = normalizeImageSize(source.size) ?? source.size
+  }
+  if (typeof source.aspectRatio === 'string') {
+    source.aspectRatio = normalizeAspectRatio(source.aspectRatio) ?? source.aspectRatio
   }
   // OpenAI GPT-Image GIF animation frames ignore static pixel sizing; omit stale size rather than encoding wire 'auto'.
   if (source.outputFormat === 'gif' && supports?.frameCount) delete source.size

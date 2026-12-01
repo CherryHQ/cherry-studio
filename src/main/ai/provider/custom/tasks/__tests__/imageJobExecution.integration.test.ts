@@ -12,6 +12,7 @@ import { jobFileRefTable } from '@data/db/schemas/fileRelations'
 import { jobTable } from '@data/db/schemas/job'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import { fileEntryService } from '@data/services/FileEntryService'
 import { fileRefService } from '@data/services/FileRefService'
 import { jobService } from '@data/services/JobService'
@@ -27,7 +28,7 @@ import { BaseService } from '@main/core/lifecycle/BaseService'
 import { danglingCache } from '@main/services/file/danglingCache'
 import { discardUnreferencedEntry, retainEntries } from '@main/services/file/internal/entry/lifecycle'
 import { createVersionCacheImpl } from '@main/services/file/versionCache'
-import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY, parseUniqueModelId } from '@shared/data/types/model'
 import type { CreateInternalEntryIpcParams } from '@shared/types/file'
 import { KeyedMutex } from '@shared/utils/async/KeyedMutex'
 
@@ -481,4 +482,50 @@ describe('prepared image Job execution', () => {
       expect(requests.map((request) => request.method)).toEqual(['POST', 'GET'])
     }
   )
+
+  it('forwards provider billing configuration and billingModelId into job usage records', async () => {
+    const request = prepared()
+    const billingModelId = parseUniqueModelId(request.model.id).modelId
+    const billing = {
+      defaultMultiplier: 2,
+      scheduleEnabled: true,
+      timeZone: 'UTC',
+      periods: [
+        {
+          id: 'promo',
+          name: 'Promo',
+          start: '00:00',
+          end: '24:00',
+          mode: 'prices' as const,
+          models: [
+            {
+              modelId: billingModelId,
+              pricing: {
+                input: { perMillionTokens: 1, currency: 'USD' as const },
+                output: { perMillionTokens: 2, currency: 'USD' as const },
+                perImage: { price: 0.1 }
+              }
+            }
+          ]
+        }
+      ]
+    }
+    providerService.update(PROVIDER, { providerSettings: { billing } })
+    const recordSpy = vi.spyOn(aiUsageRecordService, 'recordInvocation')
+
+    await executeImageRequest(request, undefined)
+
+    expect(recordSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modality: 'image',
+        context: expect.objectContaining({
+          pricingSnapshot: expect.objectContaining({
+            currency: 'USD',
+            perImage: { price: 0.1, unit: 'image' },
+            billing: expect.objectContaining({ mode: 'prices', reason: 'period', periodId: 'promo' })
+          })
+        })
+      })
+    )
+  })
 })

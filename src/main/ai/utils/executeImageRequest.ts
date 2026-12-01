@@ -104,6 +104,45 @@ async function stageImageRequest(
 
 /** Probes use the same prepared adapter and runtime, without creating an undeliverable Job or output files. */
 export async function probeImageRequest(prepared: PreparedImageExecution): Promise<void> {
+  const { request, provider, model, target } = prepared
+  if (target.connectionKey !== imageConnectionKey(provider, model, imageProtocolDescriptorForTarget(target))) {
+    throw new Error('Image generation connection changed after preparation; submit a new request')
+  }
+  if (target.kind === 'custom') {
+    const signal = request.requestOptions?.signal
+    const { transport, modelDescriptor } = await createDirectCustomTransportContext({ ...prepared, target })
+    const headers = request.requestOptions?.headers ? normalizeHeaders(request.requestOptions.headers) : {}
+    const submitInput: ImageGenerationSubmitInput<VendorBag> = {
+      modelId: target.modelId,
+      prompt: request.prompt,
+      files: request.inputImages?.map(toImageModelFile),
+      mask: request.mask ? toImageModelFile(request.mask) : undefined,
+      modelDescriptor,
+      requestTimeoutMs: request.requestTimeoutMs,
+      paramValues: request.paramValues,
+      headers,
+      signal
+    }
+    const submission = await transport.submit(submitInput)
+    assertImageRequestActive(signal)
+    if (
+      submission.kind === 'submitted' &&
+      transport.task.kind === 'supported' &&
+      transport.task.cancel.kind === 'supported'
+    ) {
+      try {
+        await transport.task.cancel.cancelRemote(submission.taskId, {
+          signal: undefined,
+          modelDescriptor,
+          headers,
+          paramValues: request.paramValues
+        })
+      } catch {
+        // Best-effort probe cleanup: submission already proved credentials and connectivity.
+      }
+    }
+    return
+  }
   await executeDirectImageRequest(prepared, undefined)
 }
 
@@ -116,14 +155,12 @@ function toImageModelFile(image: string): ImageModelV3File {
   return { type: 'url', url: image }
 }
 
-async function executeDirectCustomRequest(
+async function createDirectCustomTransportContext(
   prepared: PreparedImageExecution & {
     target: Extract<PreparedImageExecution['target'], { kind: 'custom' }>
-  },
-  source: SourceSnapshot | undefined
-): Promise<{ urls: string[] }> {
+  }
+) {
   const { request, provider, model, target, capability } = prepared
-  const signal = request.requestOptions?.signal
   const { sdkConfig, credentialReceipt } = await resolveSdkImageConfig(provider, model, target, request.apiKeyOverride)
 
   let transport: ImageGenerationTransport<VendorBag>
@@ -152,6 +189,20 @@ async function executeDirectCustomRequest(
       throw new Error(`Direct custom transport '${target.providerId}' cannot use '${sdkConfig.providerId}' settings`)
     }
   }
+
+  return { transport, modelDescriptor, providerLabel, maxImagesPerCall, sdkConfig, credentialReceipt }
+}
+
+async function executeDirectCustomRequest(
+  prepared: PreparedImageExecution & {
+    target: Extract<PreparedImageExecution['target'], { kind: 'custom' }>
+  },
+  source: SourceSnapshot | undefined
+): Promise<{ urls: string[] }> {
+  const { request, provider, model, target } = prepared
+  const signal = request.requestOptions?.signal
+  const { transport, modelDescriptor, providerLabel, maxImagesPerCall, sdkConfig, credentialReceipt } =
+    await createDirectCustomTransportContext(prepared)
 
   const files = request.inputImages?.map(toImageModelFile)
   const mask = request.mask ? toImageModelFile(request.mask) : undefined

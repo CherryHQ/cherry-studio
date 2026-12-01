@@ -142,7 +142,7 @@ capability claiming support. Main resolves execution separately; see the
 [current parameter pipeline](../../../docs/dev/references/ai/image-generation-parameters.md).
 
 The schema validates each difference and the combined `withImages` →
-`operations.generate` path in runtime order. Catalog generation and the frozen v4
+`operations.generate` path in runtime order. Catalog generation and the frozen v5
 validator also resolve creator/provider pairs, rejecting invalid merged input
 constraints before writing or publishing a catalog. Neither step changes the
 declared capabilities or folds resolved overrides into the emitted JSON.
