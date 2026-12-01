@@ -64,6 +64,46 @@ it('shows an editing item in the queue and disables only its steer action', asyn
   expect(other).toBeEnabled()
 })
 
+it('withdraws a pending follow-up on remove (stays out of the message list until placed)', async () => {
+  const request = vi.mocked(window.api.ipcApi.request).mockResolvedValue({ ok: true, data: true })
+  await i18n.changeLanguage('en-US')
+  const user = userEvent.setup()
+  const topicId = 'agent-session:withdraw'
+  const key = AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId)
+  cacheService.setShared(key, {
+    items: [{ id: 'pending-1', revision: 0, parts: [{ type: 'text', text: 'Second task' }] }],
+    paused: false
+  })
+  render(<NativeQueuedFollowups topicId={topicId} onEdit={vi.fn()} />)
+  await user.click(screen.getByRole('button', { name: 'Queued (1)' }))
+  await user.click(screen.getByRole('button', { name: 'Remove' }))
+
+  expect(request).toHaveBeenCalledExactlyOnceWith('ai.agent.session.change_followups', {
+    topicId,
+    change: { type: 'withdraw', inputId: 'pending-1' }
+  })
+})
+
+it('steers a pending follow-up into the running turn on insert', async () => {
+  const request = vi.mocked(window.api.ipcApi.request).mockResolvedValue({ ok: true, data: true })
+  await i18n.changeLanguage('en-US')
+  const user = userEvent.setup()
+  const topicId = 'agent-session:steer'
+  const key = AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId)
+  cacheService.setShared(key, {
+    items: [{ id: 'pending-1', revision: 0, parts: [{ type: 'text', text: 'Urgent follow-up' }] }],
+    paused: false
+  })
+  render(<NativeQueuedFollowups topicId={topicId} canSteer />)
+  await user.click(screen.getByRole('button', { name: 'Queued (1)' }))
+  await user.click(screen.getByRole('button', { name: 'steer' }))
+
+  expect(request).toHaveBeenCalledExactlyOnceWith('ai.agent.session.change_followups', {
+    topicId,
+    change: { type: 'steer', inputId: 'pending-1' }
+  })
+})
+
 it('rejects a drop computed from a queue changed in another window, and allows a fresh drag', async () => {
   const request = vi.mocked(window.api.ipcApi.request).mockResolvedValue({ ok: true, data: true })
   await i18n.changeLanguage('en-US')

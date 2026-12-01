@@ -5581,23 +5581,29 @@ describe('AgentComposer', () => {
     expect(mocks.stop).toHaveBeenCalledTimes(1)
   })
 
-  it('queues a follow-up while the agent session is streaming (does not send directly)', () => {
-    render(
-      <AgentComposer
-        agentId="agent-1"
-        sessionId="session-1"
-        sendMessage={mocks.sendMessage}
-        stop={mocks.stop}
-        isStreaming
-      />
-    )
+  it.each([{ type: 'pi' }, { type: 'claude-code' }])(
+    'queues a follow-up while the $type agent session is streaming (does not send directly)',
+    ({ type }) => {
+      render(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming
+          resolvedAgent={{ ...createControlledAgent(), type: type as 'pi' | 'claude-code' }}
+        />
+      )
 
-    fireEvent.click(screen.getByText('send'))
+      fireEvent.click(screen.getByText('send'))
 
-    // Busy → the message is queued, not sent; the dock surfaces through `queueContent`.
-    expect(mocks.sendMessage).not.toHaveBeenCalled()
-    expect(getQueueDock()).toBeTruthy()
-  })
+      // Busy → the message is queued, not sent; the dock surfaces through `queueContent`.
+      // Pi and Claude share the volatile renderer queue (separate list, reorderable,
+      // removable, pending distinct from sent) — #24969 parity.
+      expect(mocks.sendMessage).not.toHaveBeenCalled()
+      expect(getQueueDock()).toBeTruthy()
+    }
+  )
 
   // A dock item lives in window memory; Durable must receive the follow-up so it survives a crash.
   it.each([
@@ -5627,6 +5633,29 @@ describe('AgentComposer', () => {
     expect(getQueueDock()).toBeFalsy()
     expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
     expect(mocks.sendMessage.mock.calls[0][1].body.followUp).toBe(followUp)
+  })
+
+  it('sends a busy Pi Durable message at once even before runtime controls publish (agent-type fallback)', async () => {
+    // No `agent.session.runtime_controls.session-1` entry: the composer must still bypass the
+    // local dock so the follow-up reaches the durable native queue instead of window memory.
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming
+        resolvedAgent={{ ...createControlledAgent(), type: 'pi-durable' }}
+      />
+    )
+
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'hello', tokens: [] })
+    })
+
+    expect(getQueueDock()).toBeFalsy()
+    expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+    expect(mocks.sendMessage.mock.calls[0][1].body.followUp).toBe(true)
   })
 
   it('sends a follow-up immediately while background tasks remain after the foreground stream ends', async () => {

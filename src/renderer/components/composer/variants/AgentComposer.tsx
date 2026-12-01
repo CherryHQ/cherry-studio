@@ -768,7 +768,10 @@ const AgentComposerInner = ({
     : undefined
   const localPlanOption = useMemo(() => findLocalPlanModeOption(localPermissionSelection), [localPermissionSelection])
   const runtimeControls = useSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId))
-  const hasDurableFollowUp = runtimeControls?.durableFollowUp ?? false
+  // Volatile runtimes (`pi`, `claude-code`) always use the renderer follow-up dock. `pi-durable`
+  // uses its native durable queue; fall back to the agent type so early busy sends (before the
+  // runtime publishes controls, e.g. reconnect) still bypass the local dock and stay crash-safe.
+  const hasDurableFollowUp = runtimeControls?.durableFollowUp ?? agent?.type === 'pi-durable'
   const inputDelivery = runtimeControls?.delivery?.status
   const [isDirectSending, setIsDirectSending] = useState(false)
   const directSendInFlightRef = useRef(false)
