@@ -165,7 +165,7 @@ export class MemoryService extends BaseService {
         const view = await store.modelRead(
           access,
           target,
-          source === 'controlled' ? purpose : 'extraction',
+          source === 'extraction' ? 'extraction' : purpose,
           extractionSources,
           source !== 'controlled',
           earliestSourceAt

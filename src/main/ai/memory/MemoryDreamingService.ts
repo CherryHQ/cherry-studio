@@ -1055,11 +1055,8 @@ export class MemoryDreamingService extends BaseService {
       let checked = 0
       for (const [target, read] of plan.reads) {
         if (partial && !result.files.some((file) => file.path === target && file.outcome === 'applied')) continue
-        const expected = plan.deleted.has(target)
-          ? null
-          : plan.outputs.has(target)
-            ? memoryHash(Buffer.from(plan.outputs.get(target)!))
-            : read.hash
+        const outcome = result.files.find((file) => file.path === target)
+        const expected = outcome ? outcome.hash : read.hash
         const actual = await session.read(target)
         latest = readDreamingState(scope)
         if (actual.hash !== expected || (latest.files[target]?.revision ?? 0) !== (revisions.get(target) ?? 0)) continue
