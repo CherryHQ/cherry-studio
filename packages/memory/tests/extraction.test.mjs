@@ -43,6 +43,24 @@ void test('user quotes must belong to the authorized snapshot', async () => {
   message.text = 'Something else'
   await assert.rejects(run, /output/)
 })
+void test('alternative Markdown list markers preserve exact duplicate detection', async () => {
+  for (const marker of ['+', '1.', '2)']) {
+    const { store, access, approve } = fixture()
+    const { receipt } = await store.read(access, '.memories/topic.md')
+    await store.commit(access, [{ kind: 'write', receipt, content: marker + ' I prefer tea' }], 'controlled', approve)
+    const messages = [{ id: 'u', version: '1', role: 'user', createdAt: 0, text: 'I prefer tea' }]
+    await extractAndSave(
+      store,
+      access,
+      { hash: 'v', timeZone: 'UTC', conversationId: 'c', kind: 'chat', messages },
+      model,
+      new AbortController().signal,
+      async () => {},
+      approve
+    )
+    assert.equal((await store.read(access, 'MEMORY.md')).content, null)
+  }
+})
 void test('ordinary restart resumes registered turns at local 21:00', async () => {
   let saved,
     at = new Date(2025, 0, 1, 20, 59).getTime()
@@ -68,6 +86,43 @@ void test('ordinary restart resumes registered turns at local 21:00', async () =
   await restarted.finish('c', due.generation, due.end)
   assert.equal(await restarted.due('c'), undefined)
 })
+for (const recover of [false, true]) {
+  void test('settlement preserves preview receipts and distinguishes invalid turns, recovery=' + recover, async () => {
+    let state
+    const states = {
+      async update(_, fn) {
+        const next = fn(structuredClone(state))
+        state = next.state
+        return next.value
+      }
+    }
+    const queue = new ExtractionQueue(states, () => 0)
+    const ids = new Set()
+    for (let i = 0; i < 8; i++) {
+      const id = 'u' + i
+      ids.add(id)
+      await queue.recordSubmission('c', id, 'v')
+      await queue.admit(
+        'c',
+        { userId: id, responseId: 'r' + i, inputVersion: 'v', responseVersion: 'v', createdAt: i },
+        ids
+      )
+    }
+    const due = await queue.due('c')
+    const processed = new Set([...ids].slice(2))
+    const valid = new Set([...ids].filter((id) => id !== 'u1'))
+    if (recover) {
+      await queue.prepare('c', due.generation, 'source', [], processed, valid)
+      await new ExtractionQueue(states, () => 0).finish('c', due.generation, due.end)
+    } else await queue.finish('c', due.generation, due.end, processed, valid)
+    assert.deepEqual(state.budgetSkipped, ['u0'])
+    assert.deepEqual(
+      (await queue.admissions('c')).turns.map((t) => t.userId),
+      [...valid]
+    )
+    assert.equal(await queue.due('c'), undefined)
+  })
+}
 for (const reason of ['changed', 'corrected', 'qualified'])
   void test('correction preserves history and hides duplicates: ' + reason, async () => {
     const { store, access, approve } = fixture()
