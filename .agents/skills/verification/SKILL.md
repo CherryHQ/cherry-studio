@@ -1,11 +1,13 @@
 ---
 name: verification
-description: Verify a Cherry Studio change from a reproducible scenario through evidence a reviewer can rerun. Use when reproducing a bug, validating an implementation or PR claim, checking an affected contract, capturing a user-visible fix, or measuring a performance change.
+description: Verify a Cherry Studio change from a reproducible scenario through evidence a reviewer can rerun. Use when reproducing a bug, validating an implementation or PR claim, checking an affected contract, capturing a screenshot or recording of the app, or measuring a performance change.
 ---
 
 # Verification
 
 Use this workflow with Cherry Studio's launch, control, and capture tools. Start with the [replay scenarios](references/replay-examples.md) for working commands and observable results.
+
+For a standalone screenshot or recording request, go directly to [UI capture](references/ui-capture.md).
 
 ## Plan the proof
 
@@ -24,7 +26,7 @@ For UI and runtime claims, use this loop on each revision:
 | Development task | Execution path | What to observe |
 | --- | --- | --- |
 | Reproduce and fix a regression | Run the same scenario on baseline and candidate through the failing boundary. Use the focused project test for a code contract, or the Electron or E2E path for an app-level failure. | Baseline fails for the reported reason, candidate passes, and any affected side effect still holds. A setup failure on the baseline is inconclusive. |
-| Verify a user-visible UI fix | Use [cherry-electron-dev](../cherry-electron-dev/SKILL.md) to verify the workspace instance and drive the normal path through Playwright/CDP. Use [capture-ui](../capture-ui/SKILL.md) for the before and after. Use [cherry-regression-test](../cherry-regression-test/SKILL.md) when an existing Playwright case covers the path. | Capture the same input, window size, theme, and region. Use video for motion or action order and inspect both outputs. Check relevant state after the interaction, including persistence if claimed. |
+| Verify a user-visible UI fix | Use [UI capture](references/ui-capture.md) for the before and after. Use [cherry-regression-test](../cherry-regression-test/SKILL.md) when an existing Playwright case covers the path. | Capture the same input, window size, theme, and region. Use video for motion or action order and inspect both outputs. Check relevant state after the interaction, including persistence if claimed. |
 | Measure a performance change | Use the existing workload harness when available, or drive the same scenario on each revision. For Electron, follow [Performance Debugging](../cherry-electron-dev/references/performance-debugging.md). For runner and workload options, see [On-demand scenarios](../../../scripts/e2e/ondemand/README.md). | Keep build mode, fixture, environment, and cache state comparable. Apply the benchmark protocol below. |
 | Verify a shared contract, migration, or runtime boundary | Use `pnpm check --plan` to discover scope, then run the applicable project wrapper with explicit affected test paths, including affected consumers. Use the [production migration fixture](../../../docs/dev/references/testing/database-testing.md) for SQLite changes. Exercise the real IPC, process restart, or packaged app when that is where the behavior can fail. | Assert consumer outcomes for valid and failure paths. Include an existing-data upgrade, retry, or cleanup case when the change affects it. Record which boundary each check actually reached. |
 | Verify documentation or tooling | Run the owning docs, skill, or tool checks. For a workflow change, follow its instructions on a representative task or known historical case. | Confirm the instructions reach the expected result and expose a known failure or missing prerequisite. |

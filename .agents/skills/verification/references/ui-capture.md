@@ -1,21 +1,16 @@
----
-name: capture-ui
-description: Take screenshots, GIFs, or videos of the running Cherry Studio app. Use when a task needs a still image or a recording of its UI.
----
-
 # Capturing Cherry Studio UI
 
-Get a verified CDP endpoint through `cherry-electron-dev`, which owns instance discovery and launch.
+Get a verified CDP endpoint through [Electron Instance Management](../../cherry-electron-dev/references/electron-instance.md).
 Capture through that endpoint: it reaches only the renderer, so the desktop and other windows stay
 out of frame and focus stays where it is.
 
-Capture with [scripts/capture.mjs](scripts/capture.mjs), run from the repository root so
+Capture with [scripts/capture.mjs](../scripts/capture.mjs), run from the repository root so
 `@playwright/test` resolves. It works on the main window; pass `--target <url part>` for another.
 
 ## Find Elements
 
 ```bash
-node .agents/skills/capture-ui/scripts/capture.mjs describe --port <cdp_port>
+node .agents/skills/verification/scripts/capture.mjs describe --port <cdp_port>
 ```
 
 It lists each visible control with its role, name, and box in CSS pixels, after a line with the
@@ -24,7 +19,7 @@ Rows that share a box are a control and its wrapper, which a locator by name mat
 
 ## Steps
 
-Write the steps as a module outside the repository:
+Use a checked-in replay scenario or write a module in the task's scratch directory:
 
 ```js
 export default async ({ page, shot, annotate }) => {
@@ -36,7 +31,7 @@ export default async ({ page, shot, annotate }) => {
 `page` is a Playwright `Page`, and `shot(name, clip)` saves `<out>/<name>.png`. Run them with:
 
 ```bash
-node .agents/skills/capture-ui/scripts/capture.mjs run <steps.mjs> --port <cdp_port> --out <dir>
+node .agents/skills/verification/scripts/capture.mjs run <steps.mjs> --port <cdp_port> --out <dir>
 ```
 
 ## Screenshot
@@ -72,7 +67,7 @@ Add `--record` to `run` to record the steps, with the opening and closing states
 Then encode, cropping in CSS pixels as for `clip`:
 
 ```bash
-node .agents/skills/capture-ui/scripts/capture.mjs encode <dir> <out>.gif --crop <x>,<y>,<w>,<h>
+node .agents/skills/verification/scripts/capture.mjs encode <dir> <out>.gif --crop <x>,<y>,<w>,<h>
 ```
 
 A GIF plays inline and loops, which suits a few seconds; an MP4 (`<out>.mp4`) plays in a player,
@@ -95,4 +90,4 @@ Open every image. For a recording, open the first and last frames that `run` pri
 the two durations `encode` prints match, so a dropped or frozen capture is caught before anyone else
 sees it.
 
-Store captures where the calling workflow keeps its artifacts, or under `.context/capture-ui/`.
+Store captures where the calling workflow keeps its artifacts, or under `.context/verification/<scenario>/`.
