@@ -416,6 +416,70 @@ it('re-checks sandbox settings before each turn on a live connection', async () 
   await expect(connection.send(test.input('List the workspace'))).resolves.toBeUndefined()
 })
 
+it('re-checks sandbox settings before a steer on a live turn and rejects a refused steer before dispatch', async () => {
+  const test = await desktop()
+  const request = await ports.build()
+  ports.build.mockResolvedValue({ ...request, options: { ...request.options, sandbox: { enabled: true } } })
+  const connection = await test.connect()
+  await connection.send(test.input('Start the diagnosis'))
+  const active = await test.request()
+  const steer = (text: string) => {
+    const input = test.input(text)
+    bindNativeInput(test.sessionId, connection.contextId!, input.message)
+    return {
+      id: input.message.id,
+      result: connection.threadInput!.steer!.submit({
+        inputId: runtimeId(input.message.id),
+        ...input,
+        systemReminder: true
+      })
+    }
+  }
+
+  const accepted = steer('Use the revised requirement')
+  await expect(accepted.result).resolves.toMatchObject({ status: 'acknowledged' })
+  await expect
+    .poll(() =>
+      test.nativeInputs.some((state) => state.inputId === accepted.id && state.facts.includes('dispatch-started'))
+    )
+    .toBe(true)
+
+  const control = ClaudeOwner.prototype.control
+  using settings = vi.spyOn(ClaudeOwner.prototype, 'control')
+  const refusals = [
+    {
+      text: 'Steer under a changed policy tier',
+      reported: {
+        status: 'confirmed',
+        value: { effective: {}, sources: [{ source: 'policySettings', settings: { sandbox: { enabled: false } } }] }
+      },
+      evidence: 'policySettings: sandbox'
+    },
+    {
+      text: 'Steer with unreadable settings',
+      reported: {
+        status: 'unknown',
+        error: { operation: 'settings', code: 'native-error', message: 'Claude Code settings: native-error' }
+      },
+      evidence: 'did not report the settings it loaded'
+    }
+  ]
+  for (const { text, reported, evidence } of refusals) {
+    settings.mockImplementation(function (this: ClaudeOwner, ...args: Parameters<ClaudeOwner['control']>) {
+      return args[1] === 'settings' ? Promise.resolve(reported as never) : control.apply(this, args)
+    })
+    const refused = steer(text)
+
+    await expect(refused.result).resolves.toMatchObject({
+      status: 'rejected',
+      error: { code: 'not-dispatched', message: expect.stringContaining(evidence) }
+    })
+    expect(test.nativeInputs.some((state) => state.inputId === refused.id)).toBe(false)
+  }
+
+  active.reply.finish()
+})
+
 // A native priority input must roll the host only when consumed; the child owns its own stored output.
 it('joins native steer to the shared answer while keeping foreground child history independent', async () => {
   const test = await desktop()
