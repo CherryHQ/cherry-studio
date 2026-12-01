@@ -242,6 +242,7 @@ const { listModels: listModelsFromProviderActual } =
 const { AiService, resolveRequiredNativeFileSupport } = await import('../AiService')
 const imageSdk = await import('../provider/imageSdk')
 const { messageService } = await import('@main/data/services/MessageService')
+const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5ZkAAAAASUVORK5CYII='
 
 /**
  * Instantiate `AiService` directly (without going through the lifecycle
@@ -252,11 +253,11 @@ function createService(): InstanceType<typeof AiService> {
   return new (AiService as any)()
 }
 
-function stubSdkImageConfig() {
+function stubSdkImageConfig(baseURL = 'https://provider.example/v1', apiKey?: string) {
   return vi.spyOn(imageSdk, 'resolveSdkImageConfig').mockResolvedValue({
     sdkConfig: {
       providerId: 'openai-compatible',
-      providerSettings: { name: 'test-provider', baseURL: 'https://provider.example/v1' },
+      providerSettings: { name: 'test-provider', baseURL, apiKey },
       providerOptionsKey: resolveProviderOptionsKey('openai-compatible', { actualProviderId: 'test-provider' }),
       imageWireRegistration: resolveWireRegistration('openai-compatible', 'test-model'),
       modelId: 'test-model'
@@ -382,7 +383,12 @@ describe('AiService', () => {
             case 'text':
               return service.generateText({ ...input, conversation: { id: 'power-test' }, prompt: 'hi' })
             case 'image':
-              return service.generateImage({ ...input, prompt: 'a cherry', paramValues: {}, cleanupPolicy: 'manual' })
+              return service.generateImage({
+                ...input,
+                prompt: 'a cherry',
+                paramValues: {},
+                cleanupPolicy: 'delete_when_unreferenced'
+              })
             case 'embedding':
               return service.embedMany({ ...input, values: ['hi'] })
             case 'rerank':
@@ -397,7 +403,7 @@ describe('AiService', () => {
           text: 'ok',
           usage: {},
           steps: [],
-          images: [{ base64: 'YQ==' }],
+          images: [{ base64: pngBase64, mediaType: 'image/png' }],
           embeddings: [[1]],
           ranking: []
         })
@@ -435,7 +441,7 @@ describe('AiService', () => {
       vi.spyOn(trace, 'getTracer').mockReturnValue(tracerProvider.getTracer('test'))
       mockApplicationGet.mockImplementation((name: string) => {
         if (name === 'PreferenceService') return defaultServiceInstances.PreferenceService
-        if (name === 'FileManager') return {}
+        if (name === 'FileManager') return { createInternalEntry: vi.fn().mockResolvedValue({ id: 'saved-image' }) }
         throw new Error(`Unexpected service: ${name}`)
       })
       mockProviderGetByProviderId.mockReturnValue(makeProvider())
@@ -444,7 +450,11 @@ describe('AiService', () => {
       const sdkRequest = async (_providerId: string, settings: { fetch: FetchFunction }) => {
         const response = await settings.fetch(`https://provider.test/${modality}`, { method: 'POST' })
         expect(response.status).toBe(204)
-        return { embeddings: [[1]], ranking: [{ originalIndex: 0, score: 1 }], images: [] }
+        return {
+          embeddings: [[1]],
+          ranking: [{ originalIndex: 0, score: 1 }],
+          images: [{ base64: pngBase64, mediaType: 'image/png' }]
+        }
       }
       mockEmbedMany.mockImplementation(sdkRequest)
       mockRerank.mockImplementation(sdkRequest)
@@ -456,7 +466,13 @@ describe('AiService', () => {
           const request = { uniqueModelId: createUniqueModelId('test-provider', 'test-model') }
           if (modality === 'embedding') await service.embedMany({ ...request, values: ['hello'] })
           else if (modality === 'rerank') await service.rerank({ ...request, query: 'hello', documents: ['hello'] })
-          else await service.generateImage({ ...request, prompt: 'a cherry', paramValues: {}, cleanupPolicy: 'manual' })
+          else
+            await service.generateImage({
+              ...request,
+              prompt: 'a cherry',
+              paramValues: {},
+              cleanupPolicy: 'delete_when_unreferenced'
+            })
           const spans = exporter.getFinishedSpans()
           expect(spans).toHaveLength(enabled ? 1 : 0)
           if (enabled) {
@@ -800,7 +816,7 @@ describe('AiService', () => {
   it.each([
     { providerId: 'google', hasUrl: true, message: 'The image was generated, but it could not be downloaded.' },
     { providerId: 'google', hasUrl: false, message: 'No image generated.' },
-    { providerId: 'test-provider', hasUrl: true, message: 'No image generated.' }
+    { providerId: 'test-provider', hasUrl: true, message: 'The image was generated, but it could not be downloaded.' }
   ])(
     'reports the correct empty image outcome for $providerId (URL: $hasUrl)',
     async ({ providerId, hasUrl, message }) => {
@@ -808,9 +824,16 @@ describe('AiService', () => {
       mockApplicationGet.mockImplementation(
         (name: string) => defaultServiceInstances[name as keyof typeof defaultServiceInstances]
       )
-      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
-        sdkConfig: { providerId, providerSettings: {}, modelId: 'test-model' }
-      })
+      if (providerId === 'google') {
+        const endpoint = ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+        mockProviderGetByProviderId.mockReturnValue(
+          makeProvider({
+            id: 'test-provider',
+            defaultChatEndpoint: endpoint,
+            endpointConfigs: { [endpoint]: { adapterFamily: 'google' } }
+          })
+        )
+      }
       mockDownloadPublicImageAsBase64.mockResolvedValue(null)
       mockDownloadImageAsBase64.mockResolvedValue(null)
       mockGenerateImage.mockImplementation(async (_provider, _settings, options) => {
@@ -819,6 +842,8 @@ describe('AiService', () => {
             { url: new URL('https://example.com/generated.png'), isUrlSupportedByModel: false }
           ])
           expect(files).toEqual([null])
+          if (providerId === 'google') expect(mockDownloadPublicImageAsBase64).toHaveBeenCalled()
+          else expect(mockDownloadImageAsBase64).toHaveBeenCalled()
         }
         throw new NoImageGeneratedError({ responses: [] })
       })
@@ -838,7 +863,6 @@ describe('AiService', () => {
     const baseURL = 'https://provider.example.com/v1'
     const assetUrl = `${baseURL}/images/result.png`
     const apiKey = 'fixture-serving-key'
-    const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5ZkAAAAASUVORK5CYII='
     const fileEntry = { id: 'generated-image' }
     const createInternalEntry = vi.fn().mockResolvedValue(fileEntry)
     const mockNetFetch = vi.mocked(net.fetch)
@@ -908,13 +932,7 @@ describe('AiService', () => {
     ) {
       const endpoint = options.baseURL ?? baseURL
       const service = createService()
-      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
-        sdkConfig: {
-          providerId: 'openai-compatible',
-          providerSettings: { name: 'test-provider', baseURL: endpoint, apiKey },
-          modelId: 'test-model'
-        }
-      })
+      stubSdkImageConfig(endpoint, apiKey)
       mockNetFetch.mockImplementationOnce(async (url, init) => {
         expect(url).toBe(`${endpoint}/images/generations`)
         expect(init?.method).toBe('POST')
@@ -930,7 +948,7 @@ describe('AiService', () => {
       })
     }
 
-    const imageResponse = { status: 200, bytes: Buffer.from(base64, 'base64') }
+    const imageResponse = { status: 200, bytes: Buffer.from(pngBase64, 'base64') }
 
     it.each([
       { target: assetUrl, authorization: `Bearer ${apiKey}` },
@@ -952,7 +970,7 @@ describe('AiService', () => {
         await expect(pending).resolves.toEqual({ files: [fileEntry] })
         expect(createInternalEntry).toHaveBeenCalledWith({
           source: 'base64',
-          data: `data:image/png;base64,${base64}`,
+          data: `data:image/png;base64,${pngBase64}`,
           cleanupPolicy: 'delete_when_unreferenced'
         })
       }
@@ -1007,7 +1025,7 @@ describe('AiService', () => {
       const controller = new AbortController()
       const bodyStarted = Promise.withResolvers<void>()
       const stream = new Readable({ read: () => bodyStarted.resolve() })
-      stream.push(Buffer.from(base64, 'base64').subarray(0, 8))
+      stream.push(Buffer.from(pngBase64, 'base64').subarray(0, 8))
       respondToDownload.mockReturnValueOnce({ status: 200, stream })
       const pending = generate({ url: assetUrl }, { signal: controller.signal })
       const rejected = expect(pending).rejects.toHaveProperty(
@@ -1027,7 +1045,7 @@ describe('AiService', () => {
     it('settles an aborted image response without waiting for end or close', async () => {
       const bodyStarted = Promise.withResolvers<void>()
       const stream = new Readable({ read: () => bodyStarted.resolve() })
-      stream.push(Buffer.from(base64, 'base64').subarray(0, 8))
+      stream.push(Buffer.from(pngBase64, 'base64').subarray(0, 8))
       respondToDownload.mockReturnValueOnce({ status: 200, stream })
       const pending = generate({ url: assetUrl })
       const rejected = expect(pending).rejects.toThrow(t('paintings.image_download_failed'))
@@ -1069,13 +1087,13 @@ describe('AiService', () => {
     )
 
     it('persists b64_json without a download even when the response includes a URL', async () => {
-      await expect(generate({ url: assetUrl, b64_json: base64 })).resolves.toEqual({ files: [fileEntry] })
+      await expect(generate({ url: assetUrl, b64_json: pngBase64 })).resolves.toEqual({ files: [fileEntry] })
 
       expect(mockNetFetch).toHaveBeenCalledTimes(1)
       expect(mockNetRequest).not.toHaveBeenCalled()
       expect(createInternalEntry).toHaveBeenCalledWith({
         source: 'base64',
-        data: `data:image/png;base64,${base64}`,
+        data: `data:image/png;base64,${pngBase64}`,
         cleanupPolicy: 'delete_when_unreferenced'
       })
     })
@@ -1225,40 +1243,42 @@ describe('AiService', () => {
     })
   })
 
-  // Assistant-bound image models reach generateImage without an explicit
-  // uniqueModelId — the transport routing must survive that shape (a bare
-  // `request.uniqueModelId` gate dropped them onto the generic image path).
+  // Assistant image requests carry only the assistant ID.
   describe('generateImage — transport routing via assistant model', () => {
     it('routes an assistantId-only request for a transport provider through the job path', async () => {
       const service = createService()
-      mockAssistantGetById.mockReturnValue({ id: 'assistant-1', name: 'Image Assistant', modelId: 'ppio::qwen-image' })
-      mockProviderGetByProviderId.mockReturnValue({ id: 'ppio', name: 'PPIO', presetProviderId: undefined })
-      mockModelGetByKey.mockReturnValue({
-        id: 'ppio::qwen-image',
-        providerId: 'ppio',
-        apiModelId: 'qwen-image',
-        name: 'Qwen Image',
-        capabilities: []
+      const apiModelId = 'qwen-image-txt2img'
+      const modelId = createUniqueModelId('ppio', apiModelId)
+      mockAssistantGetById.mockReturnValue({ id: 'assistant-1', name: 'Image Assistant', modelId })
+      mockProviderGetByProviderId.mockReturnValue(makeProvider({ id: 'ppio', name: 'PPIO' }))
+      mockModelGetByKey.mockReturnValue(makeModel({ id: modelId, providerId: 'ppio', apiModelId }))
+      mockGetImageGenerationSupport.mockReturnValueOnce(registryImageSupport('ppio', apiModelId))
+      mockApplicationGet.mockImplementation(
+        (name: string) => defaultServiceInstances[name as keyof typeof defaultServiceInstances]
+      )
+      const enqueue = defaultServiceInstances.JobManager.enqueueTx
+      enqueue.mockReturnValueOnce({
+        id: 'image-job',
+        snapshot: {},
+        finished: Promise.resolve({
+          status: 'failed',
+          error: { message: 'Image job failed' }
+        })
       })
-      const viaJob = vi
-        .spyOn(
-          service as unknown as {
-            generateImageViaJob: (request: { uniqueModelId?: string }) => Promise<{ images: string[] }>
-          },
-          'generateImageViaJob'
-        )
-        .mockResolvedValue({ images: [] })
+      await expect(
+        service.generateImage({
+          assistantId: 'assistant-1',
+          prompt: 'draw a cat',
+          cleanupPolicy: 'delete_when_unreferenced',
+          paramValues: {}
+        })
+      ).rejects.toThrow('Image job failed')
 
-      await service.generateImage({
-        assistantId: 'assistant-1',
-        prompt: 'draw a cat',
-        cleanupPolicy: 'delete_when_unreferenced',
-        paramValues: {}
-      })
-
-      expect(viaJob).toHaveBeenCalledTimes(1)
-      // The job payload must carry the assistant-resolved model, not undefined.
-      expect(viaJob.mock.calls[0][0]).toMatchObject({ uniqueModelId: 'ppio::qwen-image' })
+      expect(enqueue).toHaveBeenCalledWith(
+        expect.anything(),
+        'image-generation.generate',
+        expect.objectContaining({ uniqueModelId: modelId })
+      )
       expect(mockGenerateImage).not.toHaveBeenCalled()
     })
   })
@@ -1276,11 +1296,7 @@ describe('AiService', () => {
           label: 'Primary',
           masked: 'sk-a****aaaa'
         },
-        provider: {
-          id: 'test-provider',
-          name: 'Test Provider',
-          reportsActualCost: false
-        },
+        provider: makeProvider({ id: 'test-provider', name: 'Test Provider' }),
         model: {
           id: 'test-provider::test-embedding-model',
           providerId: 'test-provider',
@@ -1755,11 +1771,7 @@ describe('AiService tool approval', () => {
         maxRetries: 0
       },
       credentialReceipt: { attribution: 'explicit', id: 'key-a', masked: 'sk-a****aaaa' },
-      provider: {
-        id: 'test-provider',
-        name: 'Test Provider',
-        reportsActualCost: false
-      },
+      provider: makeProvider({ id: 'test-provider', name: 'Test Provider' }),
       model: {
         id: 'test-provider::test-reranker',
         providerId: 'test-provider',
@@ -1821,7 +1833,7 @@ describe('AiService tool approval', () => {
     vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
       sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-embed' },
       credentialReceipt: { attribution: 'explicit', id: 'key-a', masked: 'sk-a****aaaa' },
-      provider: { id: 'test-provider', name: 'Test Provider', reportsActualCost: false },
+      provider: makeProvider({ id: 'test-provider', name: 'Test Provider' }),
       model: { id: 'test-provider::test-embed', name: 'Test Embed' }
     })
     mockReadRetryPolicy.mockReturnValue({
@@ -1850,7 +1862,7 @@ describe('AiService tool approval', () => {
     vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
       sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-reranker' },
       credentialReceipt: { attribution: 'explicit', id: 'key-a', masked: 'sk-a****aaaa' },
-      provider: { id: 'test-provider', name: 'Test Provider', reportsActualCost: false },
+      provider: makeProvider({ id: 'test-provider', name: 'Test Provider' }),
       model: { id: 'test-provider::test-reranker', name: 'Test Reranker' },
       options: {}
     })
@@ -1873,7 +1885,7 @@ describe('AiService tool approval', () => {
     vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
       sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-reranker' },
       credentialReceipt: { attribution: 'explicit', id: 'key-a', masked: 'sk-a****aaaa' },
-      provider: { id: 'test-provider', name: 'Test Provider', reportsActualCost: false },
+      provider: makeProvider({ id: 'test-provider', name: 'Test Provider' }),
       model: { id: 'test-provider::test-reranker', name: 'Test Reranker' },
       options: {}
     })

@@ -51,11 +51,11 @@ describe('downloadImageAsBase64', () => {
     const controller = new AbortController()
     const response = Promise.withResolvers<Response>()
     let requestSignal: AbortSignal | null | undefined
-    mockNetFetch.mockImplementation((_url, init) => {
+    const fetch: typeof globalThis.fetch = (_url, init) => {
       requestSignal = init?.signal
       return response.promise
-    })
-    const result = downloadImageAsBase64('https://example.com/image', { signal: controller.signal })
+    }
+    const result = downloadImageAsBase64('https://example.com/image', { fetch, signal: controller.signal })
     controller.abort()
     response.reject(controller.signal.reason)
     await expect(result).rejects.toMatchObject({ name: 'AbortError' })
@@ -64,7 +64,7 @@ describe('downloadImageAsBase64', () => {
 
   it('rejects cancellation during body consumption instead of returning bytes', async () => {
     const controller = new AbortController()
-    mockNetFetch.mockResolvedValue(
+    const fetch = async () =>
       new Response(
         new ReadableStream({
           pull(stream) {
@@ -74,9 +74,8 @@ describe('downloadImageAsBase64', () => {
           }
         })
       )
-    )
     await expect(
-      downloadImageAsBase64('https://example.com/image', { signal: controller.signal })
+      downloadImageAsBase64('https://example.com/image', { fetch, signal: controller.signal })
     ).rejects.toMatchObject({ name: 'AbortError' })
   })
 

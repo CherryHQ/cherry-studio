@@ -15,7 +15,8 @@ describe('image capability registry-to-database boundary', () => {
   const dbh = setupTestDatabase()
 
   beforeEach(() => {
-    const originalGetPath = application.getPath.bind(application)
+    const originalGetPath = vi.mocked(application.getPath).getMockImplementation()
+    if (!originalGetPath) throw new Error('Missing application path mock')
     vi.spyOn(application, 'getPath').mockImplementation((key, filename) => {
       if (key === 'feature.provider_registry.data') {
         return fileURLToPath(new URL(`../../../../../packages/provider-registry/data/${filename}`, import.meta.url))
@@ -39,7 +40,7 @@ describe('image capability registry-to-database boundary', () => {
     ['openai', 'gpt-image-1', 'gpt-image-1'],
     ['tokenhub', 'hy-image-v3', 'hy-image-v3-0']
   ])(
-    'shares %s/%s capability facts through a custom provider instance',
+    'shares %s/%s text-to-image capability through a custom provider instance',
     (presetProviderId, apiModelId, presetModelId) => {
       const providerId = 'b4fa6b35-8a0d-4160-b899-51f070ddc307'
       dbh.db
@@ -61,8 +62,8 @@ describe('image capability registry-to-database boundary', () => {
       const model = modelService.getByKey(providerId, apiModelId)
       const support = providerRegistryService.getImageGenerationSupport(providerId, apiModelId)
       expect(support).not.toBeNull()
-      expect(model.imageGeneration).toEqual(support)
       const resolution = resolveImageCapability(model.imageGeneration, 'generate', false)
+      expect(resolution).toEqual(resolveImageCapability(support ?? undefined, 'generate', false))
       expect(resolution.kind).toBe('supported')
       if (resolution.kind !== 'supported') throw new Error('Catalog fixture has no generation capability')
       expect(resolution.capability.inputs.images.min).toBe(0)

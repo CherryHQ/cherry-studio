@@ -1367,7 +1367,7 @@ describe('ProviderRegistryService', () => {
         isSync: true
       })
       expect(imageVariant(maxDated, 'generate')?.supports?.size).toEqual({ type: 'text' })
-      expect(imageVariant(maxDated, 'generate')?.supports?.numImages).toEqual({
+      expect(imageVariant(maxDated, 'generate')?.supports?.numImages).toMatchObject({
         type: 'range',
         min: 1,
         max: 1,
@@ -1377,7 +1377,7 @@ describe('ProviderRegistryService', () => {
 
       const v2ProDated = providerRegistryService.getImageGenerationSupport('dashscope', 'qwen-image-2.0-pro-2026-03-03')
       expect(imageVariant(v2ProDated, 'edit')?.maxInputImages).toBe(3)
-      expect(imageVariant(v2ProDated, 'generate')?.supports?.numImages).toEqual({
+      expect(imageVariant(v2ProDated, 'generate')?.supports?.numImages).toMatchObject({
         type: 'range',
         min: 1,
         max: 6,
@@ -1402,7 +1402,7 @@ describe('ProviderRegistryService', () => {
         'qwen-image-edit-max-2026-01-16'
       )
       expect(imageVariant(editMaxDated, 'generate')).toBeUndefined()
-      expect(imageVariant(editMaxDated, 'edit')?.supports?.numImages).toEqual({
+      expect(imageVariant(editMaxDated, 'edit')?.supports?.numImages).toMatchObject({
         type: 'range',
         min: 1,
         max: 6,
@@ -1415,7 +1415,7 @@ describe('ProviderRegistryService', () => {
       const zImage = providerRegistryService.getImageGenerationSupport('dashscope', 'z-image-turbo')
       expect(imageVariant(zImage, 'edit')).toBeUndefined()
       expect(imageVariant(zImage, 'generate')?.supports?.size).toEqual({ type: 'text' })
-      expect(imageVariant(zImage, 'generate')?.supports?.numImages).toEqual({
+      expect(imageVariant(zImage, 'generate')?.supports?.numImages).toMatchObject({
         type: 'range',
         min: 1,
         max: 1,

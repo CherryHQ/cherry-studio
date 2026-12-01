@@ -106,7 +106,8 @@ async function executeDirectImageRequest(prepared: PreparedImageExecution, sourc
               ? await downloadPublicImageAsBase64(url.href, signal)
               : await downloadImageAsBase64(url.href, {
                   signal,
-                  fetch: customFetch,
+                  // Keep all hops of a provider-authenticated download on the manual redirect path.
+                  fetch: downloadSettings ? undefined : customFetch,
                   baseURL: downloadSettings?.baseURL,
                   apiKey: downloadSettings?.apiKey,
                   onHttpError: (host, status) => {
