@@ -2,10 +2,10 @@
 description: buildAgentParams and the RequestFeature model composing plugins, tools, hooks, and provider quirks per request
 sources:
   - src/main/ai/utils/modelParameters.ts
+  - src/main/ai/replay
   - src/main/ai/runtime/aiSdk/params/buildAgentParams.ts
   - src/main/ai/runtime/aiSdk/params/feature.ts
   - src/main/ai/runtime/aiSdk/params/features/internalFeatures.ts
-  - src/main/ai/runtime/aiSdk/params/features/providerStateReplay.ts
   - src/main/ai/runtime/aiSdk/params/features/conversationStateReplay.ts
   - src/main/ai/runtime/aiSdk/params/features/geminiHistorySignatureReplay.ts
   - src/main/ai/runtime/aiSdk/params/features/anthropicThinkingBinding.ts

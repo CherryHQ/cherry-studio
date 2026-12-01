@@ -474,27 +474,6 @@ export class AgentSessionRuntimeService extends BaseService {
   private readonly failedClosures = new Map<string, Set<AgentRuntimeConnection>>()
   private readonly localPermissionUpdates = new WeakMap<AgentRuntimeConnection, Promise<AgentRuntimeReconcileResult>>()
   private readonly failedClosureResumeTokens = new WeakMap<AgentRuntimeConnection, string>()
-  private readonly pendingEditInputs = new Map<
-    Electron.WebContents,
-    { counts: Map<string, number>; dispose: () => void }
-  >()
-
-  setPendingInputCount(sender: Electron.WebContents, sessionId: string, count: number): void {
-    let record = this.pendingEditInputs.get(sender)
-    if (!record) {
-      if (!count) return
-      const onDestroyed = () => this.pendingEditInputs.delete(sender)
-      sender.once('destroyed', onDestroyed)
-      record = { counts: new Map(), dispose: () => sender.removeListener('destroyed', onDestroyed) }
-      this.pendingEditInputs.set(sender, record)
-    }
-    if (count) record.counts.set(sessionId, count)
-    else record.counts.delete(sessionId)
-    if (!record.counts.size) {
-      record.dispose()
-      this.pendingEditInputs.delete(sender)
-    }
-  }
 
   assertSessionWritable(sessionId: string): void {
     if (this.forks.edits.has(sessionId) || this.entries.get(sessionId)?.closing) throw new AgentSessionEditError('busy')
@@ -511,7 +490,7 @@ export class AgentSessionRuntimeService extends BaseService {
       (entry && this.connectionAttempts.has(entry)) ||
       [...this.forks.pending.values()].some((operation) => operation.sourceSessionId === sessionId) ||
       toolApprovalRegistry.hasSession(sessionId) ||
-      [...this.pendingEditInputs.values()].some(({ counts }) => counts.has(sessionId)) ||
+      application.get('ComposerFollowupQueueService').hasQueuedItemsForSession(buildAgentSessionTopicId(sessionId)) ||
       (entry &&
         (entry.slashCommandRequestId ||
           isAgentSessionRuntimeBusy(entry.runtimeState) ||
@@ -1991,11 +1970,6 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
-  private disposeEditInputs(): void {
-    for (const record of this.pendingEditInputs.values()) record.dispose()
-    this.pendingEditInputs.clear()
-  }
-
   /**
    * Whether the session has a turn in flight or about to start: a non-terminal current turn,
    * a scheduled/running launch, or queued follow-ups. The dispatcher
@@ -2450,7 +2424,6 @@ export class AgentSessionRuntimeService extends BaseService {
     this.startupRecovery.resolve()
     await Promise.allSettled([...this.replyRecoveries, this.recovery])
     await this.forks.cancel()
-    this.disposeEditInputs()
     const streamManager = application.get('AiStreamManager')
     for (const entry of this.allEntries()) {
       if (this.liveTurn(entry)) streamManager.abort(entry.topicId, 'agent-session-runtime-stop')
@@ -2469,7 +2442,6 @@ export class AgentSessionRuntimeService extends BaseService {
     childTimelines.subscriptions.dispose()
     await this.forks.cancel()
     this._onApprovalRequested.dispose()
-    this.disposeEditInputs()
     await this.closeAll()
     try {
       toolApprovalRegistry.clear('agent-session-runtime-destroy')

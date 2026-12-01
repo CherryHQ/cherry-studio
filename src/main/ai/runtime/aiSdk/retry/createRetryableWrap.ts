@@ -29,7 +29,7 @@ import { and, createRetryableModel, error, not } from 'ai-retry/language-model'
 import { loggerService } from '@logger'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
-import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../provider/replayRoute'
+import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../replay/routePolicy'
 import { getTerminalModelError } from '../../../utils/retryError'
 import { chatStreamOptionsRetry } from './chatStreamOptionsRetry'
 import { chatTokenFieldRetry } from './chatTokenFieldRetry'
@@ -52,6 +52,7 @@ export type FallbackCallOptions = LanguageModelRetryCallOptions
 export interface RetryFallback {
   model: LanguageModelV3
   replayRouteId?: string
+  requiresPlainReasoning?: boolean
   options?: FallbackCallOptions
   repairToolCall?: ToolCallRepairFunction<ToolSet>
 }
@@ -66,6 +67,7 @@ export type FallbackResolver = () => Promise<RetryFallback | null>
 
 export interface CreateRetryableWrapOptions {
   primaryReplayRouteId?: string
+  primaryRequiresPlainReasoning?: boolean
   /** Same-provider, same-model alternatives using the remaining enabled API keys. */
   apiKeyFallbacks?: FallbackResolver[]
   /**
@@ -173,12 +175,18 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
     ...requestRepairs,
     ...(options.retryPolicy.enabled ? [retryTransient] : [])
   ]
-  const canSwitchModel = error((_cause, { current }) => !getPendingReplayRoute(current.options.prompt))
+  const canSwitchModel = error(
+    (_cause, { current }) => !getPendingReplayRoute(current.options.prompt, { targetRequiresPlainReasoning: false })
+  )
   const crossModelRetries = options.retryPolicy.enabled
     ? fallbackResolvers.map<Retryable<LanguageModel>>((resolve) => async (context) => {
         if (!(await canSwitchModel.evaluate(context))) return
         const fallback = await resolve()
         if (!fallback) return
+        const required = getPendingReplayRoute(context.current.options.prompt, {
+          targetRequiresPlainReasoning: fallback.requiresPlainReasoning ?? true
+        })
+        if (required && required !== fallback.replayRouteId) return
         const model = withActivation(fallback.model, () => options.onFallbackActivated?.(fallback))
         return { model, options: fallback.options }
       })
@@ -222,7 +230,11 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           }
         })
 
-      const route = options.primaryReplayRouteId ? getPendingReplayRoute(params.prompt) : undefined
+      const route = options.primaryReplayRouteId
+        ? getPendingReplayRoute(params.prompt, {
+            targetRequiresPlainReasoning: options.primaryRequiresPlainReasoning ?? true
+          })
+        : undefined
       if (route && route !== options.primaryReplayRouteId) {
         for (const resolve of fallbackResolvers) {
           const fallback = await resolve()

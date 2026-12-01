@@ -4,7 +4,6 @@
 !.gitignore
 !README*.md
 !agent-notes
-!capture-ui
 !cherry-electron-dev
 !cherry-regression-test
 !create-skill
@@ -19,3 +18,4 @@
 !product-guide
 !translate-docs
 !vercel-react-best-practices
+!verification
