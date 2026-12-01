@@ -47,11 +47,6 @@ interface McpSessionCatalogState {
   subscription?: { dispose(): void }
 }
 
-interface BashRewriteOrigin {
-  originalCommand: string
-  rtkApprovalRequired?: boolean
-}
-
 @Injectable('ClaudeCodeSessionStateService')
 @ServicePhase(Phase.WhenReady)
 export class ClaudeCodeSessionStateService extends BaseService {
@@ -59,7 +54,7 @@ export class ClaudeCodeSessionStateService extends BaseService {
   private readonly toolPolicySnapshots = new Map<string, ToolPolicySnapshot>()
   private readonly mcpSessionCatalogStates = new Map<string, McpSessionCatalogState>()
   private readonly bashOutcomes = new Map<string, BashOutcome[]>()
-  private readonly bashRewriteOrigins = new Map<string, Map<string, BashRewriteOrigin>>()
+  private readonly bashRewriteOrigins = new Map<string, Map<string, string>>()
   private readonly memoryTools = new Map<string, ClaudeMemoryTools>()
   private readonly memoryCleanup = createInFlightWorkTracker()
 
@@ -173,19 +168,13 @@ export class ClaudeCodeSessionStateService extends BaseService {
    * evaluated the original. Keyed by tool_use_id so the recorder files the outcome under the
    * command the guard will see on the next retry.
    */
-  recordBashRewriteOrigin(sessionId: string, toolUseId: string, originalCommand: string): BashRewriteOrigin {
+  recordBashRewriteOrigin(sessionId: string, toolUseId: string, originalCommand: string): void {
     let origins = this.bashRewriteOrigins.get(sessionId)
     if (!origins) {
       origins = new Map()
       this.bashRewriteOrigins.set(sessionId, origins)
     }
-    const origin: BashRewriteOrigin = { originalCommand }
-    origins.set(toolUseId, origin)
-    return origin
-  }
-
-  isBashRtkApprovalRequired(sessionId: string, toolUseId: string): boolean {
-    return this.bashRewriteOrigins.get(sessionId)?.get(toolUseId)?.rtkApprovalRequired === true
+    origins.set(toolUseId, originalCommand)
   }
 
   takeBashRewriteOrigin(sessionId: string, toolUseId: string): string | undefined {
@@ -194,7 +183,7 @@ export class ClaudeCodeSessionStateService extends BaseService {
     const original = origins.get(toolUseId)
     origins.delete(toolUseId)
     if (origins.size === 0) this.bashRewriteOrigins.delete(sessionId)
-    return original?.originalCommand
+    return original
   }
 
   disposeToolPolicySnapshot(sessionId: string): void {

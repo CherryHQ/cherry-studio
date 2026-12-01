@@ -14,6 +14,13 @@ import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 import { useConfigMetadata } from '../useConfigMetadata'
 
 const modelRecords = vi.hoisted(() => [] as Model[])
+const entitledIds = vi.hoisted(() => new Set<string>())
+
+vi.mock('@renderer/hooks/useCherryCloudModelAvailability', () => ({
+  useCherryCloudModelAvailability: () => ({
+    isModelEntitled: (model: Model) => model.providerId !== CHERRY_CLOUD_PROVIDER_ID || entitledIds.has(model.id)
+  })
+}))
 
 vi.mock('@renderer/hooks/useModel', () => ({
   useModels: () => ({ models: modelRecords })
@@ -52,6 +59,7 @@ const makeModel = (providerId: string, modelId: string, capabilities: string[] =
 
 beforeEach(() => {
   modelRecords.length = 0
+  entitledIds.clear()
   MockUsePreferenceUtils.resetMocks()
 })
 
@@ -158,14 +166,17 @@ describe('useConfigMetadata.makeModelFilter (gateway)', () => {
     expect(filter(model(CHERRYAI_PROVIDER_ID, 'some-other-model'))).toBe(true)
   })
 
-  it('offers Cherry Cloud models through the gateway', () => {
+  it.each([CodeCli.OPENCLAW, CodeCli.DEEPSEEK_HARNESS])('offers only entitled Cherry Cloud models for %s', (tool) => {
     const cloudProvider = enabledProvider(CHERRY_CLOUD_PROVIDER_ID)
     const cloudModel = model(CHERRY_CLOUD_PROVIDER_ID, 'deepseek-free')
-    modelRecords.push(cloudModel)
+    const delisted = model(CHERRY_CLOUD_PROVIDER_ID, 'old-model')
+    modelRecords.push(cloudModel, delisted)
+    entitledIds.add(cloudModel.id)
 
-    const { result } = renderHook(() => useConfigMetadata(CodeCli.CLAUDE_CODE, [cloudProvider]))
-    expect(result.current.makeModelFilter(CLI_API_GATEWAY_PROVIDER_ID)(cloudModel)).toBe(true)
-    expect(result.current.gatewayModelsById.has(cloudModel.id)).toBe(true)
+    const { result } = renderHook(() => useConfigMetadata(tool, [cloudProvider]))
+    expect(modelRecords.filter(result.current.makeModelFilter(CLI_API_GATEWAY_PROVIDER_ID))).toEqual([cloudModel])
+    expect([...result.current.gatewayModelsById.keys()]).toEqual([cloudModel.id])
+    expect(result.current.modelById.get(delisted.id)).toEqual(delisted)
   })
 
   // The picker shares isPublicGatewayRoutableModel with the gateway's /v1/models listing, so every

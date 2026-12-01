@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AnalyticsClient, AnalyticsClientOptions } from '@cherrystudio/analytics-client'
 import { BaseService } from '@main/core/lifecycle'
-import { getAppEdition } from '@main/utils/appEdition'
+import { getPackageEdition } from '@main/utils/appEdition'
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
 /**
@@ -57,7 +57,7 @@ vi.mock('@cherrystudio/analytics-client', () => ({
 }))
 
 vi.mock('@main/utils/appEdition', () => ({
-  getAppEdition: vi.fn(() => 'global')
+  getPackageEdition: vi.fn(() => 'global')
 }))
 
 vi.mock('@main/utils/systemInfo', () => ({
@@ -90,7 +90,7 @@ function changePreference(key: string, value: boolean | string): void {
 beforeEach(() => {
   BaseService.resetInstances()
   vi.unstubAllEnvs()
-  vi.mocked(getAppEdition).mockReturnValue('global')
+  vi.mocked(getPackageEdition).mockReturnValue('global')
   for (const key of Object.keys(captured.prefHandlers)) {
     delete captured.prefHandlers[key]
   }
@@ -376,7 +376,7 @@ describe('AnalyticsService package edition delivery', () => {
       const { AnalyticsClient } = await vi.importActual<{
         AnalyticsClient: new (options: AnalyticsClientOptions) => AnalyticsClient
       }>('@cherrystudio/analytics-client')
-      vi.mocked(getAppEdition).mockReturnValue(edition)
+      vi.mocked(getPackageEdition).mockReturnValue(edition)
       const fetch = vi.fn<typeof globalThis.fetch>(
         async () => new Response(JSON.stringify({ success: true, count: 1 }), { status: 200 })
       )
