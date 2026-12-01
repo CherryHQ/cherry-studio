@@ -24,6 +24,9 @@ describe('splitParamValues', () => {
       aspectRatio: '10:16',
       size: '1024x1024'
     })
+    expect(splitParamValues({ aspectRatio: 'ASPECT_1_1' }).structured).toEqual({
+      aspectRatio: '1:1'
+    })
     expect(splitParamValues({ aspectRatio: 'auto' }).structured).not.toHaveProperty('aspectRatio')
     expect(splitParamValues({ size: '1536x1024' }).structured).not.toHaveProperty('aspectRatio')
   })

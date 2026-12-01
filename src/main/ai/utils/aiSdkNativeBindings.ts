@@ -13,7 +13,7 @@
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
 
 import type { CanonicalParamKey, ParamValue } from '@cherrystudio/provider-registry'
-import { normalizeImageSize } from '@shared/ai/imageSize'
+import { normalizeAspectRatio, normalizeImageSize } from '@shared/ai/imageSize'
 
 /** A registry-declared `size`: `WxH` pixels, or a vendor shorthand (`1K`/`2K`/`4K`)
  *  that only that vendor's body understands. */
@@ -51,8 +51,10 @@ export const AI_SDK_NATIVE_BINDINGS = {
   seed: { option: 'seed' },
   aspectRatio: {
     option: 'aspectRatio',
-    map: (value: NonNullable<ParamValue<'aspectRatio'>>) =>
-      value === 'auto' ? undefined : (value as `${number}:${number}`)
+    map: (value: NonNullable<ParamValue<'aspectRatio'>>) => {
+      const normalized = normalizeAspectRatio(value)
+      return !normalized || normalized === 'auto' ? undefined : normalized
+    }
   }
 } as const satisfies NativeBindingTable
 

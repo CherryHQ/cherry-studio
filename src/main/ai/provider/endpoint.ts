@@ -3,10 +3,19 @@
  * `docs/dev/references/ai/adapter-family.md` for design rationale.
  */
 
+import { CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import type { Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import {
+  formatApiHost,
+  formatOllamaApiHost,
+  isBareVertexApiHost,
+  isWithTrailingSharp,
+  withoutTrailingSlash
+} from '@shared/utils/api'
 import { getRawModelId } from '@shared/utils/model'
+import { isGeminiProvider, isOllamaProvider, isVertexProvider } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { type AppProviderId, appProviderIds, type ProviderOptionsKey } from '../types'
@@ -184,4 +193,54 @@ export function resolveEndpointProviderOptionsKey(
     endpointType: resolvedEndpoint.endpointType,
     gatewayProviderOptionsKey: resolvedEndpoint.providerOptionsKey
   })
+}
+
+/** Applies endpoint-/provider-specific formatting (API version, Ollama/Gemini paths). */
+export function formatBaseURL(baseURL: string, provider: Provider, endpointType?: EndpointType): string {
+  if (!baseURL) return ''
+
+  const appendApiVersion = !isWithTrailingSharp(baseURL)
+
+  // Preserve the v1 Vertex contract before generic endpoint formatting:
+  // official bare hosts are SDK-derived, while every explicit override keeps
+  // its host/port/path and receives Vertex's default /v1 when needed.
+  if (isVertexProvider(provider)) {
+    return isBareVertexApiHost(baseURL) ? '' : formatApiHost(baseURL, appendApiVersion)
+  }
+
+  // Endpoint-driven formatting
+  if (endpointType === ENDPOINT_TYPE.OLLAMA_CHAT || endpointType === ENDPOINT_TYPE.OLLAMA_GENERATE) {
+    return formatOllamaApiHost(baseURL)
+  }
+  if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
+    return formatApiHost(baseURL, appendApiVersion, 'v1beta')
+  }
+
+  // Provider-driven formatting (for providers without endpoint type info)
+  if (isOllamaProvider(provider)) return formatOllamaApiHost(baseURL)
+  if (isGeminiProvider(provider)) return formatApiHost(baseURL, appendApiVersion, 'v1beta')
+
+  // Providers that don't append API version
+  const noVersionProviders = ['copilot', CHERRYAI_PROVIDER_ID, 'perplexity', 'newapi', 'new-api', 'azure-openai']
+  if (noVersionProviders.includes(provider.id) || noVersionProviders.includes(provider.presetProviderId ?? '')) {
+    return formatApiHost(baseURL, false)
+  }
+
+  return formatApiHost(baseURL, appendApiVersion)
+}
+
+/**
+ * Image-endpoint origin for AIGC transports that hang off the chat host: strip the
+ * `/compatible-mode/v1` suffix so `https://maas.qwencloudapi.com/compatible-mode/v1/`
+ * yields `https://maas.qwencloudapi.com` (chat/custom hosts track the user config).
+ */
+export function deriveImageBaseURL(provider: Provider): string {
+  const baseURL = formatBaseURL(
+    getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS),
+    provider,
+    ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  )
+  const normalized = withoutTrailingSlash(baseURL) ?? baseURL
+  const compatSuffix = '/compatible-mode/v1'
+  return normalized.endsWith(compatSuffix) ? normalized.slice(0, -compatSuffix.length) : normalized
 }

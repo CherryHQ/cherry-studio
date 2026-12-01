@@ -19,7 +19,8 @@ const {
   discardImageResultsMock,
   getByProviderIdMock,
   getByKeyMock,
-  recordInvocationMock
+  recordInvocationMock,
+  createAiUsageCaptureContextMock
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
   readMock: vi.fn(),
@@ -34,7 +35,8 @@ const {
   discardImageResultsMock: vi.fn(),
   getByProviderIdMock: vi.fn(),
   getByKeyMock: vi.fn(),
-  recordInvocationMock: vi.fn()
+  recordInvocationMock: vi.fn(),
+  createAiUsageCaptureContextMock: vi.fn((input: Record<string, unknown>) => ({ ...input, pricingSnapshot: null }))
 }))
 
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
@@ -61,7 +63,7 @@ vi.mock('@main/data/services/AiUsageRecordService', () => ({
   aiUsageRecordService: { recordInvocation: recordInvocationMock }
 }))
 vi.mock('@main/ai/utils/usageCapture', () => ({
-  createAiUsageCaptureContext: (input: Record<string, unknown>) => ({ ...input, pricingSnapshot: null })
+  createAiUsageCaptureContext: createAiUsageCaptureContextMock
 }))
 
 const { imageGenerationJobHandler } = await import('../imageGenerationJobHandler')
@@ -179,5 +181,39 @@ describe('imageGenerationJobHandler.execute (PR-2)', () => {
 
     await expect(imageGenerationJobHandler.execute(createCtx({ signal: controller.signal }))).rejects.toThrow(/abort/i)
     expect(discardImageResultsMock).toHaveBeenCalledWith([expect.objectContaining({ id: 'staged-1' })])
+  })
+
+  it('forwards provider billing and billingModelId into usage capture context', async () => {
+    const billing = { kind: 'multiplier', multiplier: 2 }
+    getByProviderIdMock.mockReturnValue({
+      id: 'ppio',
+      name: 'PPIO',
+      settings: { billing },
+      reportsActualCost: false
+    })
+    getByKeyMock.mockReturnValue({
+      id: 'ppio::qwen-image',
+      apiModelId: 'qwen-image-wire',
+      name: 'Qwen Image'
+    })
+    submitMock.mockResolvedValue({ kind: 'completed', imageUrls: ['https://cdn.example.com/out.png'] })
+
+    await imageGenerationJobHandler.execute(createCtx({ input: { ...createCtx().input, modelId: 'qwen-image-wire' } }))
+
+    expect(createAiUsageCaptureContextMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelId: 'qwen-image-wire',
+        billing,
+        billingModelId: 'qwen-image'
+      })
+    )
+    expect(recordInvocationMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        context: expect.objectContaining({
+          billing,
+          billingModelId: 'qwen-image'
+        })
+      })
+    )
   })
 })

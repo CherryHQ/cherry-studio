@@ -110,4 +110,26 @@ describe('image option encoding responsibilities', () => {
       dropped: ['negativePrompt']
     })
   })
+
+  it('normalizes legacy ASPECT_W_H ratios for Google imageConfig while dropping auto', () => {
+    const params = { aspectRatio: 'ASPECT_1_1' } as unknown as ParamValues
+    const { vendorBag } = splitParamValues(params)
+    const result = buildVendorProviderOptions(
+      resolveProviderOptionsKey('google'),
+      params,
+      resolveWireRegistration('google', 'gemini-3-pro-image-preview'),
+      vendorBag
+    )
+    expect(result).toEqual({ google: { imageConfig: { aspectRatio: '1:1' } } })
+
+    const autoParams: ParamValues = { aspectRatio: 'auto' }
+    expect(
+      buildVendorProviderOptions(
+        resolveProviderOptionsKey('google'),
+        autoParams,
+        resolveWireRegistration('google', 'gemini-3-pro-image-preview'),
+        splitParamValues(autoParams).vendorBag
+      )
+    ).toEqual({})
+  })
 })

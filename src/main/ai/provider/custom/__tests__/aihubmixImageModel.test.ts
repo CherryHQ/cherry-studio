@@ -29,9 +29,10 @@ function options(overrides: Partial<ImageModelV3CallOptions> = {}): ImageModelV3
 function model(
   modelId: string,
   operation: ImageGenerationMode,
-  response: unknown = { data: [{ url: 'https://images.example/output.png' }] }
+  response: unknown = { data: [{ url: 'https://images.example/output.png' }] },
+  descriptor?: { id: string; endpoint: string; isSync: boolean }
 ) {
-  const binding = resolveAihubmixImageBinding(modelId, operation, undefined)
+  const binding = resolveAihubmixImageBinding(modelId, operation, descriptor)
   if (binding.kind === 'unavailable') throw new Error(binding.message)
   const requests: Request[] = []
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
@@ -214,6 +215,19 @@ describe('bound AiHubMix image models', () => {
     await expect(image.doGenerate(options())).rejects.toMatchObject({
       code: 'REMOTE_ERROR',
       message: 'account balance exhausted'
+    })
+  })
+
+  it('converts canonical WxH sizes to W*H for Qianfan qwen-image predictions', async () => {
+    const { image, requests } = model('qwen-image', 'generate', undefined, {
+      id: 'qwen-image',
+      endpoint: '/v1/models/qianfan/qwen-image/predictions',
+      isSync: true
+    })
+    await image.doGenerate(options({ size: '1024x1024' }))
+    expect(requests[0].url).toBe('https://aihubmix.com/v1/models/qianfan/qwen-image/predictions')
+    expect(await requests[0].json()).toEqual({
+      input: { prompt: 'a fox', n: 1, size: '1024*1024' }
     })
   })
 })

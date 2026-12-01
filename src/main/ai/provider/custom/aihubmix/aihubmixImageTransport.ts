@@ -145,7 +145,7 @@ class AihubmixImageTransport implements ImmediateImageGenerationTransport<Aihubm
       ...(images.length > 0 && { images }),
       n: numImages
     }
-    if (size !== undefined) body.size = size
+    if (size !== undefined) body.size = size.replace(/x/i, '*')
     if (input.paramValues.seed !== undefined) body.seed = input.paramValues.seed
     if (bag.negativePrompt) body.negative_prompt = bag.negativePrompt
     if (bag.addWatermark !== undefined) body.watermark = bag.addWatermark

@@ -17,6 +17,7 @@ import type { JSONValue } from 'ai'
 import * as z from 'zod'
 
 import { IMAGE_PARAM_CATALOG, type ParamValues } from '@cherrystudio/provider-registry'
+import { normalizeAspectRatio } from '@shared/ai/imageSize'
 import type { CanonicalParamKey } from '@shared/data/types/model'
 
 import type { AppProviderId, KnownAppProviderId } from '../../../types'
@@ -167,7 +168,8 @@ export const DOUBAO_WIRE_PROFILE: WireProfile = {
 /** Google consumes canonical ratios; only explicit `auto` omits the field. */
 const aspectRatioImageConfigRule: WireRule = {
   contribute: (v): Record<string, JSONValue> => {
-    const aspectRatio = IMAGE_PARAM_CATALOG.aspectRatio.schema.unwrap().parse(v)
+    const normalized = typeof v === 'string' ? (normalizeAspectRatio(v) ?? v) : v
+    const aspectRatio = IMAGE_PARAM_CATALOG.aspectRatio.schema.unwrap().parse(normalized)
     return aspectRatio === 'auto' ? {} : { imageConfig: { aspectRatio } }
   }
 }

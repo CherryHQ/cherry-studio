@@ -20,23 +20,9 @@ import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding
 import type { EndpointType, Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import {
-  formatApiHost,
-  formatOllamaApiHost,
-  isBareVertexApiHost,
-  isWithTrailingSharp,
-  withoutTrailingApiVersion,
-  withoutTrailingSlash
-} from '@shared/utils/api'
+import { formatApiHost, isWithTrailingSharp, withoutTrailingApiVersion } from '@shared/utils/api'
 import { isGenerateImageModel } from '@shared/utils/model'
-import {
-  isAzureOpenAIProvider,
-  isGeminiProvider,
-  isOllamaProvider,
-  isVertexProvider,
-  matchesPreset,
-  resolveEndpointDialect
-} from '@shared/utils/provider'
+import { isAzureOpenAIProvider, isOllamaProvider, matchesPreset, resolveEndpointDialect } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import type { ProviderConfig } from '../types'
@@ -59,7 +45,13 @@ import { normalizeComfyuiBaseUrl } from './custom/comfyui/comfyuiHttp'
 import { appendDashScopeWebExtractor } from './custom/dashscope/dashscopeWebExtractor'
 import { resolveDmxapiImageBinding } from './custom/dmxapi/dmxapiImageRouting'
 import type { NativeImageTarget } from './custom/imageTransportRegistry'
-import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint } from './endpoint'
+import {
+  deriveImageBaseURL,
+  formatBaseURL,
+  resolveAiSdkProviderId,
+  type ResolvedEndpoint,
+  resolveEffectiveEndpoint
+} from './endpoint'
 import { buildGrokCliRequestHeaders, rewriteGrokCliResponsesBody } from './grokCli'
 import { transformLmStudioRequestBody } from './lmstudio'
 import { isVertexMaasModelId, normalizeVertexCredentials } from './vertex'
@@ -100,40 +92,6 @@ export interface ResolvedProviderAiSdkConfig {
   credentialReceipt: ServingCredentialReceipt
 }
 
-/** Applies endpoint-/provider-specific formatting (API version, Ollama/Gemini paths). */
-function formatBaseURL(baseURL: string, provider: Provider, endpointType?: EndpointType): string {
-  if (!baseURL) return ''
-
-  const appendApiVersion = !isWithTrailingSharp(baseURL)
-
-  // Preserve the v1 Vertex contract before generic endpoint formatting:
-  // official bare hosts are SDK-derived, while every explicit override keeps
-  // its host/port/path and receives Vertex's default /v1 when needed.
-  if (isVertexProvider(provider)) {
-    return isBareVertexApiHost(baseURL) ? '' : formatApiHost(baseURL, appendApiVersion)
-  }
-
-  // Endpoint-driven formatting
-  if (endpointType === ENDPOINT_TYPE.OLLAMA_CHAT || endpointType === ENDPOINT_TYPE.OLLAMA_GENERATE) {
-    return formatOllamaApiHost(baseURL)
-  }
-  if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
-    return formatApiHost(baseURL, appendApiVersion, 'v1beta')
-  }
-
-  // Provider-driven formatting (for providers without endpoint type info)
-  if (isOllamaProvider(provider)) return formatOllamaApiHost(baseURL)
-  if (isGeminiProvider(provider)) return formatApiHost(baseURL, appendApiVersion, 'v1beta')
-
-  // Providers that don't append API version
-  const noVersionProviders = ['copilot', CHERRYAI_PROVIDER_ID, 'perplexity', 'newapi', 'new-api', 'azure-openai']
-  if (noVersionProviders.includes(provider.id) || noVersionProviders.includes(provider.presetProviderId ?? '')) {
-    return formatApiHost(baseURL, false)
-  }
-
-  return formatApiHost(baseURL, appendApiVersion)
-}
-
 /** Presets whose IMAGE models route to the extension provider's own transport (see the builder). */
 const IMAGE_EXTENSION_PRESETS = [
   SystemProviderIds.modelscope,
@@ -144,22 +102,6 @@ const IMAGE_EXTENSION_PRESETS = [
   SystemProviderIds.tokenhub,
   SystemProviderIds.qwencloud
 ] as const
-
-/**
- * Image-endpoint origin for AIGC transports that hang off the chat host: strip the
- * `/compatible-mode/v1` suffix so `https://maas.qwencloudapi.com/compatible-mode/v1/`
- * yields `https://maas.qwencloudapi.com` (chat/custom hosts track the user config).
- */
-function deriveImageBaseURL(provider: Provider): string {
-  const baseURL = formatBaseURL(
-    getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS),
-    provider,
-    ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
-  )
-  const normalized = withoutTrailingSlash(baseURL) ?? baseURL
-  const compatSuffix = '/compatible-mode/v1'
-  return normalized.endsWith(compatSuffix) ? normalized.slice(0, -compatSuffix.length) : normalized
-}
 
 // ── SDK Config Building ──
 

@@ -10,8 +10,10 @@ import type { JobHandler } from '@main/core/job/types'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { parseUniqueModelId } from '@shared/data/types/model'
+import { getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 
 import { resolveProviderAiSdkConfig } from '../../config'
+import { resolveEffectiveEndpoint } from '../../endpoint'
 import { imageConnectionKey } from '../../imageConnection'
 import { warnUnsupportedTransportInputs } from '../imageGenerationModel'
 import type { ImageGenerationSubmitInput } from '../imageTransport'
@@ -51,6 +53,10 @@ export const imageGenerationJobHandler: JobHandler<ImageGenerationJobPayload> = 
       modelId: input.modelId,
       modelName: model.name,
       pricing: model.pricing,
+      billing:
+        provider.settings.billing ??
+        getDefaultProviderBilling(provider, model, resolveEffectiveEndpoint(provider, model).baseUrl),
+      billingModelId: modelId,
       trustProviderReportedCost: provider.reportsActualCost,
       reportedCostCurrency: provider.reportedCostCurrency,
       credentialReceipt,
