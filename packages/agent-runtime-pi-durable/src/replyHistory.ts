@@ -30,16 +30,14 @@ export interface ReadDurableReplyOptions {
   readonly offeredToolNamesOverride?: (entry: EntryRecord) => readonly string[] | undefined
 }
 
-function visibleAssistantText(message: Extract<NonNullable<EntryRecord['model']>[number], { role: 'assistant' }>): string {
+function visibleAssistantText(
+  message: Extract<NonNullable<EntryRecord['model']>[number], { role: 'assistant' }>
+): string {
   if (typeof message.content === 'string') return message.content
   return message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n')
 }
 
-async function readOfferedToolsAt(
-  storage: Storage,
-  id: ConversationId,
-  answerId: EntryId
-): Promise<readonly string[]> {
+async function readOfferedToolsAt(storage: Storage, id: ConversationId, answerId: EntryId): Promise<readonly string[]> {
   const ctx = BACKGROUND_CONTEXT
   const head = await storage.findLatestHeadMarker(id, answerId, ctx)
   const range: EntryRecord[] = []

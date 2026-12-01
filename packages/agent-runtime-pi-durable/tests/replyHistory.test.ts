@@ -1,5 +1,12 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
-import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from '@earendil-works/pi-ai'
+import {
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+  fauxThinking,
+  fauxToolCall
+} from '@earendil-works/pi-ai'
 import { createInitialSystemMessage } from '@earendil-works/pi-ai/utils/transcript'
 import {
   CompactionEntry,
@@ -164,13 +171,31 @@ it('resolves inherited historical tool offers, disables tools on later turns, an
     const thread = { backendId: runtimeId<'backend'>('store'), id: runtimeId<'thread'>(String(root.id)) }
 
     const input1 = runtimeId<'input'>('turn-1')
-    expect((await (await root.submit({ type: 'input', content: 'run 1', requestId: input1, whenBusy: 'reject' }, ctx)).wait(ctx)).status).toBe('done')
+    expect(
+      (
+        await (
+          await root.submit({ type: 'input', content: 'run 1', requestId: input1, whenBusy: 'reject' }, ctx)
+        ).wait(ctx)
+      ).status
+    ).toBe('done')
 
     const input2 = runtimeId<'input'>('turn-2')
-    expect((await (await root.submit({ type: 'input', content: 'run 2', requestId: input2, whenBusy: 'reject' }, ctx)).wait(ctx)).status).toBe('done')
+    expect(
+      (
+        await (
+          await root.submit({ type: 'input', content: 'run 2', requestId: input2, whenBusy: 'reject' }, ctx)
+        ).wait(ctx)
+      ).status
+    ).toBe('done')
 
     const input3 = runtimeId<'input'>('turn-3')
-    expect((await (await root.submit({ type: 'input', content: 'run 3', requestId: input3, whenBusy: 'reject' }, ctx)).wait(ctx)).status).toBe('done')
+    expect(
+      (
+        await (
+          await root.submit({ type: 'input', content: 'run 3', requestId: input3, whenBusy: 'reject' }, ctx)
+        ).wait(ctx)
+      ).status
+    ).toBe('done')
 
     // Disable bash and force a compaction boundary before Turn 4
     await root.configure({ tools: [readTool] }, ctx)
@@ -181,7 +206,13 @@ it('resolves inherited historical tool offers, disables tools on later turns, an
       })
     }, ctx)
     const input4 = runtimeId<'input'>('turn-4')
-    expect((await (await root.submit({ type: 'input', content: 'run 4', requestId: input4, whenBusy: 'reject' }, ctx)).wait(ctx)).status).toBe('done')
+    expect(
+      (
+        await (
+          await root.submit({ type: 'input', content: 'run 4', requestId: input4, whenBusy: 'reject' }, ctx)
+        ).wait(ctx)
+      ).status
+    ).toBe('done')
 
     const reply1 = await readDurableReply(storage, thread, [{ inputId: input1 }])
     expect(reply1?.replyEvidence).toMatchObject({
@@ -282,13 +313,15 @@ it('uses effective post-beforeRequest tool declarations via runtime.readReply', 
     try {
       const inputId = runtimeId<'input'>('hook-input')
       const settled = new Promise<void>((resolve, reject) => {
-        void handle.observe((event) => {
-          if (event.type === 'input.changed' && event.input.inputId === inputId && event.input.outcome) {
-            resolve()
-          }
-        }).then((res) => {
-          if (res.status !== 'confirmed') reject(new Error(res.error.message))
-        })
+        void handle
+          .observe((event) => {
+            if (event.type === 'input.changed' && event.input.inputId === inputId && event.input.outcome) {
+              resolve()
+            }
+          })
+          .then((res) => {
+            if (res.status !== 'confirmed') reject(new Error(res.error.message))
+          })
       })
       const submitted = await handle.input.steer.submit({ inputId, text: 'hello' })
       expect(submitted.status).toBe('acknowledged')

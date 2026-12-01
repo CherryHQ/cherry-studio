@@ -267,11 +267,7 @@ export async function createPiDurableRuntime(
     }
   }
   const observedOffers = new Map<string, readonly string[]>()
-  const recordObservedOffer = (
-    sessionId: string | undefined,
-    message: AssistantMessage,
-    tools: readonly string[]
-  ) => {
+  const recordObservedOffer = (sessionId: string | undefined, message: AssistantMessage, tools: readonly string[]) => {
     const key = offeredToolsKey(sessionId, message)
     observedOffers.delete(key)
     observedOffers.set(key, tools)

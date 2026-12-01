@@ -48,9 +48,9 @@ describe('CherryTextMetaSchema', () => {
     expect(CherryTextMetaSchema.safeParse({ references: 'not-an-array' }).success).toBe(false)
   })
   it('accepts toolExecutionNotice when set to no-tool-executed and rejects arbitrary strings', () => {
-    expect(CherryTextMetaSchema.safeParse({ toolExecutionNotice: TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED }).success).toBe(
-      true
-    )
+    expect(
+      CherryTextMetaSchema.safeParse({ toolExecutionNotice: TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED }).success
+    ).toBe(true)
     expect(CherryTextMetaSchema.safeParse({ toolExecutionNotice: 'executed' }).success).toBe(false)
     expect(CherryTextMetaSchema.safeParse({ toolExecutionNotice: 42 }).success).toBe(false)
   })

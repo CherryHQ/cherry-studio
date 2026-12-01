@@ -2,7 +2,8 @@ import type { DurableReplyEvidence } from '@cherrystudio/agent-runtime-pi-durabl
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta, TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED, withCherryMeta } from '@shared/data/types/uiParts'
 
-const CHERRY_DELIVERY_CONTENT_RE = /<<<CHERRY_SESSION_CONTENT boundary="([^"]+)">>>([\s\S]*?)<<<END_CHERRY_SESSION_CONTENT boundary="\1">>>/g
+const CHERRY_DELIVERY_CONTENT_RE =
+  /<<<CHERRY_SESSION_CONTENT boundary="([^"]+)">>>([\s\S]*?)<<<END_CHERRY_SESSION_CONTENT boundary="\1">>>/g
 const SYSTEM_REMINDER_USER_RE =
   /<system-reminder>\nThe user sent the following message:\n([\s\S]*?)\nThis message arrived while you were already working\.[\s\S]*?<\/system-reminder>/g
 

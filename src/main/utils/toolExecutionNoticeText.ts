@@ -5,7 +5,8 @@ import { readCherryMeta, TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED } from '@shared/
 export function hasNoToolExecutedNotice(parts: readonly CherryMessagePart[] | undefined): boolean {
   return (
     parts?.some(
-      (part) => part.type === 'text' && readCherryMeta(part)?.toolExecutionNotice === TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED
+      (part) =>
+        part.type === 'text' && readCherryMeta(part)?.toolExecutionNotice === TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED
     ) ?? false
   )
 }

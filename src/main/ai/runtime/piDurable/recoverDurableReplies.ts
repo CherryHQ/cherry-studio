@@ -180,10 +180,8 @@ export async function recoverDurableReplies(
               })
             }
             const sources = (history?.messages ?? []).map((source) => {
-              const projected = projectRuntimeMessage(
-                source,
-                source.parts as CherryUIMessage['parts'],
-                (message) => metadata.decorate(message)
+              const projected = projectRuntimeMessage(source, source.parts as CherryUIMessage['parts'], (message) =>
+                metadata.decorate(message)
               )
               if (applyNotice && source.id === history?.replyEvidence?.answerSourceId) {
                 const decorated = applyNoToolExecutedNoticeToParts(projected.parts)

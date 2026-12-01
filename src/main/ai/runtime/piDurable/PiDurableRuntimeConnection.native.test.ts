@@ -78,9 +78,9 @@ import { MessageProjectionService } from '@renderer/services/aiTransport/Message
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { McpServerSchema } from '@shared/data/types/mcpServer'
+import type { CherryMessagePart } from '@shared/data/types/message'
 import { ENDPOINT_TYPE, ModelSchema } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
-import type { CherryMessagePart } from '@shared/data/types/message'
 import type { SpanEntity } from '@shared/data/types/trace'
 import {
   readCherryMeta,

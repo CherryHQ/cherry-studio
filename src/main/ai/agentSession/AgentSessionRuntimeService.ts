@@ -3736,7 +3736,15 @@ export class AgentSessionRuntimeService extends BaseService {
     ) {
       return (async () => {
         try {
-          await this.maybeApplyNoToolExecutedNotice(entry, connection, turn.projection, turn.runId, turn.taskIds, true, turn)
+          await this.maybeApplyNoToolExecutedNotice(
+            entry,
+            connection,
+            turn.projection,
+            turn.runId,
+            turn.taskIds,
+            true,
+            turn
+          )
         } catch (error) {
           logger.warn('Failed to evaluate tool execution notice at turn completion', {
             sessionId: entry.sessionId,
@@ -4624,7 +4632,11 @@ export class AgentSessionRuntimeService extends BaseService {
     projection: RootMessageProjection | undefined,
     replyId: string
   ): boolean {
-    if (entry.agentType !== 'pi-durable' || typeof connection?.readReplyEvidence !== 'function' || !connection.contextId)
+    if (
+      entry.agentType !== 'pi-durable' ||
+      typeof connection?.readReplyEvidence !== 'function' ||
+      !connection.contextId
+    )
       return false
     const parts = projection?.parts(replyId) ?? this.readReplyPartsFallback(entry.sessionId, replyId)
     return hasTextFormJsonCandidate(parts)
@@ -4639,24 +4651,24 @@ export class AgentSessionRuntimeService extends BaseService {
     publishLive: boolean,
     turn?: AgentSessionRun
   ): Promise<boolean> {
-    if (
-      entry.agentType !== 'pi-durable' ||
-      !connection?.readReplyEvidence ||
-      !connection.contextId ||
-      !inputIds.length
-    )
+    if (entry.agentType !== 'pi-durable' || !connection?.readReplyEvidence || !connection.contextId || !inputIds.length)
       return false
     const evidence = await connection.readReplyEvidence(connection.contextId, inputIds)
     if (!evidence || !this.isCurrentEntry(entry)) return false
     const userTexts = this.readProductUserTexts(entry.sessionId, inputIds, evidence.userTexts)
     if (!shouldEmitNoToolExecutedNotice({ ...evidence, userTexts })) return false
     const proj = projection ?? this.rootProjection(entry, connection.contextId)
-    const applied = proj.applyToolExecutionNotice(replyId, evidence.answerSourceId, TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED)
+    const applied = proj.applyToolExecutionNotice(
+      replyId,
+      evidence.answerSourceId,
+      TOOL_EXECUTION_NOTICE_NO_TOOL_EXECUTED
+    )
     if (!applied?.changed) return false
     if (publishLive) {
       if (turn && !entry.persistedMessageIds?.has(replyId)) {
         turn.projection ??= proj
-        if (turn.controller?.message && this.isTurnLive(entry, turn)) this.publishTurnMessage(entry, turn, applied.entries)
+        if (turn.controller?.message && this.isTurnLive(entry, turn))
+          this.publishTurnMessage(entry, turn, applied.entries)
         else this.saveCompletedParts(entry, turn, applied.entries)
       } else {
         this.publishRootMessage(entry, proj, replyId, applied.entries)

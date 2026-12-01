@@ -1838,13 +1838,21 @@ it('applies toolExecutionNotice when Stop races a completed Durable run', async 
     pauseRuntimeTurn: () => false
   })
   const answerText = '{"name":"bash","arguments":{"command":"pwd"}}\n/work'
-  const f = await fixture(async () => {}, true, 'pi-durable', 0, () => {}, true, async () => ({
-    answerSourceId: 'native',
-    offeredToolNames: ['bash'],
-    hasToolActivity: false,
-    finalAnswerText: answerText,
-    userTexts: ['Run pwd']
-  }))
+  const f = await fixture(
+    async () => {},
+    true,
+    'pi-durable',
+    0,
+    () => {},
+    true,
+    async () => ({
+      answerSourceId: 'native',
+      offeredToolNames: ['bash'],
+      hasToolActivity: false,
+      finalAnswerText: answerText,
+      userTexts: ['Run pwd']
+    })
+  )
   const terminals: Array<{ status: string; boundary: string }> = []
   f.service.onTurnTerminal((event) => {
     if (event.assistantMessageId === f.reply.id) terminals.push({ status: event.status, boundary: event.boundary })
@@ -1888,13 +1896,21 @@ it('holds delivery settlement for a followed completed reply and decorates it on
     }
   })
   const answerText = '```json\n{"name":"bash","arguments":{"command":"echo hi"}}\n```\nhi'
-  const f = await fixture(undefined, false, 'pi-durable', 0, () => {}, true, async () => ({
-    answerSourceId: 'first',
-    offeredToolNames: ['bash'],
-    hasToolActivity: false,
-    finalAnswerText: answerText,
-    userTexts: ['Run echo hi']
-  }))
+  const f = await fixture(
+    undefined,
+    false,
+    'pi-durable',
+    0,
+    () => {},
+    true,
+    async () => ({
+      answerSourceId: 'first',
+      offeredToolNames: ['bash'],
+      hasToolActivity: false,
+      finalAnswerText: answerText,
+      userTexts: ['Run echo hi']
+    })
+  )
   const terminals: Array<{ status: string; boundary: string }> = []
   f.service.onTurnTerminal((event) => {
     if (event.assistantMessageId === f.reply.id) terminals.push({ status: event.status, boundary: event.boundary })
@@ -1931,13 +1947,21 @@ it('holds delivery settlement for a followed completed reply and decorates it on
 
 it('applies toolExecutionNotice during native-run-complete before subsequent turn events proceed', async () => {
   const answerText = '{"name":"bash","arguments":{"command":"ls"}}'
-  const f = await fixture(undefined, false, 'pi-durable', 0, () => {}, true, async () => ({
-    answerSourceId: 'first',
-    offeredToolNames: ['bash'],
-    hasToolActivity: false,
-    finalAnswerText: answerText,
-    userTexts: ['List files']
-  }))
+  const f = await fixture(
+    undefined,
+    false,
+    'pi-durable',
+    0,
+    () => {},
+    true,
+    async () => ({
+      answerSourceId: 'first',
+      offeredToolNames: ['bash'],
+      hasToolActivity: false,
+      finalAnswerText: answerText,
+      userTexts: ['List files']
+    })
+  )
   await vi.waitFor(() => expect(f.connections.sent).toHaveLength(1))
   await f.project([text('first', answerText)])
 
