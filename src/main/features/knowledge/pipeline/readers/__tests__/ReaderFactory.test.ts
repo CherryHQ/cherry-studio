@@ -17,6 +17,7 @@ const readerSpies = vi.hoisted(() => ({
   csv: vi.fn(async (filePath: string) => [{ metadata: { reader: 'csv', filePath } }]),
   html: vi.fn(async (filePath: string) => [{ metadata: { reader: 'html', filePath } }]),
   json: vi.fn(async (filePath: string) => [{ metadata: { reader: 'json', filePath } }]),
+  markdown: vi.fn(async (filePath: string) => [{ metadata: { reader: 'markdown', filePath } }]),
   pdf: vi.fn(async (filePath: string) => [{ metadata: { reader: 'pdf', filePath } }]),
   text: vi.fn(async (filePath: string) => [{ metadata: { reader: 'text', filePath } }])
 }))
@@ -75,6 +76,12 @@ vi.mock('@vectorstores/readers/html', () => ({
 vi.mock('@vectorstores/readers/json', () => ({
   JSONReader: class {
     loadData = readerSpies.json
+  }
+}))
+
+vi.mock('@vectorstores/readers/markdown', () => ({
+  MarkdownReader: class {
+    loadData = readerSpies.markdown
   }
 }))
 
