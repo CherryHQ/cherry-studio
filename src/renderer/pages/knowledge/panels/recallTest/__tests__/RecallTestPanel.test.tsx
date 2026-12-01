@@ -1,5 +1,6 @@
 import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -209,6 +210,32 @@ describe('RecallTestPanel', () => {
     expect(screen.getByText('向量数据库选型对比')).toBeInTheDocument()
     expect(screen.queryByText('其他知识库查询')).not.toBeInTheDocument()
   })
+
+  it.each(['{Enter}', '[Space]'])(
+    'returns keyboard focus to the query after selecting history with %s',
+    async (key) => {
+      mockCache.initial = { 'base-1': ['saved query'] }
+      const user = userEvent.setup()
+      render(<RecallTestPanel baseId="base-1" />)
+
+      const input = screen.getByPlaceholderText('输入测试 Query...')
+      await user.type(input, 'draft')
+      await user.tab()
+      await user.tab()
+      expect(screen.getByRole('button', { name: 'saved query' })).toHaveFocus()
+      await user.keyboard(key)
+
+      expect(input).toHaveValue('saved query')
+      expect(input).toHaveFocus()
+      expect(screen.queryByRole('button', { name: 'saved query' })).not.toBeInTheDocument()
+      expect(mockIpcRequest).not.toHaveBeenCalled()
+      await user.keyboard(' updated{Enter}')
+      expect(mockIpcRequest).toHaveBeenCalledExactlyOnceWith('knowledge.search', {
+        baseId: 'base-1',
+        query: 'saved query updated'
+      })
+    }
+  )
 
   it('keeps search history open when clicking the focused input again', () => {
     render(<RecallTestPanel baseId="base-1" />)
