@@ -64,6 +64,7 @@ import { ConversationImportService } from '@main/services/conversationImport/Con
 import { ConversationNavigationService } from '@main/services/ConversationNavigationService'
 import { ConversationNotificationService } from '@main/services/ConversationNotificationService'
 import { DeepSeekHarnessService } from '@main/services/deepSeekHarness'
+import { DesktopRegionService } from '@main/services/DesktopRegionService'
 import { DoctorAgentService, DoctorService } from '@main/services/diagnostics'
 import { ErrorReportingService } from '@main/services/errorReporting'
 import {
@@ -94,6 +95,7 @@ import { PythonService } from '@main/services/PythonService'
 import { QuickAssistantService } from '@main/services/QuickAssistantService'
 import { AttachmentPresenceService, RemoteAccessService } from '@main/services/remoteAccess'
 import { RuntimeQuitConfirmationService } from '@main/services/RuntimeQuitConfirmationService'
+import { SandboxService } from '@main/services/SandboxService'
 import { ScreenshotOverlayService } from '@main/services/screenshot'
 import { ScreenshotChatService } from '@main/services/ScreenshotChatService'
 import { SelectionAgentWindowService } from '@main/services/selection/SelectionAgentWindowService'
@@ -156,6 +158,7 @@ export const services = {
   CommandService,
   ConversationNavigationService,
   CitationPreviewService,
+  DesktopRegionService,
   CherryCloudService,
   CherryCloudNotificationService,
   DeepSeekHarnessService,
@@ -195,6 +198,7 @@ export const services = {
   DoctorAgentService,
   LogRetentionService,
   PythonService,
+  SandboxService,
   TrayService,
   WebSearchService,
   WebviewService,

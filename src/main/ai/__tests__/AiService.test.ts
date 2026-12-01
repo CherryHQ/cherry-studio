@@ -24,6 +24,7 @@ import type * as HandoffNoteModule from '../messages/handoffNote'
 import type * as ImageTransportRegistryModule from '../provider/custom/imageTransportRegistry'
 import type * as ListModelsModule from '../provider/listModels'
 import type { createRetryableWrap } from '../runtime/aiSdk/retry/createRetryableWrap'
+import type { readRetryPolicy } from '../runtime/aiSdk/retry/retryPolicy'
 import type { AiStreamRequest } from '../types/requests'
 import type * as CustomFetchModule from '../utils/customFetch'
 import { makeModel } from './fixtures/model'
@@ -61,7 +62,7 @@ const mockBuildApiKeyFallbackModels = vi.fn((options?: unknown) => {
   void options
   return [] as unknown[]
 })
-const mockReadRetryPolicy = vi.fn(() => ({
+const mockReadRetryPolicy = vi.fn<typeof readRetryPolicy>(() => ({
   enabled: true,
   maxAttempts: 3,
   backoffEnabled: true,
@@ -254,7 +255,8 @@ vi.mock('../runtime/aiSdk/retry/buildApiKeyFallbackModels', () => ({
   buildApiKeyFallbackModels: (options: unknown) => mockBuildApiKeyFallbackModels(options)
 }))
 
-vi.mock('../runtime/aiSdk/retry/retryPolicy', () => ({
+vi.mock(import('../runtime/aiSdk/retry/retryPolicy'), async (importOriginal) => ({
+  ...(await importOriginal()),
   readRetryPolicy: () => mockReadRetryPolicy()
 }))
 
@@ -1361,7 +1363,7 @@ describe('AiService', () => {
       webSearch: true,
       tools: [{ type: 'web_search' }]
     }
-    const defaults = { imageResolution: '1K', outputFormat: 'jpeg', background: 'auto', addWatermark: true }
+    const defaults = { imageResolution: '1K', outputFormat: 'jpeg', background: 'auto', addWatermark: false }
 
     function setup(providerId: string, modelId = target, presetProviderId?: string) {
       const service = createService()
@@ -1406,11 +1408,11 @@ describe('AiService', () => {
         expect(mockGenerateImage).toHaveBeenCalledTimes(1)
         expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({
           n: 1,
-          providerOptions: { bytedance: { size: '1K', watermark: true, background: 'auto', outputFormat: 'jpeg' } }
+          providerOptions: { bytedance: { size: '1K', watermark: false, background: 'auto', outputFormat: 'jpeg' } }
         })
         expect(mockGenerateImage.mock.calls[0][2].providerOptions.bytedance).toEqual({
           size: '1K',
-          watermark: true,
+          watermark: false,
           background: 'auto',
           outputFormat: 'jpeg'
         })
@@ -1427,7 +1429,7 @@ describe('AiService', () => {
       } else {
         expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({
           n: 1,
-          providerOptions: { bytedance: { size: '1K', watermark: true } }
+          providerOptions: { bytedance: { size: '1K', watermark: false } }
         })
       }
     })
