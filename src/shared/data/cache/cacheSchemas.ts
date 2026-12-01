@@ -654,6 +654,8 @@ export type MainPersistCacheSchema = {
   // windowBoundsTracker is the sole writer and controls which keys appear.
   'window.bounds': Record<string, CacheValueTypes.WindowBoundsState>
   'local_agent.session_overrides': Record<string, LocalAgentSessionOverrides>
+  // Positive-only startup prewarm list: Agent IDs previously observed returning `available` subscription quota.
+  'local_agent.subscription_usage.prewarm_agents': Record<string, number>
 }
 
 export const DefaultMainPersistCache: MainPersistCacheSchema = {
@@ -665,7 +667,8 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'cherryin.models.last_attempt_at': null,
   'internal.persist_probe': 0,
   'window.bounds': {},
-  'local_agent.session_overrides': {}
+  'local_agent.session_overrides': {},
+  'local_agent.subscription_usage.prewarm_agents': {}
 }
 
 // ============================================================================

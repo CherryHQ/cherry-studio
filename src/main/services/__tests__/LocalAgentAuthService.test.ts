@@ -10,11 +10,15 @@ import type { RuntimeLoginHost } from '@cherrystudio/agent-runtime'
 import { cursorLoginMethod } from '@cherrystudio/agent-runtime-cursor/cli'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import type { AgentSessionTurnTerminalEvent } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 const mocks = vi.hoisted(() => ({
   send: vi.fn(),
+  broadcast: vi.fn(),
+  cachePersist: new Map<string, unknown>(),
+  turnListeners: new Set<(event: AgentSessionTurnTerminalEvent) => void>(),
   authenticateCursor: vi.fn(),
   readCursorAccount: vi.fn(),
   readCursorQuota: vi.fn(),
@@ -37,10 +41,20 @@ vi.mock('electron', () => ({
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
-    IpcApiService: { send: mocks.send },
+    CacheService: {
+      getPersist: vi.fn((key: string) => mocks.cachePersist.get(key)),
+      setPersist: vi.fn((key: string, value: unknown) => {
+        mocks.cachePersist.set(key, value)
+      })
+    },
+    IpcApiService: { send: mocks.send, broadcast: mocks.broadcast },
     AgentSessionRuntimeService: {
       getConnectedLocalRuntime: vi.fn(),
-      getLocalSessionView: vi.fn(() => ({ info: null }))
+      getLocalSessionView: vi.fn(() => ({ info: null })),
+      onTurnTerminal: vi.fn((listener: (event: AgentSessionTurnTerminalEvent) => void) => {
+        mocks.turnListeners.add(listener)
+        return { dispose: () => mocks.turnListeners.delete(listener) }
+      })
     }
   })
 })
@@ -425,5 +439,212 @@ describe('subscription usage caching and backoff', () => {
     mocks.readCursorQuota.mockResolvedValueOnce(snapshot)
     await expect(quotaService.readSubscriptionUsage(agent.id)).resolves.toEqual(snapshot)
     expect(mocks.readCursorQuota).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('subscription usage lifecycle triggers', () => {
+  setupTestDatabase()
+  let quotaService: LocalAgentAuthService
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
+    mocks.broadcast.mockReset()
+    mocks.cachePersist.clear()
+    mocks.turnListeners.clear()
+    mocks.readCursorAccount.mockReset().mockResolvedValue({ status: 'unknown' })
+    mocks.readCursorQuota.mockReset()
+    BaseService.resetInstances()
+    quotaService = new LocalAgentAuthService()
+  })
+
+  afterEach(async () => {
+    vi.useRealTimers()
+    await quotaService?._doStop()
+  })
+
+  const createCursorAgent = (id: string, overrides?: { enabled?: boolean }) =>
+    agentService.createAgentWithId(id, {
+      name: `Cursor ${id}`,
+      type: 'local',
+      model: null,
+      localRuntime: {
+        presetId: 'cursor',
+        enabled: overrides?.enabled ?? true,
+        args: [],
+        env: {}
+      }
+    })
+
+  it('prewarms, records prewarm agent, and broadcasts when a local agent is enabled', async () => {
+    const agent = createCursorAgent('cursor-enable')
+    const available = { status: 'available' as const, readAt: 100, windows: [] }
+    const broadcasted = Promise.withResolvers<void>()
+    mocks.readCursorQuota.mockResolvedValueOnce(available)
+    mocks.broadcast.mockImplementation((event) => {
+      if (event === 'ai.local_agents.subscription_usage_updated') broadcasted.resolve()
+    })
+
+    quotaService.onLocalAgentEnabled(agent.id)
+    await broadcasted.promise
+
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(1)
+    expect(mocks.cachePersist.get('local_agent.subscription_usage.prewarm_agents')).toEqual({
+      [agent.id]: Date.now()
+    })
+    expect(mocks.broadcast).toHaveBeenCalledWith('ai.local_agents.subscription_usage_updated', {
+      agentId: agent.id,
+      usage: available
+    })
+  })
+
+  it('aborts in-flight probes, clears cache, unmarks prewarm list, and broadcasts unsupported when disabled', async () => {
+    const agent = createCursorAgent('cursor-disable')
+    mocks.cachePersist.set('local_agent.subscription_usage.prewarm_agents', { [agent.id]: 123 })
+    const started = Promise.withResolvers<void>()
+    const aborted = Promise.withResolvers<boolean>()
+    mocks.readCursorQuota.mockImplementationOnce((signal: AbortSignal) => {
+      started.resolve()
+      return new Promise((_, reject) => {
+        signal.addEventListener(
+          'abort',
+          () => {
+            aborted.resolve(true)
+            reject(new Error('Aborted'))
+          },
+          { once: true }
+        )
+      })
+    })
+
+    const reading = quotaService.readSubscriptionUsage(agent.id)
+    await started.promise
+
+    quotaService.onLocalAgentDisabled(agent.id)
+    await expect(aborted.promise).resolves.toBe(true)
+    await expect(reading).resolves.toEqual({ status: 'unavailable' })
+    expect(mocks.cachePersist.get('local_agent.subscription_usage.prewarm_agents')).toEqual({})
+    expect(mocks.broadcast).toHaveBeenCalledWith('ai.local_agents.subscription_usage_updated', {
+      agentId: agent.id,
+      usage: { status: 'unsupported' }
+    })
+  })
+
+  it('prewarms only previously available enabled agents on startup with bounded concurrency and prunes stale entries', async () => {
+    const a1 = createCursorAgent('startup-a1')
+    const a2 = createCursorAgent('startup-a2')
+    const a3 = createCursorAgent('startup-a3')
+    const disabled = createCursorAgent('startup-disabled', { enabled: false })
+    const relay = agentService.createAgentWithId('startup-relay', {
+      name: 'Relay Cursor',
+      type: 'local',
+      model: null,
+      localRuntime: {
+        presetId: 'cursor',
+        enabled: true,
+        args: [],
+        env: {},
+        sourceModelId: 'relay::claude-sonnet',
+        sourceModelViaGateway: true
+      }
+    })
+    createCursorAgent('startup-unrecorded')
+
+    mocks.cachePersist.set('local_agent.subscription_usage.prewarm_agents', {
+      [a1.id]: 1,
+      [a2.id]: 2,
+      [a3.id]: 3,
+      [disabled.id]: 4,
+      [relay.id]: 5,
+      'deleted-agent': 6
+    })
+
+    let inFlight = 0
+    let maxInFlight = 0
+    const pending: Array<() => void> = []
+    const twoActive = Promise.withResolvers<void>()
+    const thirdStarted = Promise.withResolvers<void>()
+    let startedCount = 0
+    mocks.readCursorQuota.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          inFlight += 1
+          startedCount += 1
+          maxInFlight = Math.max(maxInFlight, inFlight)
+          if (startedCount === 2) twoActive.resolve()
+          if (startedCount === 3) thirdStarted.resolve()
+          pending.push(() => {
+            inFlight -= 1
+            resolve({ status: 'available', readAt: 500, windows: [] })
+          })
+        })
+    )
+
+    await quotaService._doInit()
+    expect(mocks.readCursorQuota).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(2_000)
+    await twoActive.promise
+    // Only a1, a2, a3 are eligible, and concurrency is capped at 2.
+    expect(maxInFlight).toBe(2)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
+    expect(
+      Object.keys(
+        (mocks.cachePersist.get('local_agent.subscription_usage.prewarm_agents') as Record<string, number>) ?? {}
+      )
+    ).toEqual([a1.id, a2.id, a3.id])
+
+    pending.shift()?.()
+    await thirdStarted.promise
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(3)
+    expect(maxInFlight).toBe(2)
+    while (pending.length) pending.shift()?.()
+  })
+
+  it('refreshes quota on turn completion only after cooldown expiry and ignores row-roll boundaries', async () => {
+    const agent = createCursorAgent('turn-refresh')
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Turn Session',
+      workspace: { type: 'system' }
+    })
+    const initial = { status: 'available' as const, readAt: 100, windows: [] }
+    const updated = { status: 'available' as const, readAt: 200, windows: [] }
+    mocks.readCursorQuota.mockResolvedValueOnce(initial).mockResolvedValueOnce(updated)
+
+    await quotaService._doInit()
+    await expect(quotaService.readSubscriptionUsage(agent.id, session.id)).resolves.toEqual(initial)
+    mocks.broadcast.mockClear()
+
+    const emitTurn = (boundary: 'turn' | 'row-roll') => {
+      for (const listener of mocks.turnListeners) {
+        listener({ sessionId: session.id, assistantMessageId: 'm1', status: 'success', boundary })
+      }
+    }
+
+    // Within 5-minute cooldown: turn completion does not launch another probe.
+    emitTurn('turn')
+    await Promise.resolve()
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(1)
+    expect(mocks.broadcast).not.toHaveBeenCalled()
+
+    // Advance past 5-minute cooldown, row-roll boundary is still ignored.
+    vi.advanceTimersByTime(5 * 60_000)
+    emitTurn('row-roll')
+    await Promise.resolve()
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(1)
+
+    // Real turn completion after cooldown probes silently and broadcasts the fresh usage.
+    const broadcasted = Promise.withResolvers<void>()
+    mocks.broadcast.mockImplementation((event) => {
+      if (event === 'ai.local_agents.subscription_usage_updated') broadcasted.resolve()
+    })
+    emitTurn('turn')
+    await broadcasted.promise
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
+    expect(mocks.broadcast).toHaveBeenCalledWith('ai.local_agents.subscription_usage_updated', {
+      agentId: agent.id,
+      usage: updated
+    })
   })
 })
