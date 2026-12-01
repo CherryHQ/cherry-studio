@@ -5,7 +5,8 @@ import type { ContentBlockParam, MessageParam } from '@anthropic-ai/sdk/resource
 
 import type { ClaudeCodeReplayState } from '@data/db/schemas/agentSessionContext'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
-import { selectToolContinuation, ToolContinuationRouteError } from '@main/ai/provider/replayRoute'
+import { decideContinuationRoute, ToolContinuationRouteError } from '@main/ai/replay/routePolicy'
+import { type ActiveToolStep, maxReplayBinding, readReplayBinding, type ReplayBinding } from '@main/ai/replay/types'
 import type { EndpointType } from '@shared/data/types/model'
 
 export interface ClaudeCodeReplayBlock {
@@ -74,11 +75,15 @@ export function saveClaudeCodeReplay(
   endpointType: EndpointType | undefined,
   blocks: readonly ClaudeCodeReplayBlock[]
 ): void {
-  const required =
-    blocks.find(
-      ({ metadata }) => metadata?.cherry?.replayRequiresRoute === true && metadata.cherry.replayPlainReasoning !== true
-    )?.metadata?.cherry ??
-    blocks.find(({ metadata }) => metadata?.cherry?.replayRequiresRoute === true)?.metadata?.cherry
+  let required: SharedV3ProviderMetadata['cherry'] | undefined
+  let strongest: ReplayBinding = 'none'
+  for (const { metadata } of blocks) {
+    const binding = readReplayBinding(metadata?.cherry)
+    if (binding !== 'none' && maxReplayBinding(strongest, binding) !== strongest) {
+      strongest = binding
+      required = metadata?.cherry
+    }
+  }
   const keys = blockKeys(blocks.map(({ block }) => block))
   const entries = blocks.flatMap<[string, ClaudeCodeReplayState | null]>(({ block, metadata }, index) => {
     const key = keys[index]
@@ -102,9 +107,9 @@ export function saveClaudeCodeReplay(
 export function readClaudeCodeReplay(
   sessionId: string,
   messages: readonly MessageParam[],
-  options?: { requirePlainReasoning?: boolean }
+  options?: { targetRequiresPlainReasoning?: boolean }
 ) {
-  const requirePlainReasoning = options?.requirePlainReasoning ?? true
+  const targetRequiresPlainReasoning = options?.targetRequiresPlainReasoning ?? true
   const incomingKeys = new Map<ContentBlockParam, string>()
   const seen = new Set<string>()
   const repeated = new Set<string>()
@@ -134,30 +139,31 @@ export function readClaudeCodeReplay(
       for (const block of content) if (block.type === 'tool_result') completed.add(block.tool_use_id)
     }
   }
-  const steps = messages.slice(currentTurn + 1).flatMap(({ role, content }) => {
-    if (role !== 'assistant' || typeof content === 'string') return []
-    const toolCallIds = content.flatMap((block) => (block.type === 'tool_use' ? [block.id] : []))
-    return content.flatMap((block) => {
-      const source = getState(block)
-      if (source === 'ambiguous') {
-        if (block.type === 'tool_use' && completed.has(block.id)) throw new ToolContinuationRouteError()
-        return []
-      }
-      const cherry = source?.metadata.cherry
-      const isPlainOnly = cherry?.replayPlainReasoning === true
-      return source &&
-        typeof cherry?.replayRouteId === 'string' &&
-        cherry.replayRequiresRoute === true &&
-        (requirePlainReasoning || !isPlainOnly)
-        ? [{ source, toolCallIds, requiredRoutes: [cherry.replayRouteId] }]
-        : []
+  const steps: ActiveToolStep<ClaudeCodeReplayState>[] = messages
+    .slice(currentTurn + 1)
+    .flatMap(({ role, content }) => {
+      if (role !== 'assistant' || typeof content === 'string') return []
+      const toolCallIds = content.flatMap((block) => (block.type === 'tool_use' ? [block.id] : []))
+      return content.flatMap((block) => {
+        const source = getState(block)
+        if (source === 'ambiguous') {
+          if (block.type === 'tool_use' && completed.has(block.id)) throw new ToolContinuationRouteError()
+          return []
+        }
+        const cherry = source?.metadata.cherry
+        const routeId = cherry?.replayRouteId
+        const binding = readReplayBinding(cherry)
+        return source && typeof routeId === 'string' && binding !== 'none'
+          ? [{ routeId, binding, toolCallIds, target: source }]
+          : []
+      })
     })
-  })
+  const decision = decideContinuationRoute({ steps, completedToolCallIds: completed, targetRequiresPlainReasoning })
   return {
     getMetadata: (block: ContentBlockParam) => {
       const state = getState(block)
       return state === 'ambiguous' ? null : state?.metadata
     },
-    continuation: selectToolContinuation(steps, completed)
+    continuation: decision.kind === 'pin-origin' ? { source: decision.target, routeId: decision.routeId } : undefined
   }
 }

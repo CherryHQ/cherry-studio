@@ -14,7 +14,7 @@
 import type { RequestFeature } from '../feature'
 import { anthropicCacheFeature } from './anthropicCache'
 import { anthropicHeadersFeature } from './anthropicHeaders'
-import { anthropicThinkingBindingFeature, anthropicThinkingReplayFeature } from './anthropicThinkingBinding'
+import { anthropicThinkingBindingFeature } from './anthropicThinkingBinding'
 import { bedrockAnthropicCacheFeature } from './bedrockAnthropicCache'
 import { contextBuildFeature } from './contextBuild'
 import { conversationStateReplayFeature } from './conversationStateReplay'
@@ -62,7 +62,6 @@ export const INTERNAL_FEATURES: readonly RequestFeature[] = [
   // Vercel AI Gateway drops the `anthropic` markers above and caches on its own option instead.
   gatewayAnthropicCacheFeature,
   anthropicHeadersFeature,
-  anthropicThinkingReplayFeature,
   anthropicThinkingBindingFeature,
   // Provider compatibility: strip unsupported schema keywords, then apply Gemini-specific tool filtering.
   toolSchemaCompatibilityFeature,
