@@ -348,6 +348,34 @@ describe('hasRenderableAnswer / isReasoningWithoutAnswer (#19314)', () => {
     expect(hasRenderableAnswer([retry])).toBe(false)
   })
 
+  it('ignores AI SDK step boundaries, source citations and hidden timeline markers (#25868)', () => {
+    const hidden = (type: string): CherryMessagePart => ({ type }) as unknown as CherryMessagePart
+    // `start-step` chunk accumulates as a `step-start` part — must not count as an answer.
+    expect(hasRenderableAnswer([reasoningPart('thought'), hidden('step-start')])).toBe(false)
+    expect(isReasoningWithoutAnswer([reasoningPart('thought'), hidden('step-start')])).toBe(true)
+    expect(hasRenderableAnswer([hidden('step-start')])).toBe(false)
+    expect(hasRenderableAnswer([hidden('source-url'), hidden('source-document')])).toBe(false)
+    expect(
+      hasRenderableAnswer([
+        reasoningPart('thought'),
+        hidden('data-citation'),
+        hidden('data-knowledge-scope'),
+        hidden('data-clear'),
+        hidden('data-agent-task-event'),
+        hidden('data-compaction-anchor'),
+        hidden('data-conversation-reset'),
+        hidden('data-agent-session-fork')
+      ])
+    ).toBe(false)
+    expect(
+      isReasoningWithoutAnswer([
+        reasoningPart('thought'),
+        hidden('step-start'),
+        { type: 'text', text: '   ' } as unknown as CherryMessagePart
+      ])
+    ).toBe(true)
+  })
+
   it('detects reasoning-without-answer and builds a retryable error', () => {
     expect(isReasoningWithoutAnswer([reasoningPart('thought')])).toBe(true)
     expect(isReasoningWithoutAnswer([reasoningPart('thought'), textPart('answer')])).toBe(false)
@@ -355,8 +383,13 @@ describe('hasRenderableAnswer / isReasoningWithoutAnswer (#19314)', () => {
     expect(emptyAnswerError(true)).toMatchObject({
       name: 'EmptyResponseError',
       streamStage: 'response-stream',
-      isRetryable: true
+      isRetryable: true,
+      i18nKey: 'empty_response_after_reasoning'
     })
     expect(emptyAnswerError(true).message).toMatch(/reasoning/i)
+    expect(emptyAnswerError(false)).toMatchObject({
+      name: 'EmptyResponseError',
+      i18nKey: 'empty_response'
+    })
   })
 })

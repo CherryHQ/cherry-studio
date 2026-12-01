@@ -48,7 +48,7 @@ import {
   type TreeResponse
 } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
-import { hasClearContextPart, isBlankUserTurn, readCherryMeta } from '@shared/data/types/uiParts'
+import { hasClearContextPart, hasRenderableAnswer, isBlankUserTurn, readCherryMeta } from '@shared/data/types/uiParts'
 
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { getDataService, registerDataService } from './dataServiceRegistry'
@@ -1483,6 +1483,11 @@ export class MessageService {
    * untouched. Usage/cost projection fields stay intact; attempt-local runtime timing and all
    * descendant compaction/context anchors are cleared so later turns cannot reuse context derived
    * from the failed attempt.
+   *
+   * Legacy reasoning-only `success` rows (persisted before the empty-answer
+   * guard, #19314) carry parts but no visible answer and use the same
+   * `hasRenderableAnswer` eligibility as the renderer retry path, so they
+   * retry in place instead of being rejected as "not failed".
    */
   resetAssistantForRetry(id: string): Message {
     const { updated, affectedIds, topicId } = application.get('DbService').withWriteTx((tx) => {
@@ -1492,8 +1497,16 @@ export class MessageService {
       }
 
       const parts = row.data?.parts ?? []
-      if (row.status === 'pending' || (row.status !== 'error' && row.status !== 'paused' && parts.length > 0)) {
+      if (row.status === 'pending') {
         throw DataApiErrorFactory.invalidOperation('retry message', 'the assistant message is not failed')
+      }
+      if (row.status !== 'error' && row.status !== 'paused') {
+        // `success` with a visible answer forks a sibling; empty turns and
+        // legacy blank `success` rows (reasoning-only, blank text, hidden
+        // markers — no renderable answer) retry in place.
+        if (parts.length > 0 && hasRenderableAnswer(parts)) {
+          throw DataApiErrorFactory.invalidOperation('retry message', 'the assistant message is not failed')
+        }
       }
 
       const stats: MessageStats | null = row.stats ? { ...row.stats } : null
