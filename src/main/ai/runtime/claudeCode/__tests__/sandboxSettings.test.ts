@@ -284,12 +284,15 @@ describe('trustedSandboxPath', () => {
     root = await realpath(await mkdtemp(path.join(tmpdir(), 'cherry-sandbox-path-')))
     await mkdir(path.join(root, 'workspace', 'bin'), { recursive: true })
     await symlink(path.join(root, 'workspace'), path.join(root, 'linked'))
+    await mkdir(path.join(root, 'outside-bin'))
+    await symlink(path.join(root, 'outside-bin'), path.join(root, 'workspace', 'outward'))
   })
   afterAll(async () => {
     await rm(root, { recursive: true, force: true })
   })
 
-  it('drops empty, relative and workspace entries, including ones reached through a link or not created yet', async () => {
+  // Catches a PATH entry the session can repoint, or one it can plant into, surviving the filter.
+  it('drops empty, relative and workspace entries, including links into or out of it and ones not created yet', async () => {
     const workspace = path.join(root, 'workspace')
     const entries = [
       '',
@@ -298,6 +301,7 @@ describe('trustedSandboxPath', () => {
       path.join(workspace, 'bin'),
       path.join(root, 'linked', 'bin'),
       path.join(root, 'linked', 'later', 'bin'),
+      path.join(workspace, 'outward'),
       '/usr/local/bin',
       '/usr/bin'
     ]
