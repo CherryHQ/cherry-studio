@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as AiCore from '@cherrystudio/ai-core'
 import type * as MessageServiceModule from '@data/services/MessageService'
+import type * as EndpointModule from '@main/ai/provider/endpoint'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { DEFAULT_CONTEXT_SETTINGS } from '@shared/data/types/contextSettings'
 import { createUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
@@ -65,7 +66,7 @@ vi.mock('@main/data/services/ProviderService', () => ({
   providerService: { getByProviderId: mockGetProviderById }
 }))
 vi.mock('@main/ai/provider/endpoint', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@main/ai/provider/endpoint')>()),
+  ...(await importOriginal<typeof EndpointModule>()),
   resolveEffectiveEndpoint: mockResolveEffectiveEndpoint
 }))
 
