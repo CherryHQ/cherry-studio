@@ -1,4 +1,6 @@
 import type { JSONContent, TiptapEditorHTMLElement } from '@tiptap/core'
+import { redoDepth, undoDepth } from '@tiptap/pm/history'
+import { EditorState } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import type { Editor } from '@tiptap/react'
 import { EditorContent, type NodeViewProps } from '@tiptap/react'
@@ -184,7 +186,7 @@ interface ComposerFocusRestoreSnapshot {
 export interface ComposerSurfaceActions {
   focus: (position?: 'start' | 'end' | 'all' | number | boolean | null) => void
   onTextChange: (updater: string | ((prev: string) => string)) => void
-  replaceDraft: (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean }) => boolean
+  replaceDraft: (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean; resetHistory?: boolean }) => boolean
   appendText: (text: string) => boolean
   toggleExpanded: (nextState?: boolean) => void
   removeToken: (tokenId: string) => void
@@ -894,6 +896,7 @@ export default function ComposerSurfaceRuntime({
     maxHeight: editorMaxHeight,
     minHeight: editorMinHeight,
     resizeHandleValue,
+    resetManualHeight,
     restoreDefaultHeight,
     startResize: startEditorResize,
     toggleExpanded: toggleEditorExpanded
@@ -1063,22 +1066,52 @@ export default function ComposerSurfaceRuntime({
   }, [])
 
   const replaceDraft = useCallback(
-    (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean }) => {
+    (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean; resetHistory?: boolean }) => {
       const editor = editorRef.current
       if (!editor || editor.isDestroyed) return false
 
       textRef.current = draft.text
       pendingLocalTextEchoRef.current = null
-      setComposerEditorContent(
-        editor,
-        lastSerializedDraftRef,
-        createComposerDraftContent(draft, { literalFencedCode: markdownLivePreview }),
-        options?.emitUpdate
-      )
+
+      if (options?.resetHistory) {
+        resetManualHeight()
+        if (quickPanelRef.current.isVisible) {
+          quickPanelRef.current.close('external')
+        }
+        const currentDraft = serializeComposerDocument(editor)
+        const bothEmpty =
+          currentDraft.text === '' && currentDraft.tokens.length === 0 && draft.text === '' && draft.tokens.length === 0
+        if (!bothEmpty) {
+          setComposerEditorContent(
+            editor,
+            lastSerializedDraftRef,
+            createComposerDraftContent(draft, { literalFencedCode: markdownLivePreview }),
+            options?.emitUpdate
+          )
+        }
+        if (!bothEmpty || undoDepth(editor.state) > 0 || redoDepth(editor.state) > 0) {
+          editor.view.updateState(
+            EditorState.create({
+              doc: editor.state.doc,
+              plugins: editor.state.plugins,
+              selection: editor.state.selection
+            })
+          )
+          lastSerializedDraftRef.current = serializeComposerDocument(editor)
+        }
+      } else {
+        setComposerEditorContent(
+          editor,
+          lastSerializedDraftRef,
+          createComposerDraftContent(draft, { literalFencedCode: markdownLivePreview }),
+          options?.emitUpdate
+        )
+      }
+
       trackedTokenSignatureRef.current = getTrackedTokenSignature(draft.tokens)
       return true
     },
-    [markdownLivePreview]
+    [markdownLivePreview, resetManualHeight]
   )
 
   useEffect(() => {
