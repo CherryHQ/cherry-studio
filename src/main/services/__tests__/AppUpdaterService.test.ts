@@ -2,21 +2,14 @@ import type { UpdateInfo } from 'builder-util-runtime'
 import { CancellationError, HttpError } from 'builder-util-runtime'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const {
-  appEditionState,
-  loggerErrorMock,
-  netFetchMock,
-  releaseNotesCheckMock,
-  releaseNotesUpdaterInstances,
-  trackAppUpdateMock
-} = vi.hoisted(() => ({
-  appEditionState: { current: 'global', bridge: false },
-  loggerErrorMock: vi.fn(),
-  netFetchMock: vi.fn(),
-  releaseNotesCheckMock: vi.fn(),
-  releaseNotesUpdaterInstances: [] as Array<Record<string, unknown>>,
-  trackAppUpdateMock: vi.fn()
-}))
+const { loggerErrorMock, netFetchMock, releaseNotesCheckMock, releaseNotesUpdaterInstances, trackAppUpdateMock } =
+  vi.hoisted(() => ({
+    loggerErrorMock: vi.fn(),
+    netFetchMock: vi.fn(),
+    releaseNotesCheckMock: vi.fn(),
+    releaseNotesUpdaterInstances: [] as Array<Record<string, unknown>>,
+    trackAppUpdateMock: vi.fn()
+  }))
 
 vi.mock('@logger', () => ({
   loggerService: {
@@ -59,14 +52,6 @@ vi.mock('@main/core/lifecycle', () => {
 
 vi.mock('@main/core/platform', () => ({
   isWin: false
-}))
-
-vi.mock('@main/utils/appEdition', () => ({
-  getAppEdition: () => appEditionState.current
-}))
-
-vi.mock('@main/core/macElectronBridge', () => ({
-  isMacElectronBridgePackage: () => appEditionState.bridge
 }))
 
 vi.mock('@main/services/RegionService', () => ({
@@ -154,7 +139,6 @@ describe('AppUpdaterService', () => {
     vi.mocked(regionService.getCountry).mockResolvedValue('US')
     vi.mocked(autoUpdater.checkForUpdates).mockResolvedValue(null)
     netFetchMock.mockReset()
-    appEditionState.current = 'global'
     releaseNotesCheckMock.mockReset().mockResolvedValue(null)
     releaseNotesUpdaterInstances.length = 0
     autoUpdater.requestHeaders = {}
@@ -262,39 +246,6 @@ describe('AppUpdaterService', () => {
       expect(autoUpdater.requestHeaders).not.toHaveProperty('X-Release-Channel')
     })
 
-    it('uses the China edition stable channel', async () => {
-      appEditionState.current = 'cn'
-
-      await (appUpdater as any).configureUpdaterForCheck()
-
-      expect(autoUpdater.channel).toBe('latest-cn')
-      expect(autoUpdater.requestHeaders).toMatchObject({
-        'X-Edition': 'cn',
-        'X-Region': 'global'
-      })
-      expect(autoUpdater.requestHeaders).not.toHaveProperty('X-Desktop-Update-Bridge')
-    })
-
-    it('checks the marked CN stable feed and preserves the preview preference', async () => {
-      appEditionState.current = 'cn'
-      appEditionState.bridge = true
-      MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.test_plan.enabled', true)
-      MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.test_plan.channel', UpgradeChannel.BETA)
-      try {
-        await appUpdater.checkForUpdates()
-        expect(autoUpdater.checkForUpdates).toHaveBeenCalledOnce()
-        expect(autoUpdater.channel).toBe('latest-cn')
-        expect(autoUpdater.requestHeaders).toMatchObject({
-          'X-Edition': 'cn',
-          'X-Desktop-Update-Bridge': 'cn-macos'
-        })
-      } finally {
-        appEditionState.bridge = false
-      }
-      await (appUpdater as any).configureUpdaterForCheck()
-      expect(autoUpdater.channel).toBe('beta-cn')
-    })
-
     it('keeps existing updater request headers', async () => {
       autoUpdater.requestHeaders = { Authorization: 'existing-header' }
 
@@ -317,22 +268,6 @@ describe('AppUpdaterService', () => {
 
       expect(autoUpdater.channel).toBe(channel)
     })
-
-    it.each([
-      ['RC', UpgradeChannel.RC, 'rc-cn'],
-      ['Beta', UpgradeChannel.BETA, 'beta-cn']
-    ])(
-      'requests the China edition %s manifest when that test channel is enabled',
-      async (_label, channel, expected) => {
-        appEditionState.current = 'cn'
-        MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.test_plan.enabled', true)
-        MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.test_plan.channel', channel)
-
-        await (appUpdater as any).configureUpdaterForCheck()
-
-        expect(autoUpdater.channel).toBe(expected)
-      }
-    )
 
     it('uses the selected test channel when the installed prerelease came from another channel', async () => {
       vi.mocked(app.getVersion).mockReturnValue('2.0.0-rc.1')
@@ -380,21 +315,6 @@ describe('AppUpdaterService', () => {
           signal: expect.any(AbortSignal)
         })
       )
-    })
-
-    it('uses the China edition channel for the latest release notes request', async () => {
-      appEditionState.current = 'cn'
-      MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.test_plan.enabled', true)
-      MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.test_plan.channel', UpgradeChannel.RC)
-      releaseNotesCheckMock.mockResolvedValue(null)
-
-      await appUpdater.getLatestReleaseNotes()
-
-      expect(releaseNotesUpdaterInstances).toHaveLength(1)
-      expect(releaseNotesUpdaterInstances[0]).toMatchObject({
-        channel: 'rc-cn',
-        requestHeaders: expect.objectContaining({ 'X-Edition': 'cn' })
-      })
     })
 
     it('merges a newer channel release with stable release history', async () => {
