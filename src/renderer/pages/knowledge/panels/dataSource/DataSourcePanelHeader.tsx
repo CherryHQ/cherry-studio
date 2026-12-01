@@ -119,18 +119,16 @@ const DataSourcePanelHeader = ({
               </Button>
             </PopoverTrigger>
             <PopoverContent
+              asChild
               align="end"
               side="top"
               sideOffset={8}
               collisionPadding={8}
-              className="w-[var(--radix-popover-trigger-width)] rounded-xl p-1.5"
-              onOpenAutoFocus={(event) => event.preventDefault()}
-              onCloseAutoFocus={(event) => event.preventDefault()}>
-              <MenuList role="menu" className="gap-1">
+              className="w-[var(--radix-popover-trigger-width)] rounded-xl p-1.5">
+              <MenuList menu className="gap-1">
                 {KNOWLEDGE_DATA_SOURCE_TYPES.map((source) => (
                   <MenuItem
                     key={source.value}
-                    role="menuitem"
                     variant="ghost"
                     label={t(source.labelKey)}
                     className="h-8 rounded-lg px-2.5 text-sm"
