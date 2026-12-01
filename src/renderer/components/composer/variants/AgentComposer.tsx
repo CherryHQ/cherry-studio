@@ -291,20 +291,24 @@ const AgentComposerRoot = ({
     sessionId,
     initialDraft: launchOptions?.initialDraft,
     consumed: false,
-    queued: false
+    queued: false,
+    ordinaryDraftRestored: false
   })
   if (
     launchIdentityRef.current.sessionId !== sessionId ||
     (launchOptions && launchOptions.initialDraft !== launchIdentityRef.current.initialDraft)
   ) {
-    launchIdentityRef.current = { sessionId, initialDraft: launchOptions?.initialDraft, consumed: false, queued: false }
+    launchIdentityRef.current = {
+      sessionId,
+      initialDraft: launchOptions?.initialDraft,
+      consumed: false,
+      queued: false,
+      ordinaryDraftRestored: false
+    }
   }
   // Once queued, the instruction belongs to the main queue; later remounts restore the ordinary draft.
   if (launchOptions?.queuedItemId) launchIdentityRef.current.queued = true
   const launchInitialDraft = launchIdentityRef.current.queued ? undefined : launchIdentityRef.current.initialDraft
-  // Persistence follows the live launch options, not the sticky seed: once the launch message is
-  // sent the session owns its draft again, so follow-ups are cached like any other session's.
-  const draftPersistenceEnabled = launchOptions === undefined
   // A draft handed over from another window remounts the composer around the merged draft.
   const handoffDraftRef = useRef<RestoredAgentComposerDraftCache | null>(null)
   const [handoffRevision, setHandoffRevision] = useState(0)
@@ -321,6 +325,7 @@ const AgentComposerRoot = ({
     let draft: RestoredAgentComposerDraftCache
     if (launchInitialDraft === undefined) {
       draft = handoffDraftRef.current ?? readAgentDraftCache(draftCacheKey, { workspaceKey, agentId })
+      if (launchIdentityRef.current.queued) launchIdentityRef.current.ordinaryDraftRestored = true
     } else {
       // A launch draft is never cached, so a scope change (switching the session workspace)
       // has to carry the live edits over itself — re-seeding the template would silently
@@ -352,6 +357,9 @@ const AgentComposerRoot = ({
     initialDraftRef.current = { instanceKey: scopedComposerInstanceKey, draft }
   }
   const { draft: initialDraft } = initialDraftRef.current
+  // The submitting composer stays read-only so clearing the launch cannot erase the ordinary cache;
+  // a remount that restores that ordinary draft may persist it again while the launch remains queued.
+  const draftPersistenceEnabled = launchOptions === undefined || launchIdentityRef.current.ordinaryDraftRestored
 
   useEffect(() => {
     if (!draftPersistenceEnabled) return
