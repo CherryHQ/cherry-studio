@@ -2063,6 +2063,46 @@ describe('buildAgentParams assistant-less reasoning', () => {
     expect(result.options.providerOptions?.openai).not.toHaveProperty('reasoningSummary')
   })
 
+  it('leaves reasoning_effort out of generic Chat Completions requests using the server default', async () => {
+    const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const provider = makeProvider({ id: 'self-hosted', defaultChatEndpoint: endpoint })
+    const model = makeModel({
+      id: 'self-hosted::qwen3.8-27b',
+      providerId: provider.id,
+      apiModelId: 'qwen3.8-27b',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: { selectableEfforts: ['none', 'low', 'medium', 'xhigh'] }
+    })
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'openai-compatible', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const { options } = await buildAgentParams({
+      request: { conversation: CONVERSATION, reasoningEffort: 'default' },
+      signal: undefined,
+      provider,
+      model
+    })
+    let body: Record<string, unknown> | undefined
+    const sdkModel = createOpenAICompatible({
+      name: 'openai-compatible',
+      baseURL: 'https://provider.test/v1',
+      fetch: async (_input, init) => {
+        body = JSON.parse(String(init?.body))
+        throw new Error('request captured')
+      }
+    }).chatModel(model.apiModelId)
+
+    await expect(
+      sdkModel.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+        providerOptions: options.providerOptions
+      })
+    ).rejects.toThrow('request captured')
+    expect(body).toMatchObject({ model: model.apiModelId })
+    expect(body).not.toHaveProperty('reasoning_effort')
+  })
+
   const makeOffCapableSetup = () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: {
