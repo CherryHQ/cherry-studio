@@ -683,9 +683,10 @@ describe('owner drain (notes relocation barrier)', () => {
       manager.releaseOwner('notes')
       await vi.waitFor(() => {
         if (dirty) expect(lease.getSnapshot().conflict).toBe(true)
-        else expect(lease.getSnapshot().freshness).toBe('known')
+        else expect(lease.getSnapshot().draft).toBe('external update')
       })
       expect(lease.getSnapshot().draft).toBe(dirty ? 'unsaved draft' : 'external update')
+      expect(lease.getSnapshot().freshness).toBe('known')
       expect(lease.getSnapshot().conflict).toBe(dirty)
       expect(writes).toEqual([])
       lease.release()

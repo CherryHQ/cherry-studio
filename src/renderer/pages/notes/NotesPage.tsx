@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, type CodeEditorHandles, ConfirmDialog } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
-import { useNotesFileEditSession } from '@renderer/components/notes/NotesFileEditSessionProvider'
 import type { RichEditorRef } from '@renderer/components/RichEditor/types'
 import { useCache } from '@renderer/data/hooks/useCache'
 import {
@@ -15,6 +14,7 @@ import {
   useNotesEditsLockedForRelocation
 } from '@renderer/hooks/notesFileEditFlush'
 import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
+import { useFileEditSession } from '@renderer/hooks/useFileEditSession'
 import { useNote } from '@renderer/hooks/useNote'
 import { useActiveNode } from '@renderer/hooks/useNotesQuery'
 import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
@@ -44,7 +44,7 @@ import { toast } from '@renderer/services/toast'
 import type { NoteRenameResult, NotesSortType, NotesTreeNode } from '@renderer/types/note'
 import type { Note } from '@shared/data/types/note'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
-import type { DirectoryTreeOptions, TreeMutationEvent } from '@shared/utils/file'
+import { createFilePathHandle, type DirectoryTreeOptions, type TreeMutationEvent } from '@shared/utils/file'
 
 import HeaderNavbar from './HeaderNavbar'
 import NotesEditor, { NotesEditorLoading } from './NotesEditor'
@@ -86,8 +86,17 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   const { activeNode } = useActiveNode(notesTree, activeFilePath)
 
   const editsLockedForRelocation = useNotesEditsLockedForRelocation()
-  const fileSession = useNotesFileEditSession()
+  const noteFilePath = activeFilePath || activeNode?.externalPath
+  const imageBaseDir = noteFilePath?.slice(
+    0,
+    Math.max(noteFilePath.lastIndexOf('/'), noteFilePath.lastIndexOf('\\')) + 1
+  )
 
+  const activeFileHandle = useMemo(
+    () => (activeFilePath ? createFilePathHandle(activeFilePath) : undefined),
+    [activeFilePath]
+  )
+  const fileSession = useFileEditSession(activeFileHandle, 'notes')
   const {
     flush: flushFileDraft,
     prepareMutation,
@@ -1248,6 +1257,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
               key={`${fileSession.sessionId}:${fileSession.documentEpoch}`}
               readOnly={fileSession.readOnly}
               activeNodeId={editorNodeId}
+              imageBaseDir={imageBaseDir}
               voiceNoteId={activeNode?.type === 'file' ? voiceNoteId : undefined}
               currentContent={currentContent}
               contentLoadError={contentLoadError}

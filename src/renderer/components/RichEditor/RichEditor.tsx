@@ -174,6 +174,7 @@ const RichEditor = ({
   fontSize = 16,
   enableSpellCheck = false,
   ariaLabel,
+  imageBaseDir,
   enableImageInsertion = true,
   trackImagePastesForRelocation = false,
   disabledCommands
@@ -191,6 +192,7 @@ const RichEditor = ({
     autoFocus,
     enableSpellCheck,
     ariaLabel,
+    imageBaseDir,
     enableImageInsertion,
     trackImagePastesForRelocation,
     disabledCommands,
