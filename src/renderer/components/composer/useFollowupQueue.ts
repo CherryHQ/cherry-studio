@@ -28,6 +28,13 @@ interface UseFollowupQueueParams {
   scopeKey: string
   /** Stream-status topic; agent recovery can stream on a context topic distinct from the session topic. */
   statusTopicId?: string
+  /** Composer-owned active scope check for async completions that outlive a topic switch. */
+  isScopeActive?: (scopeKey: string) => boolean
+}
+
+export interface FollowupEditLease {
+  scopeKey: string
+  id: string
 }
 
 export interface FollowupEditOptions {
@@ -52,6 +59,8 @@ export interface FollowupQueueController {
   editItem(id: string, options: FollowupEditOptions): Promise<void>
   releaseEdit(): void
   consumeEdit(): void
+  retainEdit(): FollowupEditLease | null
+  settleRetainedEdit(lease: FollowupEditLease, resolution: 'restore' | 'release' | 'consume'): void
   paused: boolean
   setPaused: (paused: boolean) => void
 }
@@ -133,13 +142,21 @@ async function serializeForMain(
  * concurrent edits, and delivery after `done`; this hook only serializes blob-backed drafts for IPC
  * and materializes them again for composer restore.
  */
-export function useFollowupQueue({ scopeKey, statusTopicId }: UseFollowupQueueParams): FollowupQueueController {
+export function useFollowupQueue({
+  scopeKey,
+  statusTopicId,
+  isScopeActive
+}: UseFollowupQueueParams): FollowupQueueController {
   const snapshot = useSharedCacheValue(COMPOSER_FOLLOWUPS_CACHE_KEY(scopeKey))
-  const editingRef = useRef<{ scopeKey: string; item: FollowupQueueItem } | null>(null)
+  const scopeKeyRef = useRef(scopeKey)
+  scopeKeyRef.current = scopeKey
+  const mountedRef = useRef(true)
+  const editingRef = useRef<{ scopeKey: string; item: FollowupQueueItem; retained?: boolean } | null>(null)
   const items = useMemo(() => (snapshot?.items ?? []).map(materializeItem), [snapshot?.items])
 
   const clearEditing = useCallback((releaseMain: boolean) => {
     const editing = editingRef.current
+    if (editing?.retained) return
     editingRef.current = null
     if (releaseMain && editing) {
       void ipcApi
@@ -148,11 +165,33 @@ export function useFollowupQueue({ scopeKey, statusTopicId }: UseFollowupQueuePa
     }
   }, [])
 
+  const matchesLease = (lease: FollowupEditLease) => {
+    const editing = editingRef.current
+    return editing?.scopeKey === lease.scopeKey && editing.item.id === lease.id ? editing : null
+  }
+
+  const settleRetainedEdit = useCallback((lease: FollowupEditLease, resolution: 'restore' | 'release' | 'consume') => {
+    const editing = matchesLease(lease)
+    if (!editing?.retained) return
+    if (resolution === 'restore') {
+      editingRef.current = { ...editing, retained: false }
+      return
+    }
+    editingRef.current = null
+    void ipcApi
+      .request('ai.followups.release_edit', {
+        topicId: editing.scopeKey,
+        id: editing.item.id,
+        ...(resolution === 'consume' ? { consume: true } : {})
+      })
+      .catch(() => false)
+  }, [])
+
   const enqueue = useCallback(
     async (draft: ComposerSerializedDraft, payload: ComposerQueuedMessagePayload) => {
-      const serialized = await serializeForMain(draft, payload)
       const editing = editingRef.current?.scopeKey === scopeKey ? editingRef.current : null
       try {
+        const serialized = await serializeForMain(draft, payload)
         const item = await ipcApi.request('ai.followups.enqueue', {
           topicId: scopeKey,
           ...(statusTopicId && statusTopicId !== scopeKey ? { statusTopicId } : {}),
@@ -202,6 +241,13 @@ export function useFollowupQueue({ scopeKey, statusTopicId }: UseFollowupQueuePa
 
   const releaseEdit = useCallback(() => clearEditing(true), [clearEditing])
 
+  const retainEdit = useCallback(() => {
+    const editing = editingRef.current?.scopeKey === scopeKey ? editingRef.current : null
+    if (!editing) return null
+    editingRef.current = { ...editing, retained: true }
+    return { scopeKey: editing.scopeKey, id: editing.item.id }
+  }, [scopeKey])
+
   const consumeEdit = useCallback(() => {
     const editing = editingRef.current
     editingRef.current = null
@@ -219,9 +265,16 @@ export function useFollowupQueue({ scopeKey, statusTopicId }: UseFollowupQueuePa
   }, [scopeKey, snapshot?.items])
 
   useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
     return () => {
       const editing = editingRef.current
-      if (editing?.scopeKey !== scopeKey) return
+      if (editing?.scopeKey !== scopeKey || editing.retained) return
       editingRef.current = null
       void ipcApi
         .request('ai.followups.release_edit', { topicId: editing.scopeKey, id: editing.item.id })
@@ -263,11 +316,15 @@ export function useFollowupQueue({ scopeKey, statusTopicId }: UseFollowupQueuePa
         .request('ai.followups.begin_edit', { topicId: scopeKey, id, ...(outgoing ? { outgoing } : {}) })
         .catch(() => null)
       if (!taken) return
+      if (!mountedRef.current || scopeKeyRef.current !== scopeKey || isScopeActive?.(scopeKey) === false) {
+        void ipcApi.request('ai.followups.release_edit', { topicId: scopeKey, id: taken.id }).catch(() => false)
+        return
+      }
       const materialized = materializeItem(taken)
       editingRef.current = { scopeKey, item: materialized }
       restore(materialized)
     },
-    [clearEditing, items, removeId, scopeKey]
+    [clearEditing, isScopeActive, items, removeId, scopeKey]
   )
 
   return {
@@ -279,6 +336,8 @@ export function useFollowupQueue({ scopeKey, statusTopicId }: UseFollowupQueuePa
     editItem,
     releaseEdit,
     consumeEdit,
+    retainEdit,
+    settleRetainedEdit,
     paused: snapshot?.paused === true,
     setPaused
   }

@@ -5565,6 +5565,235 @@ describe('ChatComposer', () => {
     })
   })
 
+  it('keeps the switched-in topic draft when a delayed follow-up enqueue resolves', async () => {
+    const drafts = new Map<string, unknown>([
+      [
+        'chat.composer_draft.topic-2',
+        {
+          text: 'topic 2 draft',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+    const enqueueGate = createDeferred<void>()
+    const defaultImplementation = ipcRequestMock.getMockImplementation()
+    ipcRequestMock.mockImplementation(async (route: string, input: unknown) => {
+      if (route === 'ai.followups.enqueue') await enqueueGate.promise
+      return defaultImplementation?.(route, input)
+    })
+    mocks.topicPending = true
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+
+    act(() => mocks.surfaceProps?.onTextChange('topic 1 follow-up'))
+    let sendPromise!: Promise<void>
+    act(() => {
+      sendPromise = mocks.surfaceProps!.onSendDraft({ text: 'topic 1 follow-up', tokens: [] }) as Promise<void>
+    })
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith(
+        'ai.followups.enqueue',
+        expect.objectContaining({ topicId: 'topic-1' })
+      )
+    )
+
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    expect(mocks.surfaceProps?.text).toBe('topic 2 draft')
+
+    await act(async () => {
+      enqueueGate.resolve(undefined)
+      await sendPromise
+    })
+
+    expect(mocks.surfaceProps?.text).toBe('topic 2 draft')
+    expect(drafts.get('chat.composer_draft.topic-2')).toMatchObject({ text: 'topic 2 draft' })
+    expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({ text: '', tokens: [], files: [] })
+  })
+
+  it('does not restore a queued edit into the switched-in topic when begin_edit resolves late', async () => {
+    const drafts = new Map<string, unknown>([
+      [
+        'chat.composer_draft.topic-2',
+        {
+          text: 'topic 2 draft',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+    await followupQueue.handle('ai.followups.enqueue', {
+      topicId: topic.id,
+      draft: { text: 'queued in topic 1', tokens: [] },
+      payload: { text: 'queued in topic 1', userMessageParts: [{ type: 'text', text: 'queued in topic 1' }] }
+    })
+    const beginEditGate = createDeferred<void>()
+    const defaultImplementation = ipcRequestMock.getMockImplementation()
+    ipcRequestMock.mockImplementation(async (route: string, input: unknown) => {
+      if (route === 'ai.followups.begin_edit') await beginEditGate.promise
+      return defaultImplementation?.(route, input)
+    })
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    const dock = () => (mocks.surfaceProps?.queueContent as any)?.props
+    const queued = dock().items[0]
+
+    act(() => {
+      dock().onEdit(queued.id)
+    })
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith(
+        'ai.followups.begin_edit',
+        expect.objectContaining({ topicId: 'topic-1', id: queued.id })
+      )
+    )
+
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    expect(mocks.surfaceProps?.text).toBe('topic 2 draft')
+
+    await act(async () => {
+      beginEditGate.resolve(undefined)
+    })
+    await waitFor(() =>
+      expect(
+        followupQueue.snapshot(topic.id)?.items?.[0],
+        'the stale acquisition must release its exact row'
+      ).not.toMatchObject({
+        editing: true
+      })
+    )
+
+    expect(mocks.surfaceProps?.text).toBe('topic 2 draft')
+    expect(drafts.get('chat.composer_draft.topic-2')).toMatchObject({ text: 'topic 2 draft' })
+  })
+
+  it.each([true, false])(
+    'keeps an edited attachment row held across a topic switch until direct-send acceptance (%s)',
+    async (accepted) => {
+      const file = {
+        fileTokenSourceId: 'queued-source',
+        name: 'queued.pdf',
+        origin_name: 'queued.pdf',
+        path: '/tmp/queued.pdf',
+        ext: '.pdf'
+      } as any
+      const fileToken = {
+        id: 'file:queued-source',
+        kind: 'file' as const,
+        label: 'queued.pdf',
+        payload: file,
+        index: 0,
+        textOffset: 0
+      }
+      await followupQueue.handle('ai.followups.enqueue', {
+        topicId: topic.id,
+        draft: { text: 'original attachment text', tokens: [fileToken] },
+        payload: {
+          text: 'original attachment text',
+          attachments: [file],
+          userMessageParts: [{ type: 'text', text: 'original attachment text' }]
+        }
+      })
+      await followupQueue.handle('ai.followups.enqueue', {
+        topicId: topic.id,
+        draft: { text: 'other queued text', tokens: [] },
+        payload: { text: 'other queued text', userMessageParts: [{ type: 'text', text: 'other queued text' }] }
+      })
+      mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+        text: surfaceProps?.text ?? '',
+        tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+      }))
+      const acceptance = createDeferred<boolean>()
+      const onSend = vi.fn(() => acceptance.promise)
+      const topicTwo = { ...topic, id: 'topic-2' }
+      const view = render(<ChatComposer topic={topic} onSend={onSend} />)
+      const dock = () => (mocks.surfaceProps?.queueContent as any)?.props
+      const queued = dock().items[0]
+
+      await act(async () => {
+        dock().onEdit(queued.id)
+      })
+      await waitFor(() => expect(dock().items[0]).toMatchObject({ id: queued.id, editing: true }))
+      expect(mocks.surfaceProps?.text).toBe('original attachment text')
+
+      const prepareAttachment = createDeferred<void>()
+      ;(window.api.file.createInternalEntry as any).mockImplementationOnce(async () => {
+        await prepareAttachment.promise
+        return { id: 'fe-1', ext: 'pdf' }
+      })
+      let sendPromise!: Promise<void>
+      act(() => {
+        sendPromise = mocks.surfaceProps!.onSendDraft({
+          text: 'revised attachment text',
+          tokens: [fileToken]
+        }) as Promise<void>
+      })
+      await waitFor(() => expect(window.api.file.createInternalEntry).toHaveBeenCalled())
+
+      view.rerender(<ChatComposer topic={topicTwo} onSend={onSend} />)
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(
+        followupQueue.snapshot(topic.id)?.items?.[0],
+        'the pending send must retain the exact original row lock after the scope switch'
+      ).toMatchObject({ id: queued.id, editing: true })
+
+      await act(async () => {
+        prepareAttachment.resolve(undefined)
+      })
+      await waitFor(() => expect(onSend).toHaveBeenCalledWith('revised attachment text', expect.anything()))
+      await act(async () => {
+        acceptance.resolve(accepted)
+        await sendPromise
+      })
+
+      const originalRow = followupQueue.snapshot(topic.id)?.items?.find((entry: any) => entry.id === queued.id)
+      if (accepted) {
+        expect(originalRow, 'accepted direct send must consume the exact original row').toBeUndefined()
+        expect(
+          ipcRequestMock.mock.calls.some(
+            ([route, input]) =>
+              route === 'ai.followups.release_edit' && input.id === queued.id && input.consume === true
+          )
+        ).toBe(true)
+      } else {
+        expect(originalRow, 'failed direct send must preserve the original queued content').toMatchObject({
+          id: queued.id,
+          draft: { text: 'original attachment text' }
+        })
+        expect(
+          originalRow,
+          'the moved composer must release rather than keep editing the preserved row'
+        ).not.toMatchObject({
+          editing: true
+        })
+      }
+    }
+  )
+
   it('routes a delayed ADD_CHAT_COMPOSER_IMAGE_REFERENCE attachment to the originating topic draft cache after switching topics', async () => {
     mocks.model = { ...model, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }
     const drafts = new Map<string, unknown>()

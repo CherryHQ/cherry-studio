@@ -81,7 +81,7 @@ import type { InputHistoryDirection } from '../inputHistoryNavigation'
 import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock'
 import type { ComposerDraftToken, ComposerSerializedDraft, ComposerSerializedToken } from '../tokens'
-import { type FollowupQueueItem, useFollowupQueue } from '../useFollowupQueue'
+import { type FollowupEditLease, type FollowupQueueItem, useFollowupQueue } from '../useFollowupQueue'
 import { useInputHistory } from '../useInputHistory'
 import {
   type ChatComposerControlsRenderer,
@@ -958,6 +958,7 @@ const ChatComposerInner = ({
   // persistable change is observed through text, files, knowledge bases, model selection, or the editor token revision.
   // The revision covers token-only edits whose serialized text stays unchanged.
   const activeDraftScopeKeyRef = useRef(draftCacheScopeKey)
+  const composerMountedRef = useRef(true)
   const persistedOnceRef = useRef(false)
   useEffect(() => {
     if (activeDraftScopeKeyRef.current !== draftCacheScopeKey) return
@@ -1012,7 +1013,13 @@ const ChatComposerInner = ({
         savedDraft?.mentionedModelMultiSelectMode ?? mentionedModelDraftRef.current.modelMultiSelectMode
     })
   })
-  useEffect(() => () => persistFinalDraft(activeDraftScopeKeyRef.current), [])
+  useEffect(() => {
+    composerMountedRef.current = true
+    return () => {
+      composerMountedRef.current = false
+      persistFinalDraft(activeDraftScopeKeyRef.current)
+    }
+  }, [])
 
   const applyDraftScopeSwitch = useEffectEvent((nextScopeKey: string) => {
     const prevScopeKey = activeDraftScopeKeyRef.current
@@ -1588,6 +1595,11 @@ const ChatComposerInner = ({
     inputHistoryToolsRef.current = null
   }, [actionsRef, resetHistoryIndex, setFiles, setText])
 
+  const isActiveQueueScope = useCallback(
+    (targetScopeKey: string) => composerMountedRef.current && activeDraftScopeKeyRef.current === targetScopeKey,
+    []
+  )
+
   // Queue mode: while a turn streams, follow-ups go here instead of sending; the head auto-drains
   // (normal send) when the topic goes idle, and the dock steers/edits/removes individual items.
   const {
@@ -1599,11 +1611,21 @@ const ChatComposerInner = ({
     editItem: editFollowup,
     releaseEdit,
     consumeEdit,
+    retainEdit: retainFollowupEdit,
+    settleRetainedEdit: settleRetainedFollowupEdit,
     paused: followupPaused,
     setPaused: setFollowupPaused
-  } = useFollowupQueue({ scopeKey: streamScopeKey })
+  } = useFollowupQueue({ scopeKey: streamScopeKey, isScopeActive: isActiveQueueScope })
   releaseFollowupEditRef.current = releaseEdit
   consumeFollowupEditRef.current = consumeEdit
+
+  const settleFailedRetainedEdit = useCallback(
+    (lease: FollowupEditLease | null) => {
+      if (!lease) return
+      settleRetainedFollowupEdit(lease, isActiveQueueScope(lease.scopeKey) ? 'restore' : 'release')
+    },
+    [isActiveQueueScope, settleRetainedFollowupEdit]
+  )
 
   const queuedFollowupModelsDataEnabled = queuedFollowups.some(
     (item) => (item.payload.mentionedModels?.length ?? 0) > 0
@@ -1837,11 +1859,21 @@ const ChatComposerInner = ({
       // Busy (streaming, not awaiting approval) → queue the follow-up instead of sending now. The
       // dock lets the user steer/edit/remove it; the head auto-drains when the turn goes idle.
       if (canSteer) {
+        const retainedEdit = retainFollowupEdit()
         const queued = await enqueueFollowup(draft, payload)
-        if (queued) clearCurrentDraft()
+        if (queued) {
+          if (isActiveQueueScope(sendScopeKey)) {
+            clearCurrentDraft()
+          }
+          clearPersistedDraftCache(sendScopeKey)
+        } else {
+          settleFailedRetainedEdit(retainedEdit)
+        }
         return
       }
 
+      const retainedEdit = retainFollowupEdit()
+      let sent = false
       inFlightDirectSendScopeKeysRef.current.add(sendScopeKey)
       setDirectSendingScopeKeys((prev) => (prev.includes(sendScopeKey) ? prev : [...prev, sendScopeKey]))
       try {
@@ -1849,14 +1881,16 @@ const ChatComposerInner = ({
           await handleModelSelect(selectedModelForMissingAssistantDefault)
         }
 
-        const sent = await sendQueuedPayload(payload, sendScopeKey)
+        sent = await sendQueuedPayload(payload, sendScopeKey)
         if (sent) {
-          if (activeDraftScopeKeyRef.current === sendScopeKey) {
+          if (retainedEdit) settleRetainedFollowupEdit(retainedEdit, 'consume')
+          if (isActiveQueueScope(sendScopeKey)) {
             clearCurrentDraft()
           }
           clearPersistedDraftCache(sendScopeKey)
         }
       } finally {
+        if (!sent) settleFailedRetainedEdit(retainedEdit)
         inFlightDirectSendScopeKeysRef.current.delete(sendScopeKey)
         setDirectSendingScopeKeys((prev) => prev.filter((key) => key !== sendScopeKey))
       }
@@ -1871,6 +1905,7 @@ const ChatComposerInner = ({
       editingMessageForCurrentTopic,
       enqueueFollowup,
       handleModelSelect,
+      isActiveQueueScope,
       loading,
       missingAssistantMessage,
       missingSelectedModelMessage,
@@ -1882,6 +1917,9 @@ const ChatComposerInner = ({
       sendDisabled,
       selectAssistantMessage,
       sendQueuedPayload,
+      settleFailedRetainedEdit,
+      settleRetainedFollowupEdit,
+      retainFollowupEdit,
       staleEditingMessage,
       stopEditing,
       restoreSavedDraft,
