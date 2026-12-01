@@ -9,7 +9,6 @@ import {
   isPartBatch,
   runtimeId,
   type Activity,
-  type CompactThread,
   type InputState,
   type Observation,
   type Subagent
@@ -423,10 +422,9 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
 
   readonly compactWithInstructions = true as const
 
-  get compact(): CompactThread | undefined {
+  get compact(): AgentRuntimeConnection['compact'] {
     const handle = this.handle
-    const compact = handle?.compact
-    if (!compact || this.closing || this.input.headless) return
+    if (!handle?.compact || this.closing || this.input.headless) return
     return async (instructions) => {
       if (this.sending || this.active || this.closing || this.compacting || this.handle !== handle)
         return {
@@ -435,7 +433,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         }
       this.compacting = true
       try {
-        return await compact(instructions)
+        return await handle.durable.compact(instructions)
       } finally {
         this.compacting = false
       }
@@ -766,6 +764,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       this.childTasks.showSubagents(event.views, !this.handle || event.thread === this.handle.thread.id)
     } else if (!this.handle || event.thread === this.handle.thread.id) {
       if (event.type === 'goal-round') this.nextOrigin = { kind: 'goal-round', round: event.round.round }
+      if (event.type === 'goal-status') this.events.push({ type: 'goal-status', status: event.status })
       if (event.type === 'goal-notice') {
         if (!this.slashCommands.has(event.requestKey)) this.projection?.notice(event.notice.text)
       }
