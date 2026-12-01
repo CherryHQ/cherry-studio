@@ -17,6 +17,7 @@ import { readInstalledPackageVersion, resolveInstalledExecutable } from '@main/a
 import { resolveRequiredRuntime } from '@main/ai/runtime/cli/runtimeDependency'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { stripInheritedCherryProxyMarkers } from '@main/services/proxy/agentProxyEnvironment'
+import { withWindowsPowerShellProxy } from '@main/services/proxy/powerShellProxy'
 import { getProxyEnvironment } from '@main/services/proxy/proxyEnv'
 import { regionService } from '@main/services/RegionService'
 import { mergeBinaryExecutionEnv, mergePathPrefixes } from '@main/utils/binaryEnv'
@@ -61,10 +62,10 @@ type InstallTarget = Pick<
 const REGISTRY_URL = 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'
 const PROXY_ENDPOINT_KEYS = new Set(['http_proxy', 'https_proxy', 'all_proxy', 'socks_proxy', 'grpc_proxy'])
 
-function mergeProxyBypassValues(shellValues: string[], appValues: string[]): string {
+function mergeProxyBypassValues(shellValue: string, appValue: string): string {
   const seen = new Set<string>()
   const merged: string[] = []
-  for (const raw of [...shellValues, ...appValues]) {
+  for (const raw of [shellValue, appValue]) {
     for (const entry of raw.split(/[;,]/)) {
       const token = entry.trim()
       if (!token) continue
@@ -113,15 +114,16 @@ export function mergeInstallProxyEnv(
   if (bypassEntries.length > 0) {
     const shellBypassKeys = Object.keys(merged).filter((key) => key.toLowerCase() === 'no_proxy')
     const nonEmptyShellBypassKeys = shellBypassKeys.filter((key) => merged[key].trim() !== '')
-    const combinedBypass = mergeProxyBypassValues(
-      nonEmptyShellBypassKeys.map((key) => merged[key]),
-      bypassEntries.map(([, value]) => value)
-    )
+    const firstShellBypassKey = nonEmptyShellBypassKeys[0]
+    const shellFallback = firstShellBypassKey ? merged[firstShellBypassKey] : ''
+    const appBypass = new Map(bypassEntries)
+    const appFallback = bypassEntries[0][1]
     for (const key of shellBypassKeys) {
       if (merged[key].trim() === '') delete merged[key]
     }
-    for (const key of new Set([...nonEmptyShellBypassKeys, ...bypassEntries.map(([k]) => k)])) {
-      merged[key] = combinedBypass
+    // POSIX clients can give different precedence to NO_PROXY and no_proxy.
+    for (const key of new Set([...nonEmptyShellBypassKeys, ...appBypass.keys()])) {
+      merged[key] = mergeProxyBypassValues(merged[key] ?? shellFallback, appBypass.get(key) ?? appFallback)
     }
   }
   return merged
@@ -691,11 +693,14 @@ export class LocalAgentInstallService extends BaseService {
       if (recipe.manager === 'script') {
         const command = await findExecutableInEnv(recipe.command, { env })
         if (!command) return { ok: false, reason: 'unsupported' }
-        await this.run(command, recipe.args, env)
+        const args = withWindowsPowerShellProxy(recipe.command, recipe.args)
+        const output = await this.run(command, args, env, undefined, true)
         await refreshShellEnv()
         const installed = await this.detect(preset, { systemOnly })
         application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
-        if (installed.source === 'none') return { ok: false, reason: 'not_detected' }
+        if (installed.source === 'none') {
+          return { ok: false, reason: 'not_detected', detail: formatInstallErrorDetail(output) || undefined }
+        }
         try {
           await this.verifyInstalledExecutable(installed.path, verificationEnv(installed.source))
         } catch (error) {

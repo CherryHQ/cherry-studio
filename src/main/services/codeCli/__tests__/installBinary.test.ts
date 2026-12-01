@@ -129,6 +129,25 @@ describe('system binary installation', () => {
     if (process.platform !== 'win32') expect((await exec(entry)).stdout).toBe('ok\n')
   })
 
+  it('discards the staged binary if installation is cancelled during successful verification', async () => {
+    const recipe = {
+      manager: 'binary' as const,
+      version: '1.0.0',
+      archive: 'https://example.com/agent',
+      cmd: './agent'
+    }
+    const controller = new AbortController()
+    serve(Buffer.from('#!/bin/sh\necho ok\n'))
+
+    await expect(
+      installBinaryAgent('example-agent', recipe, controller.signal, undefined, async () => {
+        controller.abort(new Error('Installation cancelled'))
+      })
+    ).rejects.toThrow('Installation cancelled')
+    expect(await fs.readdir(path.join(root, 'agents'))).toEqual([])
+    await expect(fs.stat(path.join(root, 'bin'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('resolves registry Windows command separators to the extracted file', async () => {
     const zip = new JSZip()
     zip.file('dist-package/cursor-agent.cmd', Buffer.from('@echo ready'))

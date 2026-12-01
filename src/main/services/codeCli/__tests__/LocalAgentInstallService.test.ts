@@ -162,6 +162,7 @@ else if (process.env.INSTALL_EXIT === '0') {
 const dependencies = {'bun':'bun','@ampcode/cli':'amp','@earendil-works/pi-coding-agent':'pi'};
 const dependency = process.argv.find(arg => dependencies[arg]);
 const native = dependency ? dependencies[dependency] : process.argv.some(arg => arg.includes('https://antigravity.google/cli/install')) ? 'agy' : undefined;
+if (native === 'agy' && process.env.VENDOR_NOTICE) process.stdout.write(process.env.VENDOR_NOTICE);
 if (!native || !process.env.SKIP_NATIVE) { const target = root + '/' + (native || process.env.INSTALL_NAME); if (process.env.BROKEN_STUB) { fs.writeFileSync(target, 'x'.repeat(500)); } else { fs.writeFileSync(target, (process.env.INSTALL_SHEBANG || '#!/usr/bin/env node') + '\\nprocess.exit(0)\\n'); fs.chmodSync(target, 0o755); } }
 for (const name of ['@langchain/anthropic', '@langchain/openai']) if (process.argv.includes(name)) {
 const directory = root + '/node_modules/' + name; fs.mkdirSync(directory, {recursive:true}); fs.writeFileSync(directory + '/package.json', '{}'); fs.writeFileSync(directory + '/index.js', 'module.exports = {}');
@@ -1113,6 +1114,19 @@ else process.exit(1);
     })
   })
 
+  it('keeps a wildcard bypass from overriding a conflicting shell value', () => {
+    expect(
+      mergeInstallProxyEnv(
+        { NO_PROXY: '*', no_proxy: 'mirror.example.test' },
+        { HTTPS_PROXY: 'http://127.0.0.1:7890', NO_PROXY: 'localhost', no_proxy: 'localhost' }
+      )
+    ).toEqual({
+      HTTPS_PROXY: 'http://127.0.0.1:7890',
+      NO_PROXY: '*',
+      no_proxy: 'mirror.example.test,localhost'
+    })
+  })
+
   // oxlint-disable-next-line native-platform/explicit-tags -- Shebang lookup via /usr/bin/env bun tests POSIX runtime PATH resolution.
   it.skipIf(process.platform === 'win32')(
     'verifies Oh My Pi with Cherry-managed Bun even when Bun is absent from login-shell PATH',
@@ -1150,5 +1164,24 @@ else process.exit(1);
     })
     if (result.ok) throw new Error('Expected failure')
     expect(result.detail).toContain('--version')
+  })
+
+  it('preserves vendor recovery guidance when the skipped Antigravity file cannot be discovered', async () => {
+    state.name = 'agy'
+    const vendorBin = path.join(state.root, 'vendor-bin')
+    const existingPath = path.join(vendorBin, 'agy')
+    await mkdir(vendorBin)
+    await writeFile(existingPath, 'broken placeholder')
+    state.env = {
+      SKIP_NATIVE: '1',
+      VENDOR_NOTICE: 'Antigravity skipped its existing file. Delete the binary first: ' + existingPath
+    }
+
+    expect(await new LocalAgentInstallService().install('antigravity-acp')).toMatchObject({
+      ok: false,
+      reason: 'not_detected',
+      detail: state.env.VENDOR_NOTICE
+    })
+    expect(await readFile(existingPath, 'utf8')).toBe('broken placeholder')
   })
 })

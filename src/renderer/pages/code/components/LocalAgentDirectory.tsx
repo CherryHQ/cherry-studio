@@ -682,7 +682,12 @@ export function LocalAgentDetails({
       : undefined
   const modelSavingClass =
     busyAction === 'model' ? '[&_button:disabled]:pointer-events-auto [&_button:disabled]:opacity-100' : undefined
-  const [result, setResult] = useState<{ message?: string; ok: boolean; modelRefreshFailed?: boolean }>({ ok: false })
+  const [result, setResult] = useState<{
+    message?: string
+    ok: boolean
+    modelRefreshFailed?: boolean
+    installRetry?: { targetVersion?: string; systemOnly?: boolean }
+  }>({ ok: false })
   const clearResult = () => setResult(({ ok }) => ({ ok }))
   const showError = (error: unknown) => setResult({ ok: false, message: String(error) })
   const [connection, setConnection] = useState<{ status: LocalAgentCheckResult['status']; peerVersion?: string }>()
@@ -869,6 +874,7 @@ export function LocalAgentDetails({
       if (response.ok) setConnection(undefined)
       setResult({
         ok: response.ok,
+        installRetry: response.ok ? undefined : { targetVersion, systemOnly },
         message: response.ok
           ? `${t(targetVersion ? 'code.upgrade_success' : 'local_agents.install_success')}\n${response.path}`
           : [t(installErrorKeys[response.reason], { manager: response.manager ?? '' }), response.detail]
@@ -916,6 +922,7 @@ export function LocalAgentDetails({
       })
       setResult({
         ok: response.ok,
+        installRetry: response.ok ? undefined : result.installRetry,
         message: response.ok
           ? t('local_agents.uninstall_success')
           : [
@@ -930,7 +937,7 @@ export function LocalAgentDetails({
               .join('\n')
       })
     } catch (error) {
-      showError(error)
+      setResult({ ok: false, message: String(error), installRetry: result.installRetry })
     } finally {
       setBusyAction(undefined)
     }
@@ -1054,6 +1061,7 @@ export function LocalAgentDetails({
   const pathCharacters = Array.from(executablePath)
   const pathMiddle = Math.ceil(pathCharacters.length / 2)
   const needsAuthentication = !result.ok && classifiedError?.kind === 'authentication'
+  const installRetry = result.installRetry
   const feedback = feedbackMessage && (
     <div
       role="status"
@@ -1076,7 +1084,24 @@ export function LocalAgentDetails({
             ? t('local_agents.auth_region_unavailable')
             : classifiedError?.message}
       </p>
+      {(available || incompatiblePath) && installRetry && (
+        <div className="flex shrink-0 flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => void install(installRetry.targetVersion, installRetry.systemOnly)}>
+            {t('common.retry')}
+          </Button>
+          {detection?.path && detection.source !== 'bundled' && !initial.executableOverride && (
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => void uninstall()}>
+              {t('local_agents.uninstall')}
+            </Button>
+          )}
+        </div>
+      )}
       {!result.ok &&
+        !installRetry &&
         !initial.executableOverride &&
         detection?.source === 'mise' &&
         (connection?.status === 'incompatible' ||

@@ -143,6 +143,7 @@ export async function installBinaryAgent(
     await fs.chmod(command, 0o755)
     await fs.rm(archive)
     if (verify) await verify(command)
+    signal.throwIfAborted()
     await fs.mkdir(bin, { recursive: true })
     const entry = systemAgentEntry(executable)
     // Keep retired resources for running terminals; explicit uninstall reclaims proven bundles.
