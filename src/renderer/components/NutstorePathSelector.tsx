@@ -64,11 +64,14 @@ function FileList(props: FileListProps) {
   const folders = files.filter((file) => file.isDir).sort((a, b) => a.basename.localeCompare(b.basename, ['zh']))
 
   useEffect(() => {
+    let ignore = false
     async function fetchFiles() {
       try {
         const items = await props.fs.ls(props.path)
+        if (ignore) return
         setFiles(items)
       } catch (error) {
+        if (ignore) return
         if (error instanceof Error) {
           logger.error('Error fetching files:', error)
           void popup.error({
@@ -79,6 +82,9 @@ function FileList(props: FileListProps) {
       }
     }
     void fetchFiles()
+    return () => {
+      ignore = true
+    }
   }, [props.path, props.fs, t])
 
   return (
