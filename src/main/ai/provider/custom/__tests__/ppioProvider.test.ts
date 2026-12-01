@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const ChatCtor = vi.fn()
 const EmbCtor = vi.fn()
-const TransportCtor = vi.fn()
 
 vi.mock('@ai-sdk/openai-compatible', () => ({
   OpenAICompatibleChatLanguageModel: class {
@@ -21,21 +20,12 @@ vi.mock('@ai-sdk/openai-compatible', () => ({
   }
 }))
 
-vi.mock('../ppio/ppioTransport', () => ({
-  createPpioTransport: (settings: { apiKey: string; baseURL?: string }) => {
-    TransportCtor(settings)
-    return { submit: vi.fn(), poll: vi.fn() }
-  },
-  DEFAULT_PPIO_BASE_URL: 'https://api.ppio.com'
-}))
-
 import { createPpioProvider } from '../ppio/ppioProvider'
 
 describe('createPpioProvider', () => {
   afterEach(() => {
     ChatCtor.mockReset()
     EmbCtor.mockReset()
-    TransportCtor.mockReset()
   })
 
   it('languageModel uses provider key "ppio.chat" with Bearer auth at chat baseURL', () => {

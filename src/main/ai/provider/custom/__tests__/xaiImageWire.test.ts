@@ -8,6 +8,7 @@ import { buildParamsSchema, type ImageGenerationMode } from '@cherrystudio/provi
 import { readProviderModelRegistry } from '@cherrystudio/provider-registry/node'
 
 import { splitParamValues } from '../../../utils/imageOptions'
+import { resolveProviderOptionsKey } from '../../endpoint'
 import { buildVendorProviderOptions } from '../wire/buildImageRequest'
 import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from '../wire/wireProfile'
 
@@ -48,14 +49,14 @@ async function captureRequest(
   }
   const { structured, vendorBag } = splitParamValues(parsed)
   const registration = WIRE_REGISTRY['xai'] ?? DEFAULT_DIFFUSION_REGISTRATION
-  const providerOptions = buildVendorProviderOptions('xai', parsed, registration, vendorBag)
+  const providerOptions = buildVendorProviderOptions(resolveProviderOptionsKey('xai'), parsed, registration, vendorBag)
   const result = await createXai({ apiKey: 'test', baseURL: BASE_URL, fetch })
     .image('grok-imagine-image-2.0')
     .doGenerate({
       prompt: 'a fox',
       n: 1,
       size: structured.size as ImageModelV3CallOptions['size'],
-      aspectRatio: structured.aspectRatio as ImageModelV3CallOptions['aspectRatio'],
+      aspectRatio: structured.aspectRatio,
       seed: structured.seed,
       providerOptions,
       files,

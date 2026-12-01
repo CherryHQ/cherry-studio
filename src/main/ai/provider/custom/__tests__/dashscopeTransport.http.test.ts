@@ -26,16 +26,21 @@ describe('DashScope request over a real socket', () => {
     const port = typeof address === 'object' && address ? address.port : 0
 
     try {
-      const transport = createDashScopeTransport({ apiKey: 'token', imageBaseURL: `http://127.0.0.1:${port}` })
+      const transport = createDashScopeTransport({
+        modelDescriptor: {
+          id: 'qwen-image',
+          endpoint: '/api/v1/services/aigc/text2image/image-synthesis',
+          isSync: true
+        },
+        apiKey: 'token',
+        imageBaseURL: `http://127.0.0.1:${port}`
+      })
       const result = await transport.submit({
         modelId: 'qwen-image',
         prompt: 'a fox',
-        n: 1,
-        size: undefined,
-        seed: undefined,
+        paramValues: { numImages: 1 },
         files: undefined,
         mask: undefined,
-        providerParams: {},
         modelDescriptor: {
           id: 'qwen-image',
           endpoint: '/api/v1/services/aigc/text2image/image-synthesis',
@@ -44,7 +49,7 @@ describe('DashScope request over a real socket', () => {
         requestTimeoutMs: 5_000
       })
 
-      expect(result).toEqual({ imageUrls: ['https://img/a.png'] })
+      expect(result).toEqual({ kind: 'completed', imageUrls: ['https://img/a.png'] })
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }

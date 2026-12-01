@@ -57,7 +57,8 @@ import { COPILOT_DEFAULT_HEADERS } from './constants'
 import type { ServingAuthMethod, ServingCredentialReceipt } from './credential'
 import { normalizeComfyuiBaseUrl } from './custom/comfyui/comfyuiHttp'
 import { appendDashScopeWebExtractor } from './custom/dashscope/dashscopeWebExtractor'
-import { dmxapiUsesCustomTransport } from './custom/dmxapi/dmxapiImageRouting'
+import { resolveDmxapiImageBinding } from './custom/dmxapi/dmxapiImageRouting'
+import type { NativeImageTarget } from './custom/imageTransportRegistry'
 import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint } from './endpoint'
 import { buildGrokCliRequestHeaders, rewriteGrokCliResponsesBody } from './grokCli'
 import { transformLmStudioRequestBody } from './lmstudio'
@@ -91,6 +92,7 @@ interface ProviderToAiSdkConfigOptions {
   utilityTask?: boolean
   routeOnly?: boolean
   resolvedEndpoint?: ResolvedEndpoint
+  nativeImageTarget?: NativeImageTarget
 }
 
 export interface ResolvedProviderAiSdkConfig {
@@ -366,7 +368,8 @@ export async function resolveProviderAiSdkConfig(
         (id === 'openai-compatible' || imageExtensionPreset === SystemProviderIds.qwencloud) &&
         isGenerateImageModel(model) &&
         imageExtensionPreset !== undefined &&
-        (imageExtensionPreset !== SystemProviderIds.dmxapi || dmxapiUsesCustomTransport(model.apiModelId ?? model.id)),
+        (imageExtensionPreset !== SystemProviderIds.dmxapi ||
+          resolveDmxapiImageBinding(model.apiModelId ?? model.id).kind === 'custom'),
       build: withSelectedApiKey((ctx) => ({
         // Non-null by the match above.
         providerId: imageExtensionPreset!,
@@ -413,8 +416,36 @@ export async function resolveProviderAiSdkConfig(
   ]
 
   const builder = builders.find((b) => b.match(provider, aiSdkProviderId))
+  const nativeTarget = options?.nativeImageTarget
   let resolved: ResolvedProviderConfigBuild
-  if (builder) {
+  if (nativeTarget?.providerId === 'comfyui') {
+    resolved = await withSelectedApiKey(buildComfyuiConfig)(ctx)
+  } else if (nativeTarget) {
+    const target = nativeTarget
+    resolved = await withSelectedApiKey((ctx) => {
+      if (target.providerId === 'dashscope') return buildDashScopeConfig(ctx)
+      if (target.providerId === 'qwencloud') {
+        return {
+          providerId: 'qwencloud',
+          endpoint: ctx.endpoint,
+          providerSettings: {
+            ...ctx.baseConfig,
+            imageBaseURL: deriveImageBaseURL(ctx.actualProvider),
+            headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
+          }
+        }
+      }
+      if (target.providerId === 'dmxapi') return buildDmxapiConfig(ctx)
+      return {
+        providerId: target.providerId,
+        endpoint: ctx.endpoint,
+        providerSettings: {
+          ...ctx.baseConfig,
+          headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
+        }
+      }
+    })(ctx)
+  } else if (builder) {
     resolved = await builder.build(ctx)
   } else if (hasProviderConfig(aiSdkProviderId) && aiSdkProviderId !== 'openai-compatible') {
     resolved = await withSelectedApiKey(buildGenericProviderConfig)(ctx)
@@ -423,6 +454,21 @@ export async function resolveProviderAiSdkConfig(
   }
 
   const { config } = resolved
+  if (nativeTarget?.providerId === 'ppio' && config.providerId === 'ppio') {
+    config.providerSettings.imageBinding = nativeTarget.modelDescriptor
+  }
+  if (nativeTarget?.providerId === 'dashscope' && config.providerId === 'dashscope') {
+    config.providerSettings.imageBinding = nativeTarget.modelDescriptor
+  }
+  if (nativeTarget?.providerId === 'qwencloud' && config.providerId === 'qwencloud') {
+    config.providerSettings.imageBinding = nativeTarget.modelDescriptor
+  }
+  if (nativeTarget?.providerId === 'tokenhub' && config.providerId === 'tokenhub') {
+    config.providerSettings.imageBinding = nativeTarget.modelDescriptor
+  }
+  if (nativeTarget?.providerId === 'dmxapi' && config.providerId === 'dmxapi') {
+    config.providerSettings.imageBinding = { kind: 'custom', binding: nativeTarget.binding }
+  }
   // Default every provider to the proxy-aware net.fetch base so the app proxy
   // (ProxyService → session.setProxy) applies to provider HTTP traffic. Builders
   // that install their own fetch wrapper (e.g. CherryAI request signing) compose
@@ -780,9 +826,7 @@ function buildCherryinConfig(ctx: BuilderContext): ProviderConfig {
   const geminiBaseURL = formatApiHost(getBaseUrl(provider, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT), true, 'v1beta')
 
   const cherryinEndpointType = mapCherryinEndpointType(ctx.endpointType)
-
-  return {
-    providerId: ctx.aiSdkProviderId,
+  const config = {
     endpoint: ctx.endpoint,
     providerSettings: {
       ...ctx.baseConfig,
@@ -791,6 +835,17 @@ function buildCherryinConfig(ctx: BuilderContext): ProviderConfig {
       geminiBaseURL,
       headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
     }
+  }
+
+  switch (ctx.aiSdkProviderId) {
+    case 'cherryin':
+      return { providerId: 'cherryin', ...config }
+    case 'cherryin-chat':
+      return { providerId: 'cherryin-chat', ...config }
+    case 'openai-compatible':
+      return buildOpenAICompatibleConfig(ctx)
+    default:
+      throw new Error(`CherryIn config resolved with unsupported provider id: ${ctx.aiSdkProviderId}`)
   }
 }
 
@@ -890,11 +945,12 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
 function buildGenericProviderConfig(ctx: BuilderContext): ProviderConfig {
   const commonOptions = buildCommonOptions(ctx)
 
+  // The registered extension selected this provider id and owns the corresponding settings factory.
   return {
     providerId: ctx.aiSdkProviderId,
     endpoint: ctx.endpoint,
     providerSettings: { ...ctx.baseConfig, ...commonOptions }
-  }
+  } as ProviderConfig
 }
 
 /**

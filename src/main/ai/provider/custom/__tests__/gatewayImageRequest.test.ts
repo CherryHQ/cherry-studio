@@ -3,9 +3,10 @@ import type { ImageModelV3, ImageModelV3CallOptions } from '@ai-sdk/provider'
 import { describe, expect, it, vi } from 'vitest'
 
 import { splitParamValues } from '../../../utils/imageOptions'
+import { resolveProviderOptionsKey } from '../../endpoint'
 import { createGatewayWithImageModel } from '../gateway/gatewayProvider'
 import { buildVendorProviderOptions } from '../wire/buildImageRequest'
-import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from '../wire/wireProfile'
+import { resolveWireRegistration } from '../wire/wireProfile'
 
 const callOptions = (providerOptions: unknown): ImageModelV3CallOptions => ({
   prompt: 'a fox',
@@ -20,8 +21,11 @@ const callOptions = (providerOptions: unknown): ImageModelV3CallOptions => ({
 
 function builderOptions(params: Record<string, unknown>) {
   const { structured, vendorBag } = splitParamValues(params)
-  const registration = WIRE_REGISTRY.gateway ?? DEFAULT_DIFFUSION_REGISTRATION
-  return { structured, providerOptions: buildVendorProviderOptions('gateway', params, registration, vendorBag) }
+  const registration = resolveWireRegistration('gateway', 'openai/gpt-image-1')
+  return {
+    structured,
+    providerOptions: buildVendorProviderOptions(resolveProviderOptionsKey('gateway'), params, registration, vendorBag)
+  }
 }
 
 function captureGateway() {
@@ -49,8 +53,13 @@ describe('Gateway image request envelope', () => {
         const params = { quality, size: '1536x864', numImages: 1 }
         const { structured, vendorBag } = splitParamValues(params)
         Object.assign(vendorBag, { only: ['openai'], zeroDataRetention: true })
-        const registration = WIRE_REGISTRY.gateway ?? DEFAULT_DIFFUSION_REGISTRATION
-        const providerOptions = buildVendorProviderOptions('gateway', params, registration, vendorBag)
+        const registration = resolveWireRegistration('gateway', 'openai/gpt-image-1')
+        const providerOptions = buildVendorProviderOptions(
+          resolveProviderOptionsKey('gateway'),
+          params,
+          registration,
+          vendorBag
+        )
         const { provider, requests } = captureGateway()
 
         await provider[entryPoint](modelId).doGenerate({

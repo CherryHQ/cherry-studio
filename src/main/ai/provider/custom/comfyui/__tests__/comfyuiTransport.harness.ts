@@ -1,5 +1,3 @@
-import { vi } from 'vitest'
-
 export const respond = (data: unknown) => new Response(JSON.stringify(data), { status: 200 })
 
 /** Headers arrive immediately; the body never does until the request's signal aborts. */
@@ -28,9 +26,12 @@ export const systemStats = (version: string) =>
     devices: []
   })
 
-/** A fetch mock that serves `/system_stats` at `version` and `/queue` with the
- *  given running / pending queues. Every write (queue delete, interrupt) is
- *  answered with `{}` and recorded, so a test can assert what was sent. */
+/** Every POST a mock received, with its parsed body. */
+export const postWrites = (doFetch: { mock: { calls: [RequestInfo | URL, RequestInit?][] } }) =>
+  doFetch.mock.calls
+    .filter(([, init]) => init?.method === 'POST')
+    .map(([input, init]) => ({ url: String(input), body: JSON.parse(init?.body as string) }))
+
 export const createCapsFetch = (version: string, running: unknown[][], pending: unknown[][]) => {
   const doFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -67,7 +68,3 @@ export const createStaleQueueFetch = (initialRunning: unknown[][], staleRunning:
 }
 
 /** Every POST a mock received, with its parsed body. */
-export const postWrites = (doFetch: { mock: { calls: [RequestInfo | URL, RequestInit?][] } }) =>
-  doFetch.mock.calls
-    .filter(([, init]) => init?.method === 'POST')
-    .map(([input, init]) => ({ url: String(input), body: JSON.parse(init?.body as string) }))

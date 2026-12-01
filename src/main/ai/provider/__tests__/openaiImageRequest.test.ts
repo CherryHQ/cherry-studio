@@ -11,7 +11,12 @@ import { makeProvider } from '../../__tests__/fixtures/provider'
 import { splitParamValues } from '../../utils/imageOptions'
 import { buildVendorProviderOptions } from '../custom/wire/buildImageRequest'
 import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from '../custom/wire/wireProfile'
-import { resolveAiSdkProviderId, resolveEffectiveEndpoint, resolveWireModelId } from '../endpoint'
+import {
+  resolveAiSdkProviderId,
+  resolveEffectiveEndpoint,
+  resolveProviderOptionsKey,
+  resolveWireModelId
+} from '../endpoint'
 
 const dataDir = new URL('../../../../../packages/provider-registry/data/', import.meta.url)
 const loader = new RegistryLoader({
@@ -48,7 +53,7 @@ describe('GPT Image 2.6 OpenAI requests', () => {
       const params = { quality: 'low', size: '1536x1024', numImages: 2, background: 'transparent' }
       const { structured, vendorBag } = splitParamValues(params)
       const providerOptions = buildVendorProviderOptions(
-        sdkProviderId,
+        resolveProviderOptionsKey(sdkProviderId),
         params,
         WIRE_REGISTRY[sdkProviderId] ?? DEFAULT_DIFFUSION_REGISTRATION,
         vendorBag
@@ -114,7 +119,12 @@ describe('GPT Image 2.6 OpenAI requests', () => {
         frameDurationMs: 200,
         complexity: 'low'
       })
-      const providerOptions = buildVendorProviderOptions('openai', vendorBag, WIRE_REGISTRY.openai, vendorBag)
+      const providerOptions = buildVendorProviderOptions(
+        resolveProviderOptionsKey('openai'),
+        vendorBag,
+        WIRE_REGISTRY.openai,
+        vendorBag
+      )
       const bodies: unknown[] = []
       const model = createOpenAI({
         apiKey: 'fixture',
@@ -153,7 +163,9 @@ describe('GPT Image 2.6 OpenAI requests', () => {
   it('omits stale animation timing when output switches back to PNG', () => {
     const params = { outputFormat: 'png', frameCount: 9, frameDurationMs: 200, complexity: 'high' }
     const { vendorBag } = splitParamValues(params)
-    expect(buildVendorProviderOptions('openai', params, WIRE_REGISTRY.openai, vendorBag)).toEqual({
+    expect(
+      buildVendorProviderOptions(resolveProviderOptionsKey('openai'), params, WIRE_REGISTRY.openai, vendorBag)
+    ).toEqual({
       openai: { outputFormat: 'png', complexity: 'high' }
     })
   })

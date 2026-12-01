@@ -27,7 +27,15 @@ import { OpenAICompatibleRerankingModel } from '@cherrystudio/ai-sdk-provider'
 import { resolveAihubmixChatFamily } from '@shared/data/presets/gatewayChatRouting'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 
+import { combineImageTransportHeaders } from '../imageTransportHttp'
+import { createAihubmixFluxTransport } from './aihubmixFlux'
+import {
+  type AihubmixCustomImageBinding,
+  type AihubmixImageBinding,
+  resolveAihubmixImageBinding
+} from './aihubmixImageBinding'
 import { createAihubmixImageModel } from './aihubmixImageModel'
+import { createAihubmixImageTransport } from './aihubmixImageTransport'
 
 export const AIHUBMIX_PROVIDER_NAME = 'aihubmix' as const
 const APP_CODE_HEADER = { 'APP-Code': 'MLTG2087' }
@@ -36,8 +44,34 @@ export interface AihubmixProviderSettings {
   apiKey?: string
   baseURL?: string
   endpointBaseURLs?: Partial<Record<EndpointType, string>>
+  /** Chat-only providers need no image binding; Main binds one before image execution. */
+  imageBinding?: AihubmixImageBinding
   headers?: Record<string, string>
   fetch?: FetchFunction
+}
+
+/** Build the direct custom transport for an AiHubMix custom image binding. */
+export function buildAihubmixCustomTransport(options: AihubmixProviderSettings, binding: AihubmixCustomImageBinding) {
+  const baseURL = options.baseURL ?? 'https://aihubmix.com/v1'
+  const apiKey = loadApiKey({
+    apiKey: options.apiKey,
+    environmentVariableName: 'AIHUBMIX_API_KEY',
+    description: 'AiHubMix'
+  })
+  const headers = combineImageTransportHeaders(
+    { Authorization: `Bearer ${apiKey}`, ...APP_CODE_HEADER },
+    options.headers
+  )
+  const settings = {
+    apiRoot: baseURL.replace(/\/v1\/?$/, ''),
+    baseURL,
+    apiKey,
+    headers,
+    fetch: options.fetch
+  }
+  return binding.kind === 'flux'
+    ? createAihubmixFluxTransport(settings)
+    : createAihubmixImageTransport({ ...settings, binding })
 }
 
 export interface AihubmixProvider extends ProviderV3 {
@@ -183,8 +217,24 @@ export function createAihubmix(options: AihubmixProviderSettings = {}): Aihubmix
       fetch: customFetch
     })
 
-  provider.imageModel = (modelId: string) =>
-    createAihubmixImageModel(modelId, { baseURL: chatBaseURL, resolveApiKey, headers: authHeaders, fetch: customFetch })
+  provider.imageModel = (modelId: string) => {
+    const resolution = options.imageBinding
+      ? { kind: 'bound' as const, binding: options.imageBinding }
+      : resolveAihubmixImageBinding(modelId, 'generate', undefined)
+    if (resolution.kind === 'unavailable') throw new Error(resolution.message)
+    const isGoogle = resolution.binding.kind === 'google-imagen' || resolution.binding.kind === 'google-gemini'
+    return createAihubmixImageModel(modelId, {
+      baseURL: isGoogle ? geminiBaseURL : baseURL,
+      resolveApiKey,
+      headers: () =>
+        combineImageTransportHeaders(
+          { Authorization: `Bearer ${resolveApiKey()}`, ...APP_CODE_HEADER },
+          options.headers
+        ),
+      fetch: customFetch,
+      binding: resolution.binding
+    })
+  }
 
   provider.speechModel = (modelId: string) =>
     new OpenAISpeechModel(modelId, {
