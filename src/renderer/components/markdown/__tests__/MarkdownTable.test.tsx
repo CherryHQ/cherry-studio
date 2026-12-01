@@ -37,6 +37,22 @@ describe('Markdown table host capabilities', () => {
     ])
   })
 
+  it('exports each rendered formula once in headers and mixed-text cells', async () => {
+    const user = userEvent.setup()
+    const exportTableAsExcel = vi.fn().mockResolvedValue(true)
+    render(
+      <MarkdownHostProvider exportTableAsExcel={exportTableAsExcel}>
+        <AppMarkdown>{'| Area $A$ | Note |\n| --- | --- |\n| $r^2$ | From $a$ to $b$ |'}</AppMarkdown>
+      </MarkdownHostProvider>
+    )
+    await user.click(screen.getByRole('button', { name: 'common.export.excel' }))
+    expect(exportTableAsExcel).toHaveBeenCalledWith([
+      ['Area A', 'Note'],
+      ['r^2', 'From a to b']
+    ])
+    expect(screen.getAllByRole('math', { hidden: true })).toHaveLength(4)
+  })
+
   it('shows table content without actions when no host provides them', () => {
     render(<AppMarkdown>{table}</AppMarkdown>)
     expect(screen.getByRole('cell', { name: '42' })).toBeVisible()

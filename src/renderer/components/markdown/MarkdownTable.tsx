@@ -60,7 +60,7 @@ const MarkdownTable: React.FC<Props> = ({ children, node }) => {
       return
     }
 
-    const { headers, rows } = extractTableDataFromElement(tableRef.current)
+    const { headers, rows } = extractTableDataFromElement(tableWithMathSource(tableRef.current))
     const data = headers.length > 0 ? [headers, ...rows] : rows
 
     if (data.length === 0) {
@@ -141,6 +141,18 @@ export function extractTableMarkdown(position: Position | null | undefined, mark
   // 提取表格对应的行（行号从1开始，数组索引从0开始）
   const tableLines = lines.slice(start.line - 1, end.line)
   return tableLines.join('\n').trim()
+}
+
+function tableWithMathSource(table: HTMLTableElement): HTMLTableElement {
+  if (!table.querySelector('.katex')) return table
+
+  // A rendered formula contains both MathML and visual text. Export its TeX source once.
+  const copy = table.cloneNode(true) as HTMLTableElement
+  for (const formula of copy.querySelectorAll('.katex')) {
+    const source = formula.querySelector('annotation[encoding="application/x-tex"]')
+    if (source) formula.replaceWith(source.textContent ?? '')
+  }
+  return copy
 }
 
 function convertMarkdownTableToHtml(markdownTable: string): string {
