@@ -56,7 +56,8 @@ describe('available @cloudflare/oxlint-config quality rules', () => {
     [
       'no-widen-then-assert',
       'const known = "value"; const broad: unknown = known; export const result = broad as string'
-    ]
+    ],
+    ['no-reflect-get', 'export const result = Reflect.get({ value: 1 }, "value")']
   ])('enforces %s in the repository gate', (rule, source) => {
     const result = lint(source)
     expect(result.status).toBe(1)

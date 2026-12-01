@@ -80,6 +80,7 @@ import { productInputId, readDurableInput, submissionState } from './inputLookup
 import { previewContentIndices, previewTextAppends } from './previewTextAppends'
 import { DurableProjection, type DurableObservation } from './projection'
 import { readDurableWork, registerFollowupProjection, type DurableRecoveryWork } from './recovery'
+import { bindStorage } from './storage'
 import { toolPreviewIndices, toolResultSlot } from './toolOutputOps'
 
 function queuedInputId(view: ConversationView, record: SubmissionRecord): InputId | undefined {
@@ -304,27 +305,23 @@ export async function createPiDurableRuntime(
     stopRegistry = options.harness.registry.subscribe(syncRegistry)
     storage = await options.openStorage()
     const owned = storage
-    const finalArchive = new Proxy(owned, {
-      get(target, key) {
-        if (key === 'close')
-          return async () => {
-            try {
-              while (pending.size) await Promise.allSettled([...pending])
-              for (const entry of live.values()) {
-                if (!entry.handles) continue
-                const value = await readArchive(entry, (query, limit, cursor, ctx) =>
-                  owned.scanEntries({ conversationId: entry.conversation.id, ...query }, limit, cursor, ctx)
-                )
-                if (entry.handles) entry.archive = { state: 'closed', value: immutable(value) }
-              }
-            } finally {
-              await owned.close(context)
-            }
+    const finalArchive: Storage = {
+      ...bindStorage(owned),
+      close: async () => {
+        try {
+          while (pending.size) await Promise.allSettled([...pending])
+          for (const entry of live.values()) {
+            if (!entry.handles) continue
+            const value = await readArchive(entry, (query, limit, cursor, ctx) =>
+              owned.scanEntries({ conversationId: entry.conversation.id, ...query }, limit, cursor, ctx)
+            )
+            if (entry.handles) entry.archive = { state: 'closed', value: immutable(value) }
           }
-        const value = Reflect.get(target, key)
-        return typeof value === 'function' ? value.bind(target) : value
+        } finally {
+          await owned.close(context)
+        }
       }
-    })
+    }
     const work = behavior ? (options.behavior?.recovery ?? (await readDurableWork(owned))) : undefined
     harness = await Harness.open(finalArchive, { ...harnessOptions, registry }, context)
     if (behavior && work) await behavior.bind(harness, work)

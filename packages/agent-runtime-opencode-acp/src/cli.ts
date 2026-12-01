@@ -42,8 +42,8 @@ export const openCodeCli = {
         if (!Array.isArray(parsed)) return { status: 'unknown' }
         const hasConnection = parsed.some((entry: unknown) => {
           if (!entry || typeof entry !== 'object') return false
-          const connections: unknown = Reflect.get(entry, 'connections')
-          return Array.isArray(connections) ? connections.length > 0 : true
+          if (!('connections' in entry)) return true
+          return Array.isArray(entry.connections) ? entry.connections.length > 0 : true
         })
         return { status: hasConnection ? 'signed-in' : 'signed-out' }
       } catch {

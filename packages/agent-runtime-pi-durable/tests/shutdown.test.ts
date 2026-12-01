@@ -18,6 +18,7 @@ import { createScriptedHost } from '@cherrystudio/agent-behavior'
 import { runtimeId, type OperationResult, type ProductInputState, type Thread } from '@cherrystudio/agent-runtime'
 
 import { createPiDurableRuntime, readDurableInput } from '../src'
+import { bindStorage } from '../src/storage'
 
 function confirmed<T>(result: OperationResult<T>): T {
   if (result.status !== 'confirmed') throw new Error(result.error.message)
@@ -63,29 +64,25 @@ it('closes a blocked shared-behavior child with an admitted steer without cancel
       backendId: runtimeId('shutdown'),
       async openStorage() {
         const storage = await openNodeSqliteStorage(file)
-        return new Proxy(storage, {
-          get(target, key) {
-            if (key === 'commit')
-              return async (...[batches, receive, context]: Parameters<Storage['commit']>) => {
-                const admission =
-                  childThread &&
-                  batches
-                    .flat()
-                    .find(
-                      (write) =>
-                        write.type === 'submission' && write.value.type === 'input' && write.value.status === 'queued'
-                    )
-                if (admission?.type === 'submission' && childThread) {
-                  intent = await readDurableInput(target, childThread, runtimeId('steer'))
-                }
-                const result = await target.commit(batches, receive, context)
-                if (admission?.type === 'submission') queued = admission.value
-                return result
-              }
-            const value = Reflect.get(target, key)
-            return typeof value === 'function' ? value.bind(target) : value
+        return {
+          ...bindStorage(storage),
+          commit: async (...[batches, receive, context]: Parameters<Storage['commit']>) => {
+            const admission =
+              childThread &&
+              batches
+                .flat()
+                .find(
+                  (write) =>
+                    write.type === 'submission' && write.value.type === 'input' && write.value.status === 'queued'
+                )
+            if (admission?.type === 'submission' && childThread) {
+              intent = await readDurableInput(storage, childThread, runtimeId('steer'))
+            }
+            const result = await storage.commit(batches, receive, context)
+            if (admission?.type === 'submission') queued = admission.value
+            return result
           }
-        })
+        }
       },
       harness: { models, registry: createRegistry() },
       behavior: {
