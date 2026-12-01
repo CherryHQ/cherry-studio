@@ -162,7 +162,7 @@ else if (process.env.INSTALL_EXIT === '0') {
 const dependencies = {'bun':'bun','@ampcode/cli':'amp','@earendil-works/pi-coding-agent':'pi'};
 const dependency = process.argv.find(arg => dependencies[arg]);
 const native = dependency ? dependencies[dependency] : process.argv.some(arg => arg.includes('https://antigravity.google/cli/install')) ? 'agy' : undefined;
-if (!native || !process.env.SKIP_NATIVE) { const target = root + '/' + (native || process.env.INSTALL_NAME); if (process.env.BROKEN_STUB) { fs.writeFileSync(target, 'x'.repeat(500)); } else { fs.writeFileSync(target, '#!/usr/bin/env node\\nprocess.exit(0)\\n'); fs.chmodSync(target, 0o755); } }
+if (!native || !process.env.SKIP_NATIVE) { const target = root + '/' + (native || process.env.INSTALL_NAME); if (process.env.BROKEN_STUB) { fs.writeFileSync(target, 'x'.repeat(500)); } else { fs.writeFileSync(target, (process.env.INSTALL_SHEBANG || '#!/usr/bin/env node') + '\\nprocess.exit(0)\\n'); fs.chmodSync(target, 0o755); } }
 for (const name of ['@langchain/anthropic', '@langchain/openai']) if (process.argv.includes(name)) {
 const directory = root + '/node_modules/' + name; fs.mkdirSync(directory, {recursive:true}); fs.writeFileSync(directory + '/package.json', '{}'); fs.writeFileSync(directory + '/index.js', 'module.exports = {}');
 }
@@ -1056,7 +1056,7 @@ else process.exit(1);
     expect(merged).toEqual({ PATH: '/usr/bin', HTTPS_PROXY: 'http://shell-proxy:8080' })
   })
 
-  it('drops npm warn cleanup noise when npm error lines are present and keeps other errors intact', () => {
+  it('drops npm warn/WARN cleanup noise when npm error/ERR! lines are present and keeps other errors intact', () => {
     const noisyNpmFailure = [
       'npm warn cleanup Failed to remove some directories [',
       "npm warn cleanup   [Error: EPERM: operation not permitted, rmdir 'C:\\\\Users\\\\demo\\\\@tencent-ai']",
@@ -1068,6 +1068,87 @@ else process.exit(1);
     const formatted = formatInstallErrorDetail(noisyNpmFailure)
     expect(formatted).not.toContain('npm warn cleanup')
     expect(formatted).toContain('npm error code ECONNRESET')
+
+    const legacyNpmFailure = [
+      'npm WARN cleanup Failed to remove some directories [',
+      'npm WARN cleanup   [Error: EPERM]',
+      'npm WARN cleanup ]',
+      'npm ERR! code ECONNRESET',
+      'npm ERR! network request failed'
+    ].join('\n')
+    const legacyFormatted = formatInstallErrorDetail(legacyNpmFailure)
+    expect(legacyFormatted).not.toContain('npm WARN cleanup')
+    expect(legacyFormatted).toContain('npm ERR! code ECONNRESET')
+
     expect(formatInstallErrorDetail('npm warn cleanup only\nplain failure')).toContain('npm warn cleanup only')
+    expect(formatInstallErrorDetail('npm WARN cleanup only\nplain failure')).toContain('npm WARN cleanup only')
+  })
+
+  it('replaces mixed-case empty shell proxy keys when app proxy provides both casings', () => {
+    const merged = mergeInstallProxyEnv(
+      { PATH: '/usr/bin', Http_Proxy: '' },
+      { HTTP_PROXY: 'http://127.0.0.1:7890', http_proxy: 'http://127.0.0.1:7890' }
+    )
+    expect(merged).toEqual({
+      PATH: '/usr/bin',
+      HTTP_PROXY: 'http://127.0.0.1:7890',
+      http_proxy: 'http://127.0.0.1:7890'
+    })
+  })
+
+  it('preserves shell NO_PROXY exemptions when filling in app proxy endpoints', () => {
+    const merged = mergeInstallProxyEnv(
+      { PATH: '/usr/bin', NO_PROXY: 'mirror.example.test' },
+      {
+        HTTP_PROXY: 'http://127.0.0.1:7890',
+        NO_PROXY: 'localhost,127.0.0.1',
+        no_proxy: 'localhost,127.0.0.1'
+      }
+    )
+    expect(merged).toEqual({
+      PATH: '/usr/bin',
+      HTTP_PROXY: 'http://127.0.0.1:7890',
+      NO_PROXY: 'mirror.example.test,localhost,127.0.0.1',
+      no_proxy: 'mirror.example.test,localhost,127.0.0.1'
+    })
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- Shebang lookup via /usr/bin/env bun tests POSIX runtime PATH resolution.
+  it.skipIf(process.platform === 'win32')(
+    'verifies Oh My Pi with Cherry-managed Bun even when Bun is absent from login-shell PATH',
+    async () => {
+      state.name = 'omp'
+      state.runtimeAvailable = false
+      const shellBin = path.join(state.root, 'shell-bin')
+      await mkdir(shellBin, { recursive: true })
+      await symlink(process.execPath, path.join(shellBin, 'node'))
+      const managedBun = await writeRunnableStub(path.join(state.root, 'managed-bun-dir', 'bun'))
+      state.managed.bun = managedBun
+      state.env = {
+        PATH: `${shellBin}:/usr/bin:/bin`,
+        INSTALL_SHEBANG: '#!/usr/bin/env bun'
+      }
+      const result = await new LocalAgentInstallService().install('omp')
+      expect(result).toEqual({
+        ok: true,
+        reused: false,
+        path: path.join(state.root, 'omp')
+      })
+    }
+  )
+
+  it('surfaces manual recovery guidance when a pre-existing broken Antigravity CLI is not replaced by the script', async () => {
+    state.name = 'agy'
+    state.env = { SKIP_NATIVE: '1' }
+    const existingPath = path.join(state.root, 'agy')
+    await writeFile(existingPath, 'broken placeholder')
+    const result = await new LocalAgentInstallService().install('antigravity-acp')
+    expect(result).toMatchObject({
+      ok: false,
+      reason: 'failed',
+      detail: expect.stringContaining(existingPath)
+    })
+    if (result.ok) throw new Error('Expected failure')
+    expect(result.detail).toContain('--version')
   })
 })

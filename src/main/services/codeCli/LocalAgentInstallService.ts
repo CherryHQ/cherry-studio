@@ -19,6 +19,7 @@ import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/c
 import { stripInheritedCherryProxyMarkers } from '@main/services/proxy/agentProxyEnvironment'
 import { getProxyEnvironment } from '@main/services/proxy/proxyEnv'
 import { regionService } from '@main/services/RegionService'
+import { mergeBinaryExecutionEnv, mergePathPrefixes } from '@main/utils/binaryEnv'
 import { isManagedBinaryPath } from '@main/utils/binaryResolver'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
 import { CHINA_NPM_REGISTRY, CHINA_PIP_INDEXES } from '@main/utils/packageRegistry'
@@ -60,6 +61,32 @@ type InstallTarget = Pick<
 const REGISTRY_URL = 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'
 const PROXY_ENDPOINT_KEYS = new Set(['http_proxy', 'https_proxy', 'all_proxy', 'socks_proxy', 'grpc_proxy'])
 
+function mergeProxyBypassValues(shellValues: string[], appValues: string[]): string {
+  const seen = new Set<string>()
+  const merged: string[] = []
+  for (const raw of [...shellValues, ...appValues]) {
+    for (const entry of raw.split(/[;,]/)) {
+      const token = entry.trim()
+      if (!token) continue
+      if (token === '*') return '*'
+      const normalized = token.toLowerCase()
+      if (seen.has(normalized)) continue
+      seen.add(normalized)
+      merged.push(token)
+    }
+  }
+  return merged.join(',')
+}
+
+function deleteEmptyCaseVariants(env: Record<string, string>, targetKey: string): void {
+  const lower = targetKey.toLowerCase()
+  for (const existingKey of Object.keys(env)) {
+    if (existingKey !== targetKey && existingKey.toLowerCase() === lower && env[existingKey].trim() === '') {
+      delete env[existingKey]
+    }
+  }
+}
+
 export function mergeInstallProxyEnv(
   shellEnv: Record<string, string>,
   processEnv: NodeJS.ProcessEnv = process.env
@@ -69,14 +96,33 @@ export function mergeInstallProxyEnv(
   )
   if (hasShellProxy) return shellEnv
   const appProxyEnv = stripInheritedCherryProxyMarkers(getProxyEnvironment(processEnv))
-  const entries = Object.entries(appProxyEnv).filter(([, value]) => typeof value === 'string' && value.trim() !== '')
+  const entries = Object.entries(appProxyEnv).filter(
+    (entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim() !== ''
+  )
   if (!entries.length) return shellEnv
   const merged = { ...shellEnv }
-  const lowerToOriginal = new Map(Object.keys(merged).map((key) => [key.toLowerCase(), key]))
+  const bypassEntries: Array<[string, string]> = []
   for (const [key, value] of entries) {
-    const existingKey = lowerToOriginal.get(key.toLowerCase())
-    if (existingKey && existingKey !== key && merged[existingKey].trim() === '') delete merged[existingKey]
-    merged[key] = value!
+    if (key.toLowerCase() === 'no_proxy') {
+      bypassEntries.push([key, value])
+      continue
+    }
+    deleteEmptyCaseVariants(merged, key)
+    merged[key] = value
+  }
+  if (bypassEntries.length > 0) {
+    const shellBypassKeys = Object.keys(merged).filter((key) => key.toLowerCase() === 'no_proxy')
+    const nonEmptyShellBypassKeys = shellBypassKeys.filter((key) => merged[key].trim() !== '')
+    const combinedBypass = mergeProxyBypassValues(
+      nonEmptyShellBypassKeys.map((key) => merged[key]),
+      bypassEntries.map(([, value]) => value)
+    )
+    for (const key of shellBypassKeys) {
+      if (merged[key].trim() === '') delete merged[key]
+    }
+    for (const key of new Set([...nonEmptyShellBypassKeys, ...bypassEntries.map(([k]) => k)])) {
+      merged[key] = combinedBypass
+    }
   }
   return merged
 }
@@ -84,8 +130,10 @@ export function mergeInstallProxyEnv(
 export function formatInstallErrorDetail(raw: string): string {
   const redacted = redactSecretText(raw)
   const lines = redacted.split(/\r?\n/)
-  const hasNpmError = lines.some((line) => /^npm (?:error|ERR!)\b/.test(line.trimStart()))
-  const filtered = hasNpmError ? lines.filter((line) => !/^npm warn cleanup\b/.test(line.trimStart())) : lines
+  const hasNpmError = lines.some((line) => /^npm (?:error|ERR!)(?:\s|$)/.test(line.trimStart()))
+  const filtered = hasNpmError
+    ? lines.filter((line) => !/^npm (?:warn|WARN) cleanup(?:\s|$)/.test(line.trimStart()))
+    : lines
   return filtered.join('\n').trim().slice(-2000)
 }
 
@@ -544,6 +592,19 @@ export class LocalAgentInstallService extends BaseService {
       await refreshShellEnv()
       const existing = await this.detect(preset, { systemOnly, includeIncompatible: !!targetVersion })
       let env = mergeInstallProxyEnv(await getRawShellEnv(this.abort.signal))
+      let resolvedRuntime: Awaited<ReturnType<typeof resolveRequiredRuntime>>
+      const verificationEnv = (source?: string) => {
+        let probeEnv =
+          source && source !== 'system' ? mergeBinaryExecutionEnv(env, [application.getPath('cherry.bin')]) : env
+        if (resolvedRuntime) {
+          const directories = [path.dirname(resolvedRuntime.path)]
+          probeEnv =
+            resolvedRuntime.source === 'mise'
+              ? mergeBinaryExecutionEnv(probeEnv, directories)
+              : mergePathPrefixes(probeEnv, directories)
+        }
+        return probeEnv
+      }
       const executableDependencies = [
         ...(preset.requiredRuntime ? [{ executable: preset.requiredRuntime.executable, package: 'bun' }] : []),
         ...(preset.terminalCli?.npmPackage
@@ -555,9 +616,15 @@ export class LocalAgentInstallService extends BaseService {
         const runtime =
           preset.requiredRuntime?.executable === dependency.executable ? preset.requiredRuntime : undefined
         const detectRunnableDependency = async () => {
-          if (runtime) return !!(await resolveRequiredRuntime(runtime, env))
+          if (runtime) {
+            resolvedRuntime = await resolveRequiredRuntime(runtime, env)
+            return !!resolvedRuntime
+          }
           const detected = await this.detect(target, { systemOnly })
-          return detected.source !== 'none' && (await this.isRunnableExecutable(detected.path, env))
+          return (
+            detected.source !== 'none' &&
+            (await this.isRunnableExecutable(detected.path, verificationEnv(detected.source)))
+          )
         }
         if (await detectRunnableDependency()) continue
         const failure = await this.installPackage(
@@ -568,14 +635,19 @@ export class LocalAgentInstallService extends BaseService {
         await refreshShellEnv()
         env = mergeInstallProxyEnv(await getRawShellEnv(this.abort.signal))
         if (runtime) {
-          if (!(await resolveRequiredRuntime(runtime, env))) return { ok: false, reason: 'not_detected' }
+          resolvedRuntime = await resolveRequiredRuntime(runtime, env)
+          if (!resolvedRuntime) return { ok: false, reason: 'not_detected' }
         } else {
           const detected = await this.detect(target, { systemOnly })
           if (detected.source === 'none') return { ok: false, reason: 'not_detected' }
-          await this.verifyInstalledExecutable(detected.path, env)
+          await this.verifyInstalledExecutable(detected.path, verificationEnv(detected.source))
         }
       }
-      if (existing.source !== 'none' && !targetVersion && (await this.isRunnableExecutable(existing.path, env))) {
+      if (
+        existing.source !== 'none' &&
+        !targetVersion &&
+        (await this.isRunnableExecutable(existing.path, verificationEnv(existing.source)))
+      ) {
         const failure = await this.ensureModelDependencies(preset, existing.path, env)
         if (failure) return failure
         application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
@@ -600,14 +672,20 @@ export class LocalAgentInstallService extends BaseService {
         return { ok: false, reason: 'failed' }
       this.abort.signal.throwIfAborted()
       if (recipe.manager === 'binary') {
+        const repairablePath =
+          !targetVersion && existing.source !== 'none'
+            ? (await getBinaryAgentInstallation(preset.executable, existing.path).catch(() => undefined))
+              ? existing.path
+              : undefined
+            : undefined
         const installedPath = await installBinaryAgent(
           preset.executable,
           recipe,
           AbortSignal.any([this.abort.signal, AbortSignal.timeout(10 * 60_000)]),
-          targetVersion && existing.source !== 'none' ? existing.path : undefined
+          targetVersion && existing.source !== 'none' ? existing.path : repairablePath,
+          (stagedExecutable) => this.verifyInstalledExecutable(stagedExecutable, verificationEnv())
         )
         application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
-        await this.verifyInstalledExecutable(installedPath, env)
         return { ok: true, reused: false, path: installedPath }
       }
       if (recipe.manager === 'script') {
@@ -618,7 +696,17 @@ export class LocalAgentInstallService extends BaseService {
         const installed = await this.detect(preset, { systemOnly })
         application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
         if (installed.source === 'none') return { ok: false, reason: 'not_detected' }
-        await this.verifyInstalledExecutable(installed.path, env)
+        try {
+          await this.verifyInstalledExecutable(installed.path, verificationEnv(installed.source))
+        } catch (error) {
+          if (existing.source !== 'none' && installed.path === existing.path) {
+            const detail = error instanceof Error ? error.message : String(error)
+            throw new Error(
+              `Existing executable at ${installed.path} could not be repaired automatically; remove or reinstall it manually and retry. ${detail}`
+            )
+          }
+          throw error
+        }
         return { ok: true, reused: false, path: installed.path }
       }
       const failure = await this.installPackage(recipe, env)
@@ -627,7 +715,7 @@ export class LocalAgentInstallService extends BaseService {
       const detected = await this.detect(preset, { systemOnly })
       application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
       if (detected.source === 'none') return { ok: false, reason: 'not_detected', manager: recipe.manager }
-      await this.verifyInstalledExecutable(detected.path, env)
+      await this.verifyInstalledExecutable(detected.path, verificationEnv(detected.source))
       const dependencyFailure = await this.ensureModelDependencies(preset, detected.path, env)
       if (dependencyFailure) return dependencyFailure
       return { ok: true, reused: false, path: detected.path }
