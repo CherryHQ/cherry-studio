@@ -8,11 +8,11 @@ The [duplicate clear button fix](https://github.com/CherryHQ/cherry-studio/pull/
 2. Capture the populated field with [capture-ui](../../capture-ui/SKILL.md). On the baseline, expect the Chromium cancel button and the app's clear button. On the candidate, expect one clear button. Chromium DevTools can corroborate this by showing whether the `::-webkit-search-cancel-button` in the input's user-agent shadow tree has a layout box.
 3. Click the app's **Clear** button on each side. Check that the field closes and focus returns to **Search**. Keep both images and the observations, then stop only the test-owned process.
 
-To script those steps, use the same [capture steps](settings-search.mjs) from the verification skill on both revisions. Run the current `capture-ui` script with the historical repository root as its working directory. Set `CAPTURE_SCRIPT` and `REPLAY_SCRIPT` to the absolute paths of the current `capture.mjs` and `settings-search.mjs`, `CDP_PORT` to the verified port, and `OUT_DIR` to a separate location for each revision outside the scratch worktree.
+To script those steps, use the same [capture steps](settings-search.mjs) from the verification skill on both revisions. Run the current `capture-ui` script with the historical repository root as its working directory. Use the native viewport so the clip uses the same layout coordinates as the search field. Set `CAPTURE_SCRIPT` and `REPLAY_SCRIPT` to the absolute paths of the current `capture.mjs` and `settings-search.mjs`, `CDP_PORT` to the verified port, and `OUT_DIR` to a separate location for each revision outside the scratch worktree.
 
 ```bash
 node "$CAPTURE_SCRIPT" run "$REPLAY_SCRIPT" --port "$CDP_PORT" \
-  --target /windows/main/index.html --viewport 1100x700 --out "$OUT_DIR"
+  --target /windows/main/index.html --out "$OUT_DIR"
 ```
 
 The script supports English and Simplified Chinese. Compare `search-controls.png` and the JSON result on both sides. Expect `nativeCancelBox` to be `[10,10]` on the baseline and `null` on the candidate for the pinned Electron version. The clear action and focus assertions run on both sides.
