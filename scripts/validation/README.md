@@ -12,12 +12,16 @@ unstaged, and untracked files. `--base <parent>` supports stacked branches.
 renames include both old and new paths. Missing history falls back to full validation.
 
 Ordinary Markdown under docs, agent notes, and changesets, root Markdown, source
-READMEs, and translation-pairing `.i18n.yaml` sidecars select format and documentation checks. Runtime Markdown under resources
+READMEs, the generated `docs/dev/sources-index.json`, and translation-pairing `.i18n.yaml` sidecars select format and documentation checks. Runtime Markdown under resources
 retains full checks. Skill files select the skill gate as well. Unknown inputs,
 root configuration, workflow changes, and the planner itself select all tasks.
 
 Source changes select their project and known consumers. Shared changes select all
-projects. Source changes retain full lint and i18n scans because imports and translation
+projects. Renderer `.ts`, `.tsx`, and `.css` changes, including colocated tests, select
+the existing UI `theme:check` command in the repository group. This runs in `basic-checks`
+without selecting the UI test project or a package-test job. Renderer JSON, test setup,
+and mock files outside `src/renderer/` do not add this check. UI package changes retain
+their existing project and consumer tests. Source changes retain full lint and i18n scans because imports and translation
 references cross file boundaries. Test-only changes omit only scanners that exclude
 those paths: catalog coverage ignores `__tests__` but still reads adjacent main tests;
 hardcoded detection ignores `__tests__` and `.test.ts(x)`, but not adjacent `.spec.ts(x)`.
@@ -29,12 +33,15 @@ it does not claim that file-level affected tests cover runtime dependencies.
 
 `--group repository|lint|types|i18n|main|renderer|packages|platform|checks|tests` restricts an
 existing plan. `--shard=N/M` forwards Vitest's built-in sharding option. `--plan --json`
-prints a machine-readable plan. Test commands are one Vitest invocation with explicit
+prints a machine-readable plan. `--no-tests` removes Linux and native platform tests
+from the plan. Test commands are one Vitest invocation with explicit
 projects; compilers run serially. Local Vitest defaults to two workers, overridable
 through the direct Vitest command or project wrappers' `--maxWorkers` option.
 
-Required workspace packages are built before typechecks and tests; main tests rebuild
-SQLite for Node. Do not run Electron development and Node tests concurrently in one
+Required workspace packages, including sandbox, are built before typechecks and tests. CI setup marks a
+successful workspace build with `VALIDATION_WORKSPACE_PREPARED=true`, so later groups
+reuse those exports in the same job. Unprepared local validation still builds them.
+Do not run Electron development and Node tests concurrently in one
 worktree. Use isolated worktrees and dependency installations for concurrent agents.
 
 `VALIDATION_PLAN` lets CI execute the exact plan from its classification job.
@@ -45,18 +52,76 @@ cancelled, missing, or unexpectedly skipped jobs selected by the plan.
 ## CI
 
 PRs compare the checked-out merge commit with its first parent, so earlier commits
-remain covered. Pushes compare the event's before/after range. A daily schedule and
-manual dispatch run the full plan. PR concurrency cancels superseded runs; pushes
-are not cancelled. Pull requests targeting a parent stack branch also run CI.
+remain covered. When the plan selects lint, `basic-checks` reuses the same install to
+run `pnpm exec vitest run --changed HEAD^1` after the static checks. Pushes to `main`
+compare the event's before/after range and run the planned static checks and
+repository guards. Release pushes, Nightly CI (02:17 Beijing time), and manual
+dispatch run the complete Linux plan. The release gate checks the exact branch
+and commit. The CI plan uses Linux runners for every event.
+Concurrency groups are isolated by event and PR number or full ref. New PR runs
+replace earlier runs for that PR. New manual runs replace earlier manual runs for
+the same ref. Pushes run independently so each pushed range is checked.
+Scheduled full validation remains independent. Pull requests targeting a parent
+stack branch also run CI.
+
+[Nightly CI Repair](../../.github/workflows/nightly-ci-repair.yml) runs after a failed
+scheduled CI run on upstream `main`. Claude Agent SDK gets the failed attempt's logs
+and a read-only repository token. A separate job opens a signed repair PR when
+Claude reports a passing focused check and produces a patch while `main` still
+matches the failed commit. Repairs to `.github/` require manual review and submission.
+Repeated failures on the same commit use the same repair branch. The repair workflow
+uses the repository's existing Anthropic configuration and publishing token.
+
+`Cancel closed PR CI` requests cancellation of unfinished PR and feature-branch
+manual CI after a PR closes. It reads current PR state and runs only trusted
+inline API calls, without checking out PR code. Cleanup matches the head repository
+and branch, considers runs created during the PR's lifetime, and stops if the PR
+reopens or another PR on that head remains open. Pushes, schedules, completed runs,
+reruns started after closure, and manual runs on the default or `release/v*`
+branches remain untouched.
 
 Repository, typecheck, lint and i18n groups share one dependency installation in
 `basic-checks`, with separate plan conditions and step outcomes; later groups still
-run after an earlier group fails. Main/preload retain
-three Linux shards; renderer retains five. Selected package tests run once in their
-own job. macOS/Windows retain the platform-gated test inventory (including
-system speech); platform selection is deliberately conservative whenever main is selected.
+run after an earlier group fails. The classification job first checks workflows and
+formatting with the pinned tools, without installing workspace dependencies. Failed
+planning or preflight prevents heavy jobs from starting; required gates still report
+the failure. Basic repository checks reuse the successful formatting preflight. When
+the plan selects only formatting and documentation, basic checks install dependencies
+with their lifecycle scripts and skip the root workspace export builds.
+
+Main/preload uses two Vitest shards; selected package tests use a separate unsharded
+Linux job. Neither group waits for the other. Renderer uses three Vitest shards.
+Both matrices disable fail-fast so sibling shards still finish after a failure.
+Together with basic checks, full CI uses seven Linux runners for the general validation
+work and three lightweight classification/aggregation jobs. The sandbox matrix adds a
+Linux host and two Windows hosts to full CI and remains part of the required general gate.
+
+On macOS or Windows, run `pnpm check --all --group platform` for local native
+verification. It selects `.native.test` and `.native.spec` files by host tag and
+requires passing cases for the expected native contracts. It also builds and
+probes the real system speech helper. The Windows probe needs no installed SAPI
+voice or recognizer. The local platform command also runs sandbox tests. On Windows
+it selects the sandbox contract directory.
+
+The Linux platform leg installs Bubblewrap and checks that unprivileged user/PID/network
+namespaces can be created. It enables `SANDBOX_LINUX_TESTS=1` for native CLI/RPC
+coverage and runs file-permission, network-denial and diagnostic acceptance. A
+missing host prerequisite fails the job. Other Linux jobs retain portable contracts
+without requiring Bubblewrap.
+
+Windows Server 2025 runs platform contracts, including every sandbox contract test, without native
+sandbox execution or system-drive/Null-device preparation.
+
+A separate `windows-11-arm` matrix leg runs the sandbox CLI, Node/Python RPC,
+Windows boundary tests and CLI isolation acceptance. It installs only sandbox
+dependencies, checks Windows 11 24H2+ and requires MXC's actual `base-container`
+tier and a ready public probe. Missing isolation support fails the job; it never
+initializes or falls back to Tier 3. This leg remains part of the required
+`general-test` gate, so Server contract success does not imply native acceptance.
+See the [Windows CI decision](../../.agents/notes/implemented/testing/2026-10-19-sandbox-windows-ci.md).
 
 The required `basic-checks`, `general-test`, and `render-test` names remain stable.
+On PRs and `main` pushes, the latter two verify planning with the full-suite jobs skipped.
 Their verifier requires classification to succeed, checks every planned job, and
 accepts a skipped dependency only when the plan explicitly excludes it. The basic
 gate also checks all four group outcomes in the same job, rejecting missing or
@@ -65,11 +130,15 @@ provider generation, changeset policy, and catalog edit guards remain CI checks.
 
 ## Performance observations
 
-`CI Performance` runs after CI completes and reads job/step timestamps through the
-GitHub API. It checks out only the default branch, never the measured PR's code, and
-needs no dependency installation. The observer becomes active after its workflow and
-scripts reach the default branch. It has read-only permissions and is not a required
+The `CI Performance` workflow is disabled in repository Actions settings; its
+collection scripts remain available for on-demand analysis. When enabled, the
+workflow runs after CI completes and reads job/step timestamps through the GitHub
+API. It checks out only the default branch, never the measured PR's code, and needs
+no dependency installation. It has read-only permissions and is not a required
 check; collection failures do not fail the CI gate.
+
+The classification/preflight job declares its dependency-store cache state as
+`not-used`; transient formatter downloads are not dependency-store cache hits.
 
 The summary and 30-day JSON artifact preserve initial queue time, execution window,
 total elapsed time, and the sum of job durations. The latter is runner time, not billed

@@ -1,4 +1,11 @@
+import { createRequire } from 'node:module'
+import { dirname, resolve } from 'node:path'
+
 import { vi } from 'vitest'
+
+import type { NotificationRecord, TaskResultNotificationInput } from '@shared/data/types/notification'
+import type { NotificationSource } from '@shared/types/notification'
+import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
 import { mockAttachmentPresenceService } from './AttachmentPresenceService'
 import { MockMainCacheServiceExport } from './CacheService'
@@ -61,7 +68,9 @@ const mockWindowManager = {
   onWindowCreated: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowDestroyed: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowCreatedByType: vi.fn(() => ({ dispose: vi.fn() })),
-  onWindowDestroyedByType: vi.fn(() => ({ dispose: vi.fn() }))
+  onWindowDestroyedByType: vi.fn(() => ({ dispose: vi.fn() })),
+  onWindowReleasedToPool: vi.fn(() => ({ dispose: vi.fn() })),
+  onWindowReleasedToPoolByType: vi.fn(() => ({ dispose: vi.fn() }))
 }
 
 /**
@@ -79,7 +88,34 @@ const mockIpcApiService = {
 /** Minimal JobManager mock for handler registration and startup enqueues. */
 export const mockJobManager = {
   registerHandler: vi.fn(),
-  enqueue: vi.fn(() => ({ id: 'mock-job-id', snapshot: {}, finished: Promise.resolve({}) }))
+  enqueue: vi.fn(() => ({ id: 'mock-job-id', snapshot: {}, finished: Promise.resolve({}) })),
+  enqueueTx: vi.fn((_tx: unknown, _type: string, _input: unknown) => ({
+    id: 'mock-job-id',
+    snapshot: {},
+    finished: Promise.resolve({})
+  })),
+  cancel: vi.fn(async (_jobId: string, _reason?: string) => ({ outcome: 'cancelled' as const })),
+  suspendQueue: vi.fn(() => ({ dispose: vi.fn() })),
+  waitForLocalExecution: vi.fn(async () => true)
+}
+
+export const mockNotificationService = {
+  publishTaskResult: vi.fn(async (_input: TaskResultNotificationInput) => true),
+  publish: vi.fn(
+    async (_input: Partial<NotificationRecord>, _options?: { source?: NotificationSource; completion?: boolean }) =>
+      true
+  )
+}
+
+const serviceOverrides = new Map<string, unknown>()
+
+export const MockApplicationUtils = {
+  setService(name: string, service: unknown): void {
+    serviceOverrides.set(name, service)
+  },
+  resetServices(): void {
+    serviceOverrides.clear()
+  }
 }
 
 /** Default service instances from existing mock files */
@@ -91,10 +127,32 @@ export const defaultServiceInstances = {
   FileManager: MockMainFileManagerExport.fileManager,
   FileIntakeService: mockFileIntakeService,
   AttachmentPresenceService: mockAttachmentPresenceService,
+  DesktopRegionService: { getEdition: vi.fn(() => 'global' as const) },
   MainWindowService: mockMainWindowService,
   WindowManager: mockWindowManager,
   IpcApiService: mockIpcApiService,
-  JobManager: mockJobManager
+  NotificationService: mockNotificationService,
+  JobManager: mockJobManager,
+  CodeCliService: {
+    openTerminal: vi.fn(async () => ({ success: true })),
+    readConfigFiles: vi.fn(async (targets: readonly CliConfigTarget[]) =>
+      targets.map((target) => ({ target, path: resolve('/mock', 'cli-config', target), content: null }))
+    )
+  },
+  LocalAgentInstallService: { isUninstalling: vi.fn(() => false) },
+  AgentDelegationService: { cancelOwnedBy: vi.fn(async () => {}) },
+  AgentSessionRuntimeService: { closeIdleSessions: vi.fn(async () => true) },
+  BinaryManager: { getToolSnapshots: vi.fn(async () => ({})) },
+  AgentImportService: {
+    pause: vi.fn(() => ({ dispose: vi.fn() })),
+    drainInFlight: vi.fn(async () => ({ stragglerIds: [] })),
+    listActiveWork: vi.fn(() => [])
+  },
+  PowerService: {
+    preventSleep: vi.fn(() => ({ dispose: vi.fn() })),
+    onResume: vi.fn(() => ({ dispose: vi.fn() }))
+  },
+  RuntimeActivityService: { begin: vi.fn(() => ({ dispose: vi.fn() })), hasActiveTasks: vi.fn(() => false) }
 } as const
 
 /** Type for per-service overrides */
@@ -114,6 +172,7 @@ export function createMockApplication(overrides: ServiceOverrides = {}) {
   // property behaves exactly as it does against the real ServiceContainer.
   class MockServiceContainer {
     get(name: string) {
+      if (serviceOverrides.has(name)) return serviceOverrides.get(name)
       if (name in serviceInstances) {
         return serviceInstances[name as keyof typeof serviceInstances]
       }
@@ -147,12 +206,13 @@ export function createMockApplication(overrides: ServiceOverrides = {}) {
     getOptional: vi.fn((name: string) => container.getOptional(name)),
     getExisting: vi.fn((name: string) => container.getInstance(name)),
     getContainer: vi.fn(() => container),
-    // Deterministic stub for path lookups — returns "/mock/<key>" (or
-    // "/mock/<key>/<filename>") so tests that instantiate services with
-    // class field initializers like `application.getPath('feature.xxx')`
-    // don't blow up. Override per-test with vi.spyOn if you need a
-    // specific value.
-    getPath: vi.fn((key: string, filename?: string) => (filename ? `/mock/${key}/${filename}` : `/mock/${key}`)),
+    // Keep registry paths absolute on every host, including a drive on Windows.
+    // Override per-test with vi.spyOn when a fixture needs a specific location.
+    getPath: vi.fn((key: string, filename?: string) =>
+      key === 'feature.agents.command_parser_assets'
+        ? resolve(dirname(createRequire(import.meta.url).resolve('@vscode/tree-sitter-wasm')), filename ?? '')
+        : resolve('/mock', key, filename ?? '')
+    ),
     registerAll: vi.fn(),
     initPathRegistry: vi.fn(),
     bootstrap: vi.fn().mockResolvedValue(undefined),
@@ -162,6 +222,7 @@ export function createMockApplication(overrides: ServiceOverrides = {}) {
     forceExit: vi.fn(),
     // Graceful quit entry point (real Application.quit()). Tests can assert it was called.
     quit: vi.fn(),
+    markQuitting: vi.fn(),
     // Tests can mutate `application.isQuitting = true` to exercise quit-aware code paths.
     isQuitting: false
   }

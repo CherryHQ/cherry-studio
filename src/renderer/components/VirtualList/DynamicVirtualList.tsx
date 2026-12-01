@@ -1,21 +1,127 @@
-import type { Range, ScrollToOptions, VirtualItem, VirtualizerOptions } from '@tanstack/react-virtual'
-import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
-import React, {
-  memo,
-  useCallback,
-  useEffect,
-  useImperativeHandle,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react'
+import type {
+  Range,
+  Rect,
+  ScrollToOptions,
+  VirtualItem,
+  Virtualizer,
+  VirtualizerOptions
+} from '@tanstack/react-virtual'
+import { defaultRangeExtractor, elementScroll, useVirtualizer } from '@tanstack/react-virtual'
+import React, { memo, useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
+import { ScrollArea } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
-const SCROLLBAR_AUTO_HIDE_DELAY = 2000
-const STICKY_ITEM_Z_INDEX = 1
-const ACTIVE_STICKY_ITEM_Z_INDEX_BASE = 2
+const cachedElementRects = new WeakMap<Element, Rect>()
+const pendingReconnectScrollRafs = new WeakMap<object, number>()
+
+function cancelPendingReconnectScroll(instance: object): void {
+  const rafId = pendingReconnectScrollRafs.get(instance)
+  if (rafId !== undefined) {
+    cancelAnimationFrame(rafId)
+    pendingReconnectScrollRafs.delete(instance)
+  }
+}
+
+// Virtualizer._willUpdate calls scrollToFn with { adjustments: undefined, behavior: undefined } on Activity reappear.
+function scrollDynamicVirtualListElement<TScrollElement extends Element, TItemElement extends Element>(
+  offset: number,
+  options: { adjustments?: number; behavior?: ScrollBehavior },
+  instance: Virtualizer<TScrollElement, TItemElement>
+): void {
+  cancelPendingReconnectScroll(instance)
+
+  if (options.adjustments === undefined && options.behavior === undefined) {
+    if (offset === 0) return
+    const rafId = requestAnimationFrame(() => {
+      pendingReconnectScrollRafs.delete(instance)
+      const element = instance.scrollElement
+      if (!element) return
+      elementScroll(offset, options, instance)
+      const actualOffset = instance.options.horizontal
+        ? element.scrollLeft * (instance.options.isRtl ? -1 : 1)
+        : element.scrollTop
+      if (Math.abs(actualOffset - offset) > 1) {
+        element.dispatchEvent(new Event('scroll'))
+      }
+    })
+    pendingReconnectScrollRafs.set(instance, rafId)
+    return
+  }
+
+  elementScroll(offset, options, instance)
+}
+
+function readNonZeroElementRect(element: Element): Rect | null {
+  const rect = element.getBoundingClientRect()
+  if (rect.width <= 0 && rect.height <= 0) return null
+  return { width: rect.width, height: rect.height }
+}
+
+// Skip synchronous offsetWidth/offsetHeight layout reads on Activity reappear when a valid size is already cached.
+function observeDynamicVirtualListElementRect<TScrollElement extends Element, TItemElement extends Element>(
+  instance: Virtualizer<TScrollElement, TItemElement>,
+  cb: (rect: Rect) => void
+): (() => void) | undefined {
+  const element = instance.scrollElement
+  if (!element) return undefined
+
+  const cached = cachedElementRects.get(element)
+  if (cached) {
+    cb(cached)
+  } else {
+    const initial = readNonZeroElementRect(element)
+    if (initial) {
+      cachedElementRects.set(element, initial)
+      cb(initial)
+    }
+  }
+
+  let rafId = 0
+  let pendingRect: Rect | null = null
+
+  const flush = () => {
+    rafId = 0
+    if (!pendingRect) return
+    const next = pendingRect
+    pendingRect = null
+    cachedElementRects.set(element, next)
+    cb(next)
+  }
+
+  const ResizeObserverCtor = element.ownerDocument?.defaultView?.ResizeObserver ?? globalThis.ResizeObserver
+  if (!ResizeObserverCtor) {
+    return () => {
+      cancelPendingReconnectScroll(instance)
+    }
+  }
+
+  const observer = new ResizeObserverCtor((entries) => {
+    const entry = entries[entries.length - 1]
+    const boxSize = entry?.borderBoxSize?.[0] ?? entry?.contentBoxSize?.[0]
+    const width = boxSize ? boxSize.inlineSize : (entry?.contentRect.width ?? 0)
+    const height = boxSize ? boxSize.blockSize : (entry?.contentRect.height ?? 0)
+    if (width <= 0 && height <= 0) return
+
+    const prev = cachedElementRects.get(element)
+    if (prev && prev.width === width && prev.height === height) return
+
+    pendingRect = { width, height }
+    if (rafId === 0) {
+      rafId = requestAnimationFrame(flush)
+    }
+  })
+
+  observer.observe(element)
+  return () => {
+    cancelPendingReconnectScroll(instance)
+    if (rafId !== 0) {
+      cancelAnimationFrame(rafId)
+      rafId = 0
+    }
+    observer.disconnect()
+  }
+}
 
 type InheritedVirtualizerOptions = Partial<
   Omit<
@@ -108,6 +214,14 @@ export interface DynamicVirtualListProps<T> extends InheritedVirtualizerOptions 
    */
   scrollerStyle?: React.CSSProperties
 
+  /** Layout classes for the scroll area root. */
+  scrollAreaClassName?: string
+
+  /** Content spacing inside the scroll boundary. */
+  contentProps?: React.ComponentProps<typeof ScrollArea>['contentProps']
+
+  scrollHideDelay?: number
+
   /**
    * Scroll container role
    */
@@ -167,6 +281,9 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
     rangeExtractor: customRangeExtractor,
     itemContainerStyle,
     scrollerStyle,
+    scrollAreaClassName,
+    contentProps,
+    scrollHideDelay = 2000,
     role = 'region',
     scrollElementRef,
     scrollerProps,
@@ -177,8 +294,6 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
     ...restOptions
   } = props
 
-  const [showScrollbar, setShowScrollbar] = useState(!autoHideScrollbar)
-  const timeoutRef = useRef<NodeJS.Timeout | null>(null)
   const internalScrollerRef = useRef<HTMLDivElement>(null)
   const setScrollerRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -189,36 +304,84 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
   )
 
   const contentRef = useRef<HTMLDivElement>(null)
-  const [externalScrollMargin, setExternalScrollMargin] = useState(0)
+  const hasMeasuredScrollMarginRef = useRef(false)
+  const [contentScrollMargin, setContentScrollMargin] = useState(0)
   const usesExternalScroll = externalScrollElement !== undefined
+  const measuresContentOffset = usesExternalScroll || contentProps !== undefined
   const horizontal = restOptions.horizontal
-  const scrollMargin = usesExternalScroll ? externalScrollMargin : (restOptions.scrollMargin ?? 0)
+  const scrollMargin = usesExternalScroll ? contentScrollMargin : (restOptions.scrollMargin ?? contentScrollMargin)
 
   useLayoutEffect(() => {
     const content = contentRef.current
-    if (!externalScrollElement || !content) return undefined
+    const scrollElement = usesExternalScroll ? externalScrollElement : internalScrollerRef.current
+    if (!measuresContentOffset) {
+      hasMeasuredScrollMarginRef.current = false
+      setContentScrollMargin(0)
+      return undefined
+    }
+    if (!scrollElement || !content) return undefined
 
     const measureScrollMargin = () => {
       const contentRect = content.getBoundingClientRect()
-      const scrollRect = externalScrollElement.getBoundingClientRect()
-      setExternalScrollMargin(
-        horizontal
-          ? contentRect.left - scrollRect.left + externalScrollElement.scrollLeft - externalScrollElement.clientLeft
-          : contentRect.top - scrollRect.top + externalScrollElement.scrollTop - externalScrollElement.clientTop
-      )
+      const scrollRect = scrollElement.getBoundingClientRect()
+      // Preserve measured offset while hidden under React <Activity mode="hidden">.
+      if (
+        hasMeasuredScrollMarginRef.current &&
+        contentRect.width === 0 &&
+        contentRect.height === 0 &&
+        scrollRect.width === 0 &&
+        scrollRect.height === 0
+      ) {
+        return
+      }
+      const nextMargin = horizontal
+        ? contentRect.left - scrollRect.left + scrollElement.scrollLeft - scrollElement.clientLeft
+        : contentRect.top - scrollRect.top + scrollElement.scrollTop - scrollElement.clientTop
+      hasMeasuredScrollMarginRef.current = true
+      setContentScrollMargin((prev) => (prev === nextMargin ? prev : nextMargin))
     }
-    measureScrollMargin()
-    const observer = new ResizeObserver(measureScrollMargin)
-    // Preceding siblings can move the list without resizing a min-height ancestor.
-    for (let element: HTMLElement | null = content; element; element = element.parentElement) {
+
+    let frameId: number | null = null
+    const scheduleMeasureScrollMargin = () => {
+      if (frameId !== null) return
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null
+        measureScrollMargin()
+      })
+    }
+
+    if (!hasMeasuredScrollMarginRef.current) {
+      measureScrollMargin()
+    }
+    const observer = new ResizeObserver(scheduleMeasureScrollMargin)
+    // Preceding siblings can move the list without resizing a min-height ancestor;
+    // content's own size changes do not move its offset inside scrollElement.
+    for (let sibling = content.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+      observer.observe(sibling)
+    }
+    for (let element: HTMLElement | null = content.parentElement; element; element = element.parentElement) {
       observer.observe(element)
-      if (element === externalScrollElement) break
+      if (element === scrollElement) break
       for (let sibling = element.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
         observer.observe(sibling)
       }
     }
-    return () => observer.disconnect()
-  }, [externalScrollElement, horizontal])
+    return () => {
+      if (frameId !== null) {
+        window.cancelAnimationFrame(frameId)
+      }
+      observer.disconnect()
+    }
+  }, [
+    externalScrollElement,
+    usesExternalScroll,
+    horizontal,
+    isSticky,
+    header,
+    measuresContentOffset,
+    contentProps?.className,
+    contentProps?.style
+  ])
 
   const activeStickyIndexesRef = useRef<number[]>([])
 
@@ -291,22 +454,6 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
   )
   const resolvedRangeExtractor = keepMountedIndexes.length > 0 ? rangeExtractorWithKeptIndexes : baseRangeExtractor
 
-  const handleScrollbarHide = useCallback(
-    (isScrolling: boolean) => {
-      if (!autoHideScrollbar) return
-
-      if (timeoutRef.current) clearTimeout(timeoutRef.current)
-      if (isScrolling) {
-        setShowScrollbar(true)
-      } else {
-        timeoutRef.current = setTimeout(() => {
-          setShowScrollbar(false)
-        }, SCROLLBAR_AUTO_HIDE_DELAY)
-      }
-    },
-    [autoHideScrollbar]
-  )
-
   const virtualizer = useVirtualizer({
     ...restOptions,
     count: list.length,
@@ -314,10 +461,8 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
     scrollMargin,
     estimateSize,
     rangeExtractor: resolvedRangeExtractor,
-    onChange: (instance, sync) => {
-      restOptions.onChange?.(instance, sync)
-      handleScrollbarHide(instance.isScrolling)
-    }
+    observeElementRect: restOptions.observeElementRect ?? observeDynamicVirtualListElementRect,
+    scrollToFn: restOptions.scrollToFn ?? scrollDynamicVirtualListElement
   })
   const previousListLengthRef = useRef(list.length)
 
@@ -329,14 +474,6 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
       virtualizer.measure()
     }
   }, [list.length, virtualizer])
-
-  useEffect(() => {
-    return () => {
-      if (timeoutRef.current) {
-        clearTimeout(timeoutRef.current)
-      }
-    }
-  }, [autoHideScrollbar])
 
   useImperativeHandle(
     ref,
@@ -355,37 +492,30 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
 
   const virtualItems = virtualizer.getVirtualItems()
   const totalSize = virtualizer.getTotalSize()
+  const maxStickyDepth = stickyIndexes.reduce((max, index) => Math.max(max, getItemDepth?.(index) ?? 0), 0)
+  let previousStickyEnd = 0
   const hasFixedItemSize = horizontal
     ? itemContainerStyle?.width !== undefined
     : itemContainerStyle?.height !== undefined
   const measureItemElement = hasFixedItemSize ? undefined : virtualizer.measureElement
 
-  return (
-    <div
-      {...scrollerProps}
-      ref={setScrollerRef}
-      className={cn(
-        'dynamic-virtual-list [&::-webkit-scrollbar-thumb]:transition-[background] [&::-webkit-scrollbar-thumb]:duration-300 [&::-webkit-scrollbar-thumb]:ease-in-out [&::-webkit-scrollbar-thumb]:will-change-[background] [&::-webkit-scrollbar-thumb:hover]:bg-[var(--scrollbar-thumb-hover)]',
-        isSticky && 'isolate',
-        autoHideScrollbar && !showScrollbar
-          ? '[&::-webkit-scrollbar-thumb]:bg-transparent'
-          : '[&::-webkit-scrollbar-thumb]:bg-[var(--scrollbar-thumb)]',
-        className
-      )}
-      role={role}
-      onScroll={onScroll}
-      style={{
-        overflow: usesExternalScroll ? 'visible' : 'auto',
-        scrollbarColor:
-          autoHideScrollbar && !showScrollbar ? 'transparent transparent' : 'var(--scrollbar-thumb) transparent',
-        ...(usesExternalScroll ? {} : horizontal ? { width: size ?? '100%' } : { height: size ?? '100%' }),
-        ...scrollerStyle
-      }}>
+  const viewportProps = {
+    ...scrollerProps,
+    ref: setScrollerRef,
+    className: cn('dynamic-virtual-list', isSticky && 'isolate', className),
+    role,
+    onScroll,
+    style: scrollerStyle
+  }
+
+  const content = (
+    <>
       {header}
       <div
         ref={contentRef}
         style={{
           position: 'relative',
+          ...(isSticky && { display: 'flex', flexDirection: horizontal ? 'row' : 'column' }),
           width: horizontal ? `${totalSize}px` : '100%',
           height: !horizontal ? `${totalSize}px` : '100%'
         }}>
@@ -393,19 +523,24 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
           const isItemSticky = stickyIndexes.includes(virtualItem.index)
           const isItemActiveSticky = isItemSticky && activeStickyIndexesRef.current.includes(virtualItem.index)
 
-          // Calculate the sticky offset for multi-level sticky headers
-          const activeStickyIndex = isItemActiveSticky ? activeStickyIndexesRef.current.indexOf(virtualItem.index) : -1
-
-          // Calculate cumulative offset based on actual sizes of previous sticky items
+          const isItemClamped =
+            isItemSticky && (isItemActiveSticky || virtualItem.index >= (virtualizer.range?.startIndex ?? 0))
+          const depth = getItemDepth?.(virtualItem.index) ?? 0
+          let ancestorDepth = depth
           let stickyOffset = 0
-          if (activeStickyIndex >= 0) {
-            for (let i = 0; i < activeStickyIndex; i++) {
-              const prevStickyIndex = activeStickyIndexesRef.current[i]
-              stickyOffset += estimateSize(prevStickyIndex)
+          for (let i = stickyIndexes.length - 1; i >= 0 && ancestorDepth > 0; i--) {
+            const index = stickyIndexes[i]
+            if (index >= virtualItem.index) continue
+            const candidateDepth = getItemDepth?.(index) ?? 0
+            if (candidateDepth < ancestorDepth) {
+              stickyOffset += virtualItems.find((item) => item.index === index)?.size ?? estimateSize(index)
+              ancestorDepth = candidateDepth
             }
           }
-          const activeStickyZIndex =
-            ACTIVE_STICKY_ITEM_Z_INDEX_BASE + activeStickyIndexesRef.current.length - activeStickyIndex
+          const naturalOffset = virtualItem.start - scrollMargin
+          // In-flow gaps preserve virtual coordinates while native sticky follows compositor scrolling.
+          const flowGap = naturalOffset - previousStickyEnd
+          if (isItemClamped) previousStickyEnd = naturalOffset + virtualItem.size
 
           // Check if this item is visually covered by sticky items
           // If covered, disable pointer events to prevent hover/click bleeding through
@@ -426,23 +561,26 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
 
           const style: React.CSSProperties = {
             ...itemContainerStyle,
-            position: isItemActiveSticky ? 'sticky' : 'absolute',
-            top: isItemActiveSticky ? stickyOffset : 0,
-            left: 0,
-            zIndex: isItemActiveSticky ? activeStickyZIndex : isItemSticky ? STICKY_ITEM_Z_INDEX : 0,
+            position: isItemClamped ? 'sticky' : 'absolute',
+            top: horizontal || !isItemClamped ? 0 : stickyOffset,
+            left: horizontal && isItemClamped ? stickyOffset : 0,
+            ...(isItemClamped && { flexShrink: 0 }),
+            zIndex: isItemSticky ? 1 + maxStickyDepth - depth : 0,
             pointerEvents: isCoveredBySticky ? 'none' : 'auto',
-            ...(isItemActiveSticky && {
+            ...(isItemClamped && {
               // --card, not --background: the latter is translucent in dark mode, so rows
               // scrolling under a pinned header would show through it.
               backgroundColor: 'var(--card)'
             }),
             ...(horizontal
               ? {
-                  transform: isItemActiveSticky ? undefined : `translateX(${virtualItem.start - scrollMargin}px)`,
+                  ...(isItemClamped && { marginLeft: flowGap }),
+                  transform: isItemClamped ? undefined : `translateX(${naturalOffset}px)`,
                   height: '100%'
                 }
               : {
-                  transform: isItemActiveSticky ? undefined : `translateY(${virtualItem.start - scrollMargin}px)`,
+                  ...(isItemClamped && { marginTop: flowGap }),
+                  transform: isItemClamped ? undefined : `translateY(${naturalOffset}px)`,
                   width: '100%'
                 })
           }
@@ -454,7 +592,31 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
           )
         })}
       </div>
-    </div>
+    </>
+  )
+
+  if (usesExternalScroll) {
+    return (
+      <div {...viewportProps} style={{ ...scrollerStyle, overflow: 'visible' }}>
+        {contentProps ? <div {...contentProps}>{content}</div> : content}
+      </div>
+    )
+  }
+
+  return (
+    <ScrollArea
+      className={scrollAreaClassName}
+      style={{
+        ...(horizontal ? { width: size ?? '100%' } : { height: size ?? '100%' }),
+        pointerEvents: scrollerStyle?.pointerEvents
+      }}
+      orientation={horizontal ? 'horizontal' : scrollerStyle?.overflowX === 'auto' ? 'both' : 'vertical'}
+      type={autoHideScrollbar ? 'scroll' : 'auto'}
+      scrollHideDelay={scrollHideDelay}
+      viewportProps={viewportProps}
+      contentProps={{ ...contentProps, className: cn(horizontal && 'h-full', contentProps?.className) }}>
+      {content}
+    </ScrollArea>
   )
 }
 

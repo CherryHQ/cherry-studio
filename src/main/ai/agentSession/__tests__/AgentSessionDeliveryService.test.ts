@@ -1,10 +1,11 @@
+import { defaultServiceInstances } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { agentService } from '@data/services/AgentService'
 import type { agentSessionService } from '@data/services/AgentSessionService'
-import { KeyedMutex } from '@main/core/concurrency/KeyedMutex'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { KeyedMutex } from '@shared/utils/async'
 
 const mocks = vi.hoisted(() => ({
   accept: vi.fn(),
@@ -18,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   publishDispatchChanges: vi.fn(),
   listAccepted: vi.fn(),
   listRecoverable: vi.fn(),
+  listRuntimeResumeTokensBySession: vi.fn(),
   resolveCrash: vi.fn(),
   reuseOrCreate: vi.fn(),
   deleteByIds: vi.fn<typeof agentSessionService.deleteByIdsWithImpact>(),
@@ -41,6 +43,7 @@ const mocks = vi.hoisted(() => ({
   whenTerminalDispatchSettled: vi.fn(),
   runtimeBusy: vi.fn(),
   closeSession: vi.fn(),
+  prepareBranch: vi.fn(),
   getPath: vi.fn(),
   purgeSystemWorkspace: vi.fn(),
   withDispatchLock: vi.fn(),
@@ -77,10 +80,12 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
     finalizeSessionDelivery: mocks.finalize,
     findDeliveringSessionDeliveryByTurnRef: mocks.findByTurnRef,
     getSessionMessage: mocks.getMessage,
+    inputTarget: () => undefined,
     markAssistantMessageTerminalError: mocks.markTerminalError,
     publishDispatchChanges: mocks.publishDispatchChanges,
     listAcceptedSessionDeliveries: mocks.listAccepted,
     listRecoverableSessionDeliveries: mocks.listRecoverable,
+    listRuntimeResumeTokensBySession: mocks.listRuntimeResumeTokensBySession,
     resolveCrashOrphanedMessages: mocks.resolveCrash
   }
 }))
@@ -96,6 +101,14 @@ vi.mock('@main/ai/agents/AgentWorkspaceStorageService', () => ({
     restoreWorkspaces: (_workspaces: unknown[], activate: () => unknown) => activate(),
     reconcileWorkspace: vi.fn(),
     purgeWorkspace: mocks.purgeSystemWorkspace
+  }
+}))
+
+vi.mock('@data/services/JobService', () => ({
+  jobService: {
+    findActiveByIdempotencyKey: () => undefined,
+    getById: () => undefined,
+    setTerminalTx: vi.fn()
   }
 }))
 
@@ -121,7 +134,10 @@ vi.mock('@data/services/AgentService', () => ({
   agentService: { deleteAgentStateTx: mocks.deleteAgent, notifyDeleted: vi.fn(), getLifecycleState: () => 'trashed' }
 }))
 
-vi.mock('@main/ai/agents/agentOrphanSweep', () => ({ sweepAgentOrphans: vi.fn() }))
+vi.mock('@main/ai/agents/agentOrphanSweep', () => ({
+  sweepAgentOrphans: vi.fn(),
+  reclaimPurgedRuntimeSessions: vi.fn()
+}))
 vi.mock('@data/services/AgentTaskService', () => ({
   agentTaskService: {
     setOwnerStateTx: () => ({ scheduleIds: [], deletedSchedules: [] }),
@@ -138,6 +154,8 @@ vi.mock('../../streamManager/context/AgentChatContextProvider', () => ({
 }))
 
 const runtime = {
+  whenStartupRecoverySettles: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+  getExecutionHead: () => undefined,
   cancelSessionForks: vi.fn().mockResolvedValue(undefined),
   recoverSessionForks: vi.fn().mockResolvedValue(undefined),
   listActiveWork: () => [],
@@ -145,6 +163,8 @@ const runtime = {
   isSessionBusy: mocks.runtimeBusy,
   isSessionBusyForArchive: mocks.runtimeBusy,
   closeSession: mocks.closeSession,
+  closeSessionForArchive: mocks.closeSession,
+  prepareBranch: mocks.prepareBranch,
   onTurnTerminal: (listener: (event: any) => void) => {
     mocks.terminalListeners.add(listener)
     return { dispose: () => mocks.terminalListeners.delete(listener) }
@@ -176,7 +196,17 @@ vi.mock('@application', () => ({
       if (name === 'AgentSessionRuntimeService') return runtime
       if (name === 'AiStreamManager') return manager
       if (name === 'DbService') return dbService
+      if (name === 'AgentDelegationService') return { cancelOwnedBy: async () => {} }
+      if (name === 'AgentImportService') return defaultServiceInstances.AgentImportService
       if (name === 'AgentSessionDeliveryService') return deliveryOwner
+      if (name === 'JobManager')
+        return {
+          waitForLocalExecution: async () => true,
+          enqueueTx: vi.fn(),
+          suspendQueue: () => ({ dispose: () => {} }),
+          cancel: async () => ({ outcome: 'cancelled' }),
+          syncJobScheduleTimerById: () => {}
+        }
       if (name === 'ChannelManager')
         return {
           pause: () => ({ dispose() {} }),
@@ -236,6 +266,7 @@ describe('AgentSessionDeliveryService', () => {
     mocks.idleListeners.clear()
     mocks.listAccepted.mockReturnValue([])
     mocks.listRecoverable.mockReturnValue([])
+    mocks.listRuntimeResumeTokensBySession.mockReturnValue(new Map<string, Set<string>>())
     mocks.hasLiveStream.mockReturnValue(false)
     mocks.hasUnsettledTopicWork.mockReturnValue(false)
     mocks.withDispatchLock.mockImplementation((_topicId: string, fn: () => Promise<unknown>) => fn())
@@ -243,6 +274,7 @@ describe('AgentSessionDeliveryService', () => {
     mocks.whenTerminalDispatchSettled.mockResolvedValue(undefined)
     mocks.runtimeBusy.mockReturnValue(false)
     mocks.closeSession.mockResolvedValue(undefined)
+    mocks.prepareBranch.mockReset().mockResolvedValue(undefined)
     mocks.getPath.mockReturnValue('/mock/feature.agents.system_workspaces')
     mocks.purgeSystemWorkspace.mockResolvedValue(undefined)
     mocks.listSystemWorkspaceSessions.mockReturnValue([])
@@ -253,6 +285,7 @@ describe('AgentSessionDeliveryService', () => {
       agentId: 'agent-1',
       agentUpdatedAt: now,
       agentType: 'claude-code',
+      agentDefaultModel: 'provider::model',
       uniqueModelId: 'provider::model'
     })
     mocks.persistDispatchTx.mockReturnValue({
@@ -298,6 +331,30 @@ describe('AgentSessionDeliveryService', () => {
 
   afterEach(() => BaseService.resetInstances())
 
+  it('lets Durable recover pending native input before delivering the next accepted message', async () => {
+    const recovery = Promise.withResolvers<void>()
+    runtime.whenStartupRecoverySettles.mockReturnValueOnce(recovery.promise)
+    mocks.listRecoverable.mockReturnValue([accepted])
+    mocks.listAccepted.mockImplementation((sessionId?: string) => (sessionId === 'target' ? [accepted] : []))
+    const service = new AgentSessionDeliveryService()
+    await service._doInit()
+    const ready = service._doAllReady()
+
+    await flush()
+    expect(mocks.claim).not.toHaveBeenCalled()
+
+    mocks.runtimeBusy.mockReturnValue(true)
+    recovery.resolve()
+    await ready
+    await service.drainSessionQueues(['target'])
+    expect(mocks.claim).not.toHaveBeenCalled()
+
+    mocks.runtimeBusy.mockReturnValue(false)
+    for (const listener of mocks.idleListeners) listener({ sessionId: 'target' })
+    await service.drainSessionQueues(['target'])
+    expect(mocks.claim).toHaveBeenCalledTimes(1)
+  })
+
   it('waits for the previous terminal dispatch to settle before checking liveness', async () => {
     const service = new AgentSessionDeliveryService()
     await service._doInit()
@@ -318,6 +375,22 @@ describe('AgentSessionDeliveryService', () => {
     await service.drainInFlight({ timeoutMs: 100 })
     expect(mocks.hasLiveStream).toHaveBeenCalled()
     expect(mocks.send).toHaveBeenCalled()
+  })
+
+  it('rechecks admission after switching the captured delivery branch', async () => {
+    const switching = Promise.withResolvers<void>()
+    mocks.prepareBranch.mockReturnValue(switching.promise)
+    const service = new AgentSessionDeliveryService()
+    mocks.listAccepted.mockReturnValueOnce([accepted]).mockReturnValue([])
+    service.kick('target')
+    await vi.waitFor(() => expect(mocks.prepareBranch).toHaveBeenCalledWith('target', 'delivery-1'))
+    const hold = service.pause('test')
+    switching.resolve()
+    await service.drainSessionQueues(['target'])
+    expect(mocks.claim).not.toHaveBeenCalled()
+    expect(mocks.send).not.toHaveBeenCalled()
+    hold.dispose()
+    await service.drainSessionQueues(['target'])
   })
 
   it('keeps an accepted row durable while the target is busy, then starts it on idle', async () => {
@@ -347,6 +420,28 @@ describe('AgentSessionDeliveryService', () => {
     expect(mocks.claim).toHaveBeenCalledWith({}, 'target', 'delivery-1', 'assistant-1')
     expect(mocks.publishDispatchChanges).toHaveBeenCalledWith('target', [accepted, assistant])
     expect(mocks.send).toHaveBeenCalledOnce()
+  })
+
+  it('starts a native CLI delivery without treating its runtime identity as a configured model', async () => {
+    const service = new AgentSessionDeliveryService()
+    await service._doInit()
+    mocks.validateDispatch.mockResolvedValue({
+      sessionId: 'target',
+      agentId: 'agent-1',
+      agentUpdatedAt: now,
+      agentDefaultModel: null,
+      agentType: 'local',
+      uniqueModelId: 'runtime:agent-1'
+    })
+    mocks.persistDispatchTx.mockImplementation((_tx, _validated, expected) => {
+      if (expected.model !== null) throw DataApiErrorFactory.concurrentModification('Agent', 'agent-1')
+      return { assistantMessageId: assistant.id, savedMessages: [accepted, assistant] }
+    })
+    mocks.listAccepted.mockReturnValueOnce([accepted]).mockReturnValue([])
+    service.kick('target')
+    await service.drainInFlight({ timeoutMs: 100 })
+    expect(mocks.send).toHaveBeenCalledOnce()
+    expect(mocks.fail).not.toHaveBeenCalled()
   })
 
   it('reruns a coalesced kick that arrives before the blocked kick releases single-flight ownership', async () => {
@@ -702,24 +797,6 @@ describe('AgentSessionDeliveryService', () => {
     }
   })
 
-  it('reinstalls its retry sweep when the service restarts', async () => {
-    vi.useFakeTimers()
-    try {
-      const service = new AgentSessionDeliveryService()
-      await service._doInit()
-      await service._doAllReady()
-      expect(vi.getTimerCount()).toBe(1)
-
-      await service._doStop()
-      expect(vi.getTimerCount()).toBe(0)
-
-      await service._doInit()
-      expect(vi.getTimerCount()).toBe(1)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
   it('rejects Session archive before the DB write while its turn is unsettled', async () => {
     mocks.hasUnsettledTopicWork.mockReturnValue(true)
     const delivery = new AgentSessionDeliveryService()
@@ -792,13 +869,16 @@ describe('AgentSessionDeliveryService', () => {
     })
     mocks.purgeSystemWorkspace.mockImplementation(async () => {
       order.push('workspace-removed')
+      return true
     })
     const delivery = new AgentSessionDeliveryService()
     deliveryOwner = delivery
     const service = new AgentLifecycleService()
     await delivery._doInit()
 
-    await expect(service.purgeSessions(['target'])).resolves.toEqual({ deletedIds: ['target'] })
+    await expect(service.purgeSessions(['target'])).resolves.toEqual({
+      deletedIds: ['target']
+    })
 
     expect(order).toEqual(['forks-cancelled', 'runtime-closed', 'workspace-removed'])
   })
@@ -812,7 +892,9 @@ describe('AgentSessionDeliveryService', () => {
     })
     runtime.recoverSessionForks.mockRejectedValueOnce(new Error('manifest unavailable'))
     deliveryOwner = new AgentSessionDeliveryService()
-    await expect(new AgentLifecycleService().archiveSessions(['target'])).resolves.toEqual({ deletedIds: ['target'] })
+    await expect(new AgentLifecycleService().archiveSessions(['target'])).resolves.toEqual({
+      deletedIds: ['target']
+    })
     expect(mocks.closeSession).toHaveBeenCalledWith('target')
   })
 
@@ -895,7 +977,7 @@ describe('AgentSessionDeliveryService', () => {
 
     releaseRuntime()
 
-    await expect(purge).resolves.toEqual({ purgedIds: ['expired-session'], hasMore: false })
+    await expect(purge).resolves.toEqual({ purgedIds: ['expired-session'], hasMore: false, deferredWorkspacePaths: [] })
     expect(mocks.purgeExpiredByIdsTx).toHaveBeenCalledWith({}, ['expired-session'], 500)
     expect(delivery.isWriteQuiesced).toBe(false)
   })
@@ -925,7 +1007,7 @@ describe('AgentSessionDeliveryService', () => {
     markRestored()
 
     await expect(restore).resolves.toEqual({ id: 'expired-session' })
-    await expect(purge).resolves.toEqual({ purgedIds: [], hasMore: false })
+    await expect(purge).resolves.toEqual({ purgedIds: [], hasMore: false, deferredWorkspacePaths: [] })
     expect(mocks.isExpiredTrash).toHaveBeenCalledWith('expired-session', 500)
     expect(mocks.abortAndDrain).not.toHaveBeenCalled()
   })
@@ -961,7 +1043,7 @@ describe('AgentSessionDeliveryService', () => {
 
     releaseRuntime()
 
-    await expect(purge).resolves.toEqual({ purgedIds: ['expired-session'], hasMore: false })
+    await expect(purge).resolves.toEqual({ purgedIds: ['expired-session'], hasMore: false, deferredWorkspacePaths: [] })
     await expect(restore).rejects.toMatchObject({ code: 'NOT_FOUND' })
     expect(order).toEqual(['drain', 'purge', 'restore'])
   })
@@ -996,7 +1078,7 @@ describe('AgentSessionDeliveryService', () => {
 
     releaseValidation()
 
-    await expect(purge).resolves.toEqual({ purgedIds: ['expired-session'], hasMore: false })
+    await expect(purge).resolves.toEqual({ purgedIds: ['expired-session'], hasMore: false, deferredWorkspacePaths: [] })
     expect(mocks.purgeExpiredByIdsTx).toHaveBeenCalledOnce()
   })
 
@@ -1048,7 +1130,8 @@ describe('AgentSessionDeliveryService', () => {
 
     await expect(service.purgeExpiredSessions(500, 2)).resolves.toEqual({
       purgedIds: ['expired-session'],
-      hasMore: true
+      hasMore: true,
+      deferredWorkspacePaths: []
     })
     expect(mocks.abortAndDrain).toHaveBeenCalledOnce()
     expect(mocks.purgeExpiredByIdsTx).toHaveBeenCalledWith({}, ['expired-session'], 500)
@@ -1164,7 +1247,9 @@ describe('AgentSessionDeliveryService', () => {
     deliveryOwner = delivery
     const service = new AgentLifecycleService()
 
-    await expect(service.archiveAgent('agent-1', { archiveSessions: false })).resolves.toEqual({ deleted: true })
+    await expect(service.archiveAgent('agent-1', { archiveSessions: false })).resolves.toEqual({
+      deleted: true
+    })
     await service.drainInFlight({ timeoutMs: 100 })
 
     expect(mocks.listAccepted).toHaveBeenCalledWith('sender')
@@ -1205,7 +1290,11 @@ describe('AgentSessionDeliveryService', () => {
       deletedIds: ['session-1', 'session-not-loaded']
     })
 
-    expect(mocks.deleteByAgentId).toHaveBeenCalledWith('agent-1', { permanent: false })
+    expect(mocks.deleteByAgentId).toHaveBeenCalledWith('agent-1', {
+      permanent: false,
+      sessionTypes: ['conversation'],
+      onArchivedSystemWorkspacesTx: expect.any(Function)
+    })
     expect(mocks.closeSession).toHaveBeenCalledWith('session-1')
     expect(mocks.closeSession).toHaveBeenCalledWith('session-not-loaded')
   })

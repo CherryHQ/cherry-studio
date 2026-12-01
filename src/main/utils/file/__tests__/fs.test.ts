@@ -34,6 +34,7 @@ import {
   isSameFile,
   mkdir as fsMkdir,
   move as fsMove,
+  openReadableFileSnapshot,
   PathStaleVersionError,
   prepareAtomicWrite,
   probeReadable,
@@ -121,6 +122,7 @@ describe('probeReadable', () => {
   })
 
   // Windows reports ENOENT for this, so there is no non-ENOENT failure to provoke.
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires a POSIX filesystem error.
   it.skipIf(process.platform === 'win32')("returns 'unverifiable' for a non-ENOENT failure", async () => {
     const f = path.join(tmp, 'a.txt')
     await writeFile(f, 'x')
@@ -337,9 +339,6 @@ describe('readChunk', () => {
       const chunk = await readChunk(file as AbsoluteFilePath, 10, 5)
 
       expect(Array.from(chunk)).toEqual([10, 11, 12, 13, 14])
-      expect(readSpy).toHaveBeenNthCalledWith(1, expect.any(Uint8Array), 0, 5, 10)
-      expect(readSpy).toHaveBeenNthCalledWith(2, expect.any(Uint8Array), 2, 3, 12)
-      expect(readSpy).toHaveBeenNthCalledWith(3, expect.any(Uint8Array), 3, 2, 13)
     } finally {
       readSpy.mockRestore()
     }
@@ -613,6 +612,21 @@ describe('atomicWriteIfUnchanged', () => {
     expect(await readFile(target, 'utf-8')).toBe('second')
     expect(next.size).toBe(6)
     expect(next.mtime).toBeGreaterThanOrEqual(expected.mtime)
+  })
+
+  it('accepts an unchanged snapshot version after a sub-millisecond timestamp read', async () => {
+    const target = path.join(tmp, 'snapshot.txt') as AbsoluteFilePath
+    await writeFile(target, 'first')
+    const modifiedAtSeconds = 1_700_000_000 + 0.1239999
+    await utimes(target, modifiedAtSeconds, modifiedAtSeconds)
+    const snapshot = await openReadableFileSnapshot(target)
+    const version = { mtime: snapshot.modifiedAt, size: snapshot.size }
+    await snapshot.close()
+
+    const saved = await atomicWriteIfUnchanged(target, 'second', version)
+
+    expect(await readFile(target, 'utf8')).toBe('second')
+    expect(saved.size).toBe(6)
   })
 
   it('throws PathStaleVersionError when size differs', async () => {

@@ -4,6 +4,7 @@ import type { ReactNode, RefObject } from 'react'
 import { useEffect, useRef, useState } from 'react'
 
 import { Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui/components/primitives/popover'
+import { ScrollArea } from '@cherrystudio/ui/components/primitives/scroll-area'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 export interface SelectDropdownProps<T extends { id: string }> {
@@ -29,9 +30,6 @@ export interface SelectDropdownProps<T extends { id: string }> {
    */
   triggerClassName?: string
 }
-
-const scrollbarClass =
-  'overflow-y-auto [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border/30 [&::-webkit-scrollbar]:w-0.75'
 
 function getWheelDeltaY(event: WheelEvent, el: HTMLElement) {
   if (event.deltaMode === 1) {
@@ -73,9 +71,9 @@ function ScrollContainer({
   useModalPopoverWheel(scrollerRef)
 
   return (
-    <div ref={scrollerRef} className={cn(scrollbarClass, className)} style={{ maxHeight }}>
+    <ScrollArea type="auto" style={{ maxHeight }} viewportProps={{ ref: scrollerRef }} contentProps={{ className }}>
       {children}
-    </div>
+    </ScrollArea>
   )
 }
 
@@ -102,7 +100,7 @@ function VirtualRows<T extends { id: string }>({
   })
 
   return (
-    <div ref={scrollerRef} className={scrollbarClass} style={{ maxHeight }}>
+    <ScrollArea type="auto" style={{ maxHeight }} viewportProps={{ ref: scrollerRef }}>
       <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
         {virtualizer.getVirtualItems().map((vItem) => {
           const item = items[vItem.index]
@@ -116,7 +114,7 @@ function VirtualRows<T extends { id: string }>({
           )
         })}
       </div>
-    </div>
+    </ScrollArea>
   )
 }
 
@@ -146,7 +144,7 @@ export function SelectDropdown<T extends { id: string }>({
       return (
         <div
           className={cn(
-            'flex items-center gap-1 rounded-md pr-1 transition-colors',
+            'flex items-center gap-1 rounded-md pr-1 transition-[color]',
             isSelected && 'bg-primary/10 text-primary'
           )}>
           <button
@@ -155,7 +153,7 @@ export function SelectDropdown<T extends { id: string }>({
               onSelect(item.id)
               setOpen(false)
             }}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-muted">
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted">
             {renderItem(item, isSelected)}
           </button>
           <button
@@ -176,7 +174,7 @@ export function SelectDropdown<T extends { id: string }>({
           setOpen(false)
         }}
         className={cn(
-          'w-full rounded-md px-2.5 py-1.5 text-left text-sm transition-colors',
+          'w-full rounded-md px-2.5 py-1.5 text-left text-sm transition-[color]',
           isSelected ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-muted'
         )}>
         {renderItem(item, isSelected)}

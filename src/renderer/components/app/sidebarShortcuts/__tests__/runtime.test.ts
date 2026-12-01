@@ -282,7 +282,7 @@ describe('sidebar conversation navigation', () => {
     expect(state.tabs.find((tab) => tab.id === 'current')?.url).toBe('/app/chat?topicId=topic-1')
   })
 
-  it('opens a new tab for an app shortcut while a mini app tab stays alive instead of focusing a sibling', async () => {
+  it('replaces the active mini app for an app shortcut without opening or focusing a sibling tab', async () => {
     const { context, state } = statefulTabContext([
       { id: 'mini-app', type: 'route', url: '/app/mini-app/foo', title: 'Mini App' },
       { id: 'sibling', type: 'route', url: '/app/translate', title: 'Translate' }
@@ -290,10 +290,11 @@ describe('sidebar conversation navigation', () => {
 
     await activateShortcut(context, 'core.app', 'translate')
 
-    expect(state.activeTabId).not.toBe('sibling')
-    expect(state.tabs.find((tab) => tab.id === state.activeTabId)?.url).toBe('/app/translate')
-    expect(state.tabs.find((tab) => tab.id === 'mini-app')?.url).toBe('/app/mini-app/foo')
-    expect(state.tabs).toHaveLength(3)
+    expect(state.activeTabId).toBe('mini-app')
+    expect(state.tabs).toEqual([
+      { id: 'mini-app', type: 'route', url: '/app/translate', title: expect.any(String), metadata: {} },
+      { id: 'sibling', type: 'route', url: '/app/translate', title: 'Translate' }
+    ])
   })
 
   it.each([
@@ -341,16 +342,26 @@ describe('sidebar conversation navigation', () => {
     MockDataApiUtils.resetMocks()
   })
 
-  it('focuses an open code tool tab matched by param rather than by string equality', async () => {
-    const { context, state } = statefulTabContext([
-      { id: 'current', type: 'route', url: '/app/files', title: 'Files' },
-      { id: 'code', type: 'route', url: '/app/code?foo=1&tool=pi', title: 'Code' }
-    ])
-
-    await activateShortcut(context, 'core.code-cli', 'pi')
-
-    expect(state.activeTabId).toBe('code')
-    expect(state.tabs).toHaveLength(2)
+  it.each([
+    ['core.app', 'code_tools', '/settings/local-agents'],
+    ['core.code-cli', 'pi', '/settings/local-agents?tool=pi'],
+    ['core.local-agent', 'cursor', '/settings/local-agents?id=cursor']
+  ])('opens %s in settings without replacing the current workspace', async (providerId, resourceId, expectedUrl) => {
+    const { context, state } = statefulTabContext([{ id: 'current', type: 'route', url: '/app/files', title: 'Files' }])
+    const routes: string[] = []
+    const onRoute = (event: Event) => {
+      event.preventDefault()
+      routes.push((event as CustomEvent<{ path: string }>).detail.path)
+    }
+    window.addEventListener('cherry:open-main-route', onRoute)
+    try {
+      await activateShortcut(context, providerId, resourceId)
+      expect(routes).toEqual([expectedUrl])
+      expect(state.activeTabId).toBe('current')
+      expect(state.tabs).toEqual([{ id: 'current', type: 'route', url: '/app/files', title: 'Files' }])
+    } finally {
+      window.removeEventListener('cherry:open-main-route', onRoute)
+    }
   })
 
   it.each([
@@ -436,7 +447,7 @@ describe('sidebar conversation navigation', () => {
 
     await activateShortcut(context, 'core.agent', 'owner-1')
 
-    const opensNew = pinned || url.includes('mini-app')
+    const opensNew = pinned
     expect(state.tabs).toHaveLength(opensNew ? 2 : 1)
     expect(state.activeTabId).toBe(opensNew ? 'opened-1' : 'current')
     expect(state.tabs.find((tab) => tab.id === state.activeTabId)).toMatchObject({

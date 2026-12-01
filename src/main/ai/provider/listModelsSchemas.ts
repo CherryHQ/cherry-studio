@@ -36,6 +36,27 @@ export const OpenAIModelsResponseSchema = z
     }
   })
 
+// === Poe (OpenAI-compatible with declared endpoint paths) ===
+
+const PoeModelSchema = OpenAIModelSchema.extend({
+  supported_endpoints: z.array(z.string()).optional()
+})
+
+export const PoeModelsResponseSchema = z
+  .looseObject({
+    data: z.array(
+      z.unknown().transform((model) => {
+        const parsed = PoeModelSchema.safeParse(model)
+        return parsed.success ? parsed.data : undefined
+      })
+    ),
+    object: z.string().optional()
+  })
+  .transform((response) => {
+    const data = response.data.filter((model): model is z.output<typeof PoeModelSchema> => model !== undefined)
+    return { ...response, data, skippedModelCount: response.data.length - data.length }
+  })
+
 // === GitHub Copilot (/models) ===
 export const CopilotModelsResponseSchema = z.object({
   data: z.array(
@@ -215,6 +236,25 @@ export const TokenDanceModelsResponseSchema = z.object({
       description: z.string().optional(),
       context_length: z.number().optional(),
       supported_protocols: z
+        .array(z.string())
+        .nullable()
+        .optional()
+        .transform((v) => v ?? undefined)
+    })
+  )
+})
+
+// === Command Code (OpenAI-compatible with advertised endpoint routes) ===
+
+export const CommandCodeModelsResponseSchema = z.object({
+  data: z.array(
+    z.looseObject({
+      id: z.string(),
+      name: z.string().optional(),
+      created: z.number().optional(),
+      owned_by: z.string().optional(),
+      context_length: z.number().optional(),
+      supported_endpoints: z
         .array(z.string())
         .nullable()
         .optional()
