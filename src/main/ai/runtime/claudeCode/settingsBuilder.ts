@@ -563,11 +563,8 @@ async function buildToolPermissions(
       }
       // Ordinary delegation is approved by PreToolUse. Reaching this callback means the SDK still
       // requires a user decision, even when matchedAskRule is absent.
-      const rtkApprovalRequired =
-        toolName === 'Bash' && sessionState().isBashRtkApprovalRequired(session.id, opts.toolUseID)
       const approvalHoldsInThisMode =
         commandRequiresApproval ||
-        rtkApprovalRequired ||
         installApprovalHolds ||
         policy?.approval === 'delegation' ||
         (policy?.approval === 'required' &&
@@ -587,13 +584,18 @@ async function buildToolPermissions(
         skillAccess && permissionMode === 'bypassPermissions'
           ? { approval: 'auto' }
           : (skillAccess ?? snapshot.resolve(toolName))
+      // PreToolUse allows guard-cleared Bash calls in `auto` mode even when snapshot.resolve('Bash')
+      // returns `prompt`; mirror that here so parked safe Bash calls settle on mode switch while
+      // preserving explicit approval holds.
+      const autoModeBashAllow =
+        toolName === 'Bash' && permissionMode === 'auto' && !shellGuard && opts.matchedAskRule === undefined
       // AskUserQuestion produces user-authored tool input; it is not an operation that a permission
       // mode can meaningfully approve on the user's behalf. Keep it on the response path even when
       // bypassPermissions marks every ordinary tool as auto-approved.
       if (
         toolName !== ASK_USER_QUESTION_TOOL_NAME &&
         !approvalHoldsInThisMode &&
-        (policy?.approval === 'auto' || access?.approval === 'auto')
+        (policy?.approval === 'auto' || access?.approval === 'auto' || autoModeBashAllow)
       ) {
         return { kind: 'allow' as const, result: { behavior: 'allow', updatedInput: input } satisfies PermissionResult }
       }
@@ -651,6 +653,15 @@ async function buildToolPermissions(
         return {
           kind: 'deny' as const,
           result: { behavior: 'deny', message: 'Tool policy not ready' } satisfies PermissionResult
+        }
+      }
+      if (snapshot.isDisabled(toolName)) {
+        return {
+          kind: 'deny' as const,
+          result: {
+            behavior: 'deny',
+            message: `The ${toolName} tool is disabled for this agent.`
+          } satisfies PermissionResult
         }
       }
 
@@ -761,6 +772,11 @@ async function buildToolPermissions(
               }
             }),
         resolve: (decision) => {
+          const liveSnapshot = sessionState().getToolPolicySnapshot(session.id) ?? snapshot
+          if (decision.approved && liveSnapshot.isDisabled(toolName)) {
+            resolve({ behavior: 'deny', message: `The ${toolName} tool is disabled for this agent.` })
+            return
+          }
           if (!decision.approved || !commandPolicy) {
             resolve(decisionToPermissionResult(decision, input))
             return
