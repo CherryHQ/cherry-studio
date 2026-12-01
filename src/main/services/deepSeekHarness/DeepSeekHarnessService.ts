@@ -11,7 +11,13 @@ import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
-import { crossPlatformSpawn, executeCommand, terminateProcessTree, waitForProcessExit } from '@main/utils/processRunner'
+import {
+  createOutputTail,
+  crossPlatformSpawn,
+  executeCommand,
+  terminateProcessTree,
+  waitForProcessExit
+} from '@main/utils/processRunner'
 import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { parseUniqueModelId, type Model, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
@@ -545,10 +551,6 @@ export class DeepSeekHarnessService extends BaseService {
   }
 }
 
-function appendBounded(current: string, chunk: Buffer | string): string {
-  return `${current}${chunk.toString()}`.slice(-OUTPUT_CAPTURE_LIMIT)
-}
-
 function sanitizeDiagnostic(value: string, secret?: string): string {
   return redactSecretText(redactLiteral(value, secret)).slice(0, DIAGNOSTIC_LIMIT)
 }
@@ -637,8 +639,8 @@ function resolvesTo(location: string | null, baseUrl: URL, target: string): bool
 
 function waitForReady(child: ChildProcess, secret: string, signal: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
-    let stdout = ''
-    let stderr = ''
+    const stdout = createOutputTail(OUTPUT_CAPTURE_LIMIT)
+    const stderr = createOutputTail(OUTPUT_CAPTURE_LIMIT)
     let checkingUrl = false
     let settled = false
 
@@ -657,12 +659,15 @@ function waitForReady(child: ChildProcess, secret: string, signal: AbortSignal):
       if (settled) return
       settled = true
       cleanup()
-      const diagnostic = sanitizeDiagnostic([error.message, stderr, stdout].filter(Boolean).join('\n'), secret)
+      const diagnostic = sanitizeDiagnostic(
+        [error.message, stderr.read(), stdout.read()].filter(Boolean).join('\n'),
+        secret
+      )
       reject(new Error(diagnostic || 'DeepSeek Harness failed during startup'))
     }
     const onStdout = (chunk: Buffer) => {
-      stdout = appendBounded(stdout, chunk)
-      const url = parseReadyUrl(stdout)
+      stdout.append(chunk)
+      const url = parseReadyUrl(stdout.read())
       if (!url || checkingUrl) return
       checkingUrl = true
       void assertWebReady(url)
@@ -674,9 +679,7 @@ function waitForReady(child: ChildProcess, secret: string, signal: AbortSignal):
         })
         .catch((error) => fail(error instanceof Error ? error : new Error('DeepSeek Harness Web UI is unavailable')))
     }
-    const onStderr = (chunk: Buffer) => {
-      stderr = appendBounded(stderr, chunk)
-    }
+    const onStderr = (chunk: Buffer) => stderr.append(chunk)
     const onError = (error: Error) => fail(error)
     const onAbort = () => fail(new Error('DeepSeek Harness startup was cancelled'))
     const onClose = (code: number | null, signal: NodeJS.Signals | null) =>
