@@ -240,6 +240,37 @@ describe('toGbnfJsonSchema', () => {
     expect(toToolArguments(schema, generated)).toEqual({ first: { id: 'x' } })
   })
 
+  it.each([false, true])('intersects dictionary value schemas in either order (reverse: %s)', (reverse) => {
+    const dictionary = (additionalProperties: unknown) => ({ type: 'object', additionalProperties })
+    const id = dictionary({
+      type: 'object',
+      properties: { id: { type: 'string' }, note: { type: 'string' } },
+      required: ['id']
+    })
+    const limit = dictionary({
+      type: 'object',
+      properties: { limit: { type: ['integer', 'null'] } },
+      required: ['limit']
+    })
+    const rows = (left: unknown, right: unknown) => ({
+      type: 'object',
+      properties: { rows: { allOf: reverse ? [right, left] : [left, right] } },
+      required: ['rows']
+    })
+    const schema = rows(id, limit)
+    const generated = { rows: { first: { id: 'row-1', note: null, limit: null } } }
+
+    expect(generates(schema, generated)).toBe(true)
+    expect(generates(schema, { rows: { first: { limit: 1 } } })).toBe(false)
+    expect(generates(schema, { rows: { first: { id: 'row-1', note: null } } })).toBe(false)
+    expect(toToolArguments(schema, generated)).toEqual({ rows: { first: { id: 'row-1', limit: null } } })
+
+    expect(generates(rows(limit, dictionary(true)), { rows: { first: { limit: 1 } } })).toBe(true)
+    expect(generates(rows(limit, dictionary(true)), { rows: { first: {} } })).toBe(false)
+    expect(generates(rows(limit, dictionary(false)), { rows: { first: { limit: 1 } } })).toBe(false)
+    expect(generates(rows(limit, dictionary(false)), { rows: {} })).toBe(true)
+  })
+
   it('removes unset optional arguments throughout a recursive schema', () => {
     const schema = {
       $ref: '#/$defs/Node',
@@ -428,9 +459,9 @@ describe('toGbnfJsonSchema', () => {
     expect(generates(schema, generated)).toBe(true)
     for (const index of [0, 1, 2]) {
       for (const key of ['id', 'limit']) {
-        const missingRequired = structuredClone(generated)
-        Reflect.deleteProperty(missingRequired.rows[index], key)
-        expect(generates(schema, missingRequired)).toBe(false)
+        const row = { ...generated.rows[index] }
+        Reflect.deleteProperty(row, key)
+        expect(generates(schema, { rows: generated.rows.with(index, row) })).toBe(false)
       }
     }
     expect(toToolArguments(schema, generated)).toEqual({

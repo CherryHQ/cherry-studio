@@ -327,6 +327,10 @@ function mergeObjectSchemas(target: Schema, source: Schema): Schema {
   return {
     ...target,
     ...part,
+    ...(target.additionalProperties !== undefined &&
+      part.additionalProperties !== undefined && {
+        additionalProperties: intersectAdditionalProperties(target.additionalProperties, part.additionalProperties)
+      }),
     ...(bothHaveItems && { items: { allOf: [target.items, part.items] } }),
     ...(prefixItems.length > 0 && { prefixItems }),
     ...(hasProperties && { properties }),
@@ -334,6 +338,13 @@ function mergeObjectSchemas(target: Schema, source: Schema): Schema {
       required: [...((target.required as string[]) ?? []), ...((part.required as string[]) ?? [])]
     })
   }
+}
+
+function intersectAdditionalProperties(left: unknown, right: unknown): unknown {
+  if (left === false || right === false) return false
+  if (left === true) return right
+  if (right === true) return left
+  return { allOf: [left, right] }
 }
 
 function pick(schema: Schema, keys: string[]): Schema {
