@@ -60,11 +60,20 @@ Open the menu in the Agent list and select Edit to adjust the following:
 * [Knowledge]: Restrict the knowledge bases the Agent can access;
 * [MCP]: Bind already connected MCP servers;
 * [Skills]: Select installed skills;
-* [Advanced]: Set environment variables for tools that genuinely require them.
+* [Advanced]: Set environment variables for tools that genuinely require them, and (for Pi Durable Agents) configure container isolation (`Podman` or `Docker`), container image, network access, and additional mounted folders.
 
 {% hint style="info" %}
 The current editing window automatically saves changes. If there is unsaved content before closing the window, the application will complete the save first; if saving fails, the window remains open and displays an error.
 {% endhint %}
+
+### Default Runtime Settings
+
+In [Settings] → [Default Runtime], you can set global defaults for newly created Work Agents:
+
+* [Work Agent Runtime]: Choose the default runtime (`Pi Durable`, `Pi`, or `Claude Code`).
+* [Work Agent Sandboxing]: Choose how new Pi Durable Agents are isolated by default (`Auto (Podman → Docker)`, `None (Host)`, `Podman`, or `Docker`) and check whether Podman or Docker is detected on your system.
+* [Default Container Image]: Specify the default Node.js container image (defaults to `docker.io/library/node:22-slim`).
+* [Disable Network by Default]: Automatically apply `--network=none` to newly created sandboxed Agents (off by default).
 
 ### Recommended Starting Points
 
