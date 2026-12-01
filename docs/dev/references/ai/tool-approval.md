@@ -216,13 +216,15 @@ the per-call shell approval. The Claude Code adapter turns the policy into the S
 option: writes stay in the workspace, Agent data and temp directories, the network allowlist is
 strict and empty, and sandboxed Bash runs without a card.
 
-Before each turn a sandboxed connection sends, the driver reads the settings the running CLI
-loaded through `claude.settings()` (the CLI's `get_settings` control request), so managed tiers only
-the CLI sees, such as the policy cache in its own config directory, are covered. Apart from the flag
-tier through which Cherry sets the sandbox, `assertSandboxSettingsUnchanged` fails the turn with a
-localized error before its input is submitted when a tier has its own `sandbox` block, a
-`policyHelper` or `policyHelpers`, `permissions.additionalDirectories`, or `WebFetch(domain:…)` /
-`Edit(…)` allow rules, or when the CLI does not report its settings.
+Before a sandboxed connection submits any input, a new turn or a steer into the running one, the
+driver reads the settings the running CLI loaded through `claude.settings()` (the CLI's
+`get_settings` control request), so managed tiers only the CLI sees, such as the policy cache in its
+own config directory, are covered. Apart from the flag tier through which Cherry sets the sandbox,
+`assertSandboxSettingsUnchanged` refuses the input with a localized error when a tier has its own
+`sandbox` block, a `policyHelper` or `policyHelpers`, `permissions.additionalDirectories`, or
+`WebFetch(domain:…)` / `Edit(…)` allow rules, or when the CLI does not report its settings. A refused
+turn fails before submission; a refused steer is rejected as `not-dispatched`, so the host queues it as
+the next turn, which checks again.
 
 The connection's verified state reaches the guard table as `sandboxed`. A Bash call with
 `dangerouslyDisableSandbox` set asks through `sandbox-escape`, whose reason says the command

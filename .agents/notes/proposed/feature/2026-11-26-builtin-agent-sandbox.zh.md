@@ -54,7 +54,7 @@ Cherry 定义一个与运行时无关的 `SandboxPolicy`，由三部分组成。
 }
 ```
 
-Support 保留 `settingSources: []`，排除用户和工作区设置。对于 CLI 仍会应用的设置（包括受管设置），适配器必须保证它们不会放宽网络或文件系统访问，也不会把命令排除在沙箱之外。验证方式是用与 query 相同的选项调用 SDK 的 `resolveSettings()`，把生效设置中的 `sandbox` 配置，以及会并入沙箱白名单的 `WebFetch(domain:…)` 允许规则，与解析出的策略逐项比对。`resolveSettings()` 标记为 `@alpha`，且不会执行管理员配置的 `policyHelper`，因此依赖 `policyHelper` 的部署视为无法验证。两条审批守卫都以实际执行调用的连接上已验证的沙箱状态为准。连接复用时，这一状态仍须有效。如果运行时无法验证，就暂不启用沙箱，沿用现有的 shell 审批行为。启用沙箱后，检查失败会终止本轮，Full Access 也不例外。
+Support 保留 `settingSources: []`，排除用户和工作区设置。对于 CLI 仍会应用的设置（包括受管设置），适配器必须保证它们不会放宽网络或文件系统访问，也不会把命令排除在沙箱之外。连接每次提交输入（新的一轮，或插入进行中一轮的 steer）之前，都通过 CLI 的 `get_settings` 控制请求读取运行中的 CLI 实际加载的设置。主进程无法自行解析这些设置：CLI 子进程可能使用不同的 `CLAUDE_CONFIG_DIR` 和环境变量，有些受管设置层（例如其配置目录中的策略缓存）只存在于 CLI 一侧。除了 Cherry 用来设置沙箱的 flag 层，任何一层若带有自己的 `sandbox` 配置、`permissions.additionalDirectories`，或会并入沙箱白名单的 `WebFetch(domain:…)` / `Edit(…)` 允许规则，都视为改动了沙箱。声明了 `policyHelper` 或 `policyHelpers` 的设置层视为无法验证，因为 helper 可以在检查之后改写受管设置。CLI 是否会在进行中的一轮里应用设置变更尚未验证；检查发生在提交输入时。两条审批守卫都以实际执行调用的连接上已验证的沙箱状态为准。连接复用时，这一状态仍须有效。如果运行时无法验证，就暂不启用沙箱，沿用现有的 shell 审批行为。启用沙箱后，检查失败或读不到设置时，输入不会送达 CLI，Full Access 也不例外：新的一轮会显示错误；被拒的 steer 在送出前就被拒绝，宿主把它排为下一轮，届时重新检查。
 
 沙箱生效后，需要联网的 Bash 命令（`gh`、`lark-cli`、`curl`）会在沙箱内失败，工具结果会写明被拒绝的主机。模型要继续，必须带上 `dangerouslyDisableSandbox: true` 显式申请出沙箱。基础守卫在 Full Access 以外的交互式轮次中逐次审批这类请求。审批理由会告诉用户，这条命令将在沙箱外运行并可以联网。
 
