@@ -10,9 +10,14 @@ import { createPlan } from '../validation/plan.mjs'
 
 const workflow = parse(readFileSync('.github/workflows/ci.yml', 'utf8'))
 const repairWorkflow = parse(readFileSync('.github/workflows/nightly-ci-repair.yml', 'utf8'))
-const verify = (gate: string, jobs: unknown, steps?: unknown) =>
+const verify = (gate: string, jobs: unknown, steps?: unknown, event = 'push') =>
   spawnSync(process.execPath, ['scripts/validation/verify.mjs', gate], {
-    env: { ...process.env, VALIDATION_JOBS: JSON.stringify(jobs), VALIDATION_STEPS: JSON.stringify(steps) }
+    env: {
+      ...process.env,
+      GITHUB_EVENT_NAME: event,
+      VALIDATION_JOBS: JSON.stringify(jobs),
+      VALIDATION_STEPS: JSON.stringify(steps)
+    }
   }).status
 const directories: string[] = []
 afterEach(() => {
@@ -93,12 +98,14 @@ describe('Nightly CI repair', () => {
 
 describe('full CI validation', () => {
   it('uses eight Linux runners and two dedicated Windows sandbox runners', () => {
-    const jobs = Object.values<{
+    const jobs = Object.entries<{
       'runs-on': string
       steps: { uses?: string }[]
       strategy?: { matrix: { os?: string[]; shard?: number[] } }
     }>(workflow.jobs)
     const runners = jobs
+      .filter(([id]) => id !== 'affected-test-shard')
+      .map(([, job]) => job)
       .filter((job) => job.steps.some((step) => step.uses === './.github/actions/setup-validation'))
       .flatMap((job) => {
         const matrix = job.strategy?.matrix
@@ -343,10 +350,12 @@ describe('CI validation planning', () => {
       ['render-test', 'renderer']
     ]) {
       const job = workflow.jobs[name]
-      const jobs = Object.fromEntries(job.needs.map((dependency: string) => [dependency, { result: 'success' }]))
+      const dependencies = job.needs.filter((id: string) => id !== 'affected-test-shard')
+      const jobs = Object.fromEntries(dependencies.map((dependency: string) => [dependency, { result: 'success' }]))
+      if (gate === 'general') jobs['affected-test-shard'] = { result: 'skipped' }
       jobs.changes = { result: 'success', outputs: { plan: JSON.stringify(createPlan(['package.json'])) } }
       expect(verify(gate, jobs)).toBe(0)
-      for (const dependency of job.needs) {
+      for (const dependency of dependencies) {
         for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
           jobs[dependency].result = result
           expect(verify(gate, jobs)).not.toBe(0)
@@ -368,6 +377,7 @@ describe('CI validation planning', () => {
       outputs: { plan: JSON.stringify(createPlan(['packages/web-search/src/providers/tavily.ts'])) }
     }
     jobs['platform-test'].result = 'skipped'
+    jobs['affected-test-shard'].result = 'skipped'
     expect(verify('general', jobs)).toBe(0)
     for (const dependency of ['main-test-shard', 'package-test']) {
       jobs[dependency].result = 'skipped'
@@ -414,15 +424,10 @@ describe('CI validation planning', () => {
   })
 })
 
-describe('basic checks in one runner', () => {
-  const job = workflow.jobs['basic-checks']
-  it('runs affected Vitest files against the PR base without starting tests for docs or pushes', () => {
-    const test = job.steps.find((step: { id?: string }) => step.id === 'pr-affected-tests')
-    expect(test?.run).toBe('pnpm exec vitest run --changed HEAD^1')
-    expect(
-      job.steps.find((step: { uses?: string }) => step.uses?.startsWith('actions/checkout@')).with['fetch-depth']
-    ).toBeGreaterThanOrEqual(2)
-    const selected = new Function('github', 'needs', `return (${test.if})`)
+describe('affected PR test shards', () => {
+  it('starts the matrix only for pull requests that select lint', () => {
+    const job = workflow.jobs['affected-test-shard']
+    const selected = new Function('github', 'needs', `return (${job.if})`)
     const runsOn = (event_name: string, lint: boolean) =>
       selected({ event_name }, { changes: { outputs: { lint: String(lint) } } })
     expect(runsOn('pull_request', true)).toBe(true)
@@ -430,6 +435,67 @@ describe('basic checks in one runner', () => {
     for (const event of ['push', 'schedule', 'workflow_dispatch']) expect(runsOn(event, true)).toBe(false)
   })
 
+  it('chooses the matrix from inserted and deleted lines relative to the checked-out commit’s first parent', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-shards-'))
+    directories.push(cwd)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' })
+    const commit = () => {
+      git('add', '.')
+      git('-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
+    }
+    git('init', '-q')
+    git('config', 'user.email', 'test@example.com')
+    git('config', 'user.name', 'Test')
+    const source = join(cwd, 'source.ts')
+    const output = join(cwd, '.git', 'output')
+    writeFileSync(source, '// old line\n')
+    commit()
+    const base = git('rev-parse', 'HEAD').trim()
+    const script = workflow.jobs.changes.steps.find((step: { id?: string }) => step.id === 'affected-test-shards').run
+
+    for (const [lines, shards] of [
+      [499, '[1]'],
+      [500, '[1,2]'],
+      [1999, '[1,2]'],
+      [2000, '[1,2,3]']
+    ] as const) {
+      git('checkout', '--detach', '--quiet', base)
+      writeFileSync(source, '// new line\n'.repeat(lines - 1))
+      commit()
+      writeFileSync(output, '')
+      execFileSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
+        cwd,
+        env: { ...process.env, GITHUB_OUTPUT: output }
+      })
+      expect(readFileSync(output, 'utf8').trim()).toBe(`shards=${shards}`)
+    }
+  })
+
+  it('requires affected tests for PRs with lint selected even when the full test plan is empty', () => {
+    const jobs = {
+      changes: {
+        result: 'success',
+        outputs: { plan: JSON.stringify({ tasks: ['lint'], projects: [], platform: false }) }
+      },
+      'affected-test-shard': { result: 'success' as string | undefined },
+      'main-test-shard': { result: 'skipped' },
+      'package-test': { result: 'skipped' },
+      'platform-test': { result: 'skipped' }
+    }
+    expect(verify('general', jobs, undefined, 'pull_request')).toBe(0)
+    for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
+      jobs['affected-test-shard'].result = result
+      expect(verify('general', jobs, undefined, 'pull_request')).not.toBe(0)
+    }
+    jobs['affected-test-shard'].result = 'skipped'
+    expect(verify('general', jobs)).toBe(0)
+    jobs.changes.outputs.plan = JSON.stringify(createPlan(['README.md']))
+    expect(verify('general', jobs, undefined, 'pull_request')).toBe(0)
+  })
+})
+
+describe('basic checks in one runner', () => {
+  const job = workflow.jobs['basic-checks']
   it('shares one install and verifies outcomes in the same required job without suppressing failures', () => {
     expect(job.needs).toBe('changes')
     expect(
