@@ -12,6 +12,8 @@ Status: implemented
 
 [PR 模板](../../../../.github/pull_request_template.md)在 `Verification` 小节定义这两项要求。[创建技能](../../../skills/gh-create-pr/SKILL.md)在 PR 进入待审状态前收集适用的证据。明确要求创建草稿时，可以列出待补的证据。[审阅技能](../../../skills/gh-pr-review/references/pr-review.md)根据审阅范围核对证据，并在 PR 层面报告缺口。
 
+[验证技能](../../../skills/verification/SKILL.md)将变更声称实现的结果与现有测试和取证工具衔接起来。它记录所用提交、运行条件、复跑步骤和观察结果，供审阅者复核。
+
 ## 考虑过的替代方案
 
 - 由审阅者自行决定所需证据，会造成要求不一致，也会把索取证据的时点推迟到审阅阶段。

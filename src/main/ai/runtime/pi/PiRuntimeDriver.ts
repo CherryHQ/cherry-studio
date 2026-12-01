@@ -1,6 +1,8 @@
 import path from 'node:path'
 
 import { application } from '@application'
+import { runtimeId } from '@cherrystudio/agent-runtime'
+import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { loggerService } from '@logger'
@@ -14,8 +16,10 @@ import type { AgentRuntimeConnectInput, AgentSessionRuntimeDriver, OrphanSession
 import { classifyPiFailure } from './failureFacts'
 import { PiForkCheckpointSchema } from './forkCheckpoint'
 import { ensureImportedSessionHistory } from './importedSessionHistory'
+import { piCommandCapabilities } from './piCommandCatalog'
 import { forkPiSession } from './piFork'
 import { PiRuntimeConnection } from './PiRuntimeConnection'
+import { resolveResumeTokenSessionFile } from './piSessionFile'
 import { ensureRetiredSessionHistory, migrateRetiredSessionHistories } from './retiredSessionHistory'
 import { piWorkspaceRelocation } from './workspaceRelocation'
 
@@ -24,11 +28,22 @@ const logger = loggerService.withContext('PiRuntimeDriver')
 export class PiRuntimeDriver implements AgentSessionRuntimeDriver {
   readonly workspaceRelocation = piWorkspaceRelocation
   readonly type = 'pi'
+  readonly commands = piCommandCapabilities
   readonly fork = forkPiSession
   isForkCheckpoint(value: unknown): boolean {
     return PiForkCheckpointSchema.safeParse(value).success
   }
   readonly recoverSessions = migrateRetiredSessionHistories
+
+  async readGoalStatus(context: AgentSessionContextRow) {
+    const thread = context.nativeThreadId
+    if (!thread) return null
+    const file = resolveResumeTokenSessionFile(thread, application.getPath('feature.agents.pi.sessions'))
+    if (!file) return null
+    const { readPiGoalStatus } = await import('@cherrystudio/agent-runtime-pi')
+    const goal = await readPiGoalStatus(file, runtimeId(thread))
+    return goal && { ...goal, armed: false }
+  }
 
   async validateSession(session: AgentSessionEntity, opts?: { headless?: boolean }): Promise<void> {
     await ensureImportedSessionHistory(session.id)

@@ -254,6 +254,9 @@ export function LocalAgentDirectory({
     return invalidateDetections
   }, [refresh, invalidateDetections])
   useIpcOn('binary.availability_changed', () => void refresh())
+  useIpcOn('ai.claude_code.binary.changed', ({ phase }) => {
+    if (phase === 'ready') void refresh()
+  })
   const localAgents = [
     ...agents,
     ...(archivedAgents?.items ?? []).filter((a) => a.deletedAt && !agents.some((agent) => agent.id === a.id))
@@ -1350,6 +1353,22 @@ export function LocalAgentDetails({
                 ) : null}
               </div>
             </div>
+            <div
+              role="note"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
+              <div className="flex min-w-0 items-center gap-2">
+                <Info className="lucide-custom size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0">{t('local_agents.beta_banner')}</span>
+              </div>
+              <a
+                href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 font-normal text-link underline-offset-2 hover:underline focus-visible:underline">
+                {t('local_agents.beta_banner_link')}
+                <ExternalLink className="lucide-custom size-3" aria-hidden />
+              </a>
+            </div>
             {!editing && feedback}
             {modelList ? (
               <LocalAgentModelList
@@ -1377,24 +1396,6 @@ export function LocalAgentDetails({
               )
             )}
           </div>
-          <footer
-            className={cn(
-              modelSettingsDetailClasses.contentMaxWidth,
-              'mt-auto flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-muted/30 px-3.5 py-2 text-xs text-muted-foreground'
-            )}>
-            <div className="flex min-w-0 items-center gap-2">
-              <Info className="lucide-custom size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="min-w-0">{t('local_agents.beta_banner')}</span>
-            </div>
-            <a
-              href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex shrink-0 items-center gap-1 font-normal text-link underline-offset-2 hover:underline focus-visible:underline">
-              {t('local_agents.beta_banner_link')}
-              <ExternalLink className="lucide-custom size-3" aria-hidden />
-            </a>
-          </footer>
         </ScrollArea>
       </div>
       {children}

@@ -12,6 +12,8 @@ Reviewers need to see the original and fixed UI behavior and to assess performan
 
 The [PR template](../../../../.github/pull_request_template.md) defines both requirements under `Verification`. The [creation skill](../../../skills/gh-create-pr/SKILL.md) collects the applicable evidence before a PR is ready for review. An explicitly requested draft can list pending evidence. The [review skill](../../../skills/gh-pr-review/references/pr-review.md) checks the evidence against the reviewed change and reports gaps at the PR level.
 
+The [verification skill](../../../skills/verification/SKILL.md) connects claims to existing test and capture tools. It records the revisions, setup, replay steps, and observations that let a reviewer repeat the check.
+
 ## Alternatives considered
 
 - Leaving evidence to reviewer discretion makes requirements inconsistent and delays requests until review.

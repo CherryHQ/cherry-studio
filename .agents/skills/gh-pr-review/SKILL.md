@@ -151,7 +151,7 @@ whole repo"), and report the results:
 
 - Docs/markdown-only fixes — including this skill's own files — run
   `pnpm docs:check`.
-- Applied user-visible UI fixes and performance optimizations also need the
+- Use [verification](../verification/SKILL.md) for applied fixes and include the
   evidence specified under `Verification` in the
   [PR template](../../../.github/pull_request_template.md). Include the
   applicable before/after comparisons in the fix report. If collection

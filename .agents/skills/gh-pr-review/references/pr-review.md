@@ -246,8 +246,10 @@ Coordinator duties around the selected engine:
 ### PR verification evidence
 
 Use the scope and claimed outcomes to identify every user-visible UI fix and
-performance optimization, regardless of which files changed. Check the PR
-body and accessible conversation for the evidence required under
+performance optimization, regardless of which files changed. Use
+[verification](../../verification/SKILL.md) to assess the evidence and, when
+needed, replay the smallest decisive scenario. Check the PR body and
+accessible conversation for the evidence required under
 `Verification` in the [PR template](../../../../.github/pull_request_template.md).
 
 - Open the screenshots or video and confirm that they show the affected
@@ -313,7 +315,7 @@ Present results to user:
   `proposed`; regular PR review never accepts, inserts, or claims to persist
   checklist rules.
 
-If no code or verification issues were found, report that and stop. Submit
+If no confirmed findings remain, report that and stop. Submit
 an approval or merge only when the user explicitly asks afterwards:
 
 ```bash
@@ -324,7 +326,7 @@ gh pr-review review submit --repo {OWNER_REPO} --pr {number} \
 gh pr merge {number} --squash --delete-branch
 ```
 
-If code issues are found, present them to the user in the following format:
+Present code findings with a diff anchor in the following format:
 
 ```
 {N}. [{priority}] {file}:{line} — {description and fix guidance}
@@ -334,7 +336,9 @@ Where `{priority}` is the checklist item ID (e.g., A2, B1, C7).
 For Medium/High risk, fix guidance lists feasible options, key trade-offs, and
 an optional reviewer recommendation; it never presents an option as chosen.
 
-PR-level verification findings require no file or line citation.
+Include PR-level findings such as missing verification or invalid Agent Note
+transitions in the issue list and, for an authorized submission, in the review
+body. These findings require no inline anchor.
 
 - **`AUTHORIZED_SUBMIT` = false** (default): stop here — no GitHub writes.
   If the user then asks to submit, that grants authorization; continue below.

@@ -89,6 +89,30 @@ function senderWebContents(senderId: WindowId | null): Electron.WebContents | un
   return application.get('WindowManager').getWindow(senderId)?.webContents
 }
 
+const followupEditors = new WeakMap<Electron.WebContents, { id?: string }>()
+const liveFollowupEditors = new Set<string>()
+
+function followupEditOwner(sender: Electron.WebContents) {
+  let editor = followupEditors.get(sender)
+  if (!editor) {
+    const windowEditor: { id?: string } = {}
+    const invalidate = () => {
+      if (windowEditor.id) liveFollowupEditors.delete(windowEditor.id)
+      windowEditor.id = undefined
+    }
+    sender.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) invalidate()
+    })
+    sender.on('render-process-gone', invalidate)
+    sender.once('destroyed', invalidate)
+    followupEditors.set(sender, windowEditor)
+    editor = windowEditor
+  }
+  const id = (editor.id ??= randomUUID())
+  liveFollowupEditors.add(id)
+  return { id, isLive: (owner: string) => liveFollowupEditors.has(owner) }
+}
+
 /**
  * Domain → transport translation for `ai.agent.task.*` commands. The internal
  * `JOB_SCHEDULE_TRIGGER_INVALID` (a user input error the form must branch on)
@@ -263,8 +287,6 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application.get('AgentSessionRuntimeService').selectLocalSessionModel(sessionId, modelId),
   'ai.local_agents.set_config_option': ({ sessionId, configId, value }) =>
     application.get('AgentSessionRuntimeService').setLocalConfigOption(sessionId, configId, value),
-  'ai.local_agents.set_mode': ({ sessionId, configId, value }) =>
-    application.get('AgentSessionRuntimeService').setLocalMode(sessionId, configId, value),
   'ai.local_agents.set_thought_level': ({ sessionId, configId, value, modelId }) =>
     application.get('AgentSessionRuntimeService').setLocalThoughtLevel(sessionId, configId, value, modelId),
   'ai.local_agents.session_info': async ({ sessionId }) =>
@@ -325,16 +347,26 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       throw error
     }
   },
-  'ai.agent.delete': ({ agentId, deleteSessions, permanent }) =>
-    exposeAgentSessionArchiveError(() =>
+  'ai.agent.delete': async ({ agentId, deleteSessions, permanent }) => {
+    const result = await exposeAgentSessionArchiveError(() =>
       permanent
         ? application.get('AgentLifecycleService').purgeAgent(agentId)
         : application.get('AgentLifecycleService').archiveAgent(agentId, { archiveSessions: deleteSessions })
-    ),
-  'ai.agent.delete_permanently': ({ agentId, deleteSessions }) =>
-    exposeAgentSessionArchiveError(() =>
+    )
+    return {
+      deleted: result.deleted,
+      ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})
+    }
+  },
+  'ai.agent.delete_permanently': async ({ agentId, deleteSessions }) => {
+    const result = await exposeAgentSessionArchiveError(() =>
       application.get('AgentLifecycleService').deleteActiveAgentPermanently(agentId, deleteSessions)
-    ),
+    )
+    return {
+      deleted: result.deleted,
+      ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})
+    }
+  },
   'ai.agent.attachment_selections.list': ({ sessionId }) =>
     application.get('AttachmentPresenceService').list(sessionId),
   'ai.agent.sessions.delete': ({ agentId }) =>
@@ -351,20 +383,26 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     }
   },
   'ai.agent.skill_session.create': async ({ skillId }) => ({ sessionId: createBuiltinSkillSession(skillId).id }),
-  'ai.agent.session.commands': async ({ sessionId }) => {
-    await application.get('AgentSessionRuntimeService').listSessionCommands(sessionId)
+  'ai.agent.session.commands': async ({ sessionId, refresh }) => {
+    if (refresh) await application.get('AgentSessionRuntimeService').refreshSessionCommands(sessionId)
   },
-  'ai.agent.session.delete': ({ sessionIds, permanent }) =>
-    exposeAgentSessionArchiveError(() =>
+  'ai.agent.session.delete': async ({ sessionIds, permanent }) => {
+    // Project the public shape: workspace cleanup details travel with the main-process
+    // result for Empty Archive, but the strict output schema publishes deletedIds only.
+    const result = await exposeAgentSessionArchiveError(() =>
       permanent
         ? application.get('AgentLifecycleService').purgeSessions(sessionIds)
         : application.get('AgentLifecycleService').archiveSessions(sessionIds)
-    ),
+    )
+    return { deletedIds: result.deletedIds }
+  },
   'ai.agent.session.restore': ({ sessionId }) => restoreAgentSession(sessionId),
-  'ai.agent.session.delete_permanently': ({ sessionIds }) =>
-    exposeAgentSessionArchiveError(() =>
+  'ai.agent.session.delete_permanently': async ({ sessionIds }) => {
+    const result = await exposeAgentSessionArchiveError(() =>
       application.get('AgentLifecycleService').deleteActiveSessionsPermanently(sessionIds)
-    ),
+    )
+    return { deletedIds: result.deletedIds }
+  },
   'ai.agent.session.reuse_or_create': (input) => application.get('AgentLifecycleService').reuseOrCreateSession(input),
   'ai.agent.session.fork': async ({ sourceSessionId, messageId }) => {
     try {
@@ -389,8 +427,12 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.agent.session.edit_target': ({ sessionId, messageId }) =>
     exposeAiStreamAdmission(() => application.get('AgentSessionRuntimeService').getEditTarget(sessionId, messageId)),
   'ai.agent.session.change_followups': async ({ topicId, change }, { senderId }) => {
-    if (!senderWebContents(senderId)) return false
-    return application.get('AgentSessionRuntimeService').changeFollowups(topicId, change)
+    const sender = senderWebContents(senderId)
+    if (!sender || sender.isDestroyed()) return false
+    const editor = 'token' in change ? followupEditOwner(sender) : undefined
+    return exposeAiStreamAdmission(() =>
+      application.get('AgentSessionRuntimeService').changeFollowups(topicId, change, editor)
+    )
   },
   'ai.agent.session.set_pending_input_count': async ({ sessionId, count }, { senderId }) => {
     const wc = senderWebContents(senderId)
@@ -424,6 +466,12 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   // ── Agent session runtime queries & commands. ──
   'ai.agent.session.compact': ({ sessionId, generation, instructions }) =>
     application.get('AgentSessionRuntimeService').compactSession(sessionId, generation, instructions),
+  'ai.agent.session.refresh_goal': ({ sessionId }) =>
+    application.get('AgentSessionRuntimeService').refreshSessionGoal(sessionId),
+  'ai.agent.session.run_slash_command': ({ sessionId, text, generation, commandName, contextId }, { senderId }) =>
+    application
+      .get('AgentSessionRuntimeService')
+      .runSlashCommand(sessionId, text, generation, senderId ?? undefined, commandName, contextId),
   'ai.agent.session.refresh_context_usage': async ({ sessionId }) => {
     application.get('AgentSessionRuntimeService').refreshContextUsageOnDemand(sessionId)
   },
