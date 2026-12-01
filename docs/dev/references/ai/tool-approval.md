@@ -10,6 +10,7 @@ sources:
   - src/main/ai/runtime/claudeCode/settingsBuilder.ts
   - src/main/ai/runtime/claudeCode/sandboxSettings.ts
   - src/main/ai/toolApproval/sandboxPolicy.ts
+  - src/main/ai/runtime/piDurable/durableSandbox.ts
   - src/main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver.ts
   - src/main/ai/runtime/claudeCode/ToolApprovalRegistry.ts
   - src/main/ai/runtime/claudeCode/hooks.ts
@@ -254,6 +255,21 @@ first for a zero exit code and the second otherwise) appends `sandboxEscapeGuida
 `dangerouslyDisableSandbox` if the user's request needs the host, do not use `allowed_domains` or
 other tools, and tell the user if it does not. The CLI rejects `allowed_domains` under the strict
 allowlist before any hook runs, so the guidance must arrive with the first denial.
+
+On Pi Durable, `prepareDurableSandbox` gives an Agent with an overlay the MXC sandbox from
+`@cherrystudio/sandbox` through `SandboxService`, after probing it with the session's command spec;
+anything but `ready`, and native Windows, keeps per-call approval and logs the reason. The wrapped
+`bash` tool runs each call without the escape as one MXC instance: `/bin/bash -c` in the workspace,
+`network: deny`, writes to the workspace, the Agent data directory, a temporary directory owned by
+the connection and the overlay's writable paths, and reads only to Cherry's logs, the trusted `PATH`,
+the macOS developer tools that `xcode-select -p` selects and git's global config files. A path
+granted both ways would stay read-only, so writable paths are granted once. The instance gets the
+session environment with the trusted `PATH` and its own temporary directory; output streams as it
+arrives, and the tool timeout and abort stop the instance. The tool description states the limits,
+and `dangerouslyDisableSandbox` runs the unwrapped tool on the host after `sandbox-escape` asks.
+`readPiApprovalFacts` passes the sandboxed state to the guard table and marks a contained call
+`sandboxed`, which `decideApproval` allows outside plan mode unless a rule or the command policy
+requires approval.
 
 ## Persistent decisions
 
