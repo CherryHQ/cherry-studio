@@ -102,6 +102,7 @@ export const Virtualized: Story = {
       <div className="w-72">
         <SelectDropdown<Model>
           virtualize
+          getItemLabel={(item) => item.name}
           items={items}
           selectedId={selected}
           onSelect={setSelected}
