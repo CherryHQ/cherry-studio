@@ -189,9 +189,9 @@ semantic roles. Exact state styling belongs to the shared component.
 
 Keyboard focus uses two channels, both colored by `--ring`:
 
-- **Halo:** the shared base layer draws a 3px outline of `--ring` at 40% alpha directly outside the edge of every
-  `:focus-visible` element. Do not add per-call-site focus rings, outlines, or shadows, and do not remove the halo
-  from a focusable control with `outline-none`.
+- **Halo:** the shared base layer draws a 3px outline of `--ring` at 40% alpha (70% in the dark theme) directly
+  outside the edge of every `:focus-visible` element. Do not add per-call-site focus rings, outlines, or shadows, and
+  do not remove the halo from a focusable control with `outline-none`.
 - **Border:** bordered controls change their border to the opaque `--ring` (`focus-visible:border-ring`), which
   carries the contrast. A state that owns the border, such as checked or invalid, may keep it; the halo still
   marks focus.
