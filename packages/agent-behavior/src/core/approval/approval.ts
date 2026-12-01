@@ -116,7 +116,8 @@ export function decideApproval(
   )
     return { kind: 'block', reason: PLAN_BLOCK }
   if (mode === 'bypassPermissions' && !host.nonBypassable) return { kind: 'allow', ...rewritten }
-  if (autoAllowed || !requiresApproval(mode, call.tool, host)) return { kind: 'allow', ...rewritten }
+  if (autoAllowed || (host.sandboxed && !host.approvalRequired) || !requiresApproval(mode, call.tool, host))
+    return { kind: 'allow', ...rewritten }
   if (attendance === 'unavailable') {
     return {
       kind: 'block',
