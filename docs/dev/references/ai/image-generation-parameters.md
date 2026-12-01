@@ -37,7 +37,7 @@ creator base + provider differences
       └─ tool schema and Main authoritative validation
   → prepareImageExecution → fixed ImageExecutionTarget
       ├─ scheduling: job → existing Job → custom transport
-      └─ scheduling: direct → SDK model or custom ImageModelV3 adapter
+      └─ scheduling: direct → SDK model or executeImageTransport (direct custom transport)
   → Main stages automatic-cleanup output files
       ├─ painting: synchronous output-reference transaction
       └─ generic caller: manual retention when requested

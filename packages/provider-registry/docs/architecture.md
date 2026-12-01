@@ -145,14 +145,17 @@ validator also resolve creator/provider pairs, rejecting invalid merged input
 constraints before writing or publishing a catalog. Neither step changes the
 declared capabilities or folds resolved overrides into the emitted JSON.
 
-The registry schema version is 5 and its first compatible application version is
-2.2.6. The published v1/v2/v3/v4 baselines remain byte-for-byte unchanged; the new v5
-baseline freezes this contract, including canonical aspect ratios and capability
-composition. See the [compatibility procedure](../compat/README.md). The current
-application version is 2.2.5; remote v5 adoption requires the manifest's compatible
-release range starting at 2.2.6. The publisher leaves v1/v2/v3/v4 directories untouched
-because their tolerant validators cannot prove the new image contract compatible.
-The v5 cache path is separate from earlier streams, with no legacy-shape fallback.
+The registry schema version is 5 (`REGISTRY_SCHEMA_VERSION = 5`), targeting
+the first released application version that ships the v5 reader (declared as
+`minAppVersion: 2.2.6` in the v5 implementation PR; note that the earlier
+published `v2.2.6` tag reads v4). The published v1/v2/v3/v4 baselines remain
+byte-for-byte unchanged; the new v5 baseline freezes this contract, including
+canonical aspect ratios and capability composition. See the
+[compatibility procedure](../compat/README.md). Remote v5 adoption requires a
+released app containing the v5 reader matching the manifest's compatible release
+range. The publisher leaves v1/v2/v3/v4 directories untouched because their
+tolerant validators cannot prove the new image contract compatible. The v5 cache
+path is separate from earlier streams, with no legacy-shape fallback.
 
 ## The no-hand-edit guard
 

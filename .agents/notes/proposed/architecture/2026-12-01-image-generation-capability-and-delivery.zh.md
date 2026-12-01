@@ -36,7 +36,7 @@ Status: proposed
 
 - AC1 — 主进程以 `delete_when_unreferenced` 暂存生图输出，在 `downloadAsBase64` 中通过 Electron `net.request` 跟随 HTTP 302 重定向，在 `PaintingService.completeGeneration` 通过 `paintings.generate` 原子提交绘画输出集合，并在提交前失败或中止时补偿清理未提交文件。 (verification: unit)
 - AC2 — `ProviderOptionsKey` 通过品牌类型隔离 `ProviderId`，`WireProfile`（`buildImageRequest` 收紧为 `ParamValues` 类型）与 `passthrough: 'wire'` 按 SDK 模型读取的命名空间投递线字段，且 `@cherrystudio/ai-sdk-provider` 保持 CherryIn 规范宽高比契约。 (verification: unit)
-- AC3 — `imageTransportRuntime` 在首次查询前持久化 `taskId`，在有界轮询策略内区分可重试与终态错误，在失败/中止时执行最佳努力远端取消，全部 11 家自定义传输适配器迁移至规范参数并移除行为锁定 `.snap` 快照。 (verification: unit)
+- AC3 — `imageTransportRuntime` 在首次查询前等待 `onTaskSubmitted`（Job 调度传输将 `taskId` 持久化至 Job 元数据，直连自定义传输保持进程内运行），在有界轮询策略内区分可重试与终态错误，在失败/中止时执行最佳努力远端取消，全部 11 家自定义传输适配器迁移至规范参数并移除行为锁定 `.snap` 快照。 (verification: unit)
 - AC4 — `normalizeImageEditInputs` 在 direct/job 分流之前执行，保证两条路径均对增益图 HDR JPEG 做 SDR 归一化与像素上限校验；QwenCloud `imageBinding` 在 Check 探针路径正常注入；ComfyUI 在 `/upload/image` 前完成 URL 参考图物化。 (verification: unit)
 - AC5 — `kind: 'custom'` 的直连执行直接调用 `executeImageTransport`，不再经由 AI SDK 选项拆分再在 `ImageModelV3` 内重新解析。 (verification: unit)
 - AC6 — `@cherrystudio/provider-registry` v5（`minAppVersion: 2.2.6`）通过 `compat/v5-validator.mjs` 校验，基于 RFC 7396 `null` 墓碑与开放世界 `known | unknown` 语义组合 `supports`/`inputs`/`withImages`/`operations`，且 Ollama 纯文生图模型声明 `images.max = known(0)`。 (verification: unit)

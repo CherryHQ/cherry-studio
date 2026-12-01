@@ -198,8 +198,10 @@ SDK/custom and immediate/task are separate dimensions from Job scheduling.
 Runtime resume queries a saved task ID and descriptor without submitting.
 
 Task submission returns completed nonempty output or a mandatory task ID. Query
-returns pending, completed nonempty output or an explicit failure. Persistence is
-awaited before the first query. Transient network/408/409/429/5xx errors retry;
+returns pending, completed nonempty output or an explicit failure. The runtime
+awaits `onTaskSubmitted` before the first query; Job-backed async transports persist
+`taskId` in Job metadata for audit and cancellation, whereas direct in-process custom
+transports (such as AiHubMix FLUX) do not create a Job record. Transient network/408/409/429/5xx errors retry;
 invalid JSON, schema, unknown status and ordinary 4xx fail immediately. Valid
 pending resets consecutive errors. Preserve existing adaptive 0/3/10 s polling,
 120 queries and 10 consecutive errors, and the separate FLUX cadence above.

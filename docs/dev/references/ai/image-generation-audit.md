@@ -9,18 +9,14 @@ sources:
 
 # Image Generation Protocol Audit
 
-Snapshot: 2026-10-09 catalog enumeration targeting registry v5 (`minAppVersion: 2.2.6`), before any upstream catalog refresh.
-This is an audit artifact, **not** a runtime routing table or an all-providers pass report.
+Historic baseline snapshot: `2026-10-09` pre-v5 catalog enumeration, kept separately from the live v5 acceptance catalog (which adds QwenCloud rows and marks both Ollama rows with known `images.max = 0`).
+This is an audit artifact, **not** a runtime routing table or a live v5 acceptance report.
 
 ## Enumerated scope
 
-Start with every non-disabled provider-model row in the bundled catalog. Resolve its
-creator base and provider differences with `resolveImageGenerationSupport`, then
-enumerate declared operations with/without image input through `resolveImageCapability`.
-Exclude only impossible input combinations (positive minimum without input, or known
-zero maximum with input), never models whose executable target or mapping fails.
+From the `2026-10-09` baseline snapshot, start with every non-disabled provider-model row in the bundled catalog. Resolve its creator base and provider differences with `resolveImageGenerationSupport`, then enumerate declared operations with/without image input through `resolveImageCapability`. Exclude only impossible input combinations (positive minimum without input, or known zero maximum with input), never models whose executable target or mapping fails.
 
-The result is **129 served rows, 249 operation/input combinations, 14 provider IDs**.
+In that `2026-10-09` revision, the result is **129 served rows, 249 operation/input combinations, 14 provider IDs** (whereas the downstream v5 catalog yields 162 rows and 299 combinations across 18 provider IDs, including QwenCloud and zero-image-limit Ollama rows).
 All currently enumerated operations are `generate`; separate Ideogram remix/upscale
 paths still need explicit manually configured-model scenarios. Unknown image support
 is included, not interpreted as proof that references work.
