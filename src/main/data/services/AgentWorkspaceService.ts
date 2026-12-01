@@ -7,6 +7,7 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentChannelTable } from '@data/db/schemas/agentChannel'
 import { agentSessionTable as sessionsTable } from '@data/db/schemas/agentSession'
+import { agentSessionWorkspaceEventTable } from '@data/db/schemas/agentSessionWorkspaceEvent'
 import { type AgentWorkspaceRow, agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
@@ -79,12 +80,22 @@ export class AgentWorkspaceService {
   }
 
   listStorageClaims(): { path: string; type: string }[] {
-    return application
-      .get('DbService')
-      .getDb()
-      .select({ path: agentWorkspaceTable.path, type: agentWorkspaceTable.type })
-      .from(agentWorkspaceTable)
+    const db = application.get('DbService').getDb()
+    // Workspace rows can be removed on rebind. The append-only events retain the
+    // old path for the session's lifetime, including while it is in the trash.
+    const historical = db
+      .select({
+        previous: agentSessionWorkspaceEventTable.previousWorkspacePath,
+        next: agentSessionWorkspaceEventTable.newWorkspacePath
+      })
+      .from(agentSessionWorkspaceEventTable)
       .all()
+    return [
+      ...db.select({ path: agentWorkspaceTable.path, type: agentWorkspaceTable.type }).from(agentWorkspaceTable).all(),
+      ...historical.flatMap(({ previous, next }) =>
+        [previous, next].map((path) => ({ path, type: AGENT_WORKSPACE_TYPE.SYSTEM }))
+      )
+    ]
   }
 
   buildSystemWorkspacePath(systemWorkspacesRoot: string, sessionId: string, createdAt: number): string {
