@@ -77,7 +77,8 @@ export function AgentToolDisclosure({
       <div
         ref={anchorRef}
         className={cn(
-          'w-full overflow-hidden rounded-[7px] border border-border bg-background',
+          // The clip margin keeps the flush header's halo visible.
+          'w-full overflow-clip rounded-[7px] border border-border bg-background [overflow-clip-margin:3px]',
           className,
           item.classNames?.item,
           item.className

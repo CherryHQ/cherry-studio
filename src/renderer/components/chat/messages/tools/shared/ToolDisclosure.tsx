@@ -66,9 +66,9 @@ export function ToolDisclosure({
     <div
       ref={anchorRef}
       className={cn(
-        isLight
-          ? 'w-full overflow-hidden bg-transparent'
-          : 'w-full overflow-hidden rounded-[7px] border border-border bg-background',
+        // The clip margin keeps the flush header's halo visible.
+        'overflow-clip [overflow-clip-margin:3px]',
+        isLight ? 'w-full bg-transparent' : 'w-full rounded-[7px] border border-border bg-background',
         className
       )}>
       {items.map((item) => {
