@@ -1,6 +1,7 @@
 import i18next from 'i18next'
 
 import { dataApiService } from '@data/DataApiService'
+import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import { exportMarkdownContentAsFile, messagesToMarkdown } from '@renderer/services/ExportService'
 import { toast } from '@renderer/services/toast'
@@ -105,14 +106,16 @@ export async function agentSessionToMarkdown(
   session: AgentSessionExportTarget,
   exportReasoning?: boolean,
   excludeCitations?: boolean,
-  options: AgentSessionExportOptions = {}
+  options: AgentSessionExportOptions & { showTimestamp?: boolean } = {}
 ): Promise<string> {
   const title = getAgentSessionExportTitle(session)
   const messages = await getAgentSessionMessagesForExport(session, options)
 
   if (messages.length === 0) return `# ${title}`
 
-  return `# ${title}\n\n${await messagesToMarkdown(messages, exportReasoning, excludeCitations)}`
+  return `# ${title}\n\n${await messagesToMarkdown(messages, exportReasoning, excludeCitations, undefined, {
+    showTimestamp: options.showTimestamp
+  })}`
 }
 
 export async function agentSessionToPlainText(
@@ -162,7 +165,11 @@ export async function exportAgentSessionAsMarkdown(
   options: AgentSessionExportOptions = {}
 ): Promise<void> {
   try {
-    const markdown = await agentSessionToMarkdown(session, exportReasoning, excludeCitations, options)
+    const showTimestamp = await preferenceService.get('data.export.markdown.show_message_timestamp')
+    const markdown = await agentSessionToMarkdown(session, exportReasoning, excludeCitations, {
+      ...options,
+      showTimestamp
+    })
     await exportMarkdownContentAsFile(getAgentSessionExportTitle(session), markdown)
   } catch (error) {
     logger.error('Failed to export agent session as markdown', error as Error, { sessionId: session.id })

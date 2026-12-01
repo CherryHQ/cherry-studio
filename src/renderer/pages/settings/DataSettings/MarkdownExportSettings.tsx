@@ -34,6 +34,7 @@ const MarkdownExportSettings: FC = () => {
     'data.export.markdown.use_topic_naming_for_message_title'
   )
   const [showModelNameInExport, setShowModelNameInMarkdown] = usePreference('data.export.markdown.show_model_name')
+  const [showMessageTimestamp, setShowMessageTimestamp] = usePreference('data.export.markdown.show_message_timestamp')
   const [showModelProviderInMarkdown, setShowModelProviderInMarkdown] = usePreference(
     'data.export.markdown.show_model_provider'
   )
@@ -127,6 +128,17 @@ const MarkdownExportSettings: FC = () => {
           <HelpTooltip content={t('settings.data.message_title.use_topic_naming.help')} />
         </SettingRowTitle>
         <Switch checked={useTopicNamingForMessageTitle} onCheckedChange={handleToggleTopicNaming} />
+      </SettingRow>
+      <SettingDivider />
+      <SettingRow id="setting-data-markdown-export-message-timestamps" className="scroll-mt-6">
+        <SettingRowTitle id="markdown-export-message-timestamps-label">
+          {t('settings.data.markdown_export.show_message_timestamp')}
+        </SettingRowTitle>
+        <Switch
+          aria-labelledby="markdown-export-message-timestamps-label"
+          checked={showMessageTimestamp}
+          onCheckedChange={(checked) => void setShowMessageTimestamp(checked)}
+        />
       </SettingRow>
       <SettingDivider />
       <SettingRow id="setting-data-markdown-export-model-name" className="scroll-mt-6">
