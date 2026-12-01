@@ -51,7 +51,7 @@ const menuItemVariants = cva(
 type MenuItemProps = React.ComponentProps<'button'> &
   VariantProps<typeof menuItemVariants> & {
     icon?: React.ReactNode
-    label: string
+    label: React.ReactNode
     labelClassName?: string
     description?: React.ReactNode
     descriptionLines?: number
