@@ -1,34 +1,17 @@
-const CHINA_EDITION = 'cn'
-const GLOBAL_EDITION = 'global'
-const EDITIONS = [GLOBAL_EDITION, CHINA_EDITION]
 const RELEASE_ARCHITECTURES = ['x64', 'arm64']
 
-function assertEdition(edition) {
-  if (!EDITIONS.includes(edition)) {
-    throw new Error(`Unsupported release edition: ${edition}`)
-  }
-}
-
-function getReleaseChannel(version, edition) {
-  assertEdition(edition)
+function getReleaseChannel(version) {
   const semver = require('semver')
   const prerelease = semver.prerelease(version)
   if (prerelease === null && !semver.valid(version)) {
     throw new Error(`Invalid release version: ${version}`)
   }
 
-  const channel = prerelease === null ? 'latest' : String(prerelease[0])
-  return edition === CHINA_EDITION ? `${channel}-cn` : channel
+  return prerelease === null ? 'latest' : String(prerelease[0])
 }
 
-function getReleaseProductName(productName, edition) {
-  assertEdition(edition)
-  return edition === CHINA_EDITION ? 'Cherry Studio CN' : productName
-}
-
-function getReleaseDownloadGroups({ edition, platform, productName, version }) {
-  assertEdition(edition)
-  const artifactProductName = getReleaseProductName(productName, edition).replace(/ /g, '-')
+function getReleaseDownloadGroups({ platform, productName, version }) {
+  const artifactProductName = productName.replace(/ /g, '-')
   const platformName = platform === 'windows' ? 'win' : platform
 
   if (!['windows', 'mac', 'linux'].includes(platform)) {
@@ -61,9 +44,9 @@ function getReleaseDownloadGroups({ edition, platform, productName, version }) {
   })
 }
 
-function getAllReleaseArtifacts({ edition, platform, productName, version }) {
-  const downloadGroups = getReleaseDownloadGroups({ edition, platform, productName, version })
-  const channel = getReleaseChannel(version, edition)
+function getAllReleaseArtifacts({ platform, productName, version }) {
+  const downloadGroups = getReleaseDownloadGroups({ platform, productName, version })
+  const channel = getReleaseChannel(version)
   const fileName = (architecture, label) =>
     downloadGroups
       .find((group) => group.architecture === architecture)
@@ -131,12 +114,4 @@ function getExpectedReleaseArtifacts({ architecture, ...options }) {
   }
 }
 
-module.exports = {
-  CHINA_EDITION,
-  EDITIONS,
-  GLOBAL_EDITION,
-  getExpectedReleaseArtifacts,
-  getReleaseDownloadGroups,
-  getReleaseChannel,
-  getReleaseProductName
-}
+module.exports = { getExpectedReleaseArtifacts, getReleaseDownloadGroups, getReleaseChannel }
