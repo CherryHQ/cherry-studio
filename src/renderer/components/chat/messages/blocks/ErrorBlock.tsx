@@ -299,9 +299,9 @@ const MessageErrorInfo: React.FC<{
         </div>
       </div>
 
-      {/* Description */}
+      {/* Description; padding keeps a flush link's halo inside the clamp's clip, the margins cancel it */}
       <div
-        className="ml-5.75 line-clamp-3 text-xs leading-normal [overflow-wrap:anywhere] [&_a]:text-link"
+        className="-my-[3px] -mr-[3px] ml-5 line-clamp-3 p-[3px] text-xs leading-normal [overflow-wrap:anywhere] [&_a]:text-link"
         style={{ color: ERROR_DESCRIPTION_COLOR }}>
         {cherryCloudQuotaText || <ErrorMessage error={error} category={classification.category} />}
       </div>
