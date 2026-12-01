@@ -544,7 +544,6 @@ export default defineConfig({
     'quality/no-object-parameters': 'off',
     'quality/no-reflect-get': 'off',
     'quality/no-unknown-returns': 'off',
-    'quality/no-unknown-type-aliases': 'off',
     'quality/no-unsafe-dictionary-type': 'off',
     'quality/no-widen-then-assert': 'off',
     'copy/no-json-roundtrip': 'error',
