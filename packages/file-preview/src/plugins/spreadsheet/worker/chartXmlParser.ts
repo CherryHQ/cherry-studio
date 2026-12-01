@@ -39,7 +39,6 @@ const xmlParser = new XMLParser({
   trimValues: false
 })
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- XML parsing and host sheet access may throw arbitrary values; warning conversion must not discard otherwise readable charts.
 const errorMessage = (error: unknown): string => {
   try {
     return String(error instanceof Error ? error.message : error)

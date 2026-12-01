@@ -109,7 +109,7 @@ export class KnowledgeVectorStoreService extends BaseService {
         try {
           this.closeStoreInstance(store)
         } catch (error) {
-          logger.error('Failed to close knowledge index store', error as Error, { baseId })
+          logger.error('Failed to close knowledge index store', error, { baseId })
         }
       }
     } finally {
@@ -164,7 +164,7 @@ export class KnowledgeVectorStoreService extends BaseService {
     try {
       return fs.statSync(getKnowledgeVectorStoreFilePathSync(baseId)).isFile()
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
         return false
       }
 

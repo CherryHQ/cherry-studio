@@ -20,7 +20,6 @@ export class ScheduledTasksShortcutSeeder implements ISeeder {
 
     if (!row || !Array.isArray(row.value)) return
 
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Persisted shortcuts may be malformed; validate only the core-app locator fields needed to preserve their existing ordering.
     const appId = (item: unknown): string | undefined => {
       const parsed = appShortcutSchema.safeParse(item)
 

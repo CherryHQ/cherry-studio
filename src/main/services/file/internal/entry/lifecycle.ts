@@ -20,6 +20,7 @@
 
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
+import { getErrorCode, getErrorMessage } from '@main/utils/error'
 import { remove as fsRemove, getPathStatus } from '@main/utils/file'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { ExternalFileEntry, FileEntry, FileEntryId } from '@shared/data/types/file'
@@ -80,7 +81,7 @@ export async function cleanupDeletedEntry(deps: FileManagerDeps, entry: FileEntr
     } catch (err) {
       logger.warn('permanentDelete: failed to unlink internal physical file (DB row already removed)', {
         id: entry.id,
-        code: (err as NodeJS.ErrnoException)?.code ?? 'UNKNOWN'
+        code: getErrorCode(err) ?? 'UNKNOWN'
       })
 
       return { unlinkFailed: true }
@@ -233,11 +234,9 @@ function aggregateWriteTx<T>(
         op(tx, id)
         succeeded.push(id)
       } catch (err) {
-        // Wire format only carries `.message` (string), so the stack is lost in
-        // BatchMutationResult. Side-channel through the logger keeps it
-        // available for postmortem without changing the consumer-facing shape.
+        // Batch results expose message text; retain the original failure in the log for diagnosis.
         logger.warn('batch op item failed', { id, err })
-        failed.push({ id, error: (err as Error).message })
+        failed.push({ id, error: getErrorMessage(err, 'Unknown error') })
       }
     }
   })
@@ -266,7 +265,7 @@ async function aggregatePerEntry(
       succeeded.push(id)
     } catch (err) {
       logger.warn('batch op item failed', { id, err })
-      failed.push({ id, error: (err as Error).message })
+      failed.push({ id, error: getErrorMessage(err, 'Unknown error') })
     }
   }
 

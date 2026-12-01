@@ -48,6 +48,7 @@ export function useConversationErrorToasts(scopeKey: string, actions: RecoveryAc
       unmatched: new LRUCache<string, Attempt>({ max: 128 }),
       keys: new Set<string>(),
       waiting: new Map<string, Completion>(),
+      // SAFETY: The slot starts empty; waitForFinish stores its owned Completion objects, and cleanup clears it.
       pending: undefined as Completion | undefined
     }),
     [scopeKey]
@@ -117,7 +118,6 @@ export function useConversationErrorToasts(scopeKey: string, actions: RecoveryAc
   )
 
   const report = useCallback(
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Home and Agent runtime failure callbacks pass raw stream/controller failures; the toast error classifier owns their interpretation.
     async (error: unknown, modelId?: string, message?: CherryUIMessage) => {
       if (!state.active) return
       const generation = state.generation

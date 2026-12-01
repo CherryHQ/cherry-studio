@@ -55,7 +55,6 @@ export function createPaintingGenerateError(
   return new PaintingGenerateError(code, options)
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Provider transports may reject with arbitrary values; classify them here without trusting native error metadata.
 export function normalizePaintingGenerateError(error: unknown): Error {
   if (error instanceof PaintingGenerateError) {
     return error

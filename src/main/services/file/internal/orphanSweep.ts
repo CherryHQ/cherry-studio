@@ -43,6 +43,7 @@ import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import type { FileEntryService } from '@data/services/FileEntryService'
 import type { FileRefService } from '@data/services/FileRefService'
 import { loggerService } from '@logger'
+import { getErrorCode, getErrorMessage } from '@main/utils/error'
 import type { FileEntryId, FileEntryOrigin, FileRefSourceType } from '@shared/data/types/file'
 
 import { resolvePhysicalPath } from '../utils/pathResolver'
@@ -165,7 +166,7 @@ export function runDbSweep(deps: RunDbSweepDeps): DbSweepReport {
       orphanEntriesTotal: 0,
       scanDurationMs: Date.now() - startedAt,
       outcome: 'failed',
-      errorMessage: (err as Error).message
+      errorMessage: getErrorMessage(err, 'Unknown error')
     }
 
     logger.error('orphan-sweep', { event: 'orphan-sweep', ...failed })
@@ -403,7 +404,7 @@ async function runFileSweepInner(
     try {
       dirents = await readdir(filesDir)
     } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code
+      const code = getErrorCode(err)
 
       if (code === 'ENOENT') {
         // First-run / fresh install: feature.files.data is auto-ensured by
@@ -417,7 +418,7 @@ async function runFileSweepInner(
       return {
         ...zeroStats(idSnapshot.size, startedAt),
         outcome: 'failed',
-        errorMessage: `readdir ${filesDir}: ${(err as Error).message}`
+        errorMessage: `readdir ${filesDir}: ${getErrorMessage(err, 'Unknown error')}`
       }
     }
 
@@ -435,7 +436,7 @@ async function runFileSweepInner(
       try {
         st = await lstat(fullPath)
       } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code
+        const code = getErrorCode(err)
 
         if (code !== 'ENOENT') {
           statFailedCount++
@@ -558,7 +559,7 @@ async function runFileSweepInner(
           oldestDeletedMtime = target.mtimeMs
         }
       } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code
+        const code = getErrorCode(err)
 
         if (code === 'ENOENT') continue // genuinely fine — concurrent deletion
         failedDeleted++
@@ -594,7 +595,7 @@ async function runFileSweepInner(
     return {
       ...zeroStats(0, startedAt),
       outcome: 'failed',
-      errorMessage: (err as Error).message
+      errorMessage: getErrorMessage(err, 'Unknown error')
     }
   }
 }

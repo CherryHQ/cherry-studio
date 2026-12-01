@@ -2,7 +2,7 @@
 description: Current Knowledge storage and retrieval implementation - raw files, per-base index schema, invariants, and migration validation
 sources:
   - src/main/features/knowledge/pathStorage.ts
-  - src/main/features/knowledge/pipeline/vectorstore/indexStore
+  - src/main/features/knowledge/pipeline/vectorstore
   - src/main/features/knowledge/query
   - src/main/data/db/schemas/knowledge.ts
 ---
@@ -154,6 +154,8 @@ SQLite tables plus FTS5. Vectors are raw little-endian float32 bytes in a plain
 `BLOB`; sqlite-vec supplies the `vec_distance_cosine` scalar function at query
 time. No ANN/vector virtual index exists.
 
+The store decodes textual columns at its query boundaries. Non-text content, unit IDs or material references fail decoding; they are not coerced into text. Nullable titles and missing-material results retain their existing semantics.
+
 The driver enables foreign keys per connection. Callers never `await` index SQL
 or return a Promise from an index transaction callback.
 
@@ -183,6 +185,11 @@ content and embeddings. Large multi-material deletes yield between synchronous
 transactions so the main event loop is not monopolized. `reclaimSpace()` runs
 FTS optimize before threshold-gated `VACUUM`, allowing deleted FTS segments and
 free pages to return to the operating system.
+
+Post-delete reclamation is best-effort: failure to open or reclaim the index does
+not fail the completed deletion. Recognized `SQLITE_CORRUPT` and `SQLITE_NOTADB`
+codes are logged at error level; other failures, including unreadable diagnostic
+fields, remain warnings.
 
 ## 8. Source Availability
 

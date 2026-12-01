@@ -59,11 +59,9 @@ ORDERED_GROUP_ALIASES.forEach((aliases, index) => {
   aliases.forEach((alias) => orderedGroupRank.set(alias, index))
 })
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Bundled catalog JSON is untyped; decode every exposed preset and model field before search, grouping or assistant creation.
 function normalizePresets(value: unknown): AssistantCatalogPreset[] {
   if (!Array.isArray(value)) return []
 
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Catalog array entries remain raw values until each complete preset passes its schema.
   return value.flatMap((preset: unknown) => {
     const result = assistantCatalogPresetSchema.safeParse(preset)
 

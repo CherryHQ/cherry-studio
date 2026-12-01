@@ -3,6 +3,7 @@ import path from 'node:path'
 import { type FSWatcher, watch } from 'chokidar'
 import ignore from 'ignore'
 
+import { getErrorCode, getErrorMessage, toError } from '../../utils/error'
 import type { WatcherInput, WatcherMessage } from './watcherProtocol'
 
 const BUILTIN_IGNORE_BASENAMES = new Set(['.DS_Store', '.localized', 'Thumbs.db', 'desktop.ini'])
@@ -75,8 +76,8 @@ export class NativeWatcher {
 
   private handleError(error: unknown): void {
     if (this.closed) return
-    const message = error instanceof Error ? error.message : String(error)
-    const code = error instanceof Error && 'code' in error ? error.code : undefined
+    const message = toError(error, 'File watcher failed').message
+    const code = getErrorCode(error)
     const windowsLock =
       process.platform === 'win32' &&
       (code === 'EPERM' || code === 'EBUSY' || message.includes('EPERM') || message.includes('EBUSY'))
@@ -89,7 +90,11 @@ export class NativeWatcher {
       const closing = old.close()
       // Observe rejection immediately, while retaining it for final resource cleanup.
       void closing.catch((failure: unknown) => {
-        this.send({ kind: 'warning', message: 'Failed to close native watcher', error: String(failure) })
+        this.send({
+          kind: 'warning',
+          message: 'Failed to close native watcher',
+          error: getErrorMessage(failure, 'Unknown close error')
+        })
       })
       this.retired.push(closing)
       return

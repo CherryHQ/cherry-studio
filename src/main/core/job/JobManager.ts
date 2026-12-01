@@ -13,6 +13,7 @@ import {
   SERVICE_STOP_TIMEOUT_MS,
   ServicePhase
 } from '@main/core/lifecycle'
+import { getErrorCode } from '@main/utils/error'
 import type { JobScheduleSnapshot, RetryPolicy, Trigger, UpdateJobScheduleDto } from '@shared/data/api/schemas/jobs'
 import { type JobError, type JobSnapshot } from '@shared/data/api/schemas/jobs'
 import { isTerminalStatus, JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
@@ -30,7 +31,8 @@ import {
   type JobContext,
   type JobHandle,
   type JobHandler,
-  type JobScheduleRegistrationInput
+  type JobScheduleRegistrationInput,
+  type TerminalJobSnapshot
 } from './types'
 
 function isSpentOnce(schedule: JobScheduleSnapshot): boolean {
@@ -40,6 +42,27 @@ function isSpentOnce(schedule: JobScheduleSnapshot): boolean {
 }
 
 const logger = loggerService.withContext('JobManager')
+
+function readFailureMessage(error: unknown): string | undefined {
+  try {
+    if (error === null || (typeof error !== 'object' && typeof error !== 'function')) return undefined
+
+    // oxlint-disable-next-line quality/no-reflect-get -- Rejections may have virtual Proxy fields; unreadable message getters remain contained by this boundary.
+    const message = Reflect.get(error, 'message')
+
+    return typeof message === 'string' ? message : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function stringifyFailure(error: unknown): string {
+  try {
+    return String(error)
+  } catch {
+    return 'Unknown job failure'
+  }
+}
 
 /** Default retry policy used when handler does not declare one. */
 const DEFAULT_RETRY_POLICY: RetryPolicy = {
@@ -105,8 +128,12 @@ class JobManagerShutdownError extends Error {
 }
 
 interface FinishedResolver {
-  resolve: (snapshot: JobSnapshot) => void
-  promise: Promise<JobSnapshot>
+  resolve: (snapshot: TerminalJobSnapshot) => void
+  promise: Promise<TerminalJobSnapshot>
+}
+
+function isTerminalSnapshot(snapshot: JobSnapshot): snapshot is TerminalJobSnapshot {
+  return isTerminalStatus(snapshot.status)
 }
 
 /**
@@ -522,7 +549,7 @@ export class JobManager extends BaseService {
 
         logger.info('Startup recovery complete', stats)
       } catch (err) {
-        logger.error('Startup recovery failed', err as Error)
+        logger.error('Startup recovery failed', err)
       }
     }
 
@@ -550,7 +577,7 @@ export class JobManager extends BaseService {
           logger.info('Resurrected queues from non-terminal jobs', { count: activeQueues.length })
         }
       } catch (err) {
-        logger.error('Queue resurrection failed', err as Error)
+        logger.error('Queue resurrection failed', err)
       }
     }
 
@@ -575,7 +602,7 @@ export class JobManager extends BaseService {
           if (interruptedAt({ step: 'catch-up', schedules, catchUpIndex: cursor })) return
         }
       } catch (err) {
-        logger.error('Overdue detection failed', err as Error)
+        logger.error('Overdue detection failed', err)
       }
     }
 
@@ -586,7 +613,7 @@ export class JobManager extends BaseService {
         try {
           this.armSchedule(schedule)
         } catch (err) {
-          logger.error('armSchedule failed', err as Error, { scheduleId: schedule.id })
+          logger.error('armSchedule failed', err, { scheduleId: schedule.id })
         }
       }
     }
@@ -597,7 +624,7 @@ export class JobManager extends BaseService {
       try {
         this.dispatchAll()
       } catch (err) {
-        logger.error('dispatchAll failed', err as Error)
+        logger.error('dispatchAll failed', err)
       }
     }
 
@@ -705,7 +732,7 @@ export class JobManager extends BaseService {
     }
 
     this.handlers.set(type, handler as JobHandler)
-    abandonLeftovers(type, handler as JobHandler, this.leftoverJobIds)
+    abandonLeftovers(type, handler, this.leftoverJobIds)
     logger.info('Handler registered', { type, recovery: handler.recovery })
   }
 
@@ -931,14 +958,14 @@ export class JobManager extends BaseService {
         logger.info('Pause release: promoted delayed jobs', { count: promoted })
       }
     } catch (err) {
-      logger.error('Pause release: promoteDelayedDue failed', err as Error)
+      logger.error('Pause release: promoteDelayedDue failed', err)
     }
 
     for (const [scheduleId, { jobId, queue }] of this.suppressedPromotionFires) {
       try {
         this.promoteDueAtFire(scheduleId, jobId, queue)
       } catch (err) {
-        logger.error('Pause release: suppressed promotion replay failed', err as Error, { jobId })
+        logger.error('Pause release: suppressed promotion replay failed', err, { jobId })
       }
     }
 
@@ -955,7 +982,7 @@ export class JobManager extends BaseService {
 
         if (snapshot?.enabled) this.armSchedule(snapshot)
       } catch (err) {
-        logger.error('Pause release: suppressed once re-arm failed', err as Error, { scheduleId: id })
+        logger.error('Pause release: suppressed once re-arm failed', err, { scheduleId: id })
       }
     }
 
@@ -987,7 +1014,7 @@ export class JobManager extends BaseService {
       } catch (err) {
         logger.warn('Failed to persist nextRun after pause release', {
           scheduleId: id,
-          err: (err as Error).message
+          err
         })
       }
     }
@@ -1001,7 +1028,7 @@ export class JobManager extends BaseService {
    * at the call sites AFTER their idempotency check, so an idempotency hit
    * does not register a stray in-memory queue entry.
    */
-  private prepareEnqueue<K extends JobType>(type: K, input: JobPayloadOf<K>, opts: EnqueueOptions) {
+  private prepareEnqueue(type: string, input: unknown, opts: EnqueueOptions) {
     const handler = this.handlers.get(type)
 
     if (!handler) {
@@ -1083,6 +1110,10 @@ export class JobManager extends BaseService {
    * @throws Error with code `JOB_PAYLOAD_TOO_LARGE` if input JSON exceeds 1MB
    */
   enqueue<K extends JobType>(type: K, input: JobPayloadOf<K>, opts: EnqueueOptions = {}): JobHandle {
+    return this.enqueueStored(type, input, opts)
+  }
+
+  private enqueueStored(type: string, input: unknown, opts: EnqueueOptions): JobHandle {
     const { handler, queueName, insertRow } = this.prepareEnqueue(type, input, opts)
 
     if (opts.idempotencyKey) {
@@ -1530,9 +1561,13 @@ export class JobManager extends BaseService {
     try {
       application.get('SchedulerService').validateTrigger(trigger)
     } catch (err) {
-      throw this.makeError(JOB_ERROR_CODES.SCHEDULE_TRIGGER_INVALID, `Invalid trigger: ${(err as Error).message}`, {
-        kind: trigger.kind
-      })
+      throw this.makeError(
+        JOB_ERROR_CODES.SCHEDULE_TRIGGER_INVALID,
+        `Invalid trigger: ${readFailureMessage(err) ?? stringifyFailure(err)}`,
+        {
+          kind: trigger.kind
+        }
+      )
     }
   }
 
@@ -1609,7 +1644,7 @@ export class JobManager extends BaseService {
       if (!current || isSpentOnce(current)) return false
     }
     // Fallback path (non-cron OR cron not currently armed in this process).
-    this.enqueue(schedule.type as JobType, schedule.jobInputTemplate as never, {
+    this.enqueueStored(schedule.type, schedule.jobInputTemplate, {
       scheduleId: schedule.id
     })
 
@@ -1624,7 +1659,7 @@ export class JobManager extends BaseService {
     } catch (err) {
       logger.warn('Failed to persist manual schedule fire — schedule state may be stale', {
         scheduleId: schedule.id,
-        err: (err as Error).message
+        err
       })
     }
 
@@ -2049,12 +2084,12 @@ export class JobManager extends BaseService {
           isAbort && !isTimeout && !isShutdown
             ? {
                 code: JOB_ERROR_CODES.CANCELLED,
-                message: cancelMessage || (err as Error).message || 'Cancelled',
+                message: cancelMessage || readFailureMessage(err) || 'Cancelled',
                 retryable: false
               }
             : {
                 code: isTimeout ? JOB_ERROR_CODES.HANDLER_TIMEOUT : JOB_ERROR_CODES.HANDLER_THREW,
-                message: (err as Error).message || String(err),
+                message: readFailureMessage(err) || stringifyFailure(err),
                 retryable: true
               }
 
@@ -2097,7 +2132,7 @@ export class JobManager extends BaseService {
           try {
             await this.finalizeJob(row.id, 'failed', undefined, {
               code: JOB_ERROR_CODES.HANDLER_THREW,
-              message: `Internal leaked: ${(outerErr as Error)?.message ?? String(outerErr)}`,
+              message: `Internal leaked: ${readFailureMessage(outerErr) ?? stringifyFailure(outerErr)}`,
               retryable: false
             })
           } catch (settleErr) {
@@ -2118,18 +2153,8 @@ export class JobManager extends BaseService {
       })
   }
 
-  /**
-   * Terminal-state writer. Persists the final status, publishes the snapshot
-   * to the shared cache (renderer subscribers see it instantly), resolves the
-   * `JobHandle.finished` promise, invokes `handler.onSettled`, and kicks the
-   * queue once more in case another pending job is waiting for the freed slot.
-   *
-   * If the terminal-write tx fails we synthesize a `failed` snapshot, kick the
-   * caller's queue, and resolve any pending handle with the synthetic shape.
-   * The DB row stays mismatched until the next process restart's recovery
-   * pass — but the in-memory queue slot frees up and `await handle.finished`
-   * unblocks instead of stranding the caller.
-   */
+  /** Release the local slot even if a failed write leaves a running row for recovery.
+   * Only a terminal snapshot can be sent to settlement observers. */
   private async finalizeJob(
     jobId: string,
     status: 'completed' | 'failed' | 'cancelled',
@@ -2143,16 +2168,15 @@ export class JobManager extends BaseService {
     try {
       written = jobService.setTerminalTx(dbService.getDb(), jobId, status, output, error)
     } catch (err) {
-      txFailed = err as Error
-      logger.error('finalizeJob: tx failed — synthesizing failed snapshot to release slot', { jobId, status, err })
+      txFailed = err instanceof Error ? err : new Error('Job terminal write failed', { cause: err })
+      logger.error('finalizeJob: terminal persistence failed', { jobId, status, err })
     }
 
     const persisted = jobService.getById(jobId)
 
-    // The write is skipped when the row is already terminal, so `written === false`
-    // means an earlier finalize won — it published and resolved the waiters. Repeating
-    // that emits a duplicate settle, even when the late status happens to match.
-    if (!txFailed && !written && persisted && isTerminalStatus(persisted.status)) {
+    // A persisted terminal row belongs to an earlier finalize, even if the late write throws.
+    // Keep its completion and settlement event authoritative.
+    if (!written && persisted && isTerminalSnapshot(persisted)) {
       logger.warn('finalizeJob: already finalized — dropping the late terminal state', {
         jobId,
         attempted: status,
@@ -2176,18 +2200,18 @@ export class JobManager extends BaseService {
     }
 
     if (!txFailed) this.publishState(snapshot)
-    this.resolveAndDispatch(jobId, snapshot)
+    this.resolveAndDispatch(jobId, snapshot, txFailed)
 
     const handler = this.handlers.get(snapshot.type)
 
-    if (handler?.onSettled) {
+    if (written && handler?.onSettled && isTerminalStatus(snapshot.status)) {
       try {
         await handler.onSettled({
           jobId,
           type: snapshot.type,
           scheduleId: snapshot.scheduleId,
           parentId: snapshot.parentId,
-          status: snapshot.status as 'completed' | 'failed' | 'cancelled',
+          status: snapshot.status,
           input: snapshot.input,
           output: snapshot.output,
           error: snapshot.error,
@@ -2197,18 +2221,25 @@ export class JobManager extends BaseService {
       } catch (settledErr) {
         logger.warn('handler.onSettled threw — ignoring', {
           jobId,
-          err: (settledErr as Error).message
+          err: settledErr
         })
       }
     }
   }
 
-  /** Resolve any waiting `JobHandle.finished` and kick the freed queue slot. */
-  private resolveAndDispatch(jobId: string, snapshot: JobSnapshot): void {
+  private resolveAndDispatch(jobId: string, snapshot: JobSnapshot, persistenceError?: Error): void {
     const resolver = this.finishedResolvers.get(jobId)
 
     if (resolver) {
-      resolver.resolve(snapshot)
+      const completion = isTerminalSnapshot(snapshot)
+        ? snapshot
+        : this.synthesizeFailedSnapshot(
+            jobId,
+            persistenceError ?? new Error('Job terminal state was not persisted'),
+            snapshot
+          )
+
+      resolver.resolve(completion)
       this.finishedResolvers.delete(jobId)
     }
 
@@ -2225,14 +2256,19 @@ export class JobManager extends BaseService {
     }
   }
 
-  /**
-   * Build an in-memory failed snapshot for callers awaiting `handle.finished`
-   * when the DB write or row-fetch failed. The DB row may still claim
-   * `running` until recovery — that's expected; the synthesis only exists to
-   * unblock awaiters and free the in-memory slot.
-   */
-  private synthesizeFailedSnapshot(jobId: string, cause: Error): JobSnapshot {
+  /** Keep terminal completion separate from an uncommitted or missing database row. */
+  private synthesizeFailedSnapshot(jobId: string, cause: Error, persisted?: JobSnapshot): TerminalJobSnapshot {
     const nowIso = new Date().toISOString()
+
+    const error: JobError = {
+      code: 'JOB_FINALIZE_TX_FAILED',
+      message: cause.message,
+      retryable: true
+    }
+
+    if (persisted) {
+      return { ...persisted, status: 'failed', finishedAt: nowIso, updatedAt: nowIso, output: null, error }
+    }
 
     return {
       id: jobId,
@@ -2246,14 +2282,10 @@ export class JobManager extends BaseService {
       startedAt: null,
       finishedAt: nowIso,
       attempt: 0,
-      maxAttempts: 0,
+      maxAttempts: 1,
       input: undefined,
       output: null,
-      error: {
-        code: 'JOB_FINALIZE_TX_FAILED',
-        message: cause.message,
-        retryable: true
-      },
+      error,
       parentId: null,
       cancelRequested: true,
       cancelRequestedAt: null,
@@ -2297,7 +2329,7 @@ export class JobManager extends BaseService {
       })
       await this.finalizeJob(jobId, 'failed', undefined, {
         code: JOB_ERROR_CODES.HANDLER_THREW,
-        message: `Retry persist failed: ${(retryWriteErr as Error).message}; original: ${error.message}`,
+        message: `Retry persist failed: ${readFailureMessage(retryWriteErr) ?? stringifyFailure(retryWriteErr)}; original: ${error.message}`,
         retryable: true
       })
 
@@ -2355,7 +2387,7 @@ export class JobManager extends BaseService {
         } catch (err) {
           logger.warn('Failed to clear nextRun for spent once schedule', {
             scheduleId: schedule.id,
-            err: (err as Error).message
+            err
           })
         }
       }
@@ -2392,18 +2424,15 @@ export class JobManager extends BaseService {
       const firedAt = Date.now()
 
       try {
-        this.enqueue(currentSchedule.type as JobType, currentSchedule.jobInputTemplate as never, {
+        this.enqueueStored(currentSchedule.type, currentSchedule.jobInputTemplate, {
           scheduleId: currentSchedule.id
         })
       } catch (err) {
-        const e = err as Error & { code?: string }
-        logger.error('Schedule fire failed', {
+        logger.error('Schedule fire failed', err, {
           operation: 'job.schedule.fire',
           scheduleId: currentSchedule.id,
           type: currentSchedule.type,
-          code: e.code,
-          message: e.message,
-          stack: e.stack
+          code: getErrorCode(err)
         })
       } finally {
         try {
@@ -2418,7 +2447,7 @@ export class JobManager extends BaseService {
         } catch (markErr) {
           logger.warn('markFired failed — nextRun may be stale', {
             scheduleId: schedule.id,
-            err: (markErr as Error).message
+            err: markErr
           })
         }
       }
@@ -2434,7 +2463,7 @@ export class JobManager extends BaseService {
     } catch (err) {
       logger.warn('Failed to persist nextRun after arming schedule', {
         scheduleId: schedule.id,
-        err: (err as Error).message
+        err
       })
     }
 
@@ -2568,14 +2597,14 @@ export class JobManager extends BaseService {
         } catch (err) {
           logger.warn('handler.onMissed threw — ignoring', {
             scheduleId: schedule.id,
-            err: (err as Error).message
+            err
           })
         }
       }
 
       if (action.shouldEnqueue) {
         const scheduledAt = nowMs + action.enqueueDelayMs
-        this.enqueue(schedule.type as JobType, schedule.jobInputTemplate as never, {
+        this.enqueueStored(schedule.type, schedule.jobInputTemplate, {
           scheduleId: schedule.id,
           scheduledAt
         })
@@ -2605,7 +2634,7 @@ export class JobManager extends BaseService {
     try {
       byTtl = jobService.pruneTerminalOlderThan(cutoff)
     } catch (err) {
-      logger.error('GC: pruneTerminalOlderThan failed', { err: (err as Error).message })
+      logger.error('GC: pruneTerminalOlderThan failed', { err })
     }
 
     try {
@@ -2615,7 +2644,7 @@ export class JobManager extends BaseService {
       }
       byCount = jobService.pruneTerminalKeepLatestPerSchedule(GC_KEEP_PER_SCHEDULE, retainedTypes)
     } catch (err) {
-      logger.error('GC: pruneTerminalKeepLatestPerSchedule failed', { err: (err as Error).message })
+      logger.error('GC: pruneTerminalKeepLatestPerSchedule failed', { err })
     }
 
     if (byTtl + byCount > 0) {
@@ -2644,23 +2673,19 @@ export class JobManager extends BaseService {
       return { id: snapshot.id, snapshot, finished: existing.promise }
     }
 
-    if (this.isTerminal(snapshot.status)) {
+    if (isTerminalSnapshot(snapshot)) {
       return { id: snapshot.id, snapshot, finished: Promise.resolve(snapshot) }
     }
 
-    let resolve!: (s: JobSnapshot) => void
+    let resolve!: (s: TerminalJobSnapshot) => void
 
-    const promise = new Promise<JobSnapshot>((res) => {
+    const promise = new Promise<TerminalJobSnapshot>((res) => {
       resolve = res
     })
 
     this.finishedResolvers.set(snapshot.id, { resolve, promise })
 
     return { id: snapshot.id, snapshot, finished: promise }
-  }
-
-  private isTerminal(status: JobSnapshot['status']): boolean {
-    return status === 'completed' || status === 'failed' || status === 'cancelled'
   }
 
   private notifyEnqueued(handler: JobHandler, snapshot: JobSnapshot): void {

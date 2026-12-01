@@ -121,7 +121,7 @@ class RegionService {
       return country
     } catch (error) {
       signal?.throwIfAborted()
-      logger.error('Failed to get IP address information:', error as Error)
+      logger.error('Failed to get IP address information:', error)
       throw error
     }
   }
@@ -134,7 +134,7 @@ class RegionService {
       } catch (error) {
         signal?.throwIfAborted()
         firstError ??= error
-        logger.warn(`IP country lookup via ${new URL(source.url).hostname} failed:`, error as Error)
+        logger.warn(`IP country lookup via ${new URL(source.url).hostname} failed:`, error)
       }
     }
     throw firstError

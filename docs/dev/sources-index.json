@@ -71,7 +71,7 @@
     },
     {
       "path": "docs/dev/references/ai/image-generation-parameters.md",
-      "sources": ["packages/provider-registry/src/creators/bytedance.ts","packages/provider-registry/src/schemas/imageParamCatalog.ts","src/main/ai/AiService.ts","src/main/ai/provider/custom/tasks/imageGenerationJobHandler.ts","src/main/ai/provider/custom/wire/wireProfile.ts","src/renderer/pages/paintings","src/shared/ai/seedreamImageContract.ts"]
+      "sources": ["packages/provider-registry/src/creators/bytedance.ts","packages/provider-registry/src/schemas/imageParamCatalog.ts","src/main/ai/AiService.ts","src/main/ai/provider/custom/imageTransportRegistry.ts","src/main/ai/provider/custom/tasks/imageGenerationJobHandler.ts","src/main/ai/provider/custom/wire/wireProfile.ts","src/renderer/pages/paintings","src/shared/ai/seedreamImageContract.ts"]
     },
     {
       "path": "docs/dev/references/ai/ipc-transport.md",
@@ -255,11 +255,11 @@
     },
     {
       "path": "docs/dev/references/data/cache-overview.md",
-      "sources": ["src/main/data/CacheService.ts","src/renderer/data/CacheService.ts","src/renderer/data/hooks/useCache.ts","src/shared/data/cache"]
+      "sources": ["src/main/data/CacheService.ts","src/main/data/persistCacheSchemas.ts","src/renderer/data/CacheService.ts","src/renderer/data/hooks/useCache.ts","src/shared/data/cache"]
     },
     {
       "path": "docs/dev/references/data/cache-schema-guide.md",
-      "sources": ["src/shared/data/cache/cacheSchemas.ts","src/shared/data/cache/cacheValueTypes.ts"]
+      "sources": ["src/main/data/persistCacheSchemas.ts","src/shared/data/cache/cacheKey.ts","src/shared/data/cache/cacheSchemas.ts","src/shared/data/cache/cacheValueTypes.ts","src/shared/data/cache/templateKey.ts"]
     },
     {
       "path": "docs/dev/references/data/cache-usage.md",
@@ -279,7 +279,7 @@
     },
     {
       "path": "docs/dev/references/data/data-ordering-guide.md",
-      "sources": ["src/main/data/db/schemas/_columnHelpers.ts","src/main/data/services/utils/orderKey.ts","src/renderer/data/hooks/useReorder.ts","src/shared/data/api/schemas/_endpointHelpers.ts"]
+      "sources": ["src/main/data/db/schemas/_columnHelpers.ts","src/main/data/services/utils/orderKey.ts","src/renderer/data/hooks/useDataApi.ts","src/renderer/data/hooks/useReorder.ts","src/shared/data/api/schemas/_endpointHelpers.ts","src/shared/data/api/schemas/apiSchemas.ts","src/shared/data/api/schemas/knowledges.ts","src/shared/data/api/schemas/prompts.ts","src/shared/data/api/types.ts"]
     },
     {
       "path": "docs/dev/references/data/data-pagination-guide.md",
@@ -339,7 +339,7 @@
     },
     {
       "path": "docs/dev/references/file/file-manager-architecture.md",
-      "sources": ["src/main/data/db/schemas/file.ts","src/main/data/services/FileEntryService.ts","src/main/data/services/FileRefService.ts","src/main/services/file","src/shared/data/types/file.ts"]
+      "sources": ["src/main/data/db/schemas/file.ts","src/main/data/services/FileEntryService.ts","src/main/data/services/FileRefService.ts","src/main/services/file","src/main/utils/error.ts","src/main/utils/file","src/shared/data/types/file.ts"]
     },
     {
       "path": "docs/dev/references/file/file-observation.md",
@@ -367,7 +367,7 @@
     },
     {
       "path": "docs/dev/references/ipc/ipc-overview.md",
-      "sources": ["src/main/ipc","src/shared/ipc"]
+      "sources": ["src/main/ipc","src/renderer/ipc","src/shared/ipc"]
     },
     {
       "path": "docs/dev/references/ipc/ipc-schema-guide.md",
@@ -411,7 +411,7 @@
     },
     {
       "path": "docs/dev/references/knowledge/experiment/knowledge-technical-design.md",
-      "sources": ["src/main/data/db/schemas/knowledge.ts","src/main/features/knowledge/pathStorage.ts","src/main/features/knowledge/pipeline/vectorstore/indexStore","src/main/features/knowledge/query"]
+      "sources": ["src/main/data/db/schemas/knowledge.ts","src/main/features/knowledge/pathStorage.ts","src/main/features/knowledge/pipeline/vectorstore","src/main/features/knowledge/query"]
     },
     {
       "path": "docs/dev/references/knowledge/knowledge-service.md",
@@ -455,7 +455,7 @@
     },
     {
       "path": "docs/dev/references/logging/README.md",
-      "sources": ["src/main/ai/errorReporting.ts","src/main/ai/mcp/failureFacts.ts","src/main/ai/runtime/aiSdk/failureFacts.ts","src/main/ai/utils/customFetch.ts","src/main/core/logger/LoggerService.ts","src/main/core/logger/logFailure.ts","src/main/core/preboot/legacyUpgradeGate.ts","src/main/data/failureFacts.ts","src/main/ipc/handlers/file.ts","src/main/services/errorReporting/ErrorReportingService.ts","src/main/services/errorReporting/sentry.ts","src/main/services/file/FileEditService.ts","src/main/services/file/failureFacts.ts","src/main/services/file/internal/content","src/main/services/file/internal/entry/rename.ts","src/main/services/file/system.ts","src/main/services/remoteStorage/failureFacts.ts","src/renderer/services/LoggerService.ts","src/renderer/services/sentry.ts","src/shared/utils/sentry.ts"]
+      "sources": ["src/main/ai/errorReporting.ts","src/main/ai/mcp/failureFacts.ts","src/main/ai/runtime/aiSdk/failureFacts.ts","src/main/ai/utils/customFetch.ts","src/main/core/logger/LoggerService.ts","src/main/core/logger/logFailure.ts","src/main/core/preboot/legacyUpgradeGate.ts","src/main/data/failureFacts.ts","src/main/ipc/handlers/file.ts","src/main/services/errorReporting/ErrorReportingService.ts","src/main/services/errorReporting/sentry.ts","src/main/services/file/FileEditService.ts","src/main/services/file/failureFacts.ts","src/main/services/file/internal/content","src/main/services/file/internal/entry/rename.ts","src/main/services/file/system.ts","src/main/services/remoteStorage/failureFacts.ts","src/main/utils/error.ts","src/renderer/services/LoggerService.ts","src/renderer/services/sentry.ts","src/shared/utils/logSerialization.ts","src/shared/utils/sentry.ts"]
     },
     {
       "path": "docs/dev/references/memory/overview.md",
@@ -503,7 +503,7 @@
     },
     {
       "path": "docs/dev/references/provider-model/provider-registry.md",
-      "sources": ["packages/provider-registry","src/main/data/db/seeding","src/main/data/services/ModelService.ts","src/main/data/services/ProviderRegistryService.ts","src/main/services/CherryInModelSyncService.ts"]
+      "sources": ["packages/provider-registry","src/main/data/db/seeding","src/main/data/services/ModelService.ts","src/main/data/services/ProviderRegistryService.ts","src/main/data/services/ProviderService.ts","src/main/services/CherryInModelSyncService.ts","src/shared/utils/endpoint.ts","src/shared/utils/providerTopology.ts"]
     },
     {
       "path": "docs/dev/references/provider-model/README.md",
@@ -527,7 +527,7 @@
     },
     {
       "path": "docs/dev/references/testing/README.md",
-      "sources": ["packages/ui","src/renderer","tests"]
+      "sources": ["packages/ui","scripts/download-binaries.js","src/main/services/file/tree/__tests__/ripgrepTestUtils.ts","src/renderer","tests","vitest.config.ts"]
     },
     {
       "path": "docs/dev/references/utility-process/README.md",

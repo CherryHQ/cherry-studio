@@ -296,6 +296,8 @@ manager.on(LifecycleEvents.ALL_SERVICES_READY, () => {
 | `SERVICE_ERROR`        | `{ name, state, error }` | Service encountered an error          |
 | `ALL_SERVICES_READY`   | (none)                   | All `onAllReady` hooks have been invoked (NOT necessarily completed — see [onAllReady](#onallready-system-wide-readiness)) |
 
+`SERVICE_ERROR.error` carries the original thrown value as `unknown`; listeners must narrow it before reading error fields.
+
 ## Inter-Service Communication
 
 `@DependsOn` guarantees initialization order, but some services need to react to work completed by other services at **runtime** (after `onInit()`). For example, `ShortcutService` needs to know when `MainWindowService` creates the main window — which happens after all services have initialized.
@@ -315,7 +317,11 @@ A producer service owns an `Emitter<T>` (private) and exposes its `Event<T>` (pu
 
 ### Signal (One-shot)
 
-A `Signal<T>` resolves exactly once. It implements `PromiseLike<T>` so consumers can `await` it directly. Late subscribers receive the resolved value immediately. The primitive is implemented and unit-tested but currently has no production consumer; introduce one only for a concrete one-shot completion contract, not as speculative service surface.
+A `Signal<T>` resolves exactly once. It implements `PromiseLike<T>` so consumers can `await` it directly. Late subscribers receive the resolved value immediately while the signal is not disposed. The primitive is implemented and unit-tested but currently has no production consumer; introduce one only for a concrete one-shot completion contract, not as speculative service surface.
+
+Resolution can carry `undefined`, `null`, or any other value allowed by `T`.
+Disposal disables notifications but retains an already-resolved value and promise result.
+A signal disposed before resolution remains pending.
 
 For full usage patterns and code examples, see [Service Events](./lifecycle-usage.md#service-events-emitter--event) and [Signal](./lifecycle-usage.md#signal-one-shot-completion).
 

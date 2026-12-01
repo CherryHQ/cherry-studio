@@ -89,7 +89,7 @@ function FileContextMenuContent({
       await navigator.clipboard.writeText(path)
       toast.success(t('common.copied'))
     } catch (error) {
-      logger.error('Failed to copy file path', error as Error)
+      logger.error('Failed to copy file path', error)
       toast.error(t('common.copy_failed'))
     }
   }

@@ -89,7 +89,7 @@ export async function recoverDurableFollowups(
       }
     }
     if (!placed.length) continue
-    const modelId = (await readDurableRequest(storage, threadId))?.modelId
+    const modelId = (await readDurableRequest(storage, thread))?.modelId
     for (const { item, entry, record } of placed.sort((a, b) => a.entry - b.entry)) {
       if (!isWritable(context.sessionId)) break
       let reply = messages.replyTo(context.sessionId, item.inputId)

@@ -3,6 +3,9 @@ description: How preset provider and model registry data is loaded, normalized, 
 sources:
   - packages/provider-registry
   - src/main/data/services/ProviderRegistryService.ts
+  - src/main/data/services/ProviderService.ts
+  - src/shared/utils/endpoint.ts
+  - src/shared/utils/providerTopology.ts
   - src/main/services/CherryInModelSyncService.ts
   - src/main/data/services/ModelService.ts
   - src/main/data/db/seeding
@@ -11,6 +14,25 @@ sources:
 # Provider & Model Registry System
 
 This document describes how Cherry Studio loads, parses, and merges provider/model preset data with user data.
+
+## Parameter support
+
+Registry data, user-model DTOs, stored parameter blocks, and runtime models share
+the `supported` plus optional `range: { min, max }` shape for temperature, top-p,
+and top-k. User parameter blocks remain sparse; reading stored user parameters
+does not add support defaults or rewrite stored values.
+
+For models defined only by a provider override, the synthesized preset supplies
+identity and descriptive metadata. Pricing and parameter support remain in the
+original override and enter the same merge as other provider overrides. Sparse
+pricing still requires both input and output rates before runtime pricing is
+available; synthesis does not invent missing rates.
+
+The sampling policy reads `temperature.range.max` for the existing ceiling-of-one
+rule. A declared maximum at or below one limits a requested temperature above one
+to one. A temperature declaration without a range does not use the model-family
+fallback; that fallback applies only when the temperature declaration is absent.
+This policy does not clamp to arbitrary declared minima or maxima.
 
 ## Architecture Overview
 
@@ -61,6 +83,14 @@ the seeder remains insert-only: an existing provider row is skipped. This is
 safe because registry-owned connection config is not seeded into the row; it is
 resolved from the current registry on every read. The row contains identity,
 the user-owned display name, and any required auth shell.
+
+Runtime endpoint reads accept only keys in the current `ENDPOINT_TYPE` catalog,
+preserving preset order followed by additional row keys. An unsupported stored
+default endpoint falls back to the registry default. If registry loading fails,
+supported row fields still pass through the connection projection; base URLs,
+legacy adapter-family hints and dialect overrides remain available. These reads
+do not rewrite stored keys or defaults and do not validate every configuration
+field's value.
 
 Canonical preset providers cannot be deleted by users. Most have
 `providerId === presetProviderId`; aliases/grouped presets are also protected

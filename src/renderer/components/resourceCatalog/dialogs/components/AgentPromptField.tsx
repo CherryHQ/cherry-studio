@@ -134,7 +134,7 @@ function useAgentPromptPreview(draft: AgentPromptDraft, instructions: string, li
         })
         .catch((error: unknown) => {
           if (cancelled) return
-          logger.error('Failed to assemble the Agent system prompt preview', error as Error)
+          logger.error('Failed to assemble the Agent system prompt preview', error)
           setFailed(true)
         })
     }, PREVIEW_DEBOUNCE_MS)
@@ -175,7 +175,7 @@ function useResolvedAgentInstructions(
           if (!cancelled) setResolved({ request, revision, text })
         },
         (error: unknown) => {
-          if (!cancelled) logger.warn('Failed to resolve Agent prompt instructions', error as Error)
+          if (!cancelled) logger.warn('Failed to resolve Agent prompt instructions', error)
         }
       )
     }, PREVIEW_DEBOUNCE_MS)

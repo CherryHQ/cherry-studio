@@ -6,7 +6,6 @@ import { hasReportingOwner, markReportingHandled } from '@shared/utils/errorRepo
 export function logFailure(
   logger: Pick<LoggerService, 'error' | 'warn'>,
   message: string,
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Operation failures are arbitrary rejections; only verified stack frames may cross the reporting boundary.
   error: unknown,
   operation: string,
   failure: FailureFacts,

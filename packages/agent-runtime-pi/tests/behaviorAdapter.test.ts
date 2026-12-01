@@ -167,6 +167,54 @@ const quiet = (thread: ThreadId, text: string): TxOp => ({
 })
 
 describe('coding-agent behavior adapter', () => {
+  it('rejects a child-message replay of a turn admission without replacing or dispatching it', async () => {
+    const pi = await openPiHarness(() => {})
+    const parent = await pi.harness.createThread()
+    const child = await spawn(pi, parent)
+    const submissionKey = key('shared-turn-admission')
+    pi.harness.script(child, [{ text: 'original reply' }])
+    const admission = await pi.harness.withCall(parent, (ports) =>
+      ports.turns.start(child, input('original turn'), submissionKey)
+    )
+    await pi.harness.settle()
+
+    await expect(
+      pi.harness.withCall(parent, (ports) => ports.helpers.message(child, input('wrong message'), submissionKey))
+    ).rejects.toThrow('Submission key already used for a turn')
+    expect(await pi.harness.withCall(parent, (ports) => ports.turns.start(child, input('replay'), submissionKey))).toBe(
+      admission
+    )
+    const facts = await read(pi, child)
+    expect(markerKeys(facts)).toEqual([submissionKey])
+    expect(facts.history.filter((entry) => entry.kind === 'assistant').map((entry) => entry.text)).toEqual([
+      'original reply'
+    ])
+  })
+
+  it('rejects a turn replay of a child-message admission while retaining same-port replay', async () => {
+    const pi = await openPiHarness(() => {})
+    const parent = await pi.harness.createThread()
+    const child = await spawn(pi, parent)
+    const submissionKey = key('shared-message-admission')
+    pi.harness.script(child, [{ text: 'original reply' }])
+    const admission = await pi.harness.withCall(parent, (ports) =>
+      ports.helpers.message(child, input('original message'), submissionKey)
+    )
+    await pi.harness.settle()
+
+    await expect(
+      pi.harness.withCall(parent, (ports) => ports.turns.start(child, input('wrong turn'), submissionKey))
+    ).rejects.toThrow('Submission key already used for a child message')
+    expect(
+      await pi.harness.withCall(parent, (ports) => ports.helpers.message(child, input('replay'), submissionKey))
+    ).toEqual(admission)
+    const facts = await read(pi, child)
+    expect(markerKeys(facts)).toEqual([submissionKey])
+    expect(facts.history.filter((entry) => entry.kind === 'assistant').map((entry) => entry.text)).toEqual([
+      'original reply'
+    ])
+  })
+
   // Catches a stop made while Pi still prepares a person's prompt (its input handlers run): Pi clears that abort when
   // it starts the run, so unless the adapter repeats it at agent_start the run goes on and asks the model.
   it('stops a run that Pi is still preparing', async () => {
@@ -1351,6 +1399,8 @@ describe('coding-agent behavior adapter', () => {
     const nativeMarker = Symbol('native input')
     let original: object | undefined
     let executed: unknown
+    let beforeArgs: unknown
+    let afterArgs: unknown
     const pi = await openPiHarness(
       (ports) => {
         ports.tools.register({
@@ -1361,8 +1411,14 @@ describe('coding-agent behavior adapter', () => {
           }
         })
         ports.toolGate.register({
-          before: async () => ({ args: rewritten }),
-          after: async () => undefined
+          before: async (call) => {
+            beforeArgs = call.args
+            return { args: rewritten }
+          },
+          after: async (call) => {
+            afterArgs = call.args
+            return undefined
+          }
         })
       },
       [
@@ -1383,6 +1439,9 @@ describe('coding-agent behavior adapter', () => {
     await pi.harness.settle()
 
     expect(executed).toBe(original)
+    expect(afterArgs).toBe(executed)
+    expect(beforeArgs).toEqual({ removed: true, path: 'old' })
+    expect(beforeArgs).not.toBe(original)
     expect(Object.getPrototypeOf(executed)).toBe(Object.prototype)
     expect(Object.keys(executed as object)).toEqual(['__proto__', 'constructor', 'path'])
     expect(Object.getOwnPropertyDescriptor(executed, '__proto__')).toEqual({
@@ -1395,6 +1454,38 @@ describe('coding-agent behavior adapter', () => {
     expect(executed).toMatchObject({ constructor: 'value', path: 'new' })
     expect(rewritten).toEqual(JSON.parse('{"__proto__":{"label":"literal"},"constructor":"value","path":"new"}'))
     expect(Object.getPrototypeOf(rewritten)).toBe(Object.prototype)
+    expect(pi.errors).toEqual([])
+  })
+
+  it('passes opaque native tool details to the result gate without replacing their identity', async () => {
+    const details = new Map([['native', 'opaque']])
+    let observed: unknown
+    const pi = await openPiHarness(
+      (ports) =>
+        ports.toolGate.register({
+          before: async () => ({}),
+          after: async (_call, result) => {
+            observed = result.details
+            return undefined
+          }
+        }),
+      [
+        (api) =>
+          api.registerTool({
+            name: 'opaque',
+            label: 'opaque',
+            description: 'opaque details',
+            parameters: { type: 'object' },
+            execute: async () => ({ content: [{ type: 'text', text: 'done' }], details })
+          })
+      ]
+    )
+    const thread = await pi.harness.createThread()
+    pi.harness.script(thread, [{ text: '', toolCalls: [{ name: 'opaque', args: {} }] }, { text: 'done' }])
+    await pi.harness.sendUser(thread, 'go')
+    await pi.harness.settle()
+
+    expect(observed).toBe(details)
     expect(pi.errors).toEqual([])
   })
 

@@ -1,6 +1,6 @@
-import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
+import { type AgentSessionMessageFixture, insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
@@ -11,6 +11,8 @@ import {
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { AgentSessionMessageTreeSeeder } from '@data/db/seeding/seeders/AgentSessionMessageTreeSeeder'
 import { agentSessionMessageService as service } from '@data/services/AgentSessionMessageService'
+import { readAgentSessionPath } from '@data/services/agentSessionMessageTree'
+import type { ContentMessageRole, MessageStatus } from '@shared/data/types/message'
 
 // Catch lost branches, orphaned descendants, and output retargeted by a later UI selection.
 describe('Agent message tree', () => {
@@ -39,6 +41,15 @@ describe('Agent message tree', () => {
       .items.toReversed()
       .map((row) => row.id)
   }
+
+  it('returns content rows without widening their role and status types', () => {
+    const saved = append('Content')
+    const rows = readAgentSessionPath(dbh.db, sessionId)
+
+    expect(rows.map((row) => row.id)).toEqual([saved.id])
+    expectTypeOf<(typeof rows)[number]['role']>().toEqualTypeOf<ContentMessageRole>()
+    expectTypeOf<(typeof rows)[number]['status']>().toEqualTypeOf<MessageStatus>()
+  })
 
   it('reads deferred tool outputs for each page without hydrating the lookahead message', () => {
     const ids = Array.from({ length: 52 }, () => crypto.randomUUID())
@@ -357,44 +368,46 @@ describe('Agent message tree', () => {
     const rootId = service.captureHead(sessionId)
     insertAgentSessionMessages(
       dbh.db,
-      [
-        {
-          id: 'left',
-          parentId: rootId,
-          sessionId,
-          role: 'user',
-          status: 'success',
-          data: { parts: [] },
-          createdAt: 1
-        },
-        {
-          id: 'right',
-          parentId: rootId,
-          sessionId,
-          role: 'user',
-          status: 'success',
-          data: { parts: [] },
-          createdAt: 2
-        },
-        {
-          id: 'left-reply',
-          parentId: 'left',
-          sessionId,
-          role: 'assistant',
-          status: 'success',
-          data: { parts: [] },
-          createdAt: 3
-        },
-        {
-          id: 'right-reply',
-          parentId: 'right',
-          sessionId,
-          role: 'assistant',
-          status: 'success',
-          data: { parts: [] },
-          createdAt: 4
-        }
-      ].filter((row) => replies || row.role === 'user')
+      (
+        [
+          {
+            id: 'left',
+            parentId: rootId,
+            sessionId,
+            role: 'user',
+            status: 'success',
+            data: { parts: [] },
+            createdAt: 1
+          },
+          {
+            id: 'right',
+            parentId: rootId,
+            sessionId,
+            role: 'user',
+            status: 'success',
+            data: { parts: [] },
+            createdAt: 2
+          },
+          {
+            id: 'left-reply',
+            parentId: 'left',
+            sessionId,
+            role: 'assistant',
+            status: 'success',
+            data: { parts: [] },
+            createdAt: 3
+          },
+          {
+            id: 'right-reply',
+            parentId: 'right',
+            sessionId,
+            role: 'assistant',
+            status: 'success',
+            data: { parts: [] },
+            createdAt: 4
+          }
+        ] satisfies AgentSessionMessageFixture[]
+      ).filter((row) => replies || row.role === 'user')
     )
     dbh.db.update(sessions).set({ activeNodeId: head, updatedAt: 123 }).where(eq(sessions.id, sessionId)).run()
     const rows = dbh.db.select().from(messages).all()

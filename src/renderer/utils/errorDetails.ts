@@ -39,7 +39,6 @@ export function getErrorDetails(err: any, seen = new WeakSet()): any {
   return result
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Error boundaries receive arbitrary thrown values; detail formatting must remove sensitive metadata and always return display text.
 export function formatErrorDetails(error: unknown, fallback: string = '[Unserializable]'): string {
   try {
     const detailedError = getErrorDetails(error)
@@ -70,17 +69,24 @@ export function formatErrorDetails(error: unknown, fallback: string = '[Unserial
 }
 
 /** Read rejection text without allowing unreadable diagnostics to interrupt error handling. */
-// oxlint-disable-next-line quality/no-unknown-parameters -- Browser, worker and IPC failures can contain arbitrary values or unreadable Error fields; preserve readable text and bound formatting failure.
 export function readErrorMessage(error: unknown): string {
   try {
-    return String(error instanceof Error ? error.message : error)
+    if (error instanceof Error) return String(error.message)
+
+    if (error !== null && (typeof error === 'object' || typeof error === 'function')) {
+      // oxlint-disable-next-line quality/no-reflect-get -- IPC failures may expose a virtual message property; the surrounding catch contains unreadable getters and Proxy traps.
+      const message = Reflect.get(error, 'message')
+
+      if (typeof message === 'string') return message
+    }
+
+    return String(error)
   } catch {
     return '[Unserializable]'
   }
 }
 
 /** Preserve native Error identity and readable rejection text while safely wrapping other failures. */
-// oxlint-disable-next-line quality/no-unknown-parameters -- IPC, readers and mutations can reject with any value; normalization must not replace that failure with a formatting exception.
 export function toError(error: unknown): Error {
   try {
     return error instanceof Error ? error : new Error(readErrorMessage(error))
@@ -111,7 +117,6 @@ export function toError(error: unknown): Error {
  * safeToString({a: 1})  // '{"a":1}'
  * ```
  */
-// oxlint-disable-next-line quality/no-unknown-parameters -- Error diagnostics may contain arbitrary values and throwing serialization hooks; formatting must always return text.
 export function safeToString(value: unknown, space?: number): string {
   if (value == null) {
     return 'null'
@@ -132,7 +137,6 @@ export function safeToString(value: unknown, space?: number): string {
 function getCircularReplacer() {
   const ancestors: object[] = []
 
-  // oxlint-disable-next-line quality/no-unknown-parameters -- JSON.stringify provides the holder and arbitrary nested values; only the current ancestor path establishes a cycle.
   return function (this: unknown, _key: string, value: unknown) {
     if (typeof value === 'object' && value !== null) {
       while (ancestors.length > 0 && ancestors.at(-1) !== this) ancestors.pop()

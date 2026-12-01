@@ -8,14 +8,10 @@ import type { LocalAcpTool } from '@shared/ai/localAgent'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
-import {
-  AgentToolsType,
-  TO_MARKDOWN_RUNTIME_TOOL_NAME,
-  type ToolInput,
-  type ToolOutput
-} from '../shared/agentToolTypes'
+import { AgentToolsType, TO_MARKDOWN_RUNTIME_TOOL_NAME } from '../shared/agentToolTypes'
 import { DeferredToolDetails } from '../shared/DeferredToolDetails'
 import { type ToolStatus, ToolStatusIndicator } from '../shared/GenericTools'
+import { isToolArgumentObject } from '../shared/toolArgumentObject'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { extractToolErrorText } from '../toolError'
 import { useToolOutputReference } from '../useToolResponsePreview'
@@ -24,14 +20,14 @@ import { AgentToolDisclosure, AgentToolDisclosureLabel } from './AgentToolDisclo
 import { SessionCreateTool } from './SessionCreateTool'
 import { SessionSendTool } from './SessionSendTool'
 import { ToMarkdownTool } from './ToMarkdownTool'
-import { isValidAgentToolsType, renderTool } from './toolRendererRegistry'
+import { isValidAgentToolsType, renderRawTool } from './toolRendererRegistry'
 import { UnknownToolRenderer } from './UnknownToolRenderer'
 
 function shouldShowHeaderErrorText(toolName: string | undefined, renderedItem: ToolDisclosureItem) {
   return renderedItem.children === undefined || renderedItem.children === null || toolName === AgentToolsType.Write
 }
 
-function getAgentToolFlowTitle(toolName: string | undefined, input: ToolInput | undefined) {
+function getAgentToolFlowTitle(toolName: string | undefined, input: unknown) {
   if (typeof input === 'string') return input.trim() || toolName
 
   if (!input || typeof input !== 'object' || Array.isArray(input)) return toolName
@@ -60,8 +56,8 @@ function getAgentToolFlowTitle(toolName: string | undefined, input: ToolInput | 
 type AgentToolCallCardProps = {
   toolCallId?: string
   toolName?: string
-  input?: ToolInput
-  output?: ToolOutput
+  input?: unknown
+  output?: unknown
   isStreaming?: boolean
   status?: ToolStatus
   hasError?: boolean
@@ -94,6 +90,7 @@ function AgentToolCallCardContent({
   const output = isDeferredToolOutput(rawOutput) || isPersistedToolOutput(rawOutput) ? undefined : rawOutput
   const actions = useOptionalMessageListActions()
   const { t } = useTranslation()
+  const builtinInput = input ?? {}
   const displayStatus = status === 'invoking' && acp?.status === 'pending' ? 'pending' : status
   const renderedItem = acp
     ? getAcpToolDisclosure({ tool: acp, output: output ?? acp.rawOutput })
@@ -103,8 +100,8 @@ function AgentToolCallCardContent({
       : isCherrySessionTool &&
           (toolName === SESSION_SEND_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_SEND_TOOL_NAME}`)
         ? SessionSendTool({ input, output, hasError, isStreaming, status })
-        : isValidAgentToolsType(toolName)
-          ? renderTool(toolName, input ?? {}, output, hasError)
+        : isValidAgentToolsType(toolName) && (typeof builtinInput === 'string' || isToolArgumentObject(builtinInput))
+          ? renderRawTool(toolName, { input: builtinInput, output, hasError })
           : toolName === TO_MARKDOWN_RUNTIME_TOOL_NAME
             ? ToMarkdownTool({ input, output })
             : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
@@ -213,7 +210,6 @@ function AgentToolCallCardContent({
       header: 'min-h-7 px-0 py-0.5 font-normal text-[13px] leading-5 text-muted-foreground'
     }
   }
-
   if (deferredOutput) {
     toolContentItem.children = <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} />
   }

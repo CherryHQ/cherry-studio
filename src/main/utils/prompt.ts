@@ -14,5 +14,5 @@ export const replacePromptVariables = (userSystemPrompt: string, modelName?: str
     system: getDeviceType,
     language: getAppLanguage,
     arch: () => os.arch(),
-    onError: (variable, error) => logger.error(`Failed to resolve ${variable}`, error as Error)
+    onError: (variable, error) => logger.error(`Failed to resolve ${variable}`, error)
   })

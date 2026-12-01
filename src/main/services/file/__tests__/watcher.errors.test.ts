@@ -82,4 +82,36 @@ describe('native watcher error recovery', () => {
     await closing
     expect(completed).toBe(true)
   })
+
+  it('surfaces the Error message in fatal events', () => {
+    mocks.watchers[0].emit('error', new Error('watcher failed'))
+
+    expect(events).toEqual([{ kind: 'error', message: 'watcher failed' }])
+  })
+
+  it('normalizes non-Error failures for fatal events without throwing', () => {
+    mocks.watchers[0].emit('error', 'watcher unavailable')
+    mocks.watchers[0].emit('error', null)
+    const revoked = Proxy.revocable({}, {})
+    revoked.revoke()
+    mocks.watchers[0].emit('error', revoked.proxy)
+
+    expect(events).toEqual([
+      { kind: 'error', message: 'watcher unavailable' },
+      { kind: 'error', message: 'null' },
+      { kind: 'error', message: 'File watcher failed' }
+    ])
+  })
+
+  it.each([{ code: 'EMFILE' }, { message: 'EMFILE: too many open files' }])(
+    'uses non-Error diagnostics %s to recover with polling before emitting a fatal event',
+    (error) => {
+      mocks.watchers[0].emit('error', error)
+
+      expect(events.some((event) => event.kind === 'error')).toBe(false)
+      const polling = mocks.watchers.find((candidate) => candidate.polling)
+      polling?.emit('change', '/notes/file.md')
+      expect(events).toContainEqual({ kind: 'change', path: '/notes/file.md' })
+    }
+  )
 })

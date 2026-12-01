@@ -9,7 +9,7 @@ import {
   type Disposable,
   LifecycleManager,
   Phase,
-  type ServiceConstructor,
+  type ServiceRegistration,
   ServiceContainer,
   ServiceInitError,
   SHUTDOWN_TIMEOUT_MS
@@ -98,9 +98,9 @@ export class Application {
 
   /**
    * Register a service with the container
-   * @param service - Service class constructor
+   * @param service - Service class constructor or synchronous factory
    */
-  public register<T>(service: ServiceConstructor<T>): this {
+  public register<T>(service: ServiceRegistration<T>): this {
     this.container.register(service)
 
     return this
@@ -108,9 +108,9 @@ export class Application {
 
   /**
    * Register multiple services
-   * @param services - Array of service class constructors
+   * @param services - Array of service classes or synchronous factories
    */
-  public registerAll(services: ServiceConstructor[]): this {
+  public registerAll(services: ServiceRegistration[]): this {
     for (const service of services) {
       this.container.register(service)
     }
@@ -276,7 +276,7 @@ export class Application {
     try {
       bootConfigService.flush()
     } catch (e) {
-      logger.warn('bootConfig flush error:', e as Error)
+      logger.warn('bootConfig flush error:', e)
     }
 
     // Stop all lifecycle-managed services (reverse init order)
@@ -476,7 +476,7 @@ export class Application {
       try {
         await this.shutdown()
       } catch (error) {
-        logger.error('Error during shutdown:', error as Error)
+        logger.error('Error during shutdown:', error)
       } finally {
         clearTimeout(timer)
         app.exit(0)
@@ -489,7 +489,7 @@ export class Application {
       try {
         await this.shutdown()
       } catch (error) {
-        logger.error('Error during shutdown:', error as Error)
+        logger.error('Error during shutdown:', error)
       } finally {
         clearTimeout(timer)
         app.exit(0)
@@ -544,7 +544,7 @@ export class Application {
         } catch (error) {
           this.quitGuardsPending = false
           event.preventDefault()
-          logger.error('Failed to evaluate quit guards', error as Error)
+          logger.error('Failed to evaluate quit guards', error)
 
           return
         }
@@ -567,7 +567,7 @@ export class Application {
       }, SHUTDOWN_TIMEOUT_MS)
 
       this.shutdown()
-        .catch((err) => logger.error('Error during shutdown:', err as Error))
+        .catch((err) => logger.error('Error during shutdown:', err))
         .finally(() => {
           clearTimeout(timer)
           app.exit(0)
@@ -602,7 +602,7 @@ export class Application {
     try {
       allowed = await decision
     } catch (error) {
-      logger.error('Failed to evaluate quit guards', error as Error)
+      logger.error('Failed to evaluate quit guards', error)
     } finally {
       this.quitGuardsPending = false
     }
@@ -867,8 +867,8 @@ export class Application {
         // missing permissions, etc.). Caller may still need the path
         // for error reporting or read-only checks.
         logger.warn(
-          `application.getPath: mkdir failed for key '${key}' at '${dirToEnsure}'. ` +
-            `Returning path anyway. Error: ${(err as Error).message}`
+          `application.getPath: mkdir failed for key '${key}' at '${dirToEnsure}'. Returning path anyway.`,
+          err
         )
       }
 
@@ -925,6 +925,7 @@ export class Application {
  * Lazily-initialized Application singleton.
  * Safe to import before bootstrap - the instance is created on first access.
  */
+// SAFETY: Public API reads delegate to the actual singleton below; methods are bound to that instance, while the empty target preserves lazy initialization.
 export const application: Application = new Proxy({} as Application, {
   get(_target, prop: keyof Application) {
     const instance = Application.getInstance()

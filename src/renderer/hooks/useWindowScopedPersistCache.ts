@@ -40,5 +40,6 @@ export function useWindowScopedPersistCache<K extends RendererPersistCacheKey, W
   const windowPair = useCache(windowCacheKey, seed.value as InferUseCacheValue<typeof windowCacheKey>)
   const isWindowFrame = useWindowFrame().mode === 'window'
 
+  // SAFETY: The compatible key constraint equates both hook value types and their updater inputs; seeding preserves the pair.
   return (isWindowFrame ? windowPair : persistedPair) as WindowScopedCachePair<K>
 }

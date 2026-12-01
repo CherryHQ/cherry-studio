@@ -28,6 +28,7 @@ import type { AppEdition } from '@shared/types/appEdition'
 import type { FailureFacts } from '@shared/types/errorReporting'
 import { APP_NAME } from '@shared/utils/constants'
 import { isCancellation } from '@shared/utils/errorReporting'
+import { getLogError } from '@shared/utils/logSerialization'
 import {
   hasMultiLanguageReleaseNotes,
   isStableReleaseVersion,
@@ -39,7 +40,23 @@ import {
 
 const logger = loggerService.withContext('AppUpdaterService')
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Updater operations can reject arbitrary values; native cancellation, HTTP status, and verified transport codes determine reporting eligibility.
+function logUpdaterMessage(level: 'info' | 'warn' | 'error', message?: unknown): void {
+  if (typeof message === 'string') {
+    logger[level](message)
+
+    return
+  }
+
+  logger[level]('Updater diagnostic', getLogError(message) ?? { message })
+}
+
+const updaterLogger = {
+  info: logUpdaterMessage.bind(null, 'info'),
+  warn: logUpdaterMessage.bind(null, 'warn'),
+  error: logUpdaterMessage.bind(null, 'error'),
+  debug: logger.debug.bind(logger)
+} satisfies Logger
+
 export function classifyUpdateFailure(error: unknown): FailureFacts {
   if (error instanceof CancellationError || isCancellation(error)) {
     return { source: 'environment', kind: 'expected', reason: 'cancelled', outcome: 'cancelled' }
@@ -159,7 +176,7 @@ export class AppUpdaterService extends BaseService {
   private updateCheckFailures = 0
 
   protected async onInit(): Promise<void> {
-    autoUpdater.logger = logger as Logger
+    autoUpdater.logger = updaterLogger
     // Packaged builds use app-update.yml generated from electron-builder.yml;
     // development uses the repository's dev-app-update.yml.
     autoUpdater.forceDevUpdateConfig = !app.isPackaged
@@ -172,7 +189,10 @@ export class AppUpdaterService extends BaseService {
     this.registerAutoUpdaterListeners()
 
     if (isWin) {
-      ;(autoUpdater as NsisUpdater).installDirectory = application.getPath('app.install')
+      // SAFETY: electron-updater's autoUpdater factory constructs NsisUpdater on win32;
+      // isWin uses that same process.platform discriminator.
+      const nsisUpdater = autoUpdater as NsisUpdater
+      nsisUpdater.installDirectory = application.getPath('app.install')
     }
 
     // Cancel an in-flight download when the test plan or channel changes — the
@@ -248,7 +268,7 @@ export class AppUpdaterService extends BaseService {
 
       if (recorded) db.insert(appStateTable).values({ key, value: true }).onConflictDoNothing().run()
     } catch (error) {
-      logger.warn('Failed to publish release notification', error as Error)
+      logger.warn('Failed to publish release notification', error)
     } finally {
       this.pendingReleaseNotifications.delete(releaseInfo.version)
     }
@@ -375,7 +395,7 @@ export class AppUpdaterService extends BaseService {
 
       return parseReleaseHistory(source)
     } catch (error) {
-      logger.warn('Failed to fetch release history', error as Error)
+      logger.warn('Failed to fetch release history', error)
 
       return null
     }
@@ -389,7 +409,7 @@ export class AppUpdaterService extends BaseService {
     if (this.isPortable()) return { status: 'unsupported' }
     const { currentVersion, updateChannel, updateHeaders } = await this.getUpdateRequest()
     const updater = new ReleaseNotesUpdater()
-    updater.logger = logger as Logger
+    updater.logger = updaterLogger
     updater.forceDevUpdateConfig = !app.isPackaged
     updater.autoDownload = false
     updater.autoInstallOnAppQuit = false
@@ -409,7 +429,7 @@ export class AppUpdaterService extends BaseService {
     try {
       const { updateChannel, updateHeaders } = await this.getUpdateRequest()
       const updater = new ReleaseNotesUpdater()
-      updater.logger = logger as Logger
+      updater.logger = updaterLogger
       updater.forceDevUpdateConfig = !app.isPackaged
       updater.autoDownload = false
       updater.autoInstallOnAppQuit = false
@@ -431,7 +451,7 @@ export class AppUpdaterService extends BaseService {
 
       return { releaseNotes, version: result.updateInfo.version }
     } catch (error) {
-      logger.warn('Failed to fetch latest release notes', error as Error)
+      logger.warn('Failed to fetch latest release notes', error)
 
       return null
     }
@@ -617,7 +637,7 @@ export class AppUpdaterService extends BaseService {
           const language = getAppLanguage()
           processedInfo.releaseNotes = localizeReleaseNotes(releaseInfo.releaseNotes, language)
         } catch (error) {
-          logger.error('Failed to localize release notes', error as Error)
+          logger.error('Failed to localize release notes', error)
         }
       }
     }

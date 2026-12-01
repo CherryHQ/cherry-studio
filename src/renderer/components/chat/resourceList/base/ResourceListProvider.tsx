@@ -95,7 +95,6 @@ function getResourceListGroupFromSeed(group: ResourceListGroupSeed): ResourceLis
   return { id: group.id, label: group.label, count: group.count, synthetic: group.synthetic }
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Persisted collapsed-group state can contain stale malformed values; retain only verified string IDs.
 function normalizeCollapsedIds(collapsedIds: unknown): readonly string[] {
   return Array.isArray(collapsedIds) ? collapsedIds.filter((id): id is string => typeof id === 'string') : []
 }

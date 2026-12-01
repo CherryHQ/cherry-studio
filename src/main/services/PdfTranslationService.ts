@@ -327,7 +327,7 @@ export class PdfTranslationService extends BaseService {
       // warn and reserve error for genuine sidecar failures.
       if (!job.cancelled) {
         const level = error instanceof IpcError ? 'warn' : 'error'
-        logger[level]('PDF translation failed', error as Error, { jobId: request.jobId })
+        logger[level]('PDF translation failed', error, { jobId: request.jobId })
       }
 
       throw error
@@ -402,13 +402,13 @@ export class PdfTranslationService extends BaseService {
       const cancelled = job.cancelled
 
       if (!cancelled) {
-        logger.error('Failed to persist translated PDF result', error as Error, { jobId: request.jobId })
+        logger.error('Failed to persist translated PDF result', error, { jobId: request.jobId })
       }
 
       if (translated) {
         const translatedId = translated.id
         await fileManager.permanentDelete(translatedId).catch((cleanupError) => {
-          logger.error(`Failed to delete orphaned translated PDF entry ${translatedId}`, cleanupError as Error)
+          logger.error(`Failed to delete orphaned translated PDF entry ${translatedId}`, cleanupError)
         })
       }
 

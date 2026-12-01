@@ -16,7 +16,6 @@ const logger = loggerService.withContext('McpServer:Skills')
 
 const REQUEST_TIMEOUT_MS = 15_000
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- HTTP JSON is untyped; the supplied parser validates it immediately after decoding.
 async function fetchMarketplaceJson<TResult>(url: string, parse: (raw: unknown) => TResult): Promise<TResult> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)

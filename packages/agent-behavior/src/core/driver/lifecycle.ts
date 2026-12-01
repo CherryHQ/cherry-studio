@@ -99,7 +99,6 @@ export function decideOnOpen(
     })
   }
 
-  // The id is never read: pending results depend on order and content only.
   const history: HistoryEntry[] = [
     ...facts.history,
     ...ended.map(

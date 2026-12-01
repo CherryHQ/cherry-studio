@@ -33,8 +33,8 @@ export function useConfigMetadata(selectedCliTool: CodeCli, providers: Provider[
     [allModels, gatewayProviderIds]
   )
 
-  const defaultGatewayModelId =
-    defaultModelId && gatewayModelsById.has(defaultModelId as Model['id']) ? (defaultModelId as Model['id']) : undefined
+  const gatewayModelLookup: ReadonlyMap<string, Model> = gatewayModelsById
+  const defaultGatewayModelId = defaultModelId ? gatewayModelLookup.get(defaultModelId)?.id : undefined
 
   const filterProviders = useCallback(
     (providers: Provider[]): Provider[] => filterCliProviders(selectedCliTool, providers),

@@ -28,7 +28,6 @@ function getPaddleService(modelPaths: OcrModelPaths, logger: { info: (m: string)
       },
       session: {
         ...profile.sessionOptions,
-        // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Native session fallback is an event even when its rejection reason is falsy; retain the first original reason.
         onSessionFallback: (error: unknown) => {
           sessionFallback ??= { error }
         }

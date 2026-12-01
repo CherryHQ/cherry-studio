@@ -11,7 +11,6 @@ import {
 import { loggerService } from '@logger'
 import { buildAgentUserContent } from '@main/ai/runtime/agentUserContent'
 import { type RuntimeForkAnchor, RuntimeForkAnchorSchema } from '@main/ai/runtime/fork'
-import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 
 import { appendHistoricalMessage } from './historicalMessage'
 import { loadPiSdk } from './piSdk'
@@ -103,7 +102,6 @@ async function importHistory(sessionId: string): Promise<void> {
     if (
       pendingMessageIds.has(row.id) ||
       row.status === 'pending' ||
-      row.status === 'streaming' ||
       (row.deliveryStatus && row.deliveryStatus !== 'consumed')
     ) {
       excludedMessageIds.push(row.id)
@@ -111,9 +109,8 @@ async function importHistory(sessionId: string): Promise<void> {
     }
 
     const content = buildAgentUserContent({
-      ...row,
-      role: row.role as AgentSessionMessageEntity['role'],
-      status: row.status as AgentSessionMessageEntity['status'],
+      id: row.id,
+      data: row.data,
       delivery:
         row.delivery && row.deliveryStatus
           ? {
@@ -122,9 +119,7 @@ async function importHistory(sessionId: string): Promise<void> {
               inReplyTo: row.deliveryInReplyTo,
               turnRef: row.deliveryTurnRef
             }
-          : null,
-      createdAt: new Date(row.createdAt).toISOString(),
-      updatedAt: new Date(row.updatedAt).toISOString()
+          : null
     })
 
     const tools = (row.data.parts ?? []).flatMap((part) => {

@@ -125,6 +125,7 @@ export interface SpeechPreferenceInput {
   readonly speed: number
 }
 
+// SAFETY: voiceErrorCodes is the source literal whose keys define VoiceErrorReason; entries retain that key/code pairing.
 const reasonByCode = new Map<string, VoiceErrorReason>(
   Object.entries(voiceErrorCodes).map(([reason, code]) => [code, reason as VoiceErrorReason])
 )
@@ -136,7 +137,6 @@ export class VoiceDomainError extends Error {
   }
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Voice IPC requests and subscription setup can throw arbitrary values; this boundary classifies IpcError before mapping a voice-domain reason.
 function toVoiceDomainError(error: unknown): VoiceDomainError {
   if (error instanceof VoiceDomainError) return error
 
@@ -241,9 +241,9 @@ export class VoiceService {
 
   async readSpeechPreferenceInput(): Promise<SpeechPreferenceInput> {
     const preferences = await this.readSpeechPreferences()
-    const modelId = preferences.modelId.trim()
+    const modelId = preferences.modelId.trim() || undefined
 
-    if (modelId && !isSpeechModelId(modelId)) throw new VoiceDomainError('unsupported')
+    if (modelId !== undefined && !isSpeechModelId(modelId)) throw new VoiceDomainError('unsupported')
 
     if (
       !Number.isFinite(preferences.speed) ||
@@ -259,7 +259,7 @@ export class VoiceService {
       this.optionalLanguage(preferences.language) ?? getDefaultVoiceLanguage(i18n.resolvedLanguage ?? i18n.language)
 
     return {
-      ...(modelId && { modelId: modelId as LocalSpeechModelId }),
+      ...(modelId && { modelId }),
       ...(voice && { voice }),
       language,
       speed: preferences.speed
@@ -314,7 +314,6 @@ export class VoiceService {
           this.applyState(state)
         }
       })
-      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Initialization may reject from IPC or its state-application continuation; this observer only detaches owned subscriptions and rethrows the original failure.
       .catch((error: unknown) => {
         this.detach(generation)
 
@@ -513,7 +512,6 @@ export class VoiceService {
 
         return state
       },
-      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Recording admission can reject; this handler releases the matching reservation and propagates the failure without assuming its shape.
       async (error: unknown) => {
         if (admission.generation !== this.lifecycleGeneration) {
           this.releasePendingMaterialization(sessionId, admission.token)
@@ -541,7 +539,6 @@ export class VoiceService {
   ): StreamingTranscription {
     const identity = { sessionId: input.sessionId, requestId: this.createId() }
     let resolveReady!: () => void
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- The ready barrier must forward the arbitrary rejection value from transcription startup without asserting an Error instance.
     let rejectReady!: (error: unknown) => void
 
     const ready = new Promise<void>((resolve, reject) => {
@@ -557,7 +554,6 @@ export class VoiceService {
     })
 
     const result = this.invoke(() => this.ipc.request('ai.voice.transcription.start', { ...input, ...identity }))
-      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Transcription startup may reject before the ready event; this handler forwards that failure to both startup barriers.
       .catch((error: unknown) => {
         rejectReady(error)
         throw error
@@ -626,7 +622,6 @@ export class VoiceService {
 
           return result
         },
-        // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Speech generation rejection must release only its own admission and preserve the original failure unless lifecycle cancellation wins.
         async (error: unknown) => {
           if (sequence.activeSpeechToken === speechToken) sequence.activeSpeechToken = undefined
 
@@ -702,7 +697,6 @@ export class VoiceService {
           if (sequence.nextChunkIndex !== undefined) sequence.nextChunkIndex += 1
         }
       },
-      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Output-release failure is an arbitrary rejection; this handler clears its matching token and rethrows without inspecting the payload.
       (error: unknown) => {
         if (sequence.activeReleaseToken === releaseToken) sequence.activeReleaseToken = undefined
 
@@ -1016,14 +1010,11 @@ export class VoiceService {
   }
 
   private invoke<T>(operation: () => Promise<T>): Promise<T> {
-    return (
-      Promise.resolve()
-        .then(operation)
-        // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Voice transport calls may throw or reject arbitrary values; toVoiceDomainError classifies them at this boundary.
-        .catch((error: unknown) => {
-          throw toVoiceDomainError(error)
-        })
-    )
+    return Promise.resolve()
+      .then(operation)
+      .catch((error: unknown) => {
+        throw toVoiceDomainError(error)
+      })
   }
 
   private optionalLanguage(value: string): string | undefined {

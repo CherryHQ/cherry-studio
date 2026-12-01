@@ -15,7 +15,6 @@ function loadAnydocModule(): Promise<AnydocModule> {
   return (anydocModulePromise ??= import('@firecrawl/anydoc'))
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Native document loading may reject arbitrary values; normalize only at the reader's Error contract and preserve existing Error identity.
 function normalizeError(error: unknown): Error {
   return error instanceof Error ? error : new Error(getErrorMessage(error, 'Document conversion failed'))
 }

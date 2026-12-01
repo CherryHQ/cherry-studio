@@ -38,6 +38,8 @@ await application.bootstrap()
 const dbService = application.get('DbService')
 ```
 
+`register()` and `registerAll()` accept service classes or synchronous factory registrations. The class-valued `services` map remains the type source; `serviceList` applies factory overrides for parameterized constructors. See [Class and Factory Registration](./lifecycle-usage.md#class-and-factory-registration) for injection, lookup, and initialization contracts.
+
 ## Bootstrap Flow
 
 `application.bootstrap()` orchestrates the full startup sequence:
@@ -110,6 +112,11 @@ export const services = {
 ```
 
 This gives you type-safe access via `application.get('NewService')`.
+
+This mapping is static: the `@Injectable` name must match its service registry key.
+Low-level `ServiceContainer` access resolves tokens by name and does not verify the caller-selected instance type,
+including when a constructor token is supplied or `setInstance` replaces a stored value.
+The Application facade relies on the registration convention and adds no runtime instance validation.
 
 ## Service Access Rules
 

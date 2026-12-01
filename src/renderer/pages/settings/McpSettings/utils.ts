@@ -105,7 +105,6 @@ export async function ensureServerTrusted(
  * Pretty-print an MCP log entry's `data` payload: raw strings pass through,
  * structured data becomes pretty-printed JSON.
  */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- MCP servers supply arbitrary log payloads; display and copying must remain usable when JSON serialization fails.
 export const formatMcpLogData = (data: unknown): string => safeToString(data, 2)
 
 /**

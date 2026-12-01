@@ -69,7 +69,6 @@ export function ImportSkillDialog({ open, onOpenChange }: Props) {
   }
 
   const getInstallErrorMessage = useCallback(
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Preview/install failures and missing results are untyped; only usable Error text augments the localized install message.
     (e: unknown, fallbackName?: string) => {
       const prefix = t('settings.skills.installFailed', { name: fallbackName ?? t('library.type.skill') })
 

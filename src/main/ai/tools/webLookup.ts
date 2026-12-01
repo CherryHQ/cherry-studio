@@ -112,7 +112,6 @@ function isProxyFakeIpError(message: string): boolean {
   )
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Web providers can reject arbitrary values; configuration guards and safe error text determine retry guidance.
 function classifyWebLookupError(error: unknown): WebLookupError {
   const message = getErrorMessage(error, 'Web lookup failed')
 

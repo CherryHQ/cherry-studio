@@ -34,7 +34,6 @@ interface AssistantFileToolContext {
 const MAX_FAILURE_TEXT = 500
 
 /** Surface an actionable reason without control characters or unbounded log text. */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- File tools catch arbitrary failures; safe conversion precedes control-character removal and model-visible length limits.
 function failureText(error: unknown): string {
   const message = getErrorMessage(error, 'Tool execution failed')
 

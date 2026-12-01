@@ -5,7 +5,7 @@ import { Base64 } from 'js-base64'
 import { loggerService } from '@logger'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
-import { AbsoluteFilePathSchema, type FileUrlString } from '@shared/types/file'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 import { createFilePathHandle, fileUrlToPath } from '@shared/utils/file'
 
@@ -180,7 +180,7 @@ async function inlineVerifiedRemoteImages(root: HTMLElement): Promise<() => void
         const blob = await getImageBlobFromSource(source, { signal: controller.signal })
         dataUrlBySource.set(source, await blobToDataUrl(blob))
       } catch (error) {
-        logger.warn('Failed to inline remote image for capture, using placeholder', error as Error, { source })
+        logger.warn('Failed to inline remote image for capture, using placeholder', error, { source })
       } finally {
         clearTimeout(timer)
       }
@@ -244,7 +244,7 @@ async function inlineLocalImageSources(root: HTMLElement): Promise<() => void> {
         image.src = await dataUrlPromise
         await waitForSwapSettle(image)
       } catch (error) {
-        logger.warn('Failed to inline local image for capture', error as Error, { source })
+        logger.warn('Failed to inline local image for capture', error, { source })
       }
     })
   )
@@ -330,7 +330,7 @@ export async function prepareEntityImageBytes(file: File, area?: ImageCropArea):
       bitmap.close()
     }
   } catch (error) {
-    logger.error('Failed to process entity image', error as Error)
+    logger.error('Failed to process entity image', error)
     throw new Error(i18n.t('message.error.image_process_failed'))
   }
 }
@@ -352,7 +352,7 @@ export async function captureElement(elRef: React.RefObject<HTMLElement | null>)
 
       return imageData
     } catch (error) {
-      logger.error('Error capturing element:', error as Error)
+      logger.error('Error capturing element:', error)
 
       return Promise.reject()
     } finally {
@@ -460,7 +460,7 @@ async function captureScrollableElement(el: HTMLElement | null, backdropVariable
 
       return await htmlToImage.toCanvas(el, captureOptions)
     } catch (error) {
-      logger.error('Error capturing scrollable element:', error as Error)
+      logger.error('Error capturing scrollable element:', error)
       throw error
     } finally {
       if (captureMarker === null) {
@@ -513,7 +513,8 @@ async function buildFontEmbedCSS(): Promise<string> {
           blocks.push({ cssText: rule.cssText, base })
         }
 
-        const nested = (rule as CSSMediaRule).cssRules
+        // SAFETY: Native CSSOM containers expose CSSRuleList children; leaf rules omit cssRules, regardless of their specific rule class.
+        const nested = (rule as CSSRule & Partial<Pick<CSSGroupingRule, 'cssRules'>>).cssRules
 
         if (nested) walk(nested)
       }
@@ -533,10 +534,10 @@ async function buildFontEmbedCSS(): Promise<string> {
 
   const readAsDataUrl = async (url: string, base: string): Promise<string | undefined> => {
     try {
-      const abs = new URL(url, base).href
+      const abs = new URL(url, base)
 
-      if (!abs.startsWith('file:')) return undefined
-      const path = fileUrlToPath(abs as FileUrlString)
+      if (abs.protocol !== 'file:') return undefined
+      const path = fileUrlToPath(abs)
       let b64 = b64ByPath.get(path)
 
       if (b64 === undefined) {
@@ -774,12 +775,7 @@ export async function captureScrollableIframe(
         if (!res.ok) return url
         const blob = await res.blob()
 
-        return new Promise((resolve) => {
-          const reader = new FileReader()
-          reader.onloadend = () => resolve(reader.result as string)
-          reader.onerror = () => resolve(url)
-          reader.readAsDataURL(blob)
-        })
+        return await blobToDataUrl(blob)
       } catch {
         return url
       }
@@ -896,10 +892,7 @@ export async function captureScrollableIframe(
     }
 
     // 等待字体就绪，避免序列化时回退到系统字体
-    await Promise.race([
-      (doc as any).fonts?.ready ?? Promise.resolve(),
-      new Promise((resolve) => setTimeout(resolve, 1000))
-    ])
+    await Promise.race([doc.fonts?.ready ?? Promise.resolve(), new Promise((resolve) => setTimeout(resolve, 1000))])
 
     // 计算尺寸
     const { documentElement: de, body: b } = doc
@@ -937,7 +930,7 @@ export async function captureScrollableIframe(
       }
     })
   } catch (error) {
-    logger.error('Error capturing iframe:', error as Error)
+    logger.error('Error capturing iframe:', error)
 
     return undefined
   } finally {
@@ -1084,6 +1077,7 @@ const PREVIEW_MAX_LONG_EDGE = 4096
 const roundPreviewDimension = (value: number): number => Math.max(1, Math.round(value))
 
 const createStandaloneSvgPreview = (svgElement: SVGElement): SVGElement => {
+  // SAFETY: Native cloneNode preserves this SVG element's namespace and element interface.
   const clone = svgElement.cloneNode(true) as SVGElement
   // Responsive inline styles would constrain the standalone `<img>`; the
   // width/height attributes below govern the preview instead.
@@ -1166,6 +1160,7 @@ export const imageInputToPreviewUrl = async (input: ImageInput, options: ImagePr
  * @returns 渲染元素的宽度和高度（以像素为单位）
  */
 function measureElementSize(element: Element) {
+  // SAFETY: Cloning an Element creates another Element, with the same node kind and namespace.
   const clone = element.cloneNode(true) as Element
 
   // 检查元素类型并重置样式
@@ -1421,7 +1416,7 @@ export async function getImageBlobFromSource(src: string, options?: { signal?: A
   }
 
   if (src.startsWith('file://')) {
-    const path = AbsoluteFilePathSchema.parse(fileUrlToPath(src as FileUrlString))
+    const path = AbsoluteFilePathSchema.parse(fileUrlToPath(new URL(src)))
 
     const { content, mime } = await ipcApi.request('file.read', {
       handle: createFilePathHandle(path),

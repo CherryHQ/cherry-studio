@@ -22,7 +22,6 @@ export function citationMetadata(citation: Readonly<NativeCitation>): JSONObject
   return immutable(citation)
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Archived blocks are raw JSON; this only checks the container, leaving consumed field validation to each decoder.
 function object(value: unknown):
   | {
       type?: unknown
@@ -63,7 +62,6 @@ function toolPart(
   type: Extract<NativeBlock, { id: string }>['type'],
   id: string,
   name: string,
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Tool schemas own their input shape; live and archived tool calls retain the original payload here.
   input: unknown,
   partial: boolean,
   serverName?: string
@@ -78,7 +76,6 @@ function toolPart(
   }
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Native and archived tool results have tool-specific bodies; only checked text fields become error text.
 function toolResult(toolCallId: string, output: unknown, isError = false): ToolResult {
   const errorType = object(output)?.type
   if (!isError && !(typeof errorType === 'string' && errorType.endsWith('_error'))) {
@@ -191,7 +188,6 @@ export function projectBlock(block: NativeBlock, partial: boolean): ProjectedBlo
 
 /** Decode only fields the projection consumes; do not assert an archive payload is a complete SDK message. */
 export function decodeArchiveContent(
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Native archive message bodies are unvalidated; decode only supported block fields and skip malformed entries.
   value: unknown,
   partial: boolean
 ):
@@ -209,7 +205,6 @@ export function decodeArchiveContent(
 
   return {
     id: typeof body.id === 'string' ? body.id : undefined,
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- An archive content array may mix malformed and supported blocks; validate each consumed field below.
     blocks: content.map((value: unknown): ProjectedBlock | undefined => {
       const block = object(value)
 

@@ -34,7 +34,7 @@ const nativePopupMenuLocations = new Set([
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 
 const isCommandId = (value: unknown): value is CommandId =>
-  typeof value === 'string' && findCommandDefinition(value as CommandId) !== undefined
+  typeof value === 'string' && findCommandDefinition(value) !== undefined
 
 const isMenuAnchor = (value: unknown): value is MenuAnchor => {
   if (value === undefined) return true
@@ -148,9 +148,7 @@ const toNativeMenuItems = (
 
 export function showNativePopupMenu(
   event: IpcMainInvokeEvent,
-  // oxlint-disable-next-line quality/no-unknown-parameters -- CommandService forwards the raw renderer menu; validate its allowed location and every item before building an Electron menu.
   model: unknown,
-  // oxlint-disable-next-line quality/no-unknown-parameters -- Renderer popup coordinates are unparsed IPC data; accept only the optional numeric anchor recognized below.
   anchor: unknown,
   executeCommand: ExecuteCommand
 ): Promise<NativePopupMenuResult<CommandId> | undefined> {
@@ -205,7 +203,7 @@ export function showNativePopupMenu(
         callback: () => settle(undefined)
       })
     } catch (error) {
-      logger.error('Failed to show native command popup menu', error as Error)
+      logger.error('Failed to show native command popup menu', error)
       settle(undefined)
     }
   })

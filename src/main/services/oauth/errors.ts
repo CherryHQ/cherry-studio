@@ -52,7 +52,6 @@ export class OAuthTransientError extends OAuthServiceError {
  * payloads, and the logger serializes errors to disk verbatim. Pass the result
  * to `logger.error(msg, describeOAuthError(err))` instead of the raw error.
  */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- OAuth can reject arbitrary values; expose only verified names/messages/statuses and never raw token-response bodies.
 export function describeOAuthError(error: unknown) {
   try {
     let current: unknown = error

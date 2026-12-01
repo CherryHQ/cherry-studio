@@ -251,17 +251,14 @@ export class AgentSubscriptions {
       jsonrpc: '2.0',
       method: 'agent.subscriptions.resetRequired',
       params: { subscriptionId: subscription.id, reason }
-    }).catch(
-      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Socket delivery may reject with any value; preserve the original failure for centralized logging.
-      (error: unknown) =>
-        logger.warn('Failed to deliver subscription reset', error instanceof Error ? error : { error })
+    }).catch((error: unknown) =>
+      logger.warn('Failed to deliver subscription reset', error instanceof Error ? error : { error })
     )
   }
 
   private schedule(subscription: Subscription): void {
     subscription.pump = subscription.pump
       .then(() => this.pump(subscription))
-      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Subscription projection and delivery may reject arbitrary values; logging must not assume a native Error.
       .catch((error: unknown) => logger.warn('Subscription pump failed', error instanceof Error ? error : { error }))
   }
 

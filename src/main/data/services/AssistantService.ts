@@ -7,6 +7,7 @@
  */
 
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, type SQL, sql } from 'drizzle-orm'
+import { omitBy } from 'es-toolkit'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
@@ -77,7 +78,6 @@ function rowToAssistant(
 
   return {
     ...clean,
-    // Preserve the T | null contract: `modelId` is legitimately nullable (R3 exception).
     modelId: row.modelId as UniqueModelId | null,
     groupId: row.groupId,
     mcpServerIds: relations.mcpServerIds,
@@ -101,7 +101,6 @@ function buildSearchPredicate(q: string | undefined): SQL | undefined {
   return or(nameMatch, descMatch)
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Ordering catches arbitrary database failures; translate only the owned missing-assistant error and rethrow every other value unchanged.
 function rethrowAssistantOrderError(error: unknown): never {
   if (error instanceof DataApiError && error.code === ErrorCode.NOT_FOUND && error.details?.resource === 'assistant') {
     throw DataApiErrorFactory.notFound('Assistant', error.details.id)
@@ -529,7 +528,7 @@ export class AssistantDataService {
    */
   private createTx(
     tx: DbOrTx,
-    dto: CreateAssistantDto,
+    dto: Omit<CreateAssistantDto, 'modelId'> & Partial<Pick<AssistantRow, 'modelId'>>,
     position: 'first' | 'last' = 'last'
   ): AssistantRowWithModelName {
     // Resolve modelId: explicit values strictly validated; omission falls
@@ -607,7 +606,7 @@ export class AssistantDataService {
         emoji: source.emoji,
         description: source.description,
         settings: source.settings,
-        modelId: source.modelId as UniqueModelId | null,
+        modelId: source.modelId,
         groupId: source.groupId,
         ...relations
       })
@@ -691,9 +690,7 @@ export class AssistantDataService {
     // Strip relation fields — these are synced to junction tables, not assistant columns
     const { mcpServerIds, knowledgeBaseIds, settings: settingsPatch, ...columnFields } = dto
 
-    const updates = Object.fromEntries(Object.entries(columnFields).filter(([, v]) => v !== undefined)) as Partial<
-      typeof assistantTable.$inferInsert
-    >
+    const updates: Partial<typeof assistantTable.$inferInsert> = omitBy(columnFields, (value) => value === undefined)
 
     if (settingsPatch !== undefined) {
       updates.settings = { ...current.settings, ...settingsPatch }

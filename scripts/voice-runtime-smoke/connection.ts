@@ -21,7 +21,6 @@ export function validateConnection(endpoint: string, expectedUrl: string): void 
     throw new Error('INVALID_LOCAL_TARGET')
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- CDP target discovery returns raw HTTP JSON; validate entries and require one exact page before selecting its debugger socket.
 export function selectMainTarget(targets: unknown, endpoint: string, expectedUrl: string): string {
   validateConnection(endpoint, expectedUrl)
   const parsed = targetListSchema.safeParse(targets)

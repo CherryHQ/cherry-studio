@@ -6,6 +6,8 @@ sources:
   - src/main/data/services/FileRefService.ts
   - src/main/data/db/schemas/file.ts
   - src/shared/data/types/file.ts
+  - src/main/utils/error.ts
+  - src/main/utils/file
 ---
 
 # FileManager Architecture
@@ -48,6 +50,10 @@ second copy.
 `ensureExternalEntry` validates existence on insert, canonicalizes the input, and uses the
 canonical path as its upsert identity. Reusing an entry may upgrade
 `delete_when_unreferenced -> manual`; it never implicitly demotes a manual entry.
+
+The case-insensitive peer query retains only schema-parsed external entries and exposes that
+narrower return type. After filesystem comparison yields, creation re-reads the matching ID and
+checks its current origin before reading `externalPath` and reusing the entry.
 
 Canonicalization is lexical and byte-faithful:
 
@@ -228,6 +234,13 @@ File writes use the primitives in `src/main/utils/file/fs.ts`:
 Keeping the temporary file beside the target avoids a cross-filesystem rename. Aborting or
 destroying an `AtomicWriteStream` removes the temporary file; only `.end()` enters the commit path.
 
+The prepared-write callback must resolve before the stream emits `finish`. A callback rejection or
+download-body failure crosses the Node stream boundary as an `Error`, even when the rejection value
+is `null`, `undefined`, or another falsy value. Existing Errors retain their identity; other values
+are wrapped with their original cause. This prevents a failed write from reporting success and a
+failed download from remaining pending. Failures before commit preserve the existing target and
+clean up the temporary file.
+
 For internal entries, FileManager first marks content metadata pending, commits the prepared bytes,
 then stores the prepared size/hash. If bytes commit but DB finalization fails, the hash remains null
 as a durable recovery marker and `ContentCommittedMetadataPendingError` tells callers to refresh,
@@ -253,6 +266,18 @@ not retry blindly.
 - Internal rename changes display metadata; its UUID-based physical path is unchanged.
 - External rename moves the file inside its current parent and updates path/name in the DB. On a
   DB failure, the implementation best-effort moves the file back.
+
+Filesystem recovery and cleanup diagnostics read only a string `code` through
+`src/main/utils/error.ts#getErrorCode`; they do not assume a caught value is a complete
+`NodeJS.ErrnoException`. Missing, non-string, or unreadable codes remain unclassified. Each operation
+keeps its own recovery policy: managed-storage resolution and missing-root initialization accept
+only `ENOENT`, while external-presence checks also recognize `ENOTDIR`. Error inspection must not
+replace the original failure or interrupt compensation; privacy-restricted cleanup logs retain
+their code-only `UNKNOWN` fallback.
+
+Batch failure messages use the safe message reader: ordinary Error messages and string rejections
+remain readable, while conversion failures return `Unknown error`. Reporting an unreadable failure
+must neither roll back successful trash/restore updates nor stop later per-entry deletions.
 
 ## 7. Reference Cleanup
 
@@ -284,8 +309,12 @@ activity remains an `unlink` plus `add`; the generic watcher does not detect or 
 Options cover recursion/depth, symlink following, structured tree/file filters, write-stability threshold, and whether the
 initial scan emits entries.
 
-Built-in OS-junk names are always ignored. On `EMFILE`, and on Windows `EPERM`, the wrapper retries
-with polling. Other errors are logged and emitted. `close()` is idempotent and acknowledges native resource release on the worker. The service also awaits worker exit at shutdown.
+Built-in OS-junk names are always ignored. On `EMFILE`, and on Windows `EPERM` or `EBUSY`, the wrapper
+retries once with polling; matching message text remains a fallback when a code is absent. Other
+errors are logged and emitted. Chokidar's error callback accepts unknown values, while public
+`WatcherEvent` errors are always `Error` instances: native errors retain their identity, and other
+failures are wrapped with their original value as the cause. `close()` is idempotent and
+acknowledges native resource release on the worker. The service also awaits worker exit at shutdown.
 
 The factory mirrors file `add`/`unlink` observations into `DanglingCache`. Native instances are owned by `WatchScope` under
 [FileObservationService](./file-observation.md); directory builders consume leases. There is no
@@ -317,6 +346,11 @@ idle tick with a seven-day floor. Cache Cleanup calls `inspectOrphanFiles()` for
 `cleanupOrphanFiles()` for execution. The legacy `runSweep()` channel composes entry cleanup, file
 sweep, and DB reporting, but currently has no renderer caller. Cache Cleanup explicitly bypasses
 volume thresholds for both preview and execution; all per-file and pending-restore guards remain active.
+
+DB and filesystem sweep failures always return their structured failed report, even when the
+rejection is not an Error or its message cannot be read. A failed directory read retains the
+`readdir` path prefix and the captured database-entry count; message conversion must not discard
+that context by throwing into the outer fallback.
 
 ## 11. DanglingCache
 

@@ -6,7 +6,6 @@ import type { RemoteSocket } from '@cherrystudio/remote-transport'
 
 export const REMOTE_CONNECT_PATH = remoteConnectPath
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Native adapter sockets are opaque until every listener, binary, and backpressure capability required by RemoteSocket is verified.
 function isRemoteSocket(socket: unknown): socket is RemoteSocket {
   return (
     typeof socket === 'object' &&
@@ -29,7 +28,6 @@ function isRemoteSocket(socket: unknown): socket is RemoteSocket {
 }
 
 /** RemoteSocketStream needs the underlying socket's EventTarget and backpressure APIs. */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Elysia's Node adapter exposes a crossws peer behind its Bun-shaped raw type; verify the native socket's complete transport capabilities.
 function underlyingSocket(raw: unknown): RemoteSocket | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
   const exposedSocket = 'websocket' in raw ? raw.websocket : undefined

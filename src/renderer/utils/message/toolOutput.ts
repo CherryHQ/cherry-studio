@@ -33,7 +33,6 @@ function isMcpContentArray(value: unknown): value is unknown[] {
   return Array.isArray(value) && value.every(isMcpContentBlock)
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Persisted tool output may be raw or MCP-enveloped; recognize the envelope while preserving the opaque result payload.
 export function extractOutputMetadata(output: unknown) {
   if (!isRecord(output)) return { response: output }
 

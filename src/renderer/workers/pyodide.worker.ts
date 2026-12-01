@@ -136,7 +136,6 @@ pyodidePromise
   .then(() => {
     self.postMessage({ type: 'initialized' } satisfies WorkerResponse)
   })
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Remote Pyodide initialization may reject any value; failure text must still reach the worker initialization response.
   .catch((error: unknown) => {
     const errorMessage = readErrorMessage(error)
     self.postMessage({

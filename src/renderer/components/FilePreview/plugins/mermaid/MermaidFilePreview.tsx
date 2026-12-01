@@ -41,7 +41,6 @@ export default function MermaidFilePreview({ filePath, metadataRequest, refreshK
       })
       .then(
         (source) => !cancelled && source !== undefined && setLoadState({ status: 'ready', source }),
-        // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Host text reads can reject arbitrary values; report the original failure only while this preview is current.
         (error: unknown) => {
           if (cancelled) return
           logger.error(`Failed to read Mermaid file: ${filePath}`, error instanceof Error ? error : { error })

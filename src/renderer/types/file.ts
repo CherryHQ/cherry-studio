@@ -1,11 +1,21 @@
+import * as z from 'zod'
+
 import type OpenAI from '@cherrystudio/openai'
-import type { FileType } from '@shared/types/file'
+import type { ComposerMessageFileTokenPayload } from '@shared/data/types/uiParts'
+import type { AbsoluteFilePath, FileType } from '@shared/types/file'
 
 export const COMPOSER_FILE_KIND = {
   PASTED_TEXT: 'pasted-text'
 } as const
 
 export type ComposerFileKind = (typeof COMPOSER_FILE_KIND)[keyof typeof COMPOSER_FILE_KIND]
+
+export interface FileTokenPreviewData extends ComposerMessageFileTokenPayload {
+  path?: AbsoluteFilePath
+  previewUrl?: string
+  blob?: Blob
+  composerFileKind?: ComposerFileKind
+}
 
 /**
  * @interface
@@ -67,6 +77,12 @@ export interface FileMetadata {
   fileTokenSourceId?: string
 }
 
+/** A local-file reference extracted from a message part; `type` holds its MIME type. */
+export interface KnowledgeFileReference extends Pick<FileMetadata, 'name' | 'path'> {
+  type: string
+  origin_name?: string
+}
+
 export type PastedTextFileMetadata = FileMetadata & {
   composerFileKind: typeof COMPOSER_FILE_KIND.PASTED_TEXT
 }
@@ -79,10 +95,14 @@ export type { ImageFileMetadata } from '@shared/data/types/legacyFile'
 
 export { isImageFileMetadata } from '@shared/data/types/legacyFile'
 
-export const isPastedTextFileMetadata = (file: unknown): file is PastedTextFileMetadata => {
-  return (
-    typeof file === 'object' &&
-    file !== null &&
-    (file as { composerFileKind?: unknown }).composerFileKind === COMPOSER_FILE_KIND.PASTED_TEXT
-  )
+const PastedTextFileReferenceSchema = z.object({
+  composerFileKind: z.literal(COMPOSER_FILE_KIND.PASTED_TEXT),
+  path: z.string(),
+  fileTokenSourceId: z.string().optional()
+})
+
+export const isPastedTextFileReference = (
+  file: unknown
+): file is Pick<PastedTextFileMetadata, 'composerFileKind' | 'path' | 'fileTokenSourceId'> => {
+  return PastedTextFileReferenceSchema.safeParse(file).success
 }

@@ -55,13 +55,14 @@ function installedVersionOf(appId: string): string {
 
 type Emit = (chunk: string) => void
 
+type EmitStreamChunk = (requestId: string, chunk: string) => void
+
 type Handler = (
   appId: string,
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- RequestSchema validates the envelope only; each capability parses its own guest-controlled method parameters.
   params: unknown,
   emit: Emit,
   senderId: number,
-  /** The guest's own id for this call. Host-visible so `ai.cancel` can name a stream. */
+  /** Preload routing label for stream chunks, independent of the cancellation callId. */
   requestId: string | undefined,
   /** The app's own label for this call, when it gave one. Names an `ai.cancel` target. */
   callId: string | undefined
@@ -131,7 +132,6 @@ const ROUTES: Record<MiniAppMethod, Handler> = {
  * `RateLimitedError` is checked BEFORE its base `QuotaExceededError`, or every rate
  * limit reports as a capacity problem and the app retries the one thing that cannot help.
  */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Capability and routing catches may throw any value; expose only recognized public errors and hide all unmapped host failure details.
 export function publicErrorOf(error: unknown): CherryPublicError {
   const out: CherryPublicError = { name: 'Internal', message: 'Internal error' }
 
@@ -154,10 +154,13 @@ export function publicErrorOf(error: unknown): CherryPublicError {
  * the guest would branch on `catch (e) { if (e.name === 'QuotaExceeded') }` and always
  * see `'Error'`. The envelope is the only shape that survives the boundary.
  */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Guest IPC sends an untrusted request; route authenticates its Electron sender and parses the envelope inside this non-throwing reply boundary.
-export async function handleBridgeRequest(senderId: number, payload: unknown, emit: Emit): Promise<BridgeResult> {
+export async function handleBridgeRequest(
+  senderId: number,
+  payload: unknown,
+  emitStreamChunk: EmitStreamChunk
+): Promise<BridgeResult> {
   try {
-    return { ok: true, value: await route(senderId, payload, emit) }
+    return { ok: true, value: await route(senderId, payload, emitStreamChunk) }
   } catch (error) {
     const publicError = publicErrorOf(error)
 
@@ -167,8 +170,7 @@ export async function handleBridgeRequest(senderId: number, payload: unknown, em
   }
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- The guest payload remains raw until sender identity is resolved and RequestSchema validates method/request labels.
-async function route(senderId: number, payload: unknown, emit: Emit): Promise<MiniAppReply> {
+async function route(senderId: number, payload: unknown, emitStreamChunk: EmitStreamChunk): Promise<MiniAppReply> {
   const runtime = application.get('MiniAppRuntimeService')
   const appId = runtime.resolveAppIdBySender(senderId)
 
@@ -178,32 +180,38 @@ async function route(senderId: number, payload: unknown, emit: Emit): Promise<Mi
 
   const { method, params, requestId, callId } = RequestSchema.parse(payload)
 
+  const emit: Emit = (chunk) => {
+    if (requestId) emitStreamChunk(requestId, chunk)
+  }
+
   // Own-property check: `ROUTES['constructor']` would otherwise resolve up the prototype
   // chain, and the gate below refusing it would be luck, not design.
   if (!Object.hasOwn(ROUTES, method)) throw new InvalidArgumentError(`Unknown method: ${method}`)
-  const handler = ROUTES[method as MiniAppMethod]
+  // SAFETY: ROUTES is a private literal with exactly the MiniAppMethod keys; the own-property check excludes prototype members.
+  const routedMethod = method as MiniAppMethod
+  const handler = ROUTES[routedMethod]
 
   // From here on the call is attributable, so from here on it is logged — the gate's
   // refusal included, which is the line the activity log exists to show.
   const started = Date.now()
 
   try {
-    assertMethodAllowed(appId, method as MiniAppMethod)
+    assertMethodAllowed(appId, routedMethod)
 
     // Synchronous refusal while the app is being taken offline. Returns void: the host
     // never waits for in-flight calls, so there is nothing to release.
     runtime.beginCapabilityCall(appId)
 
-    // Identity comes from `senderId` (Electron), never the payload. `requestId` does come
-    // from the payload but names only this guest's own call — lookups scope by senderId.
+    // Electron's senderId identifies the guest; requestId routes its stream chunks.
+    // callId, scoped by senderId, names an ai.cancel target.
     const value = await handler(appId, params, emit, senderId, requestId, callId)
-    miniAppActivityLog.recordCall(appId, method as MiniAppMethod, 'ok', Date.now() - started, params, value)
+    miniAppActivityLog.recordCall(appId, routedMethod, 'ok', Date.now() - started, params, value)
 
     return value
   } catch (error) {
     miniAppActivityLog.recordCall(
       appId,
-      method as MiniAppMethod,
+      routedMethod,
       publicErrorOf(error).name,
       Date.now() - started,
       params,
@@ -221,7 +229,6 @@ async function route(senderId: number, payload: unknown, emit: Emit): Promise<Mi
  * A class name only, never a message: the log's own contract is names, outcomes, sizes and
  * addresses. Bounded because it is written to a file that is capped by size, not by line.
  */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Refused capability calls can throw arbitrary values; log only a bounded string Error.cause, never a host error message.
 function reasonOf(error: unknown): string | undefined {
   const cause = error instanceof Error ? error.cause : undefined
 

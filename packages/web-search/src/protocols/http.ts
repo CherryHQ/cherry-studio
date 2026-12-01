@@ -103,7 +103,6 @@ export async function requestJson<T>(
   context: ProtocolContext,
   request: { url: string; method: 'GET' | 'POST'; headers?: Record<string, string>; body?: unknown },
   schema: z.ZodType<T>,
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Provider error envelopes must be inspected before the provider-specific success schema is applied.
   checkError?: (payload: unknown) => void
 ): Promise<T> {
   const defaults: Record<string, string> = {}
@@ -135,7 +134,6 @@ export async function requestJson<T>(
 
 export function checkProviderError(
   context: ProtocolContext,
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Decoded HTTP JSON must pass the error-envelope schema before reading provider failure fields.
   payload: unknown,
   field: 'code' | 'error_code' | 'success'
 ): void {

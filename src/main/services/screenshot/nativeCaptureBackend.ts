@@ -27,9 +27,10 @@ let cached: typeof NodeScreenshotsModule | null = null
 export function loadNativeCaptureBackend(): typeof NodeScreenshotsModule {
   if (!cached) {
     try {
+      // SAFETY: This lazy CommonJS load uses the pinned package's exports and its own published module declaration.
       cached = require('node-screenshots') as typeof NodeScreenshotsModule
     } catch (error) {
-      logger.error('Failed to load the native screen capture backend', error as Error)
+      logger.error('Failed to load the native screen capture backend', error)
       throw new ScreenCaptureError('Screen capture backend is unavailable', { cause: error })
     }
   }
@@ -49,7 +50,7 @@ export function nativeCaptureBackendPath(): string {
   try {
     return require.resolve('node-screenshots')
   } catch (error) {
-    logger.error('Failed to resolve the native screen capture backend', error as Error)
+    logger.error('Failed to resolve the native screen capture backend', error)
     throw new ScreenCaptureError('Screen capture backend is unavailable', { cause: error })
   }
 }

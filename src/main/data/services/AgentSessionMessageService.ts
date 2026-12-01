@@ -1096,8 +1096,8 @@ export class AgentSessionMessageService {
     const db = application.get('DbService').getDb()
     return readStoredAgentSessionPath(db, sessionId).map((row) => ({
       id: row.id,
-      role: row.role as CherryUIMessage['role'],
-      metadata: { status: row.status as NonNullable<CherryUIMessage['metadata']>['status'] },
+      role: row.role,
+      metadata: { status: row.status },
       parts: row.data.parts,
       partIds: readAgentSessionMessagePartIdsTx(db, row.id)
     }))
@@ -2996,9 +2996,7 @@ export class AgentSessionMessageService {
     }
   ): AgentSessionMessageEntity {
     const baseRole = toContentRole(
-      row.role === 'user' && row.provenance?.source === 'codex' && row.provenance.isSetup
-        ? 'system'
-        : (row.role as AgentSessionMessageEntity['role'])
+      row.role === 'user' && row.provenance?.source === 'codex' && row.provenance.isSetup ? 'system' : row.role
     )
     const formatted =
       row.provenance?.source === 'claude-code'
@@ -3016,7 +3014,7 @@ export class AgentSessionMessageService {
       role: presented.role === 'assistant' ? 'assistant' : baseRole,
       data: publicMessageData(presented.data),
       searchableText: row.searchableText,
-      status: row.status as AgentSessionMessageEntity['status'],
+      status: row.status,
       modelId: row.modelId,
       messageSnapshot: row.messageSnapshot,
       stats: row.stats,

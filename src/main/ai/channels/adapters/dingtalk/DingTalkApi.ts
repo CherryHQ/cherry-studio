@@ -23,7 +23,6 @@ type DingTalkResponse = {
   result?: unknown
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- DingTalk response JSON has endpoint-specific nested results; inspect failure flags recursively before each endpoint validates its own response fields.
 function failedResult(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false
 
@@ -41,7 +40,6 @@ export class DingTalkApi {
     private readonly signal: AbortSignal
   ) {}
 
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- This transport serializes endpoint-owned payloads, including optional config fields, or sends upload FormData without changing its bytes.
   private async request(url: string, body: unknown, token?: string, method = 'POST'): Promise<DingTalkResponse> {
     this.signal.throwIfAborted()
 
@@ -130,7 +128,6 @@ export class DingTalkApi {
     })
   }
 
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Authenticated endpoints provide different JSON payload shapes; forward them unchanged to the common serializer after acquiring the token.
   private async call(path: string, body: unknown, method = 'POST') {
     return this.request(`${API}${path}`, body, await this.accessToken(), method)
   }

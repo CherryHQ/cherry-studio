@@ -179,6 +179,7 @@ export class MessageProjection<S extends ProjectionState> {
   }
 
   private emitState(patches: readonly MessageViewPatch[], order?: readonly string[]): void {
+    // SAFETY: Topic and child state types exclude messages; omitting messages retains the state union and revision.
     const state = omit(this.view, ['messages']) as S & { revision: number }
     this.emit({ ...state, patches, ...(order && { order }) })
   }

@@ -7,11 +7,7 @@ import * as linguistLanguages from 'linguist-languages'
 
 const execAsync = promisify(exec)
 
-type LanguageData = {
-  type: string
-  aliases?: string[]
-  extensions?: string[]
-}
+type LanguageData = Pick<linguistLanguages.Language, 'type' | 'aliases' | 'extensions'>
 
 const LANGUAGES_FILE_PATH = path.join(__dirname, '../src/shared/utils/codeLanguages.ts')
 const TEMPORARY_LANGUAGES_FILE_PATH = path.join(__dirname, '../src/shared/utils/.codeLanguages.tmp.ts')
@@ -23,9 +19,9 @@ const TEMPORARY_LANGUAGES_FILE_PATH = path.join(__dirname, '../src/shared/utils/
 function extractAllLanguageData(): Record<string, LanguageData> {
   console.log('🔍 Extracting language data from linguist-languages...')
 
-  const languages = Object.entries(linguistLanguages).reduce(
+  const languages = Object.entries<linguistLanguages.Language>(linguistLanguages).reduce<Record<string, LanguageData>>(
     (acc, [name, langData]) => {
-      const { type, extensions, aliases } = langData as any
+      const { type, extensions, aliases } = langData
 
       // Only include languages with extensions or aliases
       if ((extensions && extensions.length > 0) || (aliases && aliases.length > 0)) {
@@ -38,7 +34,7 @@ function extractAllLanguageData(): Record<string, LanguageData> {
 
       return acc
     },
-    {} as Record<string, LanguageData>
+    {}
   )
 
   console.log(`✅ Extracted ${Object.keys(languages).length} languages.`)
@@ -135,7 +131,7 @@ async function updateLanguagesFile(): Promise<void> {
     console.log(`📊 Contains ${Object.keys(extractedLanguages).length} languages.`)
   } catch (error) {
     await fs.rm(TEMPORARY_LANGUAGES_FILE_PATH, { force: true })
-    console.error('❌ An error occurred during the update process:', (error as Error).message)
+    console.error('❌ An error occurred during the update process:', error)
     process.exit(1)
   }
 }

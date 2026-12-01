@@ -40,7 +40,7 @@
  * Caller-owned gateway tools remain the caller's validation responsibility.
  */
 
-import type { JSONSchema7, JSONSchema7Definition, LanguageModelV3CallOptions } from '@ai-sdk/provider'
+import type { JSONSchema7, LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 
 import { definePlugin } from '@cherrystudio/ai-core'
@@ -97,14 +97,21 @@ const SCHEMA_VALUES = new Set([
   'else'
 ])
 
+/* oxlint-disable quality/no-unknown-returns, quality/no-unsafe-dictionary-type -- Schema traversal preserves uninterpreted third-party values; it validates only containers and fields consumed by each rewrite. */
+type SchemaNode = Record<string, unknown>
+
+function isObjectRecord(value: unknown): value is SchemaNode {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 /**
  * Recurses only through schema-bearing keys, applying `mapNode` to every
  * schema node bottom-up — so a *property named* `minimum` survives while the
  * `minimum` **keyword** is only ever seen as a plain value. Returns the same
  * reference when nothing changed.
  */
-function mapSchemas(schema: JSONSchema7Definition, mapNode: (node: JSONSchema7) => JSONSchema7): JSONSchema7Definition {
-  if (typeof schema !== 'object' || schema === null) return schema
+function mapSchemas(schema: unknown, mapNode: (node: SchemaNode) => SchemaNode): unknown {
+  if (!isObjectRecord(schema)) return schema
 
   const entries: [string, unknown][] = []
   let changed = false
@@ -112,8 +119,8 @@ function mapSchemas(schema: JSONSchema7Definition, mapNode: (node: JSONSchema7) 
   for (const [key, value] of Object.entries(schema)) {
     let next = value
 
-    if (SCHEMA_MAPS.has(key) && typeof value === 'object' && value !== null) {
-      next = mapSchemaMap(value as Record<string, JSONSchema7Definition>, mapNode)
+    if (SCHEMA_MAPS.has(key) && isObjectRecord(value)) {
+      next = mapSchemaMap(value, mapNode)
     } else if (SCHEMA_LISTS.has(key) && Array.isArray(value)) {
       next = mapSchemaList(value, mapNode)
     } else if (SCHEMA_VALUES.has(key)) {
@@ -124,7 +131,7 @@ function mapSchemas(schema: JSONSchema7Definition, mapNode: (node: JSONSchema7) 
     entries.push([key, next])
   }
 
-  const result: JSONSchema7 = Object.fromEntries(entries)
+  const result: SchemaNode = Object.fromEntries(entries)
   const mapped = mapNode(result)
 
   if (mapped !== result) changed = true
@@ -132,11 +139,11 @@ function mapSchemas(schema: JSONSchema7Definition, mapNode: (node: JSONSchema7) 
   return changed ? mapped : schema
 }
 
-function mapSchemaList(list: unknown[], mapNode: (node: JSONSchema7) => JSONSchema7): unknown[] {
+function mapSchemaList(list: unknown[], mapNode: (node: SchemaNode) => SchemaNode): unknown[] {
   let changed = false
 
   const next = list.map((item) => {
-    const mapped = mapSchemas(item as JSONSchema7Definition, mapNode)
+    const mapped = mapSchemas(item, mapNode)
 
     if (mapped !== item) changed = true
 
@@ -146,12 +153,9 @@ function mapSchemaList(list: unknown[], mapNode: (node: JSONSchema7) => JSONSche
   return changed ? next : list
 }
 
-function mapSchemaMap(
-  map: Record<string, JSONSchema7Definition>,
-  mapNode: (node: JSONSchema7) => JSONSchema7
-): Record<string, JSONSchema7Definition> {
+function mapSchemaMap(map: SchemaNode, mapNode: (node: SchemaNode) => SchemaNode): SchemaNode {
   let changed = false
-  const entries: [string, JSONSchema7Definition][] = []
+  const entries: [string, unknown][] = []
 
   for (const [key, value] of Object.entries(map)) {
     const next = mapSchemas(value, mapNode)
@@ -163,7 +167,7 @@ function mapSchemaMap(
   return changed ? Object.fromEntries(entries) : map
 }
 
-function dropKeywords(node: JSONSchema7, keywords: ReadonlySet<string>): JSONSchema7 {
+function dropKeywords(node: SchemaNode, keywords: ReadonlySet<string>): SchemaNode {
   let changed = false
   const kept: [string, unknown][] = []
 
@@ -179,7 +183,7 @@ function dropKeywords(node: JSONSchema7, keywords: ReadonlySet<string>): JSONSch
   return changed ? Object.fromEntries(kept) : node
 }
 
-function stripKeywords(schema: JSONSchema7Definition, keywords: ReadonlySet<string>): JSONSchema7Definition {
+function stripKeywords(schema: unknown, keywords: ReadonlySet<string>): unknown {
   return mapSchemas(schema, (node) => dropKeywords(node, keywords))
 }
 
@@ -203,26 +207,31 @@ function uniformEnumType(values: unknown[]): 'integer' | 'number' | 'boolean' | 
  * it with the bare type (nullable when an untyped enum also lists `null`);
  * the original zod schema still validates locally.
  */
-function stripNonStringEnums(node: JSONSchema7): JSONSchema7 {
+function stripNonStringEnums(node: SchemaNode) {
   const values = node.enum !== undefined ? node.enum : node.const !== undefined ? [node.const] : undefined
   if (!Array.isArray(values)) return node
   const nullable = node.type === undefined && values.includes(null)
   const kind = uniformEnumType(nullable ? values.filter((value) => value !== null) : values)
   if (kind === undefined) return node
 
-  const replacement: JSONSchema7 = { ...node }
+  const replacement = { ...node }
   delete replacement.enum
   delete replacement.const
   if (replacement.type === undefined) replacement.type = nullable ? [kind, 'null'] : kind
   return replacement
 }
 
-function normalizeGeminiEnum(node: JSONSchema7): JSONSchema7 {
+function normalizeGeminiEnum(node: SchemaNode) {
   const { enum: values, type, ...rest } = node
   if (!Array.isArray(values)) return node
 
-  const declared = typeof type === 'string' ? [type] : type
-  const groups = new Map<Extract<JSONSchema7['type'], string>, NonNullable<JSONSchema7['enum']>>()
+  const declared =
+    typeof type === 'string'
+      ? [type]
+      : Array.isArray(type) && type.every((entry): entry is string => typeof entry === 'string')
+        ? type
+        : undefined
+  const groups = new Map<string, unknown[]>()
   let compatibleValues = 0
   let hasComplexValues = false
   for (const value of values) {
@@ -231,7 +240,7 @@ function normalizeGeminiEnum(node: JSONSchema7): JSONSchema7 {
       if (!declared || declared.includes(kind)) hasComplexValues = true
       continue
     }
-    let kind: Extract<JSONSchema7['type'], string>
+    let kind: string
     if (value === null) kind = 'null'
     else if (typeof value === 'number') {
       kind =
@@ -251,15 +260,19 @@ function normalizeGeminiEnum(node: JSONSchema7): JSONSchema7 {
     const sdkAccepts = groups.size === 1 || (type === undefined && groups.size === 2 && groups.has('null'))
     if (sdkAccepts && !Array.isArray(type) && compatibleValues === values.length) return node
 
-    const branches = [...groups].map(([kind, members]): JSONSchema7 => {
+    const branches = [...groups].map(([kind, members]) => {
       if (kind === 'string' || kind === 'null') return { type: kind, enum: members }
       // Gemini's function declaration only guarantees string enums.
       return { type: kind, description: `Allowed values (JSON): ${JSON.stringify(members)}.` }
     })
     if (branches.length === 1 && (type !== undefined || node.$ref === undefined)) {
       const [branch] = branches
-      const description = [node.description, branch.description].filter(Boolean).join(' ')
-      return { ...rest, ...branch, ...(description && { description }) }
+      const description = [typeof node.description === 'string' ? node.description : undefined, branch.description]
+        .filter(Boolean)
+        .join(' ')
+      const merged = { ...rest, ...branch }
+      if (description) merged.description = description
+      return merged
     }
     if (
       node.$ref === undefined &&
@@ -278,19 +291,19 @@ function normalizeGeminiEnum(node: JSONSchema7): JSONSchema7 {
 }
 
 /** Drops `enum`/`const`, keeping their values in the description. */
-function describeEnum(node: JSONSchema7): JSONSchema7 {
+function describeEnum(node: SchemaNode) {
   const { enum: values, const: constant, type, ...rest } = node
-  const descriptions = [node.description]
+  const descriptions: string[] = typeof node.description === 'string' && node.description ? [node.description] : []
   if (values !== undefined) descriptions.push(`Original enum values (JSON): ${JSON.stringify(values)}.`)
   if (constant !== undefined) descriptions.push(`Required value (JSON): ${JSON.stringify(constant)}.`)
   // Arrays stay `string`: Gemini requires typed `items`, which a bare value cannot supply.
-  const members = values ?? [constant]
+  const members = Array.isArray(values) ? values : [constant]
   const objects =
     members.length > 0 && members.every((value) => typeof value === 'object' && value !== null && !Array.isArray(value))
   return {
     ...rest,
     type: type ?? (node.$ref || node.anyOf || node.allOf || node.oneOf ? undefined : objects ? 'object' : 'string'),
-    description: descriptions.filter(Boolean).join(' ')
+    description: descriptions.join(' ')
   }
 }
 
@@ -298,13 +311,12 @@ function describeEnum(node: JSONSchema7): JSONSchema7 {
  * Mirrors `@ai-sdk/google`'s `addEnumToSchema`, which throws for the whole
  * request, narrowed to the string and null enums Gemini's proto accepts.
  */
-function isGeminiCompatibleEnum(node: JSONSchema7): boolean {
-  const values = node.enum ?? (node.const !== undefined ? [node.const] : undefined)
+function isGeminiCompatibleEnum(node: SchemaNode): boolean {
+  const values = Array.isArray(node.enum) ? node.enum : node.const !== undefined ? [node.const] : undefined
   if (values === undefined) return true
 
   const { type } = node
-  const allows = (kind: Extract<JSONSchema7['type'], string>) =>
-    type === undefined || type === kind || (Array.isArray(type) && type.includes(kind))
+  const allows = (kind: string) => type === undefined || type === kind || (Array.isArray(type) && type.includes(kind))
   if (values.length > 0 && values.every((value) => value === null)) return allows('null')
   const nullable = (Array.isArray(type) && type.includes('null')) || (type === undefined && values.includes(null))
   const members = nullable ? values.filter((value) => value !== null) : values
@@ -322,14 +334,14 @@ function isGeminiCompatibleEnum(node: JSONSchema7): boolean {
  * into `nullable` + a typed schema. Nullability survives as its own branch;
  * the original zod schema still validates locally.
  */
-function expandTypeArrays(node: JSONSchema7): JSONSchema7 {
+function expandTypeArrays(node: SchemaNode) {
   const type = node.type
 
   if (!Array.isArray(type) || type.length === 0 || type.some((entry) => typeof entry !== 'string')) return node
 
   if (node.anyOf !== undefined) return node
 
-  const rest: JSONSchema7 = { ...node }
+  const rest = { ...node }
   delete rest.type
 
   if (type.length === 1) return { ...rest, type: type[0] }
@@ -339,45 +351,46 @@ function expandTypeArrays(node: JSONSchema7): JSONSchema7 {
   return { ...rest, anyOf: branches }
 }
 
-function isGeminiArraySchema(schema: JSONSchema7): boolean {
+function isGeminiArraySchema(schema: SchemaNode): boolean {
   return schema.type === 'array' || (Array.isArray(schema.type) && schema.type.includes('array'))
 }
 
-function hasGeminiArrayItems(items: JSONSchema7['items']): boolean {
+function hasGeminiArrayItems(items: unknown): boolean {
   // @ai-sdk/google serializes the `true` schema as a typed boolean schema.
   if (items === true) return true
 
-  if (typeof items !== 'object' || items === null || Array.isArray(items)) return false
+  if (!isObjectRecord(items)) return false
 
   return typeof items.type === 'string' || (Array.isArray(items.type) && items.type.length > 0)
 }
 
 /** Gemini's Schema requires every array declaration to carry a typed items schema. */
-function hasIncompatibleGeminiArray(schema: JSONSchema7Definition): boolean {
-  if (typeof schema !== 'object' || schema === null || Array.isArray(schema)) return false
+function hasIncompatibleGeminiArray(schema: unknown): boolean {
+  if (!isObjectRecord(schema)) return false
 
   const objectSchema = schema
 
   if (isGeminiArraySchema(objectSchema) && !hasGeminiArrayItems(objectSchema.items)) return true
 
   return Object.entries(objectSchema).some(([key, value]) => {
-    if (SCHEMA_MAPS.has(key) && typeof value === 'object' && value !== null && !Array.isArray(value)) {
-      return Object.values(value).some((entry) => hasIncompatibleGeminiArray(entry as JSONSchema7Definition))
+    if (SCHEMA_MAPS.has(key) && isObjectRecord(value)) {
+      return Object.values(value).some((entry) => hasIncompatibleGeminiArray(entry))
     }
 
     if (SCHEMA_LISTS.has(key) && Array.isArray(value)) {
-      return value.some((entry) => hasIncompatibleGeminiArray(entry as JSONSchema7Definition))
+      return value.some((entry) => hasIncompatibleGeminiArray(entry))
     }
 
     if (SCHEMA_VALUES.has(key)) {
       return Array.isArray(value)
-        ? value.some((entry) => hasIncompatibleGeminiArray(entry as JSONSchema7Definition))
-        : hasIncompatibleGeminiArray(value as JSONSchema7Definition)
+        ? value.some((entry) => hasIncompatibleGeminiArray(entry))
+        : hasIncompatibleGeminiArray(value)
     }
 
     return false
   })
 }
+/* oxlint-enable quality/no-unknown-returns, quality/no-unsafe-dictionary-type */
 
 function normalizeToolSchemas(params: LanguageModelV3CallOptions, scope: RequestScope): LanguageModelV3CallOptions {
   const tools = params.tools
@@ -406,7 +419,7 @@ function normalizeToolSchemas(params: LanguageModelV3CallOptions, scope: Request
       transformedTools.push(tool)
       continue
     }
-    let inputSchema: JSONSchema7Definition = normalizeRootObjectSchema(tool.inputSchema)
+    let inputSchema: unknown = normalizeRootObjectSchema(tool.inputSchema)
     if (isGeminiEndpoint && hasIncompatibleGeminiArray(inputSchema)) {
       changed = true
       droppedTools.push(tool.name)
@@ -440,6 +453,7 @@ function normalizeToolSchemas(params: LanguageModelV3CallOptions, scope: Request
     else {
       changed = true
 
+      // SAFETY: the SDK supplies an object inputSchema; these rewrites keep that root and only delete keywords or build replacement schema fields.
       const transformed = {
         ...tool,
         inputSchema: inputSchema as JSONSchema7

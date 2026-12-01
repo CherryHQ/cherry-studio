@@ -233,6 +233,14 @@ const executor = AiCore.create('openai', { apiKey: 'your-key' }, [
 
 `AiRequestContext` 未声明的扩展字段和 `providerToolPlugin` 按 Provider 动态分发的配置值使用 `unknown`；读取其内部字段前，需要由拥有该字段或配置的插件收窄类型。已声明的上下文字段保持原有类型。
 
+`onError` 的参数为 `unknown`，插件需要先收窄再读取 `message` 等字段。执行器的原始拒绝值会原样传给回调，不会包装为 `Error`；回调正常完成后重新抛出原值，回调自身的失败仍按既有行为向调用方传播。`undefined` 拒绝值仍跳过错误通知。旧插件显式声明的 `Error` 参数需要迁移。
+
+`PluginManager.executeFirst` 根据钩子名推导返回类型，不再接受任意结果类型参数。`resolveModel` 可以返回不同模态的 SDK 模型，但必须匹配调用方请求的模态；语言模型不能由图像模型替代。独立的 `resolveModel` 与语言 middleware 路径要求 V3 语言模型；没有 middleware 的文本及流式执行继续支持 SDK 的 V2 语言模型。
+
+图像执行保留 SDK 对 V2、V3 模型的支持，包括插件解析返回的 V2 图像模型。Provider 调用观察器沿用 SDK 既有的 V2 图像兼容行为，并保留动态批量上限与模型接收者；这不为 V2 模型增加图像编辑或无 prompt 生成能力。
+
+`recursiveCall` 返回 `Promise<TResult | null>`。尚未绑定请求执行器的上下文保留原有占位行为，返回 `null`；请求执行路径会先绑定实际的递归函数。使用返回结果的插件需要处理未执行请求的 `null` 值。
+
 `TypedProviderOptions` 的自定义命名空间遵循 AI SDK 的共享 JSON 选项契约，已知 Provider 保留其 SDK 类型。`mergeProviderOptions` 递归合并对象，后传入的标量和数组覆盖先前值；保留 `__proto__` 等字面名称为普通对象的自有数据属性，不合并继承字段，也不修改输入。合并不对 SDK 允许的不透明扩展值进行递归 JSON 验证。
 
 创建自定义插件非常简单：
@@ -283,6 +291,12 @@ const executor = AiCore.create('openai', { apiKey: 'your-key' }, [customPlugin])
 > https://ai-sdk.dev/docs/reference/ai-sdk-core/provider-registry
 
 除了使用内建的 provider 管理，你还可以使用 AI SDK 原生的 `createProviderRegistry` 来构建自己的 provider 注册表。
+
+`ProviderCreatorFunction<TSettings, TProvider>` 和 typed `create` 保留基础 provider 的实际 SDK 类型。`createProvider(settings)` 与 `getBaseProvider(settings)` 返回该基础类型；带动态变体后缀的创建调用和 `getCachedProvider()` 返回通用 `ProviderV3`，因为变体可能切换到另一个 SDK。`getVariant()` 保留声明中的变体配置元素类型。Azure 的基础 chat wrapper 只承诺通用 SDK 接口和 Azure tools，不包含完整 Azure provider 的专用方法。
+
+动态导入注册继续支持 `import` 与 `creatorFunctionName`，只从模块自有导出中选择 creator。它依赖注册者提供正确的 SDK creator 契约，可调用性检查不验证 provider 子类型。默认配置与可省略输入可能仍缺少必填项，配置补全或拒绝由所选 SDK creator 负责。实例缓存继续共用一个 LRU；创建记录同时持有基础与最终 provider，这会让基础对象存活到相关记录被淘汰。
+
+`ExtensionRegistry.getAllProviderIds()` 返回 `string[]`，`parseProviderId()` 的 `baseId` 为 `string`，`getBaseProviderId()` 返回 `string | null`，因为动态扩展、别名和变体不限于静态 core `RegisteredProviderId` 联合。动态调用应保留字符串；只接受 core ID 的调用方需要先按 core 集合收窄，再索引 core settings 或调用对应 API。
 
 #### 基本用法示例
 

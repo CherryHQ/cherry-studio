@@ -238,7 +238,6 @@ async function* mergeNewestFirst(
 function warnUnreadableChatSource(
   warnings: Set<DiagnosticWarning>,
   source: 'normal-chat' | 'agent-session',
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Normal-chat and agent-session collection catches may fail with any value; report only its Error name/type and retain the unreadable-source warning.
   error: unknown
 ): void {
   warnings.add('source_unreadable')

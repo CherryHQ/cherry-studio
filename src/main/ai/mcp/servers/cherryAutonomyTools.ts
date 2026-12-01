@@ -924,7 +924,6 @@ async function sendNotification(ctx: AutonomyToolsContext, args: NotifyInput): P
   let filesSent = 0
   const errors: string[] = []
 
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Channel adapters can reject arbitrary values; retain the raw failure in logs and safely summarize each independent notification attempt.
   const recordError = (adapter: ChannelAdapter, chatId: string, what: string, err: unknown) => {
     const errMsg = getErrorMessage(err, 'Unknown channel failure')
     errors.push(`${adapter.channelId}/${chatId} (${what}): ${errMsg}`)

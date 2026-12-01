@@ -188,6 +188,7 @@ export function getAgentSessionRuntimeReply<TTurn, TPendingTurn>(
 
   if (execution.reply.turn === turn) return execution.reply
   if (execution.kind === 'run-handoff' && execution.source.turn === turn) return execution.source
+
   if (execution.kind === 'autonomous-turn' && execution.deferred?.turn === turn) return execution.deferred
 
   return undefined
@@ -245,6 +246,7 @@ function advance<TTurn, TPendingTurn>(
   let target: AgentSessionRuntimeLaunchTarget<TTurn> | undefined
   if (execution.kind === 'idle' && state.queue.length && !isAgentSessionRuntimeStopping(state))
     target = { kind: 'queued-turn' }
+
   if (
     execution.kind === 'turn' ||
     (execution.kind === 'autonomous-turn' &&
@@ -305,6 +307,7 @@ function reduce<TTurn, TPendingTurn>(
         return invalid(state, event)
       const successor =
         execution.kind === 'autonomous-turn' && execution.deferred ? execution.deferred : reply(event.turn)
+
       if (execution.kind === 'idle')
         return { state: { ...state, execution: { kind: 'turn', reply: successor } }, effects: [] }
       const source = execution.reply
@@ -347,6 +350,7 @@ function reduce<TTurn, TPendingTurn>(
     case 'autonomous-turn-started': {
       if (execution.kind === 'autonomous-turn') return { state, effects: [] }
       if (execution.kind === 'run-handoff') return invalid(state, event)
+
       const deferred =
         event.deferCurrentTurn && execution.kind === 'turn'
           ? execution.reply.delivery.kind === 'awaiting-persistence'
@@ -592,6 +596,7 @@ function reduce<TTurn, TPendingTurn>(
         const occupancy = { ...connection.occupancy }
         if (event.active) occupancy[key] = true
         else delete occupancy[key]
+
         return { state: { ...state, connection: { ...connection, occupancy } }, effects: [] }
       }
 

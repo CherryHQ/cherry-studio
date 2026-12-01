@@ -36,7 +36,7 @@ export function firstApiKey(keys: ApiKeyEntry[] | undefined): string {
   return keys?.find((k) => k.isEnabled)?.key ?? ''
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters, quality/no-unsafe-dictionary-type -- JSON, TOML and user-edited sections share this container check; foreign field values remain unvalidated.
+// oxlint-disable-next-line quality/no-unsafe-dictionary-type -- JSON, TOML and user-edited sections share this container check; foreign field values remain unvalidated.
 export function asRecord(value: unknown): Record<string, unknown> {
   // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- SAFETY: Only the object container is checked; callers validate consumed fields or retain their parser-owned value contract.
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
@@ -48,7 +48,6 @@ export function omitKeysByPrefix<T>(record: Record<string, T>, prefix: string): 
 }
 
 /** True when a model entry was injected by Cherry Studio (its `envKey` starts with `CHERRY_`). */
-// oxlint-disable-next-line quality/no-unknown-parameters -- Existing CLI model arrays contain user-authored entries; check a string envKey before deciding which Cherry-managed entries may be replaced.
 export function isCherryManagedModel(item: unknown): boolean {
   return Boolean(
     item &&
@@ -84,12 +83,10 @@ export function dropSecurityAuthSelectedTypeIfEmpty(target: Record<string, unkno
   else target.security = security
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- CLI env, model and provider fields come from user-edited config; only nonblank strings may become normalized settings.
 export function stringValue(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- CLI numeric fields come from user-edited config; reject non-numbers and nonfinite values before producing typed settings.
 export function numberValue(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }

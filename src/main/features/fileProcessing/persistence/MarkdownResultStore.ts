@@ -110,7 +110,6 @@ function getMarkdownPersistenceLogContext(options: { jobId: string; result: Mark
   return context
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Download and persistence failures are untyped; logging must redact remote download details without replacing the original rejection.
 function getSafeMarkdownPersistenceErrorForLog(error: unknown): Error {
   try {
     if (!(error instanceof Error)) return new Error(String(error))

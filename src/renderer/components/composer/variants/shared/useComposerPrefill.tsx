@@ -80,9 +80,8 @@ export function useComposerPrefill(
       pendingPrefills.delete(topicId)
       void prefill(pending)
     }
-    return EventEmitter.on(EVENT_NAMES.PREFILL_COMPOSER, (payload) => {
-      const request = payload as { topicId?: string; text?: string } | undefined
-      if (typeof request?.text !== 'string' || request.topicId !== topicId) return
+    return EventEmitter.on(EVENT_NAMES.PREFILL_COMPOSER, (request) => {
+      if (request.topicId !== topicId) return
       pendingPrefills.delete(topicId)
       void prefill(request.text)
     })

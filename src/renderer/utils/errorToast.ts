@@ -35,7 +35,6 @@ export const errorToastPresentations: Record<ErrorCategory, ErrorToastPresentati
   unknown: { type: 'error' }
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Caught provider/retry failures have heterogeneous metadata; normalize display fields while retaining classification facts.
 export function serializeToastError(error: unknown): SerializedError {
   try {
     const detail = aiErrorDetail(error)

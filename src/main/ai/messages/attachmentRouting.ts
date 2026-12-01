@@ -105,7 +105,7 @@ function uniqueHandle(base: string, used: Set<string>): string {
  * a **unique** model-facing `handle` (normalized + deduped) plus the original
  * `displayName`, so `read_file` can resolve a handle unambiguously.
  */
-export function collectFileAttachments(messages: UIMessage[] | undefined): FileAttachmentRef[] {
+export function collectFileAttachments(messages: readonly Pick<UIMessage, 'parts'>[] | undefined): FileAttachmentRef[] {
   const refs: FileAttachmentRef[] = []
   const used = new Set<string>()
 
@@ -356,7 +356,7 @@ async function prepareChatMessage<T extends UIMessage>(
       if (ctx.signal?.aborted || isAbortError(error)) throw error
 
       if (error instanceof NonVisionImageOcrError) throw error
-      logger.error('Failed to prepare attached file', error as Error, { messageId: message.id, displayName })
+      logger.error('Failed to prepare attached file', error, { messageId: message.id, displayName })
       kept.push(noteOf(handle))
     }
   }

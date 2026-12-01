@@ -37,7 +37,6 @@ export interface ReorderableListProps<T> {
     scrollableAncestor?: boolean
   }
   onDragStateChange?: (dragging: boolean) => void
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Consumer reorder callbacks may throw or reject with any value; preserve that value for the host's failure handler.
   onReorderError?: (error: unknown) => void
 }
 

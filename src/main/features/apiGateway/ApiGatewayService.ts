@@ -145,11 +145,10 @@ export class ApiGatewayService extends BaseService implements Activatable {
       const { port } = this.getCurrentConfig()
       const endpoint = { host: this.listeningHost(), port }
       this.apiGateway = new ApiGateway(endpoint)
-      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Promise rejection may contain any JavaScript value; the bind-error classifier owns narrowing and other values must propagate unchanged.
       await this.apiGateway.start().catch((error: unknown) => {
         const mapped = mapGatewayBindError(error, endpoint, 'public')
 
-        if (mapped !== error) logger.error('Public API gateway listen failed', error as Error)
+        if (mapped !== error) logger.error('Public API gateway listen failed', error)
         throw mapped
       })
       this.publishRunningState(true)
@@ -216,7 +215,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
       cache.setShared('feature.api_gateway.running', running)
       cache.setShared('feature.api_gateway.lan_running', remoteReady)
     } catch (error) {
-      logger.warn('Failed to publish API gateway running state', error as Error)
+      logger.warn('Failed to publish API gateway running state', error)
     }
   }
 
@@ -487,7 +486,6 @@ export class ApiGatewayService extends BaseService implements Activatable {
   }
 
   private async ensureInternalListener(): Promise<string> {
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Promise rejection may contain any JavaScript value; the bind-error classifier owns narrowing and other values must propagate unchanged.
     this.internalGateway ??= this.startInternalGateway().catch((error: unknown) => {
       this.internalGateway = null
       throw error
@@ -514,11 +512,10 @@ export class ApiGatewayService extends BaseService implements Activatable {
         return candidate
       },
       { retries: 2, shouldRetry: isGatewayBindPermissionError }
-      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Promise rejection may contain any JavaScript value; the bind-error classifier owns narrowing and other values must propagate unchanged.
     ).catch((error: unknown) => {
       const mapped = mapGatewayBindError(error, endpoint, 'internal')
 
-      if (mapped !== error) logger.error('Internal API gateway listen failed', error as Error)
+      if (mapped !== error) logger.error('Internal API gateway listen failed', error)
       throw mapped
     })
 

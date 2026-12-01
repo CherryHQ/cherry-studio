@@ -67,7 +67,6 @@ export function stripArkUnsupportedIncludes(body: BodyInit | null | undefined): 
     if (!Array.isArray(json.include)) return body
 
     const include = json.include.filter(
-      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- The parsed request array is unvalidated; remove only recognized string includes and preserve other entries.
       (entry: unknown) => typeof entry !== 'string' || !ARK_UNSUPPORTED_INCLUDES.has(entry)
     )
 

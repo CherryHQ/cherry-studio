@@ -59,7 +59,7 @@ const OvmsSettings: FC = () => {
 
       const match = errMsg.match(/code (\d+)/)
       const code = match ? match[1] : 'unknown'
-      const errorMsg = code in errCodeMsg ? (errCodeMsg[code as keyof typeof errCodeMsg] ?? errMsg) : errMsg
+      const errorMsg = Object.entries(errCodeMsg).find(([errorCode]) => errorCode === code)?.[1] ?? errMsg
 
       toast.error(t('ovms.failed.install') + errorMsg)
       setIsInstallingOvms(false)

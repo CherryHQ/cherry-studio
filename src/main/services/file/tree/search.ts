@@ -223,7 +223,7 @@ async function searchDirectories(
       }
     }
   } catch (error) {
-    logger.warn(`Failed to search directories in: ${resolvedPath}`, error as Error)
+    logger.warn(`Failed to search directories in: ${resolvedPath}`, error)
 
     if (currentDepth === 0) throw error
   }
@@ -453,7 +453,7 @@ export async function listDirectory(
   const resolvedPath = path.resolve(dirPath)
 
   const stat = await fs.promises.stat(resolvedPath).catch((error) => {
-    logger.error(`Failed to access directory: ${resolvedPath}`, error as Error)
+    logger.error(`Failed to access directory: ${resolvedPath}`, error)
     throw error
   })
 
@@ -485,6 +485,7 @@ export async function listDirectoryEntries(
       try {
         const stat = await fs.promises.stat(entryPath)
 
+        // SAFETY: Listing paths are resolved or joined against the absolute root; a successful stat also excludes NUL bytes.
         return { path: entryPath as AbsoluteFilePath, isDirectory: stat.isDirectory() }
       } catch {
         // Entry vanished between listing and stat — drop it (matches the

@@ -116,12 +116,14 @@ export class ProviderRegistryUpdaterService extends BaseService {
         return
       }
 
+      // SAFETY: fetchAndValidate returns only after staging every REMOTE_REGISTRY_FILES entry;
+      // any download, schema, or manifest-digest failure discards the entire set.
       const files = Object.fromEntries(staged.map((s) => [s.file, s.body])) as Record<RemoteRegistryFileName, string>
       await writeProviderRegistrySnapshot(files, manifestBody)
       notifyDataApiDataChange(REGISTRY_DATA_CHANGE_EFFECTS)
       logger.info(`registry update: applied ${staged.map((s) => `${s.file}@${s.version}`).join(', ')}`)
     } catch (error) {
-      logger.warn('registry update: cycle failed', error as Error)
+      logger.warn('registry update: cycle failed', error)
     }
   }
 
@@ -150,7 +152,7 @@ export class ProviderRegistryUpdaterService extends BaseService {
 
         return await response.text()
       } catch (error) {
-        logger.warn(`registry update: fetch failed for ${name}, skipping cycle`, error as Error)
+        logger.warn(`registry update: fetch failed for ${name}, skipping cycle`, error)
 
         return null
       }
@@ -195,7 +197,7 @@ export class ProviderRegistryUpdaterService extends BaseService {
       try {
         version = this.parseVersion(file, body)
       } catch (error) {
-        logger.warn(`registry update: ${file} failed validation, keeping current data`, error as Error)
+        logger.warn(`registry update: ${file} failed validation, keeping current data`, error)
 
         return null
       }

@@ -6,6 +6,7 @@ sources:
   - src/main/core/preboot/legacyUpgradeGate.ts
   - src/main/data/failureFacts.ts
   - src/main/services/file/failureFacts.ts
+  - src/main/utils/error.ts
   - src/main/services/file/FileEditService.ts
   - src/main/services/file/system.ts
   - src/main/services/file/internal/content
@@ -17,6 +18,7 @@ sources:
   - src/main/services/errorReporting/ErrorReportingService.ts
   - src/renderer/services/sentry.ts
   - src/shared/utils/sentry.ts
+  - src/shared/utils/logSerialization.ts
   - src/main/ai/errorReporting.ts
   - src/main/ai/runtime/aiSdk/failureFacts.ts
   - src/main/ai/utils/customFetch.ts
@@ -34,6 +36,10 @@ CherryStudio uses a unified logging service to print and record logs. **Unless t
 Production Sentry uploads require data collection to be enabled and the current
 privacy policy to be accepted. Disabling collection blocks outbound reporting;
 local logging continues.
+
+Error-event sanitization removes sensitive fields and redacts credentials in
+free-text diagnostics. Processing metadata remains available to the SDK, which
+excludes it from the error-event payload before transport.
 
 The main-process SDK initializes during preboot in `sentry.ts`, so automatic
 exception capture is installed before lifecycle services start. Reporting stays
@@ -133,6 +139,14 @@ unexpected faults are recorded. Entry reads and conditional writes classify with
 the resolved entry origin; rename collisions retain `EEXIST`. Copy distinguishes
 a missing or unreadable managed source from an external destination failure;
 source probes that cannot establish readability retain managed-file reporting.
+
+File classification checks cancellation first, then reads a string code against explicit domain
+and filesystem lists. Readable virtual fields and callable failures follow the same code policy.
+Unknown or unreadable diagnostics produce the fixed `file_operation_failed` reason without copying
+their message, path, or unknown code. TypeError, ReferenceError, and SyntaxError identities from the
+current realm remain defects; an unreadable prototype cannot prove that identity and stays unknown.
+Both defects and unknown failures remain eligible for reporting.
+
 File editing classifies original filesystem errors and domain `FILE_EDIT_*`
 codes in `FileEditService`; IPC normalization retains that classification's
 reporting ownership. Each lease retains whether its target is an external file
@@ -250,7 +264,11 @@ const logger = loggerService.withContext('moduleName', CONTEXT)
 In your code, you can call `logger` at any time to record logs. The supported levels are: `error`, `warn`, `info`, `verbose`, `debug`, and `silly`.
 For the meaning of each level, please refer to the subsequent sections.
 
-Logging methods take a string message followed by optional `Error` and/or object context values (using `logger.LEVEL` as an example):
+Logging methods take a string message followed by optional values. Main-process
+`error` and `warn`, and the first diagnostic argument of their renderer counterparts,
+accept arbitrary thrown values directly. Native `Error` instances retain their
+identity for report deduplication. Other arguments and levels accept `Error` or
+object context values (using `logger.LEVEL` as an example):
 
 ```typescript
 logger.LEVEL(message)
@@ -260,17 +278,27 @@ logger.LEVEL(message, error, CONTEXT)
 logger.LEVEL(message, CONTEXT, MORE_CONTEXT)
 ```
 
-| Parameter | Type     | Description                                                                                                                                                                                                                                                                                                                   |
-| --------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `message` | `string` | Required. This is the core field of the log, containing the main content to be recorded.                                                                                                                                                                                                                                      |
-| `CONTEXT` | `object` | Optional. Additional information to be recorded in the log file. It is recommended to use the `{ key: value, ...}` format.                                                                                                                                                                                                    |
-| `error`   | `Error`  | Optional. The error stack trace will also be printed.<br />Note that the `error` caught by `catch(error)` is of the `unknown` type. According to TypeScript best practices, you should first use `instanceof` for type checking. If you are certain it is an `Error` type, you can also use a type assertion like `as Error`. |
+| Parameter | Type | Description |
+| --------- | ---- | ----------- |
+| `message` | `string` | Required message describing the operation. |
+| `CONTEXT` | `object` | Optional structured information recorded in the log file. |
+| `error` | `unknown` | Original caught value. The renderer projects it before IPC and retains the original Error for console output and error observers. |
 
 Inside structured context written to JSON file logs, `undefined` and non-finite
 numbers become `null`; `bigint`, function, and symbol values become `<redacted>`.
 Circular references and excessive nesting use `[Circular]` and `[Truncated]` placeholders.
 Unreadable error fields or context values, including throwing getters, are replaced
 with redacted placeholders so JSON file logging can retain the operation record.
+
+Renderer data and source context are projected independently before IPC. Top-level
+Errors retain the existing `name/errorMessage/stack/code` wire fields and optional
+reporting-ownership marker; their text is redacted and bounded. Ordinary metadata
+strings are retained. Error objects share the same five-level nesting limit as
+other objects, and repeated projection preserves the result. Literal
+prototype-named keys remain own data properties through file output.
+
+IPC send failures do not replace the original operation failure or block the
+renderer Error observer. Logs are not retried through the same logger.
 
 #### Recording non-`object` type context information
 

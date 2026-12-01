@@ -258,16 +258,18 @@ export function PermissionModeSelect({
         value={value}
         onValueChange={(next) => {
           // Radix's hidden native select can briefly emit an empty value while its dynamic options change.
-          if (!next) return
+          const nextCard = cards.find((card) => card.mode === next)
 
-          if (next === 'bypassPermissions' && value !== 'bypassPermissions') {
+          if (!nextCard) return
+
+          if (nextCard.mode === 'bypassPermissions' && value !== 'bypassPermissions') {
             setFullAccessPending(true)
 
             return
           }
 
           setFullAccessPending(false)
-          onValueChange(next as PermissionMode)
+          onValueChange(nextCard.mode)
         }}>
         {standalone ? trigger : <FormControl>{trigger}</FormControl>}
         <SelectContent portalContainer={portalContainer} className={compact ? undefined : 'min-w-[360px]'}>

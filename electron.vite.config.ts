@@ -7,7 +7,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import react from '@vitejs/plugin-react'
 import { CodeInspectorPlugin } from 'code-inspector-plugin'
-import { defineConfig } from 'electron-vite'
+import type { UserConfig } from 'electron-vite'
 import { visualizer } from 'rollup-plugin-visualizer'
 import type { Plugin } from 'vite'
 import { parse } from 'yaml'
@@ -31,17 +31,15 @@ const { buildExternalApp, sourceFiles: externalAppSources } = createRequire(impo
   './native/external-app/build.cjs'
 )
 
-type ElectronBuilderConfig = {
-  releaseInfo?: {
-    releaseNotes?: unknown
-  }
-}
+const electronBuilderConfig: unknown = parse(readFileSync(resolve(__dirname, 'electron-builder.yml'), 'utf8'))
 
-const electronBuilderConfig = parse(
-  readFileSync(resolve(__dirname, 'electron-builder.yml'), 'utf8')
-) as ElectronBuilderConfig
+const releaseInfo =
+  electronBuilderConfig && typeof electronBuilderConfig === 'object' && 'releaseInfo' in electronBuilderConfig
+    ? electronBuilderConfig.releaseInfo
+    : undefined
 
-const bundledReleaseNotes = electronBuilderConfig.releaseInfo?.releaseNotes
+const bundledReleaseNotes =
+  releaseInfo && typeof releaseInfo === 'object' && 'releaseNotes' in releaseInfo ? releaseInfo.releaseNotes : undefined
 
 const bundledReleaseHistory = parseReleaseHistory(
   readFileSync(resolve(__dirname, 'resources/cherry-studio/release-history.json'), 'utf8')
@@ -76,7 +74,9 @@ export function resolveSentryBuildSettings(env: NodeJS.ProcessEnv) {
 export function resolveRendererEdition(value: string | undefined): AppEdition {
   const edition = value?.trim().toLowerCase() || 'global'
 
-  if (APP_EDITIONS.includes(edition as AppEdition)) return edition as AppEdition
+  const matchedEdition = APP_EDITIONS.find((candidate) => candidate === edition)
+
+  if (matchedEdition !== undefined) return matchedEdition
   throw new Error(`Unsupported renderer edition: ${edition}`)
 }
 
@@ -200,7 +200,7 @@ export const mainResolveAlias = {
   '@test-helpers': resolve('tests/helpers')
 }
 
-export default defineConfig({
+export default {
   main: {
     define: {
       __APP_EDITION__: JSON.stringify(rendererEdition),
@@ -422,4 +422,4 @@ export default defineConfig({
       }
     }
   }
-})
+} satisfies UserConfig

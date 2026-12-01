@@ -2,7 +2,7 @@ import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
-import type { MouseEvent, ReactElement, ReactNode, RefObject } from 'react'
+import type { MouseEvent, ReactElement, ReactNode } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -162,7 +162,7 @@ function MenuBarExportHarness({
           forceVisible
           isAssistantMessage
           isProcessing={false}
-          messageContainerRef={{ current: null } as unknown as RefObject<HTMLDivElement>}
+          messageContainerRef={{ current: null }}
         />
       </MessageListProvider>
     </I18nextProvider>

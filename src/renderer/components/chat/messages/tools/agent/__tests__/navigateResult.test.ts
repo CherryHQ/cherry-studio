@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { buildToolResponseFromPart } from '../../toolResponse'
+import { buildToolResponseFromPart, type ToolResponseLike } from '../../toolResponse'
 import { getAgentNavigateResult, isAgentNavigateResultPart } from '../navigateResult'
 
 const input = { path: '/settings/provider', query: { id: 'provider-1' } }
@@ -13,19 +12,25 @@ const tool = {
   type: 'mcp' as const,
   serverId: 'assistant',
   serverName: 'assistant',
-  name: 'navigate'
+  name: 'navigate',
+  inputSchema: { type: 'object' as const }
 }
-function response(overrides: Partial<NormalToolResponse> = {}): NormalToolResponse {
-  return {
+function response(overrides: Partial<Omit<ToolResponseLike, 'toolCallId'>> = {}): ToolResponseLike {
+  const { tool: selectedTool = tool, ...fields } = overrides
+  const common = {
     id: 'navigate-1',
     toolCallId: 'navigate-1',
-    tool,
     status: 'done',
     arguments: input,
     response: output,
-    ...overrides
-  }
+    ...fields
+  } satisfies Omit<ToolResponseLike, 'tool'>
+
+  if (selectedTool.type === 'mcp') return { ...common, tool: selectedTool }
+
+  return { ...common, tool: selectedTool }
 }
+
 function part(overrides: Record<string, unknown> = {}): CherryMessagePart {
   return {
     type: 'dynamic-tool',
@@ -66,6 +71,29 @@ describe('Agent navigate success contract', () => {
       input: { path: '/app/agents', query: {} },
       output
     })
+  })
+
+  it('preserves literal query keys in the validated navigation target', () => {
+    const query = Object.freeze(JSON.parse('{"id":"provider-1","__proto__":"literal"}'))
+
+    expect(getAgentNavigateResult(response({ arguments: { path: '/settings/provider', query } }))).toEqual({
+      input: { path: '/settings/provider', query: JSON.parse('{"id":"provider-1","__proto__":"literal"}') },
+      output
+    })
+  })
+
+  it('returns checked query values instead of retaining an unvalidated accessor', () => {
+    let reads = 0
+    const query = {
+      get id() {
+        reads += 1
+        return reads === 1 ? 'provider-1' : 42
+      }
+    }
+    const result = getAgentNavigateResult(response({ arguments: { path: '/settings/provider', query } }))
+
+    expect(result).toEqual({ input, output })
+    expect(result?.input.query?.id).toBe('provider-1')
   })
 
   it.each([
@@ -121,9 +149,7 @@ describe('Agent navigate success contract', () => {
     { path: '/settings/provider', query: 'id=provider-1' },
     { path: '/settings/provider', query: undefined }
   ])('rejects incomplete or lossy arguments %j', (argumentsValue) => {
-    expect(
-      getAgentNavigateResult(response({ arguments: argumentsValue as NormalToolResponse['arguments'] }))
-    ).toBeUndefined()
+    expect(getAgentNavigateResult(response({ arguments: argumentsValue }))).toBeUndefined()
     expectRejected(part({ input: argumentsValue }))
   })
 

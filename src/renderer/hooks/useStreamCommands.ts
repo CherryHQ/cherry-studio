@@ -5,6 +5,8 @@ import { ipcApi } from '@renderer/ipc'
 import { messageProjectionService, streamDispatchService } from '@renderer/services/aiTransport'
 import type { AiChatRequestBody, AiStreamOpenRequest } from '@shared/ai/transport'
 
+export type StreamCommandRequestOptions = Omit<ChatRequestOptions, 'body'> & { body?: Partial<AiChatRequestBody> }
+
 export function useStreamCommands(topicId: string, onError?: (error: Error) => void) {
   const errorHandler = useRef(onError)
   errorHandler.current = onError
@@ -56,13 +58,14 @@ export function useStreamCommands(topicId: string, onError?: (error: Error) => v
   )
 
   const sendMessage = useCallback(
-    async (message?: { text: string; files?: FileUIPart[] }, options?: ChatRequestOptions) => {
-      const body = (options?.body ?? {}) as Partial<AiChatRequestBody>
+    async (message?: { text: string; files?: FileUIPart[] }, options?: StreamCommandRequestOptions) => {
+      const body = options?.body ?? {}
 
       const parts = body.userMessageParts ?? [
         ...(message?.files ?? []),
         ...(message ? [{ type: 'text' as const, text: message.text }] : [])
       ]
+
       const request: AiStreamOpenRequest = {
         trigger: 'submit-message',
         topicId,
@@ -74,6 +77,7 @@ export function useStreamCommands(topicId: string, onError?: (error: Error) => v
       }
 
       if (body.fastMode) request.fastMode = true
+
       if (body.followUp) request.followUp = true
       await dispatch(request)
     },
@@ -81,8 +85,8 @@ export function useStreamCommands(topicId: string, onError?: (error: Error) => v
   )
 
   const regenerate = useCallback(
-    async (options?: ChatRequestOptions) => {
-      const body = (options?.body ?? {}) as Partial<AiChatRequestBody>
+    async (options?: StreamCommandRequestOptions) => {
+      const body = options?.body ?? {}
 
       const request: AiStreamOpenRequest = {
         trigger: 'regenerate-message',

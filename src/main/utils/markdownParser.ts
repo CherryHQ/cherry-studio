@@ -31,7 +31,9 @@ const YAML_PARSE_OPTIONS = { schema: 'failsafe' as const }
 function parseFrontmatterYaml(block: string): object {
   // gray-matter's delimiter slice leaves a bare terminal CR in CRLF files,
   // which YAML rejects after a quoted or flow scalar.
-  return parse(block.replace(/\r\n?/g, '\n'), YAML_PARSE_OPTIONS) as object
+  const parsed: unknown = parse(block.replace(/\r\n?/g, '\n'), YAML_PARSE_OPTIONS)
+
+  return typeof parsed === 'object' && parsed !== null ? parsed : {}
 }
 
 const FRONTMATTER_OPTIONS = {
@@ -100,7 +102,6 @@ type FrontmatterContext = {
 
 const isString = (value: unknown): value is string => typeof value === 'string'
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- YAML and recovered frontmatter fields can be scalars or mixed arrays; preserve only strings, including the supported comma-separated form.
 function toStringArray(value: unknown): string[] | undefined {
   if (Array.isArray(value)) {
     return value.filter(isString)
@@ -116,7 +117,6 @@ function toStringArray(value: unknown): string[] | undefined {
   return undefined
 }
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Raw frontmatter metadata is not a typed plugin field; accept strings without coercing mappings, numbers or booleans into user-facing metadata.
 function toString(value: unknown): string | undefined {
   return isString(value) ? value : undefined
 }
@@ -433,12 +433,17 @@ export async function parseSkillMetadata(
   const description = rawDescription && rawDescription.trim() ? rawDescription.trim() : undefined
 
   // Validate version and author
-  const nestedMetadata =
-    typeof data.metadata === 'object' && data.metadata !== null && !Array.isArray(data.metadata)
-      ? (data.metadata as Record<string, unknown>) // oxlint-disable-line quality/no-unsafe-dictionary-type -- Nested YAML/JSON metadata is unvalidated; version is checked as a string.
-      : undefined
+  const nestedMetadata = data.metadata
 
-  const version = toString(data.version) ?? toString(nestedMetadata?.version)
+  const version =
+    toString(data.version) ??
+    (typeof nestedMetadata === 'object' &&
+    nestedMetadata !== null &&
+    !Array.isArray(nestedMetadata) &&
+    'version' in nestedMetadata
+      ? toString(nestedMetadata.version)
+      : undefined)
+
   const author = toString(data.author)
 
   logger.debug('Successfully parsed skill metadata', {

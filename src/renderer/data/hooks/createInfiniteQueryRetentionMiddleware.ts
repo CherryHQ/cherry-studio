@@ -1,12 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 import { type Key, type Middleware, unstable_serialize, useSWRConfig } from 'swr'
-import {
-  type SWRInfiniteConfiguration,
-  type SWRInfiniteKeyLoader,
-  unstable_serialize as serializeInfiniteKey
-} from 'swr/infinite'
-
-import type { CursorPaginationResponse } from '@shared/data/api/types'
+import { type SWRInfiniteKeyLoader, unstable_serialize as serializeInfiniteKey } from 'swr/infinite'
 
 import { InfiniteQueryCacheManager, type InfiniteQueryRetentionOptions } from '../InfiniteQueryCacheManager'
 
@@ -20,7 +14,8 @@ export function createInfiniteQueryRetentionMiddleware(options: InfiniteQueryRet
   return (useSWRNext) => {
     return function useInfiniteQueryRetention(key, fetcher, config) {
       const { cache } = useSWRConfig()
-      const getKey = typeof key === 'function' ? (key as SWRInfiniteKeyLoader) : undefined
+      // SAFETY: useConversationHistoryQuery installs this middleware on SWR infinite, whose loader signature is erased by Middleware.
+      const getKey = typeof key === 'function' ? (key as SWRInfiniteKeyLoader<unknown>) : undefined
       const getKeyRef = useRef(getKey)
       getKeyRef.current = getKey
       let enabled = false
@@ -38,11 +33,11 @@ export function createInfiniteQueryRetentionMiddleware(options: InfiniteQueryRet
 
       const managedFetcher =
         enabled && fetcher
-          ? (...args: unknown[]) => {
-              const finishRequest = manager.beginRequest(cache, infiniteKey, unstable_serialize(args[0] as Key))
+          ? (pageKey: Key) => {
+              const finishRequest = manager.beginRequest(cache, infiniteKey, unstable_serialize(pageKey))
 
               try {
-                return Promise.resolve(fetcher(...args)).then(
+                return Promise.resolve(fetcher(pageKey)).then(
                   (result) => {
                     finishRequest()
 
@@ -61,8 +56,9 @@ export function createInfiniteQueryRetentionMiddleware(options: InfiniteQueryRet
           : fetcher
 
       const result = useSWRNext(key, managedFetcher, config)
-      const pages = result.data as CursorPaginationResponse<unknown>[] | undefined
-      const isParallel = (config as SWRInfiniteConfiguration).parallel === true
+      const pages = result.data as readonly unknown[] | undefined
+      const infiniteConfig: typeof config & { parallel?: unknown } = config
+      const isParallel = infiniteConfig.parallel === true
 
       useLayoutEffect(() => {
         if (!enabled) return
@@ -76,10 +72,9 @@ export function createInfiniteQueryRetentionMiddleware(options: InfiniteQueryRet
         if (!enabled || !currentGetKey || !pages?.length) return
 
         const pageKeys: string[] = []
-        let previousPage: CursorPaginationResponse<unknown> | null = null
 
         for (let pageIndex = 0; pageIndex < pages.length; pageIndex += 1) {
-          const pageKey = currentGetKey(pageIndex, isParallel ? null : previousPage)
+          const pageKey = currentGetKey(pageIndex, isParallel || pageIndex === 0 ? null : pages[pageIndex - 1])
 
           if (!pageKey) break
 
@@ -88,7 +83,6 @@ export function createInfiniteQueryRetentionMiddleware(options: InfiniteQueryRet
           if (cache.get(serializedPageKey) === undefined) return
 
           pageKeys.push(serializedPageKey)
-          previousPage = pages[pageIndex]
         }
 
         if (pageKeys.length === pages.length) {

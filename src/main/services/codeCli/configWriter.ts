@@ -5,6 +5,7 @@ import { application } from '@application'
 import { gooseConfigDirectory } from '@cherrystudio/agent-runtime-goose-acp'
 import { loggerService } from '@logger'
 import { mergeEnvironment } from '@main/utils/env'
+import { getErrorCode } from '@main/utils/error'
 import { atomicWriteFile, ensureDir, read, realpath, remove } from '@main/utils/file'
 import { getRawShellEnv } from '@main/utils/shellEnv'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
@@ -159,7 +160,7 @@ async function readOrNull(absPath: AbsoluteFilePath): Promise<string | null> {
   try {
     return await read(absPath)
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    if (getErrorCode(err) === 'ENOENT') return null
     throw err
   }
 }
@@ -257,12 +258,11 @@ export async function writeCliConfigFiles<T = void>(
     for (const snapshot of snapshots.slice().reverse()) {
       if (snapshot.existed) {
         await atomicWriteFile(snapshot.absPath, snapshot.previousContent, { mode: CLI_CONFIG_FILE_MODE }).catch(
-          (rollbackError) =>
-            logger.error(`Failed to roll back ${snapshot.absPath} after write failure`, rollbackError as Error)
+          (rollbackError) => logger.error(`Failed to roll back ${snapshot.absPath} after write failure`, rollbackError)
         )
       } else {
         await remove(snapshot.absPath).catch((rollbackError) =>
-          logger.error(`Failed to delete ${snapshot.absPath} during rollback`, rollbackError as Error)
+          logger.error(`Failed to delete ${snapshot.absPath} during rollback`, rollbackError)
         )
       }
     }

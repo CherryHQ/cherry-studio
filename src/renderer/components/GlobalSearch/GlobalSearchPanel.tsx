@@ -35,6 +35,12 @@ import { mapApiTopicToRendererTopic } from '@renderer/hooks/useTopic'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { emitResourceListReveal } from '@renderer/services/resourceListRevealEvents'
 import { toast } from '@renderer/services/toast'
+import type {
+  GlobalSearchAgentSessionMessageSelectionPayload,
+  GlobalSearchAgentSessionSelectionPayload,
+  GlobalSearchTopicMessageSelectionPayload,
+  GlobalSearchTopicSelectionPayload
+} from '@renderer/types/globalSearch'
 import { cn } from '@renderer/utils/style'
 import type { EntitySearchItem } from '@shared/data/api/schemas/search'
 import type { GlobalSearchRecentEntry } from '@shared/data/cache/cacheValueTypes'
@@ -64,12 +70,6 @@ import {
   GlobalSearchRow,
   GlobalSearchState
 } from './GlobalSearchResults'
-import type {
-  GlobalSearchAgentSessionMessageSelectionPayload,
-  GlobalSearchAgentSessionSelectionPayload,
-  GlobalSearchTopicMessageSelectionPayload,
-  GlobalSearchTopicSelectionPayload
-} from './globalSearchSelectionEvents'
 import {
   getGlobalSearchFooterItemId,
   getGlobalSearchOptionDomId,
@@ -229,7 +229,6 @@ function getOpenItemLogContext(item: GlobalSearchKeyboardItem) {
   }
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- DataApi and navigation may reject with arbitrary values; preserve the original failure alongside the selected target context.
 function logOpenFailure(error: unknown, context: NonNullable<Parameters<typeof logger.withContext>[1]>) {
   logger.error('Failed to open global search result', error instanceof Error ? error : { error }, context)
 }
@@ -299,11 +298,12 @@ function TimeFilterDropdown({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="z-[90] min-w-[132px] rounded-[10px] p-1">
-        <DropdownMenuRadioGroup value={timeFilter} onValueChange={(value) => onSelect(value as GlobalSearchTimeFilter)}>
+        <DropdownMenuRadioGroup value={timeFilter}>
           {TIME_FILTERS.map((filterOption) => (
             <DropdownMenuRadioItem
               key={filterOption}
               value={filterOption}
+              onSelect={() => onSelect(filterOption)}
               className="h-8 rounded-[7px] font-medium text-xs data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground">
               {t(getTimeFilterLabelKey(filterOption))}
             </DropdownMenuRadioItem>
@@ -455,7 +455,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
             entry.kind === 'topic' ? `/topics/${entry.topicId}` : `/agent-sessions/${entry.sessionId}`
           )
 
-          const name = (fetched as { name?: string })?.name?.trim()
+          const name = fetched?.name?.trim()
 
           if (name) {
             cacheService.setCasual(recentRefreshCacheKey(refreshKey), true, RECENT_ITEMS_REFRESH_THROTTLE_MS)
@@ -936,12 +936,12 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
             return
           }
 
-          openMessagePanelItem(item as GlobalMessageSearchPanelItem)
+          if (item.kind === 'message' || item.kind === 'more') openMessagePanelItem(item)
 
           return
         }
 
-        void openPanelItem(item as GlobalSearchKeyboardItem)
+        if (item.kind !== 'more' && item.kind !== 'message-load-more') void openPanelItem(item)
       }
     },
     [

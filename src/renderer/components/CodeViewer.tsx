@@ -876,6 +876,17 @@ const CodeViewer = ({
 
   if (!expanded && !capture) blockStyle.height = height
 
+  const scrollerStyle: React.CSSProperties & { '--gutter-width': string; '--line-height': string } = {
+    '--gutter-width': `${gutterDigits}ch`,
+    '--line-height': `${lineHeight}px`,
+    fontSize,
+    paddingBlock: Math.round(fontSize / 2),
+    tabSize: 2,
+    height: expanded || capture ? undefined : height,
+    maxHeight: expanded || capture ? undefined : maxHeight,
+    overflowY: capture ? 'visible' : expanded ? 'hidden' : 'auto'
+  }
+
   return (
     <div
       ref={shikiThemeRef}
@@ -887,18 +898,7 @@ const CodeViewer = ({
         ref={scrollerRef}
         className="shiki-scroller selectable relative block [scrollbar-color:auto] overflow-x-auto rounded-[inherit] pr-0 pl-[1em]"
         onScroll={handleScroll}
-        style={
-          {
-            '--gutter-width': `${gutterDigits}ch`,
-            '--line-height': `${lineHeight}px`,
-            fontSize,
-            paddingBlock: Math.round(fontSize / 2),
-            tabSize: 2,
-            height: expanded || capture ? undefined : height,
-            maxHeight: expanded || capture ? undefined : maxHeight,
-            overflowY: capture ? 'visible' : expanded ? 'hidden' : 'auto'
-          } as React.CSSProperties
-        }>
+        style={scrollerStyle}>
         <div
           ref={listRef}
           className="shiki-list"

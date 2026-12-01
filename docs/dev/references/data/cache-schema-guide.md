@@ -1,8 +1,11 @@
 ---
 description: Adding fixed and template cache keys to the cache schemas - naming rules and fixed/template/casual selection
 sources:
+  - src/main/data/persistCacheSchemas.ts
   - src/shared/data/cache/cacheSchemas.ts
   - src/shared/data/cache/cacheValueTypes.ts
+  - src/shared/data/cache/templateKey.ts
+  - src/shared/data/cache/cacheKey.ts
 ---
 
 # Cache Schema Guide
@@ -32,6 +35,12 @@ Enforced by ESLint rule `data-schema-key/valid-key`. Pattern: `/^[a-z][a-z0-9_]*
 | `entity.cache.${type}_${id}`          | `App.user`                       | No uppercase                |
 
 Template placeholders `${xxx}` are treated as literal segments for the naming check. At runtime, the placeholder **name** is ignored — `${providerId}` and `${foo}` produce identical regex; each placeholder expands to `[\w\-]+` (no dots, no colons, no non-ASCII).
+
+Typed memory/shared cache entries and hooks reject keys that do not match a registered fixed key or a concrete template instance. A template segment must be non-empty ASCII word characters or hyphens; dots, colons, whitespace, non-ASCII characters, and unresolved `${...}` placeholders are invalid. TypeScript's `${string}` expansion is broader than this runtime contract. Use the memory-only casual API for unrelated dynamic keys.
+
+Semantic identifiers are not literal cache segments. Topic status, completion receipts and scroll anchors use `topicStreamStatusCacheKey`, `topicLastSeenCompletionCacheKey` and `topicScrollAnchorCacheKey` from `src/shared/data/cache/cacheKey.ts`. These builders encode the ID's UTF-8 bytes as hexadecimal, so valid Agent topic IDs such as `agent-session:…` remain distinct while satisfying the key grammar. Main publishers and renderer readers use the same builders; the business ID itself is unchanged. Doctor keys reuse the same encoder and retain their existing representation.
+
+Renderer-origin shared messages and initial snapshots drop invalid keys before storing or relaying them. This is key validation; values still follow the existing schema-typed API contract.
 
 ## Choosing Fixed / Template / Casual
 
@@ -105,7 +114,8 @@ The placeholder name is documentation-only. `${topicId}` and `${id}` compile to 
 ## Shared and Persist Variants
 
 - Shared: add to `SharedCacheSchema` / `DefaultSharedCache`. Fixed and template both supported.
-- Persist: add to `RendererPersistCacheSchema` / `DefaultRendererPersistCache`. **Fixed keys only.** Persist values survive restart via localStorage — keep them small and typed.
+- Renderer persist: add to `RendererPersistCacheSchema` / `DefaultRendererPersistCache`. **Fixed keys only.** Values survive restart via localStorage.
+- Main persist: add to `MainPersistCacheSchema` / `DefaultMainPersistCache` and add the corresponding parser to `mainPersistCacheSchema` in `src/main/data/persistCacheSchemas.ts`. Reuse the domain's runtime schema and derive complex value types from it. The parser table checks every registered key and its output type at compile time. Invalid file values fall back per key; a bad dictionary value resets that whole key, not individual entries. Keep both persist tiers small and regenerable.
 
 ## Validation
 

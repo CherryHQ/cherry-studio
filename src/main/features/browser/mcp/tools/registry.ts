@@ -16,7 +16,6 @@ import { handleListWebTools, handleCallWebTool } from './webMcp'
 /* oxlint-disable quality/no-known-value-widening -- Runtime tool names share one callable contract; the server selects an allowed definition and validates its schema before dispatch. */
 export const toolHandlers: Record<
   string,
-  // oxlint-disable-next-line quality/no-unknown-parameters -- This heterogeneous dispatch table cannot correlate a runtime tool name with its schema; each selected handler validates its arguments.
   (controller: BrowserController, args: unknown, signal?: AbortSignal) => Promise<CallToolResult>
 > = {
   open: handleOpen,

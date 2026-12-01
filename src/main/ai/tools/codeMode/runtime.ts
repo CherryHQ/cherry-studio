@@ -19,13 +19,7 @@ export interface ExecResult {
 
 export interface ExecCodeContext<TToolResult> {
   abortSignal?: AbortSignal
-  executeTool(
-    name: string,
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Scripts pass structured-clone values; this worker transport must not claim the selected tool's input schema has run.
-    params: unknown,
-    requestId: string,
-    signal: AbortSignal
-  ): Promise<TToolResult>
+  executeTool(name: string, params: unknown, requestId: string, signal: AbortSignal): Promise<TToolResult>
   onExecutionStarted?: (controls: { pauseTimeout: () => void; resumeTimeout: () => void }) => void
 }
 
@@ -75,7 +69,6 @@ export function runExecCode<TToolResult>(code: string, ctx: ExecCodeContext<TToo
       if (logs.length < MAX_LOGS) logs.push(entry)
     }
 
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- AbortSignal reasons are arbitrary; forward the original value to every child without changing cancellation identity.
     const abortChildren = (reason: unknown) => {
       for (const ac of activeChildAborts) {
         try {
@@ -101,14 +94,13 @@ export function runExecCode<TToolResult>(code: string, ctx: ExecCodeContext<TToo
         try {
           await worker.terminate()
         } catch (err) {
-          logger.warn('failed to terminate exec worker', err as Error)
+          logger.warn('failed to terminate exec worker', err)
         }
       }
 
       resolve(output)
     }
 
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Worker teardown forwards the parent's original abort reason separately from the displayed error text.
     const terminateWithError = async (error: string, childAbortReason: unknown = new Error(error)) => {
       if (finished || terminating) return
       terminating = true
@@ -120,7 +112,7 @@ export function runExecCode<TToolResult>(code: string, ctx: ExecCodeContext<TToo
       try {
         await worker.terminate()
       } catch (err) {
-        logger.warn('failed to terminate exec worker', err as Error)
+        logger.warn('failed to terminate exec worker', err)
       }
 
       await finalize(

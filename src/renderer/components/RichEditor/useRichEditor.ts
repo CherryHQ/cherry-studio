@@ -8,7 +8,7 @@ import { t } from 'i18next'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { loggerService } from '@logger'
-import type { FormattingState } from '@renderer/components/RichEditor/types'
+import type { FormattingState, MathDialogDetail } from '@renderer/components/RichEditor/types'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { toFileUrl } from '@shared/utils/file'
 
@@ -138,7 +138,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
     (
       attrs: { href: string; text: string; title?: string },
       position: DOMRect,
-      _element: HTMLElement,
+      _element: Element,
       linkRange?: { from: number; to: number }
     ) => {
       if (!editable) return
@@ -172,13 +172,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
         onLinkHoverEnd: handleLinkHoverEnd,
         tocScrollParent: scrollParent,
         onTocUpdate: (content) => {
-          const resolveParent = (): HTMLElement | null => {
-            if (!scrollParent) return null
-
-            return typeof scrollParent === 'function' ? (scrollParent as () => HTMLElement)() : scrollParent
-          }
-
-          const parent = resolveParent()
+          const parent = scrollParent?.()
 
           if (!parent) return
           const parentTop = parent.getBoundingClientRect().top
@@ -234,7 +228,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
               }
             }
 
-            const customEvent = new CustomEvent('openMathDialog', {
+            const customEvent = new CustomEvent<MathDialogDetail>('openMathDialog', {
               detail: {
                 defaultValue: node.attrs.latex || '',
                 position: position,
@@ -267,7 +261,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
               }
             }
 
-            const customEvent = new CustomEvent('openMathDialog', {
+            const customEvent = new CustomEvent<MathDialogDetail>('openMathDialog', {
               detail: {
                 defaultValue: node.attrs.latex || '',
                 position: position,
@@ -442,7 +436,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
           onHtmlChange(editor.getHTML())
         }
       } catch (error) {
-        logger.error('Error serializing editor content to markdown:', error as Error)
+        logger.error('Error serializing editor content to markdown:', error)
       }
     },
     onBlur: () => {
@@ -456,7 +450,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
       try {
         currentEditor.commands.focus('end')
       } catch (error) {
-        logger.warn('Could not set cursor to end:', error as Error)
+        logger.warn('Could not set cursor to end:', error)
       }
     }
   })
@@ -525,7 +519,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
 
         logger.info('Image pasted and saved:', { id: entry.id })
       } catch (error) {
-        logger.error('Failed to handle image paste:', error as Error)
+        logger.error('Failed to handle image paste:', error)
       }
     },
     [editor]
@@ -547,7 +541,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
             }
           }, 0)
         } catch (error) {
-          logger.warn('Could not set cursor to end after enabling editable:', error as Error)
+          logger.warn('Could not set cursor to end after enabling editable:', error)
         }
       }
     }
@@ -760,7 +754,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
         editor.commands.setContent(content, { contentType: 'markdown', emitUpdate: false })
         setMarkdownState(content)
       } catch (error) {
-        logger.error('Error setting markdown content:', error as Error)
+        logger.error('Error setting markdown content:', error)
       }
     },
     [editor]

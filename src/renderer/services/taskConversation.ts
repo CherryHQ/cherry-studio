@@ -22,7 +22,6 @@ export interface TaskConversationResult {
   total: number
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Task-session reads may reject arbitrary values; the DataApi not-found guard and session ID establish this classification.
 export function isTaskRunSessionUnavailable(error: unknown, sessionId: string): boolean {
   return isDataApiResourceNotFoundError(error, 'Session') && error.status === 404 && error.details?.id === sessionId
 }
@@ -33,18 +32,24 @@ async function readTaskRunSession(task: ScheduledTaskEntity, runId: string, sign
   if (job.type !== 'agent.task' || job.scheduleId !== task.id) {
     throw DataApiErrorFactory.notFound('Task run', runId)
   }
-  const output = job.output as { kind?: unknown; sessionId?: unknown; result?: unknown } | null
+  const output = job.output
+  const outputKind = output !== null && typeof output === 'object' && 'kind' in output ? output.kind : undefined
+  const outputResult = output !== null && typeof output === 'object' && 'result' in output ? output.result : undefined
+  const legacySessionId =
+    output !== null && typeof output === 'object' && 'sessionId' in output && typeof output.sessionId === 'string'
+      ? output.sessionId
+      : undefined
   const selectedRun: SelectedTaskRun = {
     id: job.id,
     startedAt: job.startedAt ?? job.scheduledAt,
-    status: job.status === 'completed' && output?.kind === 'skipped' ? 'skipped' : job.status,
+    status: job.status === 'completed' && outputKind === 'skipped' ? 'skipped' : job.status,
     // Match AgentTaskService.toTaskRunLogEntity's stored-result projection.
-    result: typeof output?.result === 'string' ? output.result : job.output != null ? JSON.stringify(job.output) : null,
+    result: typeof outputResult === 'string' ? outputResult : job.output != null ? JSON.stringify(job.output) : null,
     error: job.error?.message ?? null
   }
 
   const facts = { selectedRun, runId: job.id, startedAt: selectedRun.startedAt }
-  const sessionId = job.metadata.sessionId ?? output?.sessionId
+  const sessionId = job.metadata.sessionId ?? legacySessionId
   signal?.throwIfAborted()
 
   if (typeof sessionId !== 'string' || !sessionId.trim()) return { ...facts, session: null }

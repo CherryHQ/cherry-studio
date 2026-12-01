@@ -35,7 +35,6 @@ const AgentSessionImageCaptureHost = ({ activeAgent, modelFallback, session }: A
   )
 
   const handleLoadError = useCallback(
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Agent export loading can reject any value; preserve the original failure when settling pending capture actions.
     (error: unknown) => {
       logger.error(
         'Failed to load agent session messages for image capture',

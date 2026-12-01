@@ -69,9 +69,6 @@ const GithubCopilotSettings: FC<GithubCopilotSettingsProps> = ({ providerId }) =
       setLoading(true)
       setCurrentStep(1)
       const { device_code, user_code, verification_uri } = await window.api.copilot.getAuthMessage(defaultHeaders)
-      logger.debug('device_code', device_code)
-      logger.debug('user_code', user_code)
-      logger.debug('verification_uri', verification_uri)
       setDeviceCode(device_code)
       setUserCode(user_code)
       setVerificationUri(verification_uri)
@@ -81,10 +78,10 @@ const GithubCopilotSettings: FC<GithubCopilotSettingsProps> = ({ providerId }) =
         await navigator.clipboard.writeText(user_code)
         toast.success(t('settings.provider.copilot.code_copied'))
       } catch (error) {
-        logger.error('Failed to copy to clipboard:', error as Error)
+        logger.error('Failed to copy to clipboard:', error)
       }
     } catch (error) {
-      logger.error('Failed to get device code:', error as Error)
+      logger.error('Failed to get device code:', error)
       toast.error(t('settings.provider.copilot.code_failed'))
       setCurrentStep(0)
     } finally {
@@ -119,7 +116,7 @@ const GithubCopilotSettings: FC<GithubCopilotSettingsProps> = ({ providerId }) =
         toast.success(t('settings.provider.copilot.auth_success'))
       }
     } catch (error) {
-      logger.error('Failed to get token:', error as Error)
+      logger.error('Failed to get token:', error)
       toast.error(t('settings.provider.copilot.auth_failed'))
       setCurrentStep(2)
     } finally {
@@ -158,7 +155,7 @@ const GithubCopilotSettings: FC<GithubCopilotSettingsProps> = ({ providerId }) =
 
       toast.success(t('settings.provider.copilot.logout_success'))
     } catch (error) {
-      logger.error('Failed to logout:', error as Error)
+      logger.error('Failed to logout:', error)
       toast.error(t('settings.provider.copilot.logout_failed'))
     } finally {
       setLoading(false)
@@ -173,38 +170,26 @@ const GithubCopilotSettings: FC<GithubCopilotSettingsProps> = ({ providerId }) =
     }
   }, [verificationUri])
 
-  const getSteps = () => [
+  const getSteps = (): { title: string; description: string; status: Parameters<typeof stepDotClass>[0] }[] => [
     {
       title: t('settings.provider.copilot.step_get_code'),
       description: t('settings.provider.copilot.step_get_code_desc'),
-      status: (currentStep > 0 ? 'finish' : currentStep === 0 ? 'process' : 'wait') as
-        | 'error'
-        | 'finish'
-        | 'process'
-        | 'wait'
+      status: currentStep > 0 ? 'finish' : currentStep === 0 ? 'process' : 'wait'
     },
     {
       title: t('settings.provider.copilot.step_copy_code'),
       description: t('settings.provider.copilot.step_copy_code_desc'),
-      status: (currentStep > 1 ? 'finish' : currentStep === 1 ? 'process' : 'wait') as
-        | 'error'
-        | 'finish'
-        | 'process'
-        | 'wait'
+      status: currentStep > 1 ? 'finish' : currentStep === 1 ? 'process' : 'wait'
     },
     {
       title: t('settings.provider.copilot.step_authorize'),
       description: t('settings.provider.copilot.step_authorize_desc'),
-      status: (currentStep > 2 ? 'finish' : currentStep === 2 ? 'process' : 'wait') as
-        | 'error'
-        | 'finish'
-        | 'process'
-        | 'wait'
+      status: currentStep > 2 ? 'finish' : currentStep === 2 ? 'process' : 'wait'
     },
     {
       title: t('settings.provider.copilot.step_connect'),
       description: t('settings.provider.copilot.step_connect_desc'),
-      status: (currentStep >= 3 ? 'finish' : 'wait') as 'error' | 'finish' | 'process' | 'wait'
+      status: currentStep >= 3 ? 'finish' : 'wait'
     }
   ]
 

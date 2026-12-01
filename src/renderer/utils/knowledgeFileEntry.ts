@@ -1,5 +1,5 @@
 import { ipcApi } from '@renderer/ipc'
-import type { FileMetadata } from '@renderer/types/file'
+import type { FileMetadata, KnowledgeFileReference } from '@renderer/types/file'
 import { readErrorMessage } from '@renderer/utils/errorDetails'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -51,7 +51,6 @@ export class KnowledgeFileNotAFileError extends KnowledgeFileResolveError {
   }
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Per-file resolution can reject arbitrary values; retain the original failure and classify only known path/type errors.
 const describeFailure = (index: number, source: string | undefined, error: unknown): KnowledgeFileResolveFailure => ({
   index,
   source,
@@ -60,7 +59,6 @@ const describeFailure = (index: number, source: string | undefined, error: unkno
 })
 
 /** Expected missing/bad-path/not-a-file, plus per-entry TypeError from malformed payloads. */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Per-file resolution can reject arbitrary values; retain the original failure and classify only known path/type errors.
 export const isSkippableKnowledgeFileError = (error: unknown): boolean =>
   error instanceof KnowledgeFileResolveError || error instanceof TypeError
 
@@ -97,8 +95,9 @@ export const resolveKnowledgeFileData = async (
   }
 }
 
-export const resolveKnowledgeFileMetadataEntryData = async (file: FileMetadata): Promise<KnowledgeFileItemData> =>
-  resolveKnowledgeFileData(file.path, file.origin_name || file.name)
+export const resolveKnowledgeFileMetadataEntryData = async (
+  file: FileMetadata | KnowledgeFileReference
+): Promise<KnowledgeFileItemData> => resolveKnowledgeFileData(file.path, file.origin_name || file.name)
 
 export const resolveFileEntryDataFromFile = (file: File): Promise<KnowledgeFileItemData> => {
   const filePath = window.api.file.getPathForFile(file)

@@ -6,6 +6,7 @@ import { readMigrationFiles } from 'drizzle-orm/migrator'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { getErrorMessage } from '@main/utils/error'
 
 import type { AppliedMigration } from './appliedChain'
 import { checkpointTruncateAssert } from './checkpoint'
@@ -238,7 +239,7 @@ async function promoteStaged(journal: StagedJournal): Promise<void> {
       return expire(ctx, 'journal chain is not a prefix of the bundled migration chain (fork or ahead-of-code DB)')
     }
   } catch (error) {
-    return expire(ctx, `admission gate failed: ${(error as Error).message}`)
+    return expire(ctx, `admission gate failed: ${getErrorMessage(error, 'Unknown error')}`)
   }
 
   logger.info('Restore admission gate passed, promoting', { restoreId: journal.restoreId })
@@ -373,7 +374,7 @@ async function recoverPromoting(journal: PromotingJournal): Promise<void> {
         // The journal is unwritable, but the FS already proves the commit —
         // and re-proves it to the probe on any later crash. Resume in memory
         // rather than escape to the shell, which cannot roll a commit back.
-        logger.error('Probe-detected commit marker could not be persisted — resuming in memory', error as Error)
+        logger.error('Probe-detected commit marker could not be persisted — resuming in memory', error)
         resumed = { ...journal, step: COMMIT_STEP }
       }
 
@@ -453,12 +454,12 @@ async function executeForward(ctx: PromotionContext, journal: PromotingJournal):
       // is exactly the state the recoverPromoting probe re-derives if a
       // later crash intervenes.
       if (i === commitIndex && !fs.existsSync(ctx.workPath) && fs.existsSync(ctx.livePath)) {
-        logger.error('Commit rename landed but its durability tail failed — continuing in memory', error as Error)
+        logger.error('Commit rename landed but its durability tail failed — continuing in memory', error)
         current = { ...journal, step }
         continue
       }
 
-      logger.error(`Promotion step '${step}' failed`, error as Error)
+      logger.error(`Promotion step '${step}' failed`, error)
 
       if (i <= commitIndex) {
         rollbackPreCommit(ctx)
@@ -473,13 +474,13 @@ async function executeForward(ctx: PromotionContext, journal: PromotingJournal):
       current = markStep(current, step)
     } catch (error) {
       if (i < commitIndex) {
-        logger.error(`Marker write for '${step}' failed before the commit point — rolling back`, error as Error)
+        logger.error(`Marker write for '${step}' failed before the commit point — rolling back`, error)
         rollbackPreCommit(ctx)
 
         return
       }
 
-      logger.error(`Marker write for '${step}' failed at/past the commit point — continuing in memory`, error as Error)
+      logger.error(`Marker write for '${step}' failed at/past the commit point — continuing in memory`, error)
       current = { ...journal, step }
     }
   }
@@ -525,8 +526,8 @@ function runStep(ctx: PromotionContext, step: PromotionStep): void {
     case 'integrity-ok': {
       const result = integrityCheck(ctx.livePath)
 
-      if (result !== 'ok') {
-        throw new Error(`integrity_check on the promoted DB failed: ${result}`)
+      if (!result.ok) {
+        throw new Error(`integrity_check on the promoted DB failed: ${result.error}`)
       }
 
       return
@@ -537,16 +538,18 @@ function runStep(ctx: PromotionContext, step: PromotionStep): void {
   }
 }
 
-function integrityCheck(dbPath: string): string {
+function integrityCheck(dbPath: string): { ok: true } | { ok: false; error: string } {
   let sqlite: Database.Database | undefined
 
   try {
     sqlite = new Database(dbPath, { fileMustExist: true })
 
-    return String(sqlite.pragma('integrity_check', { simple: true }))
+    const result = String(sqlite.pragma('integrity_check', { simple: true }))
+
+    return result === 'ok' ? { ok: true } : { ok: false, error: result }
   } catch (error) {
     // Open failures (missing/locked/not-a-db) are integrity failures too.
-    return (error as Error).message
+    return { ok: false, error: getErrorMessage(error, 'Unknown error') }
   } finally {
     try {
       sqlite?.close()
@@ -648,7 +651,7 @@ function inverseManifest(ctx: PromotionContext): void {
     try {
       inverseEntry(ctx, entry)
     } catch (error) {
-      logger.error(`Manifest inverse failed for '${entry.livePath}' (${entry.kind}) — continuing`, error as Error)
+      logger.error(`Manifest inverse failed for '${entry.livePath}' (${entry.kind}) — continuing`, error)
     }
   }
 }
@@ -715,7 +718,7 @@ function quarantineCorruptJournal(error: string): void {
   try {
     fs.renameSync(journalPath, quarantined)
   } catch (renameError) {
-    logger.error('Failed to quarantine corrupt journal', renameError as Error)
+    logger.error('Failed to quarantine corrupt journal', renameError)
     fs.rmSync(journalPath, { force: true })
   }
 

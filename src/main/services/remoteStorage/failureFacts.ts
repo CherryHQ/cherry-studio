@@ -1,7 +1,6 @@
 import type { FailureFacts } from '@shared/types/errorReporting'
 import { isCancellation } from '@shared/utils/errorReporting'
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Storage SDKs reject different failure shapes; verify HTTP metadata and transport codes before assigning an environment category.
 export function classifyStorageFailure(error: unknown): FailureFacts {
   try {
     if (isCancellation(error)) {

@@ -48,6 +48,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk/sdk-tools'
 import * as z from 'zod'
 
+import { questionKeyRecord } from '@shared/ai/askUserQuestion'
 import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
 import { ElicitationFormSchema, type ElicitationForm } from '@shared/ai/elicitation'
 import { InterviewActionSchema, type InterviewAction, NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
@@ -225,7 +226,7 @@ export const AskUserQuestionItemSchema = z.object({
   multiSelect: z.boolean().default(false)
 })
 
-export const AskUserQuestionAnswerSchema = z.record(z.string(), z.string())
+export const AskUserQuestionAnswerSchema = questionKeyRecord(z.string())
 
 export const AskUserQuestionToolInputSchema = z.object({
   responseMode: NativeInteractionInputSchema.shape.responseMode.optional(),
@@ -234,7 +235,7 @@ export const AskUserQuestionToolInputSchema = z.object({
   elicitation: z.object({ schema: ElicitationFormSchema, message: z.string(), agentName: z.string() }).optional(),
   questions: z.array(AskUserQuestionItemSchema).min(1),
   answers: AskUserQuestionAnswerSchema.optional(),
-  annotations: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  annotations: questionKeyRecord(z.record(z.string(), z.unknown())).optional(),
   metadata: z.record(z.string(), z.unknown()).optional()
 })
 
@@ -264,7 +265,6 @@ export type AskUserQuestionToolOutput = AskUserQuestionOutput
 
 export type AskUserQuestionAnswer = NonNullable<AskUserQuestionInput['answers']>
 
-// oxlint-disable-next-line quality/no-unknown-parameters -- Tool names are read from live and persisted tool parts; strict equality recognizes the two supported names without trusting historical fields.
 export function isAskUserQuestionToolName(toolName: unknown): boolean {
   return toolName === AgentToolsType.AskUserQuestion || toolName === 'builtin_AskUserQuestion'
 }
@@ -277,8 +277,8 @@ export const TO_MARKDOWN_RUNTIME_TOOL_NAME = `mcp__cherry-tools__${TO_MARKDOWN_T
  * detached subagent returns immediately, so its tool call reaches a terminal state while the work has
  * barely started — the tool call finished, the task did not.
  */
-export function isBackgroundAgentOutput(output: AgentToolOutput | undefined): boolean {
-  if (!output || Array.isArray(output)) return false
+export function isBackgroundAgentOutput(output: unknown): boolean {
+  if (!output || typeof output !== 'object' || Array.isArray(output) || !('status' in output)) return false
 
   return output.status === 'async_launched' || output.status === 'remote_launched'
 }
@@ -287,7 +287,6 @@ export function isBackgroundAgentOutput(output: AgentToolOutput | undefined): bo
  * Safely parse AskUserQuestionToolInput from unknown data.
  * Returns undefined if the data doesn't match the expected structure.
  */
-// oxlint-disable-next-line quality/no-unknown-parameters -- Approval edits and stored tool arguments/results have not been decoded as questions; this parser owns their existing AskUserQuestion schema validation.
 export function parseAskUserQuestionToolInput(value: unknown): AskUserQuestionToolInput | undefined {
   const result = AskUserQuestionToolInputSchema.safeParse(value)
 

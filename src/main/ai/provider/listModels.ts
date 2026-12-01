@@ -113,13 +113,11 @@ function listing(models: Partial<Model>[]): ListedModels {
   return { models }
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Provider fetch/schema/cancellation failures may reject with any value; log only the Error name or runtime type, never response bodies.
 function getErrorType(error: unknown) {
   return error instanceof Error ? error.name : typeof error
 }
 
 function handleOptionalModelListFailure<T>(
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Optional OpenRouter/PPIO endpoint promises can reject arbitrarily; strict discovery must rethrow that exact rejection.
   error: unknown,
   options: { throwOnError?: boolean } | undefined,
   context: Record<string, string>
@@ -131,7 +129,6 @@ function handleOptionalModelListFailure<T>(
   return recoverOptionalModelListFailure(error, context)
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Optional model endpoints may fail independently of the primary list; record only a safe error type and contribute an empty list.
 function recoverOptionalModelListFailure<T>(error: unknown, context: Record<string, string>) {
   logger.warn('Optional model list endpoint failed; continuing with primary models', {
     ...context,
@@ -526,7 +523,7 @@ const copilotFetcher: ModelFetcher = {
     // getToken exchanges the stored GitHub OAuth token for a Copilot session token.
     // It must NOT carry the provider's `Authorization: Bearer <apiKey>` (added by
     // defaultHeaders) — GitHub's token endpoint rejects the conflicting header with 401.
-    const { token } = await copilotService.getToken(null as any, copilotHeaders)
+    const { token } = await copilotService.getToken(copilotHeaders)
 
     const response = await getFromApi({
       url: `${withoutTrailingSlash(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS))}/models`,
@@ -660,7 +657,7 @@ const ENDPOINT_TYPE_ALIASES: ReadonlyMap<string, EndpointType> = new Map(
   })
 )
 
-const ENDPOINT_TYPE_VALUES = new Set<string>(Object.values(ENDPOINT_TYPE))
+const ENDPOINT_TYPE_VALUES = Object.values(ENDPOINT_TYPE)
 
 function normalizeEndpointTypes(values: string[] | undefined): EndpointType[] | undefined {
   if (!values?.length) {
@@ -673,8 +670,7 @@ function normalizeEndpointTypes(values: string[] | undefined): EndpointType[] | 
         const normalized = value.trim().toLowerCase()
 
         return (
-          ENDPOINT_TYPE_ALIASES.get(normalized) ??
-          (ENDPOINT_TYPE_VALUES.has(normalized) ? (normalized as EndpointType) : undefined)
+          ENDPOINT_TYPE_ALIASES.get(normalized) ?? ENDPOINT_TYPE_VALUES.find((candidate) => candidate === normalized)
         )
       })
       .filter((value): value is EndpointType => Boolean(value)),
@@ -1398,8 +1394,10 @@ export async function probeOllamaModel(
   })
 
   if (!response.ok) {
-    const body = (await response.json().catch(() => undefined)) as { error?: string; message?: string } | undefined
-    throw new Error(body?.error ?? body?.message ?? `Ollama /api/show returned ${response.status}`)
+    const body: unknown = await response.json().catch(() => undefined)
+    const error = body && typeof body === 'object' && 'error' in body ? body.error : undefined
+    const message = body && typeof body === 'object' && 'message' in body ? body.message : undefined
+    throw new Error(String(error ?? message ?? `Ollama /api/show returned ${response.status}`))
   }
 
   return { latency: performance.now() - start }

@@ -19,7 +19,6 @@ import type { ApiKeyEntry, AuthConfig, Provider } from '@shared/data/types/provi
 const EMPTY_PROVIDERS: Provider[] = []
 const logger = loggerService.withContext('useProviders')
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- API-key mutation catch paths supply arbitrary failures; only Error.name or the value type is logged, never credential-bearing payloads.
 function getErrorType(error: unknown) {
   return error instanceof Error ? error.name : typeof error
 }
@@ -42,7 +41,7 @@ export function useProviders(
   query?: ListProvidersQuery,
   options?: { enabled?: boolean; swrOptions?: SWRConfiguration }
 ) {
-  const filtered = query ? (omitBy(query, isUndefined) as ListProvidersQuery) : undefined
+  const filtered: ListProvidersQuery | undefined = query ? omitBy(query, isUndefined) : undefined
   const hasQuery = filtered && Object.keys(filtered).length > 0
 
   const queryOptions =

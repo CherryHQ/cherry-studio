@@ -110,10 +110,10 @@ function sortEffortOptions(options: readonly ReasoningEffortControlOption[]): Or
     }))
     .sort((a, b) => {
       const aRank = a.option.normalizedTier
-        ? SLIDER_EFFORT_ORDER.indexOf(a.option.normalizedTier as ThinkingOption)
+        ? SLIDER_EFFORT_ORDER.findIndex((tier) => tier === a.option.normalizedTier)
         : -1
       const bRank = b.option.normalizedTier
-        ? SLIDER_EFFORT_ORDER.indexOf(b.option.normalizedTier as ThinkingOption)
+        ? SLIDER_EFFORT_ORDER.findIndex((tier) => tier === b.option.normalizedTier)
         : -1
       const aOrder = aRank >= 0 ? aRank : SLIDER_EFFORT_ORDER.length + a.originalIndex
       const bOrder = bRank >= 0 ? bRank : SLIDER_EFFORT_ORDER.length + b.originalIndex
@@ -545,7 +545,11 @@ export function ModelSpeedControl({
             onSliderValueChange={handleSliderValueChange}
             radioValue={displayedEffort}
             radioOptions={reasoningOptions.map((effort) => ({ value: effort, label: reasoningEffortLabel(effort, t) }))}
-            onRadioValueChange={(effort) => onReasoningEffortChange(effort as ThinkingOption)}
+            onRadioValueChange={(value) => {
+              const effort = reasoningOptions.find((option) => option === value)
+
+              if (effort !== undefined) onReasoningEffortChange(effort)
+            }}
           />
         ) : null}
         {summaryOptions.length > 0 ? (
@@ -600,7 +604,11 @@ export function ModelSpeedControl({
               value={storedServiceTier}
               aria-label={serviceTierControlLabel}
               className="gap-0"
-              onValueChange={(tier) => onServiceTierChange?.(tier as ServiceTierSelection)}>
+              onValueChange={(value) => {
+                const tier = serviceTierOptions.find((option) => option === value)
+
+                if (tier !== undefined) onServiceTierChange?.(tier)
+              }}>
               {displayedServiceTiers.map((tier) => {
                 const isUnsupportedStoredTier = tier === storedServiceTier && serviceTierDiffers
                 return (

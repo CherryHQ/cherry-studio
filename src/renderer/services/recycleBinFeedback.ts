@@ -33,7 +33,7 @@ export function showRecycleBinUndo(input: {
           await input.onUndo()
           toast.success(i18n.t('recycle_bin.restored'))
         } catch (error) {
-          logger.error('Recycle Bin undo failed', error as Error)
+          logger.error('Recycle Bin undo failed', error)
           toast.error(i18n.t('recycle_bin.restore_failed'))
         }
       }
@@ -50,7 +50,6 @@ interface RestoreRecycleBinItemTarget<TRestore, TActive> {
   id: string
   restore: (id: string) => Promise<TRestore>
   getActive: (id: string) => Promise<TActive>
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Restore and active-item reads expose arbitrary rejections; the injected recognizer owns not-found reconciliation.
   isNotFound?: (error: unknown) => boolean
 }
 
@@ -111,7 +110,7 @@ async function refreshAfterRestore<TRefresh>(refresh: () => Promise<TRefresh>): 
   try {
     await refresh()
   } catch (error) {
-    logger.warn('Failed to refresh after Recycle Bin restore', error as Error)
+    logger.warn('Failed to refresh after Recycle Bin restore', error)
   }
 }
 
@@ -179,7 +178,7 @@ export function showRecycleBinBatchUndo(input: { itemCount: number; onUndo: () =
             })
           )
         } catch (error) {
-          logger.error('Recycle Bin batch undo failed', error as Error)
+          logger.error('Recycle Bin batch undo failed', error)
           toast.error(i18n.t('recycle_bin.restore_failed'))
         }
       }

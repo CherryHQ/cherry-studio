@@ -1076,10 +1076,10 @@ async function materializeUserContent(
   let preparedParts = routedParts
   let turnAttachments: ReturnType<typeof collectAssistantFileAttachments> = []
   if (supportsAttachmentReads && firstPartyFileParts.length > 0) {
-    turnAttachments = collectAssistantFileAttachments([{ id: message.id, role: 'user', parts: firstPartyFileParts }])
+    turnAttachments = collectAssistantFileAttachments([{ parts: firstPartyFileParts }])
   }
   if (firstPartyImageParts.length > 0) {
-    const userMessage = { id: message.id, role: 'user', parts: routedParts } as CherryUIMessage
+    const userMessage: CherryUIMessage = { id: message.id, role: 'user', parts: routedParts }
     const attachments = supportsAttachmentReads ? turnAttachments : collectFileAttachments([userMessage])
     const [prepared] = await prepareChatMessages([userMessage], {
       attachments,
@@ -1221,7 +1221,7 @@ async function extractAttachmentPaths(
       }
       files.push({ filename: part.filename, path: resolved })
     } catch (error) {
-      logger.warn('Failed to resolve an attachment path', error as Error, { fileEntryId })
+      logger.warn('Failed to resolve an attachment path', error, { fileEntryId })
       unavailable.push(part)
     }
   }

@@ -24,9 +24,9 @@ export function ResourceEditDialogEventHost() {
 
   useEffect(
     () =>
-      EventEmitter.on(EVENT_NAMES.OPEN_RESOURCE_EDIT_DIALOG, (payload) =>
-        setTarget(payload as ResourceEditDialogTarget)
-      ),
+      EventEmitter.on(EVENT_NAMES.OPEN_RESOURCE_EDIT_DIALOG, (payload) => {
+        setTarget(payload)
+      }),
     []
   )
 

@@ -47,6 +47,7 @@ import { readErrorMessage } from '@renderer/utils/errorDetails'
 import { matchesSearchText } from '@renderer/utils/pinyin'
 import { pickNeighbourAfterRemoval } from '@renderer/utils/resourceEntity'
 import { classifyTurn } from '@shared/ai/transport'
+import { topicStreamStatusCacheKey } from '@shared/data/cache/cacheKey'
 import { DEFAULT_ASSISTANT_EMOJI } from '@shared/data/presets/defaultAssistant'
 import type { Topic as ApiTopic } from '@shared/data/types/topic'
 import { isTrashTargetNotFoundError, isTrashTopicBusyError } from '@shared/ipc/errors/trash'
@@ -71,10 +72,8 @@ import { useHistoryRecordsController } from './useHistoryRecordsController'
 
 const logger = loggerService.withContext('AssistantHistoryRecords')
 
-const getTopicStreamStatusCacheKey = (topicId: string) => `topic.stream.statuses.${topicId}` as const
-
 function isHistoryTopicPermanentDeleteBusy(topicId: string): boolean {
-  const entry = cacheService.getShared(getTopicStreamStatusCacheKey(topicId))
+  const entry = cacheService.getShared(topicStreamStatusCacheKey(topicId))
   const flags = classifyTurn(entry?.status)
 
   return flags.isStreamLive || flags.isAwaitingApproval || (entry?.awaitingApprovalAnchors.length ?? 0) > 0
@@ -102,7 +101,6 @@ function survivingHistoryNeighbor<T extends { id: string }>(
   return fallback ? remaining.find((item) => item.id === fallback.id) : remaining[0]
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Permanent history deletion may fail with arbitrary values; recognized trash errors select localized stale/busy guidance.
 function historyPermanentDeleteFailureMessage(err: unknown, translate: (key: string) => string): string {
   if (isTrashTargetNotFoundError(err)) return translate('recycle_bin.delete.stale')
 
@@ -124,7 +122,7 @@ function AssistantHistoryRowState({
   children: (state: HistoryRowState) => ReactElement
 }) {
   const { isRenaming } = useTopicRenameState(topicId)
-  useSharedCacheValue(`topic.stream.statuses.${topicId}` as const)
+  useSharedCacheValue(topicStreamStatusCacheKey(topicId))
 
   return children({ isRenaming })
 }
@@ -370,7 +368,7 @@ const AssistantHistoryRecords = ({
               } catch (err) {
                 logger.error('Failed to permanently delete topic from history records', { topicId: topic.id, err })
                 await refetch().catch((refreshError) => {
-                  logger.warn('Failed to refresh topics after permanent delete failed', refreshError as Error, {
+                  logger.warn('Failed to refresh topics after permanent delete failed', refreshError, {
                     topicId: topic.id
                   })
                 })
@@ -379,7 +377,7 @@ const AssistantHistoryRecords = ({
 
               if (!outcome.deletedIds.includes(topic.id)) {
                 await refetch().catch((refreshError) => {
-                  logger.warn('Failed to refresh topics after stale permanent delete', refreshError as Error, {
+                  logger.warn('Failed to refresh topics after stale permanent delete', refreshError, {
                     topicId: topic.id
                   })
                 })
@@ -428,7 +426,7 @@ const AssistantHistoryRecords = ({
       } catch (error) {
         logger.error('Failed to bulk delete topics from history records', { ids, error })
         await refetch().catch((refreshError) => {
-          logger.warn('Failed to refresh topics after bulk delete', refreshError as Error, { ids })
+          logger.warn('Failed to refresh topics after bulk delete', refreshError, { ids })
         })
 
         if (isTrashTargetNotFoundError(error)) toast.info(t('recycle_bin.already_moved'))

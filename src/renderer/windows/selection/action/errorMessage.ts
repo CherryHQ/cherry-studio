@@ -6,7 +6,6 @@ type Translate = (key: string) => string
 
 const TRANSLATE_ERROR_KEY_PATTERN = /^translate\.error\.[a-zA-Z0-9_.-]+$/
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Selection actions can reject arbitrary values; read safe diagnostic text before applying translation/error classification.
 export function getSelectionActionErrorMessage(error: unknown, t: Translate): string {
   const normalized = toError(error)
   const message = readErrorMessage(normalized)

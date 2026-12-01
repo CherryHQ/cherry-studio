@@ -27,7 +27,7 @@ export const useChannels = (filter: { type?: AgentChannelType; agentId?: string 
   })
 
   useDataChange('/agent-channels', () => void refetch())
-  const channels = data ?? (EMPTY_CHANNELS as AgentChannelEntity[])
+  const channels = data ?? EMPTY_CHANNELS
 
   const createChannel = useCallback(
     async (channelData: CreateAgentChannelDto) => {
@@ -37,7 +37,7 @@ export const useChannels = (filter: { type?: AgentChannelType; agentId?: string 
 
         return channel
       } catch (err) {
-        logger.error('Failed to create channel', err as Error)
+        logger.error('Failed to create channel', err)
         toast.error(formatErrorMessageWithPrefix(err, t('agent.channels.createError')))
 
         return null
@@ -54,7 +54,7 @@ export const useChannels = (filter: { type?: AgentChannelType; agentId?: string 
 
         return channel
       } catch (err) {
-        logger.error('Failed to update channel', err as Error)
+        logger.error('Failed to update channel', err)
         toast.error(formatErrorMessageWithPrefix(err, t('agent.channels.updateError')))
 
         return null
@@ -69,7 +69,7 @@ export const useChannels = (filter: { type?: AgentChannelType; agentId?: string 
         await ipcApi.request('channel.delete', { channelId: id })
         await mutate()
       } catch (err) {
-        logger.error('Failed to delete channel', err as Error)
+        logger.error('Failed to delete channel', err)
         toast.error(formatErrorMessageWithPrefix(err, t('agent.channels.deleteError')))
       }
     },

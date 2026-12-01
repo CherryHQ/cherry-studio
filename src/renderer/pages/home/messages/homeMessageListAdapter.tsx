@@ -55,7 +55,7 @@ import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/me
 import { translateText } from '@renderer/utils/translate'
 import type { TranslateLangCode } from '@shared/data/preference/preferenceTypes'
 import type { CherryUIMessage } from '@shared/data/types/message'
-import { createUniqueModelId, type Model as SharedModel, type UniqueModelId } from '@shared/data/types/model'
+import { createUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
 import { isNonChatModel, isVisionModel } from '@shared/utils/model'
 
@@ -311,7 +311,7 @@ export function useHomeMessageListProviderValue({
             if (!richContent) toast.success(t('message.copy.success'))
           })
           .catch((error) => {
-            logger.error('Failed to copy last message:', error as Error)
+            logger.error('Failed to copy last message:', error)
             toast.error(formatErrorMessageWithPrefix(error, t('common.copy_failed')))
           })
       }
@@ -426,7 +426,7 @@ export function useHomeMessageListProviderValue({
       if (!normalInteractionsEnabled) return () => {}
 
       const unsubscribes = [
-        EventEmitter.on(EVENT_NAMES.LOCATE_MESSAGE + ':' + messageId, runtime.locateMessage),
+        EventEmitter.on(`${EVENT_NAMES.LOCATE_MESSAGE}:${messageId}`, runtime.locateMessage),
         EventEmitter.on(EVENT_NAMES.EDIT_MESSAGE, (targetId: string) => {
           if (targetId === messageId) {
             runtime.startEditing()
@@ -444,7 +444,7 @@ export function useHomeMessageListProviderValue({
       if (!normalInteractionsEnabled) return () => {}
 
       const unsubscribes = messageIds.map((messageId) =>
-        EventEmitter.on(EVENT_NAMES.LOCATE_MESSAGE + ':' + messageId, () => runtime.locateMessage(messageId))
+        EventEmitter.on(`${EVENT_NAMES.LOCATE_MESSAGE}:${messageId}`, () => runtime.locateMessage(messageId))
       )
 
       return () => unsubscribes.forEach((unsub) => unsub())
@@ -456,14 +456,14 @@ export function useHomeMessageListProviderValue({
     const runtime = listRuntimeRef.current
 
     if (!runtime) {
-      void EventEmitter.emit(EVENT_NAMES.LOCATE_MESSAGE + ':' + messageId, highlight)
+      void EventEmitter.emit(`${EVENT_NAMES.LOCATE_MESSAGE}:${messageId}`, highlight)
 
       return
     }
 
     runtime.locateMessage(messageId)
     window.requestAnimationFrame(() => {
-      void EventEmitter.emit(EVENT_NAMES.LOCATE_MESSAGE + ':' + messageId, highlight)
+      void EventEmitter.emit(`${EVENT_NAMES.LOCATE_MESSAGE}:${messageId}`, highlight)
     })
   }, [])
 
@@ -476,7 +476,7 @@ export function useHomeMessageListProviderValue({
         void EventEmitter.emit(EVENT_NAMES.FOCUS_CHAT_COMPOSER, { topicId: topic.id })
       })
       .catch((error) => {
-        logger.error('Failed to update context boundary:', error as Error)
+        logger.error('Failed to update context boundary:', error)
         toast.error(formatErrorMessageWithPrefix(error, t('message.error.unknown')))
       })
   }, [canStartNewContext, requireChatWrite, t, topic.id])
@@ -489,7 +489,7 @@ export function useHomeMessageListProviderValue({
         const resolved = resolvePartFromParts(partsByMessageIdRef.current, msgBlockId)
 
         if (resolved && resolved.part.type === 'text') {
-          const textPart = resolved.part as { text?: string }
+          const textPart = resolved.part
           const { updateCodeBlock } = await import('@renderer/utils/markdown')
           const updatedText = updateCodeBlock(textPart.text || '', originalContent, newContent)
 
@@ -513,7 +513,7 @@ export function useHomeMessageListProviderValue({
         logger.error(`Failed to save code block content to message block ${msgBlockId}: unable to resolve part`)
         toast.error(t('code_block.edit.save.failed.label'))
       } catch (error) {
-        logger.error(`Failed to save code block content to message block ${msgBlockId}:`, error as Error)
+        logger.error(`Failed to save code block content to message block ${msgBlockId}:`, error)
         toast.error(formatErrorMessageWithPrefix(error, t('code_block.edit.save.failed.label')))
       }
     },
@@ -545,14 +545,14 @@ export function useHomeMessageListProviderValue({
         const persistedParts = persistedMessage.data.parts ?? []
         const resolved = resolvePartFromParts({ [messageId]: persistedParts }, partId)
 
-        if (!resolved || resolved.messageId !== messageId || (resolved.part.type as string) !== 'data-error') return
+        if (!resolved || resolved.messageId !== messageId || resolved.part.type !== 'data-error') return
 
         await requireChatWrite('removeMessageErrorPart').editMessage(
           messageId,
           persistedParts.filter((_, index) => index !== resolved.index)
         )
       } catch (error) {
-        logger.error('Failed to remove error part:', error as Error)
+        logger.error('Failed to remove error part:', error)
         throw error
       }
     },
@@ -618,7 +618,7 @@ export function useHomeMessageListProviderValue({
             persistedText = accumulatedText.trim().length > 0
           })
           .catch((error) => {
-            logger.error('Failed to update message translation:', error as Error, { messageId })
+            logger.error('Failed to update message translation:', error, { messageId })
           })
       }
 
@@ -660,7 +660,7 @@ export function useHomeMessageListProviderValue({
 
         const wasAborted = isAbortError(error)
         if (!wasAborted) {
-          logger.error('Message translation failed', error as Error)
+          logger.error('Message translation failed', error)
           toast.error(formatErrorMessageWithPrefix(error, t('translate.error.failed')))
         }
         // Keep already persisted text on Stop, even if the message query has not refreshed yet.
@@ -675,7 +675,7 @@ export function useHomeMessageListProviderValue({
               try {
                 await requireChatWrite('removeMessageTranslation').editMessage(messageId, baseParts)
               } catch (cleanupError) {
-                logger.error('Failed to clean up translation loading part:', cleanupError as Error, { messageId })
+                logger.error('Failed to clean up translation loading part:', cleanupError, { messageId })
               }
             }
           }
@@ -788,7 +788,7 @@ export function useHomeMessageListProviderValue({
       try {
         await deleteMessageGroup(messageIds)
       } catch (error) {
-        logger.error('Failed to delete message group:', error as Error)
+        logger.error('Failed to delete message group:', error)
         toast.error(formatErrorMessageWithPrefix(error, t('message.delete.failed')))
       }
     },
@@ -810,13 +810,8 @@ export function useHomeMessageListProviderValue({
     ({ message, messageParts, trigger, onOpenChange }) => {
       const messageModel = getMessageListItemModel(message)
 
-      const currentMentionModel = messageModel
-        ? ({
-            id: createUniqueModelId(messageModel.provider, messageModel.id),
-            providerId: messageModel.provider,
-            name: messageModel.name,
-            group: messageModel.group
-          } as SharedModel)
+      const currentMentionModelId = messageModel
+        ? createUniqueModelId(messageModel.provider, messageModel.id)
         : undefined
 
       const mentionModelFilter: ModelSelectorFilter = (model) => {
@@ -828,13 +823,13 @@ export function useHomeMessageListProviderValue({
         return true
       }
 
-      const onSelectMentionModel = async (selected: SharedModel | undefined) => {
+      const onSelectMentionModel = async (selected: UniqueModelId | undefined) => {
         if (!selected) return
 
         try {
-          await regenerateMessageUsingModel(message.id, selected.id)
+          await regenerateMessageUsingModel(message.id, selected)
         } catch (error) {
-          logger.error('Failed to regenerate message using selected model:', error as Error)
+          logger.error('Failed to regenerate message using selected model:', error)
           toast.error(formatErrorMessageWithPrefix(error, t('message.error.unknown')))
         }
       }
@@ -842,7 +837,8 @@ export function useHomeMessageListProviderValue({
       return (
         <ModelSelector
           multiple={false}
-          value={currentMentionModel}
+          selectionType="id"
+          value={currentMentionModelId}
           filter={mentionModelFilter}
           offerFilter={(offer) =>
             !messageParts.some((part) => part.type === 'file' && part.mediaType?.startsWith('image/')) ||

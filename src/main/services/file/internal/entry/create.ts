@@ -18,6 +18,7 @@ import { v7 as uuidv7 } from 'uuid'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { getErrorCode } from '@main/utils/error'
 import {
   prepareAtomicCopy,
   prepareAtomicDownload,
@@ -40,7 +41,7 @@ async function bestEffortCleanup(id: FileEntryId, physical: AbsoluteFilePath, co
   try {
     await fsRemove(physical)
   } catch (cleanupErr) {
-    const code = (cleanupErr as NodeJS.ErrnoException)?.code ?? 'UNKNOWN'
+    const code = getErrorCode(cleanupErr) ?? 'UNKNOWN'
 
     if (code !== 'ENOENT') {
       logger.warn(`${context}: cleanup unlink failed; physical blob may remain on disk`, {
@@ -190,7 +191,7 @@ export async function createInternal(deps: FileManagerDeps, params: CreateIntern
   } catch (err) {
     logger.warn('createInternal: DB insert failed; unlinking physical file', {
       id,
-      code: (err as NodeJS.ErrnoException)?.code ?? 'UNKNOWN'
+      code: getErrorCode(err) ?? 'UNKNOWN'
     })
     await bestEffortCleanup(id, physical, 'createInternal:db-insert-failed')
     throw err
@@ -248,11 +249,11 @@ export async function ensureExternal(deps: FileManagerDeps, params: EnsureExtern
       // error — fall through and insert, which is what the caller asked for.
       const stillPresent = deps.fileEntryService.findById(reusable.id)
 
-      if (stillPresent) {
+      if (stillPresent?.origin === 'external') {
         logger.info('ensureExternal: reusing case-collision peer (fs.realpath confirmed same FS entry)', {
           newPath: canonical,
           peerId: stillPresent.id,
-          peerPath: (stillPresent as { externalPath: string }).externalPath
+          peerPath: stillPresent.externalPath
         })
 
         return upgradeCleanupPolicyIfNeeded(deps, stillPresent, params.cleanupPolicy)
@@ -276,9 +277,7 @@ export async function ensureExternal(deps: FileManagerDeps, params: EnsureExtern
       // uniqueness is what option (c) brings.
       throw new Error(
         `ensureExternal: case-collision with existing entries — fs.realpath confirms different FS entities. ` +
-          `New: ${canonical}; conflicting peers: ${peers
-            .map((p) => `${p.id}=${(p as { externalPath: string }).externalPath}`)
-            .join(', ')}`
+          `New: ${canonical}; conflicting peers: ${peers.map((p) => `${p.id}=${p.externalPath}`).join(', ')}`
       )
     }
   }
@@ -334,7 +333,10 @@ function defaultNameFromPath(p: string): string {
  *
  * Returns the matching peer, or `null` when no peer is the same FS entity.
  */
-async function resolveCaseCollisionPeer(newCanonical: AbsoluteFilePath, peers: FileEntry[]): Promise<FileEntry | null> {
+async function resolveCaseCollisionPeer(
+  newCanonical: AbsoluteFilePath,
+  peers: Extract<FileEntry, { origin: 'external' }>[]
+): Promise<Extract<FileEntry, { origin: 'external' }> | null> {
   // The caller's `fsStat(newCanonical)` already succeeded a moment ago, so a
   // realpath failure here means the file was raced away or a symlink target
   // became unreachable between calls. We let the error propagate unchanged
@@ -343,14 +345,12 @@ async function resolveCaseCollisionPeer(newCanonical: AbsoluteFilePath, peers: F
   const newReal = await realpath(newCanonical)
 
   for (const peer of peers) {
-    if (peer.origin !== 'external') continue
-
     try {
       const peerReal = await realpath(peer.externalPath)
 
       if (peerReal === newReal) return peer
     } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code
+      const code = getErrorCode(err)
 
       if (code === 'ENOENT' || code === 'ENOTDIR') continue
       throw err

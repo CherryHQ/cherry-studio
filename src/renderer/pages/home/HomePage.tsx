@@ -15,11 +15,7 @@ import {
   createRecentTopicEntryFromTopic,
   recordGlobalSearchRecentEntry
 } from '@renderer/components/GlobalSearch/globalSearchGroups'
-import {
-  type GlobalSearchTopicMessageSelectionPayload,
-  type GlobalSearchTopicSelectionPayload,
-  isGlobalSearchSelectionForTab
-} from '@renderer/components/GlobalSearch/globalSearchSelectionEvents'
+import { isGlobalSearchSelectionForTab } from '@renderer/components/GlobalSearch/globalSearchSelectionEvents'
 import HistoryRecordsView from '@renderer/components/history/HistoryRecordsView'
 import { ConversationResourceView } from '@renderer/components/resourceCatalog/conversation'
 import { usePersistCache } from '@renderer/data/hooks/useCache'
@@ -36,7 +32,6 @@ import { useConversationShellPaneState } from '@renderer/hooks/useConversationSh
 import { useModelById } from '@renderer/hooks/useModel'
 import { mapApiTopicToRendererTopic, useActiveTopic, useTopicMutations } from '@renderer/hooks/useTopic'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
-import type { ResourceListRevealPayload } from '@renderer/services/resourceListRevealEvents'
 import { toast } from '@renderer/services/toast'
 import type { AppRouter } from '@renderer/types/router'
 import type { Topic } from '@renderer/types/topic'
@@ -335,7 +330,7 @@ const HomePage: FC = () => {
 
   useEffect(() => {
     const unsubscribe = EventEmitter.on(EVENT_NAMES.REVEAL_ACTIVE_RESOURCE_LIST, (payload) => {
-      const { source, tabId } = payload as ResourceListRevealPayload
+      const { source, tabId } = payload
 
       if (source !== 'assistants' || tabId !== currentTabId) return
       revealActiveTopicInResourceList()
@@ -462,11 +457,11 @@ const HomePage: FC = () => {
 
         if (result.created) {
           void refreshTopics().catch((err) => {
-            logger.warn('Failed to refresh topics after assistant picker topic create', err as Error)
+            logger.warn('Failed to refresh topics after assistant picker topic create', err)
           })
         }
       } catch (err) {
-        logger.error('Failed to create assistant conversation from classic-layout picker', err as Error)
+        logger.error('Failed to create assistant conversation from classic-layout picker', err)
         toast.error(formatErrorMessageWithPrefix(err, t('common.error')))
       } finally {
         isCreatingTopicRef.current = false
@@ -493,7 +488,7 @@ const HomePage: FC = () => {
 
       if (result.created) {
         void refreshTopics().catch((err) => {
-          logger.warn('Failed to refresh topics after composer topic create', err as Error)
+          logger.warn('Failed to refresh topics after composer topic create', err)
         })
       }
 
@@ -513,7 +508,7 @@ const HomePage: FC = () => {
 
         return topic
       } catch (err) {
-        logger.error('Failed to create empty topic', err as Error)
+        logger.error('Failed to create empty topic', err)
         toast.error(formatErrorMessageWithPrefix(err, t('common.error')))
 
         return null
@@ -599,7 +594,7 @@ const HomePage: FC = () => {
         reenterChatRoute()
       } catch (err) {
         if (requestId !== ownerFallbackRequestIdRef.current) return
-        logger.error('Failed to settle chat after deleting active assistant', err as Error, { deletedAssistantId })
+        logger.error('Failed to settle chat after deleting active assistant', err, { deletedAssistantId })
         toast.error(formatErrorMessageWithPrefix(err, t('common.error')))
         reenterChatRoute()
       }
@@ -673,17 +668,13 @@ const HomePage: FC = () => {
   })
 
   useEffect(() => {
-    const unsubscribe = EventEmitter.on(EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC, (payload) => {
-      const selection = payload as GlobalSearchTopicSelectionPayload
-
+    const unsubscribe = EventEmitter.on(EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC, (selection) => {
       if (!selection.topic || !isGlobalSearchSelectionForTab(selection, currentTabId)) return
 
       handleGlobalSearchTopicSelect(selection.topic)
     })
 
-    const unsubscribeMessage = EventEmitter.on(EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE, (payload) => {
-      const selection = payload as GlobalSearchTopicMessageSelectionPayload
-
+    const unsubscribeMessage = EventEmitter.on(EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE, (selection) => {
       if (!selection.topic || !selection.messageId || !isGlobalSearchSelectionForTab(selection, currentTabId)) return
 
       handleGlobalSearchTopicSelect(selection.topic, selection.messageId)
