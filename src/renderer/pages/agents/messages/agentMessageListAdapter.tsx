@@ -307,12 +307,24 @@ export function useAgentMessageListProviderValue({
     () => new Map(timeline.rows.map((row) => [row.id, row.sourceMessageId ?? row.id])),
     [timeline.rows]
   )
-  const sourceIdsRef = useRef(sourceIds)
+<  const sourceIdsRef = useRef(sourceIds)
   const partsByMessageIdRef = useRef(partsByMessageId)
   useLayoutEffect(() => {
     sourceIdsRef.current = sourceIds
     partsByMessageIdRef.current = partsByMessageId
   }, [partsByMessageId, sourceIds])
+  // Timeline splits one durable assistant message into several rows
+  // (`<id>:part:<partId>`). Deletion owns the durable message, so map any
+  // segment back to its source before hitting the DataApi endpoint (#20174).
+  // Stays undefined when the session provides no delete capability so the
+  // "no delete" test and capture mode keep hiding the affordance. Both the
+  // single-delete action and the bulk selection controller receive the mapped
+  // callback so a continuation-row selection cannot report success without a
+  // DELETE.
+  const deleteAgentMessage = useMemo<MessageListActions['deleteMessage']>(() => {
+    if (!deleteMessage) return undefined
+    return (id, options) => deleteMessage(sourceIds.get(id) ?? id, options)
+  }, [deleteMessage, sourceIds])
   const partialSegments = useMemo(
     () => new Set(timeline.rows.filter((row) => row.isRunBoundary === false).map((row) => row.id)),
     [timeline.rows]
@@ -405,7 +417,7 @@ export function useAgentMessageListProviderValue({
     messages: messageItems,
     partsByMessageId: timeline.parts,
     streamingLayers: displayStreamingLayers,
-    deleteMessage,
+    deleteMessage: deleteAgentMessage,
     canDeleteMessage,
     diagnosticReport,
     getDoctorSubject,
@@ -647,16 +659,6 @@ export function useAgentMessageListProviderValue({
       }),
     [topic.id]
   )
-
-  // Timeline splits one durable assistant message into several rows
-  // (`<id>:part:<partId>`). Deletion owns the durable message, so map any
-  // segment back to its source before hitting the DataApi endpoint (#20174).
-  // Stays undefined when the session provides no delete capability so the
-  // "no delete" test and capture mode keep hiding the affordance.
-  const deleteAgentMessage = useMemo<MessageListActions['deleteMessage']>(() => {
-    if (!deleteMessage) return undefined
-    return (id, options) => deleteMessage(sourceIds.get(id) ?? id, options)
-  }, [deleteMessage, sourceIds])
 
   const actions = useMemo<MessageListActions>(
     () => ({

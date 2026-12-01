@@ -160,6 +160,35 @@ describe('AgentSessionMessageService', () => {
     )
   })
 
+  it('blocks assistant deletion while its preceding input is still natively bound so a native retry cannot silently reuse poisoned history', () => {
+    const user = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: USER_MESSAGE_ID,
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'poisoned' }] }
+      }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      parentId: user.id,
+      message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+    })
+    const context = prepareClaudeBranch(SESSION_ID, '/test/context', 'native-thread')
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ inputContextId: context.id })
+      .where(eq(agentSessionMessageTable.id, USER_MESSAGE_ID))
+      .run()
+    expect(() => agentSessionMessageService.deleteSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)).toThrow(
+      'native input binding'
+    )
+    // The product row stays so the UI does not present deletion as a successful retry fix;
+    // fork-from-before remains the verified clean recovery path.
+    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID).id).toBe(ASSISTANT_MESSAGE_ID)
+  })
+
   it('stores the latest cumulative native-session snapshot without changing message content, activity or invocation costs', async () => {
     expect(agentSessionMessageService.getSessionCost(SESSION_ID)).toBeNull()
     agentSessionMessageService.saveSessionCost(SESSION_ID, {
