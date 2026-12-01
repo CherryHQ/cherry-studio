@@ -9,7 +9,7 @@ import HighlightText from '@renderer/components/HighlightText'
 import { useActiveNode } from '@renderer/hooks/useNotesQuery'
 import NotesSidebarHeader from '@renderer/pages/notes/NotesSidebarHeader'
 import type { SearchMatch } from '@renderer/services/NotesSearchService'
-import { findNode } from '@renderer/services/NotesTreeService'
+import { findNode, flattenTreeToFiles } from '@renderer/services/NotesTreeService'
 import type { NotesSortType, NotesTreeNode, RenameNote } from '@renderer/types/note'
 
 import { useFullTextSearch } from './hooks/useFullTextSearch'
@@ -74,6 +74,13 @@ const collectStarredFiles = (nodes: NotesTreeNode[], result: NotesTreeNode[] = [
   return result
 }
 
+function getNotesMembershipKey(nodes: NotesTreeNode[]): string {
+  return flattenTreeToFiles(nodes)
+    .map((node) => node.externalPath)
+    .sort()
+    .join('\0')
+}
+
 const NotesSidebar: FC<NotesSidebarProps> = ({
   onCreateFolder,
   onCreateNote,
@@ -102,6 +109,10 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
   const notesTreeRef = useRef<NotesTreeNode[]>(notesTree)
   const trimmedSearchKeyword = useMemo(() => searchKeyword.trim(), [searchKeyword])
   const hasSearchKeyword = trimmedSearchKeyword.length > 0
+  const searchMembershipKey = useMemo(
+    () => (isShowSearch && hasSearchKeyword ? getNotesMembershipKey(notesTree) : ''),
+    [isShowSearch, hasSearchKeyword, notesTree]
+  )
 
   const { editingNodeId, renamingNodeIds, newlyRenamedNodeIds, inPlaceEdit, handleStartEdit, handleAutoRename } =
     useNotesEditing({
@@ -161,7 +172,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
     } else {
       reset()
     }
-  }, [isShowSearch, hasSearchKeyword, trimmedSearchKeyword, search, reset])
+  }, [isShowSearch, hasSearchKeyword, trimmedSearchKeyword, search, reset, searchMembershipKey])
 
   const handleCreateFolder = useCallback(() => {
     onCreateFolder(t('notes.untitled_folder'))
