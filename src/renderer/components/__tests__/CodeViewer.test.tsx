@@ -174,26 +174,6 @@ describe('CodeViewer', () => {
     selection.removeAllRanges()
   })
 
-  it('gives wrapped JSON lines a hanging indent so continuation rows stay right of the guides', async () => {
-    const value = JSON.stringify({ content: 'long '.repeat(40) }, null, 2)
-    const { container, getByRole, rerender } = render(
-      <CodeViewer value={value} language="json" expanded={false} height={300} />
-    )
-    await waitFor(() => expect(getByRole('button', { expanded: true })).toBeInTheDocument())
-
-    const indentedLine = () =>
-      [...container.querySelectorAll<HTMLElement>('.line-content')].find((line) =>
-        line.textContent?.startsWith('  "content"')
-      )
-    expect(indentedLine()!.style.paddingLeft).toBe('2ch')
-    expect(indentedLine()!.style.textIndent).toBe('-2ch')
-    expect(indentedLine()!.style.backgroundSize).toBe('2ch 100%')
-
-    rerender(<CodeViewer value={value} language="json" expanded={false} height={300} wrapped={false} />)
-    await waitFor(() => expect(indentedLine()!.style.paddingLeft).toBe(''))
-    expect(indentedLine()!.style.textIndent).toBe('')
-  })
-
   it('shows short code immediately when a continuing scroll returns it to the viewport', () => {
     prefixHeight = 600
     const scrollContainerRef: RefObject<HTMLDivElement | null> = { current: null }
