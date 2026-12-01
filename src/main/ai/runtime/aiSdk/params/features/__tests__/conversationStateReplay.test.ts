@@ -371,13 +371,11 @@ it.each([
     const result = await generateText({ model: wrapped, prompt: 'First', maxRetries: 0 })
     cherryMeta = result.content.find((part) => part.type === 'reasoning')?.providerMetadata?.cherry
   }
-  const nonEmpty = reasoning.length > 0
+  const binding = reasoning.length > 0 ? 'plain-reasoning' : 'none'
   expect(cherryMeta).toMatchObject({
     replayRouteId: origin,
-    replayRequiresRoute: nonEmpty
+    replayBinding: binding
   })
-  if (nonEmpty) expect(cherryMeta).toMatchObject({ replayPlainReasoning: true })
-  else expect(cherryMeta).not.toHaveProperty('replayPlainReasoning')
 })
 
 it('does not leak replayPlainReasoning when streaming DeepSeek reasoning delivers ciphertext on end', async () => {
@@ -410,9 +408,8 @@ it('does not leak replayPlainReasoning when streaming DeepSeek reasoning deliver
   const reasoningMeta = persisted?.parts.find((part) => part.type === 'reasoning')?.providerMetadata
   expect(reasoningMeta?.cherry).toMatchObject({
     replayRouteId: origin,
-    replayRequiresRoute: true
+    replayBinding: 'opaque-state'
   })
-  expect(reasoningMeta?.cherry).not.toHaveProperty('replayPlainReasoning')
   expect(reasoningMeta?.openaiCompatible).toMatchObject({
     reasoningEncryptedContent: encryptedContent
   })

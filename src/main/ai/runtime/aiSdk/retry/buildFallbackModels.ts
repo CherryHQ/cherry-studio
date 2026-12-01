@@ -16,6 +16,7 @@
 import { type AiPlugin, resolveLanguageModel } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
 import type { ServingCredentialReceipt } from '@main/ai/provider/credential'
+import { needsPlainToolReasoning } from '@main/ai/replay/routePolicy'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { isAbortError } from '@main/utils/error'
@@ -152,15 +153,16 @@ async function resolveFallback(
   }
 
   const repairUsagePlugins: { current?: AiPlugin[] } = {}
-  const { sdkConfig, replayRouteId, credentialReceipt, plugins, options, nativeFileSupport } = await buildAgentParams({
-    request: args.request,
-    signal: args.signal,
-    provider,
-    model,
-    assistant: args.assistant,
-    extraFeatures: args.extraFeatures,
-    getRepairUsagePlugins: () => repairUsagePlugins.current ?? []
-  })
+  const { sdkConfig, replayRouteId, endpointType, credentialReceipt, plugins, options, nativeFileSupport } =
+    await buildAgentParams({
+      request: args.request,
+      signal: args.signal,
+      provider,
+      model,
+      assistant: args.assistant,
+      extraFeatures: args.extraFeatures,
+      getRepairUsagePlugins: () => repairUsagePlugins.current ?? []
+    })
   const unsupportedNativeType = (Object.keys(required) as Array<keyof NativeFileSupport>).find(
     (type) => required[type] && !nativeFileSupport[type]
   )
@@ -183,6 +185,7 @@ async function resolveFallback(
   return {
     model: resolved,
     replayRouteId,
+    requiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
     options: pickFallbackCallOptions(options),
     repairToolCall: options.repairToolCall
   }

@@ -1,6 +1,7 @@
 import type { Api, AssistantMessage, Model, TranscriptContext } from '@earendil-works/pi-ai'
 
-import { selectToolContinuation } from '../../provider/replayRoute'
+import { decideContinuationRoute } from '../../replay/routePolicy'
+import type { ActiveToolStep, ReplayBinding } from '../../replay/types'
 
 export type ReplayAssistantMessage = AssistantMessage & {
   cherryReplayRouteId?: string
@@ -9,15 +10,16 @@ export type ReplayAssistantMessage = AssistantMessage & {
 
 export function getPendingPiReplay(
   context: TranscriptContext,
-  options?: { requirePlainReasoning?: boolean }
+  options?: { targetRequiresPlainReasoning?: boolean }
 ): ReplayAssistantMessage | undefined {
-  const requirePlainReasoning = options?.requirePlainReasoning ?? true
+  const targetRequiresPlainReasoning = options?.targetRequiresPlainReasoning ?? true
   const active = context.messages.slice(context.messages.findLastIndex((message) => message.role === 'user') + 1)
   const results = new Set(active.flatMap((message) => (message.role === 'toolResult' ? [message.toolCallId] : [])))
-  const steps = active
+  const steps: ActiveToolStep<ReplayAssistantMessage>[] = active
     .filter((message) => message.role === 'assistant')
-    .map((message) => {
+    .flatMap((message) => {
       const source = message as ReplayAssistantMessage
+      if (!source.cherryReplayRouteId) return []
       const hasBoundState = source.content.some((part) =>
         part.type === 'thinking'
           ? Boolean(part.thinkingSignature || part.redacted)
@@ -25,20 +27,23 @@ export function getPendingPiReplay(
             ? Boolean(part.textSignature)
             : Boolean(part.thoughtSignature)
       )
-      const hasPlainState =
-        requirePlainReasoning &&
-        Boolean(
-          source.cherryRequiresToolReasoning &&
-          source.content.some((part) => part.type === 'thinking' && Boolean(part.thinking))
-        )
-      return {
-        source,
-        toolCallIds: source.content.flatMap((part) => (part.type === 'toolCall' ? [part.id] : [])),
-        requiredRoutes:
-          source.cherryReplayRouteId && (hasBoundState || hasPlainState) ? [source.cherryReplayRouteId] : []
-      }
+      const hasPlainState = Boolean(
+        source.cherryRequiresToolReasoning &&
+        source.content.some((part) => part.type === 'thinking' && Boolean(part.thinking))
+      )
+      const binding: ReplayBinding = hasBoundState ? 'opaque-state' : hasPlainState ? 'plain-reasoning' : 'none'
+      if (binding === 'none') return []
+      return [
+        {
+          routeId: source.cherryReplayRouteId,
+          binding,
+          toolCallIds: source.content.flatMap((part) => (part.type === 'toolCall' ? [part.id] : [])),
+          target: source
+        }
+      ]
     })
-  return selectToolContinuation(steps, results)?.source
+  const decision = decideContinuationRoute({ steps, completedToolCallIds: results, targetRequiresPlainReasoning })
+  return decision.kind === 'pin-origin' ? decision.target : undefined
 }
 
 export function getForeignPiToolOrdinals(context: TranscriptContext, routeId: string): ReadonlySet<number> {
