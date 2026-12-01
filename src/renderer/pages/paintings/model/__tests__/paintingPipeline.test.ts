@@ -1,100 +1,139 @@
+import { mockPrefetch, MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { FileEntrySchema } from '@shared/data/types/file'
+import {
+  ImageGenerationOverrideSchema,
+  ImageGenerationSupportSchema,
+  resolveImageGenerationSupport
+} from '@cherrystudio/provider-registry'
+import type { FileEntry } from '@shared/data/types/file'
 
+import models from '../../../../../../packages/provider-registry/data/models.json'
+import catalog from '../../../../../../packages/provider-registry/data/provider-models.json'
 import { paintingGenerate } from '../paintingPipeline'
 import type { GenerateInput } from '../types/generateInput'
-import type { PaintingData } from '../types/paintingData'
 
-const { prefetchMock, ipcRequestMock } = vi.hoisted(() => ({ prefetchMock: vi.fn(), ipcRequestMock: vi.fn() }))
-vi.mock('@data/hooks/useDataApi', () => ({ prefetch: prefetchMock }))
-vi.mock('@renderer/ipc', () => ({ ipcApi: { request: ipcRequestMock } }))
+const { request } = vi.hoisted(() => ({ request: vi.fn() }))
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request } }))
 
-const image = FileEntrySchema.parse({
-  id: '00000000-0000-4000-8000-000000000001',
-  cleanupPolicy: 'manual',
-  origin: 'internal',
-  name: 'reference',
-  ext: 'png',
-  size: 3,
-  contentHash: null,
-  createdAt: 0,
-  updatedAt: 0
-})
-
-function makeInput(overrides: Partial<PaintingData> = {}): GenerateInput {
+function input(): GenerateInput {
   return {
     painting: {
       id: 'p1',
-      providerId: 'aihubmix',
+      providerId: 'tokenhub',
       mode: 'generate',
-      model: 'image-model',
+      model: 'hy-image-v3',
       prompt: 'a fox',
-      files: [],
       params: {},
-      ...overrides
+      files: [],
+      inputFiles: [{ id: 'reference', ext: 'png' }] as FileEntry[]
     },
     provider: {
-      id: 'aihubmix',
-      name: 'AiHubMix',
+      id: 'tokenhub',
+      name: 'TokenHub',
       apiHost: 'https://example.com',
       isEnabled: true,
-      getApiKey: async () => 'api-key'
+      getApiKey: async () => 'unused'
     },
     tab: 'default',
     abortController: new AbortController()
   }
 }
 
-function sentPayload() {
-  return ipcRequestMock.mock.calls.find(([route]) => route === 'ai.image.generate')?.[1]?.payload
-}
-
-describe('paintingGenerate', () => {
+describe('painting capability to IPC', () => {
   beforeEach(() => {
-    prefetchMock.mockReset()
-    ipcRequestMock.mockReset().mockResolvedValue({ files: [image] })
-    Object.assign(window, {
-      api: {
-        file: {
-          binaryImage: vi.fn().mockResolvedValue({ data: [1, 2, 3], mime: 'image/png' }),
-          getPhysicalPath: vi.fn().mockResolvedValue('/generated.png')
+    MockUseDataApiUtils.resetMocks()
+    request.mockReset()
+    request.mockResolvedValue({
+      files: [{ id: 'result', name: 'fox', ext: 'png', origin: 'internal', size: 3, createdAt: 0 }]
+    })
+    window.api.file.binaryImage = vi.fn().mockResolvedValue({ data: [1, 2, 3], mime: 'image/png' })
+    window.api.file.getPhysicalPath = vi.fn().mockResolvedValue('/output/result.png')
+  })
+
+  function seedSupport(support: unknown) {
+    mockPrefetch.mockResolvedValueOnce(ImageGenerationSupportSchema.parse(support))
+  }
+
+  it('delivers TokenHub reference generation without an edit mode or a lost input', async () => {
+    const row = catalog.overrides.find((row) => row.providerId === 'tokenhub' && row.apiModelId === 'hy-image-v3')
+    if (!row) throw new Error('Missing TokenHub hy-image-v3 fixture')
+    const base = models.models.find((model) => model.id === row.modelId)
+    seedSupport(
+      resolveImageGenerationSupport(
+        { imageGeneration: ImageGenerationSupportSchema.optional().parse(base?.imageGeneration) },
+        { imageGeneration: ImageGenerationOverrideSchema.optional().parse(row.imageGeneration) }
+      )
+    )
+    const result = await paintingGenerate(input())
+    expect(result).toMatchObject([{ id: 'result', path: '/output/result.png' }])
+    expect(request).toHaveBeenCalledWith(
+      'paintings.generate',
+      expect.objectContaining({
+        paintingId: 'p1',
+        payload: expect.objectContaining({ operation: 'generate', inputImages: ['data:image/png;base64,AQID'] })
+      })
+    )
+    expect(request.mock.calls[0][1].payload).not.toHaveProperty('mode')
+  })
+
+  it('rejects a missing reference on an image-only model before file IO and IPC', async () => {
+    seedSupport({
+      supports: {},
+      inputs: {
+        images: {
+          min: 1,
+          max: {
+            kind: 'unknown'
+          }
+        },
+        prompt: 'required',
+        mask: 'unknown',
+        mediaTypes: {
+          kind: 'unknown'
         }
       }
     })
+    const requestInput = input()
+    requestInput.painting.inputFiles = []
+    await expect(paintingGenerate(requestInput)).rejects.toMatchObject({ code: 'EDIT_IMAGE_REQUIRED' })
+    expect(window.api.file.binaryImage).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
   })
 
-  it('sends edit mode and encoded references despite a saved generate mode', async () => {
-    prefetchMock.mockResolvedValue({
-      modes: { generate: { supports: {} }, edit: { requirePrompt: true, supports: {} } }
+  it('does not silently substitute an upscale-only operation for generate', async () => {
+    seedSupport({
+      supports: {},
+      inputs: {
+        images: {
+          min: 0,
+          max: {
+            kind: 'unknown'
+          }
+        },
+        prompt: 'required',
+        mask: 'unknown',
+        mediaTypes: {
+          kind: 'unknown'
+        }
+      },
+      operations: {
+        generate: null,
+        upscale: {
+          supports: {},
+          inputs: {
+            images: {
+              min: 1,
+              max: {
+                kind: 'unknown'
+              }
+            },
+            prompt: 'optional'
+          }
+        }
+      }
     })
-    const result = await paintingGenerate(makeInput({ mode: 'generate', inputFiles: [image] }))
-    expect(sentPayload()).toMatchObject({ mode: 'edit', inputImages: ['data:image/png;base64,AQID'] })
-    expect(result[0]).toMatchObject({ path: '/generated.png', ext: '.png' })
-  })
-
-  it('sends generation when the selected model only supports generation', async () => {
-    prefetchMock.mockResolvedValue({ modes: { generate: { supports: {} } } })
-    await paintingGenerate(makeInput({ mode: 'edit' }))
-    expect(sentPayload()).toMatchObject({ mode: 'generate', uniqueModelId: 'aihubmix::image-model' })
-  })
-
-  it('honors an edit-only model that allows empty prompts', async () => {
-    prefetchMock.mockResolvedValue({ modes: { edit: { requirePrompt: false, supports: {} } } })
-    await paintingGenerate(makeInput({ mode: 'edit', prompt: '', inputFiles: [image] }))
-    expect(sentPayload()).toMatchObject({ mode: 'edit', prompt: '' })
-  })
-
-  it('still sends reference image bytes when metadata is unavailable', async () => {
-    prefetchMock.mockRejectedValue(new Error('offline'))
-    await paintingGenerate(makeInput({ inputFiles: [image] }))
-    expect(sentPayload()).toMatchObject({ inputImages: ['data:image/png;base64,AQID'] })
-  })
-
-  it('rejects missing model IDs before requesting generation', async () => {
-    await expect(paintingGenerate(makeInput({ model: undefined }))).rejects.toMatchObject({
-      code: 'MISSING_REQUIRED_FIELDS'
-    })
-    expect(ipcRequestMock).not.toHaveBeenCalled()
+    await expect(paintingGenerate(input())).rejects.toMatchObject({ code: 'OPERATION_FAILED' })
+    expect(request).not.toHaveBeenCalled()
   })
 })

@@ -1,7 +1,3 @@
-import { vi } from 'vitest'
-
-import type { ImageGenerationSubmitInput, ImageGenerationTransport } from '../../imageGenerationModel'
-
 export interface CapturedRequest {
   url: string
   method: string
@@ -26,13 +22,11 @@ function normalizeBody(raw: BodyInit | null | undefined): unknown {
   return raw
 }
 
-function makeCapturingFetch() {
+function makeCapturingFetch(responseBody: unknown) {
   let captured: { url: string; init?: RequestInit } | undefined
-  // The canned `{}` 200 response is lenient enough that every caller's response
-  // parser yields nothing *without throwing* — we only care about what went out.
   const fetch = (url: RequestInfo | URL, init?: RequestInit) => {
     captured = { url: String(url), init }
-    return Promise.resolve(new Response('{}', { status: 200 }))
+    return Promise.resolve(Response.json(responseBody))
   }
 
   return {
@@ -50,43 +44,14 @@ function makeCapturingFetch() {
   }
 }
 
-/**
- * Capture the outbound request of a `submit`-based transport. Transports call
- * the global `fetch` directly, so the global is mocked for the call.
- */
-export async function captureImageRequest(
-  transport: ImageGenerationTransport,
-  input: ImageGenerationSubmitInput
+/** Image contract tests must complete response parsing, not merely reach fetch. */
+export async function captureImageWithFetch(
+  responseBody: unknown,
+  run: (fetch: typeof globalThis.fetch) => PromiseLike<unknown>
 ): Promise<CapturedRequest> {
-  const cap = makeCapturingFetch()
-  const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(cap.fetch)
-  try {
-    await transport.submit(input)
-  } catch (err) {
-    if (!cap.wasCaptured()) throw err
-  } finally {
-    spy.mockRestore()
-  }
+  const cap = makeCapturingFetch(responseBody)
+  await run(cap.fetch)
   return cap.result()
-}
-
-/**
- * Inbound boundary: run a `submit`-based transport against a canned vendor
- * response (global `fetch` mocked) and return the parsed `{ imageUrls | taskId }`.
- */
-export async function submitWithResponse(
-  transport: ImageGenerationTransport,
-  input: ImageGenerationSubmitInput,
-  responseBody: unknown
-): Promise<{ taskId?: string; imageUrls?: string[] }> {
-  const spy = vi
-    .spyOn(globalThis, 'fetch')
-    .mockResolvedValue(new Response(JSON.stringify(responseBody), { status: 200 }))
-  try {
-    return await transport.submit(input)
-  } finally {
-    spy.mockRestore()
-  }
 }
 
 /**
@@ -110,7 +75,8 @@ export function runWithResponse<T>(
 export async function captureWithFetch(
   run: (fetch: typeof globalThis.fetch) => PromiseLike<unknown>
 ): Promise<CapturedRequest> {
-  const cap = makeCapturingFetch()
+  // Legacy chat request-only tests do not claim response-contract coverage.
+  const cap = makeCapturingFetch({})
   try {
     await run(cap.fetch)
   } catch (err) {

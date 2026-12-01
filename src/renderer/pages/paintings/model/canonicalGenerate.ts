@@ -1,175 +1,128 @@
-import { buildParamsSchema } from '@cherrystudio/provider-registry'
-import { type FileMetadata } from '@renderer/types/file'
+import {
+  buildImageRequestParamsSchema,
+  type ImageOperation,
+  imageParamsSchema,
+  resolveImageCapability
+} from '@cherrystudio/provider-registry'
+import type { FileMetadata } from '@renderer/types/file'
 import { normalizeImageSize } from '@shared/ai/imageSize'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
 import { isSeedream5xTargetModel, sanitizeSeedreamImageParams } from '@shared/ai/seedreamImageContract'
-import type { ImageGenerationMode, ImageGenerationSupport } from '@shared/data/types/model'
+import type { ImageGenerationSupport } from '@shared/data/types/model'
 import { FILE_TYPE } from '@shared/types/file'
 import { getFileTypeByExt } from '@shared/utils/file'
 
-import { checkProviderEnabled } from '../utils/checkProviderEnabled'
+import { optionalFiniteNumber } from '../form/fieldValue'
+import { imageGenerationToFields } from '../form/imageGenerationToFields'
 import { validateSeedreamPaintingParams } from '../utils/validateSeedreamPaintingParams'
 import { validateSeedreamPaintingProvider } from '../utils/validateSeedreamPaintingProvider'
 import { generatePainting } from './generatePainting'
 import type { GenerateInput } from './types/generateInput'
-import type { PaintingData } from './types/paintingData'
 
-/** Encode raw image bytes as a `data:` URL for the main-process image IPC. */
+/** Encode raw image bytes as a data URL for Main. */
 function bytesToDataUrl(bytes: Uint8Array, mime: string): string {
   let binary = ''
-  const chunkSize = 0x8000
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
   }
-  return `data:${mime || 'image/png'};base64,${btoa(binary)}`
+  return `data:${mime};base64,${btoa(binary)}`
 }
 
-export interface CanonicalGenerateOptions<T extends PaintingData> {
-  /**
-   * Throw a vendor-specific validation error before the generate call
-   * fires. Use for cross-field rules that can't fit a single resolver.
-   */
-  preValidate?: (painting: T) => void
-  /**
-   * Whether `painting.prompt` must be non-empty. Default `true`. Pass
-   * `false` (or a predicate returning `false`) for models that accept
-   * empty prompts (ppio image-upscaler / image-eraser /
-   * image-remove-background). `preValidate` is responsible for any
-   * per-model rule when the standard check is skipped.
-   */
-  requirePrompt?: boolean | ((painting: T) => boolean)
-  /**
-   * Registry image-generation support for this model — composes with the
-   * central param catalog to validate/coerce `painting.params` (seed
-   * string→number, blank→undefined, enum/range bounds) at submit. Threaded in
-   * by `paintingPipeline`, which already prefetches it.
-   */
-  support?: ImageGenerationSupport
-  /** Resolved mode for the `support` lookup. Default `'generate'`. */
-  mode?: ImageGenerationMode
-}
-
-/**
- * Generic painting generate path. Validates/coerces `painting.params` (keyed by
- * canonical names from the registry's `imageGeneration.modes[mode].supports`)
- * via the central catalog (`buildParamsSchema`), then ships the whole canonical
- * bag as `paramValues` to the shared `generatePainting` skeleton. main owns the
- * native-vs-vendor partition (`splitParamValues`) and the per-vendor wire
- * mapping — the renderer stays vendor-agnostic.
- *
- * Empty / undefined / empty-string entries are dropped here (and again in main)
- * so the server applies its own default, except for explicit Seedream 5.5 defaults.
- */
-export async function canonicalGenerate<T extends PaintingData>(
-  input: GenerateInput<T>,
-  options: CanonicalGenerateOptions<T> = {}
+/** Validate the visible draft and send canonical parameters, operation and independent image inputs. */
+export async function canonicalGenerate(
+  { painting, provider, abortController }: GenerateInput,
+  { support, operation = 'generate' }: { support?: ImageGenerationSupport; operation?: ImageOperation } = {}
 ): Promise<FileMetadata[]> {
-  const { painting, provider, abortController } = input
-
+  if (!painting.model) throw createPaintingGenerateError('MISSING_REQUIRED_FIELDS')
   validateSeedreamPaintingProvider(painting.model, provider)
   validateSeedreamPaintingParams(painting)
-
-  // Vendor-specific cross-field errors first so they take precedence over
-  // the generic MISSING_REQUIRED_FIELDS / PROMPT_REQUIRED throws below.
-  options.preValidate?.(painting)
-
-  // Only image files count as inputs — the composer can also carry non-image
-  // attachments (e.g. a pasted-text `.txt`), which must never be treated/sent as an image.
-  const inputImageFiles = (painting.inputFiles ?? []).filter(
+  const inputFiles = (painting.inputFiles ?? []).filter(
     (entry) => getFileTypeByExt(entry.ext ?? '') === FILE_TYPE.IMAGE
   )
-  const mode = options.mode ?? (inputImageFiles.length > 0 ? 'edit' : 'generate')
-  const maxInputImages = options.support?.modes?.[mode]?.maxInputImages
-  if (maxInputImages !== undefined && inputImageFiles.length > maxInputImages) {
-    throw createPaintingGenerateError('INPUT_IMAGE_LIMIT_EXCEEDED')
+  const hasImages = inputFiles.length > 0
+  const resolution = resolveImageCapability(support, operation, hasImages)
+  if (resolution.kind === 'unsupported') throw createPaintingGenerateError('OPERATION_FAILED')
+  const prompt = painting.prompt.trim()
+  if (resolution.kind === 'supported') {
+    const { images, prompt: promptRequirement } = resolution.capability.inputs
+    if (inputFiles.length < images.min) throw createPaintingGenerateError('EDIT_IMAGE_REQUIRED')
+    if (images.max.kind === 'known' && inputFiles.length > images.max.value) {
+      throw createPaintingGenerateError('INPUT_IMAGE_LIMIT_EXCEEDED')
+    }
+    if (promptRequirement === 'required' && !prompt) throw createPaintingGenerateError('PROMPT_REQUIRED')
+  } else if (!prompt) {
+    throw createPaintingGenerateError('PROMPT_REQUIRED')
   }
-  // Edit-only modes (anything but the text→image `generate` mode) can't run without an
-  // input image. Enforce here — on the authoritative prefetched mode + the real input
-  // files — so the model never receives invalid input, independent of transient UI state.
-  if (mode !== 'generate' && inputImageFiles.length === 0) {
-    throw createPaintingGenerateError('EDIT_IMAGE_REQUIRED')
-  }
 
-  await checkProviderEnabled(provider)
-  const modelId = painting.model
-  if (!modelId) throw createPaintingGenerateError('MISSING_REQUIRED_FIELDS')
-
-  const prompt = (painting.prompt ?? '').trim()
-  const promptRequired =
-    typeof options.requirePrompt === 'function' ? options.requirePrompt(painting) : (options.requirePrompt ?? true)
-  if (promptRequired && !prompt) throw createPaintingGenerateError('PROMPT_REQUIRED')
-
-  // 1. Validate / coerce raw form params through the central catalog. Soft-fail:
-  //    a bad / legacy value must never break submit, so fall back to raw params.
-  const rawParams = { ...painting.params }
-  const outputFormat = options.support?.modes?.[mode]?.supports?.outputFormat
-  // A generation draft can retain GIF after references select a static-only edit adapter.
-  if (rawParams.outputFormat === 'gif' && outputFormat?.type === 'enum' && !outputFormat.options.includes('gif')) {
-    delete rawParams.outputFormat
-    delete rawParams.frameCount
-    delete rawParams.frameDurationMs
-  }
-  const validated = buildParamsSchema(options.support, mode).safeParse(rawParams)
-  const source: Record<string, unknown> = validated.success ? validated.data : rawParams
-
-  // 2. Build the canonical `paramValues` bag: drop blanks (mirrors main's
-  //    `splitParamValues` guard — the byte-identical-wire invariant) and the
-  //    UI-only `customSize_width`/`customSize_height` companions.
-  const paramValues: Record<string, unknown> = {}
+  const rawParams = painting.params ?? {}
+  const source = { ...rawParams }
   for (const [key, value] of Object.entries(source)) {
-    if (key === 'customSize_width' || key === 'customSize_height') continue
-    if (value === undefined || value === '' || value === null) continue
-    paramValues[key] = value
+    if (value === '' || value === null || value === undefined) delete source[key]
   }
-
-  // GIF sheets have a shared pixel budget; let the API fit frame dimensions automatically.
-  if (paramValues.outputFormat === 'gif' && options.support?.modes?.[mode]?.supports?.frameCount) {
-    paramValues.size = 'auto'
+  const items = imageGenerationToFields(support, { operation, hasImages })
+  const supports = resolution.kind === 'supported' ? resolution.capability.supports : undefined
+  const format = supports?.outputFormat
+  if (source.outputFormat === 'gif' && format?.type === 'enum' && !format.options.includes('gif')) {
+    delete source.outputFormat
+    delete source.frameCount
+    delete source.frameDurationMs
   }
-
-  // Tier enums must never carry WxH: only canonical size accepts dimensions.
-  // Legacy callers without a support block still pair with size.
-  const modeDef = options.support?.modes?.[mode] ?? Object.values(options.support?.modes ?? {})[0]
-  const customSizeSpec = modeDef?.supports?.customSize
-  const pairedKey = customSizeSpec?.type === 'size' ? (customSizeSpec.pairedEnumKey ?? 'size') : 'size'
-  if (paramValues[pairedKey] === 'custom') {
-    delete paramValues[pairedKey]
-    const width = source.customSize_width
-    const height = source.customSize_height
-    if (typeof width === 'number' && typeof height === 'number') {
-      paramValues.size = `${width}x${height}`
-    } else {
-      delete paramValues.size
+  const customSize = supports?.customSize
+  const pairedKey = customSize?.type === 'size' ? (customSize.pairedEnumKey ?? 'size') : 'size'
+  if (resolution.kind === 'supported') {
+    for (const key of Object.keys(source)) {
+      if (!(key in resolution.capability.supports)) delete source[key]
+    }
+    for (const item of items) {
+      if (item.condition && !item.condition(rawParams)) delete source[item.key]
     }
   }
-  if (typeof paramValues.size === 'string') {
-    const normalizedSize = normalizeImageSize(paramValues.size)
-    if (normalizedSize === undefined) delete paramValues.size
-    else paramValues.size = normalizedSize
+  delete source.customSize_width
+  delete source.customSize_height
+  if (rawParams[pairedKey] === 'custom') {
+    delete source[pairedKey]
+    const width = optionalFiniteNumber(rawParams.customSize_width)
+    const height = optionalFiniteNumber(rawParams.customSize_height)
+    if (
+      width === null ||
+      height === null ||
+      !Number.isInteger(width) ||
+      !Number.isInteger(height) ||
+      width <= 0 ||
+      height <= 0
+    ) {
+      throw createPaintingGenerateError('OPERATION_FAILED')
+    }
+    source.size = `${width}x${height}`
   }
+  if (typeof source.size === 'string') {
+    source.size = normalizeImageSize(source.size) ?? source.size
+  }
+  if (source.outputFormat === 'gif' && supports?.frameCount) source.size = 'auto'
+  const schema =
+    resolution.kind === 'supported' ? buildImageRequestParamsSchema(resolution.capability) : imageParamsSchema.strict()
+  const parsed = schema.safeParse(source)
+  if (!parsed.success) throw createPaintingGenerateError('OPERATION_FAILED')
 
-  // 4. Pre-fetch attached image bytes (encoded as `data:` URLs for the IPC),
-  //    carried separately from `paramValues` — they're encoded files, not form
-  //    params. The vendor image-model adapter picks the right edit endpoint.
-  const inputImages =
-    inputImageFiles.length > 0
-      ? await Promise.all(
-          inputImageFiles.map(async (entry) => {
-            const onDiskName = `${entry.id}${entry.ext ? `.${entry.ext}` : ''}`
-            const { data, mime } = await window.api.file.binaryImage(onDiskName)
-            return bytesToDataUrl(new Uint8Array(data), mime)
-          })
-        )
-      : undefined
-
+  const inputImages = hasImages
+    ? await Promise.all(
+        inputFiles.map(async (entry) => {
+          abortController.signal.throwIfAborted()
+          const { data, mime } = await window.api.file.binaryImage(`${entry.id}${entry.ext ? `.${entry.ext}` : ''}`)
+          return bytesToDataUrl(new Uint8Array(data), mime)
+        })
+      )
+    : undefined
+  abortController.signal.throwIfAborted()
   return generatePainting({
+    paintingId: painting.id,
     provider,
     signal: abortController.signal,
-    modelId,
+    modelId: painting.model,
     prompt,
-    ...(options.mode && { mode: options.mode }),
-    paramValues: isSeedream5xTargetModel(modelId) ? sanitizeSeedreamImageParams(paramValues) : paramValues,
-    ...(painting.requestTimeoutMs && { requestTimeoutMs: painting.requestTimeoutMs }),
-    ...(inputImages && { inputImages })
+    operation,
+    requestTimeoutMs: painting.requestTimeoutMs,
+    paramValues: isSeedream5xTargetModel(painting.model) ? sanitizeSeedreamImageParams(parsed.data) : parsed.data,
+    inputImages
   })
 }

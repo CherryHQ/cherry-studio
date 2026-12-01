@@ -28,12 +28,26 @@ import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 import { customFetch } from '../../utils/customFetch'
 import { splitParamValues } from '../../utils/imageOptions'
-import { resolveImageTransport } from '../custom/imageTransportRegistry'
+import { prepareImageRequest } from '../../utils/prepareImageRequest'
+import {
+  bindNativeImageTarget,
+  createNativeImageTransport,
+  resolveNativeImageTarget
+} from '../custom/imageTransportRegistry'
 import { createNewApi, type NewApiProviderSettings } from '../custom/newapiProvider'
 import { buildVendorProviderOptions } from '../custom/wire/buildImageRequest'
-import { WIRE_REGISTRY } from '../custom/wire/wireProfile'
-import { resolveEffectiveEndpoint, resolveWireModelId } from '../endpoint'
+import { resolveWireRegistration } from '../custom/wire/wireProfile'
+import { resolveEffectiveEndpoint, resolveProviderOptionsKey, resolveWireModelId } from '../endpoint'
+import { resolveImageExecutionTarget } from '../imageExecutionTarget'
 import { resolveSdkConfig } from '../sdkConfig'
+import { registryImageSupport } from './imageCatalogFixtures'
+
+function resolveImageConfig(provider: ReturnType<typeof makeProvider>, model: ReturnType<typeof makeModel>) {
+  const { request, capability } = prepareImageRequest({ prompt: 'a fox', paramValues: {} }, model.imageGeneration)
+  const target = resolveImageExecutionTarget(provider, model, request.operation, capability)
+  if (target.kind === 'unavailable') throw new Error(target.message)
+  return resolveProviderAiSdkConfig(provider, model, { imageTarget: target })
+}
 
 // Key-backed builders resolve their serving API key lazily; Vertex/Bedrock read
 // provider auth config from the direct-import ProviderService singleton. Mock
@@ -1078,7 +1092,10 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
           capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
         })
 
-        const config = await providerToAiSdkConfig(provider, model)
+        const { config } = await resolveImageConfig(provider, {
+          ...model,
+          imageGeneration: registryImageSupport('qwencloud', 'qwen-image-3.0')
+        })
         const settings = config.providerSettings as Record<string, unknown>
 
         expect(config.providerId).toBe('qwencloud')
@@ -1090,25 +1107,26 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
             })
           )
         )
-        const transport = resolveImageTransport(config.providerId, 'qwen-image-3.0', settings)
-        expect(transport).not.toBeNull()
-        const result = await transport!.submit({
+        const target = resolveNativeImageTarget(config.providerId, 'qwen-image-3.0', {
+          id: 'qwen-image-3.0',
+          endpoint: '/api/v1/services/aigc/multimodal-generation/generation',
+          isSync: true
+        })
+        if (target.kind !== 'custom') throw new Error('Expected a native QwenCloud image target')
+        const transport = await createNativeImageTransport(bindNativeImageTarget(target.target, config))
+        const result = await transport.submit({
           modelId: 'qwen-image-3.0',
           prompt: 'a red circle',
-          n: 1,
-          size: undefined,
-          seed: undefined,
           files: undefined,
           mask: undefined,
           modelDescriptor: {
             id: 'qwen-image-3.0',
             endpoint: '/api/v1/services/aigc/multimodal-generation/generation',
-            isSync: true,
-            mode: 'generate'
+            isSync: true
           },
-          providerParams: {}
+          paramValues: { numImages: 1 }
         })
-        expect(result.imageUrls).toEqual(['https://image.example/result.png'])
+        expect(result).toEqual({ kind: 'completed', imageUrls: ['https://image.example/result.png'] })
         const [url, request] = vi.mocked(net.fetch).mock.calls[0]
         expect(String(url)).toBe(
           'https://ap-southeast-1.maas.qwencloudapi.com/api/v1/services/aigc/multimodal-generation/generation'
@@ -1137,7 +1155,10 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
       })
 
-      const config = await providerToAiSdkConfig(provider, model)
+      const { config } = await resolveImageConfig(provider, {
+        ...model,
+        imageGeneration: registryImageSupport('qwencloud', 'qwen-image-3.0')
+      })
 
       expect((config.providerSettings as Record<string, unknown>).imageBaseURL).toBe('https://proxy.example.com/ds')
     })
@@ -1198,7 +1219,6 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       config: Awaited<ReturnType<typeof providerToAiSdkConfig>>,
       expectedBaseURL: string
     ) {
-      const settings = config.providerSettings as Record<string, unknown>
       const wireModelId = resolveWireModelId(imageModel, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
       expect(config.providerId).toBe('dashscope')
       vi.mocked(net.fetch).mockResolvedValue(
@@ -1208,20 +1228,22 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
           })
         )
       )
-      const transport = resolveImageTransport(config.providerId, wireModelId, settings)
-      expect(transport).not.toBeNull()
-      const result = await transport!.submit({
+      const target = resolveNativeImageTarget(config.providerId, wireModelId, {
+        id: wireModelId,
+        endpoint,
+        isSync: true
+      })
+      if (target.kind !== 'custom') throw new Error('Expected a native DashScope image target')
+      const transport = await createNativeImageTransport(bindNativeImageTarget(target.target, config))
+      const result = await transport.submit({
         modelId: wireModelId,
         prompt: 'a red circle',
-        n: 1,
-        size: undefined,
-        seed: undefined,
         files: undefined,
         mask: undefined,
-        modelDescriptor: { id: wireModelId, endpoint, isSync: true, mode: 'generate' },
-        providerParams: {}
+        modelDescriptor: { id: wireModelId, endpoint, isSync: true },
+        paramValues: { numImages: 1 }
       })
-      expect(result.imageUrls).toEqual(['https://image.example/result.png'])
+      expect(result).toEqual({ kind: 'completed', imageUrls: ['https://image.example/result.png'] })
       const [url, request] = vi.mocked(net.fetch).mock.calls[0]
       expect(String(url)).toBe(`${expectedBaseURL}${endpoint}`)
       expect(new Headers(request?.headers).get('Authorization')).toBe('Bearer sk-test-key')
@@ -1640,7 +1662,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       })
       const model = makeModel({ providerId: 'modelscope', capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION] })
 
-      const config = await providerToAiSdkConfig(provider, model)
+      const { config } = await resolveImageConfig(provider, model)
       const settings = config.providerSettings as Record<string, unknown>
 
       expect(config.providerId).toBe('modelscope')
@@ -1680,9 +1702,14 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
           }
         }
       })
-      const model = makeModel({ providerId: 'ppio', capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION] })
+      const model = makeModel({
+        providerId: 'ppio',
+        apiModelId: 'qwen-image-txt2img',
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+        imageGeneration: registryImageSupport('ppio', 'qwen-image-txt2img')
+      })
 
-      const config = await providerToAiSdkConfig(provider, model)
+      const { config } = await resolveImageConfig(provider, model)
       expect(config.providerId).toBe('ppio')
     })
 
@@ -1781,7 +1808,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       })
       const model = makeModel({ providerId: id, capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION] })
 
-      const { config, credentialReceipt } = await resolveProviderAiSdkConfig(provider, model)
+      const { config, credentialReceipt } = await resolveImageConfig(provider, model)
       const settings = config.providerSettings as Record<string, unknown>
 
       expect(config.providerId).toBe('minimax')
@@ -1861,7 +1888,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
       })
 
-      const config = await providerToAiSdkConfig(provider, model)
+      const { config } = await resolveImageConfig(provider, model)
       const settings = config.providerSettings as Record<string, unknown>
 
       expect(config.providerId).toBe('doubao')
@@ -1890,7 +1917,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
       })
 
-      const config = await providerToAiSdkConfig(provider, model)
+      const { config } = await resolveImageConfig(provider, model)
 
       expect(config.providerId).toBe('doubao')
       expect((config.providerSettings as Record<string, unknown>).baseURL).toBe(host)
@@ -2029,7 +2056,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
       })
 
-      const config = await providerToAiSdkConfig(provider, model)
+      const { config } = await resolveImageConfig(provider, model)
       expect(config.providerId).toBe('dmxapi')
     })
 
@@ -2109,26 +2136,56 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       })
     })
 
-    it('keeps DMXAPI native IMAGE models (gpt-image / dall-e / imagen) on openai-compatible (unchanged path)', async () => {
-      const provider = makeProvider({
-        id: 'dmxapi',
-        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-        endpointConfigs: {
-          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
-            baseUrl: 'https://www.dmxapi.cn',
-            adapterFamily: 'openai-compatible'
+    it.each(['ppio', 'dashscope', 'tokenhub'] as const)(
+      'keeps chat configuration usable when an unregistered %s model also advertises images',
+      async (presetProviderId) => {
+        const provider = makeProvider({
+          id: `custom-${presetProviderId}`,
+          presetProviderId,
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+              baseUrl: 'https://custom.example.com/v1',
+              adapterFamily: 'openai-compatible'
+            }
           }
-        }
-      })
-      const model = makeModel({
-        providerId: 'dmxapi',
-        apiModelId: 'gpt-image-1',
-        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
-      })
+        })
+        const model = makeModel({
+          id: `${provider.id}::custom-image`,
+          providerId: provider.id,
+          apiModelId: 'custom-image',
+          capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+        })
 
-      const config = await providerToAiSdkConfig(provider, model)
-      expect(config.providerId).toBe('openai-compatible')
-    })
+        const config = await providerToAiSdkConfig(provider, model)
+        expect(config.providerId).toBe(presetProviderId === 'dashscope' ? 'dashscope' : 'openai-compatible')
+      }
+    )
+
+    it.each(['ppio', 'tokenhub', 'modelscope', 'silicon', 'doubao', 'minimax', 'dmxapi'])(
+      'does not switch %s chat configuration based on an image capability marker',
+      async (presetProviderId) => {
+        const provider = makeProvider({
+          id: 'private-connection',
+          presetProviderId,
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+              baseUrl: 'https://connection.example/v1',
+              adapterFamily: 'openai-compatible'
+            }
+          }
+        })
+        const model = makeModel({
+          providerId: provider.id,
+          apiModelId: 'gpt-image-1',
+          capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+        })
+
+        const config = await providerToAiSdkConfig(provider, model)
+        expect(config.providerId).toBe('openai-compatible')
+      }
+    )
 
     it('falls back to buildOpenAICompatibleConfig for an unknown openai-compatible provider', async () => {
       // No adapterFamily → resolveAiSdkProviderId returns 'openai-compatible',
@@ -2266,9 +2323,9 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
               : undefined,
           mask: undefined,
           providerOptions: buildVendorProviderOptions(
-            config.providerId,
+            resolveProviderOptionsKey(config.providerId),
             paramValues,
-            WIRE_REGISTRY[config.providerId],
+            resolveWireRegistration(config.providerId, modelId),
             vendorBag
           ),
           headers: undefined,
@@ -2357,7 +2414,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         { aspectRatio: '16:9', imageSize: '2K' }
       ],
       [{}, undefined]
-    ])('sends Google image parameters %j', async (params, imageConfig) => {
+    ] as const)('sends Google image parameters %j', async (params, imageConfig) => {
       const requests: Array<{ url: string; body: Record<string, unknown>; headers: Headers }> = []
       const api = createNewApi({
         endpointType: 'gemini',
@@ -2378,12 +2435,17 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         }
       })
       const { structured, vendorBag } = splitParamValues(params)
-      const options = buildVendorProviderOptions('google', params, WIRE_REGISTRY.google, vendorBag)
+      const options = buildVendorProviderOptions(
+        resolveProviderOptionsKey('google'),
+        params,
+        resolveWireRegistration('google', 'gemini-3.1-flash-image'),
+        vendorBag
+      )
       await api.imageModel('nano-banana-2').doGenerate({
         prompt: 'a banana',
         n: 1,
         size: undefined,
-        aspectRatio: structured.aspectRatio as `${number}:${number}` | undefined,
+        aspectRatio: structured.aspectRatio,
         seed: undefined,
         files: undefined,
         mask: undefined,

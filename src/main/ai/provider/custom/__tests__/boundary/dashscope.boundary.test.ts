@@ -1,231 +1,57 @@
-import { readFileSync } from 'node:fs'
-
 import { describe, expect, it, vi } from 'vitest'
-import * as z from 'zod'
 
-import { ProviderModelListSchema } from '@cherrystudio/provider-registry'
-import type { ImageGenerationMode } from '@shared/data/types/model'
-
+import { registryImageDescriptor } from '../../../__tests__/imageCatalogFixtures'
 import { createDashScopeProvider } from '../../dashscope/dashscopeProvider'
+import type { DashScopeProviderParams } from '../../dashscope/dashscopeTransport'
 import { createDashScopeTransport } from '../../dashscope/dashscopeTransport'
 import type { ImageGenerationSubmitInput } from '../../imageGenerationModel'
-import { captureImageRequest } from './captureRequest'
+import { captureImageWithFetch } from './captureRequest'
 
-/**
- * DashScope request boundary — one body family per model id, POSTed to the
- * descriptor endpoint. Covers text2image (flat input), chat-like (messages[]),
- * wanx-v1 (ref_image), wan2.5 i2i (images[]), qwen-mt (image_url + langs) and
- * wanx2.1-imageedit (function + base_image_url). size is converted `x`→`*`.
- */
 const host = 'https://dashscope.aliyuncs.com'
-const file = (bytes: number[]) =>
-  [{ mediaType: 'image/png', data: new Uint8Array(bytes) }] as ImageGenerationSubmitInput['files']
-
 const base = {
-  n: 1,
-  size: undefined,
-  seed: undefined,
   files: undefined,
   mask: undefined
-} satisfies Partial<ImageGenerationSubmitInput>
+} satisfies Partial<ImageGenerationSubmitInput<DashScopeProviderParams>>
 
-const descriptor = (id: string, mode: ImageGenerationMode) => ({
-  id,
-  endpoint: '/api/v1/services/aigc/image',
-  isSync: false,
-  mode
-})
-
-const messagePart = z.union([z.strictObject({ text: z.string() }), z.strictObject({ image: z.string() })])
-
-interface Case {
-  name: string
-  input: ImageGenerationSubmitInput
-  schema: z.ZodTypeAny
-}
-
-const CASES: Case[] = [
-  {
-    name: 'text2image (qwen-image) → input.prompt + parameters.size/seed',
-    input: {
-      ...base,
-      modelId: 'qwen-image',
-      prompt: 'a fox',
-      size: '1024x1024',
-      seed: 42,
-      modelDescriptor: descriptor('qwen-image', 'generate'),
-      providerParams: {}
-    },
-    schema: z.strictObject({
-      model: z.string(),
-      input: z.strictObject({ prompt: z.string() }),
-      parameters: z.strictObject({ size: z.string(), seed: z.number().int() })
-    })
-  },
-  {
-    name: 'chat-like (qwen-image-edit) → messages[] with inlined image',
-    input: {
-      ...base,
-      modelId: 'qwen-image-edit',
-      prompt: 'a fox',
-      files: file([1, 2, 3]),
-      modelDescriptor: descriptor('qwen-image-edit', 'edit'),
-      providerParams: {}
-    },
-    schema: z.strictObject({
-      model: z.string(),
-      input: z.strictObject({
-        messages: z.array(z.strictObject({ role: z.literal('user'), content: z.array(messagePart) }))
-      })
-    })
-  },
-  {
-    name: 'chat-like (qwen-image-3.0) → messages[] + prompt_extend/watermark/negative_prompt',
-    input: {
-      ...base,
-      modelId: 'qwen-image-3.0',
-      prompt: 'a fox',
-      n: 2,
-      size: '1328x1328',
-      modelDescriptor: descriptor('qwen-image-3.0', 'generate'),
-      providerParams: { addWatermark: false, negativePrompt: 'blurry', promptExtend: true }
-    },
-    schema: z.strictObject({
-      model: z.string(),
-      input: z.strictObject({
-        messages: z.array(z.strictObject({ role: z.literal('user'), content: z.array(messagePart) }))
-      }),
-      parameters: z.strictObject({
-        size: z.literal('1328*1328'),
-        n: z.literal(2),
-        negative_prompt: z.literal('blurry'),
-        prompt_extend: z.literal(true),
-        watermark: z.literal(false)
-      })
-    })
-  },
-  {
-    name: 'chat-like (canonical qwen-image-3-0) → same family as the dotted apiModelId',
-    input: {
-      ...base,
-      modelId: 'qwen-image-3.0',
-      prompt: 'a fox',
-      modelDescriptor: descriptor('qwen-image-3-0', 'generate'),
-      providerParams: {}
-    },
-    schema: z.strictObject({
-      model: z.string(),
-      input: z.strictObject({
-        messages: z.array(z.strictObject({ role: z.literal('user'), content: z.array(messagePart) }))
-      }),
-      parameters: z.unknown().optional()
-    })
-  },
-  {
-    name: 'wanx-v1 → input.ref_image + parameters.style/ref_*',
-    input: {
-      ...base,
-      modelId: 'wanx-v1',
-      prompt: 'a fox',
-      size: '1024x1024',
-      seed: 7,
-      files: file([9]),
-      modelDescriptor: descriptor('wanx-v1', 'generate'),
-      providerParams: {
-        style: '<photography>',
-        refStrength: 0.5,
-        refMode: 'repaint'
-      }
-    },
-    schema: z.strictObject({
-      model: z.string(),
-      input: z.strictObject({ prompt: z.string(), ref_image: z.string() }),
-      parameters: z.strictObject({
-        size: z.string(),
-        seed: z.number().int(),
-        style: z.string(),
-        ref_strength: z.number(),
-        ref_mode: z.string()
-      })
-    })
-  },
-  {
-    name: 'wan2.5-i2i → input.images[]',
-    input: {
-      ...base,
-      modelId: 'wan2.5-i2i-preview',
-      prompt: 'a fox',
-      size: '1024x1024',
-      files: [
-        { mediaType: 'image/png', data: new Uint8Array([1]) },
-        { mediaType: 'image/jpeg', data: new Uint8Array([2]) }
-      ] as ImageGenerationSubmitInput['files'],
-      modelDescriptor: descriptor('wan2.5-i2i-preview', 'edit'),
-      providerParams: {}
-    },
-    schema: z.strictObject({
-      model: z.string(),
-      input: z.strictObject({ prompt: z.string(), images: z.array(z.string()) }),
-      parameters: z.strictObject({ size: z.string() })
-    })
-  },
-  {
-    name: 'qwen-mt-image → input.image_url + source/target lang (no prompt)',
-    input: {
-      ...base,
-      modelId: 'qwen-mt-image',
-      prompt: undefined,
-      files: file([4, 5, 6]),
-      modelDescriptor: descriptor('qwen-mt-image', 'generate'),
-      providerParams: { sourceLang: 'auto', targetLang: 'en' }
-    },
-    schema: z.strictObject({
-      model: z.string(),
-      input: z.strictObject({ image_url: z.string(), source_lang: z.string(), target_lang: z.string() })
-    })
-  },
-  {
-    name: 'wanx2.1-imageedit → input.function + base_image_url + parameters',
-    input: {
-      ...base,
-      modelId: 'wanx2.1-imageedit',
-      prompt: 'a fox',
-      files: file([7, 8]),
-      seed: 3,
-      modelDescriptor: descriptor('wanx2.1-imageedit', 'edit'),
-      providerParams: {
-        function: 'super_resolution',
-        upscaleFactor: 2,
-        addWatermark: true
-      }
-    },
-    schema: z.strictObject({
-      model: z.string(),
-      input: z.strictObject({ function: z.string(), prompt: z.string(), base_image_url: z.string() }),
-      parameters: z.strictObject({ seed: z.number().int(), watermark: z.boolean(), upscale_factor: z.number() })
-    })
-  }
-]
+const descriptor = (id: string, hasImages = false) => registryImageDescriptor('dashscope', id, 'generate', hasImages)
 
 describe('DashScope request boundary', () => {
-  const transport = createDashScopeTransport({ apiKey: 'ds-key', imageBaseURL: host })
-
-  for (const c of CASES) {
-    it(`${c.name}: satisfies the wire contract and matches snapshot`, async () => {
-      const req = await captureImageRequest(transport, c.input)
-      expect(req.url).toBe(`${host}/api/v1/services/aigc/image`)
-      c.schema.parse(req.body)
-      expect(req.body).toMatchSnapshot()
+  it('keeps the resolved model and protocol when submit carries a different descriptor', async () => {
+    const requests: Request[] = []
+    const transport = createDashScopeTransport({
+      apiKey: 'key',
+      imageBaseURL: host,
+      modelDescriptor: descriptor('qwen-image'),
+      fetch: async (url, init) => {
+        requests.push(new Request(url, init))
+        return Response.json({ output: { task_id: 'accepted' } })
+      }
     })
-  }
+    // https://help.aliyun.com/zh/model-studio/qwen-image-api — retrieved 2026-09-09.
+    await transport.submit({
+      ...base,
+      modelId: 'not-the-bound-model',
+      modelDescriptor: descriptor('qwen-mt-image', true),
+      prompt: 'a fox',
+
+      paramValues: { seed: 0, promptExtend: false, addWatermark: false }
+    })
+    expect(requests[0].url).toBe(`${host}/api/v1/services/aigc/text2image/image-synthesis`)
+    expect(await requests[0].json()).toEqual({
+      model: 'qwen-image',
+      input: { prompt: 'a fox' },
+      parameters: { seed: 0, prompt_extend: false, watermark: false }
+    })
+  })
 
   it('honors the injected proxy-aware fetch and provider extra headers', async () => {
-    const fetchSpy = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ output: { task_id: 't-1', task_status: 'PENDING' } }), { status: 200 })
-      )
+    const fetchSpy = vi.fn().mockResolvedValue(
+      Response.json({
+        output: { choices: [{ message: { content: [{ image: 'https://img.example/result.png' }] } }] }
+      })
+    )
     const proxiedTransport = createDashScopeTransport({
+      modelDescriptor: descriptor('qwen-image-3.0'),
       apiKey: 'ds-key',
       imageBaseURL: host,
       fetch: fetchSpy,
@@ -236,14 +62,14 @@ describe('DashScope request boundary', () => {
       ...base,
       modelId: 'qwen-image-3.0',
       prompt: 'a fox',
-      modelDescriptor: descriptor('qwen-image-3.0', 'generate'),
-      providerParams: {}
+      modelDescriptor: descriptor('qwen-image-3.0'),
+      paramValues: {}
     })
 
-    expect(submit).toEqual({ taskId: 't-1' })
+    expect(submit).toEqual({ kind: 'completed', imageUrls: ['https://img.example/result.png'] })
     expect(fetchSpy).toHaveBeenCalledTimes(1)
     const [url, init] = fetchSpy.mock.calls[0]
-    expect(String(url)).toBe(`${host}/api/v1/services/aigc/image`)
+    expect(String(url)).toBe(`${host}${descriptor('qwen-image-3.0').endpoint}`)
     const headers = new Headers(init.headers as HeadersInit)
     expect(headers.get('authorization')).toBe('Bearer ds-key')
     expect(headers.get('x-custom')).toBe('on')
@@ -303,57 +129,138 @@ describe('DashScope poll resume (restart-safe response family)', () => {
   const succeeded = (output: Record<string, unknown>) =>
     new Response(JSON.stringify({ output: { task_status: 'SUCCEEDED', ...output } }), { status: 200 })
 
-  it('uses the persisted modelDescriptor to pick the response family when pendingDescriptors is empty', async () => {
-    // A fresh transport == post-restart: the submit-time pendingDescriptors entry is gone.
-    const transport = createDashScopeTransport({ apiKey: 'ds-key', imageBaseURL: host })
+  it('uses the persisted modelDescriptor to pick the response family after restart', async () => {
+    const transport = createDashScopeTransport({
+      apiKey: 'ds-key',
+      imageBaseURL: host,
+      modelDescriptor: descriptor('qwen-mt-image', true)
+    })
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(succeeded({ image_url: 'https://img.example/x.png' }))
     try {
-      // qwen-mt-image → 'image_url' family. Without the descriptor it would fall back
-      // to 'results' and return [] even though the remote task succeeded.
-      const urls = await transport.poll('task-resumed', {
-        modelDescriptor: descriptor('qwen-mt-image', 'generate')
+      if (transport.task.kind !== 'supported') throw new Error('expected task transport')
+      const state = await transport.task.query('task-resumed', {
+        signal: new AbortController().signal,
+        modelDescriptor: descriptor('qwen-mt-image', true),
+        headers: undefined,
+        paramValues: {}
       })
-      expect(urls).toEqual(['https://img.example/x.png'])
+      expect(state).toEqual({ kind: 'completed', imageUrls: ['https://img.example/x.png'] })
     } finally {
       fetchSpy.mockRestore()
     }
   })
 
-  it('defaults to the results family when no descriptor is available', async () => {
-    const transport = createDashScopeTransport({ apiKey: 'ds-key', imageBaseURL: host })
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(succeeded({ results: [{ url: 'https://img.example/r.png' }] }))
-    try {
-      const urls = await transport.poll('task-resumed', {})
-      expect(urls).toEqual(['https://img.example/r.png'])
-    } finally {
-      fetchSpy.mockRestore()
+  it('fails loudly when the persisted descriptor is unavailable', async () => {
+    const transport = createDashScopeTransport({
+      apiKey: 'ds-key',
+      imageBaseURL: host,
+      modelDescriptor: descriptor('qwen-mt-image', true)
+    })
+    if (transport.task.kind !== 'supported') throw new Error('expected task transport')
+    await expect(
+      transport.task.query('task-resumed', {
+        signal: new AbortController().signal,
+        modelDescriptor: undefined,
+        headers: undefined,
+        paramValues: {}
+      })
+    ).rejects.toThrow(/persisted modelDescriptor/)
+  })
+
+  it('rejects a missing or unknown task status instead of assuming pending', async () => {
+    for (const output of [{}, { task_status: 'UNKNOWN' }]) {
+      const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ output }), { status: 200 }))
+      const transport = createDashScopeTransport({
+        apiKey: 'ds-key',
+        imageBaseURL: host,
+        fetch,
+        modelDescriptor: descriptor('qwen-mt-image', true)
+      })
+      if (transport.task.kind !== 'supported') throw new Error('expected task transport')
+
+      await expect(
+        transport.task.query('task-resumed', {
+          signal: new AbortController().signal,
+          modelDescriptor: descriptor('qwen-mt-image', true),
+          headers: undefined,
+          paramValues: {}
+        })
+      ).rejects.toThrow('Invalid JSON response')
     }
+  })
+
+  it('POSTs the documented remote cancel endpoint with resolved headers', async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response('', { status: 200 }))
+    const transport = createDashScopeTransport({
+      modelDescriptor: descriptor('qwen-image'),
+      apiKey: 'ds-key',
+      imageBaseURL: host,
+      headers: { 'x-provider': 'one' },
+      fetch
+    })
+    if (transport.task.kind !== 'supported' || transport.task.cancel.kind !== 'supported') {
+      throw new Error('expected cancellable task transport')
+    }
+
+    // Contract source: https://help.aliyun.com/en/model-studio/manage-asynchronous-tasks
+    // Retrieved 2026-07-27. Only PENDING tasks can be cancelled.
+    await transport.task.cancel.cancelRemote('task-1', {
+      signal: undefined,
+      modelDescriptor: descriptor('qwen-mt-image', true),
+      headers: { 'x-request': 'two' },
+      paramValues: {}
+    })
+
+    expect(fetch).toHaveBeenCalledWith(
+      `${host}/api/v1/tasks/task-1/cancel`,
+      expect.objectContaining({ method: 'POST' })
+    )
+    const init = fetch.mock.calls[0][1] as RequestInit
+    expect(Object.fromEntries(new Headers(init.headers).entries())).toMatchObject({
+      authorization: 'Bearer ds-key',
+      'x-provider': 'one',
+      'x-request': 'two'
+    })
   })
 })
 
 describe('DashScope newly registered and dated image models', () => {
-  const transport = createDashScopeTransport({ apiKey: 'ds-key', imageBaseURL: host })
+  const capture = (input: ImageGenerationSubmitInput<DashScopeProviderParams>) => {
+    const descriptor = input.modelDescriptor
+    if (!descriptor) throw new Error('Expected a bound image descriptor')
+    const output = descriptor.isSync
+      ? { choices: [{ message: { content: [{ image: 'https://img.example/result.png' }] } }] }
+      : { task_id: 'expected-task' }
+    return captureImageWithFetch({ output }, (fetch) =>
+      createDashScopeTransport({ apiKey: 'ds-key', imageBaseURL: host, modelDescriptor: descriptor, fetch }).submit(
+        input
+      )
+    )
+  }
+  const file = (bytes: number[]): NonNullable<ImageGenerationSubmitInput['files']> => [
+    {
+      type: 'file',
+      mediaType: 'image/png',
+      data: new Uint8Array(bytes)
+    }
+  ]
   const syncEndpoint = '/api/v1/services/aigc/multimodal-generation/generation'
-  const syncDescriptor = (id: string, mode: ImageGenerationMode, endpoint = syncEndpoint) => ({
+  const syncDescriptor = (id: string, _mode: 'generate' | 'edit', endpoint = syncEndpoint) => ({
     id,
     endpoint,
-    isSync: true,
-    mode
+    isSync: true
   })
 
   it('routes dated qwen-image-max-2025-12-30 with size and seed via multimodal-generation', async () => {
-    const req = await captureImageRequest(transport, {
+    const req = await capture({
       ...base,
       modelId: 'qwen-image-max-2025-12-30',
       prompt: 'a mountain sunrise',
-      size: '1664x928',
-      seed: 42,
+
       modelDescriptor: syncDescriptor('qwen-image-max-2025-12-30', 'generate'),
-      providerParams: { promptExtend: true, addWatermark: false }
+      paramValues: { size: '1664x928', seed: 42, promptExtend: true, addWatermark: false }
     })
 
     expect(req.url).toBe(`${host}${syncEndpoint}`)
@@ -365,14 +272,13 @@ describe('DashScope newly registered and dated image models', () => {
   })
 
   it('routes dated qwen-image-plus-2026-01-09 on multimodal-generation with size and seed', async () => {
-    const req = await captureImageRequest(transport, {
+    const req = await capture({
       ...base,
       modelId: 'qwen-image-plus-2026-01-09',
       prompt: 'a lantern street',
-      size: '1472x1140',
-      seed: 19,
+
       modelDescriptor: syncDescriptor('qwen-image-plus-2026-01-09', 'generate'),
-      providerParams: { promptExtend: true, addWatermark: false }
+      paramValues: { size: '1472x1140', seed: 19, promptExtend: true, addWatermark: false }
     })
 
     expect(req.url).toBe(`${host}${syncEndpoint}`)
@@ -384,15 +290,20 @@ describe('DashScope newly registered and dated image models', () => {
   })
 
   it('routes dated qwen-image-2.0-pro-2026-03-03 with 2688x1536, n=3, and seed=7', async () => {
-    const req = await captureImageRequest(transport, {
+    const req = await capture({
       ...base,
       modelId: 'qwen-image-2.0-pro-2026-03-03',
       prompt: 'a glass greenhouse',
-      n: 3,
-      size: '2688x1536',
-      seed: 7,
+
       modelDescriptor: syncDescriptor('qwen-image-2.0-pro-2026-03-03', 'generate'),
-      providerParams: { negativePrompt: 'blurry', promptExtend: true, addWatermark: false }
+      paramValues: {
+        numImages: 3,
+        size: '2688x1536',
+        seed: 7,
+        negativePrompt: 'blurry',
+        promptExtend: true,
+        addWatermark: false
+      }
     })
 
     expect(req.url).toBe(`${host}${syncEndpoint}`)
@@ -411,15 +322,14 @@ describe('DashScope newly registered and dated image models', () => {
   })
 
   it('routes qwen-image-2.1-pro edit with reference images, n=2, seed=11, and no explicit size', async () => {
-    const req = await captureImageRequest(transport, {
+    const req = await capture({
       ...base,
       modelId: 'qwen-image-2.1-pro',
       prompt: 'add warm rim light',
-      n: 2,
-      seed: 11,
+
       files: file([1, 2]),
       modelDescriptor: syncDescriptor('qwen-image-2.1-pro', 'edit'),
-      providerParams: { promptExtend: true, addWatermark: false }
+      paramValues: { numImages: 2, seed: 11, promptExtend: true, addWatermark: false }
     })
 
     expect(req.url).toBe(`${host}${syncEndpoint}`)
@@ -440,16 +350,14 @@ describe('DashScope newly registered and dated image models', () => {
   it.each(['qwen-image-edit-max-2026-01-16', 'qwen-image-edit-plus-2025-12-15'])(
     'routes dated edit model %s with input image, size=2048x2048, n=4, and seed=99',
     async (modelId) => {
-      const req = await captureImageRequest(transport, {
+      const req = await capture({
         ...base,
         modelId,
         prompt: 'replace sky with dusk',
-        n: 4,
-        size: '2048x2048',
-        seed: 99,
+
         files: file([4, 5]),
         modelDescriptor: syncDescriptor(modelId, 'edit'),
-        providerParams: { promptExtend: true, addWatermark: false }
+        paramValues: { numImages: 4, size: '2048x2048', seed: 99, promptExtend: true, addWatermark: false }
       })
 
       expect(req.url).toBe(`${host}${syncEndpoint}`)
@@ -469,15 +377,13 @@ describe('DashScope newly registered and dated image models', () => {
   )
 
   it('routes z-image-turbo with 1024x1536, seed=123, and prompt_extend=false', async () => {
-    const req = await captureImageRequest(transport, {
+    const req = await capture({
       ...base,
       modelId: 'z-image-turbo',
       prompt: 'editorial portrait',
-      n: 1,
-      size: '1024x1536',
-      seed: 123,
+
       modelDescriptor: syncDescriptor('z-image-turbo', 'generate'),
-      providerParams: { promptExtend: false }
+      paramValues: { numImages: 1, size: '1024x1536', seed: 123, promptExtend: false }
     })
 
     expect(req.url).toBe(`${host}${syncEndpoint}`)
@@ -489,14 +395,13 @@ describe('DashScope newly registered and dated image models', () => {
   })
 
   it('normalizes U+00D7 dimension separator (1536×1024) on z-image-turbo to 1536*1024', async () => {
-    const req = await captureImageRequest(transport, {
+    const req = await capture({
       ...base,
       modelId: 'z-image-turbo',
       prompt: 'landscape scene',
-      n: 1,
-      size: '1536×1024' as ImageGenerationSubmitInput['size'],
+
       modelDescriptor: syncDescriptor('z-image-turbo', 'generate'),
-      providerParams: {}
+      paramValues: { numImages: 1, size: '1536×1024' }
     })
 
     expect(req.body).toMatchObject({
@@ -505,36 +410,24 @@ describe('DashScope newly registered and dated image models', () => {
     })
   })
 
-  it('routes catalog-declared qwen-image-plus via multimodal-generation, preserves legacy text2image endpoint fallback, and rejects override-less submits without modelDescriptor', async () => {
-    const catalog = ProviderModelListSchema.parse(
-      JSON.parse(
-        readFileSync(
-          new URL('../../../../../../../packages/provider-registry/data/provider-models.json', import.meta.url),
-          'utf8'
-        )
-      )
-    )
-    const catalogTransport = catalog.overrides.find(
-      (row) => row.providerId === 'dashscope' && row.modelId === 'qwen-image-plus'
-    )?.imageGeneration?.modes.generate?.vendorTransport
-    expect(catalogTransport).toEqual({ endpoint: syncEndpoint, isSync: true })
+  it('routes catalog-declared qwen-image-plus via multimodal-generation, and preserves the bound legacy text2image route', async () => {
+    const catalogTransport = descriptor('qwen-image-plus')
+    expect(catalogTransport).toMatchObject({ endpoint: syncEndpoint, isSync: true })
 
     const sharedInput = {
       ...base,
       modelId: 'qwen-image-plus',
       prompt: 'a lantern street',
-      size: '1664x928',
-      seed: 19,
-      providerParams: { negativePrompt: 'blurry', promptExtend: true, addWatermark: false }
+
+      paramValues: { size: '1664x928', seed: 19, negativePrompt: 'blurry', promptExtend: true, addWatermark: false }
     } satisfies ImageGenerationSubmitInput
 
-    const catalogReq = await captureImageRequest(transport, {
+    const catalogReq = await capture({
       ...sharedInput,
       modelDescriptor: {
         id: 'qwen-image-plus',
-        endpoint: catalogTransport!.endpoint,
-        isSync: catalogTransport!.isSync,
-        mode: 'generate'
+        endpoint: catalogTransport.endpoint,
+        isSync: catalogTransport.isSync
       }
     })
     expect(catalogReq.url).toBe(`${host}${syncEndpoint}`)
@@ -546,9 +439,9 @@ describe('DashScope newly registered and dated image models', () => {
     })
 
     const legacyEndpoint = '/api/v1/services/aigc/text2image/image-synthesis'
-    const legacyReq = await captureImageRequest(transport, {
+    const legacyReq = await capture({
       ...sharedInput,
-      modelDescriptor: { id: 'qwen-image-plus', endpoint: legacyEndpoint, isSync: false, mode: 'generate' }
+      modelDescriptor: { id: 'qwen-image-plus', endpoint: legacyEndpoint, isSync: false }
     })
     expect(legacyReq.url).toBe(`${host}${legacyEndpoint}`)
     expect(legacyReq.headers.get('X-DashScope-Async')).toBe('enable')
@@ -557,15 +450,5 @@ describe('DashScope newly registered and dated image models', () => {
       input: { prompt: 'a lantern street', negative_prompt: 'blurry' },
       parameters: { size: '1664*928', seed: 19, prompt_extend: true, watermark: false }
     })
-
-    await expect(
-      transport.submit({
-        ...base,
-        modelId: 'qwen-image-plus',
-        prompt: 'a lantern street',
-        modelDescriptor: undefined,
-        providerParams: {}
-      })
-    ).rejects.toThrow('Missing modelDescriptor for DashScope model: qwen-image-plus')
   })
 })

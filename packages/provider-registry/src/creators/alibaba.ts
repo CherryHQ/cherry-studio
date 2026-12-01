@@ -1,22 +1,9 @@
-import type { ImageModeDef } from '../schemas/model'
+import { defineImageGeneration, type ImageGenerationVariant } from '../utils/defineImageGeneration'
 import { defineCreator } from './types'
-
-/** qwen-image-3.0 / -pro serve text-to-image and editing off one model id, so both modes share a set. */
-const qwenImage3Supports: ImageModeDef['supports'] = {
-  negativePrompt: { multiline: true, type: 'text' },
-  numImages: { default: 1, max: 6, min: 1, type: 'range' },
-  seed: { type: 'text' },
-  size: {
-    default: 'auto',
-    options: ['auto', '1328x1328', '1664x928', '928x1664', '1472x1140', '1140x1472'],
-    render: 'chips',
-    type: 'enum'
-  }
-}
 
 // Frozen docs record only T2I, 1 output, and 1664x928 max (no fixed size enum);
 // SizeSpecSchema requires symmetric bounds + paired enum, so size stays free-form text.
-const qwenImage1T2iSupports: ImageModeDef['supports'] = {
+const qwenImage1T2iSupports: ImageGenerationVariant['supports'] = {
   negativePrompt: { multiline: true, type: 'text' },
   numImages: { default: 1, max: 1, min: 1, type: 'range' },
   seed: { type: 'text' },
@@ -26,20 +13,20 @@ const qwenImage1T2iSupports: ImageModeDef['supports'] = {
 /** qwen-image-2.0 / -pro support t2i + edit (up to 3 ref images) with up to 6 outputs and 512*512..2048*2048 area. */
 const qwenImage20SizeOptions = ['2048x2048', '2688x1536', '1536x2688', '2368x1728', '1728x2368']
 
-const qwenImage20GenerateSupports: ImageModeDef['supports'] = {
+const qwenImage20GenerateSupports: ImageGenerationVariant['supports'] = {
   negativePrompt: { multiline: true, type: 'text' },
   numImages: { default: 1, max: 6, min: 1, type: 'range' },
   seed: { type: 'text' },
   size: { default: '2048x2048', options: qwenImage20SizeOptions, render: 'chips', type: 'enum' }
 }
 
-const qwenImage20EditSupports: ImageModeDef['supports'] = {
+const qwenImage20EditSupports: ImageGenerationVariant['supports'] = {
   ...qwenImage20GenerateSupports,
   size: { options: qwenImage20SizeOptions, render: 'chips', type: 'enum' }
 }
 
 /** qwen-image-2.1-pro / -turbo support t2i + edit (up to 10 ref images); negative_prompt is 3.0-only. */
-const qwenImage21Supports: ImageModeDef['supports'] = {
+const qwenImage21Supports: ImageGenerationVariant['supports'] = {
   numImages: { default: 1, max: 6, min: 1, type: 'range' },
   seed: { type: 'text' },
   size: {
@@ -51,7 +38,7 @@ const qwenImage21Supports: ImageModeDef['supports'] = {
 }
 
 /** qwen-image-edit-max / -plus are edit-only with up to 6 outputs and 2048x2048 max pixel area. */
-const qwenImageEditMultiSupports: ImageModeDef['supports'] = {
+const qwenImageEditMultiSupports: ImageGenerationVariant['supports'] = {
   negativePrompt: { multiline: true, type: 'text' },
   numImages: { default: 1, max: 6, min: 1, type: 'range' },
   seed: { type: 'text' },
@@ -64,7 +51,7 @@ const qwenImageEditMultiSupports: ImageModeDef['supports'] = {
 
 // Frozen CN docs record only T2I, 1 output, and 2048x2048 max (no size enum or default);
 // keep size free-form text rather than inventing unverified presets.
-const zImageTurboSupports: ImageModeDef['supports'] = {
+const zImageTurboSupports: ImageGenerationVariant['supports'] = {
   numImages: { default: 1, max: 1, min: 1, type: 'range' },
   seed: { type: 'text' },
   size: { type: 'text' }
@@ -196,22 +183,31 @@ export default defineCreator({
       inputModalities: ['text'],
       outputModalities: ['image'],
       imageGeneration: {
-        modes: {
-          generate: {
-            supports: {
-              numImages: {
-                default: 1,
-                max: 1,
-                min: 1,
-                type: 'range'
-              },
-              size: {
-                default: '1664x928',
-                options: ['1664x928', '1472x1140', '1328x1328', '1140x1472', '928x1664'],
-                render: 'chips',
-                type: 'enum'
-              }
+        supports: {
+          numImages: {
+            default: 1,
+            max: 1,
+            min: 1,
+            type: 'range'
+          },
+          size: {
+            default: '1664x928',
+            options: ['1664x928', '1472x1140', '1328x1328', '1140x1472', '928x1664'],
+            render: 'chips',
+            type: 'enum'
+          }
+        },
+        inputs: {
+          images: {
+            min: 0,
+            max: {
+              kind: 'unknown'
             }
+          },
+          prompt: 'required',
+          mask: 'unknown',
+          mediaTypes: {
+            kind: 'unknown'
           }
         }
       }
@@ -224,9 +220,39 @@ export default defineCreator({
       inputModalities: ['text', 'image'],
       outputModalities: ['image'],
       imageGeneration: {
-        modes: {
-          edit: { supports: qwenImage3Supports },
-          generate: { supports: qwenImage3Supports }
+        supports: {
+          negativePrompt: {
+            multiline: true,
+            type: 'text'
+          },
+          numImages: {
+            default: 1,
+            max: 6,
+            min: 1,
+            type: 'range'
+          },
+          seed: {
+            type: 'text'
+          },
+          size: {
+            default: 'auto',
+            options: ['auto', '1328x1328', '1664x928', '928x1664', '1472x1140', '1140x1472'],
+            render: 'chips',
+            type: 'enum'
+          }
+        },
+        inputs: {
+          images: {
+            min: 0,
+            max: {
+              kind: 'unknown'
+            }
+          },
+          prompt: 'required',
+          mask: 'unknown',
+          mediaTypes: {
+            kind: 'unknown'
+          }
         }
       }
     },
@@ -238,9 +264,39 @@ export default defineCreator({
       inputModalities: ['text', 'image'],
       outputModalities: ['image'],
       imageGeneration: {
-        modes: {
-          edit: { supports: qwenImage3Supports },
-          generate: { supports: qwenImage3Supports }
+        supports: {
+          negativePrompt: {
+            multiline: true,
+            type: 'text'
+          },
+          numImages: {
+            default: 1,
+            max: 6,
+            min: 1,
+            type: 'range'
+          },
+          seed: {
+            type: 'text'
+          },
+          size: {
+            default: 'auto',
+            options: ['auto', '1328x1328', '1664x928', '928x1664', '1472x1140', '1140x1472'],
+            render: 'chips',
+            type: 'enum'
+          }
+        },
+        inputs: {
+          images: {
+            min: 0,
+            max: {
+              kind: 'unknown'
+            }
+          },
+          prompt: 'required',
+          mask: 'unknown',
+          mediaTypes: {
+            kind: 'unknown'
+          }
         }
       }
     },
@@ -252,20 +308,29 @@ export default defineCreator({
       inputModalities: ['text', 'image'],
       outputModalities: ['image'],
       imageGeneration: {
-        modes: {
-          edit: {
-            supports: {
-              addWatermark: {
-                type: 'switch'
-              },
-              outputFormat: {
-                options: ['jpeg', 'png', 'webp'],
-                type: 'enum'
-              },
-              seed: {
-                type: 'text'
-              }
+        supports: {
+          addWatermark: {
+            type: 'switch'
+          },
+          outputFormat: {
+            options: ['jpeg', 'png', 'webp'],
+            type: 'enum'
+          },
+          seed: {
+            type: 'text'
+          }
+        },
+        inputs: {
+          images: {
+            min: 1,
+            max: {
+              kind: 'unknown'
             }
+          },
+          prompt: 'required',
+          mask: 'unknown',
+          mediaTypes: {
+            kind: 'unknown'
           }
         }
       }
@@ -277,11 +342,9 @@ export default defineCreator({
       capabilities: ['image-generation'],
       inputModalities: ['text'],
       outputModalities: ['image'],
-      imageGeneration: {
-        modes: {
-          generate: { supports: qwenImage1T2iSupports }
-        }
-      }
+      imageGeneration: defineImageGeneration({
+        generate: { supports: qwenImage1T2iSupports }
+      })
     },
     {
       id: 'qwen-image-plus',
@@ -290,11 +353,9 @@ export default defineCreator({
       capabilities: ['image-generation'],
       inputModalities: ['text'],
       outputModalities: ['image'],
-      imageGeneration: {
-        modes: {
-          generate: { supports: qwenImage1T2iSupports }
-        }
-      }
+      imageGeneration: defineImageGeneration({
+        generate: { supports: qwenImage1T2iSupports }
+      })
     },
     {
       id: 'qwen-image-2-0',
@@ -303,12 +364,10 @@ export default defineCreator({
       capabilities: ['image-recognition', 'image-generation'],
       inputModalities: ['text', 'image'],
       outputModalities: ['image'],
-      imageGeneration: {
-        modes: {
-          edit: { maxInputImages: 3, supports: qwenImage20EditSupports },
-          generate: { supports: qwenImage20GenerateSupports }
-        }
-      }
+      imageGeneration: defineImageGeneration({
+        edit: { maxInputImages: 3, supports: qwenImage20EditSupports },
+        generate: { supports: qwenImage20GenerateSupports }
+      })
     },
     {
       id: 'qwen-image-2-0-pro',
@@ -317,12 +376,10 @@ export default defineCreator({
       capabilities: ['image-recognition', 'image-generation'],
       inputModalities: ['text', 'image'],
       outputModalities: ['image'],
-      imageGeneration: {
-        modes: {
-          edit: { maxInputImages: 3, supports: qwenImage20EditSupports },
-          generate: { supports: qwenImage20GenerateSupports }
-        }
-      }
+      imageGeneration: defineImageGeneration({
+        edit: { maxInputImages: 3, supports: qwenImage20EditSupports },
+        generate: { supports: qwenImage20GenerateSupports }
+      })
     },
     {
       id: 'qwen-image-2-1-pro',
@@ -331,12 +388,10 @@ export default defineCreator({
       capabilities: ['image-recognition', 'image-generation'],
       inputModalities: ['text', 'image'],
       outputModalities: ['image'],
-      imageGeneration: {
-        modes: {
-          edit: { maxInputImages: 10, supports: qwenImage21Supports },
-          generate: { supports: qwenImage21Supports }
-        }
-      }
+      imageGeneration: defineImageGeneration({
+        edit: { maxInputImages: 10, supports: qwenImage21Supports },
+        generate: { supports: qwenImage21Supports }
+      })
     },
     {
       id: 'qwen-image-2-1-turbo',
@@ -345,12 +400,10 @@ export default defineCreator({
       capabilities: ['image-recognition', 'image-generation'],
       inputModalities: ['text', 'image'],
       outputModalities: ['image'],
-      imageGeneration: {
-        modes: {
-          edit: { maxInputImages: 10, supports: qwenImage21Supports },
-          generate: { supports: qwenImage21Supports }
-        }
-      }
+      imageGeneration: defineImageGeneration({
+        edit: { maxInputImages: 10, supports: qwenImage21Supports },
+        generate: { supports: qwenImage21Supports }
+      })
     },
     {
       id: 'qwen-image-edit-max',
@@ -359,11 +412,9 @@ export default defineCreator({
       capabilities: ['image-recognition', 'image-generation'],
       inputModalities: ['text', 'image'],
       outputModalities: ['image'],
-      imageGeneration: {
-        modes: {
-          edit: { supports: qwenImageEditMultiSupports }
-        }
-      }
+      imageGeneration: defineImageGeneration({
+        edit: { supports: qwenImageEditMultiSupports }
+      })
     },
     {
       id: 'qwen-image-edit-plus',
@@ -372,11 +423,9 @@ export default defineCreator({
       capabilities: ['image-recognition', 'image-generation'],
       inputModalities: ['text', 'image'],
       outputModalities: ['image'],
-      imageGeneration: {
-        modes: {
-          edit: { supports: qwenImageEditMultiSupports }
-        }
-      }
+      imageGeneration: defineImageGeneration({
+        edit: { supports: qwenImageEditMultiSupports }
+      })
     },
     {
       id: 'z-image-turbo',
@@ -385,11 +434,9 @@ export default defineCreator({
       capabilities: ['image-generation'],
       inputModalities: ['text'],
       outputModalities: ['image'],
-      imageGeneration: {
-        modes: {
-          generate: { supports: zImageTurboSupports }
-        }
-      }
+      imageGeneration: defineImageGeneration({
+        generate: { supports: zImageTurboSupports }
+      })
     },
     {
       id: 'wan2-6-image',
@@ -397,30 +444,39 @@ export default defineCreator({
       capabilities: ['image-generation'],
       inputModalities: ['text', 'image'],
       imageGeneration: {
-        modes: {
-          generate: {
-            supports: {
-              addWatermark: {
-                type: 'switch'
-              },
-              imageResolution: {
-                default: '1K',
-                options: ['1K', '2K'],
-                render: 'chips',
-                type: 'enum'
-              },
-              negativePrompt: {
-                multiline: true,
-                type: 'text'
-              },
-              promptExtend: {
-                default: true,
-                type: 'switch'
-              },
-              seed: {
-                type: 'text'
-              }
+        supports: {
+          addWatermark: {
+            type: 'switch'
+          },
+          imageResolution: {
+            default: '1K',
+            options: ['1K', '2K'],
+            render: 'chips',
+            type: 'enum'
+          },
+          negativePrompt: {
+            multiline: true,
+            type: 'text'
+          },
+          promptExtend: {
+            default: true,
+            type: 'switch'
+          },
+          seed: {
+            type: 'text'
+          }
+        },
+        inputs: {
+          images: {
+            min: 0,
+            max: {
+              kind: 'unknown'
             }
+          },
+          prompt: 'required',
+          mask: 'unknown',
+          mediaTypes: {
+            kind: 'unknown'
           }
         }
       }
@@ -432,26 +488,35 @@ export default defineCreator({
       inputModalities: ['text'],
       outputModalities: ['image'],
       imageGeneration: {
-        modes: {
-          generate: {
-            supports: {
-              addWatermark: {
-                type: 'switch'
-              },
-              imageResolution: {
-                default: '1K',
-                options: ['1K', '2K'],
-                render: 'chips',
-                type: 'enum'
-              },
-              seed: {
-                type: 'text'
-              },
-              thinkingMode: {
-                default: true,
-                type: 'switch'
-              }
+        supports: {
+          addWatermark: {
+            type: 'switch'
+          },
+          imageResolution: {
+            default: '1K',
+            options: ['1K', '2K'],
+            render: 'chips',
+            type: 'enum'
+          },
+          seed: {
+            type: 'text'
+          },
+          thinkingMode: {
+            default: true,
+            type: 'switch'
+          }
+        },
+        inputs: {
+          images: {
+            min: 0,
+            max: {
+              kind: 'unknown'
             }
+          },
+          prompt: 'required',
+          mask: 'unknown',
+          mediaTypes: {
+            kind: 'unknown'
           }
         }
       }
@@ -463,26 +528,35 @@ export default defineCreator({
       inputModalities: ['text'],
       outputModalities: ['image'],
       imageGeneration: {
-        modes: {
-          generate: {
-            supports: {
-              addWatermark: {
-                type: 'switch'
-              },
-              imageResolution: {
-                default: '2K',
-                options: ['1K', '2K', '4K'],
-                render: 'chips',
-                type: 'enum'
-              },
-              seed: {
-                type: 'text'
-              },
-              thinkingMode: {
-                default: true,
-                type: 'switch'
-              }
+        supports: {
+          addWatermark: {
+            type: 'switch'
+          },
+          imageResolution: {
+            default: '2K',
+            options: ['1K', '2K', '4K'],
+            render: 'chips',
+            type: 'enum'
+          },
+          seed: {
+            type: 'text'
+          },
+          thinkingMode: {
+            default: true,
+            type: 'switch'
+          }
+        },
+        inputs: {
+          images: {
+            min: 0,
+            max: {
+              kind: 'unknown'
             }
+          },
+          prompt: 'required',
+          mask: 'unknown',
+          mediaTypes: {
+            kind: 'unknown'
           }
         }
       }
@@ -494,30 +568,39 @@ export default defineCreator({
       inputModalities: ['text'],
       outputModalities: ['image'],
       imageGeneration: {
-        modes: {
-          generate: {
-            supports: {
-              addWatermark: {
-                type: 'switch'
-              },
-              imageResolution: {
-                default: '1K',
-                options: ['1K', '2K'],
-                render: 'chips',
-                type: 'enum'
-              },
-              negativePrompt: {
-                multiline: true,
-                type: 'text'
-              },
-              promptExtend: {
-                default: true,
-                type: 'switch'
-              },
-              seed: {
-                type: 'text'
-              }
+        supports: {
+          addWatermark: {
+            type: 'switch'
+          },
+          imageResolution: {
+            default: '1K',
+            options: ['1K', '2K'],
+            render: 'chips',
+            type: 'enum'
+          },
+          negativePrompt: {
+            multiline: true,
+            type: 'text'
+          },
+          promptExtend: {
+            default: true,
+            type: 'switch'
+          },
+          seed: {
+            type: 'text'
+          }
+        },
+        inputs: {
+          images: {
+            min: 0,
+            max: {
+              kind: 'unknown'
             }
+          },
+          prompt: 'required',
+          mask: 'unknown',
+          mediaTypes: {
+            kind: 'unknown'
           }
         }
       }

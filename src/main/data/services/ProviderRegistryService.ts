@@ -44,6 +44,7 @@ import {
   MODEL_CAPABILITY,
   REASONING_EFFORT,
   REASONING_FORMAT_PROFILES,
+  resolveImageGenerationSupport,
   selectFormatWire,
   stripBedrockDottedVendorPrefix,
   stripBedrockRevision,
@@ -479,7 +480,7 @@ export function synthesizePresetFromOverride(override: ProtoProviderModelOverrid
     outputModalities: override.outputModalities,
     pricing: override.pricing as ProtoModelConfig['pricing'],
     parameterSupport: override.parameterSupport as ProtoModelConfig['parameterSupport'],
-    imageGeneration: override.imageGeneration
+    imageGeneration: resolveImageGenerationSupport(null, override)
   }
 }
 
@@ -717,28 +718,29 @@ function projectImageGenerationSupport(
   endpointConfigs: Provider['endpointConfigs']
 ): ImageGenerationSupport | null {
   if (!support) return null
-  const modes = { ...support.modes }
-  for (const mode of ['generate', 'edit'] as const) {
-    const endpoint = mode === 'generate' ? 'openai-image-generation' : 'openai-image-edit'
-    const descriptor = modes[mode]
-    if (endpointConfigs?.[endpoint]?.adapterFamily !== 'openai' || !descriptor?.supports) continue
-    const supports = { ...descriptor.supports }
-    if (mode === 'edit') {
-      const format = supports.outputFormat
-      if (format?.type === 'enum') {
-        supports.outputFormat = { ...format, options: format.options.filter((option) => option !== 'gif') }
-      }
-      delete supports.frameCount
-      delete supports.frameDurationMs
-    } else if (supports.frameDurationMs?.type === 'range') {
-      supports.frameDurationMs = {
-        ...supports.frameDurationMs,
-        max: Math.min(supports.frameDurationMs.max ?? 2000, 2000)
+  const withoutAnimation = endpointConfigs?.['openai-image-edit']?.adapterFamily === 'openai'
+  const generation = { ...support.supports }
+  const duration = generation.frameDurationMs
+  if (endpointConfigs?.['openai-image-generation']?.adapterFamily === 'openai' && duration?.type === 'range') {
+    generation.frameDurationMs = { ...duration, max: Math.min(duration.max ?? 2000, 2000) }
+  }
+  if (!withoutAnimation) return { ...support, supports: generation }
+  const format = support.withImages?.supports?.outputFormat ?? support.supports.outputFormat
+  return {
+    ...support,
+    supports: generation,
+    withImages: {
+      ...support.withImages,
+      supports: {
+        ...support.withImages?.supports,
+        ...(format?.type === 'enum' && {
+          outputFormat: { ...format, options: format.options.filter((option) => option !== 'gif') }
+        }),
+        frameCount: null,
+        frameDurationMs: null
       }
     }
-    modes[mode] = { ...descriptor, supports }
   }
-  return { ...support, modes }
 }
 
 /**
@@ -1432,16 +1434,9 @@ class ProviderRegistryService {
   }
 
   /**
-   * Read the painting-page metadata block the registry exposes for a
-   * (provider, model) pair. Drives the generic painting form: providers
-   * opting into `useRegistryForm` derive their field set from this block
-   * instead of a hand-rolled `fields.ts`.
-   *
-   * Resolution order:
-   *  1. Per-(provider, model) `imageGeneration` override from the
-   *     provider-model registry (vendor-exclusive UI).
-   *  2. Model-level `imageGeneration` from `models.json` (per-model UI).
-   *  3. `null` — renderer falls back to the provider's `fields.byTab`.
+   * Read the legacy image declaration using the same whole-block resolver as
+   * ModelService. A null result means capability data is unconfigured, not that
+   * any image operation or protocol is implicitly supported.
    *
    * Used by: GET /providers/:providerId/models/:modelId/image-generation-support
    * (greedy `:modelId` capture for HuggingFace-style ids containing `/`).
@@ -1452,7 +1447,7 @@ class ProviderRegistryService {
     const { providerModel, presetModel, registryOverride } = this.resolveModel(context, modelId)
     const support = providerModel
       ? providerModel.imageGeneration
-      : (registryOverride?.imageGeneration ?? presetModel?.imageGeneration)
+      : resolveImageGenerationSupport(presetModel, registryOverride)
     const preset = this.resolveProviderPreset(context.id, context.presetProviderId)
     return projectImageGenerationSupport(
       support ?? null,

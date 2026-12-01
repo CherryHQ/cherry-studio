@@ -68,13 +68,9 @@ describe('Google model catalog', () => {
         inputModalities: expect.arrayContaining(['text', 'image']),
         outputModalities: ['text', 'image'],
         imageGeneration: {
-          modes: {
-            generate: {
-              supports: {
-                aspectRatio: { type: 'enum' },
-                imageResolution: { type: 'enum', options: ['1K', '2K', '4K'] }
-              }
-            }
+          supports: {
+            aspectRatio: { type: 'enum' },
+            imageResolution: { type: 'enum', options: ['1K', '2K', '4K'] }
           }
         },
         reasoning: { wireDialect: 'effort' }

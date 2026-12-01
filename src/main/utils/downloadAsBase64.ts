@@ -1,5 +1,6 @@
 import { addAbortSignal, Readable } from 'node:stream'
 
+import { isAbortError } from '@ai-sdk/provider-utils'
 import { net } from 'electron'
 import { fileTypeFromBuffer } from 'file-type'
 
@@ -34,6 +35,7 @@ export type ImageAttachment = {
 }
 
 type ImageDownloadOptions = {
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>
   baseURL?: string
   apiKey?: string
   signal?: AbortSignal
@@ -193,12 +195,16 @@ async function fetchProviderImage(url: URL, options: ImageDownloadOptions): Prom
   const origin = options.baseURL ? URL.parse(options.baseURL)?.origin : undefined
   let apiKey = url.origin === origin ? options.apiKey : undefined
   for (let redirects = 0; ; redirects++) {
-    const response = await requestProviderImage(url, apiKey, options.signal)
+    const response =
+      options.fetch && apiKey === undefined
+        ? await options.fetch(url.href, { redirect: 'manual', signal: options.signal })
+        : await requestProviderImage(url, apiKey, options.signal)
     const location = response.headers.get('location')
     if (![301, 302, 303, 307, 308].includes(response.status) || !location || redirects === MAX_IMAGE_REDIRECTS) {
       return { url, response }
     }
 
+    await response.body?.cancel()
     const next = new URL(sanitizeRemoteUrl(new URL(location, url).href))
     if (next.origin !== url.origin) apiKey = undefined
     url = next
@@ -213,8 +219,10 @@ export async function downloadImageAsBase64(
   url: string,
   options?: ImageDownloadOptions
 ): Promise<ImageAttachment | null> {
+  const { signal } = options ?? {}
   let host = URL.parse(url)?.host
   try {
+    signal?.throwIfAborted()
     // Reject non-http(s) schemes and local/private hosts before fetching (SSRF guard).
     const safeUrl = new URL(sanitizeRemoteUrl(url))
     const { response, url: finalUrl } = options
@@ -236,6 +244,7 @@ export async function downloadImageAsBase64(
     }
 
     const buffer = Buffer.from(await response.arrayBuffer())
+    signal?.throwIfAborted()
     if (buffer.length > MAX_FILE_SIZE_BYTES) {
       logger.warn('Image too large after download', { host, size: buffer.length })
       return null
@@ -253,7 +262,8 @@ export async function downloadImageAsBase64(
     }
 
     return { data: buffer.toString('base64'), media_type: mediaType }
-  } catch {
+  } catch (error) {
+    if (signal?.aborted || isAbortError(error)) throw new DOMException('Image download aborted', 'AbortError')
     logger.warn('Failed to fetch image', { host })
     return null
   }

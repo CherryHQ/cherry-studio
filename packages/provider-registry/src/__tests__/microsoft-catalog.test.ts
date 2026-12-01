@@ -17,7 +17,7 @@ describe('MAI Image catalog', () => {
       })
       expect(registry.findOverride('openrouter', apiModelId)).toMatchObject({
         endpointTypes: ['openai-image-generation'],
-        imageGeneration: { modes: { generate: expect.any(Object), edit: { maxInputImages: 5 } } }
+        imageGeneration: { withImages: { inputs: { images: { max: { kind: 'known', value: 5 } } } } }
       })
     }
   )

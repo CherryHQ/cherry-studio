@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { APICallError } from '@ai-sdk/provider'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PaintingGenerateError } from '@shared/ai/paintingGenerateError'
 
@@ -110,12 +111,10 @@ const imageWorkflow = {
 const submitInput = {
   modelId: 'flow',
   prompt: 'a cat',
-  n: 1,
-  size: undefined,
-  seed: 42,
+
   files: [] as never[],
   mask: undefined,
-  providerParams: {}
+  paramValues: { numImages: 1, size: undefined, seed: 42 }
 }
 
 describe('ComfyuiTransport', () => {
@@ -147,17 +146,15 @@ describe('ComfyuiTransport', () => {
       .submit({
         modelId: 'flow',
         prompt: 'a cat',
-        n: 1,
-        size: undefined,
-        seed: 1,
+
         files: [],
         mask: undefined,
-        providerParams: {}
+        paramValues: { numImages: 1, size: undefined, seed: 1 }
       })
       .catch((e) => e)
 
-    expect(error).toBeInstanceOf(PaintingGenerateError)
-    expect((error as PaintingGenerateError).code).toBe('REMOTE_ERROR')
+    expect(error).toBeInstanceOf(APICallError)
+    expect(error.statusCode).toBe(400)
     // The body the server sent is the message; nothing waited on the phone-home.
     expect(String((error as Error).message)).toContain('workflow rejected')
     expect(posts.map((post) => post.url)).toContain('http://localhost:8188/queue')
@@ -191,12 +188,10 @@ describe('ComfyuiTransport', () => {
     const submission = transport.submit({
       modelId: 'flow',
       prompt: 'a cat',
-      n: 1,
-      size: undefined,
-      seed: 1,
+
       files: [],
       mask: undefined,
-      providerParams: {}
+      paramValues: { numImages: 1, size: undefined, seed: 1 }
     })
     const rejected = expect(submission).rejects.toThrow(/request_timeout/)
     await vi.advanceTimersByTimeAsync(60_000)
@@ -213,7 +208,7 @@ describe('ComfyuiTransport', () => {
 
   it('routes every request through the configured fetch and headers', async () => {
     const doFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      expect(init?.headers).toMatchObject({ 'X-Test': '1' })
+      expect(new Headers(init?.headers).get('x-test')).toBe('1')
       const url = String(input)
       if (url.includes('/object_info')) return respond(objectInfo)
       if (url.includes('/userdata/')) return respond(workflow)
@@ -228,12 +223,10 @@ describe('ComfyuiTransport', () => {
     const result = await transport.submit({
       modelId: 'flow',
       prompt: 'a cat',
-      n: 1,
-      size: undefined,
-      seed: 42,
+
       files: [],
       mask: undefined,
-      providerParams: {}
+      paramValues: { numImages: 1, size: undefined, seed: 42 }
     })
 
     expect(result.taskId).toBe('pid-1')
@@ -366,9 +359,9 @@ describe('ComfyuiTransport', () => {
     const random = vi.spyOn(Math, 'random').mockReturnValueOnce(0.25).mockReturnValueOnce(0.5)
 
     try {
-      await transport.submit({ ...submitInput, seed: undefined })
-      await transport.submit({ ...submitInput, seed: undefined })
-      await transport.submit({ ...submitInput, seed: 42 })
+      await transport.submit({ ...submitInput, paramValues: { seed: undefined } })
+      await transport.submit({ ...submitInput, paramValues: { seed: undefined } })
+      await transport.submit({ ...submitInput, paramValues: { seed: 42 } })
     } finally {
       random.mockRestore()
     }
