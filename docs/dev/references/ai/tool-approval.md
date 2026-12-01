@@ -218,8 +218,9 @@ On Linux it then runs `bwrap --unshare-user … unshare --user --map-root-user t
 CLI's seccomp helper nests a user namespace that `status` does not try and that Ubuntu's stock
 `bwrap-userns-restrict` AppArmor profile forbids (anthropics/claude-code#43454).
 On Linux the CLI finds `bwrap` and `socat` through `PATH`, so `trustedSandboxPath` drops empty and
-relative entries and entries inside the workspace, the Agent data directory or an overlay's writable
-paths; the probes run with that `PATH`, and a sandboxed CLI gets the same one. Each probe settles
+relative entries and entries spelled inside or resolving into the workspace, the Agent data
+directory, an overlay's writable paths or the CLI's sandbox temp directories
+(`claudeCodeSandboxTempRoots`); the probes run with that `PATH`, and a sandboxed CLI gets the same one. Each probe settles
 within 5 seconds, killing its process group on timeout. Any failure, including creating or removing
 the throwaway directory or finding no trusted dependency, reports the sandbox unavailable.
 `resolveSandboxPolicy` merges the overlay into the base policy only when the sandbox is available,

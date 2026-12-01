@@ -3778,6 +3778,8 @@ describe('buildClaudeCodeSessionSettings', () => {
         '',
         '/workspace/project/node_modules/.bin',
         '/app/feature.agents.data/agent-1/bin',
+        `/tmp/claude-${process.getuid?.() ?? 0}/bin`,
+        '/tmp/claude/bin',
         '/usr/local/bin',
         '/usr/bin'
       ].join(path.delimiter)

@@ -93,7 +93,12 @@ import {
 } from './guardRules'
 import { buildClaudeCodeHooks, surfaceExitPlanModeInput } from './hooks'
 import { buildMcpServers, buildMcpToolMetadata, warmAgentMcpToolCaches } from './mcpCatalog'
-import { checkClaudeCodeSandboxAvailability, toClaudeCodeSandboxSettings, trustedSandboxPath } from './sandboxSettings'
+import {
+  checkClaudeCodeSandboxAvailability,
+  claudeCodeSandboxTempRoots,
+  toClaudeCodeSandboxSettings,
+  trustedSandboxPath
+} from './sandboxSettings'
 import { buildPluginDirectoryIndex } from './skillDependencies'
 import { decisionToPermissionResult } from './ToolApprovalRegistry'
 import type { ClaudeCodeSettings, McpToolDisplayMetadata } from './types'
@@ -221,6 +226,7 @@ export async function buildClaudeCodeSessionSettings(
           PATH: await trustedSandboxPath(env.PATH, [
             cwd,
             agentDataPath,
+            ...claudeCodeSandboxTempRoots(env),
             ...(resolveSandboxPolicy(capabilities.sandbox, application.getPath('sys.home'), true)?.writablePaths ?? [])
           ])
         }

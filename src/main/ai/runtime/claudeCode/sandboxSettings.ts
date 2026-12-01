@@ -46,16 +46,19 @@ export async function trustedSandboxPath(
   value: string | undefined,
   untrustedRoots: readonly string[]
 ): Promise<string> {
-  const roots = await Promise.all(untrustedRoots.map(canonicalPath))
+  const roots = [
+    ...new Set([
+      ...untrustedRoots.map((root) => path.resolve(root)),
+      ...(await Promise.all(untrustedRoots.map(canonicalPath)))
+    ])
+  ]
+  const inside = (target: string) =>
+    roots.some((root) => target === root || target.startsWith(root.endsWith(path.sep) ? root : root + path.sep))
   const kept = await Promise.all(
     (value ?? '').split(path.delimiter).map(async (entry) => {
       if (!path.isAbsolute(entry)) return undefined
-      const resolved = await canonicalPath(entry)
-      return roots.some(
-        (root) => resolved === root || resolved.startsWith(root.endsWith(path.sep) ? root : root + path.sep)
-      )
-        ? undefined
-        : entry
+      // A link inside a root can be repointed later, so the spelling counts as well as the target.
+      return inside(path.resolve(entry)) || inside(await canonicalPath(entry)) ? undefined : entry
     })
   )
   return kept.filter((entry): entry is string => entry !== undefined).join(path.delimiter)
@@ -71,6 +74,14 @@ async function canonicalPath(target: string): Promise<string> {
     const parent = path.dirname(absolute)
     return parent === absolute ? absolute : path.join(await canonicalPath(parent), path.basename(absolute))
   }
+}
+
+/**
+ * Temporary directories a sandboxed command can write to besides the session's own paths: the CLI's
+ * per-user temp root under `CLAUDE_CODE_TMPDIR` (default `/tmp`) and its shared `/tmp/claude`.
+ */
+export function claudeCodeSandboxTempRoots(env: Record<string, string | undefined>): string[] {
+  return [path.join(env.CLAUDE_CODE_TMPDIR || '/tmp', `claude-${process.getuid?.() ?? 0}`), '/tmp/claude']
 }
 
 /**
