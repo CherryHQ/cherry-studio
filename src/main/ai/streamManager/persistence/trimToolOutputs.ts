@@ -1,5 +1,5 @@
 /**
- * Persist-time trimming of oversized tool outputs (#16786).
+ * Persist-time trimming of oversized tool outputs (#16786, #24555).
  *
  * Runs in the SQLite persistence backend just before the terminal
  * `finalizeAssistantMessage` write: tool-result parts whose text form exceeds
@@ -18,6 +18,13 @@
  * applies. Thresholds, head/tail sizes, and line-snapping match the middleware
  * so markers rendered from the envelope are byte-identical to what the model
  * saw in-flight.
+ *
+ * #24555: native agent `Read` outputs (Claude Code / pi, `dynamic-tool` with
+ * `{ text }`) have no registry codec, so they fell through to `trimWholeText`
+ * (which only handles plain strings / MCP envelopes) and stayed full in the
+ * DB — 872 MB of `Read` across 7k calls in the reported install. The generic
+ * `text`-field lane below covers those shapes without requiring a codec per
+ * native tool.
  */
 
 import { getToolName, isToolUIPart } from 'ai'
@@ -29,6 +36,7 @@ import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveReque
 import { extractPersistableText, persistToolOutputText, spliceTextAtKey } from '@main/ai/contextBuild/toolOutputStore'
 import { registry } from '@main/ai/tools/adapters/aiSdk/registry'
 import type { ToolEntry } from '@main/ai/tools/adapters/aiSdk/types'
+import { CITATION_SNIPPET_MAX_CHARS } from '@shared/ai/builtinTools'
 import {
   isDeferredToolOutput,
   isPersistedToolOutput,
@@ -99,6 +107,40 @@ async function trimWholeText(output: unknown, threshold: number): Promise<Persis
 }
 
 /**
+ * Generic `text`-field trim for outputs without a registered codec.
+ *
+ * Covers native agent `Read` results (`dynamic-tool` with `{ text, ... }`,
+ * e.g. Claude Code / pi `Read`, `FsReadOutput { kind:'text', text }`) that
+ * never register in the builtin aiSdk registry: the single oversized `text`
+ * field moves to a FileManager entry and the skeleton keeps a bounded snippet
+ * in its place (same `entities` shape as `makeTextFieldCodec`, key `/text`).
+ * Returns `null` when the shape is unrecognized or nothing crosses the
+ * threshold. Other sibling fields are preserved verbatim in the skeleton.
+ */
+async function trimGenericTextField(output: unknown, threshold: number): Promise<PersistedToolOutputRef | null> {
+  if (typeof output !== 'object' || output === null || Array.isArray(output)) return null
+  const record = output as Record<string, unknown>
+  const text = record.text
+  if (typeof text !== 'string') return null
+  if (text.length <= threshold) return null
+  if (PERSIST_HEAD_CHARS + PERSIST_TAIL_CHARS >= text.length) return null
+  // `isError` envelopes carry no durable text; never trade them for a marker.
+  if (record.isError) return null
+
+  const { entry, vfsFilename } = await persistToolOutputText(text)
+  const { head, tail, totalChars, totalLines } = computeHeadTailExcerpt(text, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS)
+  const trimmed = text.trim()
+  const snippet =
+    trimmed.length <= CITATION_SNIPPET_MAX_CHARS ? trimmed : `${trimmed.slice(0, CITATION_SNIPPET_MAX_CHARS)}…`
+  const skeleton = spliceTextAtKey(output, '/text', snippet)
+  return {
+    shape: 'entities',
+    skeleton,
+    blobRefs: [{ key: '/text', fileEntryId: entry.id, vfsFilename, head, tail, totalChars, totalLines }]
+  }
+}
+
+/**
  * Replace oversized terminal tool outputs with persisted envelopes.
  * Returns the same array when nothing needed trimming. Storage failures are
  * per-part and non-fatal — the full output stays in the message data (never
@@ -130,7 +172,7 @@ export async function trimOversizedToolOutputs(
     try {
       const ref = entry?.codec
         ? await trimViaCodec(part.output, entry.codec, threshold)
-        : await trimWholeText(part.output, threshold)
+        : ((await trimWholeText(part.output, threshold)) ?? (await trimGenericTextField(part.output, threshold)))
       if (!ref) continue
       const output: PersistedToolOutput = { $persistedToolOutput: ref }
       trimmed ??= [...parts]
