@@ -787,12 +787,17 @@ export const aiRequestSchemas = {
   }),
 
   // ── Agent session runtime queries & commands ──
+  'ai.agent.session.refresh_goal': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1) }),
+    output: z.void()
+  }),
   'ai.agent.session.run_slash_command': defineRoute({
     input: z.strictObject({
       sessionId: z.string().min(1),
       text: z.string().min(1),
       generation: z.string().min(1).optional(),
-      commandName: z.string().min(1).optional()
+      commandName: z.string().min(1).optional(),
+      contextId: z.string().min(1).optional()
     }),
     output: z.strictObject({
       accepted: z.boolean(),
