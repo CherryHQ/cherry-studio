@@ -7,24 +7,35 @@ export type ReplayAssistantMessage = AssistantMessage & {
   cherryRequiresToolReasoning?: boolean
 }
 
-export function getPendingPiReplayMessage(context: TranscriptContext): ReplayAssistantMessage | undefined {
+export function getPendingPiReplay(
+  context: TranscriptContext,
+  options?: { requirePlainReasoning?: boolean }
+): ReplayAssistantMessage | undefined {
+  const requirePlainReasoning = options?.requirePlainReasoning ?? true
   const active = context.messages.slice(context.messages.findLastIndex((message) => message.role === 'user') + 1)
   const results = new Set(active.flatMap((message) => (message.role === 'toolResult' ? [message.toolCallId] : [])))
   const steps = active
     .filter((message) => message.role === 'assistant')
     .map((message) => {
       const source = message as ReplayAssistantMessage
-      const hasRequiredState = source.content.some((part) =>
+      const hasBoundState = source.content.some((part) =>
         part.type === 'thinking'
-          ? part.thinkingSignature || part.redacted || (source.cherryRequiresToolReasoning && part.thinking)
+          ? Boolean(part.thinkingSignature || part.redacted)
           : part.type === 'text'
-            ? part.textSignature
-            : part.thoughtSignature
+            ? Boolean(part.textSignature)
+            : Boolean(part.thoughtSignature)
       )
+      const hasPlainState =
+        requirePlainReasoning &&
+        Boolean(
+          source.cherryRequiresToolReasoning &&
+          source.content.some((part) => part.type === 'thinking' && Boolean(part.thinking))
+        )
       return {
         source,
         toolCallIds: source.content.flatMap((part) => (part.type === 'toolCall' ? [part.id] : [])),
-        requiredRoutes: source.cherryReplayRouteId && hasRequiredState ? [source.cherryReplayRouteId] : []
+        requiredRoutes:
+          source.cherryReplayRouteId && (hasBoundState || hasPlainState) ? [source.cherryReplayRouteId] : []
       }
     })
   return selectToolContinuation(steps, results)?.source

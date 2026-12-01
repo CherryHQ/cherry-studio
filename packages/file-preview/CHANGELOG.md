@@ -6,6 +6,12 @@
 
 - Change the package license from AGPL-3.0-only to MIT.
 
+## 0.5.4
+
+### Patch Changes
+
+- [#26054](https://github.com/CherryHQ/cherry-studio/pull/26054) [`8fba99d`](https://github.com/CherryHQ/cherry-studio/commit/8fba99d980e52401ec67381cc4c30a011e98338c) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Fix elapsed hours, minutes, and seconds in spreadsheet previews for workbooks using either the 1900 or 1904 date system.
+
 ## 0.5.3
 
 ### Patch Changes
