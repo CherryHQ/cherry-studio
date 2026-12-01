@@ -341,6 +341,9 @@ importers:
       '@earendil-works/pi-durable':
         specifier: 1.7.0
         version: 1.7.0(patch_hash=85c4a2398af0dbf99b19ca6f898ed20b27d0b60de98aaf3e74a16ff88c127641)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(esbuild@0.25.12)(react@19.3.1)(supports-color@8.1.1)(ws@8.21.3)(zod@4.6.6)
+      '@earendil-works/pi-tui':
+        specifier: 1.7.0
+        version: 1.7.0
       '@firecrawl/anydoc':
         specifier: 0.2.5
         version: 0.2.5
