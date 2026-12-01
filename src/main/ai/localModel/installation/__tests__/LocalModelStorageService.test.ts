@@ -30,6 +30,7 @@ vi.mock('../../acquisition/tarballArtifact', () => ({
   artifactStagingDir: () => path.join(installDir, 'runtime', '.tmp'),
   installArtifact,
   isArtifactInstalled: artifactInstalled,
+  isArtifactSupported: () => true,
   removeArtifact
 }))
 
@@ -72,6 +73,35 @@ beforeEach(() => {
 afterEach(() => rmSync(installDir, { recursive: true, force: true }))
 
 describe('scanBundleFiles', () => {
+  it('can still serve a pre-projector chat installation using its existing text runtime', () => {
+    const bundle: ModelBundle = {
+      ...BUNDLE,
+      requires: ['llama-server'],
+      files: [
+        { ...BUNDLE.files[0], key: 'weights' },
+        { ...BUNDLE.files[1], key: 'projector' }
+      ]
+    }
+    writeBundleFile('a.onnx', 20)
+    expect(localModelStorageService.legacyChatDir(bundle)).toBeNull()
+    artifactInstalled.mockReturnValueOnce(true)
+    expect(localModelStorageService.legacyChatDir(bundle)).toBe(installDir)
+    expect(localModelStorageService.pendingBundleFiles(bundle).map((file) => file.key)).toEqual(['projector'])
+  })
+
+  it('keeps the installed server usable for images while a missing video decoder is repaired', () => {
+    const bundle: ModelBundle = { ...BUNDLE, requires: ['llama-server', 'ffmpeg'] }
+    writeBundleFile('a.onnx', 20)
+    writeBundleFile('nested/b.onnx', 20)
+    vi.spyOn(localModelStorageService, 'isArtifactReady').mockImplementation((id) => id === 'llama-server')
+    try {
+      expect(localModelStorageService.chatRuntimeDir(bundle, false)).toBe(installDir)
+      expect(localModelStorageService.chatRuntimeDir(bundle, true)).toBeNull()
+    } finally {
+      vi.mocked(localModelStorageService.isArtifactReady).mockRestore()
+    }
+  })
+
   it('reports not_installed when nothing is on disk', () => {
     expect(localModelStorageService.scanBundleFiles(BUNDLE)).toEqual({ status: 'not_installed' })
   })

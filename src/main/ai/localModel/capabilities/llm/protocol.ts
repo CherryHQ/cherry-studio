@@ -18,10 +18,12 @@ export interface LlmTool {
   parameters: JSONSchema7
 }
 
-/** A conversation turn, already flattened from the AI SDK prompt in the main process. */
+export type LlmUserPart = { type: 'text'; text: string } | { type: 'file'; mediaType: string; base64: string }
+
+/** A conversation turn, converted from the AI SDK prompt for the inference worker. */
 export type LlmChatMessage =
   | { role: 'system'; text: string }
-  | { role: 'user'; text: string }
+  | { role: 'user'; text: string; parts?: LlmUserPart[] }
   | { role: 'assistant'; text: string; toolCalls?: Array<LlmToolCall & { result: unknown }> }
 
 export interface LlmGenerateInput {
@@ -40,13 +42,16 @@ export interface LlmGenerateResult {
   usage: { inputTokens: number; outputTokens: number }
 }
 
+export interface LlmGenerationRequest extends LlmGenerateInput {
+  modelPath: string
+  runtime: ChatModelRuntime
+  maxInputTokens?: number
+  multimodal?: { executable: string; projector: string; ffmpegDir: string }
+}
+
 export type LlmInferenceContract = {
   methods: {
-    generate: UtilityProcessMethod<
-      LlmGenerateInput & { modelPath: string; runtime: ChatModelRuntime; maxInputTokens?: number },
-      LlmGenerateResult,
-      LlmGenerateEvent
-    >
+    generate: UtilityProcessMethod<LlmGenerationRequest, LlmGenerateResult, LlmGenerateEvent>
   }
 }
 

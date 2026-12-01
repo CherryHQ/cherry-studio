@@ -108,6 +108,13 @@ export class BundleInstaller {
           ? { status: 'ready' }
           : { status: 'not_downloaded', hintCode: 'missing_shared_runtime' }
       case 'incomplete':
+        // Text-only installations already have every weight. Offer the normal incremental download.
+        if (
+          state.missingFiles.length === 1 &&
+          this.bundle.files.some((file) => file.key === 'projector' && file.relPath === state.missingFiles[0])
+        ) {
+          return { status: 'not_downloaded' }
+        }
         if (!this.incompleteLogged) {
           logger.warn('local model files are incomplete', { bundle: this.bundle.id, missing: state.missingFiles })
           this.incompleteLogged = true
@@ -233,7 +240,7 @@ export class BundleInstaller {
         await assertChatDownloadSpace(
           size,
           localModelStorageService.bundleInstallDir(this.bundle),
-          path.dirname(localModelStorageService.artifactPath('node-llama-cpp'))
+          path.dirname(localModelStorageService.artifactPath(this.bundle.requires[0]))
         )
       }
       signal.throwIfAborted()
@@ -340,7 +347,13 @@ export class BundleInstaller {
     const sync = this.hooks.syncInstallState
     if (!sync) return
     try {
-      await sync(installed ?? this.getStatus() === 'ready')
+      await sync(
+        installed ??
+          (this.getStatus() === 'ready' ||
+            (this.bundle.requires.includes('ffmpeg') &&
+              Boolean(localModelStorageService.chatRuntimeDir(this.bundle, false))) ||
+            Boolean(localModelStorageService.legacyChatDir(this.bundle)))
+      )
     } catch (error) {
       logger.warn('failed to sync local model install state', { bundle: this.bundle.id, error: String(error) })
     }

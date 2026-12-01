@@ -87,16 +87,15 @@ export class LocalModelService extends BaseService {
 
   async listModels() {
     const acceleration = await detectLlamaAcceleration()
-    const host: ChatModelHost = {
+    const host: Omit<ChatModelHost, 'engineVersion'> = {
       gpuMemory: await readLlamaGpuMemory(acceleration),
       availableBytes: process.availableMemory(),
       totalBytes: os.totalmem(),
       cpu: os.cpus()[0]?.model ?? '',
-      backend: process.platform === 'darwin' ? 'metal' : (acceleration ?? 'cpu'),
-      engineVersion: getSharedArtifact('node-llama-cpp').version
+      backend: process.platform === 'darwin' ? 'metal' : (acceleration ?? 'cpu')
     }
     return ALL_MODEL_BUNDLE_IDS.map((id) => {
-      const { capability, runtime, files } = getModelBundle(id)
+      const { capability, runtime, files, requires } = getModelBundle(id)
       const weightBytes = files.every((file) => 'sizeBytes' in file)
         ? files.reduce((sum, file) => sum + file.sizeBytes, 0)
         : undefined
@@ -109,7 +108,7 @@ export class LocalModelService extends BaseService {
         memory: {
           bytes: chat.memoryBytes?.maxContext,
           contextSize: chat.maxContextSize,
-          fit: chatModelMemoryFit(chat, host, weightBytes)
+          fit: chatModelMemoryFit(chat, { ...host, engineVersion: getSharedArtifact(requires[0]).version }, weightBytes)
         }
       }
     })
@@ -209,8 +208,16 @@ export class LocalModelService extends BaseService {
     const stillNeeded = new Set<SharedArtifactId>()
 
     for (const id of ALL_MODEL_BUNDLE_IDS) {
-      const installed = localModelStorageService.scanBundleFiles(getModelBundle(id)).status === 'installed'
-      for (const artifact of getModelBundle(id).requires) {
+      const bundle = getModelBundle(id)
+      const installed = localModelStorageService.scanBundleFiles(bundle).status === 'installed'
+      if (
+        bundle.requires.includes('llama-server') &&
+        (!installed || !localModelStorageService.isArtifactReady('llama-server')) &&
+        localModelStorageService.legacyChatDir(bundle)
+      ) {
+        stillNeeded.add('node-llama-cpp')
+      }
+      for (const artifact of bundle.requires) {
         known.add(artifact)
         if (installed) stillNeeded.add(artifact)
       }

@@ -73,14 +73,28 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
         const bundle = getModelBundle(modelId)
         const runtime = bundle.runtime?.chat
         if (bundle.capability !== 'llm' || !runtime) throw new Error(`${modelId} is not a local chat model`)
-        const modelDir = localModelStorageService.resolveInstalledDir(bundle)
-        if (!modelDir || !bundle.requires.every((id) => localModelStorageService.isArtifactReady(id)))
-          throw new Error(t('local_model.errors.chat_not_downloaded'))
+        const media = input.messages.flatMap((message) =>
+          message.role === 'user' ? (message.parts ?? []).filter((part) => part.type === 'file') : []
+        )
+        const installedDir = localModelStorageService.chatRuntimeDir(
+          bundle,
+          media.some((part) => part.mediaType.startsWith('video/'))
+        )
+        const modelDir = installedDir ?? (!media.length && localModelStorageService.legacyChatDir(bundle))
+        if (!modelDir) throw new Error(t('local_model.errors.chat_not_downloaded'))
         const { idleUnloadMinutes, contextSize, maxInputTokens, maxOutputTokens, ...sampling } =
           getLocalChatSettings(modelId).settings
         this.applyIdleTimeout(idleUnloadMinutes)
+        const projector = installedDir && bundle.files.find((file) => file.key === 'projector')
         return {
           ...input,
+          ...(projector && {
+            multimodal: {
+              executable: localModelStorageService.artifactPath('llama-server'),
+              projector: path.join(modelDir, projector.relPath),
+              ffmpegDir: path.dirname(localModelStorageService.artifactPath('ffmpeg'))
+            }
+          }),
           maxInputTokens: maxInputTokens || undefined,
           maxOutputTokens:
             maxOutputTokens > 0

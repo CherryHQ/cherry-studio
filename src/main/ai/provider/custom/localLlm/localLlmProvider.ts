@@ -23,14 +23,15 @@ import {
   type LlmGenerateInput,
   type LlmGenerateResult,
   type LlmTool,
-  type LlmToolCall
+  type LlmToolCall,
+  type LlmUserPart
 } from '@main/ai/localModel'
-import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
+import { LOCAL_LLM_MODELS, LOCAL_LLM_PROVIDER_ID, type LocalLlmModel } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
 /**
  * `LanguageModelV3` over the `inference.llm` utility process. The model id is the
- * local-model bundle id; the prompt is flattened to text turns before it crosses the process.
+ * local-model bundle id; media travels inline with the conversation in its original order.
  */
 class LocalLlmLanguageModel implements LanguageModelV3 {
   readonly specificationVersion = 'v3'
@@ -106,7 +107,10 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
   ): Promise<{ result: LlmGenerateResult; warnings: SharedV3Warning[] }> {
     const warnings = unsupportedOptionWarnings(options)
     const input: LlmGenerateInput = {
-      messages: toLlmMessages(options.prompt),
+      messages: toLlmMessages(
+        options.prompt,
+        LOCAL_LLM_MODELS.find((model) => model.bundleId === this.modelId)
+      ),
       tools: options.toolChoice?.type === 'none' ? undefined : toLlmTools(options.tools, warnings),
       thinking: isThinkingRequested(options),
       maxOutputTokens: options.maxOutputTokens,
@@ -138,7 +142,21 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
   }
 }
 
-function toLlmMessages(prompt: LanguageModelV3CallOptions['prompt']): LlmChatMessage[] {
+function toFilePart(data: string | Uint8Array | URL, mediaType: string, model?: LocalLlmModel): LlmUserPart {
+  const modality = mediaType.split('/')[0]
+  if (!model?.inputModalities.some((item) => item !== 'text' && item === modality)) {
+    throw new UnsupportedFunctionalityError({ functionality: `${mediaType} input for ${model?.name ?? 'local model'}` })
+  }
+  if (data instanceof Uint8Array) return { type: 'file', mediaType, base64: Buffer.from(data).toString('base64') }
+  const value = data.toString()
+  const base64 = value.startsWith('data:') ? /^data:[^,]*;base64,([\s\S]*)$/i.exec(value)?.[1] : value
+  if (!base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
+    throw new UnsupportedFunctionalityError({ functionality: 'local model attachments without inline bytes' })
+  }
+  return { type: 'file', mediaType, base64 }
+}
+
+function toLlmMessages(prompt: LanguageModelV3CallOptions['prompt'], model?: LocalLlmModel): LlmChatMessage[] {
   const messages: LlmChatMessage[] = []
   // Tool results arrive in a later message; they attach to the call that requested them.
   const calls = new Map<string, LlmToolCall & { result: unknown }>()
@@ -152,6 +170,11 @@ function toLlmMessages(prompt: LanguageModelV3CallOptions['prompt']): LlmChatMes
         if (!call) throw new UnsupportedFunctionalityError({ functionality: 'tool results without their call' })
         call.result = toToolResult(part.output)
       }
+    } else if (message.role === 'user' && message.content.some((part) => part.type === 'file')) {
+      const parts = message.content.map((part) =>
+        part.type === 'file' ? toFilePart(part.data, part.mediaType, model) : { type: 'text' as const, text: part.text }
+      )
+      messages.push({ role: 'user', text: '', parts })
     } else {
       const texts: string[] = []
       const toolCalls: Array<LlmToolCall & { result: unknown }> = []
@@ -248,9 +271,9 @@ function toUsage({ usage }: LlmGenerateResult): LanguageModelV3Usage {
 }
 
 export interface LocalLlmProviderSettings {
-  /** In-process, no auth — accepted for type symmetry with other extensions. */
+  /** Accepted for provider settings compatibility. The worker manages its own loopback credentials. */
   apiKey?: string
-  /** Unused (no HTTP); the shared config builder sets `fetch` on every provider's settings. */
+  /** The worker connects directly to the local runtime, independently of provider networking. */
   fetch?: FetchFunction
 }
 

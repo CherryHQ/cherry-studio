@@ -86,9 +86,15 @@ function createLocalLlmModelRow(model: LocalLlmModel): LocalModelRow {
     modelId: model.bundleId,
     name: model.name,
     group: model.group,
-    capabilities: model.thinkingToggle
-      ? [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.REASONING]
-      : [MODEL_CAPABILITY.FUNCTION_CALL],
+    capabilities: [
+      MODEL_CAPABILITY.FUNCTION_CALL,
+      ...(model.thinkingToggle ? [MODEL_CAPABILITY.REASONING] : []),
+      ...(model.inputModalities.includes('image') ? [MODEL_CAPABILITY.IMAGE_RECOGNITION] : []),
+      ...(model.inputModalities.includes('audio') ? [MODEL_CAPABILITY.AUDIO_RECOGNITION] : []),
+      ...(model.inputModalities.includes('video') ? [MODEL_CAPABILITY.VIDEO_RECOGNITION] : [])
+    ],
+    inputModalities: [...model.inputModalities],
+    outputModalities: ['text'],
     // Off by default: Qwen3.5 reasons for thousands of tokens even on simple prompts.
     reasoning: model.thinkingToggle ? { controls: [{ kind: 'toggle', default: false }] } : null,
     contextWindow: model.contextWindow,
@@ -135,6 +141,10 @@ export class LocalModelSeeder implements ISeeder {
             .set({
               name: model.providerId === LOCAL_LLM_PROVIDER_ID ? undefined : model.name,
               capabilities: model.capabilities,
+              ...(model.providerId === LOCAL_LLM_PROVIDER_ID && {
+                inputModalities: model.inputModalities,
+                outputModalities: model.outputModalities
+              }),
               reasoning: model.reasoning,
               contextWindow: model.contextWindow
             })

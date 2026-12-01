@@ -81,7 +81,7 @@ const NO_NATIVE_AUDIO_VIDEO_PROVIDER_IDS = new Set<AppProviderId>([
 ])
 
 /** AI SDK converters with native support for both audio and video file parts. */
-const NATIVE_AUDIO_VIDEO_PROVIDER_IDS = new Set<AppProviderId>(['google', 'google-vertex', 'openrouter'])
+const NATIVE_AUDIO_VIDEO_PROVIDER_IDS = new Set<AppProviderId>(['google', 'google-vertex', 'openrouter', 'local-llm'])
 
 /** OpenAI chat-compatible converters: partial audio support, no video file parts. */
 const OPENAI_CHAT_MEDIA_PROVIDER_IDS = new Set<AppProviderId>([

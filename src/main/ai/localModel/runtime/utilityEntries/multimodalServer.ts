@@ -1,0 +1,251 @@
+import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import path from 'node:path'
+import { createInterface } from 'node:readline'
+import { Readable } from 'node:stream'
+
+import { EventSourceParserStream } from '@ai-sdk/provider-utils'
+import { Agent } from 'undici'
+
+import {
+  LLM_CONTEXT_OVERFLOW,
+  type LlmChatMessage,
+  type LlmGenerateEvent,
+  type LlmGenerateResult,
+  type LlmGenerationRequest
+} from '../../capabilities/llm/protocol'
+
+interface ResidentServer {
+  model: string
+  context: number
+  url: string
+  key: string
+  connection: Agent
+  stop: () => Promise<void>
+}
+
+/** Requests are serialized by the worker. Its idle timer and removal barrier both call stop. */
+let resident: ResidentServer | undefined
+
+export async function stopMultimodalServer(): Promise<void> {
+  const previous = resident
+  resident = undefined
+  await previous?.stop()
+}
+
+async function loadServer(input: LlmGenerationRequest, signal: AbortSignal) {
+  if (resident?.model === input.modelPath && resident.context === input.runtime.maxContextSize) return resident
+  await stopMultimodalServer()
+  signal.throwIfAborted()
+  const { executable, projector, ffmpegDir } = input.multimodal!
+  const key = randomBytes(32).toString('hex')
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('LLAMA_'))
+  )
+  const child = spawn(
+    executable,
+    [
+      '--model',
+      input.modelPath,
+      '--mmproj',
+      projector,
+      '--video-ffmpeg-dir',
+      ffmpegDir,
+      '--ctx-size',
+      String(input.runtime.maxContextSize),
+      '--parallel',
+      '1',
+      '--host',
+      '127.0.0.1',
+      '--port',
+      '0',
+      '--offline',
+      '--no-webui',
+      '--log-colors',
+      'off'
+    ],
+    {
+      cwd: path.dirname(executable),
+      // llama.cpp's managed child exits on stdin EOF, including when Electron kills the utility process.
+      env: { ...env, LLAMA_SERVER_ROUTER_PORT: '0', LLAMA_API_KEY: key },
+      stdio: ['pipe', 'ignore', 'pipe'],
+      windowsHide: true
+    }
+  )
+  const closed = new Promise<void>((resolve) => child.once('close', () => resolve()))
+  const stop = async () => {
+    child.stdin.end()
+    child.kill()
+    await closed
+  }
+  let diagnostic = ''
+  const url = await new Promise<string>((resolve, reject) => {
+    const abort = () => {
+      child.kill()
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', abort, { once: true })
+    const lines = createInterface({ input: child.stderr })
+    const cleanup = () => {
+      lines.removeListener('line', onLine)
+      signal.removeEventListener('abort', abort)
+    }
+    const onLine = (line: string) => {
+      diagnostic = (diagnostic + '\n' + line).slice(-1500)
+      const match = /listening on (http:\/\/127\.0\.0\.1:\d+)\s*$/.exec(line)
+      if (match) {
+        cleanup()
+        resolve(match[1])
+      }
+    }
+    lines.on('line', onLine)
+    child.once('error', reject)
+    child.once('close', (code) => {
+      cleanup()
+      if (resident?.key === key) resident = undefined
+      reject(new Error(`Local multimodal runtime exited (${code}): ${diagnostic}`))
+    })
+  }).catch(async (error) => {
+    await stop()
+    throw error
+  })
+  // A dedicated direct connection keeps attachments on loopback even when a global proxy is installed.
+  const connection = new Agent({ headersTimeout: 0, bodyTimeout: 0 })
+  child.once('close', () => {
+    void connection.destroy()
+  })
+  resident = { model: input.modelPath, context: input.runtime.maxContextSize, url, key, connection, stop }
+  return resident
+}
+
+function chatMessages(history: LlmChatMessage[]) {
+  const messages: Record<string, unknown>[] = []
+  for (const message of history) {
+    if (message.role === 'user' && message.parts) {
+      const content = message.parts.map((part) => {
+        if (part.type === 'text') return part
+        if (part.mediaType.startsWith('image/'))
+          return { type: 'image_url', image_url: { url: `data:${part.mediaType};base64,${part.base64}` } }
+        if (part.mediaType.startsWith('audio/')) return { type: 'input_audio', input_audio: { data: part.base64 } }
+        return { type: 'input_video', input_video: { data: part.base64 } }
+      })
+      messages.push({ role: 'user', content })
+    } else if (message.role === 'assistant' && message.toolCalls?.length) {
+      const calls = message.toolCalls.map((call, i) => ({
+        id: `call_${messages.length}_${i}`,
+        type: 'function',
+        function: { name: call.name, arguments: JSON.stringify(call.params ?? {}) }
+      }))
+      messages.push({ role: 'assistant', content: message.text, tool_calls: calls })
+      message.toolCalls.forEach((call, i) =>
+        messages.push({
+          role: 'tool',
+          tool_call_id: calls[i].id,
+          content: typeof call.result === 'string' ? call.result : JSON.stringify(call.result)
+        })
+      )
+    } else messages.push({ role: message.role, content: message.text })
+  }
+  return messages
+}
+
+interface ChatChunk {
+  choices: Array<{
+    finish_reason?: string
+    delta: {
+      content?: string
+      reasoning_content?: string
+      tool_calls?: Array<{ index: number; function?: { name?: string; arguments?: string } }>
+    }
+  }>
+  usage?: { prompt_tokens: number; completion_tokens: number }
+  error?: { message: string }
+}
+
+export async function generateMultimodal(
+  input: LlmGenerationRequest,
+  signal: AbortSignal,
+  emit: (event: LlmGenerateEvent) => void
+): Promise<LlmGenerateResult> {
+  const server = await loadServer(input, signal)
+  const sampling = { ...input.runtime.sampling, ...input.sampling }
+  const prompt = {
+    messages: chatMessages(input.messages),
+    tools: input.tools?.map((tool) => ({ type: 'function', function: tool })),
+    chat_template_kwargs: { enable_thinking: input.thinking }
+  }
+  async function post(endpoint: string, body: unknown) {
+    const response = await server.connection.request({
+      origin: server.url,
+      path: endpoint,
+      method: 'POST',
+      signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${server.key}`
+      },
+      body: JSON.stringify(body)
+    })
+    if (response.statusCode !== 200) {
+      const error = (await response.body.json()) as { error?: { type?: string; message?: string } }
+      throw Object.assign(
+        new Error(error.error?.message ?? `Local inference failed (HTTP ${response.statusCode})`),
+        error.error?.type === 'exceed_context_size_error' ? { code: LLM_CONTEXT_OVERFLOW } : {}
+      )
+    }
+    return response
+  }
+  if (input.maxInputTokens) {
+    const response = await post('/v1/chat/completions/input_tokens', prompt)
+    const { input_tokens: count } = (await response.body.json()) as { input_tokens: number }
+    if (count > input.maxInputTokens) {
+      throw Object.assign(
+        new Error(`Prompt contains ${count} tokens and exceeds the configured input limit of ${input.maxInputTokens}`),
+        { code: LLM_CONTEXT_OVERFLOW }
+      )
+    }
+  }
+  const response = await post('/v1/chat/completions', {
+    ...prompt,
+    stream: true,
+    stream_options: { include_usage: true },
+    temperature: sampling.temperature,
+    top_p: sampling.topP,
+    top_k: sampling.topK,
+    presence_penalty: sampling.presencePenalty,
+    max_tokens: input.maxOutputTokens
+  })
+  const calls = new Map<number, { name: string; args: string }>()
+  const result: LlmGenerateResult = { finishReason: 'other', usage: { inputTokens: 0, outputTokens: 0 } }
+  const bytes = Readable.toWeb(response.body) as ReadableStream<Uint8Array<ArrayBuffer>>
+  const events = bytes.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream())
+  for await (const { data } of events) {
+    if (data === '[DONE]') {
+      if (calls.size)
+        result.toolCalls = Array.from(calls.values(), (call) => ({
+          name: call.name,
+          params: JSON.parse(call.args || '{}')
+        }))
+      return result
+    }
+    const chunk: ChatChunk = JSON.parse(data)
+    if (chunk.error) throw new Error(chunk.error.message)
+    if (chunk.usage)
+      result.usage = { inputTokens: chunk.usage.prompt_tokens, outputTokens: chunk.usage.completion_tokens }
+    const choice = chunk.choices[0]
+    if (!choice) continue
+    const { content, reasoning_content, tool_calls } = choice.delta
+    if (reasoning_content && input.thinking) emit({ type: 'reasoning', delta: reasoning_content })
+    if (content) emit({ type: 'text', delta: content })
+    for (const part of tool_calls ?? []) {
+      const call = calls.get(part.index) ?? { name: '', args: '' }
+      call.name += part.function?.name ?? ''
+      call.args += part.function?.arguments ?? ''
+      calls.set(part.index, call)
+    }
+    if (choice.finish_reason === 'tool_calls') result.finishReason = 'tool-calls'
+    else if (choice.finish_reason === 'stop' || choice.finish_reason === 'length')
+      result.finishReason = choice.finish_reason
+  }
+  throw new Error('Local multimodal runtime disconnected before completing the response')
+}

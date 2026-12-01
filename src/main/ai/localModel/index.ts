@@ -8,7 +8,8 @@ export type {
   LlmGenerateInput,
   LlmGenerateResult,
   LlmTool,
-  LlmToolCall
+  LlmToolCall,
+  LlmUserPart
 } from './capabilities/llm/protocol'
 export { LLM_CONTEXT_OVERFLOW } from './capabilities/llm/protocol'
 export { LlmInferenceService } from './capabilities/llm/LlmInferenceService'

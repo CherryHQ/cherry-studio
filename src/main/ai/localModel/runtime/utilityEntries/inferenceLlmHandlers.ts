@@ -18,6 +18,8 @@ import type {
   UtilityProcessLogger
 } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
 
+import { generateMultimodal, stopMultimodalServer } from './multimodalServer'
+
 interface LoadedModel {
   modelPath: string
   model: LlamaModel
@@ -50,6 +52,7 @@ export function initializeLlm(data: LlmInitData, context: { logger: UtilityProce
 }
 
 export async function disposeLlm(): Promise<void> {
+  await stopMultimodalServer()
   const previous = loaded
   loaded = undefined
   await previous?.model.dispose()
@@ -147,6 +150,14 @@ export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
   generate(input, { signal, emit }) {
     const run = queue.then(async (): Promise<LlmGenerateResult> => {
       signal.throwIfAborted()
+      if (input.multimodal) {
+        if (loaded) await disposeLlm()
+        return generateMultimodal(input, signal, emit)
+      }
+      await stopMultimodalServer()
+      if (input.messages.some((message) => message.role === 'user' && message.parts)) {
+        throw new Error('This local model only supports text input')
+      }
       const sequence = await loadSequence(input.modelPath, input.runtime.maxContextSize, signal)
       signal.throwIfAborted()
       const sampling = { ...input.runtime.sampling, ...input.sampling }

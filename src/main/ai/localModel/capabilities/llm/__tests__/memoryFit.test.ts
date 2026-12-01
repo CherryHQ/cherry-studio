@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
-import { getModelBundle } from '../../../catalog/catalog'
+import type { ChatModelRuntime } from '../../../catalog/types'
 import { type ChatModelHost, chatModelMemoryFit } from '../memoryFit'
 
-const runtime = getModelBundle('qwen3.5-4b-q4_k_m').runtime!.chat!
+const runtime = {
+  maxContextSize: 65_536,
+  sampling: { temperature: 1, topP: 0.95, topK: 20, presencePenalty: 1.5 },
+  memoryBytes: { maxContext: 6_187_757_632, minContext: 4_129_402_944 },
+  agentTrial: { cpu: 'Apple M5', memoryBytes: 24 * 1024 ** 3, engineVersion: '3.22.1', backend: 'metal' }
+} satisfies ChatModelRuntime
 const host: ChatModelHost = {
   backend: 'metal',
   cpu: 'Apple M5',
@@ -14,7 +19,7 @@ const host: ChatModelHost = {
 
 describe('chatModelMemoryFit', () => {
   it('uses a memory estimate when no matching Metal trial exists', () => {
-    expect(chatModelMemoryFit(runtime, { ...host, availableBytes: runtime.memoryBytes!.minContext })).toBe(
+    expect(chatModelMemoryFit(runtime, { ...host, availableBytes: runtime.memoryBytes.minContext })).toBe(
       'not_recommended'
     )
     expect(chatModelMemoryFit(runtime, { ...host, availableBytes: 0 })).toBe('unverified')
@@ -68,10 +73,10 @@ describe('chatModelMemoryFit', () => {
     expect(chatModelMemoryFit(runtime, host)).toBe('runnable')
     const measured = {
       ...runtime,
-      agentTrial: { ...runtime.agentTrial!, medianFirstTokenMs: 4800, medianTokensPerSecond: 12 }
+      agentTrial: { ...runtime.agentTrial, medianFirstTokenMs: 4800, medianTokensPerSecond: 12 }
     }
     expect(chatModelMemoryFit(measured, host)).toBe('recommended')
-    expect(chatModelMemoryFit(measured, { ...host, availableBytes: runtime.memoryBytes!.maxContext + 1 })).toBe(
+    expect(chatModelMemoryFit(measured, { ...host, availableBytes: runtime.memoryBytes.maxContext + 1 })).toBe(
       'runnable'
     )
   })

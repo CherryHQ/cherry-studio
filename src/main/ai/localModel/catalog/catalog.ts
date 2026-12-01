@@ -1,7 +1,9 @@
 import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY, type LocalModelBundleId } from '@shared/data/presets/localModel'
 
 import chatCandidateReleases from './chatCandidateReleases.json'
+import ffmpegRelease from './ffmpegRelease.json'
 import kokoroRelease from './kokoro-v1.1.json'
+import llamaServerRelease from './llamaServerRelease.json'
 import mlxNodeRelease from './mlxNodeRelease.json'
 import nodeLlamaDesktopRelease from './nodeLlamaDesktopRelease.json'
 import qwen3AsrRelease from './qwen3AsrRelease.json'
@@ -33,7 +35,37 @@ const mlxModelReleaseUrl = `https://github.com/${mlxNodeRelease.model.repository
 const mlxRuntimeMirrorUrl = `https://www.modelscope.cn/models/${mlxNodeRelease.runtime.modelscope.repo}/resolve/${mlxNodeRelease.runtime.modelscope.revision}`
 const mlxModelMirrorUrl = `https://www.modelscope.cn/models/${mlxNodeRelease.model.modelscope.repo}/resolve/${mlxNodeRelease.model.modelscope.revision}`
 
+const MULTIMODAL_CHAT_ARTIFACTS: SharedArtifactId[] = ['llama-server', 'ffmpeg']
+
 export const SHARED_ARTIFACTS = {
+  ffmpeg: {
+    id: 'ffmpeg',
+    version: '8.1.3-2',
+    minimumMacOS: '12.0',
+    installDirKey: 'feature.ffmpeg.binary',
+    platforms: ffmpegRelease,
+    provenance: {
+      license: {
+        spdx: 'GPL-3.0-or-later',
+        url: 'https://github.com/jellyfin/jellyfin-ffmpeg/blob/v8.1.3-2/COPYING.GPLv3'
+      },
+      upstream: {
+        url: 'https://github.com/jellyfin/jellyfin-ffmpeg',
+        revision: '7250de8375a4959ac1c25c139ce9789fdac199fb'
+      }
+    }
+  },
+  'llama-server': {
+    id: 'llama-server',
+    version: 'b12892',
+    minimumMacOS: '13.3',
+    installDirKey: 'feature.llama_server.binary',
+    platforms: llamaServerRelease,
+    provenance: {
+      license: { spdx: 'MIT', url: 'https://github.com/ggml-org/llama.cpp/blob/b12892/LICENSE' },
+      upstream: { url: 'https://github.com/ggml-org/llama.cpp', revision: '7dca4a8daa01d1c040332dddd2cd236eab494e86' }
+    }
+  },
   'mlx-node': {
     id: 'mlx-node',
     version: mlxNodeRelease.sourceRevision,
@@ -239,10 +271,36 @@ export const SHARED_ARTIFACTS = {
   }
 } as const satisfies Record<SharedArtifactId, SharedArtifact>
 
+function projector(
+  repo: string,
+  revision: string,
+  filename: string,
+  sizeBytes: number,
+  sha256: string,
+  modelScopeRevision?: string
+): ModelBundle['files'][number] {
+  return {
+    key: 'projector',
+    relPath: filename,
+    sha256,
+    minBytes: sizeBytes,
+    sizeBytes,
+    weight: Math.ceil(sizeBytes / 1_000_000),
+    sources: [
+      { source: 'huggingface', repo, revision, remoteFile: filename },
+      { source: 'hf-mirror', repo, revision, remoteFile: filename },
+      ...(modelScopeRevision
+        ? [{ source: 'modelscope' as const, repo, revision: modelScopeRevision, remoteFile: filename }]
+        : [])
+    ]
+  }
+}
+
 function ggufChatBundle(
   id: keyof typeof chatCandidateReleases,
   installDirKey: ModelBundle['installDirKey'],
-  chat: ChatModelRuntime
+  chat: ChatModelRuntime,
+  mediaProjector?: ModelBundle['files'][number]
 ): ModelBundle {
   const release = chatCandidateReleases[id]
   return {
@@ -250,24 +308,27 @@ function ggufChatBundle(
     capability: 'llm',
     installDirKey,
     runtime: { chat },
-    requires: ['node-llama-cpp'],
+    requires: mediaProjector ? MULTIMODAL_CHAT_ARTIFACTS : ['node-llama-cpp'],
     provenance: {
       license: release.license,
       upstream: { url: 'https://huggingface.co/' + release.upstream, revision: release.upRevision }
     },
-    files: release.files.map((file, index) => ({
-      key: index === 0 ? 'weights' : 'weights-' + (index + 1),
-      relPath: file.remoteFile,
-      sha256: file.sha256,
-      minBytes: file.sizeBytes,
-      sizeBytes: file.sizeBytes,
-      weight: file.sizeBytes,
-      sources: [
-        { source: 'huggingface', repo: release.repo, revision: release.revision, remoteFile: file.remoteFile },
-        { source: 'hf-mirror', repo: release.repo, revision: release.revision, remoteFile: file.remoteFile },
-        { source: 'modelscope', repo: release.repo, revision: file.revisionModelscope, remoteFile: file.remoteFile }
-      ]
-    }))
+    files: [
+      ...release.files.map((file, index): ModelBundle['files'][number] => ({
+        key: index === 0 ? 'weights' : 'weights-' + (index + 1),
+        relPath: file.remoteFile,
+        sha256: file.sha256,
+        minBytes: file.sizeBytes,
+        sizeBytes: file.sizeBytes,
+        weight: Math.ceil(file.sizeBytes / 1_000_000),
+        sources: [
+          { source: 'huggingface', repo: release.repo, revision: release.revision, remoteFile: file.remoteFile },
+          { source: 'hf-mirror', repo: release.repo, revision: release.revision, remoteFile: file.remoteFile },
+          { source: 'modelscope', repo: release.repo, revision: file.revisionModelscope, remoteFile: file.remoteFile }
+        ]
+      })),
+      ...(mediaProjector ? [mediaProjector] : [])
+    ]
   }
 }
 
@@ -276,18 +337,42 @@ export const LOCAL_MODEL_BUNDLES = {
     maxContextSize: 32_768,
     sampling: { temperature: 0.1, topP: 1, topK: 50, presencePenalty: 0 }
   }),
-  'gemma-4-e4b-it-q4_0': ggufChatBundle('gemma-4-e4b-it-q4_0', 'feature.llm.gemma4_e4b', {
-    maxContextSize: 65_536,
-    sampling: { temperature: 1, topP: 0.95, topK: 64, presencePenalty: 0 }
-  }),
+  'gemma-4-e4b-it-q4_0': ggufChatBundle(
+    'gemma-4-e4b-it-q4_0',
+    'feature.llm.gemma4_e4b',
+    {
+      maxContextSize: 65_536,
+      sampling: { temperature: 1, topP: 0.95, topK: 64, presencePenalty: 0 }
+    },
+    projector(
+      'ggml-org/gemma-4-E4B-it-GGUF',
+      '8903cb408c7df39cde2ed15fac397e6d7be92951',
+      'mmproj-gemma-4-E4B-it-Q8_0.gguf',
+      559874848,
+      '9257f21a0f5358204b4a612cff83fad2e56412f4f607f0049331ce60c0cf9d34',
+      'faeb6ee609ec1e2f74cd4a81e30fe8dd2d51c439'
+    )
+  ),
   'gpt-oss-20b-mxfp4': ggufChatBundle('gpt-oss-20b-mxfp4', 'feature.llm.gpt_oss_20b', {
     maxContextSize: 65_536,
     sampling: { temperature: 1, topP: 1, topK: 0, presencePenalty: 0 }
   }),
-  'qwen3.8-flash-next-iq4_nl': ggufChatBundle('qwen3.8-flash-next-iq4_nl', 'feature.llm.qwen3_8_flash_next', {
-    maxContextSize: 65_536,
-    sampling: { temperature: 1, topP: 0.95, topK: 20, presencePenalty: 0 }
-  }),
+  'qwen3.8-flash-next-iq4_nl': ggufChatBundle(
+    'qwen3.8-flash-next-iq4_nl',
+    'feature.llm.qwen3_8_flash_next',
+    {
+      maxContextSize: 65_536,
+      sampling: { temperature: 1, topP: 0.95, topK: 20, presencePenalty: 0 }
+    },
+    projector(
+      'ggml-org/Qwen3.8-Flash-Next-GGUF',
+      'a3e717e66206086bffa2be26abbbf22e84e93f36',
+      'mmproj-Qwen3.8-Flash-Next-Q8_0.gguf',
+      616703104,
+      'b2e9b5e4a44c107f8867e67dbf09b607fd99ae33c1a97a60a6720aeb252a9dad',
+      '4f9ee6ace22d4363e66d687fd8455651c3ca2e9c'
+    )
+  ),
   'kokoro-multi-lang-v1.1': {
     id: 'kokoro-multi-lang-v1.1',
     capability: 'tts',
@@ -692,15 +777,12 @@ export const LOCAL_MODEL_BUNDLES = {
     id: 'qwen3.5-4b-q4_k_m',
     capability: 'llm',
     installDirKey: 'feature.llm.qwen3_5_4b',
-    requires: ['node-llama-cpp'],
+    requires: MULTIMODAL_CHAT_ARTIFACTS,
     runtime: {
       chat: {
         maxContextSize: 65_536,
         // Thinking-mode general settings from the Qwen3.5 model card.
-        sampling: { temperature: 1, topP: 0.95, topK: 20, presencePenalty: 1.5 },
-        // #21882 verifies the agent tool loop on an M5 Mac with 24 GiB.
-        agentTrial: { cpu: 'Apple M5', memoryBytes: 24 * 1024 ** 3, engineVersion: '3.22.1', backend: 'metal' },
-        memoryBytes: { maxContext: 6_187_757_632, minContext: 4_129_402_944 }
+        sampling: { temperature: 1, topP: 0.95, topK: 20, presencePenalty: 1.5 }
       }
     },
     provenance: {
@@ -749,19 +831,26 @@ export const LOCAL_MODEL_BUNDLES = {
             remoteFile: 'Qwen3.5-4B-Q4_K_M.gguf'
           }
         ]
-      }
+      },
+      projector(
+        'unsloth/Qwen3.5-4B-GGUF',
+        'e87f176479d0855a907a41277aca2f8ee7a09523',
+        'mmproj-F16.gguf',
+        672423616,
+        'cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864',
+        '167b4afc359863325cb4164418c715421b4e9118'
+      )
     ]
   },
   'qwen3.5-9b-q4_k_m': {
     id: 'qwen3.5-9b-q4_k_m',
     capability: 'llm',
     installDirKey: 'feature.llm.qwen3_5_9b',
-    requires: ['node-llama-cpp'],
+    requires: MULTIMODAL_CHAT_ARTIFACTS,
     runtime: {
       chat: {
         maxContextSize: 65_536,
-        sampling: { temperature: 1, topP: 0.95, topK: 20, presencePenalty: 1.5 },
-        memoryBytes: { maxContext: 9_135_007_808, minContext: 7_138_519_104 }
+        sampling: { temperature: 1, topP: 0.95, topK: 20, presencePenalty: 1.5 }
       }
     },
     provenance: {
@@ -810,7 +899,15 @@ export const LOCAL_MODEL_BUNDLES = {
             remoteFile: 'Qwen3.5-9B-Q4_K_M.gguf'
           }
         ]
-      }
+      },
+      projector(
+        'unsloth/Qwen3.5-9B-GGUF',
+        '3885219b6810b007914f3a7950a8d1b469d598a5',
+        'mmproj-F16.gguf',
+        918166080,
+        'f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f',
+        'ae90f0d1c1be2b9250b0ef68265615f6fe3c777b'
+      )
     ]
   }
 } as const satisfies Record<LocalModelBundleId, ModelBundle>

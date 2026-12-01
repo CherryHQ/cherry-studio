@@ -48,6 +48,20 @@ export class LocalModelStorageService {
   private readonly artifactSweeps = new Map<SharedArtifactId, Promise<void>>()
   private readonly artifactLifecycleGate = new KeyedMutex()
 
+  /** A missing video decoder only blocks requests that actually contain video. */
+  chatRuntimeDir(bundle: ModelBundle, needsVideo: boolean): string | null {
+    const ready = bundle.requires.every((id) => (id === 'ffmpeg' && !needsVideo) || this.isArtifactReady(id))
+    return ready && this.isBundleSupported(bundle) ? this.resolveInstalledDir(bundle) : null
+  }
+
+  /** A pre-projector installation can still serve text while its multimodal files are pending. */
+  legacyChatDir(bundle: ModelBundle): string | null {
+    if (!bundle.requires.includes('llama-server')) return null
+    const weights = bundle.files.filter((file) => file.key !== 'projector')
+    const dir = this.resolveInstalledDir({ ...bundle, files: weights })
+    return dir && this.isArtifactSupported('node-llama-cpp') && this.isArtifactReady('node-llama-cpp') ? dir : null
+  }
+
   /** The bundle's own root — what removal deletes. Wider than the model directory when
    * a loader dictates a nested layout, so no empty parent chain is left behind. */
   bundleRootDir(bundle: ModelBundle): string {

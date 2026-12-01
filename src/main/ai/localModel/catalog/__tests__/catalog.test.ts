@@ -80,7 +80,7 @@ describe('local model catalog', () => {
       // would make the install rename it after it has already been moved.
       expect(files.supportFiles).not.toContain(files.entryFile)
       // Flattening relies on the prefix ending at a directory boundary.
-      expect(files.tarballPrefix.endsWith('/')).toBe(true)
+      expect(files.tarballPrefix).toMatch(/^(?:.*\/)?$/)
       expect(files.tarballSha256, `${artifact.id}/${platform} has no tarball digest`).toMatch(/^[0-9a-f]{64}$/)
     }
   })
@@ -204,10 +204,12 @@ describe('local model catalog', () => {
 
     expect(chatBundles.length).toBeGreaterThan(0)
     for (const bundle of chatBundles) {
-      expect(bundle.requires).toContain('node-llama-cpp')
+      const multimodal = bundle.files.some((file) => file.key === 'projector')
+      expect(bundle.requires).toEqual(multimodal ? ['llama-server', 'ffmpeg'] : ['node-llama-cpp'])
       const defaultContextSize = bundle.runtime?.chat?.maxContextSize ?? 0
       expect(defaultContextSize).toBeGreaterThan(0)
       const model = LOCAL_LLM_MODELS.find((entry) => entry.bundleId === bundle.id)
+      expect(model?.inputModalities.some((modality) => modality === 'image')).toBe(multimodal)
       expect(model?.contextWindow).toBeGreaterThanOrEqual(defaultContextSize)
       expect(bundleFile(bundle, 'weights').relPath).toMatch(/\.gguf$/)
     }

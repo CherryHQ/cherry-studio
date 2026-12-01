@@ -19,7 +19,8 @@ describe('resolveNativeFileSupport', () => {
     ['openai-compatible', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, true, false],
     ['google', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, true, true],
     ['google-vertex', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, true, true],
-    ['openrouter', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, true, true]
+    ['openrouter', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, true, true],
+    ['local-llm', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, true, true]
   ])('intersects model media capability with the $0 converter', (aiSdkProviderId, endpointType, audio, video) => {
     const model = makeModel({
       id: 'provider::multimodal',
