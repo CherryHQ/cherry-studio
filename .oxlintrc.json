@@ -10,7 +10,8 @@
     "./scripts/lint/copy.mjs",
     "./scripts/lint/scroll-area.mjs",
     "./scripts/lint/import-layout.mjs",
-    "./scripts/lint/incremental-projection.mjs"
+    "./scripts/lint/incremental-projection.mjs",
+    { "name": "anti-slop", "specifier": "./scripts/lint/anti-slop/index.ts" }
   ],
   "ignorePatterns": [
     "node_modules/**",
@@ -27,7 +28,8 @@
     "packages/**/dist",
     "native/system-speech/dist",
     "eslint.config.mjs",
-    "scripts/data-classify/**"
+    "scripts/data-classify/**",
+    "scripts/lint/anti-slop/**"
   ],
   "options": {
     "typeAware": true
