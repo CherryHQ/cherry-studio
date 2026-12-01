@@ -14,11 +14,13 @@ import {
 
 import { mergeDataUi } from './runtime'
 
+// oxlint-disable-next-line quality/no-unsafe-dictionary-type -- React slots forward native and custom props verbatim; only ref, event, style, className and data-ui fields are interpreted here.
 type AnyProps = Record<string, unknown>
 type RefTarget = Ref<unknown> | null | undefined
 
 // Match React event callback variance while retaining the callback's result.
 type SlotHandler<Result> = { invoke(...args: unknown[]): Result }['invoke']
+// oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Event variance adds a callable view without parsing the other forwarded native and custom props.
 type SlotProps<Result> = AnyProps & {
   [Name in `on${Capitalize<string>}`]?: SlotHandler<Result>
 }

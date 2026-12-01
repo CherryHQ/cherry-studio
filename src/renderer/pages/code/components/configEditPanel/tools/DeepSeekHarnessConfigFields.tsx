@@ -11,12 +11,13 @@ import {
   isDeepSeekHarnessPermissionMode,
   normalizeDeepSeekHarnessSettings
 } from '@shared/types/codeCli'
+import type { CliConfigWriteArgs } from '@shared/utils/cliConfig'
 
 import { ConfigSelectField } from './ConfigFieldPrimitives'
 
 interface DeepSeekHarnessConfigFieldsProps {
-  config: Record<string, unknown>
-  onChange: (next: Record<string, unknown>) => void
+  config: NonNullable<CliConfigWriteArgs['configBlob']>
+  onChange: (next: NonNullable<CliConfigWriteArgs['configBlob']>) => void
   section?: 'all' | 'basic' | 'advanced'
 }
 

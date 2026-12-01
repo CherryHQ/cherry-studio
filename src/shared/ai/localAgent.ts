@@ -479,9 +479,9 @@ const LOCAL_ACP_RAW_INPUT_COMMAND_KEYS = ['CommandLine', 'command', 'cmd'] as co
 
 export function extractLocalAcpRawInputCommand(rawInput: unknown): { key: string; command: string } | undefined {
   if (typeof rawInput !== 'object' || rawInput === null || Array.isArray(rawInput)) return undefined
-  const record = rawInput as Record<string, unknown>
+  const fields = new Map(Object.entries(rawInput))
   for (const key of LOCAL_ACP_RAW_INPUT_COMMAND_KEYS) {
-    const command = record[key]
+    const command = fields.get(key)
     if (typeof command === 'string' && command.trim()) return { key, command }
   }
   return undefined
@@ -489,11 +489,11 @@ export function extractLocalAcpRawInputCommand(rawInput: unknown): { key: string
 
 export function extractLocalAcpRawInputPaths(rawInput: unknown): string[] {
   if (typeof rawInput !== 'object' || rawInput === null || Array.isArray(rawInput)) return []
-  const record = rawInput as Record<string, unknown>
+  const fields = new Map(Object.entries(rawInput))
   const seen = new Set<string>()
   const paths: string[] = []
   for (const key of LOCAL_ACP_RAW_INPUT_PATH_KEYS) {
-    const value = record[key]
+    const value = fields.get(key)
     if (typeof value !== 'string') continue
     const trimmed = value.trim()
     if (!trimmed || seen.has(trimmed)) continue

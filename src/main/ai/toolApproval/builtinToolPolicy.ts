@@ -52,11 +52,16 @@ export function listBuiltinToolPolicies(query: BuiltinToolPolicyQuery = {}): Bui
   )
 }
 
+export type McpSkillToolInput = {
+  readonly server_id?: unknown
+  readonly skill_uri?: unknown
+}
+
 /** Resolve a Claude-style MCP runtime name against the servers this session actually mounted. */
 export function findBuiltinToolPolicy(
   runtimeName: string,
   mountedServers: ReadonlySet<string>,
-  input?: Readonly<Record<string, unknown>>
+  input?: McpSkillToolInput
 ): BuiltinToolPolicyEntry | undefined {
   const entry = BUILTIN_TOOL_POLICY_BY_RUNTIME_NAME.get(runtimeName)
   if (entry && mountedServers.has(entry.serverName)) {
@@ -72,7 +77,7 @@ export function findBuiltinToolPolicy(
   return undefined
 }
 
-export function resolveMcpSkillToolAccess(runtimeName: string, input: Readonly<Record<string, unknown>>) {
+export function resolveMcpSkillToolAccess(runtimeName: string, input: McpSkillToolInput) {
   const entry = BUILTIN_TOOL_POLICY_BY_RUNTIME_NAME.get(runtimeName)
   if (
     entry?.serverName !== 'skills' ||

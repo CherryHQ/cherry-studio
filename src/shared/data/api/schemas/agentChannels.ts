@@ -69,7 +69,7 @@ export const AgentChannelConfigSchemasByType = {
   dingtalk: DingTalkAgentChannelConfigSchema,
   discord: DiscordAgentChannelConfigSchema,
   slack: SlackAgentChannelConfigSchema
-} as const satisfies Record<AgentChannelType, z.ZodType<Record<string, unknown>>>
+} as const satisfies Record<AgentChannelType, z.ZodType<AgentChannelConfig>>
 
 export const ActiveAgentChannelConfigSchemasByType = {
   telegram: TelegramAgentChannelConfigSchema.extend({ bot_token: z.string().min(1) }),
@@ -90,7 +90,7 @@ export const ActiveAgentChannelConfigSchemasByType = {
     bot_token: z.string().min(1),
     app_token: z.string().min(1)
   })
-} as const satisfies Record<AgentChannelType, z.ZodType<Record<string, unknown>>>
+} as const satisfies Record<AgentChannelType, z.ZodType<AgentChannelConfig>>
 
 export type TelegramAgentChannelConfig = z.infer<typeof TelegramAgentChannelConfigSchema>
 export type FeishuAgentChannelConfig = z.infer<typeof FeishuAgentChannelConfigSchema>
@@ -132,10 +132,10 @@ const MutableAgentChannelFields = {
   permissionMode: AgentPermissionModeSchema.nullable().optional()
 } as const
 
-function createAgentChannelEntitySchema<
-  TType extends AgentChannelType,
-  TConfig extends z.ZodType<Record<string, unknown>>
->(type: TType, configSchema: TConfig) {
+function createAgentChannelEntitySchema<TType extends AgentChannelType, TConfig extends z.ZodType<AgentChannelConfig>>(
+  type: TType,
+  configSchema: TConfig
+) {
   return z.strictObject({
     ...AgentChannelBaseFields,
     type: z.literal(type),
@@ -145,7 +145,7 @@ function createAgentChannelEntitySchema<
 
 function createAgentChannelMutationSchema<
   TType extends AgentChannelType,
-  TConfig extends z.ZodType<Record<string, unknown>>
+  TConfig extends z.ZodType<AgentChannelConfig>
 >(type: TType, configSchema: TConfig) {
   return z.strictObject({
     type: z.literal(type),
@@ -233,9 +233,14 @@ export const AgentChannelDraftSchema = z.discriminatedUnion('type', [
 export type AgentChannelDraft = z.infer<typeof AgentChannelDraftSchema>
 
 /** WeChat always logs in by QR code; Feishu registers by QR code until it has app credentials. */
-export function isQrLoginChannel(channel: { type: AgentChannelType; config: Record<string, unknown> }): boolean {
+export function isQrLoginChannel(channel: { type: AgentChannelType; config: unknown }): boolean {
   if (channel.type === 'wechat') return true
-  return channel.type === 'feishu' && !(channel.config.app_id && channel.config.app_secret)
+  if (channel.type !== 'feishu') return false
+  const config = channel.config
+  if (!config || typeof config !== 'object') return true
+  const appId = 'app_id' in config ? config.app_id : undefined
+  const appSecret = 'app_secret' in config ? config.app_secret : undefined
+  return !(appId && appSecret)
 }
 
 export const UpdateAgentChannelSchema = z

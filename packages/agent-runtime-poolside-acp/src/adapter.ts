@@ -34,7 +34,12 @@ export function clearPoolsideGateway(doc: Document) {
   return true
 }
 
-export function readPoolsideGateway(doc: Record<string, unknown>) {
+export interface PoolsideConfigDoc {
+  pool?: unknown
+  agent_servers?: unknown
+}
+
+export function readPoolsideGateway(doc: PoolsideConfigDoc) {
   if (acpConfigRecord(doc.pool)?.default_agent_server !== gatewayServer) return
   const server = acpConfigRecord(acpConfigRecord(doc.agent_servers)?.[gatewayServer])
   if (!server) return

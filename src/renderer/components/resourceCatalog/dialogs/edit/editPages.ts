@@ -15,27 +15,27 @@ export type EditPage =
 
 export type EditSubPage = Exclude<EditPage, 'settings'>
 
-const AGENT_INITIAL_PAGES: Record<string, EditPage> = {
-  basic: 'settings',
-  prompt: 'prompt',
-  'tools.builtin': 'tools',
-  'tools.skills': 'skills',
-  'tools.knowledge': 'knowledge',
-  'tools.mcp': 'mcp',
-  advanced: 'settings',
-  memory: 'memory',
-  channels: 'channels',
-  tasks: 'tasks'
-}
+const AGENT_INITIAL_PAGES = new Map<string, EditPage>([
+  ['basic', 'settings'],
+  ['prompt', 'prompt'],
+  ['tools.builtin', 'tools'],
+  ['tools.skills', 'skills'],
+  ['tools.knowledge', 'knowledge'],
+  ['tools.mcp', 'mcp'],
+  ['advanced', 'settings'],
+  ['memory', 'memory'],
+  ['channels', 'channels'],
+  ['tasks', 'tasks']
+])
 
-const ASSISTANT_INITIAL_PAGES: Record<string, EditPage> = {
-  basic: 'settings',
-  prompt: 'prompt',
-  'tools.builtin': 'settings',
-  'tools.knowledge': 'knowledge',
-  'tools.mcp': 'settings',
-  advanced: 'settings'
-}
+const ASSISTANT_INITIAL_PAGES = new Map<string, EditPage>([
+  ['basic', 'settings'],
+  ['prompt', 'prompt'],
+  ['tools.builtin', 'settings'],
+  ['tools.knowledge', 'knowledge'],
+  ['tools.mcp', 'settings'],
+  ['advanced', 'settings']
+])
 
 /**
  * The page a deep link (`initialTab`) opens. Unknown IDs, and a sub-page the resource does not
@@ -46,13 +46,13 @@ export function resolveInitialEditPage(
   initialTab: string | undefined,
   availableSubPages: ReadonlySet<EditSubPage>
 ): EditPage {
-  const page = (kind === 'agent' ? AGENT_INITIAL_PAGES : ASSISTANT_INITIAL_PAGES)[initialTab ?? ''] ?? 'settings'
+  const page = (kind === 'agent' ? AGENT_INITIAL_PAGES : ASSISTANT_INITIAL_PAGES).get(initialTab ?? '') ?? 'settings'
   return page === 'settings' || availableSubPages.has(page) ? page : 'settings'
 }
 
 /** `Enabled 2 / 5`-style summary for a capability row; nothing to count reads as not added. */
 export function countSummary(
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: (key: string, options?: Record<string, number>) => string,
   verb: 'enabled' | 'linked',
   on: number,
   total: number

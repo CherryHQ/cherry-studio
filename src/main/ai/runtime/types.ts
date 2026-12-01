@@ -150,6 +150,7 @@ export interface AgentRuntimeToolApprovalRequest {
   approvalId: string
   toolCallId: string
   toolName: string
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Approval transports tool-specific raw input; selected guards and the chosen tool own its field checks.
   input: Record<string, unknown>
   presentation: 'stream' | 'message'
   providerMetadata?: LanguageModelV3ToolApprovalRequest['providerMetadata']
@@ -470,6 +471,7 @@ export interface AgentSessionRuntimeDriver {
    * Diagnostic events (API errors, retries, failing tools, hook errors) from the tail of this runtime's
    * own transcript for a resume token, unredacted. Undefined when no readable transcript exists.
    */
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Runtime-native diagnostic values remain opaque until Doctor redacts them for model use.
   readTranscriptEvidence?(resumeToken: string, maxEntries: number): Promise<Record<string, unknown>[] | undefined>
 }
 

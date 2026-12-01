@@ -1,21 +1,23 @@
 import type { TypedProviderOptions } from './types'
 
-type PlainObject = Record<string, any>
+// oxlint-disable-next-line quality/no-unsafe-dictionary-type -- SDK-specific options include opaque fields such as Anthropic fallback thinking/output_config; merging preserves their values without recursively validating them as JSON.
+type ProviderOptionObject = Record<string, unknown>
 
-const isPlainObject = (value: unknown): value is PlainObject => {
+// oxlint-disable-next-line quality/no-unknown-parameters -- Nested SDK option values can be opaque; only distinguish mergeable objects from scalars and arrays here.
+const isPlainObject = (value: unknown): value is ProviderOptionObject => {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function deepMergeObjects<T extends PlainObject>(target: T, source: PlainObject): T {
-  const result: PlainObject = { ...target }
+function deepMergeObjects(target: ProviderOptionObject, source: ProviderOptionObject): ProviderOptionObject {
+  const result: ProviderOptionObject = { ...target }
   Object.entries(source).forEach(([key, value]) => {
-    if (isPlainObject(value) && isPlainObject(result[key])) {
-      result[key] = deepMergeObjects(result[key], value)
-    } else {
-      result[key] = value
-    }
+    const merged =
+      Object.prototype.hasOwnProperty.call(result, key) && isPlainObject(value) && isPlainObject(result[key])
+        ? deepMergeObjects(result[key], value)
+        : value
+    Object.defineProperty(result, key, { value: merged, enumerable: true, configurable: true, writable: true })
   })
-  return result as T
+  return result
 }
 
 /**
@@ -51,12 +53,12 @@ export function mergeProviderOptions(...optionsMap: Partial<TypedProviderOptions
       if (!providerOptions) {
         return
       }
-      if (acc[providerId]) {
-        acc[providerId] = deepMergeObjects(acc[providerId] as PlainObject, providerOptions as PlainObject)
-      } else {
-        acc[providerId] = providerOptions as any
-      }
+      const merged =
+        Object.prototype.hasOwnProperty.call(acc, providerId) && acc[providerId]
+          ? deepMergeObjects(acc[providerId], providerOptions)
+          : providerOptions
+      Object.defineProperty(acc, providerId, { value: merged, enumerable: true, configurable: true, writable: true })
     })
     return acc
-  }, {} as TypedProviderOptions)
+  }, {})
 }

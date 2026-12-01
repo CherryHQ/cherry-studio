@@ -101,6 +101,10 @@ checking for state matched from its Agent session checkpoint. The Gateway select
 a required continuation route before conversion and passes its identity to the
 SDK for validation.
 
+Schema reconstruction preserves literal property names such as `__proto__` and
+uninspected extension fields as own data properties. Removing a keyword must not
+drop a similarly named property or change the source schema's prototype.
+
 ## RequestFeature
 
 The composition unit is `RequestFeature`
@@ -227,6 +231,14 @@ params merge into `providerOptions[aiSdkProviderId]` (after a
 `mergeCustomProviderParameters` pass that respects existing capability
 options).
 
+Splitting preserves literal names such as `__proto__` as own data properties and
+keeps ordinary record prototypes. It does not validate provider-specific values.
+
+Reasoning emissions and built-in search options use the SDK's JSON object
+contract; provider namespaces use `ProviderOptions`. The reasoning interpreter
+only writes registered wire paths and string, number or boolean leaf values.
+Raw user-defined custom values remain a separate, unvalidated boundary.
+
 Standard sampling params are assembled directly in `buildAgentOptions`;
 they are not contributed by a `RequestFeature`. Assistant `temperature`
 and `topP` values are capability-filtered, then custom standard params
@@ -308,6 +320,10 @@ middleware before serialization. The middleware supplies a default only when
 the current step has tools and supplies no explicit choice. This also applies
 when a retry switches to an Anthropic Messages model. Object values continue
 through request-body passthrough.
+
+The wrapper snapshots custom values through JSON serialization. This boundary
+owns omitted values, `toJSON` conversion and serialization errors; it does not
+require raw custom values to satisfy the SDK's JSON types beforehand.
 
 ## Where to read more
 

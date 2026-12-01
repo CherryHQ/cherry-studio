@@ -13,9 +13,11 @@ import type { CliProviderConfig } from '@shared/data/preference/preferenceTypes'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
-import type { CliConfigFileDraft } from '@shared/utils/cliConfig'
+import type { CliConfigFileDraft, CliConfigWriteArgs } from '@shared/utils/cliConfig'
 
 import { ConfigEditPanel } from '../ConfigEditPanel'
+import type { ClaudeConfigFieldsProps } from '../tools/ClaudeConfigFields'
+import type { OpenCodeConfigFieldsProps } from '../tools/OpenCodeConfigFields'
 
 const {
   extractConfigFromCliConfigDraftMock,
@@ -181,18 +183,18 @@ vi.mock('@renderer/services/codeCliConfig', () => ({
   extractConnectionFromCliConfigDraft: (...args: unknown[]) => extractConnectionFromCliConfigDraftMock(...args),
   gatewayExpectedModel: () => undefined,
   gatewayModelIdFromAddress: () => undefined,
-  getClaudeContextModelId: (providerId: string, config: Record<string, unknown>) => {
+  getClaudeContextModelId: (providerId: string, config: NonNullable<CliConfigWriteArgs['configBlob']>) => {
     const env = config.env as Record<string, string> | undefined
     return env?.ANTHROPIC_DEFAULT_FABLE_MODEL ? `${providerId}::${env.ANTHROPIC_DEFAULT_FABLE_MODEL}` : undefined
   },
-  hasClaudeDetailedModels: (config: Record<string, unknown>) => {
+  hasClaudeDetailedModels: (config: NonNullable<CliConfigWriteArgs['configBlob']>) => {
     const env = config.env as Record<string, string> | undefined
     return Boolean(env?.ANTHROPIC_DEFAULT_FABLE_MODEL)
   },
   readCliConfigDraft: (...args: unknown[]) => readCliConfigDraftMock(...args),
   readCliConfigFiles: (...args: unknown[]) => readCliConfigFilesMock(...args),
-  sanitizeCliConfigBlob: (_cliTool: string, config: Record<string, unknown> | undefined) => config ?? {},
-  stripClaudeDetailedModels: (config: Record<string, unknown>) => {
+  sanitizeCliConfigBlob: (_cliTool: string, config: CliConfigWriteArgs['configBlob']) => config ?? {},
+  stripClaudeDetailedModels: (config: NonNullable<CliConfigWriteArgs['configBlob']>) => {
     const env = { ...(config.env as Record<string, string> | undefined) }
     delete env.ANTHROPIC_DEFAULT_FABLE_MODEL
     delete env.ANTHROPIC_DEFAULT_FABLE_MODEL_NAME
@@ -212,17 +214,7 @@ vi.mock('../CliConfigEditor', () => ({
 }))
 
 vi.mock('../tools/ClaudeConfigFields', () => ({
-  ClaudeConfigFields: ({
-    config,
-    onChange,
-    onSettingsNavigate,
-    section = 'all'
-  }: {
-    config: Record<string, unknown>
-    onChange: (next: Record<string, unknown>) => void
-    onSettingsNavigate?: (navigate: () => void) => void
-    section?: string
-  }) => {
+  ClaudeConfigFields: ({ config, onChange, onSettingsNavigate, section = 'all' }: ClaudeConfigFieldsProps) => {
     const env = config.env as Record<string, string> | undefined
     return (
       <div data-testid={`claude-config-fields-${section}`}>
@@ -254,15 +246,7 @@ vi.mock('../tools/CodexConfigFields', () => ({
 }))
 
 vi.mock('../tools/OpenCodeConfigFields', () => ({
-  OpenCodeConfigFields: ({
-    config,
-    onChange,
-    section = 'all'
-  }: {
-    config: Record<string, unknown>
-    onChange: (next: Record<string, unknown>) => void
-    section?: string
-  }) =>
+  OpenCodeConfigFields: ({ config, onChange, section = 'all' }: OpenCodeConfigFieldsProps) =>
     section === 'advanced' ? null : (
       <button type="button" onClick={() => onChange({ ...config, autoCompact: true })}>
         toggle opencode auto compact

@@ -518,7 +518,7 @@ export class AssistantDataService {
       pkColumn: assistantTable.id,
       scope: isNull(assistantTable.deletedAt),
       position
-    }) as AssistantRow
+    })
 
     this.syncRelationsTx(tx, inserted.id, { mcpServerIds, knowledgeBaseIds })
 

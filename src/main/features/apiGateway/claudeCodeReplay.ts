@@ -31,11 +31,7 @@ function blockIdentity(block: ContentBlockParam): unknown[] | undefined {
 function fingerprint(values: unknown[]): string {
   const canonical = JSON.stringify(values, (_key, value: unknown) =>
     value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(
-          Object.keys(value)
-            .sort()
-            .map((key) => [key, (value as Record<string, unknown>)[key]])
-        )
+      ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)))
       : value
   )
   return createHash('sha256').update(canonical).digest('hex')

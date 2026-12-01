@@ -31,9 +31,14 @@ export const grokCli = {
   helpUrl: 'https://docs.x.ai/build/enterprise#authentication'
 } as const satisfies AcpCliPreset<'grok-config'>
 
+export interface GrokAuxiliaryModels {
+  session_summary?: unknown
+  prompt_suggestion?: unknown
+}
+
 /** Grok resolves these roles independently of its default model. Preserve user-pinned roles. */
 export function setGrokAuxiliaryModels(
-  models: Record<string, unknown>,
+  models: GrokAuxiliaryModels,
   selected: string | undefined,
   summary = selected
 ): void {

@@ -1,6 +1,15 @@
 import { acpConfigRecord, jsonModelField, type AcpJsonModelProfile } from '@cherrystudio/agent-runtime-acp/profile'
 
-function readGlmConnection(doc: Record<string, unknown>) {
+interface GlmConnectionDoc {
+  cherry_managed?: unknown
+  base_url?: unknown
+  z_ai_api_key?: unknown
+  model?: unknown
+  provider?: unknown
+  providers?: unknown
+}
+
+function readGlmConnection(doc: GlmConnectionDoc) {
   if (doc.cherry_managed === true) return { baseUrl: doc.base_url, apiKey: doc.z_ai_api_key, model: doc.model }
   const provider =
     typeof doc.provider === 'string' ? acpConfigRecord(acpConfigRecord(doc.providers)?.[doc.provider]) : undefined

@@ -6,12 +6,13 @@ import { loggerService } from '@logger'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
 import { getTerminalModelError } from '../../../utils/retryError'
+import type { CreateRetryableWrapOptions } from './createRetryableWrap'
 
 const logger = loggerService.withContext('ModelRetry')
 
 export function createModelRetryEvents(
   publish: ((event: RetryPartData) => void) | undefined,
-  diagnosticContext: Readonly<Record<string, unknown>> | undefined,
+  diagnosticContext: CreateRetryableWrapOptions['diagnosticContext'],
   signal: AbortSignal | undefined
 ) {
   let active = false

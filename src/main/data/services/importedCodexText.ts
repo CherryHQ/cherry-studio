@@ -3,6 +3,7 @@ import { stripVTControlCharacters } from 'node:util'
 import * as z from 'zod'
 
 import type { MessageData } from '@shared/data/types/message'
+import type { Serializable } from '@shared/types/serializable'
 
 const toolTypes = new Set([
   'function_call',
@@ -54,7 +55,16 @@ function readableOutput(value: unknown, depth = 0): string {
   return text
 }
 
-export function formatCodexTool(item: Record<string, unknown>): string {
+export interface CodexToolItem {
+  type?: unknown
+  output?: unknown
+  name?: unknown
+  input?: unknown
+  arguments?: unknown
+  action?: unknown
+}
+
+export function formatCodexTool(item: CodexToolItem | Record<string, Serializable>): string {
   const type = String(item.type)
   if (type.endsWith('_output')) return '[Historical tool result]\n\n' + readableOutput(item.output)
   const name = typeof item.name === 'string' ? item.name : type

@@ -13,6 +13,7 @@ import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { AgentSessionDelivery } from '@shared/ai/agentSessionDelivery'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
+import type { ApprovalDecision } from '@shared/ai/transport'
 import type {
   ChatMessageStyle,
   MultiModelFoldDisplayMode,
@@ -194,11 +195,8 @@ export interface MessageToolApprovalMatch {
   input?: unknown
 }
 
-export interface MessageToolApprovalInput {
+export interface MessageToolApprovalInput extends Pick<ApprovalDecision, 'approved' | 'reason' | 'updatedInput'> {
   match: MessageToolApprovalMatch
-  approved: boolean
-  reason?: string
-  updatedInput?: Record<string, unknown>
 }
 
 export interface MessageErrorDetailInput {

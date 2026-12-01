@@ -13,6 +13,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { ParamValues } from '@cherrystudio/provider-registry'
 import { splitParamValues } from '@main/ai/utils/imageOptions'
 import type { JobContext } from '@main/core/job/types'
 
@@ -124,6 +125,7 @@ beforeEach(() => {
     pricing: { perImage: { price: 0.02 } }
   })
   resolveProviderAiSdkConfigMock.mockResolvedValue({
+    imageTransportConfig: { providerId: 'ppio', providerSettings: { apiKey: 'k' } },
     config: { providerId: 'ppio', providerSettings: { apiKey: 'k' } }
   })
   recordRequestMock.mockReturnValue(undefined)
@@ -144,6 +146,7 @@ describe('imageGenerationJobHandler.execute', () => {
     } as const
     const source = { type: 'assistant', id: 'assistant-1', name: 'Image Assistant', icon: '🎨' } as const
     resolveProviderAiSdkConfigMock.mockResolvedValue({
+      imageTransportConfig: { providerId: 'ppio', providerSettings: { apiKey: 'k' } },
       config: { providerId: 'ppio', providerSettings: { apiKey: 'k' } },
       credentialReceipt
     })
@@ -302,7 +305,7 @@ describe('imageGenerationJobHandler.execute', () => {
     expect(directBody.parameters.size).toBe('1536*1024')
 
     // Case B: main painting-to-wire flow via splitParamValues
-    const { structured, vendorBag } = splitParamValues({ size: '1536×1024', seed: 123 })
+    const { structured, vendorBag } = splitParamValues<ParamValues>({ size: '1536×1024', seed: 123 })
     const splitCtx = createCtx({
       input: {
         uniqueModelId: 'dashscope::z-image-turbo',

@@ -5,15 +5,12 @@ import { getLanguageByFilePath } from '@renderer/utils/codeLanguage'
 import { formatFileSize } from '@renderer/utils/file'
 import { getFilePreviewFileName } from '@renderer/utils/filePreview'
 
-import type {
-  ReadToolInput as ReadToolInputType,
-  ReadToolOutput as ReadToolOutputType,
-  TextOutput
-} from '../shared/agentToolTypes'
 import { AgentToolsType } from '../shared/agentToolTypes'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { SkeletonValue, TruncatedIndicator } from '../shared/GenericTools'
+import { readToolStringArgument } from '../shared/toolArgumentObject'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
+import type { ToolDisplayProps } from '../shared/toolDisplay'
 import { truncateOutput } from '../shared/truncateOutput'
 import { extractToolErrorText } from '../toolError'
 import ToolHeader from '../ToolHeader'
@@ -33,38 +30,54 @@ const stripLineNumbers = (text: string): string => {
 
 const READ_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isPlainObject = (value: unknown): value is object =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const getReadImages = (output: unknown): Array<{ data: string; mimeType: string }> => {
   const items = Array.isArray(output) ? output : [output]
   return items.flatMap((item) => {
-    if (!isRecord(item) || item.type !== 'image') return []
-    const source = isRecord(item.source) && item.source.type === 'base64' ? item.source : undefined
-    const file = isRecord(item.file) ? item.file : undefined
-    const data = source?.data ?? file?.base64
-    const mimeType = source?.media_type ?? file?.type
+    if (!isPlainObject(item) || !('type' in item) || item.type !== 'image') return []
+    const rawSource = 'source' in item ? item.source : undefined
+    const source =
+      isPlainObject(rawSource) && 'type' in rawSource && rawSource.type === 'base64' ? rawSource : undefined
+    const rawFile = 'file' in item ? item.file : undefined
+    const file = isPlainObject(rawFile) ? rawFile : undefined
+    const data =
+      (source && 'data' in source ? source.data : undefined) ?? (file && 'base64' in file ? file.base64 : undefined)
+    const mimeType =
+      (source && 'media_type' in source ? source.media_type : undefined) ??
+      (file && 'type' in file ? file.type : undefined)
     if (typeof data !== 'string' || !data || typeof mimeType !== 'string' || !READ_IMAGE_MIME_TYPES.has(mimeType))
       return []
     return [{ data, mimeType }]
   })
 }
 
-const normalizeOutputString = (output?: ReadToolOutputType): string | null => {
+const normalizeOutputString = (output: unknown): string | null => {
   if (!output) return null
 
-  const toText = (item: TextOutput) => removeSystemReminderTags(item.text)
   const content = typeof output === 'object' && 'content' in output ? output.content : output
 
   if (Array.isArray(content)) {
-    return content
-      .filter((item): item is TextOutput => item.type === 'text')
-      .map(toText)
+    const items: unknown[] = content
+
+    return items
+      .flatMap((item) =>
+        item !== null &&
+        typeof item === 'object' &&
+        'type' in item &&
+        item.type === 'text' &&
+        'text' in item &&
+        typeof item.text === 'string'
+          ? [removeSystemReminderTags(item.text)]
+          : []
+      )
       .join('')
   }
 
   if (typeof output === 'object' && 'file' in output) {
     const file = output.file
+
     if (typeof file === 'object' && file !== null && 'content' in file && typeof file.content === 'string') {
       return removeSystemReminderTags(file.content)
     }
@@ -84,22 +97,15 @@ const getOutputStats = (outputString: string | null) => {
   }
 }
 
-export function ReadTool({
-  input,
-  output,
-  hasError
-}: {
-  input?: ReadToolInputType
-  output?: ReadToolOutputType
-  hasError?: boolean
-}): ToolDisclosureItem {
+export function ReadTool({ input, output, hasError }: ToolDisplayProps): ToolDisclosureItem {
   const { t } = useTranslation()
   const errorText = hasError ? extractToolErrorText(output) : undefined
   const outputString = errorText ?? normalizeOutputString(output)
   const images = hasError ? [] : getReadImages(output)
   const stats = errorText ? null : getOutputStats(outputString)
-  const filename = input?.file_path ? getFilePreviewFileName(input.file_path) : undefined
-  const language = getLanguageByFilePath(input?.file_path ?? '')
+  const filePath = readToolStringArgument(input, 'file_path')
+  const filename = filePath ? getFilePreviewFileName(filePath) : undefined
+  const language = getLanguageByFilePath(filePath ?? '')
   const { data: truncatedOutput, isTruncated, originalLength } = truncateOutput(outputString)
   const strippedOutput = truncatedOutput ? (errorText ? truncatedOutput : stripLineNumbers(truncatedOutput)) : null
 
@@ -111,7 +117,7 @@ export function ReadTool({
         args={input}
         params={
           <SkeletonValue
-            value={input?.file_path ? <ClickableFilePath path={input.file_path} displayName={filename} /> : undefined}
+            value={filePath ? <ClickableFilePath path={filePath} displayName={filename} /> : undefined}
             width="120px"
           />
         }

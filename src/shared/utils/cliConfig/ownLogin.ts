@@ -1,3 +1,8 @@
+import type { TomlTable } from 'smol-toml'
+
+import type { Serializable } from '@shared/types/serializable'
+
+import type { CodexConfigOptions } from './builders'
 import { CHERRY_PROVIDER_PREFIX } from './constants'
 import {
   applyManagedJsonSettings,
@@ -6,7 +11,8 @@ import {
   CODEX_CHERRY_MODEL_KEYS,
   QWEN_MANAGED_SETTINGS_KEYS
 } from './managedKeys'
-import { dropSecurityAuthSelectedTypeIfEmpty, isCherryManagedModel, omitKeysByPrefix } from './values'
+import type { CliConfigWriteArgs } from './types'
+import { asRecord, dropSecurityAuthSelectedTypeIfEmpty, isCherryManagedModel, omitKeysByPrefix } from './values'
 
 /**
  * "Own login" config builders for the tool-param file of each login-capable CLI.
@@ -18,11 +24,9 @@ import { dropSecurityAuthSelectedTypeIfEmpty, isCherryManagedModel, omitKeysByPr
  * tool params and are scrubbed by `clearCliConfig` on select, not here.
  */
 
-export function buildCodexOwnLoginConfig(
-  existingToml: Record<string, any>,
-  blob: Record<string, any>
-): Record<string, any> {
-  const next: Record<string, any> = {}
+export function buildCodexOwnLoginConfig(existingToml: TomlTable, blob: CodexConfigOptions): TomlTable {
+  const next: TomlTable = {}
+
   for (const [key, value] of Object.entries(existingToml)) {
     if (key !== 'model' && key !== 'model_provider') {
       next[key] = value
@@ -30,35 +34,50 @@ export function buildCodexOwnLoginConfig(
   }
   for (const key of CODEX_CHERRY_MODEL_KEYS) delete next[key]
   if (next.model_providers && typeof next.model_providers === 'object') {
-    next.model_providers = omitKeysByPrefix(next.model_providers as Record<string, any>, CHERRY_PROVIDER_PREFIX)
+    // SAFETY: Only enumerable fields from the parsed TOML container are copied; no provider schema is assumed.
+    next.model_providers = omitKeysByPrefix(next.model_providers as TomlTable, CHERRY_PROVIDER_PREFIX)
   }
   applyCodexOptions(next, blob)
   return next
 }
 
-export function buildQwenOwnLoginConfig(existing: Record<string, any>, blob: Record<string, any>): Record<string, any> {
-  const next: Record<string, any> = { ...existing }
+export function buildQwenOwnLoginConfig(
+  existing: Record<string, Serializable>,
+  blob: NonNullable<CliConfigWriteArgs['configBlob']>
+) {
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type, quality/no-known-value-widening -- Own-login settings accept raw edited fields; JSON rendering owns their final representation.
+  const next: Record<string, unknown> = { ...existing }
+
   if (next.env && typeof next.env === 'object') {
-    next.env = omitKeysByPrefix(next.env as Record<string, any>, 'CHERRY_')
+    next.env = omitKeysByPrefix(asRecord(next.env), 'CHERRY_')
   }
-  if (Array.isArray(next.modelProviders?.openai)) {
-    const filtered = next.modelProviders.openai.filter((model: any) => !isCherryManagedModel(model))
-    next.modelProviders = { ...next.modelProviders, openai: filtered }
+
+  const modelProviders = asRecord(next.modelProviders)
+
+  if (Array.isArray(modelProviders.openai)) {
+    const filtered = modelProviders.openai.filter((model) => !isCherryManagedModel(model))
+    next.modelProviders = { ...modelProviders, openai: filtered }
   }
+
   applyManagedJsonSettings(next, blob, QWEN_MANAGED_SETTINGS_KEYS)
   dropSecurityAuthSelectedTypeIfEmpty(next)
   delete next.model
+
   return next
 }
 
-export function buildKimiOwnLoginConfig(existing: Record<string, any>, blob: Record<string, any>): Record<string, any> {
-  const next: Record<string, any> = { ...existing }
+export function buildKimiOwnLoginConfig(existing: TomlTable, blob: NonNullable<CliConfigWriteArgs['configBlob']>) {
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type, quality/no-known-value-widening -- Native TOML fields and raw edited tool parameters remain unvalidated until TOML rendering.
+  const next: Record<string, unknown> = { ...existing }
+
   for (const table of ['providers', 'models'] as const) {
     if (next[table] && typeof next[table] === 'object') {
-      next[table] = omitKeysByPrefix(next[table] as Record<string, any>, CHERRY_PROVIDER_PREFIX)
+      next[table] = omitKeysByPrefix(asRecord(next[table]), CHERRY_PROVIDER_PREFIX)
     }
   }
+
   applyManagedTomlSettings(next, blob)
   delete next.default_model
+
   return next
 }

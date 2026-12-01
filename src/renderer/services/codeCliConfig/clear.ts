@@ -1,6 +1,5 @@
 import { ipcApi } from '@renderer/ipc'
-import { isFileConfiguredCli } from '@shared/utils/cliConfig'
-import { getAdapter } from '@shared/utils/cliConfig'
+import { type CliConfigWriteArgs, getAdapter, isFileConfiguredCli } from '@shared/utils/cliConfig'
 
 import { readConfigFiles } from './reader'
 
@@ -21,7 +20,10 @@ export async function clearCliConfig(args: ClearCliConfigArgs): Promise<void> {
   }
 }
 
-export async function prepareCliConfigClear(cliTool: string, configBlob?: Record<string, unknown>) {
+export async function prepareCliConfigClear(
+  cliTool: string,
+  configBlob?: NonNullable<CliConfigWriteArgs['configBlob']>
+) {
   const adapter = getAdapter(cliTool)
   const files = (await adapter?.buildClearFiles(readConfigFiles)) ?? []
   if (configBlob && adapter?.buildOwnLoginDraft) {

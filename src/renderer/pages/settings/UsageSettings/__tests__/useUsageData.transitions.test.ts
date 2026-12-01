@@ -232,8 +232,8 @@ it('hides previous unfiltered entries and surfaces the error when a newly applie
     nextCursor: undefined
   }
   vi.spyOn(dataApiService, 'get').mockImplementation(async (_path, options) => {
-    const query = options?.query as { providerId?: string } | undefined
-    if (query?.providerId === 'anthropic') {
+    const query = options?.query
+    if (query && 'providerId' in query && query.providerId === 'anthropic') {
       throw new Error('Filtered entries failed')
     }
     return pageOne

@@ -76,7 +76,7 @@ async function generateDiagnosis(system: string, prompt: string): Promise<string
   return text
 }
 
-function buildContextHint(errorInfo: Record<string, unknown>, context?: DiagnosisContext): string {
+function buildContextHint(errorInfo: Partial<SerializedError>, context?: DiagnosisContext): string {
   const messageText = String(errorInfo.message || '').toLowerCase()
   const responseBodyText = typeof errorInfo.responseBody === 'string' ? errorInfo.responseBody.toLowerCase() : ''
   const dataText = typeof errorInfo.data === 'string' ? errorInfo.data.toLowerCase() : ''
@@ -256,8 +256,8 @@ export async function diagnoseError(
       steps: [{ text: i18n.t('error.diagnosis.native_model.step') }]
     }
   }
-  const errorBag = error as Record<string, unknown>
-  const errorInfo: Record<string, unknown> = {
+  const errorBag = error
+  const errorInfo: Partial<SerializedError> = {
     name: error.name,
     message: error.message
   }

@@ -12,6 +12,7 @@
  * - {@link useReadCache} - Non-reactive cache peek (single sanctioned home for `unstable_serialize`)
  * - {@link useWriteCache} - Write to a cache key without revalidating (optimistic overlay)
  * - {@link useWriteInfiniteCache} - Write to one infinite-query cache without revalidating
+ * - {@link useWriteInfiniteCacheSnapshot} - Write caller-owned page snapshots through the same cache core
  * - {@link prefetch} - Warm up cache before user interactions
  *
  * All hooks use SWR under the hood for caching, deduplication, and revalidation.
@@ -65,6 +66,7 @@ import {
 } from '@shared/data/api/types'
 
 export { useDataChange } from './useDataChange'
+
 export { resolveTemplate } from '@renderer/data/utils/dataApiPath'
 
 const logger = loggerService.withContext('useDataApi')
@@ -256,17 +258,24 @@ export type InfiniteQueryOptions<TPath extends ApiPath> = ParamsOption<TPath, 'G
 
 type InfiniteCacheValue<TResponse> = Parameters<SWRInfiniteKeyedMutator<TResponse[]>>[0]
 
-type InfiniteQueryKey = [string, Record<string, unknown>]
+// Snapshot filters can carry raw cursor values; later page cursors come from the typed response.
+type InfiniteQueryKey = [string, { limit: number; cursor?: unknown }]
+
 type InfiniteQueryKeyGetter = (
   pageIndex: number,
-  previousPageData: CursorPaginationResponse<unknown> | null
+  previousPageData: { readonly nextCursor?: unknown } | null
 ) => InfiniteQueryKey | null
 
 // Each selected page has its own key object, including concurrent reads of the same cursor.
 const strictPageReads = new WeakMap<object, (page: Promise<unknown>) => void>()
 
-function useInfiniteQueryLifetime(key: string) {
-  const lifetime = useMemo((): { key: string; signal?: AbortSignal } => ({ key }), [key])
+interface InfiniteQueryLifetime {
+  key: string
+  signal?: AbortSignal
+}
+
+function useInfiniteQueryLifetime(key: string): InfiniteQueryLifetime {
+  const lifetime = useMemo<InfiniteQueryLifetime>(() => ({ key }), [key])
   useEffect(() => {
     const controller = new AbortController()
     lifetime.signal = controller.signal
@@ -285,7 +294,9 @@ function createInfiniteQueryKeyGetter<TQuery extends object>(
     if (!enabled || (previousPageData && !previousPageData.nextCursor)) return null
 
     const params: InfiniteQueryKey[1] = { ...query, limit }
+
     if (previousPageData?.nextCursor) params.cursor = previousPageData.nextCursor
+
     return [resolvedPath, params]
   }
 }
@@ -378,13 +389,16 @@ export function useQuery<TPath extends ApiPath>(
 ): UseQueryResult<TPath> {
   const isEnabled = options?.enabled !== false
   const resolvedPath = isEnabled ? resolveTemplate(path, options?.params) : null
-  const key =
-    isEnabled && resolvedPath ? buildSWRKey(resolvedPath, options?.query as Record<string, any> | undefined) : null
+  const key = isEnabled && resolvedPath ? buildSWRKey(resolvedPath, options?.query) : null
 
-  const { data, error, isLoading, isValidating, mutate } = useSWR<ResponseForPath<TPath, 'GET'>>(key, getFetcher, {
-    ...DEFAULT_SWR_OPTIONS,
-    ...options?.swrOptions
-  })
+  const { data, error, isLoading, isValidating, mutate } = useSWR<ResponseForPath<TPath, 'GET'>, Error>(
+    key,
+    getFetcher,
+    {
+      ...DEFAULT_SWR_OPTIONS,
+      ...options?.swrOptions
+    }
+  )
 
   const refetch = useCallback(() => mutate(), [mutate])
 
@@ -392,7 +406,7 @@ export function useQuery<TPath extends ApiPath>(
     data,
     isLoading,
     isRefreshing: isValidating,
-    error: error as Error | undefined,
+    error,
     refetch,
     mutate
   }
@@ -471,10 +485,11 @@ export function useQuery<TPath extends ApiPath>(
  * a fresh inline options object does not change trigger identity, and trigger
  * always sees the latest `onSuccess` / `onError` / `refresh` / `optimisticData`
  * at call time.
+ * @param path - Registered endpoint, or null to disable the mutation without conditionally mounting the hook.
  */
 export function useMutation<TPath extends ApiPath, TMethod extends 'POST' | 'PUT' | 'DELETE' | 'PATCH'>(
   method: TMethod,
-  path: TPath,
+  path: TPath | null,
   options?: {
     /** Callback when mutation succeeds */
     onSuccess?: (data: ResponseForPath<TPath, TMethod>) => void
@@ -501,9 +516,9 @@ export function useMutation<TPath extends ApiPath, TMethod extends 'POST' | 'PUT
 
   // Track the params from the most recent in-flight trigger, for dev-mode
   // concurrency detection on template paths.
-  const inFlightParamsRef = useRef<Record<string, unknown> | null>(null)
+  const inFlightParamsRef = useRef<NonNullable<Parameters<typeof resolveTemplate>[1]> | null>(null)
 
-  const apiFetcher = useMemo(() => createApiFetcher<ConcreteApiPaths, TMethod>(method), [method])
+  const apiFetcher = useMemo(() => createApiFetcher<TPath, TMethod>(method), [method])
 
   // SWR discards errors from older overlapping mutations on the same key, so
   // keep the concrete request owned by each trigger as its source of truth.
@@ -527,10 +542,12 @@ export function useMutation<TPath extends ApiPath, TMethod extends 'POST' | 'PUT
     trigger: swrTrigger,
     isMutating,
     error
-    // SWR's MutationFetcher generic over TPath + ExtraArg doesn't infer cleanly
-    // here (our ExtraArg shape mixes schema-derived body/query types), so we
-    // widen the key to `string` for SWR while keeping TPath precision elsewhere.
-  } = useSWRMutation(path as string, fetcher, {
+  } = useSWRMutation<
+    ResponseForPath<TPath, TMethod>,
+    Error,
+    string | null,
+    { request: Promise<ResponseForPath<TPath, TMethod>> }
+  >(path, fetcher, {
     populateCache: false,
     revalidate: false,
     ...options?.swrOptions
@@ -542,10 +559,13 @@ export function useMutation<TPath extends ApiPath, TMethod extends 'POST' | 'PUT
   // not stale the option callbacks.
   const trigger = useCallback(
     async (data?: TriggerArgs<TPath, TMethod>): Promise<ResponseForPath<TPath, TMethod>> => {
+      if (path === null) throw new Error('Cannot trigger a disabled DataApi mutation')
       const opts = optionsRef.current
       // Capture args in this call's closure so concurrent triggers don't clobber
       // each other's refresh context (refs would race on overlapping awaits).
       const capturedArgs = data
+
+      // SAFETY: TriggerArgs supplies this method's template params; the resolver only substitutes their string values.
       const paramsRecord = capturedArgs?.params as Record<string, string | number> | undefined
       const resolvedPath = resolveTemplate(path, paramsRecord)
       const hasOptimisticData = opts?.optimisticData !== undefined
@@ -558,6 +578,7 @@ export function useMutation<TPath extends ApiPath, TMethod extends 'POST' | 'PUT
       // would never fire. The ref is updated synchronously on trigger entry.
       if (isDev && paramsRecord) {
         const prev = inFlightParamsRef.current
+
         if (prev && JSON.stringify(prev) !== JSON.stringify(paramsRecord)) {
           logger.warn(
             `Concurrent trigger on template useMutation: ${method} ${String(path)}. ` +
@@ -567,6 +588,7 @@ export function useMutation<TPath extends ApiPath, TMethod extends 'POST' | 'PUT
           )
         }
       }
+
       inFlightParamsRef.current = paramsRecord ?? null
 
       // Apply optimistic update if optimisticData is provided
@@ -575,11 +597,14 @@ export function useMutation<TPath extends ApiPath, TMethod extends 'POST' | 'PUT
       }
 
       try {
+        // SAFETY: Resolution substitutes this trigger's params; method, body, query and response keep the same endpoint owner.
         const request = apiFetcher(resolvedPath as ConcreteApiPaths, {
-          body: capturedArgs?.body as BodyForPath<ConcreteApiPaths, TMethod>,
-          query: capturedArgs?.query as QueryParamsForPath<ConcreteApiPaths, TMethod>
-        }) as Promise<ResponseForPath<TPath, TMethod>>
+          body: capturedArgs?.body,
+          query: capturedArgs?.query
+        })
+
         const [requestOutcome] = await Promise.allSettled([request, swrTrigger({ request })])
+
         if (requestOutcome.status === 'rejected') throw requestOutcome.reason
         const result = requestOutcome.value
 
@@ -594,9 +619,11 @@ export function useMutation<TPath extends ApiPath, TMethod extends 'POST' | 'PUT
         // already succeeded and the caller's `await trigger()` must resolve
         // accordingly. Log and continue instead.
         const refreshOpt = opts?.refresh
+
         if (refreshOpt) {
           try {
             const keys = typeof refreshOpt === 'function' ? refreshOpt({ args: capturedArgs, result }) : refreshOpt
+
             if (keys.length > 0) {
               await invalidatePathPatterns(cache, globalMutate, keys)
             }
@@ -626,6 +653,7 @@ export function useMutation<TPath extends ApiPath, TMethod extends 'POST' | 'PUT
         if (hasOptimisticData) {
           await globalMutate([resolvedPath])
         }
+
         try {
           opts?.onError?.(err as Error)
         } catch (callbackErr) {
@@ -633,6 +661,7 @@ export function useMutation<TPath extends ApiPath, TMethod extends 'POST' | 'PUT
             error: callbackErr
           })
         }
+
         throw err
       } finally {
         if (inFlightParamsRef.current === paramsRecord) {
@@ -686,8 +715,10 @@ export function useInvalidateCache() {
     async (keys?: string | string[] | boolean): Promise<void> => {
       if (keys === true || keys === undefined) {
         await mutate(() => true)
+
         return
       }
+
       if (keys === false) return
       const patterns = typeof keys === 'string' ? [keys] : keys
       await invalidatePathPatterns(cache, mutate, patterns)
@@ -730,7 +761,8 @@ export function prefetch<TPath extends ApiPath>(
   }
 ): Promise<ResponseForPath<TPath, 'GET'>> {
   const resolvedPath = resolveTemplate(path, options?.params)
-  const key = buildSWRKey(resolvedPath, options?.query as Record<string, any> | undefined)
+  const key = buildSWRKey(resolvedPath, options?.query)
+
   return preload(key, getFetcher)
 }
 
@@ -768,16 +800,21 @@ export function useReadCache() {
   return useCallback(
     <TResponse = unknown>(
       path: ConcreteApiPaths | TemplateApiPaths,
-      query?: Record<string, unknown>,
+      // oxlint-disable-next-line quality/no-object-parameters -- Cache identity accepts endpoint-owned query objects without interpreting or validating their fields.
+      query?: object,
       infinite?: { limit: number }
     ): TResponse | undefined => {
       const hasQuery = query !== undefined && Object.keys(query).length > 0
+
       const serialized = infinite
         ? unstable_serialize_infinite(createInfiniteQueryKeyGetter(path, query, infinite.limit))
         : hasQuery
           ? unstable_serialize([path, query])
           : unstable_serialize([path])
+
       const entry = cache.get(serialized)
+
+      // SAFETY: SWR erases per-key data types; callers own TResponse and must use the writer's path, query and limit.
       return entry?.data as TResponse | undefined
     },
     [cache]
@@ -820,7 +857,8 @@ export function useWriteCache() {
     async <TResponse = unknown>(
       path: ConcreteApiPaths | TemplateApiPaths,
       value: TResponse,
-      query?: Record<string, unknown>
+      // oxlint-disable-next-line quality/no-object-parameters -- Cache identity accepts endpoint-owned query objects without interpreting or validating their fields.
+      query?: object
     ): Promise<void> => {
       const hasQuery = query !== undefined && Object.keys(query).length > 0
       const key = hasQuery ? [path, query] : [path]
@@ -889,6 +927,7 @@ export function useInfiniteQuery<TPath extends ApiPath>(
 ): UseInfiniteQueryResult<ResponseForPath<TPath, 'GET'>> {
   const limit = options?.limit ?? 10
   const enabled = options?.enabled !== false
+
   const swrOptions = useMemo(
     () => ({
       ...DEFAULT_SWR_OPTIONS,
@@ -918,21 +957,25 @@ export function useInfiniteQuery<TPath extends ApiPath>(
     return page
   }
 
-  const swrResult = useSWRInfinite(getKey, infiniteFetcher, swrOptions)
+  const swrResult = useSWRInfinite<ResponseForPath<TPath, 'GET'>, Error, typeof getKey>(
+    getKey,
+    infiniteFetcher,
+    swrOptions
+  )
 
   const { error, isLoading, isValidating, mutate, setSize } = swrResult
 
   // Stabilize `pages` reference: when SWR's `data` is unchanged across rerenders
   // the consumer gets `===` equality, which is required for `useInfiniteFlatItems`
   // and other downstream `useMemo`s to skip recomputation.
-  const pages = useMemo<ResponseForPath<TPath, 'GET'>[]>(
-    () => (swrResult.data as ResponseForPath<TPath, 'GET'>[] | undefined) ?? [],
-    [swrResult.data]
-  )
+  const pages = useMemo<ResponseForPath<TPath, 'GET'>[]>(() => swrResult.data ?? [], [swrResult.data])
 
   const hasNext = useMemo(() => {
     if (!pages.length) return false
-    const last = pages[pages.length - 1] as CursorPaginationResponse<unknown>
+
+    // SAFETY: CursorPaginatedPath selects a cursor response; only its nextCursor projection is consumed here.
+    const last = pages[pages.length - 1] as Pick<CursorPaginationResponse<unknown>, 'nextCursor'>
+
     return !!last.nextCursor
   }, [pages])
 
@@ -994,12 +1037,12 @@ export function useInfiniteQuery<TPath extends ApiPath>(
     pages,
     isLoading,
     isRefreshing: isValidating,
-    error: error as Error | undefined,
+    error,
     hasNext,
     loadNext,
     refresh,
     reset,
-    mutate: mutate as SWRInfiniteKeyedMutator<ResponseForPath<TPath, 'GET'>[]>
+    mutate
   }
 }
 
@@ -1015,32 +1058,44 @@ export function useWriteInfiniteCache<TPath extends ApiPath>(
   path: CursorPaginatedPath<TPath>,
   options?: Omit<InfiniteQueryOptions<TPath>, 'enabled' | 'swrOptions'>
 ) {
+  return useInfiniteCacheWriter<ResponseForPath<TPath, 'GET'>>(resolveTemplate(path, options?.params), options)
+}
+
+interface InfiniteCacheSnapshotOptions {
+  query?: Parameters<ReturnType<typeof useReadCache>>[1]
+  limit?: number
+}
+
+/** Writes caller-owned page snapshots without claiming a complete API response shape. */
+export function useWriteInfiniteCacheSnapshot(path: string, options?: InfiniteCacheSnapshotOptions) {
+  return useInfiniteCacheWriter<unknown>(path, options)
+}
+
+function useInfiniteCacheWriter<Page>(resolvedPath: string, options?: InfiniteCacheSnapshotOptions) {
   const { cache, mutate } = useSWRConfig()
-  const { getKey, infiniteCacheKey } = useInfiniteCacheKeys(
-    resolveTemplate(path, options?.params),
-    options?.query,
-    options?.limit
-  )
+  const { getKey, infiniteCacheKey } = useInfiniteCacheKeys(resolvedPath, options?.query, options?.limit)
 
   return useCallback(
-    async (
-      value: InfiniteCacheValue<ResponseForPath<TPath, 'GET'>>,
-      expectedPages?: ResponseForPath<TPath, 'GET'>[]
-    ) => {
-      type Page = ResponseForPath<TPath, 'GET'>
-
+    async (value: InfiniteCacheValue<Page>, expectedPages?: Page[]) => {
       const collectPageEntries = (cachedPages: Page[] | undefined) => {
         const entries: Array<{ key: InfiniteQueryKey; page: Page; serializedKey: string }> = []
+
         if (!cachedPages) return entries
 
-        let previousPage: CursorPaginationResponse<unknown> | null = null
+        let previousPage: Parameters<InfiniteQueryKeyGetter>[1] = null
+
         for (let index = 0; index < cachedPages.length; index++) {
           const page = cachedPages[index]
           const key = getKey(index, previousPage)
+
           if (!key) break
           entries.push({ key, page, serializedKey: unstable_serialize(key) })
-          previousPage = page as CursorPaginationResponse<unknown>
+          previousPage = page ? {} : null
+
+          if (typeof page === 'object' && page !== null && 'nextCursor' in page)
+            previousPage = { nextCursor: page.nextCursor }
         }
+
         return entries
       }
 
@@ -1061,33 +1116,39 @@ export function useWriteInfiniteCache<TPath extends ApiPath>(
       let didChange = false
       let committedPages: Page[] | undefined
       let previousPages: Page[] | undefined
-      const pages = (await mutate(
-        infiniteCacheKey,
-        value as never,
-        {
-          revalidate: false,
-          populateCache: (nextPages: Page[] | undefined, currentPages: Page[] | undefined) => {
-            didCommit = true
-            if (nextPages === currentPages) return currentPages
-            didChange = true
-            previousPages = currentPages
-            committedPages = nextPages ?? []
-            // SWR Infinite stores its loaded page count beside the aggregate data.
-            const nextState = { ...cache.get(infiniteCacheKey), _l: Math.max(committedPages.length, 1) }
-            cache.set(infiniteCacheKey, nextState)
-            return committedPages
-          }
-        } as never
-      )) as ResponseForPath<TPath, 'GET'>[] | undefined
+
+      // Scoped mutate accepts an undefined async result through its callback contract.
+      // Keep an omitted value as revalidation instead of writing undefined.
+      const mutationValue = typeof value === 'function' || value === undefined ? value : () => value
+
+      const pages = await mutate<Page[] | undefined, Page[]>(infiniteCacheKey, mutationValue, {
+        revalidate: false,
+        populateCache: (nextPages: Page[] | undefined, currentPages: Page[] | undefined) => {
+          didCommit = true
+
+          if (nextPages === currentPages) return currentPages
+          didChange = true
+          previousPages = currentPages
+          committedPages = nextPages ?? []
+          // SWR Infinite stores its loaded page count beside the aggregate data.
+          const nextState = { ...cache.get(infiniteCacheKey), _l: Math.max(committedPages.length, 1) }
+          cache.set(infiniteCacheKey, nextState)
+
+          return committedPages
+        }
+      })
+
       if (!didCommit || !didChange) return pages
       // SWR returns superseded async values without committing them; only mirror the committed aggregate.
       const ownsAggregateCommit = () => cache.get(infiniteCacheKey)?.data === committedPages
+
       if (!ownsAggregateCommit()) return pages
 
       const previousPageEntries = collectPageEntries(previousPages)
       const nextPageEntries = collectPageEntries(Array.isArray(pages) ? pages : undefined)
       const nextPageKeys = new Set(nextPageEntries.map((entry) => entry.serializedKey))
       const pageMutations: Promise<unknown>[] = []
+
       for (const { key, page } of nextPageEntries) {
         pageMutations.push(
           mutate(key, (currentPage: Page | undefined) => (ownsAggregateCommit() ? page : currentPage), {
@@ -1095,6 +1156,7 @@ export function useWriteInfiniteCache<TPath extends ApiPath>(
           })
         )
       }
+
       for (const { key, serializedKey } of previousPageEntries) {
         if (nextPageKeys.has(serializedKey)) continue
         pageMutations.push(
@@ -1105,13 +1167,18 @@ export function useWriteInfiniteCache<TPath extends ApiPath>(
           })
         )
       }
+
       await Promise.all(pageMutations)
+
       if (!ownsAggregateCommit()) return pages
+
       if (!Array.isArray(pages)) {
         const aggregateState = { ...cache.get(infiniteCacheKey) }
-        delete (aggregateState as { _l?: number })._l
+        // oxlint-disable-next-line quality/no-known-value-widening -- SAFETY: Only SWR's private length key is deleted from a detached clone; its value is never interpreted.
+        delete (aggregateState as { _l?: unknown })._l
         cache.set(infiniteCacheKey, aggregateState)
       }
+
       return pages
     },
     [cache, getKey, infiniteCacheKey, mutate]
@@ -1214,10 +1281,13 @@ export function useInfiniteFlatItems<P extends CursorPaginationResponse<any>>(
 ): P extends CursorPaginationResponse<infer T> ? T[] : never {
   const reversePages = options?.reversePages
   const reverseItems = options?.reverseItems
+
+  // SAFETY: Each page contributes its own items; reversing copies arrays and preserves every item reference.
   return useMemo(() => {
-    if (!pages) return [] as unknown[]
+    if (!pages) return []
     const orderedPages = reversePages ? pages.slice().reverse() : pages
     const flattenPage = (page: P) => (reverseItems ? [...page.items].reverse() : page.items)
+
     return orderedPages.flatMap(flattenPage)
   }, [pages, reversePages, reverseItems]) as P extends CursorPaginationResponse<infer T> ? T[] : never
 }
@@ -1312,11 +1382,8 @@ export function usePaginatedQuery<TPath extends ApiPath>(
     queryOptions as typeof queryOptions & ParamsOption<TPath, 'GET'>
   )
 
-  // The `OffsetPaginatedPath` guard ensures `ResponseForPath<TPath, 'GET'>` is
-  // an `OffsetPaginationResponse<…>` shape; we still cast through the assigned
-  // alias to recover item-type precision (TS won't unwrap generic constraints
-  // for property access alone).
-  const paginatedData = data as OffsetPaginationResponse<InferPaginatedItem<TPath>> | undefined
+  // SAFETY: OffsetPaginatedPath selects items and total; this restores their generic projection without transforming data.
+  const paginatedData = data as Pick<OffsetPaginationResponse<InferPaginatedItem<TPath>>, 'items' | 'total'> | undefined
   const items = paginatedData?.items ?? EMPTY_ITEMS
   const total = paginatedData?.total || 0
   const totalPages = Math.ceil(total / limit)
@@ -1374,46 +1441,47 @@ export function usePaginatedQuery<TPath extends ApiPath>(
  * @internal
  * @param method - HTTP method to use
  * @returns Async function that makes the API request
- *
- * @remarks
- * Type assertion at dataApiService boundary is intentional since dataApiService
- * accepts 'any' for maximum flexibility.
  */
-function createApiFetcher<TPath extends ConcreteApiPaths, TMethod extends 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH'>(
+function createApiFetcher<TPath extends ApiPath, TMethod extends 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH'>(
   method: TMethod
 ) {
   return async (
-    path: TPath,
+    path: ConcreteApiPaths,
     options?: {
       body?: BodyForPath<TPath, TMethod>
       query?: QueryParamsForPath<TPath, TMethod>
     }
   ): Promise<ResponseForPath<TPath, TMethod>> => {
-    // TS can't narrow generic TMethod in switch branches, so per-branch type assertions are needed
     const query = options?.query
+
     switch (method) {
       case 'GET':
+        // SAFETY: The resolved path retains the captured schema owner; the method selects this service branch, which TypeScript cannot infer for generics.
         return dataApiService.get(path, {
-          query: query as QueryParamsForPath<TPath, 'GET'>
+          query: query as QueryParamsForPath<ConcreteApiPaths, 'GET'> | undefined
         }) as Promise<ResponseForPath<TPath, TMethod>>
       case 'POST':
+        // SAFETY: The resolved path retains the captured schema owner; the method selects this service branch, which TypeScript cannot infer for generics.
         return dataApiService.post(path, {
-          body: options?.body as BodyForPath<TPath, 'POST'>,
-          query: query as QueryParamsForPath<TPath, 'POST'>
+          body: options?.body,
+          query
         }) as Promise<ResponseForPath<TPath, TMethod>>
       case 'PUT':
+        // SAFETY: The resolved path retains the captured schema owner; the method selects this service branch, which TypeScript cannot infer for generics.
         return dataApiService.put(path, {
-          body: (options?.body || {}) as BodyForPath<TPath, 'PUT'>,
-          query: query as QueryParamsForPath<TPath, 'PUT'>
+          body: options?.body || {},
+          query
         }) as Promise<ResponseForPath<TPath, TMethod>>
       case 'DELETE':
+        // SAFETY: The resolved path retains the captured schema owner; the method selects this service branch, which TypeScript cannot infer for generics.
         return dataApiService.delete(path, {
-          query: query as QueryParamsForPath<TPath, 'DELETE'>
+          query: query as QueryParamsForPath<ConcreteApiPaths, 'DELETE'> | undefined
         }) as Promise<ResponseForPath<TPath, TMethod>>
       case 'PATCH':
+        // SAFETY: The resolved path retains the captured schema owner; the method selects this service branch, which TypeScript cannot infer for generics.
         return dataApiService.patch(path, {
-          body: options?.body as BodyForPath<TPath, 'PATCH'>,
-          query: query as QueryParamsForPath<TPath, 'PATCH'>
+          body: options?.body,
+          query
         }) as Promise<ResponseForPath<TPath, TMethod>>
       default:
         throw new Error(`Unsupported method: ${method}`)
@@ -1433,7 +1501,7 @@ function createApiFetcher<TPath extends ConcreteApiPaths, TMethod extends 'GET' 
  * @param query - Optional query parameters
  * @returns Tuple of [path] or [path, query] for SWR cache key
  */
-function buildSWRKey<TQuery extends Record<string, any>>(path: string, query?: TQuery): [string] | [string, TQuery] {
+function buildSWRKey<TQuery>(path: string, query?: TQuery): [string] | [string, TQuery] {
   if (query && Object.keys(query).length > 0) {
     return [path, query]
   }
@@ -1452,6 +1520,7 @@ function getFetcher<TPath extends ConcreteApiPaths>([path, query]: [TPath, Query
   ResponseForPath<TPath, 'GET'>
 > {
   const apiFetcher = createApiFetcher<TPath, 'GET'>('GET')
+
   return apiFetcher(path, { query })
 }
 
@@ -1467,11 +1536,13 @@ function getFetcher<TPath extends ConcreteApiPaths>([path, query]: [TPath, Query
  */
 function assertValidPattern(pattern: string): void {
   if (!isDev) return
+
   if (pattern.endsWith('*') && !pattern.endsWith('/*')) {
     const msg = `Invalid refresh pattern "${pattern}": wildcard must be a full path segment (use "/foo/*" not "/foo*")`
     logger.error(msg)
     throw new Error(msg)
   }
+
   if (pattern === '/*' || pattern === '*') {
     const msg = `Invalid refresh pattern "${pattern}": bare wildcard would invalidate unrelated caches`
     logger.error(msg)
@@ -1493,13 +1564,15 @@ function assertValidPattern(pattern: string): void {
  * @param pattern - Path pattern; trailing `/*` enables prefix matching
  * @returns Filter function for use with SWR's mutate
  */
-// oxlint-disable-next-line quality/no-unknown-parameters -- SWR global mutation visits keys owned by unrelated cache users; match only array keys with the selected DataApi path.
 function createKeyMatcher(pattern: string): (key: unknown) => boolean {
   assertValidPattern(pattern)
+
   if (pattern.endsWith('/*')) {
     const prefix = pattern.slice(0, -1) // keep trailing '/'
+
     return (key) => Array.isArray(key) && typeof key[0] === 'string' && key[0].startsWith(prefix)
   }
+
   return (key) => Array.isArray(key) && key[0] === pattern
 }
 
@@ -1513,14 +1586,15 @@ function createKeyMatcher(pattern: string): (key: unknown) => boolean {
  * @param patterns - Array of API paths; each may end with `/*` for prefix matching
  * @returns Filter function for use with SWR's mutate
  */
-// oxlint-disable-next-line quality/no-unknown-parameters -- SWR supplies keys from a heterogeneous shared cache; validate the array and leading string before exact or prefix path matching.
 function createMultiKeyMatcher(patterns: string[]): (key: unknown) => boolean {
   patterns.forEach(assertValidPattern)
   const exact = patterns.filter((p) => !p.endsWith('/*'))
   const prefixes = patterns.flatMap((p) => (p.endsWith('/*') ? [p.slice(0, -1)] : []))
+
   return (key) => {
     if (!Array.isArray(key) || typeof key[0] !== 'string') return false
     const k = key[0]
+
     return exact.includes(k) || prefixes.some((prefix) => k.startsWith(prefix))
   }
 }
@@ -1553,24 +1627,31 @@ const INFINITE_PREFIX = '$inf$'
 function extractInfinitePath(key: string): string | undefined {
   if (!key.startsWith(INFINITE_PREFIX)) return undefined
   const openIdx = key.indexOf('@"', INFINITE_PREFIX.length)
+
   if (openIdx !== INFINITE_PREFIX.length) return undefined
   const pathStart = openIdx + 2
   let i = pathStart
+
   while (i < key.length) {
     const ch = key.charCodeAt(i)
+
     if (ch === 0x5c /* '\' */) {
       i += 2
       continue
     }
+
     if (ch === 0x22 /* '"' */) {
       try {
+        // SAFETY: The scanner slices exactly one quoted JSON literal; successful parsing therefore yields a string.
         return JSON.parse(key.slice(pathStart - 1, i + 1)) as string
       } catch {
         return undefined
       }
     }
+
     i += 1
   }
+
   return undefined
 }
 
@@ -1586,14 +1667,18 @@ function findMatchingInfiniteKeys(cache: Cache, patterns: string[]): string[] {
   const exact = patterns.filter((p) => !p.endsWith('/*'))
   const prefixes = patterns.flatMap((p) => (p.endsWith('/*') ? [p.slice(0, -1)] : []))
   const matched: string[] = []
+
   for (const key of cache.keys()) {
     if (typeof key !== 'string' || !key.startsWith(INFINITE_PREFIX)) continue
     const path = extractInfinitePath(key)
+
     if (path === undefined) continue
+
     if (exact.includes(path) || prefixes.some((prefix) => path.startsWith(prefix))) {
       matched.push(key)
     }
   }
+
   return matched
 }
 
@@ -1609,6 +1694,7 @@ function findMatchingInfiniteKeys(cache: Cache, patterns: string[]): string[] {
 async function invalidatePathPatterns(cache: Cache, globalMutate: ScopedMutator, patterns: string[]): Promise<void> {
   await globalMutate(createMultiKeyMatcher(patterns))
   const infiniteKeys = findMatchingInfiniteKeys(cache, patterns)
+
   if (infiniteKeys.length > 0) {
     await Promise.all(infiniteKeys.map((k) => globalMutate(k)))
   }

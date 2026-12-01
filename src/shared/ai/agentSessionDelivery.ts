@@ -59,6 +59,7 @@ export interface AgentDelegationSnapshot {
   workspacePath: string
   delivery: AgentSessionDelivery
   terminal: boolean
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Snapshots forward driver-owned tool approval arguments; each approval view validates the fields it renders.
   approvals: Array<{ approvalId: string; toolCallId: string; toolName: string; input: Record<string, unknown> }>
 }
 

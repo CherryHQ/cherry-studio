@@ -51,25 +51,18 @@ export function resolvePptdTableStyleConfig(
   return style
 }
 
-const TEXT_FIELDS = [
-  'color',
-  'fontSize',
-  'fontFamily',
-  'bold',
-  'italic',
-  'backgroundColor',
-  'lineHeight',
-  'lineHeightPx',
-  'letterSpacing',
-  'marginTop'
-] as const
-
 function mergeTextFields(target: Partial<ResolvedPptdTextStyle>, source: PptdCellStyle | PptdCell | undefined): void {
   if (!source) return
-  for (const field of TEXT_FIELDS) {
-    const value = source[field]
-    if (value !== undefined) (target as Record<string, unknown>)[field] = value
-  }
+  if (source.color !== undefined) target.color = source.color
+  if (source.fontSize !== undefined) target.fontSize = source.fontSize
+  if (source.fontFamily !== undefined) target.fontFamily = source.fontFamily
+  if (source.bold !== undefined) target.bold = source.bold
+  if (source.italic !== undefined) target.italic = source.italic
+  if (source.backgroundColor !== undefined) target.backgroundColor = source.backgroundColor
+  if (source.lineHeight !== undefined) target.lineHeight = source.lineHeight
+  if (source.lineHeightPx !== undefined) target.lineHeightPx = source.lineHeightPx
+  if (source.letterSpacing !== undefined) target.letterSpacing = source.letterSpacing
+  if (source.marginTop !== undefined) target.marginTop = source.marginTop
 }
 
 /**

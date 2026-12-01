@@ -4,7 +4,7 @@
  * renderer receives only the constraints and initial value shape it supports.
  */
 
-type PaintingParams = Record<string, unknown>
+import type { PaintingParams } from '../model/types/paintingData'
 
 export type OptionItem = {
   label?: string

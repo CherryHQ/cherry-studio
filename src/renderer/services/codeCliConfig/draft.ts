@@ -149,7 +149,7 @@ function assertCliConfigCredentials(cliTool: string, context: ResolvedCliConfigC
 export async function writeCliConfigDraft(args: {
   cliTool: string
   modelId?: UniqueModelId
-  configBlob?: Record<string, unknown>
+  configBlob?: CliConfigWriteArgs['configBlob']
   files?: CliConfigFileDraft[]
   writePrimaryModel?: boolean
   gateway?: CliConfigGatewayContext

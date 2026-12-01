@@ -1,5 +1,4 @@
 import { createOpenAI } from '@ai-sdk/openai'
-import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { generateText } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -88,9 +87,33 @@ describe('extractAiSdkStandardParams', () => {
     expect(standardParams).toEqual({})
     expect(providerParams).toEqual({ futureField: 'xyz' })
   })
+
+  it('preserves reserved provider keys as data without changing the result prototype', () => {
+    const value = { enabled: true }
+    const result = extractAiSdkStandardParams({ topK: 40, ['__proto__']: value, constructor: 'provider-value' })
+
+    expect(result).toEqual({
+      standardParams: { topK: 40 },
+      providerParams: { ['__proto__']: value, constructor: 'provider-value' }
+    })
+    expect(Object.getPrototypeOf(result.providerParams)).toBe(Object.prototype)
+  })
 })
 
 describe('mergeCustomProviderParameters', () => {
+  it('retains native custom values until provider serialization instead of coercing them to JSON', () => {
+    const callback = () => 'callback'
+    const serializable = { toJSON: () => 'wire value' }
+    const params = Object.freeze({ callback, serializable, omitted: undefined })
+
+    const result = mergeCustomProviderParameters({ openai: { retained: true } }, params, 'openai')
+
+    expect(result.openai.callback).toBe(callback)
+    expect(result.openai.serializable).toBe(serializable)
+    expect(Object.hasOwn(result.openai, 'omitted')).toBe(true)
+    expect(result.openai.omitted).toBeUndefined()
+  })
+
   it('preserves precedence across direct fields and provider aliases without mutating inputs', () => {
     const untouched = { flag: true }
     const initial = { openai: { retained: true }, other: untouched }
@@ -219,19 +242,6 @@ describe('mergeCustomProviderParameters', () => {
   })
 })
 
-describe('customParameters → providerOptions plugin contract', () => {
-  // Smoke test: verifies the renderer's spec — when an assistant defines
-  // `topK: 40` and `customFlag: true`, after a full plugin run the params
-  // should have `topK: 40` at the root and `providerOptions.openai.customFlag`.
-  it('splits standardParams to root and providerParams to providerOptions[primaryId]', () => {
-    const flat = { topK: 40, customFlag: true }
-    const { standardParams, providerParams } = extractAiSdkStandardParams(flat)
-    const providerOptions = mergeCustomProviderParameters({ openai: {} }, providerParams, 'openai')
-    expect(standardParams).toEqual({ topK: 40 })
-    expect(providerOptions).toEqual({ openai: { customFlag: true } })
-  })
-})
-
 describe('OpenAI-compatible reasoning normalization', () => {
   it.each([
     ['openai-compatible', 'relay'],
@@ -323,7 +333,7 @@ describe('OpenAI-compatible reasoning normalization', () => {
     await generateText({
       model: openai.responses('deepseek-v4-flash'),
       prompt: 'ping',
-      providerOptions: providerOptions as ProviderOptions
+      providerOptions
     })
 
     const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string)
