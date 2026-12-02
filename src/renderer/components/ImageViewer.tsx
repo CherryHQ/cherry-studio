@@ -38,6 +38,7 @@ export interface ImageViewerPreviewConfig {
 export interface ImageViewerProps extends Omit<React.ImgHTMLAttributes<HTMLImageElement>, 'src'> {
   contextMenuTransform?: Partial<ImagePreviewTransform>
   preview?: boolean | ImageViewerPreviewConfig
+  ref?: React.Ref<HTMLImageElement>
   src: string
 }
 

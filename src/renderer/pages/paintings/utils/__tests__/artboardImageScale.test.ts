@@ -1,19 +1,16 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  DEFAULT_IMAGE_SCALE,
-  IMAGE_SCALE_STEP,
-  MAX_IMAGE_SCALE,
-  MIN_IMAGE_SCALE,
-  nextImageScaleFromWheel
-} from '../artboardImageScale'
+import { DEFAULT_IMAGE_SCALE, MAX_IMAGE_SCALE, MIN_IMAGE_SCALE, nextImageScaleFromWheel } from '../artboardImageScale'
 
 describe('nextImageScaleFromWheel', () => {
-  it('zooms in on wheel up and out on wheel down by one toolbar step', () => {
-    // Regression: hovering the artboard and scrolling must change scale the same
-    // way as the Zoom In / Zoom Out toolbar buttons (#20739 / #19654).
-    expect(nextImageScaleFromWheel(DEFAULT_IMAGE_SCALE, -100)).toBe(DEFAULT_IMAGE_SCALE + IMAGE_SCALE_STEP)
-    expect(nextImageScaleFromWheel(DEFAULT_IMAGE_SCALE, 100)).toBe(DEFAULT_IMAGE_SCALE - IMAGE_SCALE_STEP)
+  it('zooms gradually when a small gesture arrives as many wheel events', () => {
+    const deltas = Array<number>(12).fill(-2)
+    const scale = deltas.reduce((current, delta) => nextImageScaleFromWheel(current, delta), DEFAULT_IMAGE_SCALE)
+
+    expect(scale).toBeGreaterThan(DEFAULT_IMAGE_SCALE)
+    expect(scale).toBeLessThan(1.1)
+    expect(scale).toBeCloseTo(nextImageScaleFromWheel(DEFAULT_IMAGE_SCALE, -24))
+    expect(nextImageScaleFromWheel(scale, 24)).toBeCloseTo(DEFAULT_IMAGE_SCALE)
   })
 
   it('clamps at the shared 0.25x–4x artboard limits', () => {

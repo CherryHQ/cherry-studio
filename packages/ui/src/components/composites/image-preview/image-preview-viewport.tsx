@@ -144,7 +144,7 @@ export function ImagePreviewViewport({
   }, [imageSize, transform, update, viewportSize])
 
   const zoomAt = React.useCallback(
-    (nextZoom: number, clientX: number, clientY: number) => {
+    (nextZoom: number | ((zoom: number) => number), clientX: number, clientY: number) => {
       const viewport = viewportRef.current
       if (!viewport) return
       const rect = viewport.getBoundingClientRect()
@@ -152,7 +152,8 @@ export function ImagePreviewViewport({
       const anchorY = clientY - rect.top - rect.height / 2
 
       update((current) => {
-        const zoom = clamp(nextZoom, transformControls.minZoom, transformControls.maxZoom)
+        const requestedZoom = typeof nextZoom === 'function' ? nextZoom(current.zoom) : nextZoom
+        const zoom = clamp(requestedZoom, transformControls.minZoom, transformControls.maxZoom)
         const ratio = zoom / current.zoom
         const next = {
           ...current,
@@ -166,15 +167,32 @@ export function ImagePreviewViewport({
     [imageSize, transformControls.maxZoom, transformControls.minZoom, update, viewportSize]
   )
 
-  const handleWheel = React.useCallback(
-    (event: React.WheelEvent<HTMLDivElement>) => {
-      if (event.ctrlKey) event.stopPropagation()
+  React.useEffect(() => {
+    const viewport = viewportRef.current
+    if (!viewport) return
+    const onWheel = (event: WheelEvent) => {
       event.preventDefault()
-      const nextZoom = transform.zoom * Math.exp(-event.deltaY * 0.002)
-      zoomAt(nextZoom, event.clientX, event.clientY)
-    },
-    [transform.zoom, zoomAt]
-  )
+      if (event.ctrlKey) event.stopPropagation()
+
+      if (navigator.platform.startsWith('Mac') && !event.ctrlKey) {
+        const { deltaX, deltaY } = event
+        update((current) =>
+          clampOffsets(
+            { ...current, offsetX: current.offsetX - deltaX, offsetY: current.offsetY - deltaY },
+            imageSize,
+            viewportSize
+          )
+        )
+        return
+      }
+
+      const factor = Math.exp(-event.deltaY * 0.002)
+      zoomAt((zoom) => zoom * factor, event.clientX, event.clientY)
+    }
+
+    viewport.addEventListener('wheel', onWheel, { passive: false })
+    return () => viewport.removeEventListener('wheel', onWheel)
+  }, [imageSize, update, viewportSize, zoomAt])
 
   // Touch points are tracked in the capture phase because the image stops propagation of its own presses
   // and a second finger may land beside the image.
@@ -302,8 +320,7 @@ export function ImagePreviewViewport({
       onPointerCancelCapture={handleTouchPointerEnd}
       onPointerDownCapture={handleTouchPointerDown}
       onPointerMoveCapture={handleTouchPointerMove}
-      onPointerUpCapture={handleTouchPointerEnd}
-      onWheel={handleWheel}>
+      onPointerUpCapture={handleTouchPointerEnd}>
       {actionContext && actions.length > 0 ? (
         <ImagePreviewContextMenu actions={actions} context={actionContext} item={item} onActionError={onActionError}>
           {image}
