@@ -141,7 +141,8 @@ import {
   capAgentMessagePartForPersist,
   capAgentMessagePartsForPersist,
   capToolOutputSerializedForPersist,
-  enforceAgentMessagePersistBudget
+  enforceAgentMessagePersistBudget,
+  MAX_PERSISTED_MESSAGE_BYTES
 } from './agentSessionPersistLimits'
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { presentCodexHistory } from './importedCodexText'
@@ -217,11 +218,15 @@ function storedToolOutput(partId?: string): SQL {
         eq(p.messageId, t.messageId),
         sql`((${t.partId} != '' AND ${p.id} = ${t.partId}) OR (${t.partId} = '' AND json_extract(${p.payload}, '$.toolCallId') = ${t.toolCallId}))`
       )
+  // Archived wrappers store `{ output, resultProviderMetadata }`; capped
+  // sidecars may be a generic truncation envelope with no `$.output`.
+  // Coalesce to the whole envelope so dedicated tool-output reads never see a
+  // missing `$.output`.
   return sql`case when exists (
     select 1 from ${p} where ${owner}
       and json_extract(${p.payload}, '$.toolCallId') = ${t.toolCallId}
       and json_extract(${p.payload}, '$.output.archivedProviderMetadata')
-  ) then ${t.output} -> '$.output' else ${t.output} end`
+  ) then coalesce(${t.output} -> '$.output', ${t.output}) else ${t.output} end`
 }
 
 function agentSessionMessageEntityJsonBytes(): SQL<number> {
@@ -606,7 +611,8 @@ function extractMessageToolOutputs(
     // #24453: the sidecar row itself was unbounded (493 MB rows). Cap the
     // serialized value; the deferred ref + excerpt stay small by design.
     const cappedSerialized = capToolOutputSerializedForPersist(serialized)
-    if (isAcceptedToolPart(part)) acceptedParts.set(part, { messageId, partId, projected, serialized: cappedSerialized })
+    if (isAcceptedToolPart(part))
+      acceptedParts.set(part, { messageId, partId, projected, serialized: cappedSerialized })
     if (!isAcceptedToolPart(part) || !unchangedToolCallIds?.has(part.toolCallId))
       offloaded.push({
         toolCallId: part.toolCallId,
@@ -3544,10 +3550,22 @@ export class AgentSessionMessageService {
     let parentId = ensureAgentSessionRootTx(tx, sessionId)
     for (const { provenance, ...row } of rows) {
       const { data, parts } = splitAgentSessionMessageData(row.data)
+      // #24453: local history imports (e.g. a 3 MiB Codex reasoning block that
+      // fits the importer's 4 MiB line limit) must share the persistence caps.
+      // Cap per-part payloads and the per-message total before writing so the
+      // stored size stays bounded through the import entry point.
+      const cappedParts = capAgentMessagePartsForPersist(parts)
+      const budgeted = enforceAgentMessagePersistBudget(cappedParts, [])
+      const finalParts = budgeted.parts
       tx.insert(sessionMessagesTable)
         .values({ ...row, data, sessionId, parentId })
         .run()
-      replaceAgentSessionMessagePartsTx(tx, { sessionId, messageId: row.id, parts, timestampMs: row.updatedAt })
+      replaceAgentSessionMessagePartsTx(tx, {
+        sessionId,
+        messageId: row.id,
+        parts: finalParts,
+        timestampMs: row.updatedAt
+      })
       setMessageProvenanceTx(tx, sessionId, row.id, provenance)
       advanceAgentSessionHeadTx(tx, sessionId, parentId, row.id)
       parentId = row.id
@@ -4531,7 +4549,75 @@ export class AgentSessionMessageService {
           { payload: part, pos: input.positions?.get(id) ?? null }
         ])
       )
-      const { storedBody, offloaded, retainedArchiveKeys } = this.extractMessageToolOutputs(sessionId, messageId, body)
+      const extracted = this.extractMessageToolOutputs(sessionId, messageId, body)
+      // #24453: `extract` budgets only the incoming batch. Successive large
+      // tool results in one turn could collectively exceed the cap, so enforce
+      // the limit across the entire persisted message (existing parts +
+      // sidecars plus incoming) in this write transaction.
+      let storedBody = extracted.storedBody
+      let offloaded = extracted.offloaded
+      const retainedArchiveKeys = extracted.retainedArchiveKeys
+      try {
+        const existingPartRows = tx
+          .select({ payload: sessionMessagePartsTable.payload })
+          .from(sessionMessagePartsTable)
+          .where(eq(sessionMessagePartsTable.messageId, messageId))
+          .all()
+        const existingToolRows = tx
+          .select({ output: sessionToolOutputsTable.output })
+          .from(sessionToolOutputsTable)
+          .where(eq(sessionToolOutputsTable.messageId, messageId))
+          .all()
+        const existingBytes =
+          existingPartRows.reduce((sum, r) => {
+            try {
+              return sum + Buffer.byteLength(JSON.stringify(r.payload) ?? '', 'utf8')
+            } catch {
+              return sum + 1024
+            }
+          }, 0) +
+          existingToolRows.reduce((sum, r) => {
+            try {
+              const serialized = typeof r.output === 'string' ? r.output : JSON.stringify(r.output)
+              return sum + Buffer.byteLength(serialized ?? '', 'utf8')
+            } catch {
+              return sum + 1024
+            }
+          }, 0)
+        const incomingParts = [...storedBody.parts()]
+        const incomingBytes =
+          incomingParts.reduce((sum, part) => {
+            try {
+              return sum + Buffer.byteLength(JSON.stringify(part) ?? '', 'utf8')
+            } catch {
+              return sum + 1024
+            }
+          }, 0) + offloaded.reduce((sum, item) => sum + Buffer.byteLength(item.serialized, 'utf8'), 0)
+        if (existingBytes + incomingBytes > MAX_PERSISTED_MESSAGE_BYTES) {
+          const remaining = MAX_PERSISTED_MESSAGE_BYTES - existingBytes
+          // Clamp to at least a minimal viable budget so incoming structure is
+          // preserved (truncated to minimal) instead of dropped when the
+          // existing message already fills the budget.
+          const minimalIncoming = (incomingParts.length + offloaded.length) * 512
+          const target = Math.max(remaining, minimalIncoming, 512)
+          if (incomingBytes > target) {
+            const rebased = enforceAgentMessagePersistBudget(incomingParts, offloaded, target)
+            if (rebased.parts !== incomingParts || rebased.offloaded !== offloaded) {
+              const ids = storedBody.partIds()
+              const positions = storedBody.positions()
+              storedBody = MessagePartBody.fromParallel(
+                rebased.parts,
+                ids.map((id) => id as string),
+                new Map([...positions].map(([key, value]) => [key as string, value])),
+                { sessionId, messageId }
+              )
+              offloaded = rebased.offloaded as typeof offloaded
+            }
+          }
+        }
+      } catch {
+        // Best-effort sizing only; the per-batch caps in `extract` still apply.
+      }
       const timestampMs = Date.now()
       writeAgentSessionMessagePartsTx(tx, {
         sessionId,
