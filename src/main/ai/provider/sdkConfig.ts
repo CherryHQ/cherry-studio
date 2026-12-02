@@ -2,11 +2,11 @@ import type { StringKeys } from '@cherrystudio/ai-core/provider'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
+import { getReplayRouteId } from '../replay/routePolicy'
 import type { AppProviderSettingsMap } from '../types'
 import { resolveProviderAiSdkConfig } from './config'
 import type { ServingCredentialReceipt } from './credential'
 import { type ResolvedEndpoint, resolveProviderOptionsKey, resolveWireModelId } from './endpoint'
-import { getReplayRouteId } from './replayRoute'
 
 export type AppProviderKey = StringKeys<AppProviderSettingsMap>
 
@@ -29,10 +29,12 @@ export async function resolveSdkConfig(
   provider: Provider,
   model: Model,
   resolvedEndpoint: ResolvedEndpoint,
-  apiKeyOverride?: string
+  apiKeyOverride?: string,
+  utilityTask?: boolean
 ): Promise<{ sdkConfig: SdkConfig; credentialReceipt: ServingCredentialReceipt }> {
   const { config, credentialReceipt } = await resolveProviderAiSdkConfig(provider, model, {
     apiKeyOverride,
+    utilityTask,
     resolvedEndpoint
   })
   return {

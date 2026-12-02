@@ -1,9 +1,12 @@
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import * as htmlToImage from 'html-to-image'
+import remarkGfm from 'remark-gfm'
+import remarkParse from 'remark-parse'
+import { unified } from 'unified'
+import { visit } from 'unist-util-visit'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { preferenceService } from '@data/PreferenceService'
-import { getTopicMessages } from '@renderer/hooks/useTopic'
 import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
 import { addNote } from '@renderer/services/NotesService'
 import { toast } from '@renderer/services/toast'
@@ -12,6 +15,7 @@ import type { Message, MessageBlock } from '@renderer/types/newMessage'
 import { AssistantMessageStatus, MessageBlockStatus, MessageBlockType } from '@renderer/types/newMessage'
 import { IMAGE_CAPTURE_ATTRIBUTE } from '@renderer/utils/image'
 import type * as MessageFind from '@renderer/utils/message/find'
+import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 
 // --- Mocks Setup ---
 
@@ -134,14 +138,14 @@ vi.mock('@renderer/utils/message/find', async (importOriginal) => ({
       .map(
         (ref, index) =>
           // Mirrors the real `getCitationContent`: `[N] [title](url)`, title first.
-          `[${index + 1}] [${ref.title || `Example Citation ${index + 1}`}](${ref.url || `https://example${index + 1}.com`})`
+          `[${ref.number ?? index + 1}] [${ref.title || `Example Citation ${index + 1}`}](${ref.url || `https://example${index + 1}.com`})`
       )
       .join('\n\n')
   })
 }))
 
 // Mock getTopicMessages for dynamic import
-vi.mock('@renderer/hooks/useTopic', () => ({
+vi.mock('@renderer/utils/message/getTopicMessages', () => ({
   getTopicMessages: vi.fn()
 }))
 
@@ -302,6 +306,47 @@ function toolSearchPart(results: unknown[]): any {
   }
 }
 
+function createRegionalAnswers() {
+  return ['North', 'South'].map((region, index) => {
+    const id = `3f2a1b9c-${index + 1}`
+    const marker = `[cite:${id}]`
+    const answer = region === 'North' ? `North ${marker} and again ${marker}.` : `South ${marker}.`
+    return createExportView([
+      toolSearchPart([{ id, title: region, url: `https://example.org/${region.toLowerCase()}`, content: 'snippet' }]),
+      { type: 'reasoning', text: `Checking ${region}` },
+      { type: 'text', text: answer }
+    ])
+  })
+}
+
+function expectFootnoteSources(markdown: string, expected: Record<string, string[]>) {
+  const tree = unified().use(remarkParse).use(remarkGfm).parse(markdown)
+  const definitions = new Map<string, string | undefined>()
+  visit(tree, 'footnoteDefinition', (definition) => {
+    expect(definitions.has(definition.identifier)).toBe(false)
+    let url: string | undefined
+    visit(definition, 'link', (link) => {
+      url = link.url
+    })
+    definitions.set(definition.identifier, url)
+  })
+
+  for (const [start, urls] of Object.entries(expected)) {
+    const paragraph = tree.children.find(
+      (node) =>
+        node.type === 'paragraph' && node.children[0]?.type === 'text' && node.children[0].value.startsWith(start)
+    )
+    if (!paragraph) throw new Error(`Missing answer paragraph starting with ${start}`)
+
+    const identifiers: string[] = []
+    visit(paragraph, 'footnoteReference', (reference) => {
+      identifiers.push(reference.identifier)
+    })
+    expect(identifiers.map((identifier) => definitions.get(identifier))).toEqual(urls)
+    expect(new Set(identifiers).size).toBe(1)
+  }
+}
+
 // --- Global Test Setup ---
 
 // Store mocked messages generated in beforeEach blocks
@@ -358,6 +403,24 @@ describe('ExportService', () => {
     afterEach(async () => {
       await preferenceService.set('data.integration.notion.api_key', '')
       await preferenceService.set('data.integration.notion.database_id', '')
+    })
+
+    it('creates only one page when two Notion exports start together', async () => {
+      const results = await Promise.all([exportToNotion(), exportToNotion()])
+
+      expect(notionMocks.createPage).toHaveBeenCalledTimes(1)
+      expect(notionMocks.appendBlocks).toHaveBeenCalledTimes(1)
+      expect(results).toEqual([true, false])
+    })
+
+    it('allows a retry after block conversion fails', async () => {
+      notionMocks.markdownToBlocks.mockImplementationOnce(() => {
+        throw new Error('Conversion failed')
+      })
+
+      await expect(exportToNotion()).resolves.toBe(false)
+      expect(notionMocks.createPage).not.toHaveBeenCalled()
+      await expect(exportToNotion()).resolves.toBe(true)
     })
 
     it('keeps the export pending and blocks another export until the body is written', async () => {
@@ -621,8 +684,10 @@ describe('ExportService', () => {
       const markdown = await messagesToMarkdown(withPriorCitationParts([earlier, followUp]))
 
       expect(markdown).not.toContain('[cite:')
-      expect(markdown).toContain('Still 3%. [^1]')
-      expect(markdown.match(/\[\^1\]: \[Example\]\(https:\/\/example\.com\)/g)).toHaveLength(2)
+      expectFootnoteSources(markdown, {
+        'Prices rose 3%.': ['https://example.com'],
+        'Still 3%.': ['https://example.com']
+      })
     })
 
     it('should resolve tool-part [cite:id] markers and list their sources', async () => {
@@ -897,6 +962,60 @@ describe('ExportService', () => {
       const markdown = await messagesToMarkdown(msgs)
       expect(markdown).toContain('User query A')
       expect(markdown).toContain('Assistant response B')
+    })
+
+    it.each([false, true])(
+      'resolves each answer to its own source with exportReasoning=%s',
+      async (exportReasoning) => {
+        const messages = createRegionalAnswers()
+        vi.mocked(getTopicMessages).mockResolvedValueOnce(messages)
+
+        const exports = [
+          await messagesToMarkdown(messages, exportReasoning),
+          await topicToMarkdown(createTopic(), exportReasoning)
+        ]
+        for (const markdown of exports) {
+          expect(markdown.includes('Checking North')).toBe(exportReasoning)
+          expectFootnoteSources(markdown, {
+            North: ['https://example.org/north', 'https://example.org/north'],
+            South: ['https://example.org/south']
+          })
+        }
+      }
+    )
+
+    it('keeps bracketed numbers and source lines when standardization is disabled', async () => {
+      await preferenceService.set('data.export.markdown.standardize_citations', false)
+      try {
+        const markdown = await messagesToMarkdown(createRegionalAnswers())
+
+        expect(markdown).toContain('North [1] and again [1].')
+        expect(markdown).toContain('South [1].')
+        expect(markdown).toContain('\n[1] [North](https://example.org/north)')
+        expect(markdown).toContain('\n[1] [South](https://example.org/south)')
+        expect(markdown).not.toContain('[^')
+      } finally {
+        await preferenceService.set('data.export.markdown.standardize_citations', true)
+      }
+    })
+
+    it('preserves legacy citation numbering when exporting one message', async () => {
+      const message = createExportView([
+        {
+          type: 'text',
+          text: 'Legacy answer [3].',
+          providerMetadata: {
+            cherry: {
+              references: [{ category: 'citation', number: 3, title: 'Example', url: 'https://example.com' }]
+            }
+          }
+        }
+      ])
+
+      const markdown = await messagesToMarkdown([message])
+
+      expect(markdown).toContain('Legacy answer [^3].')
+      expect(markdown).toContain('\n[^3]: [Example](https://example.com)')
     })
 
     it('should handle an empty array of messages', async () => {

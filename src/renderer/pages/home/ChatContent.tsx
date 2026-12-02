@@ -1,8 +1,11 @@
-import type { FC } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ComponentProps, FC } from 'react'
+import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { MessageEditingProvider } from '@renderer/components/chat/editing/MessageEditingContext'
+import {
+  MessageEditingProvider,
+  MessageEditingSlotBoundary
+} from '@renderer/components/chat/editing/MessageEditingContext'
 import type { TopicMessageFlowLiveState } from '@renderer/components/chat/flow'
 import type { MessageListActions, MessageListSelectAllPagination } from '@renderer/components/chat/messages/types'
 import { ConversationGreeting } from '@renderer/components/chat/shell/ConversationGreeting'
@@ -13,15 +16,17 @@ import type {
   ChatConversationControlsChangeHandler
 } from '@renderer/components/composer/variants/ChatComposer'
 import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
-import { useQuery } from '@renderer/data/hooks/useDataApi'
+import { dataApiService } from '@renderer/data/DataApiService'
+import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
-import { ChatWriteProvider } from '@renderer/hooks/chat/ChatWriteContext'
+import { type ChatWriteActions, ChatWriteProvider } from '@renderer/hooks/chat/ChatWriteContext'
 import { SiblingsProvider } from '@renderer/hooks/SiblingsContext'
 import { useTopicMessages } from '@renderer/hooks/useTopicMessages'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { Topic } from '@renderer/types/topic'
 import { endsWithProviderQuotaError } from '@renderer/utils/message/providerQuotaError'
-import type { CherryUIMessage } from '@shared/data/types/message'
+import { isDataApiNotFoundError } from '@shared/data/api/errors'
+import type { CherryUIMessage, Message as SharedMessage } from '@shared/data/types/message'
 import { isUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { hasClearContextPart } from '@shared/data/types/uiParts'
@@ -34,6 +39,21 @@ import { findContextWindowBoundary } from './messages/contextWindowBoundary'
 import { ContextWindowDivider } from './messages/ContextWindowDivider'
 import type { AddNewTopicPayload } from './types'
 import { useChatRuntimeState } from './useChatRuntimeState'
+
+const WARM_TOPIC_CAPACITY = 3
+const EMPTY_UI_MESSAGES: CherryUIMessage[] = []
+const EMPTY_PARTS_BY_MESSAGE_ID = {}
+const EMPTY_STREAMING_LAYERS = { historyPartsByMessageId: EMPTY_PARTS_BY_MESSAGE_ID, liveMessageIds: [] as string[] }
+type ChatMainProps = ComponentProps<typeof ChatMain>
+
+interface WarmTopicSlotSnapshot {
+  chatMainProps: ChatMainProps
+  chatWriteActions: ChatWriteActions
+  siblingsContextValue: {
+    siblingsMap: Record<string, SharedMessage[]>
+    activeNodeId: string | null
+  }
+}
 
 interface Props {
   topic: Topic
@@ -82,12 +102,14 @@ const ChatContent: FC<Props> = ({
     replyHistory,
     isLoading: isHistoryLoading,
     isStale: isHistoryStale,
+    pagesBelongToTopic,
     refresh,
     activeNodeId,
     loadOlder,
     hasOlder,
     selectAllPagination,
-    mutate: messagesCacheMutate
+    mutate: messagesCacheMutate,
+    writeCache: messagesCacheWrite
   } = useTopicMessages(topic.id)
 
   return (
@@ -106,6 +128,7 @@ const ChatContent: FC<Props> = ({
       composerModelId={composerModelId}
       isHistoryLoading={isHistoryLoading}
       isHistoryStale={isHistoryStale}
+      pagesBelongToTopic={pagesBelongToTopic ?? !isHistoryStale}
       displayIndex={displayIndex}
       uiMessages={uiMessages}
       siblingsMap={siblingsMap}
@@ -117,6 +140,7 @@ const ChatContent: FC<Props> = ({
       hasOlder={hasOlder}
       selectAllPagination={selectAllPagination}
       messagesCacheMutate={messagesCacheMutate}
+      messagesCacheWrite={messagesCacheWrite}
     />
   )
 }
@@ -128,6 +152,7 @@ const ChatContent: FC<Props> = ({
 interface InnerProps extends Props {
   isHistoryLoading: boolean
   isHistoryStale: boolean
+  pagesBelongToTopic: boolean
   onBranchLiveStateChange?: (state: TopicMessageFlowLiveState | null) => void
   /** Live DB-backed message list; reactive to SWR refreshes. */
   uiMessages: CherryUIMessage[]
@@ -141,6 +166,7 @@ interface InnerProps extends Props {
   hasOlder: boolean
   selectAllPagination: MessageListSelectAllPagination
   messagesCacheMutate: ReturnType<typeof useTopicMessages>['mutate']
+  messagesCacheWrite?: ReturnType<typeof useTopicMessages>['writeCache']
 }
 
 const ChatContentInner: FC<InnerProps> = ({
@@ -158,6 +184,7 @@ const ChatContentInner: FC<InnerProps> = ({
   composerModelId,
   isHistoryLoading,
   isHistoryStale,
+  pagesBelongToTopic,
   uiMessages,
   displayIndex,
   siblingsMap,
@@ -168,22 +195,26 @@ const ChatContentInner: FC<InnerProps> = ({
   loadOlder,
   hasOlder,
   selectAllPagination,
-  messagesCacheMutate
+  messagesCacheMutate,
+  messagesCacheWrite
 }) => {
   const { t } = useTranslation()
   const [supportsImageInput, setSupportsImageInput] = useState(false)
   const { reserveBranch } = useTopicBranchActions(topic.id)
   const assistant = assistantContext?.assistant
   const locateLoadRequestRef = useRef<string | undefined>(undefined)
+  const scopedUiMessages = pagesBelongToTopic ? uiMessages : EMPTY_UI_MESSAGES
+  const scopedActiveNodeId = pagesBelongToTopic ? activeNodeId : null
   const runtime = useChatRuntimeState({
     topic,
     isHistoryLoading,
     replyHistory,
-    uiMessages,
+    uiMessages: scopedUiMessages,
     displayIndex,
     refresh,
-    activeNodeId,
+    activeNodeId: scopedActiveNodeId,
     messagesCacheMutate,
+    messagesCacheWrite,
     assistant,
     composerModelId,
     onBranchLiveStateChange
@@ -240,6 +271,22 @@ const ChatContentInner: FC<InnerProps> = ({
       : { afterMessages: divider }
   }, [boundary, maxMessages, pageEdgeHasEarlierHistory, pageEdgeMessageId])
   const siblingsContextValue = useMemo(() => ({ siblingsMap, activeNodeId }), [siblingsMap, activeNodeId])
+  const [warmTopicIds, setWarmTopicIds] = useState<string[]>(() => [topic.id])
+  const lruOrderRef = useRef<string[]>([topic.id])
+  const warmSlotsRef = useRef(new Map<string, WarmTopicSlotSnapshot>())
+  useDataChange('/topics', (effects) => {
+    if (!effects.some((effect) => effect.kind === 'membership')) return
+    for (const candidateId of [...lruOrderRef.current]) {
+      if (candidateId === topic.id) continue
+      void dataApiService.get(`/topics/${candidateId}`).catch((error) => {
+        if (!isDataApiNotFoundError(error)) return
+        warmSlotsRef.current.delete(candidateId)
+        lruOrderRef.current = lruOrderRef.current.filter((id) => id !== candidateId)
+        setWarmTopicIds((prev) => (prev.includes(candidateId) ? prev.filter((id) => id !== candidateId) : prev))
+      })
+    }
+  })
+
   const contextUsage = useMemo<ChatContextUsageSource | null>(() => {
     if (isHistoryStale) return null
 
@@ -256,6 +303,15 @@ const ChatContentInner: FC<InnerProps> = ({
     [activeNodeId, isHistoryStale, uiMessages]
   )
 
+  const lastUsedModelId = useMemo<UniqueModelId | null>(() => {
+    for (let index = uiMessages.length - 1; index >= 0; index--) {
+      const message = uiMessages[index]
+      const modelId = message.metadata?.modelId
+      if (message.role === 'assistant' && message.parts.length > 0 && isUniqueModelId(modelId)) return modelId
+    }
+    return null
+  }, [uiMessages])
+
   useEffect(() => {
     if (!locateMessageId && !locateToEnd) {
       locateLoadRequestRef.current = undefined
@@ -264,7 +320,7 @@ const ChatContentInner: FC<InnerProps> = ({
     if (isHistoryLoading || isHistoryStale) return
     const targetLoaded = uiMessages.some((message) => message.id === locateMessageId)
     if (!targetLoaded && !locateToEnd && hasOlder) {
-      const requestKey = `${locateMessageId}:${uiMessages.length}`
+      const requestKey = `${topic.id}:${locateMessageId}:${uiMessages.length}`
       if (locateLoadRequestRef.current !== requestKey) {
         locateLoadRequestRef.current = requestKey
         loadOlder()
@@ -285,10 +341,76 @@ const ChatContentInner: FC<InnerProps> = ({
     locateToEnd,
     locateRuntimeMessage,
     onLocateMessageHandled,
+    topic.id,
     uiMessages
   ])
 
-  const isEmptyConversation = !isHistoryLoading && runtime.messages.length === 0
+  let renderedTopicIds = warmTopicIds
+  if (!warmTopicIds.includes(topic.id)) {
+    if (warmTopicIds.length < WARM_TOPIC_CAPACITY) {
+      renderedTopicIds = [...warmTopicIds, topic.id]
+    } else {
+      const evictedId =
+        lruOrderRef.current.find((id) => id !== topic.id && warmTopicIds.includes(id)) ?? warmTopicIds[0]
+      renderedTopicIds = [...warmTopicIds.filter((id) => id !== evictedId), topic.id]
+    }
+    setWarmTopicIds(renderedTopicIds)
+  }
+
+  const cachedActiveSlot = warmSlotsRef.current.get(topic.id)
+  const hasWarmTopicHistory = Boolean(cachedActiveSlot && cachedActiveSlot.chatMainProps.messages.length > 0)
+  const activeChatMainProps: ChatMainProps = {
+    topic,
+    assistant,
+    messages: pagesBelongToTopic ? runtime.messages : EMPTY_UI_MESSAGES,
+    partsByMessageId: pagesBelongToTopic ? runtime.partsByMessageId : EMPTY_PARTS_BY_MESSAGE_ID,
+    streamingLayers: pagesBelongToTopic ? runtime.streamingLayers : EMPTY_STREAMING_LAYERS,
+    onBindRuntime: runtime.bindMessageListRuntime,
+    isInitialLoading: isHistoryLoading && !hasWarmTopicHistory && runtime.messages.length === 0,
+    isMessagesStale: !pagesBelongToTopic,
+    loadOlder,
+    hasOlder,
+    selectAllPagination,
+    openCitationsPanel: onOpenCitationsPanel,
+    addGeneratedImageToComposer: supportsImageInput ? addGeneratedImageToComposer : undefined,
+    onStartBranchDraft: reserveBranch,
+    messageHead: pagesBelongToTopic ? contextWindowSlots.messageHead : undefined,
+    afterMessages: pagesBelongToTopic ? contextWindowSlots.afterMessages : undefined
+  }
+
+  const activeSlotSnapshot: WarmTopicSlotSnapshot =
+    !pagesBelongToTopic && cachedActiveSlot
+      ? {
+          ...cachedActiveSlot,
+          chatMainProps: {
+            ...cachedActiveSlot.chatMainProps,
+            topic,
+            assistant
+          },
+          chatWriteActions: runtime.chatWriteActions
+        }
+      : {
+          chatMainProps: activeChatMainProps,
+          chatWriteActions: runtime.chatWriteActions,
+          siblingsContextValue
+        }
+
+  if (pagesBelongToTopic) {
+    warmSlotsRef.current.set(topic.id, activeSlotSnapshot)
+  }
+
+  useLayoutEffect(() => {
+    const activeSet = new Set(renderedTopicIds)
+    lruOrderRef.current = [...lruOrderRef.current.filter((id) => id !== topic.id && activeSet.has(id)), topic.id]
+    for (const cachedId of warmSlotsRef.current.keys()) {
+      if (!activeSet.has(cachedId)) {
+        warmSlotsRef.current.delete(cachedId)
+      }
+    }
+  }, [renderedTopicIds, topic.id])
+
+  const activeDisplayMessages = activeSlotSnapshot.chatMainProps.messages
+  const isEmptyConversation = !activeSlotSnapshot.chatMainProps.isInitialLoading && activeDisplayMessages.length === 0
   const main = (
     <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       {isEmptyConversation && (
@@ -300,25 +422,22 @@ const ChatContentInner: FC<InnerProps> = ({
           />
         </div>
       )}
-      <ChatMain
-        key={topic.id}
-        topic={topic}
-        assistant={assistant}
-        messages={runtime.messages}
-        partsByMessageId={runtime.partsByMessageId}
-        streamingLayers={runtime.streamingLayers}
-        onBindRuntime={runtime.bindMessageListRuntime}
-        isInitialLoading={isHistoryLoading}
-        isMessagesStale={isHistoryStale}
-        loadOlder={loadOlder}
-        hasOlder={hasOlder}
-        selectAllPagination={selectAllPagination}
-        openCitationsPanel={onOpenCitationsPanel}
-        addGeneratedImageToComposer={supportsImageInput ? addGeneratedImageToComposer : undefined}
-        onStartBranchDraft={reserveBranch}
-        messageHead={contextWindowSlots.messageHead}
-        afterMessages={contextWindowSlots.afterMessages}
-      />
+      {renderedTopicIds.map((slotTopicId) => {
+        const isSlotActive = slotTopicId === topic.id
+        const slotSnapshot = isSlotActive ? activeSlotSnapshot : warmSlotsRef.current.get(slotTopicId)
+        if (!slotSnapshot) return null
+        return (
+          <Activity key={slotTopicId} mode={isSlotActive ? 'visible' : 'hidden'}>
+            <ChatWriteProvider value={slotSnapshot.chatWriteActions}>
+              <SiblingsProvider value={slotSnapshot.siblingsContextValue}>
+                <MessageEditingSlotBoundary active={isSlotActive}>
+                  <ChatMain {...slotSnapshot.chatMainProps} />
+                </MessageEditingSlotBoundary>
+              </SiblingsProvider>
+            </ChatWriteProvider>
+          </Activity>
+        )
+      })}
     </div>
   )
   const composer = runtime.shouldRenderHomeComposer ? (
@@ -326,6 +445,8 @@ const ChatContentInner: FC<InnerProps> = ({
       placement="home"
       topic={topic}
       contextUsage={contextUsage}
+      lastUsedModelId={lastUsedModelId}
+      lastUsedModelPending={isHistoryLoading || isHistoryStale}
       providerQuotaExhausted={providerQuotaExhausted}
       onSend={runtime.sendMessage}
       chatTarget={runtime.composerChatTarget}
@@ -340,12 +461,14 @@ const ChatContentInner: FC<InnerProps> = ({
       placement="docked"
       topic={topic}
       contextUsage={contextUsage}
+      lastUsedModelId={lastUsedModelId}
+      lastUsedModelPending={isHistoryLoading || isHistoryStale}
       providerQuotaExhausted={providerQuotaExhausted}
       onSend={runtime.sendMessage}
       chatTarget={runtime.composerChatTarget}
       onNewTopic={onNewTopic}
       onCreateEmptyTopic={onCreateEmptyTopic}
-      sendDisabled={isHistoryLoading}
+      sendDisabled={isHistoryLoading && !hasWarmTopicHistory}
       composerContext={runtime.composerContext}
       assistantContext={assistantContext}
       providers={providers}
@@ -356,12 +479,10 @@ const ChatContentInner: FC<InnerProps> = ({
 
   return (
     <ChatWriteProvider value={runtime.chatWriteActions}>
-      <SiblingsProvider value={siblingsContextValue}>
-        <MessageEditingProvider>
-          <ConversationStageCenter placement={placement} main={main} composer={composer} />
-          <ResourceEditDialogEventHost />
-        </MessageEditingProvider>
-      </SiblingsProvider>
+      <MessageEditingProvider scopeKey={topic.id}>
+        <ConversationStageCenter placement={placement} main={main} composer={composer} />
+        <ResourceEditDialogEventHost />
+      </MessageEditingProvider>
     </ChatWriteProvider>
   )
 }

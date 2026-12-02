@@ -58,6 +58,8 @@ is not replayed. Cancellation stops pending backoff; exhaustion reports the last
 The explicit request count enables retries independently of the chat retry toggle and count;
 backoff follows `chat.retry.backoff_enabled` and honors `Retry-After`. API-key and model fallback
 remain disabled. HTTP gateway requests retain their existing no-retry policy.
+The shared binding also lets [Pi Durable](../piDurable/README.md) handle recognized transport
+failures in its native generation checkpoint.
 Caller retry events travel through a typed gateway callback, outside native protocol events.
 The binding identifies the native call owner so root and child replies reuse the chat
 `data-retry` status independently. Settlement or cancellation clears the status; child
@@ -164,7 +166,7 @@ providers directly, including scripted native streams with fixed usage for budge
 `gatewayIntegration.test.ts` exercises real gateway
 execution, provider selection, request options, cancellation, object delivery and SQLite billing against a loopback upstream.
 It also rejects internal request JSON encoding and SSE formatting for all four native protocols.
-`PiRuntimeConnection.test.ts` covers desktop connection ownership and native context associations
+`PiRuntimeConnection.native.test.ts` covers desktop connection ownership and native context associations
 with a native test provider substituted at the model-binding boundary.
 The integration uses the real `ApiGatewayService` object-call and capture methods. Native request
 timeouts and hook-failure cleanup are covered separately from upstream idle detection.

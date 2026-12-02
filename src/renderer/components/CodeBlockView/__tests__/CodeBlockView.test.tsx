@@ -1,7 +1,7 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 
@@ -107,6 +107,30 @@ describe('CodeBlockView', () => {
     expect(screen.queryByLabelText('Code viewer')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'preview.label' }))
     expect(screen.getByLabelText('Code viewer')).toHaveTextContent('const value = 1')
+  })
+
+  it('falls back to the read-only viewer when the editor fails to render', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const renderEditor = mocks.CodeEditor.getMockImplementation()
+    // React retries a failed concurrent render once, so the editor must keep throwing.
+    mocks.CodeEditor.mockImplementation(() => {
+      throw new Error('editor crashed')
+    })
+    onTestFinished(() => {
+      mocks.CodeEditor.mockImplementation(renderEditor!)
+      vi.mocked(console.error).mockRestore()
+    })
+    const user = userEvent.setup()
+    render(
+      <CodeBlockView language="javascript" editable onSave={vi.fn()}>
+        const value = 1
+      </CodeBlockView>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'code_block.edit.label' }))
+
+    expect(screen.getByLabelText('Code viewer')).toHaveTextContent('const value = 1')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('renders display-only code without a toolbar', () => {
@@ -233,5 +257,42 @@ describe('CodeBlockView', () => {
 
     expect(screen.getByRole('button', { name: 'code_block.copy.source' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'code_block.run' })).not.toBeInTheDocument()
+  })
+
+  it('exposes PlantUML source and switches back to the default preview when requested', async () => {
+    const user = userEvent.setup()
+    render(
+      <CodeBlockView language="plantuml" editable={false}>
+        {'@startuml\nAlice -> Bob\n@enduml'}
+      </CodeBlockView>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'preview.source' }))
+    expect(screen.getByLabelText('Code viewer')).toHaveTextContent('Alice -> Bob')
+    await user.click(screen.getByRole('button', { name: 'preview.label' }))
+    expect(screen.queryByLabelText('Code viewer')).not.toBeInTheDocument()
+  })
+
+  it('shows PlantUML source during streaming and opens preview when it finishes', () => {
+    const { rerender } = render(
+      <CodeBlockView language="plaintext" editable isStreaming>
+        {'@startuml'}
+      </CodeBlockView>
+    )
+
+    rerender(
+      <CodeBlockView language="plantuml" editable isStreaming>
+        {'@startuml\nAlice -> Bob\n@enduml'}
+      </CodeBlockView>
+    )
+
+    expect(screen.getByLabelText('Code viewer')).toHaveTextContent('Alice -> Bob')
+
+    rerender(
+      <CodeBlockView language="plantuml" editable>
+        {'@startuml\nAlice -> Bob\n@enduml'}
+      </CodeBlockView>
+    )
+    expect(screen.queryByLabelText('Code viewer')).not.toBeInTheDocument()
   })
 })

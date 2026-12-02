@@ -37,6 +37,7 @@ listener flushes pending text while the session still exists.
 | `agentQueries.ts` | Persisted sessions/messages/parts/interactions projected onto wire DTOs |
 | `agentTaskQueries.ts` | Task and run owner queries projected onto stable Task DTOs, bounded pages and prompt reads |
 | `agentJournal.ts` | Shared per-session journal: stream listener → protocol events, checkpoints, epoch |
+| `interactionProjection.ts` | Declarative forms and runtime decisions for pending tool approvals and questions |
 | `agentSubscriptions.ts` | Connection-private subscriptions: prepare, activate, ack credit, reset |
 
 Historical message lists support the advertised `partsMode: 'paged'` extension:
@@ -97,10 +98,17 @@ model failures. Terminal events retain the failure and message identity even whe
 and live-message removal arrive in the same batch; clients can display the result before loading
 history. Provider rejection never revokes the device grant or rewrites an applied command receipt.
 
-Question interactions are declared in live events, checkpoints and persisted views. Their form
-stays in the input resource. `agent.interactions.respond` validates the revision/execution/digest
-and complete answer keys, then forwards original input plus answers (or denial reason) to the
-existing Agent runtime. It never accepts caller-supplied replacement tool input.
+Pending interaction summaries appear in live events, checkpoints and persisted views.
+`agent.interactions.get` exposes the declarative form inline or as revision-bound JSON content
+alongside the legacy input, while `agent.interactions.list` returns compact entries with
+`hasForm` and `inputDigest` to stay within page byte budgets. The journal captures the registered
+runtime request when it publishes the summary. Persisted cards use their saved message part.
+Both paths hash the original input and any pending configuration preview with the same function.
+
+`agent.interactions.respond` checks the revision, execution and digest, then maps a form action
+and its values to the runtime's approval decision. The runtime retains permission enforcement
+and approval settlement. Legacy responses still work, including denial feedback and native
+replies synthesized from flat answers. See the [protocol contract](../../../../packages/remote-protocol/README.md#declarative-interaction-forms).
 
 Workspace catalogs advertise system creation. `agent.sessions.create` resolves explicit system or
 registered selections through `AgentSessionService`; the phone cannot supply a directory. Responses

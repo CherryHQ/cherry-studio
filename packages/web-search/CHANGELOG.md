@@ -6,6 +6,12 @@
 
 - Change the package license from AGPL-3.0-only to MIT and update the README license statement.
 
+## 0.9.1
+
+### Patch Changes
+
+- [#26138](https://github.com/CherryHQ/cherry-studio/pull/26138) [`a0da40c`](https://github.com/CherryHQ/cherry-studio/commit/a0da40cb78fb0e9f66091de236dcd0a721661662) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Preserve punctuation in Serply search queries.
+
 ## 0.9.0
 
 ### Minor Changes

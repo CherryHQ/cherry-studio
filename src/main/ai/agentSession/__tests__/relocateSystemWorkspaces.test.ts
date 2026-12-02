@@ -50,7 +50,7 @@ vi.mock('@application', async () => {
       cancelSessionForks: vi.fn().mockResolvedValue(undefined),
       closeSessionForArchive: vi.fn().mockResolvedValue(undefined)
     }
-  } as Parameters<typeof mockApplicationFactory>[0])
+  })
 })
 
 // Keep filesystem publication and database recovery real; isolate only the native SDK worker.
@@ -77,7 +77,7 @@ vi.mock('../../runtime/claudeCode/relocationWorker?nodeWorker', async () => {
 })
 
 describe('system workspace relocation', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ wal: true })
   let temporaryRoot: string
   let root: string
 

@@ -2,6 +2,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { CHERRY_FAST_MODE_HEADER, CHERRY_REASONING_EFFORT_HEADER, CHERRY_SERVICE_TIER_HEADER } from '@main/ai/constants'
 import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
+import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import type { InProcessUsageContext } from '@main/ai/types'
 import {
   ENDPOINT_TYPE,
@@ -14,7 +15,7 @@ import type { RetryPartData } from '@shared/data/types/uiParts'
 import { type ReasoningEffortOption, ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 
 import type { InputFormat, InputParamsMap, OutputFormat } from './adapters'
-import { resolveGatewayModelAddress } from './utils/models'
+import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from './utils/models'
 
 const logger = loggerService.withContext('GatewayRequest')
 
@@ -30,6 +31,7 @@ export interface AgentGatewayContext {
   serviceTier?: ServiceTierSelection
   fastMode: boolean
   onRetryEvent?: (event: RetryPartData) => void
+  onModelTransportFailure?: (failure: RecoverableModelTransportFailure) => void
   resolveUsage(responseId: string): InProcessUsageContext | undefined
 }
 
@@ -39,6 +41,8 @@ export interface AgentGatewayContext {
  */
 export interface MessageConfig {
   provider?: Provider
+  /** Route-owned default when the caller did not supply internal reasoning options. */
+  defaultReasoningEffort?: ReasoningEffortOption
   modelId?: string
   /** Internal Agent-session hint carried by the Claude Code SDK gateway route. */
   fastMode?: boolean
@@ -108,7 +112,7 @@ export function readGatewayRequest(config: MessageConfig) {
     : isInternalRequest
       ? config.requestHeaders?.get(CHERRY_SERVICE_TIER_HEADER)
       : null
-  const reasoning = ReasoningEffortOptionSchema.safeParse(reasoningHeader ?? undefined)
+  const reasoning = ReasoningEffortOptionSchema.safeParse(reasoningHeader ?? config.defaultReasoningEffort)
   const tier = ServiceTierSelectionSchema.safeParse(tierHeader ?? undefined)
   if ((reasoningHeader && !reasoning.success) || (tierHeader && !tier.success))
     throw asClientError(new Error('Invalid internal Agent request options'))
@@ -143,12 +147,14 @@ export function readGatewayRequest(config: MessageConfig) {
 export async function resolveGatewayRequest(
   config: MessageConfig,
   incoming: ReturnType<typeof readGatewayRequest>,
-  continuation?: { source: { modelAddress: string; endpointType?: EndpointType }; routeId: string }
+  continuation?: { source: { modelAddress: string; endpointType?: EndpointType }; routeId: string },
+  resolvedTarget?: ResolvedGatewayModelAddress
 ) {
   const { inputFormat, outputFormat, isInternalRequest, isInternalAnthropicAgentRequest, isStreaming, agentSessionId } =
     incoming
   const modelAddress = continuation?.source.modelAddress ?? incoming.modelString
-  const resolvedAddress = await resolveGatewayModelAddress(modelAddress, isInternalRequest)
+  const resolvedAddress =
+    !continuation && resolvedTarget ? resolvedTarget : await resolveGatewayModelAddress(modelAddress, isInternalRequest)
   const { providerId, apiModelId: modelId, uniqueModelId, provider: resolvedProvider } = resolvedAddress
   const logContext = { providerId, modelId, ...(agentSessionId ? { agentSessionId } : {}) }
 
