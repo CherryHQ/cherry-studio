@@ -80,6 +80,7 @@ files:
   - "resources/**/*" # include all files in resources, and unpack them from asar for runtime access
   - "!resources/devtools/**" # dev-only extensions are loaded from source in development
 asarUnpack:
+  - "**/node_modules/@node-datachannel/*/**"
   - resources/**
   - "!resources/devtools/**"
   - "**/*.{metal,exp,lib}"
