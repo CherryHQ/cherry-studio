@@ -2,9 +2,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { addNote } from '@renderer/services/NotesService'
+import { addNote, HiddenNoteNameError } from '@renderer/services/NotesService'
 import { toast } from '@renderer/services/toast'
-import type { RenameNote } from '@renderer/types/note'
+import type { NotesTreeNode, RenameNote } from '@renderer/types/note'
 
 import type { NotesEditorLoading } from '../NotesEditor'
 
@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => {
 
   return {
     renameNote: undefined as RenameNote | undefined,
+    moveNote: undefined as ((source: string, target: string, position: 'inside') => Promise<void>) | undefined,
     finishMutation: vi.fn(),
     prepareMutation: vi.fn(),
     renameEntry: vi.fn(),
@@ -70,7 +71,7 @@ const mocks = vi.hoisted(() => {
     treeRoot: {},
     treeVersion: 0,
     treeIsLoading: false,
-    projectedNodes: [noteNode],
+    projectedNodes: [noteNode] as NotesTreeNode[],
     updateNotesPath: vi.fn(),
     updateSettings: vi.fn(),
     updateSortType: vi.fn(),
@@ -263,7 +264,9 @@ vi.mock('@renderer/hooks/useFileEditSession', () => ({
   })
 }))
 
-vi.mock('@renderer/services/NotesService', () => ({
+vi.mock('@renderer/services/NotesService', async (importOriginal) => ({
+  HiddenNoteNameError: (await importOriginal<{ HiddenNoteNameError: typeof HiddenNoteNameError }>())
+    .HiddenNoteNameError,
   projectNotesTree: vi.fn(() => mocks.projectedNodes),
   sortTree: mocks.sortTree,
   addDir: vi.fn(),
@@ -348,13 +351,16 @@ vi.mock('../NotesSidebar', () => ({
   default: ({
     onSelectNode,
     onRenameNode,
+    onMoveNode,
     onLocateNoteLine
   }: {
     onSelectNode: (node: typeof mocks.noteNode) => void
     onRenameNode: RenameNote
+    onMoveNode: NonNullable<typeof mocks.moveNote>
     onLocateNoteLine: (noteId: string, match: { lineNumber: number; lineContent: string }) => void
   }) => {
     mocks.renameNote = onRenameNode
+    mocks.moveNote = onMoveNode
     return (
       <>
         <button type="button" onClick={() => onSelectNode(mocks.noteNode)}>
@@ -405,6 +411,7 @@ describe('NotesPage print payloads', () => {
     mocks.renameEntry.mockReset().mockResolvedValue({ path: '/notes/Roadmap.md', name: 'Roadmap' })
     mocks.rewritePath.mockReset().mockResolvedValue(undefined)
     mocks.renameNote = undefined
+    mocks.moveNote = undefined
     mocks.sessionStatus = 'ready'
     mocks.sessionIsDirty = false
     mocks.sessionIsSaving = false
@@ -436,6 +443,7 @@ describe('NotesPage print payloads', () => {
           toWord: vi.fn().mockResolvedValue(undefined)
         },
         file: {
+          checkFileName: vi.fn().mockResolvedValue({ safeName: 'note' }),
           write: vi.fn().mockResolvedValue(undefined),
           listDirectory: vi.fn().mockResolvedValue([]),
           move: vi.fn().mockResolvedValue(undefined)
@@ -818,6 +826,13 @@ describe('NotesPage print payloads', () => {
     return outcome
   }
 
+  it('explains why the requested title would disappear from Notes', async () => {
+    mocks.renameEntry.mockRejectedValue(new HiddenNoteNameError())
+    expect(await rename('.NET')).toEqual({ ok: false, reason: 'failed' })
+    expect(toast.error).toHaveBeenCalledWith('notes.rename_hidden_name')
+    expect(mocks.rewritePath).not.toHaveBeenCalled()
+  })
+
   it('returns the actual renamed stem only after cleanup and active-path updates settle', async () => {
     mocks.showWorkspace = true
     let finish!: () => void
@@ -878,6 +893,42 @@ describe('NotesPage print payloads', () => {
       await waitFor(() => expect(mocks.setActiveFilePath).toHaveBeenCalledWith(undefined))
     }
   )
+
+  it('keeps the moved note selected until the tree projects its new path', async () => {
+    const folder = {
+      ...mocks.noteNode,
+      id: '/notes/folder',
+      name: 'folder',
+      type: 'folder' as const,
+      treePath: '/folder',
+      externalPath: '/notes/folder',
+      children: []
+    }
+    mocks.projectedNodes = [mocks.noteNode, folder]
+    mocks.showWorkspace = true
+    mocks.patchNode.mockResolvedValue(undefined)
+    const { rerender } = await renderReadyNotesPage()
+    const destination = '/notes/folder/note.md'
+
+    await act(async () => mocks.moveNote!(mocks.noteNode.id, folder.id, 'inside'))
+    expect(mocks.setActiveFilePath).toHaveBeenCalledWith(destination)
+    mocks.activeFilePath = destination
+    mocks.projectedNodes = [folder]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+    expect(mocks.setActiveFilePath).not.toHaveBeenCalledWith(undefined)
+
+    const movedNote = { ...mocks.noteNode, id: destination, externalPath: destination, treePath: '/folder/note' }
+    mocks.projectedNodes = [{ ...folder, children: [movedNote] }]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+    await waitFor(() => expect(screen.getByDisplayValue('note')).toBeInTheDocument())
+
+    mocks.projectedNodes = [folder]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+    await waitFor(() => expect(mocks.setActiveFilePath).toHaveBeenCalledWith(undefined))
+  })
 
   it.each([
     'collision',

@@ -15,6 +15,8 @@ import {
   Skeleton
 } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
+import { useCherryCloudModelAvailability } from '@renderer/hooks/useCherryCloudModelAvailability'
+import { useCherryCloudReceipt } from '@renderer/hooks/useCherryCloudReceipt'
 import { useCurrentDayStart } from '@renderer/hooks/useCurrentDayStart'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { formatCompactNumber } from '@renderer/utils/number'
@@ -25,7 +27,8 @@ import type {
   AiUsageRecordListSortBy,
   AiUsageRecordStatsBucket
 } from '@shared/data/api/schemas/aiUsageRecords'
-import type { Currency } from '@shared/data/types/model'
+import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
+import type { Currency, UniqueModelId } from '@shared/data/types/model'
 
 import { LocalAgentUsage } from './LocalAgentUsage'
 import {
@@ -119,6 +122,34 @@ const UsageEntriesSection = memo(function UsageEntriesSection({
     sortOrder,
     groupFilter
   })
+  const hasUnresolvedCherryCloudEntries = useMemo(
+    () =>
+      entries.some(
+        (entry) =>
+          entry.costSource !== 'provider' &&
+          entry.pricingSnapshot?.isFreeQuota === undefined &&
+          entry.providerId !== null &&
+          isManagedCherryCloudModel(entry.providerId)
+      ),
+    [entries]
+  )
+  useCherryCloudModelAvailability(hasUnresolvedCherryCloudEntries)
+  const { receipt } = useCherryCloudReceipt(hasUnresolvedCherryCloudEntries)
+  const isCherryCloudModelFree = useCallback(
+    (uniqueModelId: UniqueModelId): boolean | undefined => {
+      const modelsFact = receipt?.models
+      if (!modelsFact || modelsFact.freshness === 'unknown') return undefined
+      if (modelsFact.value.freeModelIds.includes(uniqueModelId)) return true
+      if (
+        modelsFact.value.entitledModelIds.includes(uniqueModelId) ||
+        modelsFact.value.catalogModelIds?.includes(uniqueModelId)
+      ) {
+        return false
+      }
+      return undefined
+    },
+    [receipt?.models]
+  )
   const handleSort = (nextSortBy: AiUsageRecordListSortBy) => {
     setSortOrder((currentOrder) => (sortBy === nextSortBy && currentOrder === 'desc' ? 'asc' : 'desc'))
     setSortBy(nextSortBy)
@@ -141,6 +172,7 @@ const UsageEntriesSection = memo(function UsageEntriesSection({
       timeFormatter={timeFormatter}
       activeFilterLabel={activeFilterLabel}
       onClearFilter={onClearFilter}
+      isCherryCloudModelFree={isCherryCloudModelFree}
     />
   )
 })

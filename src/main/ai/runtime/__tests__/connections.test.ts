@@ -1848,6 +1848,7 @@ describe('local protocol processes', () => {
     expect(Buffer.byteLength(JSON.parse(text()).output)).toBeLessThanOrEqual(limit)
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The terminal fixture exits through a POSIX signal.
   it.skipIf(process.platform === 'win32')('reports signal termination in terminal output', async () => {
     const { connection, events, text } = create('acp', 'terminal-signal')
     await connection.start(cwd)

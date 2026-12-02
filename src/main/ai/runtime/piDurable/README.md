@@ -161,7 +161,7 @@ Native fork creation and its new product-context identity commit together. The o
 
 ## Verification
 
-`PiDurableRuntimeConnection.test.ts` uses the real runtime and SQLite with a scripted
+`PiDurableRuntimeConnection.native.test.ts` uses the real runtime and SQLite with a scripted
 provider. It covers approved argument edits, question answers, incremental output,
 native identity on reopen, independent background output and continuation, late steer
 attribution, repeated snapshots, the difference between stop and shutdown, Stop without

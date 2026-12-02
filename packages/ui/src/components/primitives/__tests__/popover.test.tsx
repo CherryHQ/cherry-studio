@@ -141,6 +141,27 @@ describe('PopoverContent', () => {
     await waitFor(() => expect(screen.getByTestId('content')).not.toHaveAttribute('hidden'))
   })
 
+  // Focus guards are invisible Tab stops at the edges of <body>; only a modal popover traps focus and needs them.
+  it('adds no focus guards for a non-modal popover, whether open or kept mounted while closed', async () => {
+    render(<ControlledForceMountPopover onOutsideClick={vi.fn()} />)
+    expect(document.querySelectorAll('[data-radix-focus-guard]')).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open selector' }))
+    await waitFor(() => expect(screen.getByTestId('content')).not.toHaveAttribute('hidden'))
+    expect(document.querySelectorAll('[data-radix-focus-guard]')).toHaveLength(0)
+  })
+
+  it('adds focus guards while a modal popover is open', () => {
+    render(
+      <Popover modal open>
+        <PopoverTrigger>Open</PopoverTrigger>
+        <PopoverContent>Content</PopoverContent>
+      </Popover>
+    )
+
+    expect(document.querySelectorAll('[data-radix-focus-guard]')).toHaveLength(2)
+  })
+
   it('renders content into a custom portal container', () => {
     const portalContainer = document.createElement('div')
     document.body.appendChild(portalContainer)

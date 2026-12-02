@@ -24,12 +24,9 @@ export function getFileDirectory(filePath: string): string {
  * @returns {string} 文件扩展名（小写），如果没有则返回 '.'
  */
 export function getFileExtension(filePath: string): string {
-  const parts = filePath.split('.')
-  if (parts.length > 1) {
-    const extension = parts.slice(-1)[0].toLowerCase()
-    return '.' + extension
-  }
-  return '.'
+  const separatorIndex = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'))
+  const dotIndex = filePath.lastIndexOf('.')
+  return dotIndex > separatorIndex ? filePath.slice(dotIndex).toLowerCase() : '.'
 }
 
 /**
@@ -54,7 +51,7 @@ export function formatFileSize(bytes: number | null | undefined): string {
   const units = ['KB', 'MB', 'GB', 'TB'] as const
   let value = bytes / 1024
   let unitIndex = 0
-  while (value >= 1024 && unitIndex < units.length - 1) {
+  while (Math.round(value) >= 1024 && unitIndex < units.length - 1) {
     value /= 1024
     unitIndex += 1
   }

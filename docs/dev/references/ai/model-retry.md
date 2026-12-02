@@ -41,6 +41,10 @@ the model attempt budget. Usage reporting can be absent on the repaired
 response. If the endpoint explicitly sets `streamOptions: false`, the first
 request already omits the field.
 
+Authenticated Claude Code Responses requests can repair an explicit HTTP 400
+rejection of the `developer` role once on the same model and credential. See
+[the gateway's instruction placement rules](../api-gateway/README.md#streaming-response-commitment).
+
 ```text
 AiService.streamText/generateText
   └─ createRetryableWrap()              src/main/ai/runtime/aiSdk/retry/

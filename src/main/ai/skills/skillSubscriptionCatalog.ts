@@ -3,6 +3,7 @@
 import { XMLParser, XMLValidator } from 'fast-xml-parser'
 import * as z from 'zod'
 
+import { decodeRemoteText } from '@main/utils/decodeRemoteText'
 import { fetchRemoteBytesWithUrl } from '@main/utils/remoteFetch'
 import type {
   MarketplaceSkillDetail,
@@ -75,7 +76,7 @@ async function readFeed(url: string, signal: AbortSignal, byteBudget: { remainin
     byteBudget,
     maxRedirects: 5
   })
-  return { body: new TextDecoder().decode(response.body), url: response.url }
+  return { body: decodeRemoteText(response.body, response.headers['content-type']), url: response.url }
 }
 
 const jsonFeedSchema = z.object({
