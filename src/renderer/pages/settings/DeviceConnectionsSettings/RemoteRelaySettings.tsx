@@ -24,16 +24,16 @@ export function RemoteRelaySettings() {
   useEffect(() => {
     setValue(origin)
   }, [origin])
-  const save = async (nextEnabled: boolean) => {
+  const save = async (nextEnabled?: boolean) => {
     const parsed = relayOriginSchema.safeParse(value.trim())
-    if (nextEnabled && !parsed.success) {
+    if (nextEnabled !== false && !parsed.success) {
       setInvalid(true)
       return
     }
     setSaving(true)
     try {
-      if (nextEnabled && parsed.success) await setOrigin(parsed.data)
-      await setEnabled(nextEnabled)
+      if (nextEnabled !== false && parsed.success) await setOrigin(parsed.data)
+      if (nextEnabled !== undefined) await setEnabled(nextEnabled)
     } catch {
       toast.error(t('common.save_failed'))
     } finally {
@@ -45,7 +45,7 @@ export function RemoteRelaySettings() {
       className="mt-5 flex flex-col gap-3"
       onSubmit={(event) => {
         event.preventDefault()
-        void save(true)
+        void save()
       }}>
       <div className="flex items-center justify-between gap-3">
         <FieldLabel htmlFor="remote-relay-enabled">{t('deviceConnections.relay.title')}</FieldLabel>

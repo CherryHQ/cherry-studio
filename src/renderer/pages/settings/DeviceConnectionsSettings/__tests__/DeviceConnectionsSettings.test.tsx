@@ -114,6 +114,27 @@ afterAll(() => {
 })
 
 describe('DeviceConnectionsSettings', () => {
+  it('saves the Relay address and only enables Relay through the switch', async () => {
+    const user = userEvent.setup()
+    const origin = 'https://relay.example.com'
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_origin', '')
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_enabled', false)
+    render(<DeviceConnectionsSettings />)
+    const relaySwitch = screen.getByRole('switch', { name: enUS['deviceConnections.relay.title'] })
+    const address = screen.getByRole('textbox', { name: enUS['deviceConnections.relay.address'] })
+    await user.type(address, origin)
+    const form = within(address.closest('form')!)
+    await user.click(form.getByRole('button', { name: enUS['common.save'] }))
+    await vi.waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_origin')).toBe(origin)
+    )
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(false)
+    await user.click(relaySwitch)
+    await vi.waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(true)
+    )
+  })
+
   it('offers a v4 invitation through Relay when LAN is off', async () => {
     const relay = { origin: 'https://relay.example.com', targetId: 'a'.repeat(64) }
     MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
