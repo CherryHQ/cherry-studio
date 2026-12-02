@@ -46,6 +46,12 @@ live `agent_session_context` -> `agent_runtime_backend.locator.kind`, falling ba
 when no live context exists (or only a retired `pi` context). Their query/session transports,
 tool surfaces, approval gates, and resume formats are driver internals behind the same host contract.
 
+Reassigning a Session between Claude Code and Pi Durable closes the old connections and
+detaches the old execution bindings. The next turn opens a fresh native context on the
+target Agent's runtime and receives the selected branch's history as reference context.
+The old messages remain readable. Native history operations apply to eligible turns
+created after the switch.
+
 ## Next-prompt suggestions
 
 Main starts prediction at the end of an eligible successful interactive root turn.

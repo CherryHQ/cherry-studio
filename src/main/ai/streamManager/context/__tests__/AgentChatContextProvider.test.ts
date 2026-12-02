@@ -530,9 +530,13 @@ describe('AgentChatContextProvider', () => {
     })
   })
 
-  it.each([undefined, 'context-1'])(
-    'preserves durable edit reservation and model-default guard (context: %s)',
-    async (nativeContextId) => {
+  it.each([
+    [undefined, undefined],
+    ['context-1', undefined],
+    [undefined, true]
+  ] as const)(
+    'preserves durable edit reservation and model-default guard (context: %s, reference history: %s)',
+    async (nativeContextId, referenceHistory) => {
       runtimeDriverRegistry.register({
         type: 'pi-durable',
         connect: vi.fn(),
@@ -552,7 +556,7 @@ describe('AgentChatContextProvider', () => {
         updatedAt: '2026-01-01T00:00:00.000Z'
       })
       mocks.runtimeEditSession.mockImplementation(async (_sessionId, _target, fn) =>
-        fn({}, 'native-session', nativeContextId)
+        fn({}, 'native-session', nativeContextId, undefined, referenceHistory)
       )
       await provider.prepareDispatch(makeSubscriber(), {
         ...openReq({ userMessageParts: [{ type: 'text', text: 'edited' }] }),
@@ -569,7 +573,8 @@ describe('AgentChatContextProvider', () => {
         'session-1',
         expect.any(String),
         'native-session',
-        nativeContextId
+        nativeContextId,
+        referenceHistory
       )
       if (nativeContextId)
         expect(mocks.setEditRuntimeTx).toHaveBeenCalledWith({}, 'session-1', expect.any(String), 'native-session')

@@ -15,14 +15,16 @@ export function reserveDurableBranchTx(
   sessionId: string,
   anchorMessageId: string,
   nativeId: string,
-  contextId?: string
+  contextId?: string,
+  referenceHistory?: true
 ) {
   if (!contextId)
     return contexts.reserveBranchTx(tx, {
       id: nativeId,
       sessionId,
       backendId: allocateDurableBackendTx(tx).id,
-      anchorMessageId
+      anchorMessageId,
+      ...(referenceHistory && { checkpointMapping: { referenceHistory } })
     })
   const parent = contexts.branchTx(tx, sessionId, anchorMessageId)
   if (!parent || contexts.backendTx(tx, parent.backendId).locator.kind !== 'pi-durable')

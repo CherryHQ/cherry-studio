@@ -84,6 +84,7 @@ import { withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
 import type * as AgentMcpServers from '../agentMcpServers'
+import { prepareClaudeBranch } from '../claudeCode/claudeContext'
 import { listCursorSkillCommands } from '../cursor/cursorSkillCommands'
 import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
@@ -735,18 +736,81 @@ describe('desktop Pi Durable connection', () => {
         if (fail === 'close') throw new Error('close failed')
         for (const connection of connections) await connection.close()
       },
-      (tx, nativeId, contextId) => {
+      (tx, nativeId, contextId, _sourceBackendId, referenceHistory) => {
         const [row] = messages.saveMessagesTx(tx, {
           sessionId: input.sessionId,
           messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: replacement }] } }]
         })
-        reserveDurableBranchTx(tx, input.sessionId, row.id, nativeId, contextId)
+        reserveDurableBranchTx(tx, input.sessionId, row.id, nativeId, contextId, referenceHistory)
         if (contextId) messages.setEditRuntimeTx(tx, input.sessionId, row.id, nativeId)
         if (fail === 'commit') throw new Error('product commit failed')
         return row
       }
     )
   }
+
+  it('can fork and edit the first Durable turn after switching from Claude Code', async () => {
+    sharedHosts()
+    const { sessionId, agentId } = input
+    const claudeId = uuid()
+    dbh.db
+      .insert(agentTable)
+      .values({ id: claudeId, type: 'claude-code', name: 'Claude', instructions: '', orderKey: 'claude' })
+      .run()
+    dbh.db.update(agentSessionTable).set({ agentId: claudeId }).where(eq(agentSessionTable.id, sessionId)).run()
+    const oldContext = prepareClaudeBranch(sessionId, directory, uuid())
+    const oldInput = message('Old Claude question')
+    const oldReply = messages.saveMessage({
+      sessionId,
+      runtimeResumeToken: oldContext.nativeThreadId!,
+      runtimeAnchor: {
+        checkpoint: {
+          runtime: 'claude-code',
+          runtimeSessionId: oldContext.nativeThreadId!,
+          messageUuid: uuid(),
+          configDir: directory
+        }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Old Claude answer' }] } }
+    })
+    agentSessionService.update(sessionId, { agentId })
+    input = { ...input, branchHead: oldReply.id }
+    const original = await connect()
+    const first = message('First Durable question')
+    await original.connection.send({
+      message: first,
+      context: await readSessionHistory(sessionId, first.id, original.connection.contextId)
+    })
+    const reply = await savedAnswer(original)
+    expect(JSON.stringify(script.calls[0].messages)).toContain('Old Claude answer')
+    await expect(new AgentSessionForkOperations().fork(sessionId, oldReply.id)).rejects.toMatchObject({
+      reason: 'legacy_history'
+    })
+    const fork = await new AgentSessionForkOperations().fork(sessionId, reply.id)
+    expect(messages.listSessionMessages(fork).items.flatMap((row) => row.data.parts)).toContainEqual({
+      type: 'text',
+      text: 'Old Claude answer'
+    })
+
+    const edited = await editInput(first.id, 'Replacement Durable question')
+    input = { ...input, branchHead: edited.id }
+    const replacement = await connect()
+    setScript([assistantReply('Replacement answer')])
+    await replacement.connection.send({
+      message: edited,
+      context: await readSessionHistory(sessionId, edited.id, replacement.connection.contextId)
+    })
+    await savedAnswer(replacement)
+    const requestHistory = JSON.stringify(script.calls[0].messages)
+    expect(requestHistory).toContain('Old Claude answer')
+    expect(requestHistory).not.toContain('First Durable question')
+    expect(messages.getSessionMessage(sessionId, oldInput.id).id).toBe(oldInput.id)
+
+    await replacement.connection.close()
+    agentSessionService.update(sessionId, { agentId: claudeId })
+    expect(messages.getLastRuntimeResumeToken(sessionId)).toBeNull()
+    expect(messages.getNativeSessionId(sessionId)).toBeUndefined()
+  })
 
   // Editing the first input must neither recover its original prompt nor guess a numeric native identity.
   it('edits the first input into a fresh durable context and survives reopening', async () => {

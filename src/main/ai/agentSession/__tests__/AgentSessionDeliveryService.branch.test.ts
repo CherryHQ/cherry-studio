@@ -1,16 +1,21 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { application } from '@application'
+import { agentSessionHandlers } from '@data/api/handlers/agentSessions'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
+import { ClaudeForkCheckpointSchema } from '@main/ai/runtime/claudeCode/forkCheckpoint'
 import { prepareDurableBranch, reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
+import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkCheckpoint'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeEvent } from '@main/ai/runtime/types'
 import type { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
@@ -20,6 +25,8 @@ import { AsyncEventQueue, KeyedMutex } from '@shared/utils/async'
 
 import { AgentSessionDeliveryService } from '../AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
+import { AgentSessionForkOperations } from '../fork/AgentSessionForkOperations'
+import { readHistoryActions } from '../fork/readHistoryActions'
 
 const modelId = createUniqueModelId('branch-provider', 'branch-model')
 
@@ -28,6 +35,7 @@ describe('durable delivery native branch admission', () => {
   let runtime: AgentSessionRuntimeService
   const closed: string[] = []
   const consumed: string[] = []
+  const submittedHistory: unknown[] = []
   let completion: Promise<string> | undefined
   let closeBarrier: (() => Promise<void>) | undefined
 
@@ -36,6 +44,7 @@ describe('durable delivery native branch admission', () => {
     runtimeDriverRegistry.clearForTest()
     closed.length = 0
     consumed.length = 0
+    submittedHistory.length = 0
     completion = undefined
     closeBarrier = undefined
     runtime = new AgentSessionRuntimeService()
@@ -74,8 +83,9 @@ describe('durable delivery native branch admission', () => {
           events,
           contextId: context.id,
           reconcile: async () => 'current' as const,
-          send: () => {
+          send: (input) => {
             consumed.push(branch)
+            submittedHistory.push(input.context)
             events.push({
               type: 'message-projection',
               projection: {
@@ -281,5 +291,93 @@ describe('durable delivery native branch admission', () => {
     expect(claudeUsed).toEqual(['rebound:'])
     expect(messages.getSessionMessage('rebound', delivery.id).delivery?.status).toBe('delivering')
     await runtime.closeSession('rebound')
+  })
+
+  it('switches an existing Claude session to Durable and includes the old branch in the next turn', async () => {
+    dbh.db
+      .insert(agentTable)
+      .values({ id: 'claude', type: 'claude-code', name: 'Claude', instructions: '', model: modelId, orderKey: 'a1' })
+      .run()
+    dbh.db.update(agentSessionTable).set({ agentId: 'claude' }).where(eq(agentSessionTable.id, 'target')).run()
+    const oldContext = prepareClaudeBranch('target', '/tmp/claude', 'claude-thread')
+    const oldUser = messages.saveMessage({
+      sessionId: 'target',
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Remember the old order' }] } }
+    })
+    const oldReply = messages.saveMessage({
+      sessionId: 'target',
+      runtimeResumeToken: 'claude-thread',
+      runtimeAnchor: {
+        checkpoint: {
+          runtime: 'claude-code',
+          runtimeSessionId: 'claude-thread',
+          messageUuid: '27dfc8ae-8680-4efa-96b0-04f8e8996214',
+          configDir: '/tmp/claude'
+        }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Order is alpha-42' }] } }
+    })
+    runtimeDriverRegistry.register({
+      type: 'claude-code',
+      validateSession: async () => {},
+      isForkCheckpoint: (checkpoint) => ClaudeForkCheckpointSchema.safeParse(checkpoint).success,
+      fork: async () => {
+        throw new Error('Old thread must not fork')
+      },
+      connect: async () => {
+        const events = new AsyncEventQueue<AgentRuntimeEvent>()
+        return {
+          events,
+          contextId: oldContext.id,
+          reconcile: async () => 'current' as const,
+          send: () => {
+            throw new Error('Old thread must not receive the new turn')
+          },
+          close: async () => {
+            closed.push('claude-thread')
+            events.close()
+          }
+        }
+      }
+    })
+    await runtime['ensureSessionConnection']('target')
+    MockApplicationUtils.setService('AgentLifecycleService', new AgentLifecycleService())
+    MockApplicationUtils.setService('ClaudeCodeWarmQueryManager', { close: async () => {} })
+    const patch = (agentId: string) =>
+      agentSessionHandlers['/agent-sessions/:sessionId'].PATCH({
+        params: { sessionId: 'target' },
+        body: { agentId }
+      })
+    await expect(patch('agent')).resolves.toMatchObject({ id: 'target', agentId: 'agent' })
+    expect(closed).toContain('claude-thread')
+
+    messages.acceptSessionDelivery({
+      senderAgentId: 'agent',
+      senderSessionId: 'source',
+      receiverSessionId: 'target',
+      content: 'What was the order?'
+    })
+    const delivery = new AgentSessionDeliveryService()
+    delivery.kick('target')
+    await delivery.drainSessionQueues(['target'])
+    expect(await completion).toBe('history:missing-history')
+    expect(JSON.stringify(submittedHistory[0])).toContain('Order is alpha-42')
+
+    await expect(patch('claude')).rejects.toMatchObject({ code: 'RESOURCE_LOCKED' })
+    const actions = readHistoryActions('target', [oldUser.id, oldReply.id])
+    expect(actions.get(oldUser.id)?.edit).toBe('invalid_target')
+    runtimeDriverRegistry.register({
+      ...runtimeDriverRegistry.getAgentSessionDriver('pi-durable')!,
+      type: 'pi-durable',
+      isForkCheckpoint: (checkpoint) => DurableForkCheckpointSchema.safeParse(checkpoint).success,
+      fork: async () => {
+        throw new Error('Old thread must not fork')
+      }
+    })
+    const oldActions = readHistoryActions('target', [oldReply.id])
+    expect(oldActions.get(oldReply.id)?.fork).toBe('legacy_history')
+    await expect(new AgentSessionForkOperations().fork('target', oldReply.id)).rejects.toMatchObject({
+      reason: 'legacy_history'
+    })
   })
 })

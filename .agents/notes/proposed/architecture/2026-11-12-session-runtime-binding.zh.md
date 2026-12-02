@@ -23,6 +23,14 @@ Status: proposed
 
 在发送（`AgentChatContextProvider`）、运行时连接/命令/目标/斜杠命令（`AgentSessionRuntimeService`）、fork 与编辑重发（`AgentSessionForkOperations`）、技能命令展开（`skillCommands`）以及诊断日志读取（`doctorIncident`）中统一采用该规则。同时在 `AgentSessionService` 的读模型中派生可选字段 `AgentSessionEntity.runtimeType`（不新增数据库列），使渲染层的运行时判断（Claude Code 二进制门控、模型过滤、默认斜杠命令）优先遵循分支运行时而非 `agent.type`。乐观并发校验仍独立比对 Agent 记录自身的 `type`，不与执行路由混用。
 
+用户将 Session 改绑到不同运行时的 Agent 后，下一轮必须用目标 Agent 的运行时执行。保留 Session ID 和消息树，目标运行时新建原生上下文，并通过 `referenceHistory` 读取当前分支上适用的历史消息。既有原生线程 ID 和 checkpoint 仍归各自的原后端。改绑时保持 Agent 与执行绑定一致，避免并发发送在切换后进入旧连接。
+
+本提案覆盖 Claude Code 与 Pi Durable 之间的改绑。涉及 Local CLI Agent 时，仍沿用有消息的 Session 禁止改绑的限制。
+
+每次切换运行时时，会话中已有的轮次转为参考历史，仍可查看，也可供后续轮次参考。切换后由目标运行时产生的合格轮次支持原生分叉和编辑重发。切回曾使用的运行时也会创建新的原生上下文，沿用同一条历史规则。
+
+改绑时在数据库中解除旧执行绑定对存储的占用。符合条件的存储由定期孤儿清理任务回收。仍被其他绑定或活跃连接引用的 Claude Code 记录会保留。只要还有上下文需要原生存储、运行时仍持有存储或有任务待恢复，Pi Durable 数据库就会保留。
+
 ### 2. 将旧版 `pi`（及退场 `dsh`）迁移至 `pi-durable`
 
 升级 `RetiredAgentRuntimeSeeder`（版本 `2`），在常规读取前通过单次同步 `BEGIN IMMEDIATE` 事务完成迁移：
@@ -55,6 +63,9 @@ Status: proposed
 - AC2 — 在有数据的 SQLite 库上运行 `RetiredAgentRuntimeSeeder` v2 会将 `pi` 与 `dsh` Agent（含软删除行）升级为 `pi-durable`，保持 `claude-code` 与 `local` 不变，解除 `pi` 分支锚点且不删除历史上下文/后端行或不改写 `locator.kind`，并幂等清理过时的迁移/导入初始化状态。（verification: implementer，真实 SQLite seeder 与迁移测试）
 - AC3 — 迁移后的 `pi` 会话保持可读，旧 `pi` checkpoint 不会冒充 Durable checkpoint，并在新 `pi-durable` 上下文中通过 `referenceHistory` 注入历史前缀继续对话（包含备份恢复后遇到仍挂载的退场 `pi` 上下文的场景）。（verification: implementer，真实 SQLite `durableContext` 与 `sessionHistory` 测试）
 - AC4 — `packages/agent-runtime-pi`、`src/main/ai/runtime/pi`、`AGENT_TYPES` 中的 `'pi'` 以及未使用的 `AgentRuntimeOption.tsx` 均已移除；`pi-durable`、`claude-code`、`local` 驱动、提示词预览、会话导入以及校验/lint/typecheck 工具链全部通过。（verification: implementer，针对性 Vitest、`typecheck`、局部 lint 与文档检查）
+- AC5 — Session 在 Claude Code 与 Pi Durable 之间改绑后，保留原会话及消息。下一轮由目标运行时执行，并读入所选分支的历史。即使旧运行时的连接已打开，切换后它也不会接收新轮次。（verification: implementer，SQLite 集成测试及 Electron）
+- AC6 — 切换运行时后，旧轮次仍可查看，原生分叉和编辑重发会被拒绝。新产生的合格轮次支持这两项操作，切回曾使用的运行时也遵循同一规则。（verification: implementer，SQLite 集成测试）
+- AC7 — 改绑后旧原生文件仍在磁盘上。定期孤儿清理任务可回收已经无人引用的 Claude Code 记录和 Pi Durable 数据库，并保留消息历史、活跃连接以及其他 Session 或 fork 仍需使用的存储。（verification: implementer，SQLite 与临时文件系统集成测试）
 
 ## Risks
 

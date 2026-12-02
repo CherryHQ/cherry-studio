@@ -23,6 +23,14 @@ Do not add a `runtime_type` column to `agent_session`. Existing `agent_session_c
 
 Apply this rule consistently across dispatch (`AgentChatContextProvider`), runtime connection/commands/goals/slash commands (`AgentSessionRuntimeService`), fork and edit-and-resend (`AgentSessionForkOperations`), skill command expansion (`skillCommands`), and diagnostic transcripts (`doctorIncident`). Expose the derived live branch runtime as an optional read-model field (`AgentSessionEntity.runtimeType`, no database column) from `AgentSessionService` so renderer runtime gating (Claude Code binary checks, model filtering, slash command defaults) prefers the branch runtime over `agent.type`. Keep optimistic concurrency checks comparing against the Agent row's own `type` separately from execution routing.
 
+When the user reassigns a Session to an Agent with a different runtime, the next turn must execute on the target Agent's runtime. The Session ID and message tree carry forward. The target runtime starts a fresh native context and receives the selected branch's applicable message history via `referenceHistory`. Existing native thread IDs and checkpoints still belong to their original backends. The reassignment keeps the Agent and execution binding consistent, so a concurrent send cannot enter an old connection after the switch.
+
+This proposal covers reassignment between Claude Code and Pi Durable. Local CLI Agents retain the existing restriction on reassigning Sessions with messages.
+
+Turns already in the Session at a runtime switch become reference history. They remain visible and contribute context to future turns. Native fork and edit-and-resend are available on eligible turns created by the target runtime after the switch. Switching back starts another native context with the same history rule.
+
+Reassignment releases the old execution bindings' storage claims in the database. The scheduled orphan sweep reclaims eligible storage. It preserves a Claude Code transcript while any other binding or open connection claims it. It keeps a Pi Durable store while any context still needs native access or its runtime still owns it or has work to recover.
+
 ### 2. Migrate legacy `pi` (and retired `dsh`) to `pi-durable`
 
 Upgrade `RetiredAgentRuntimeSeeder` (version `2`) to run one synchronous `BEGIN IMMEDIATE` transaction before normal reads:
@@ -55,6 +63,9 @@ Keep `{ version: 1, kind: 'pi' }` in `AgentRuntimeLocator` and `AgentSessionCont
 - AC2 — Running `RetiredAgentRuntimeSeeder` v2 on a populated SQLite database upgrades `pi` and `dsh` Agents (including soft-deleted rows) to `pi-durable`, leaves `claude-code` and `local` Agents untouched, detaches `pi` branch anchors without deleting historical context/backend rows or mutating `locator.kind`, and clears obsolete migration/import initialization state idempotently. (verification: implementer, real SQLite seeder and migration tests)
 - AC3 — Migrated `pi` sessions remain readable, do not allow legacy `pi` checkpoints to impersonate Durable checkpoints, and continue cleanly on a fresh `pi-durable` context with prior product history injected via `referenceHistory` (including when an unmigrated attached `pi` context is encountered after backup restore). (verification: implementer, real SQLite `durableContext` and `sessionHistory` tests)
 - AC4 — `packages/agent-runtime-pi`, `src/main/ai/runtime/pi`, `'pi'` in `AGENT_TYPES`, and unused `AgentRuntimeOption.tsx` are removed; `pi-durable`, `claude-code`, and `local` drivers, prompt preview, conversation import, and validation/lint/typecheck tooling remain green. (verification: implementer, targeted Vitest, `typecheck`, scoped lint, and docs checks)
+- AC5 — Reassigning a Session between Claude Code and Pi Durable preserves the Session and messages. The next turn runs on the target runtime and receives history from the selected branch. The originally assigned runtime does not accept new turns after the switch, even when its connection was already open. (verification: implementer, SQLite integration tests and Electron)
+- AC6 — After a runtime switch, earlier turns remain readable and reject native fork and edit-and-resend. Eligible new turns support both operations, including after switching back to a previously used runtime. (verification: implementer, SQLite integration tests)
+- AC7 — Reassignment leaves the old native files on disk. The scheduled orphan sweep can reclaim unclaimed Claude Code transcripts and unreferenced Pi Durable stores without removing message history, live connections, or storage still needed by another Session or fork. (verification: implementer, SQLite and temporary filesystem integration tests)
 
 ## Risks
 

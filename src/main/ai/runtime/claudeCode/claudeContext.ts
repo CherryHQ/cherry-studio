@@ -48,7 +48,8 @@ export function reserveClaudeBranchTx(
   sessionId: string,
   anchor: string,
   nativeId: string,
-  sourceBackendId?: string
+  sourceBackendId?: string,
+  referenceHistory?: true
 ) {
   const backendId = contexts.branchTx(tx, sessionId, anchor)?.backendId ?? sourceBackendId
   if (!backendId || contexts.backendTx(tx, backendId).locator.kind !== 'claude-code')
@@ -57,6 +58,7 @@ export function reserveClaudeBranchTx(
     sessionId,
     backendId,
     anchorMessageId: anchor,
-    nativeThreadId: nativeId
+    nativeThreadId: nativeId,
+    ...(referenceHistory && { checkpointMapping: { referenceHistory } })
   })
 }

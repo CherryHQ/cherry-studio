@@ -89,6 +89,7 @@ export const agentSessionMessageTable = sqliteTable(
 )
 
 export type AgentSessionMessageStoredData = Omit<MessageData, 'parts'> & {
+  runtimeHistoryOnly?: true
   runtimeAnchor?: unknown
   nativeSessionId?: string
   deliveryReplyAnchor?: string

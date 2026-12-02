@@ -428,7 +428,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       const persisted = await runtime.editSession(
         validated.sessionId,
         req.editTarget,
-        (tx, nativeSessionId, nativeContextId, sourceBackendId) => {
+        (tx, nativeSessionId, nativeContextId, sourceBackendId, referenceHistory) => {
           validated.parentMessageId = getAgentSessionHead(tx, validated.sessionId)!
           const result = this.persistDispatchTx(
             tx,
@@ -442,9 +442,23 @@ export class AgentChatContextProvider implements ChatContextProvider {
             'edit'
           )
           if (validated.agentType === 'claude-code')
-            reserveClaudeBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId, sourceBackendId)
+            reserveClaudeBranchTx(
+              tx,
+              validated.sessionId,
+              validated.userMessageId,
+              nativeSessionId,
+              sourceBackendId,
+              referenceHistory
+            )
           else if (validated.agentType === 'pi-durable')
-            reserveDurableBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId, nativeContextId)
+            reserveDurableBranchTx(
+              tx,
+              validated.sessionId,
+              validated.userMessageId,
+              nativeSessionId,
+              nativeContextId,
+              referenceHistory
+            )
           if (validated.agentType !== 'pi-durable' || nativeContextId)
             agentSessionMessageService.setEditRuntimeTx(
               tx,

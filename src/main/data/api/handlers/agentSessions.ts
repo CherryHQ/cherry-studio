@@ -8,6 +8,7 @@
  * session relation.
  */
 
+import { application } from '@application'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { toDataApiError } from '@shared/data/api/errors'
 import { OrderBatchRequestSchema, OrderRequestSchema } from '@shared/data/api/schemas/_endpointHelpers'
@@ -54,9 +55,14 @@ export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
 
     PATCH: async ({ params, body }) => {
       // Mutations scope like reads: background sessions are not addressable here.
-      agentSessionService.getConversationById(params.sessionId)
+      const session = agentSessionService.getConversationById(params.sessionId)
       const parsed = UpdateAgentSessionSchema.safeParse(body)
       if (!parsed.success) throw toDataApiError(parsed.error)
+      if (parsed.data.agentId && parsed.data.agentId !== session.agentId)
+        return application.get('AgentLifecycleService').reassignSession(params.sessionId, {
+          ...parsed.data,
+          agentId: parsed.data.agentId
+        })
       return agentSessionService.update(params.sessionId, parsed.data)
     }
   },

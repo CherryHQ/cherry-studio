@@ -1,3 +1,5 @@
+import { lstat } from 'node:fs/promises'
+
 import type { Cursor, Storage } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
@@ -15,7 +17,13 @@ import { SequencerByKey } from '@shared/utils/async'
 
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import { AgentSessionForkError, type RuntimeForkInput } from '../fork'
-import { type AgentRuntimeConnectInput, type AgentSessionRuntimeDriver, unavailableNativeContext } from '../types'
+import { reclaimStale } from '../orphanSessionReclaim'
+import {
+  type AgentRuntimeConnectInput,
+  type AgentSessionRuntimeDriver,
+  type OrphanSessionReclaimOptions,
+  unavailableNativeContext
+} from '../types'
 import { DurableBackend, type DurableRoot } from './DurableBackend'
 import { prepareDurableBranch } from './durableContext'
 import { forkDurable } from './durableFork'
@@ -50,6 +58,51 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   }
 
   private readonly operations = new SequencerByKey<string>()
+
+  async reclaimOrphanSessions(
+    _keptResumeTokens: ReadonlySet<string>,
+    options: OrphanSessionReclaimOptions
+  ): Promise<{ removed: string[] }> {
+    const removed: string[] = []
+    for (const { id } of contexts.reclaimableDurableBackends()) {
+      try {
+        await this.operations.queue(id, async () => {
+          if (this.backends.has(id) || !contexts.reclaimableDurableBackends(id).length) return
+          const backend = contexts.backend(id)
+          if (backend.locator.kind !== 'pi-durable') return
+          const file = application.getPath('feature.agents.durable.stores', backend.locator.fileName)
+          const statFiles = () =>
+            Promise.all(
+              ['', '-wal', '-shm', '-journal'].map((suffix) =>
+                lstat(file + suffix).catch((error: NodeJS.ErrnoException) => {
+                  if (error.code !== 'ENOENT') throw error
+                })
+              )
+            )
+          const [store, ...sidecars] = await statFiles()
+          // A leftover journal needs recovery before the store can be removed as one file.
+          if (!store?.isFile() || sidecars.some(Boolean) || options.now - store.mtimeMs <= options.freshnessGateMs)
+            return
+          const { BACKGROUND_CONTEXT } = await import('@earendil-works/chord/context')
+          const storage = await openDurableStorage(backend, 'immutable')
+          await storage.close(BACKGROUND_CONTEXT)
+          const [current, ...currentSidecars] = await statFiles()
+          if (
+            !current?.isFile() ||
+            current.dev !== store.dev ||
+            current.ino !== store.ino ||
+            currentSidecars.some(Boolean) ||
+            !contexts.reclaimableDurableBackends(id).length
+          )
+            return
+          if (await reclaimStale(file, options)) removed.push(file)
+        })
+      } catch (error) {
+        logger.warn('Durable store orphan cleanup retained for retry', { backendId: id, error })
+      }
+    }
+    return { removed }
+  }
 
   private slot(id: string): Slot {
     return this.backends.get(id) ?? { connections: new Map() }

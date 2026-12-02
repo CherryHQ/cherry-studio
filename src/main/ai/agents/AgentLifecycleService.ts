@@ -2,6 +2,7 @@ import { application } from '@application'
 import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
+import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
@@ -15,7 +16,8 @@ import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type {
   ReusableAgentSessionPlaceholdersResponse,
-  ReuseOrCreateAgentSessionDto
+  ReuseOrCreateAgentSessionDto,
+  UpdateAgentSessionDto
 } from '@shared/data/api/schemas/agentSessions'
 import { KeyedMutex } from '@shared/utils/async'
 
@@ -191,6 +193,34 @@ export class AgentLifecycleService extends BaseService {
   deleteActiveSessionsPermanently(ids: string[]) {
     return this.runOperation('delete-active-sessions:' + ids.join(','), () =>
       this.deleteSessionsInternal([...new Set(ids)], true, 'active')
+    )
+  }
+
+  reassignSession(id: string, patch: UpdateAgentSessionDto & { agentId: string }) {
+    return this.runOperation('reassign-session:' + id, () =>
+      this.withSessionLocks([id], async () => {
+        const session = agentSessionService.getConversationById(id)
+        const target = agentService.getAgent(patch.agentId)
+        const previousRuntime =
+          session.runtimeType ?? (session.agentId ? agentService.getAgent(session.agentId)?.type : undefined)
+        if (target && session.agentId !== target.id && previousRuntime && previousRuntime !== target.type) {
+          const runtime = application.get('AgentSessionRuntimeService')
+          try {
+            this.assertSessionsSettled([id])
+            runtime.assertSessionEditable(id)
+            await runtime.closeSessionForArchive(id)
+            runtime.assertSessionEditable(id)
+          } catch (error) {
+            if (
+              error instanceof AgentSessionArchiveBusyError ||
+              (error instanceof AgentSessionEditError && error.reason === 'busy')
+            )
+              throw DataApiErrorFactory.resourceLocked('Session', id, 'active runtime')
+            throw error
+          }
+        }
+        return agentSessionService.update(id, patch)
+      })
     )
   }
 

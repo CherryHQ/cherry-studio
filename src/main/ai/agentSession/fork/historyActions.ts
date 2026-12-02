@@ -28,7 +28,7 @@ export function inspectForkBoundary(
   if (!driver) return { reason: 'unsupported_checkpoint' }
   if (!driver.isForkCheckpoint) return { reason: 'runtime_unsupported' }
   if (boundary.role !== 'assistant' || boundary.status !== 'success') return { reason: 'not_turn_boundary' }
-  if (boundary.anchor == null) return { reason: 'legacy_history' }
+  if (boundary.runtimeHistoryOnly || boundary.anchor == null) return { reason: 'legacy_history' }
   const anchor = RuntimeForkAnchorSchema.safeParse(boundary.anchor)
   if (
     !anchor.success ||
@@ -47,7 +47,9 @@ export function getEditFailure(
   if (driver && !driver.isForkCheckpoint) return 'runtime_unsupported'
   if (edit.kind !== 'ready' || !driver || !edit.boundary) return 'checkpoint_unsupported'
   const boundary = edit.boundary
-  return boundary.role === 'root' || inspectForkBoundary(driver, boundary).reason === null
+  return boundary.role === 'root' ||
+    boundary.runtimeHistoryOnly ||
+    inspectForkBoundary(driver, boundary).reason === null
     ? null
     : 'checkpoint_unsupported'
 }

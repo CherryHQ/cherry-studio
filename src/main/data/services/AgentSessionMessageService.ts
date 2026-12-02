@@ -220,7 +220,7 @@ function agentSessionMessageEntityJsonBytes(): SQL<number> {
     'sessionId', ${sessionMessagesTable.sessionId},
     'role', ${sessionMessagesTable.role},
     'data', json_set(
-      json_remove(json(${sessionMessagesTable.data}), '$.runtimeAnchor', '$.nativeSessionId', '$.deliveryReplyAnchor', '$.locallyHandled', '$.nativePlaced'),
+      json_remove(json(${sessionMessagesTable.data}), '$.runtimeAnchor', '$.runtimeHistoryOnly', '$.nativeSessionId', '$.deliveryReplyAnchor', '$.locallyHandled', '$.nativePlaced'),
       '$.parts',
       json((
         select json_group_array(json(ordered.payload)) from (
@@ -474,6 +474,7 @@ function terminalResultData(
 
 function publicMessageData(data: AgentSessionMessageData): AgentSessionMessageEntity['data'] {
   const result = { ...data }
+  delete result.runtimeHistoryOnly
   delete result.runtimeAnchor
   delete result.nativeSessionId
   delete result.deliveryReplyAnchor
@@ -1519,9 +1520,7 @@ export class AgentSessionMessageService {
       snapshot.plan.prefixIds.map((id) => byId.get(id)!)
     )
     const previous = prefix.find((row) => row.id === snapshot.plan.resolution.boundary?.id)
-    const boundary = previous
-      ? { id: previous.id, role: previous.role, status: previous.status, anchor: previous.data.runtimeAnchor }
-      : snapshot.plan.resolution.boundary
+    const boundary = snapshot.plan.resolution.boundary
     return {
       session: snapshot.session,
       workspace: snapshot.workspace,
@@ -1529,7 +1528,7 @@ export class AgentSessionMessageService {
       version: snapshot.version,
       plan: { ...snapshot.plan, [editVersion]: snapshot.version },
       prefix,
-      boundary
+      boundary: previous && boundary ? { ...boundary, anchor: previous.data.runtimeAnchor } : boundary
     }
   }
 
@@ -1658,12 +1657,49 @@ export class AgentSessionMessageService {
         id: sessionMessagesTable.id,
         parentId: sessionMessagesTable.parentId,
         runtimeResumeToken: sessionMessagesTable.runtimeResumeToken,
-        nativeSessionId: sql<string | null>`json_extract(${sessionMessagesTable.data}, '$.nativeSessionId')`
+        nativeSessionId: sql<string | null>`json_extract(${sessionMessagesTable.data}, '$.nativeSessionId')`,
+        runtimeHistoryOnly: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.runtimeHistoryOnly')`
       })
       .from(sessionMessagesTable)
       .where(inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head)))
       .all()
-    return orderAgentSessionPath(rows, head)
+    return orderAgentSessionPath(rows, head).filter((row) => !row.runtimeHistoryOnly)
+  }
+
+  detachRuntimeHistoryTx(tx: DbOrTx, sessionId: string): void {
+    const scope = eq(sessionMessagesTable.sessionId, sessionId)
+    const unsettled = tx
+      .select({ id: sessionMessagesTable.id })
+      .from(sessionMessagesTable)
+      .where(
+        or(
+          and(
+            scope,
+            or(
+              eq(sessionMessagesTable.status, 'pending'),
+              inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering']),
+              sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') = 1`
+            )
+          ),
+          and(
+            eq(sessionMessagesTable.deliverySenderSessionId, sessionId),
+            inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
+          )
+        )
+      )
+      .get()
+    if (unsettled) throw DataApiErrorFactory.resourceLocked('Session', sessionId, 'unfinished runtime input')
+    agentSessionContextService.detachSessionBranchesTx(tx, sessionId)
+    tx.update(sessionMessagesTable)
+      .set({ data: sql`json_set(${sessionMessagesTable.data}, '$.runtimeHistoryOnly', json('true'))` })
+      .where(
+        and(
+          scope,
+          sql`${sessionMessagesTable.role} != 'root'`,
+          sql`json_extract(${sessionMessagesTable.data}, '$.runtimeHistoryOnly') IS NULL`
+        )
+      )
+      .run()
   }
 
   getNativeSessionId(sessionId: string, messageId?: string): string | undefined {
@@ -2568,6 +2604,7 @@ export class AgentSessionMessageService {
       // PATCH callers send partial data (usually just parts); shallow-merge so
       // omitted keys like main-authoritative turnOptions survive the update.
       const mergedData: AgentSessionMessageData = publicMessageData({ ...existing.data, ...dto.data })
+      if (existing.data.runtimeHistoryOnly) mergedData.runtimeHistoryOnly = true
       delete mergedData.localTurnUsage
       if (existing.data.localTurnUsage) mergedData.localTurnUsage = existing.data.localTurnUsage
       delete mergedData.localSessionCost
@@ -2960,26 +2997,31 @@ export class AgentSessionMessageService {
     return null
   }
 
-  /**
-   * Every resume token still claimed by a session row — the keep-set for the
-   * agent orphan sweep. Trashed sessions are included (their message rows
-   * survive), so a trashed session's runtime state is only reclaimed once the
-   * session is purged and the FK cascade drops its tokens.
-   */
+  /** Native storage claims for the orphan sweep, including restorable trashed sessions. */
   listAllRuntimeResumeTokens(): Set<string> {
     const rows = application
       .get('DbService')
       .getDb()
       .selectDistinct({ runtimeResumeToken: sessionMessagesTable.runtimeResumeToken })
       .from(sessionMessagesTable)
-      .where(isNotNull(sessionMessagesTable.runtimeResumeToken))
+      .where(
+        and(
+          isNotNull(sessionMessagesTable.runtimeResumeToken),
+          sql`json_extract(${sessionMessagesTable.data}, '$.runtimeHistoryOnly') is not 1`
+        )
+      )
       .all()
     const bindings = application
       .get('DbService')
       .getDb()
       .select({ nativeThreadId: agentSessionContextTable.nativeThreadId })
       .from(agentSessionContextTable)
-      .where(isNotNull(agentSessionContextTable.nativeThreadId))
+      .where(
+        and(
+          isNotNull(agentSessionContextTable.nativeThreadId),
+          sql`json_extract(${agentSessionContextTable.checkpointMapping}, '$.runtimeHistoryOnly') is not 1`
+        )
+      )
       .all()
     return new Set([
       ...rows.flatMap((row) => (row.runtimeResumeToken ? [row.runtimeResumeToken] : [])),
@@ -3028,7 +3070,11 @@ export class AgentSessionMessageService {
         })
         .from(sessionMessagesTable)
         .where(
-          and(inArray(sessionMessagesTable.sessionId, idChunk), isNotNull(sessionMessagesTable.runtimeResumeToken))
+          and(
+            inArray(sessionMessagesTable.sessionId, idChunk),
+            isNotNull(sessionMessagesTable.runtimeResumeToken),
+            sql`json_extract(${sessionMessagesTable.data}, '$.runtimeHistoryOnly') is not 1`
+          )
         )
         .all()
       for (const row of rows) collect(row.sessionId, row.runtimeResumeToken)
@@ -3038,7 +3084,12 @@ export class AgentSessionMessageService {
           nativeThreadId: agentSessionContextTable.nativeThreadId
         })
         .from(agentSessionContextTable)
-        .where(inArray(agentSessionContextTable.sessionId, idChunk))
+        .where(
+          and(
+            inArray(agentSessionContextTable.sessionId, idChunk),
+            sql`json_extract(${agentSessionContextTable.checkpointMapping}, '$.runtimeHistoryOnly') is not 1`
+          )
+        )
         .all()
       for (const binding of bindings) {
         collect(binding.sessionId, binding.nativeThreadId)
@@ -3108,6 +3159,7 @@ export class AgentSessionMessageService {
     if (params.deliveryReplyAnchor) data.deliveryReplyAnchor = params.deliveryReplyAnchor
 
     if (existingRow) {
+      if (existingRow.data.runtimeHistoryOnly) data.runtimeHistoryOnly = true
       if (existingRow.data.deliveryReplyAnchor) data.deliveryReplyAnchor = existingRow.data.deliveryReplyAnchor
       if (existingRow.data.nativeSessionId) data.nativeSessionId = existingRow.data.nativeSessionId
       if (existingRow.data.nativePlaced) data.nativePlaced = true

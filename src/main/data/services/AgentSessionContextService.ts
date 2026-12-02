@@ -50,6 +50,7 @@ class AgentSessionContextService {
         and(
           eq(contexts.sessionId, sessionId),
           isNull(contexts.parentContextId),
+          isNotNull(contexts.anchorMessageId),
           sql`json_extract(${backends.locator}, '$.kind') = 'claude-code'`
         )
       )
@@ -133,6 +134,31 @@ class AgentSessionContextService {
       .select()
       .from(backends)
       .where(sql`${backends.needsRecoveryCheck} = 1`)
+      .all()
+  }
+
+  reclaimableDurableBackends(backendId?: string): { id: string }[] {
+    return application
+      .get('DbService')
+      .getDb()
+      .select({ id: backends.id })
+      .from(backends)
+      .where(
+        and(
+          backendId ? eq(backends.id, backendId) : undefined,
+          eq(backends.state, 'bound'),
+          eq(backends.needsRecoveryCheck, false),
+          sql`json_extract(${backends.locator}, '$.kind') = 'pi-durable'`,
+          sql`not exists (
+            select 1 from ${contexts}
+            where ${contexts.backendId} = ${backends.id}
+              and (
+                ${contexts.anchorMessageId} is not null
+                or json_extract(${contexts.checkpointMapping}, '$.runtimeHistoryOnly') is not 1
+              )
+          )`
+        )
+      )
       .all()
   }
 
@@ -330,6 +356,8 @@ class AgentSessionContextService {
           .get()
       : undefined
     if (existing) {
+      if (existing.checkpointMapping?.runtimeHistoryOnly)
+        throw new Error('Historical native context cannot be attached')
       if (existing.anchorMessageId && existing.anchorMessageId !== binding.anchorMessageId)
         throw new Error('Native context already belongs to another branch')
       return tx.update(contexts).set(binding).where(eq(contexts.id, existing.id)).returning().get()
@@ -380,6 +408,17 @@ class AgentSessionContextService {
   /** Detach a retired-runtime branch anchor while keeping its historical native thread identity intact. */
   detachRetiredBranchTx(tx: DbOrTx, contextId: string): void {
     tx.update(contexts).set({ anchorMessageId: null, updatedAt: Date.now() }).where(eq(contexts.id, contextId)).run()
+  }
+
+  detachSessionBranchesTx(tx: DbOrTx, sessionId: string): void {
+    tx.update(contexts)
+      .set({
+        anchorMessageId: null,
+        checkpointMapping: sql`json_set(coalesce(${contexts.checkpointMapping}, '{}'), '$.runtimeHistoryOnly', json('true'))`,
+        updatedAt: Date.now()
+      })
+      .where(and(eq(contexts.sessionId, sessionId), isNull(contexts.parentContextId)))
+      .run()
   }
 
   rebuildFileBranch(context: AgentSessionContextRow): AgentSessionContextRow {

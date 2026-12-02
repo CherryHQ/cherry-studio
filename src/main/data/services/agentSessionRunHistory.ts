@@ -58,7 +58,9 @@ function orderAgentSessionRuns<T extends HistoryRow>(rows: readonly T[]): T[] {
 
 const planIdentity: unique symbol = Symbol('agent-session-history-plan')
 
-export type RunHistoryBoundary = Readonly<Pick<AgentSessionMessageRow, 'id' | 'role' | 'status'> & { anchor: unknown }>
+export type RunHistoryBoundary = Readonly<
+  Pick<AgentSessionMessageRow, 'id' | 'role' | 'status'> & { anchor: unknown; runtimeHistoryOnly?: true }
+>
 
 export type RunEditResolution =
   | { kind: 'invalid' | 'steer' | 'unplaced' }
@@ -79,7 +81,13 @@ interface RunForkPlan {
 }
 
 function boundary(row: AgentSessionMessageRow): RunHistoryBoundary {
-  return { id: row.id, role: row.role, status: row.status, anchor: row.data.runtimeAnchor }
+  return {
+    id: row.id,
+    role: row.role,
+    status: row.status,
+    anchor: row.data.runtimeAnchor,
+    ...(row.data.runtimeHistoryOnly && { runtimeHistoryOnly: true })
+  }
 }
 
 class AgentSessionRunHistory {
@@ -98,13 +106,14 @@ class AgentSessionRunHistory {
       const predecessor =
         previous?.role === 'user' && previous.replyId ? (this.byId.get(previous.replyId) ?? previous) : previous
       if (row.role === 'user') {
-        const kind = row.delivery
-          ? 'invalid'
-          : this.unplaced.has(row.id)
-            ? 'unplaced'
-            : row.replyId && (firstInputs.has(row.replyId) || row.replyId === predecessor?.id)
-              ? 'steer'
-              : 'ready'
+        const kind =
+          row.delivery || row.data.runtimeHistoryOnly
+            ? 'invalid'
+            : this.unplaced.has(row.id)
+              ? 'unplaced'
+              : row.replyId && (firstInputs.has(row.replyId) || row.replyId === predecessor?.id)
+                ? 'steer'
+                : 'ready'
         this.edits.set(
           row.id,
           kind === 'ready'

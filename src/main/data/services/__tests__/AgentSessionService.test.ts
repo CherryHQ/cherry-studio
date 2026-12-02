@@ -1510,6 +1510,49 @@ describe('AgentSessionService', () => {
     expect(agentSessionService.getById(retiredSession.id).runtimeType).toBeUndefined()
   })
 
+  it('switches the runtime on reassignment without reusing the previous native thread', async () => {
+    const session = await createSession('Switch execution engine')
+    await dbh.db.insert(agentTable).values({
+      id: 'agent-durable-target',
+      type: 'pi-durable',
+      name: 'Durable target',
+      instructions: '',
+      orderKey: 'a1'
+    })
+    const rootId = seedSessionRoot(dbh.db, session.id)
+    const backend = agentSessionContextService.ensureBackendTx(
+      dbh.db,
+      { version: 1, kind: 'claude-code', configDir: '/tmp/claude' },
+      'bound'
+    )
+    const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: session.id,
+      backendId: backend.id,
+      anchorMessageId: rootId,
+      nativeThreadId: 'claude-thread',
+      bindingState: 'bound'
+    })
+    const reply = agentSessionMessageService.saveMessage({
+      sessionId: session.id,
+      parentId: rootId,
+      runtimeResumeToken: 'claude-thread',
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Old history' }] } }
+    })
+    agentSessionContextService.saveClaudeCodeReplay(session.id, [['old-tool', null]])
+    expect(agentSessionContextService.readClaudeCodeReplay(session.id)).toEqual({ 'old-tool': null })
+
+    const updated = agentSessionService.update(session.id, { agentId: 'agent-durable-target' })
+
+    expect(updated.id).toBe(session.id)
+    expect(agentSessionContextService.resolveRuntimeType(session.id, 'pi-durable', reply.id)).toBe('pi-durable')
+    expect(agentSessionMessageService.getLastRuntimeResumeToken(session.id)).toBeNull()
+    expect(agentSessionMessageService.getSessionMessage(session.id, reply.id).data.parts).toEqual([
+      { type: 'text', text: 'Old history' }
+    ])
+    expect(agentSessionContextService.context(context.id).nativeThreadId).toBe('claude-thread')
+    expect(agentSessionContextService.readClaudeCodeReplay(session.id)).toBeUndefined()
+  })
+
   it('keeps an orphan session override when the new agent is not Pi (inv_d8d804d915e34926)', async () => {
     // Claude Code serves the runtimes' full model surface: an inherited
     // override survives orphan recovery onto another Claude Code agent.

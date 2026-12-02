@@ -23,6 +23,11 @@ sources:
 
 Claude Code and Pi Durable support **Fork** on successful assistant messages with valid native checkpoints. Legacy replies without a native checkpoint remain ineligible; the operation never rebuilds native history from product messages.
 
+After a cross-runtime Agent reassignment, earlier turns stay visible as reference
+history. They cannot be native fork or edit targets, even when the user switches
+back to the original runtime. A fork at a new native checkpoint includes that
+earlier product history alongside the forked native segment.
+
 Local Agents do not implement native forks: **Edit and resend** is hidden, and **Fork** is disabled with an explanation. Backend requests report unsupported runtime capability separately from missing or incompatible checkpoints.
 The operation creates an independent Agent session containing the visible
 history through the selected turn and a native runtime resume reference.
@@ -75,7 +80,9 @@ that binding and do not overwrite the original prefix rows.
 
 For the first input, an empty prefix records a fresh intended native identity;
 Pi creates that context on dispatch. A nonempty prefix requires a valid native
-checkpoint from the preceding Run in execution order. In-Run steer inputs remain
+checkpoint from the preceding Run in execution order. The first input after a
+runtime switch uses a fresh context initialized with the reference history.
+In-Run steer inputs remain
 ineligible for editing. Editing is rejected while the session has unsettled work,
 including outgoing cross-session deliveries. Inputs accepted inside a Run cannot use its final
 checkpoint as their preceding edit boundary. Failed preparation or publication preserves the original tree.

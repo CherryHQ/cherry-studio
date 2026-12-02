@@ -18,6 +18,7 @@ export interface ClaudeCodeReplayState {
 export type ClaudeCodeReplayEntry = ClaudeCodeReplayState | 'ambiguous' | null
 
 export interface AgentSessionCheckpoints {
+  runtimeHistoryOnly?: true
   referenceHistory?: true
   fork?: Record<string, unknown>
   claudeCodeReplay?: Record<string, ClaudeCodeReplayEntry>

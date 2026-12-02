@@ -76,7 +76,13 @@ export class AgentSessionForkOperations {
     sessionId: string,
     target: AgentSessionEditTarget,
     closeSource: () => Promise<void>,
-    persist: (tx: DbOrTx, nativeSessionId: string, nativeContextId?: string, sourceBackendId?: string) => T
+    persist: (
+      tx: DbOrTx,
+      nativeSessionId: string,
+      nativeContextId?: string,
+      sourceBackendId?: string,
+      referenceHistory?: true
+    ) => T
   ): Promise<T> {
     if (this.edits.has(sessionId)) return Promise.reject(new AgentSessionEditError('busy'))
     const operationId = randomUUID()
@@ -94,7 +100,13 @@ export class AgentSessionForkOperations {
     operationId: string,
     signal: AbortSignal,
     closeSource: () => Promise<void>,
-    persist: (tx: DbOrTx, nativeSessionId: string, nativeContextId?: string, sourceBackendId?: string) => T
+    persist: (
+      tx: DbOrTx,
+      nativeSessionId: string,
+      nativeContextId?: string,
+      sourceBackendId?: string,
+      referenceHistory?: true
+    ) => T
   ): Promise<T> {
     const database = application.get('DbService')
     const source = database.withWriteTx((tx) =>
@@ -102,8 +114,13 @@ export class AgentSessionForkOperations {
     )
     if (source.version !== target.version) throw new AgentSessionEditError('history_changed')
     const agent = source.session.agentId ? agentService.getAgent(source.session.agentId) : undefined
+    const referenceHistory = source.boundary?.runtimeHistoryOnly
     const runtimeType = agent
-      ? agentSessionContextService.resolveRuntimeType(sessionId, agent.type, source.boundary?.id ?? target.messageId)
+      ? agentSessionContextService.resolveRuntimeType(
+          sessionId,
+          agent.type,
+          referenceHistory ? target.messageId : (source.boundary?.id ?? target.messageId)
+        )
       : undefined
     const driver = runtimeType ? runtimeDriverRegistry.getAgentSessionDriver(runtimeType) : undefined
     const editFailure = getEditFailure(
@@ -125,7 +142,7 @@ export class AgentSessionForkOperations {
     let resources: AgentSessionForkResources | undefined
     let remappedCheckpoints: Record<string, RuntimeForkCheckpoint> | undefined
     try {
-      if (prefix.length) {
+      if (prefix.length && !referenceHistory) {
         const row = source.boundary!
         const boundary = resolveForkBoundary(driver, row)
         if (boundary.reason) throw new AgentSessionEditError('checkpoint_unsupported')
@@ -178,13 +195,16 @@ export class AgentSessionForkOperations {
           JSON.stringify(bindings)
         )
           throw new AgentSessionEditError('history_changed')
-        // The first Claude binding can be anchored to the reply being deleted below.
-        const sourceHead = runtimeType === 'claude-code' && prefix.length === 0 && getAgentSessionHead(tx, sessionId)
+        // A fresh Claude edit still needs the source backend configuration.
+        const sourceHead =
+          runtimeType === 'claude-code' &&
+          (prefix.length === 0 || referenceHistory) &&
+          getAgentSessionHead(tx, sessionId)
         const sourceBackendId = sourceHead
           ? agentSessionContextService.branchTx(tx, sessionId, sourceHead)?.backendId
           : undefined
         agentSessionMessageService.replaceEditBranchTx(tx, sessionId, source.plan)
-        const result = persist(tx, nativeSessionId, nativeContextId, sourceBackendId)
+        const result = persist(tx, nativeSessionId, nativeContextId, sourceBackendId, referenceHistory)
         if (resources && remappedCheckpoints) {
           agentSessionContextService.publishBranchTx(tx, sessionId, nativeSessionId, remappedCheckpoints)
         }
@@ -244,7 +264,11 @@ export class AgentSessionForkOperations {
     if (!agent) throw new AgentSessionForkSourceError('source_missing')
     const runtimeType = agentSessionContextService.resolveRuntimeType(sourceSessionId, agent.type, messageId)
     const driver = runtimeDriverRegistry.getAgentSessionDriver(runtimeType)
-    const boundary = resolveForkBoundary(driver, { ...selected, anchor: selected.data.runtimeAnchor })
+    const boundary = resolveForkBoundary(driver, {
+      ...selected,
+      anchor: selected.data.runtimeAnchor,
+      runtimeHistoryOnly: selected.data.runtimeHistoryOnly
+    })
     if (boundary.reason) throw new AgentSessionForkError(boundary.reason)
     const { anchor } = boundary
     const excludedIds = [
@@ -493,6 +517,7 @@ function groupNativeHistory(
 ): NativeHistoryGroup[] {
   const groups = new Map<string, NativeHistoryGroup>()
   for (const row of rows) {
+    if (row.data.runtimeHistoryOnly) continue
     const anchor = RuntimeForkAnchorSchema.safeParse(row.data.runtimeAnchor)
     if (!anchor.success) continue
     // Retired Pi/DSH checkpoints precede Durable continuation via referenceHistory; keep as product history only.

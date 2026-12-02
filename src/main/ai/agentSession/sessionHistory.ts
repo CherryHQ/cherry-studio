@@ -58,6 +58,7 @@ export async function readSessionHistory(
     if (
       row.status === 'pending' ||
       row.status === 'streaming' ||
+      (row.data.runtimeHistoryOnly && row.role === 'user' && row.status === 'paused') ||
       (row.deliveryStatus && row.deliveryStatus !== 'consumed')
     )
       continue

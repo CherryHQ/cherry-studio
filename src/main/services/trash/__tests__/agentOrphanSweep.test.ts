@@ -2,7 +2,12 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utim
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { insertAgentSessionMessages, setupTestDatabase, seedSessionRoot } from '@test-helpers/db'
+import {
+  insertAgentSessionMessages,
+  linkSessionMessageChain,
+  setupTestDatabase,
+  seedSessionRoot
+} from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 
@@ -10,6 +15,10 @@ import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { agentSessionService } from '@data/services/AgentSessionService'
+import { createDurableBackend } from '@main/ai/agentSession/durableNativeContext'
 import { registerRuntimeDrivers } from '@main/ai/runtime/registerDrivers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentSessionRuntimeDriver } from '@main/ai/runtime/types'
@@ -103,6 +112,7 @@ describe('sweepAgentOrphans', () => {
       status: 'success',
       runtimeResumeToken: resumeToken
     })
+    linkSessionMessageChain(dbh.db, sessionId, [`msg-${sessionId}`])
   }
 
   async function seedWorkspace(id: string, workspacePath: string) {
@@ -257,6 +267,121 @@ describe('sweepAgentOrphans', () => {
 
       expect([...(seen ?? [])]).toEqual(['token-live'])
       expect(removed).toContain('/tmp/reclaimed.jsonl')
+    })
+
+    it('reclaims a switched Claude transcript only through the sweep after its last claim is released', async () => {
+      const claudeProjects = path.join(root, 'claude-projects')
+      const project = path.join(claudeProjects, '-tmp-work')
+      mkdirSync(project, { recursive: true })
+      const transcript = path.join(project, 'old-claude.jsonl')
+      writeFileSync(transcript, '{}')
+      makeStale(transcript)
+      ;(application.getPath as Mock).mockImplementation((key: string) => {
+        if (key === 'feature.agents.data') return root
+        if (key === 'feature.agents.system_workspaces') return workspacesRoot
+        if (key === 'feature.agents.claude.projects') return claudeProjects
+        return path.join(root, `unused-${key}`)
+      })
+      registerRuntimeDrivers()
+      await seedSessionWithToken('switched-claude', 'old-claude')
+      await seedSessionWithToken('other-claim', 'old-claude')
+      await dbh.db.insert(agentTable).values({
+        id: 'durable-target',
+        type: 'pi-durable',
+        name: 'Durable',
+        instructions: '',
+        orderKey: 'a0'
+      })
+      const backend = contexts.ensureBackendTx(dbh.db, { version: 1, kind: 'claude-code', configDir: root }, 'bound')
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'switched-claude',
+        backendId: backend.id,
+        anchorMessageId: seedSessionRoot(dbh.db, 'switched-claude'),
+        nativeThreadId: 'old-claude',
+        bindingState: 'bound'
+      })
+
+      agentSessionService.update('switched-claude', { agentId: 'durable-target' })
+      expect(existsSync(transcript)).toBe(true)
+      expect(messages.listRuntimeResumeTokensBySession(['switched-claude']).has('switched-claude')).toBe(false)
+      await sweepAgentOrphans()
+      expect(existsSync(transcript)).toBe(true)
+
+      await dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, 'other-claim'))
+      runtimeClaimedResumeTokens.add('old-claude')
+      await sweepAgentOrphans()
+      expect(existsSync(transcript)).toBe(true)
+      runtimeClaimedResumeTokens.clear()
+
+      expect((await sweepAgentOrphans()).removed).toContain(transcript)
+      expect(existsSync(transcript)).toBe(false)
+      expect(messages.getSessionMessage('switched-claude', 'msg-switched-claude').data.parts).toEqual([
+        { type: 'text', text: 'hi' }
+      ])
+    })
+
+    it('reclaims a switched Durable store only once it is stale, unshared and settled', async () => {
+      const stores = path.join(root, 'durable-stores')
+      ;(application.getPath as Mock).mockImplementation((key: string, filename?: string) => {
+        if (key === 'feature.agents.data') return root
+        if (key === 'feature.agents.system_workspaces') return workspacesRoot
+        if (key === 'feature.agents.durable.stores') return filename ? path.join(stores, filename) : stores
+        return path.join(root, `unused-${key}`)
+      })
+      registerRuntimeDrivers()
+      await seedAgent('claude-target')
+      await seedSessionWithToken('switched-durable', '1')
+      await seedSessionWithToken('shared-fork', '2')
+      const locator = { version: 1, kind: 'pi-durable', fileName: 'shared.sqlite' } as const
+      const backend = contexts.ensureBackendTx(dbh.db, locator, 'creating')
+      await createDurableBackend(backend.id)
+      for (const [sessionId, nativeThreadId] of [
+        ['switched-durable', '1'],
+        ['shared-fork', '2']
+      ]) {
+        contexts.reserveBranchTx(dbh.db, {
+          sessionId,
+          backendId: backend.id,
+          anchorMessageId: seedSessionRoot(dbh.db, sessionId),
+          nativeThreadId,
+          bindingState: 'bound'
+        })
+      }
+      const store = path.join(stores, locator.fileName)
+      const unknown = path.join(stores, 'unknown.sqlite')
+      writeFileSync(unknown, 'unknown owner')
+      makeStale(unknown)
+
+      agentSessionService.update('switched-durable', { agentId: 'claude-target' })
+      expect(existsSync(store)).toBe(true)
+      makeStale(store)
+      await sweepAgentOrphans()
+      expect(existsSync(store)).toBe(true)
+
+      contexts.markRecoveryCheck(backend.id, true)
+      await dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, 'shared-fork'))
+      await sweepAgentOrphans()
+      expect(existsSync(store)).toBe(true)
+      contexts.markRecoveryCheck(backend.id, false)
+
+      const fresh = new Date()
+      utimesSync(store, fresh, fresh)
+      await sweepAgentOrphans()
+      expect(existsSync(store)).toBe(true)
+      makeStale(store)
+
+      const journal = `${store}-journal`
+      writeFileSync(journal, 'unsettled journal')
+      makeStale(journal)
+      await sweepAgentOrphans()
+      expect(existsSync(store)).toBe(true)
+      rmSync(journal)
+
+      expect((await sweepAgentOrphans()).removed).toContain(store)
+      expect(readdirSync(stores)).toEqual([path.basename(unknown)])
+      expect(messages.getSessionMessage('switched-durable', 'msg-switched-durable').data.parts).toEqual([
+        { type: 'text', text: 'hi' }
+      ])
     })
 
     it('keeps a trashed session’s runtime state and reclaims it once the session row is purged', async () => {

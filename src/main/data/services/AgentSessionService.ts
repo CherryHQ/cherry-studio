@@ -1135,6 +1135,13 @@ export class AgentSessionService {
     if (!result.row) throw DataApiErrorFactory.notFound('Session', id)
     publishTaskReadModelChanges(result.clearedTaskScheduleIds)
     const effects = agentSessionReadModelEffects([id], 'projection')
+    if (result.runtimeChanged) {
+      effects.push({
+        endpoint: '/agent-sessions/:sessionId/messages',
+        kind: 'projection',
+        routeParams: { sessionId: id }
+      })
+    }
     if (result.artifactOwnershipChanged) effects.push({ endpoint: '/agents/:agentId/artifacts', kind: 'membership' })
     if (dto.name !== undefined) effects.push({ endpoint: '/ai-usage-records/local', kind: 'projection' })
     notifyDataApiDataChange(effects)
@@ -1146,7 +1153,12 @@ export class AgentSessionService {
     tx: DbOrTx,
     id: string,
     patch: UpdateAgentSessionDto
-  ): { row: SessionRow | undefined; clearedTaskScheduleIds: string[]; artifactOwnershipChanged: boolean } {
+  ): {
+    row: SessionRow | undefined
+    clearedTaskScheduleIds: string[]
+    artifactOwnershipChanged: boolean
+    runtimeChanged: boolean
+  } {
     const [current] = tx
       .select({
         agentId: sessionsTable.agentId,
@@ -1157,7 +1169,8 @@ export class AgentSessionService {
       .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
       .limit(1)
       .all()
-    if (!current) return { row: undefined, clearedTaskScheduleIds: [], artifactOwnershipChanged: false }
+    if (!current)
+      return { row: undefined, clearedTaskScheduleIds: [], artifactOwnershipChanged: false, runtimeChanged: false }
     if (patch.agentId !== undefined) this.assertAgentExistsTx(tx, patch.agentId)
     if (patch.model !== undefined && patch.model !== null && !isUniqueModelId(patch.model)) {
       throw DataApiErrorFactory.invalidOperation('update session', `unknown model: ${patch.model}`)
@@ -1165,6 +1178,7 @@ export class AgentSessionService {
 
     const previousAgentId = current.agentId
     const reassigned = patch.agentId !== undefined && patch.agentId !== previousAgentId
+    let runtimeChanged = false
     if (reassigned) {
       const owners = tx
         .select({ id: agentsTable.id, type: agentsTable.type })
@@ -1181,21 +1195,19 @@ export class AgentSessionService {
       if (target?.type === 'local' && !agentProviderService.isEnabledTx(tx, target.id)) {
         throw DataApiErrorFactory.invalidOperation('change agent', 'Local agent is disabled')
       }
-      if (patch.model === undefined && current.model != null) {
-        // Keep the override when a live branch context pins the runtime; otherwise clear cross-runtime overrides.
-        const liveRuntime = readLiveBranchRuntimeTx(tx, id)
-        const typeOf = new Map(owners.map((row) => [row.id, row.type]))
-        if (!liveRuntime) {
-          if (previousAgentId != null) {
-            if (typeOf.get(previousAgentId) !== typeOf.get(patch.agentId as string)) {
-              patch.model = null
-            }
-          } else if (typeOf.get(patch.agentId as string) === 'pi-durable' && !isPiServableUniqueModel(current.model)) {
-            patch.model = null
-          }
-        } else if (liveRuntime === 'pi-durable' && previousAgentId == null && !isPiServableUniqueModel(current.model)) {
-          patch.model = null
-        }
+      const liveRuntime = readLiveBranchRuntimeTx(tx, id)
+      const previousRuntime = liveRuntime ?? owners.find((owner) => owner.id === previousAgentId)?.type
+      runtimeChanged = Boolean(target && previousRuntime && previousRuntime !== target.type)
+      if (runtimeChanged) {
+        getDataService('AgentSessionMessageService').detachRuntimeHistoryTx(tx, id)
+      }
+      if (
+        patch.model === undefined &&
+        current.model != null &&
+        (runtimeChanged ||
+          (previousAgentId == null && target?.type === 'pi-durable' && !isPiServableUniqueModel(current.model)))
+      ) {
+        patch.model = null
       }
     }
     const clearedTaskScheduleIds = reassigned && current.taskScheduleId ? [current.taskScheduleId] : []
@@ -1226,7 +1238,7 @@ export class AgentSessionService {
         .run()
       artifactOwnershipChanged = result.changes > 0
     }
-    return { row, clearedTaskScheduleIds, artifactOwnershipChanged }
+    return { row, clearedTaskScheduleIds, artifactOwnershipChanged, runtimeChanged }
   }
 
   /**

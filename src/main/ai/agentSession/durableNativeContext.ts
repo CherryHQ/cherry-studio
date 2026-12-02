@@ -154,12 +154,16 @@ export async function createDurableBackend(backendId: string) {
   return contexts.backend(backend.id)
 }
 
-export async function openDurableStorage(backend: AgentRuntimeBackendRow, mode: 'ro' | 'rw' = 'rw'): Promise<Storage> {
+export async function openDurableStorage(
+  backend: AgentRuntimeBackendRow,
+  mode: 'ro' | 'rw' | 'immutable' = 'rw'
+): Promise<Storage> {
   const { SqliteStorage, NodeSqliteDatabase, openNodeSqliteDatabase, backendDocument, nativeContext } =
     await loadDurableStorage()
   const path = durablePath(backend)
   const uri = pathToFileURL(path)
-  uri.searchParams.set('mode', mode)
+  uri.searchParams.set('mode', mode === 'rw' ? 'rw' : 'ro')
+  if (mode === 'immutable') uri.searchParams.set('immutable', '1')
   let storage: Storage
   try {
     storage = await SqliteStorage.openExisting(
