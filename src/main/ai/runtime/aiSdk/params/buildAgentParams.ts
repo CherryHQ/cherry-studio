@@ -50,7 +50,7 @@ import { applyHttpTrace, type AgentRuntimeTraceContext } from '../../../observab
 import type { ServingCredentialReceipt } from '../../../provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../../../provider/endpoint'
 import { resolveReplayRouteId, resolveSdkConfig } from '../../../provider/sdkConfig'
-import { decideContinuationRoute, getReplayRouteId } from '../../../replay/routePolicy'
+import { decideContinuationRoute, getReplayRouteId, needsPlainToolReasoning } from '../../../replay/routePolicy'
 import { type ActiveToolStep, readReplayBinding } from '../../../replay/types'
 import type { RequestContext } from '../../../tools/adapters/aiSdk/context'
 import { applyDeferExposition } from '../../../tools/adapters/aiSdk/exposition/applyDeferExposition'
@@ -243,7 +243,9 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   const continuationDecision = decideContinuationRoute({
     steps: continuationSteps,
     completedToolCallIds: completed,
-    targetRequiresPlainReasoning: true
+    // A plain-reasoning step only constrains the route when the target still replays plain reasoning
+    // (DeepSeek on an OpenAI-style endpoint); leaving it for a signed route must not conflict.
+    targetRequiresPlainReasoning: needsPlainToolReasoning(resolvedEndpoint.endpointType, model)
   })
   const continuation = continuationDecision.kind === 'pin-origin' ? continuationDecision : undefined
   if (continuation) {
