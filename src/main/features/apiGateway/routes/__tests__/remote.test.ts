@@ -10,6 +10,7 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { eq } from 'drizzle-orm'
 import { Elysia } from 'elysia'
+import { RTCPeerConnection } from 'node-datachannel/polyfill'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 
@@ -30,6 +31,7 @@ import {
   deviceIdentityId,
   RemoteSocketStream
 } from '@cherrystudio/remote-transport'
+import { dialP2p, type P2pPeer } from '@cherrystudio/remote-transport/p2p'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
@@ -42,6 +44,8 @@ import { apiGatewayPairedDeviceService } from '@data/services/ApiGatewayPairedDe
 import { BaseService } from '@main/core/lifecycle'
 import { RemoteConnection } from '@main/services/remoteAccess/RemoteConnection'
 import type { CherryMessagePart } from '@shared/data/types/message'
+
+import { createP2pSignaling } from '../../../../../../scripts/p2p-signaling.mjs'
 
 const desktopIdentity = vi.hoisted(() => ({ bytes: undefined as Uint8Array | undefined }))
 const service = vi.hoisted(() => ({ current: undefined as unknown }))
@@ -132,6 +136,79 @@ describe('remote ws route', () => {
       socket.once('close', () => resolve())
       socket.close()
     })
+  })
+
+  describe('paired P2P', () => {
+    const dbh = setupTestDatabase()
+
+    it('lists real desktop sessions over direct ICE after signaling shuts down', async () => {
+      const signaling = createP2pSignaling()
+      await new Promise<void>((resolve) => signaling.server.listen(0, '127.0.0.1', resolve))
+      const url = `ws://127.0.0.1:${(signaling.server.address() as AddressInfo).port}/p2p`
+      const remote = service.current as RemoteAccessService
+      const desktop = deviceIdentityId(desktopIdentity.bytes!)
+      const phone = await createDeviceIdentity()
+      const { device } = apiGatewayPairedDeviceService.approveRemote({
+        name: 'Paired Android',
+        platform: 'android',
+        peerIdentity: deviceIdentityId(phone),
+        capabilities: ['agent']
+      })
+      dbh.db
+        .insert(agentTable)
+        .values({ id: 'agent-1', type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
+        .run()
+      const workspaceId = dbh.db.transaction((tx) =>
+        agentWorkspaceService.findOrCreateByPathTx(tx, '/tmp/p2p-workspace')
+      ).id
+      const expected = agentSessionService.create({
+        agentId: 'agent-1',
+        name: 'P2P exchange',
+        workspace: { type: 'user', workspaceId }
+      })
+      const peer = new RTCPeerConnection({ iceServers: [] })
+      let channel: SecureChannel | undefined
+      vi.stubEnv('CHERRY_P2P_SIGNAL_URL', url)
+      try {
+        await remote._doInit()
+        remote.updateDirectEndpoint({ port })
+        await vi.waitFor(() => expect(signaling.hasListener(desktop)).toBe(true), { timeout: 5000 })
+        const deadline = AbortSignal.timeout(12_000)
+        const stream = await dialP2p(peer as unknown as P2pPeer, url, desktop, device.id, phone, silent(), deadline)
+        const selected = peer.selectedCandidatePair()
+        expect(selected).not.toBeNull()
+        expect(selected?.local.type).not.toBe('relay')
+        expect(selected?.remote.type).not.toBe('relay')
+        channel = await connectSecureChannel(stream, {
+          identity: phone,
+          logger,
+          protocolVersions: [1],
+          remoteIdentity: desktop,
+          signal: deadline
+        })
+        const session = channel
+        const call = async (id: number, method: string, params: unknown) => {
+          await session.write({ jsonrpc: '2.0', id, method, params }, deadline)
+          return session.read(deadline)
+        }
+        expect(await call(1, 'connection.hello', { protocolVersions: [1] })).toMatchObject({
+          result: { protocolVersion: 1 }
+        })
+        expect(await call(2, 'connection.authenticate', { deviceId: device.id })).toMatchObject({
+          result: { deviceId: device.id }
+        })
+        signaling.close()
+        expect(await call(3, 'agent.sessions.list', {})).toMatchObject({
+          result: { items: [{ sessionId: expected.id }] }
+        })
+      } finally {
+        await channel?.close()
+        peer.close()
+        remote.closeIngress()
+        signaling.close()
+        vi.unstubAllEnvs()
+      }
+    }, 18_000)
   })
 
   it('allows 256 requests per second and refuses excess requests without ending the session', async () => {

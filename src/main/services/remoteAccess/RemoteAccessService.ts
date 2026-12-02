@@ -17,16 +17,28 @@ import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhas
 
 import { RemoteAgentHub } from './agentJournal'
 import { loadDesktopIdentity } from './deviceIdentity'
+import { listenForP2p } from './p2pConnection'
 import { RemoteAdvertisement } from './RemoteAdvertisement'
 import { RemoteConnection } from './RemoteConnection'
 import { RemotePairing } from './RemotePairing'
 import { RemoteTokens } from './RemoteTokens'
 
+type MessageStream = Parameters<typeof acceptSecureChannel>[0]
+
+interface ConnectionActivity {
+  addEventListener(type: 'message', listener: () => void): void
+  addEventListener(type: 'close', listener: () => void): void
+  removeEventListener(type: 'message', listener: () => void): void
+  removeEventListener(type: 'close', listener: () => void): void
+}
+
 type ConnectionEntry = {
   address: string
   openedAt: number
   lastReceivedAt: number
-  onMessage: () => void
+  stopTracking: () => void
+  close: (code: number, reason: string) => void
+  peerIdentity?: string
   abort: AbortController
   remote?: RemoteConnection
 }
@@ -62,7 +74,8 @@ export class RemoteAccessService extends BaseService {
   private readonly pairing = new RemotePairing()
   private readonly tokens = new RemoteTokens()
   private readonly hub = new RemoteAgentHub()
-  private readonly connections = new Map<RemoteSocket, ConnectionEntry>()
+  private readonly connections = new Map<MessageStream, ConnectionEntry>()
+  private p2pListener?: AbortController
   private advertisementRefresh?: Disposable
   private sweepTimer?: Disposable
 
@@ -81,8 +94,8 @@ export class RemoteAccessService extends BaseService {
       this.pairing.clear()
       this.tokens.clear()
       this.hub.dispose()
-      for (const [socket, entry] of this.connections) {
-        if (this.release(socket, entry)) socket.close(1001, 'Service stopping')
+      for (const [stream, entry] of this.connections) {
+        if (this.release(stream, entry)) entry.close(1001, 'Service stopping')
       }
       this.advertisementRefresh = this.sweepTimer = undefined
     })
@@ -99,6 +112,8 @@ export class RemoteAccessService extends BaseService {
     this.endpoint = endpoint
     this.advertisement.stop()
     if (!endpoint) {
+      this.p2pListener?.abort()
+      this.p2pListener = undefined
       this.advertisementRefresh?.dispose()
       this.advertisementRefresh = undefined
       this.stopSweepWhenIdle()
@@ -107,6 +122,21 @@ export class RemoteAccessService extends BaseService {
     }
     this.advertisementRefresh ??= this.registerInterval(this.refreshAdvertisement, 5000)
     this.ensureSweep()
+    const p2pUrl = process.env.CHERRY_P2P_SIGNAL_URL
+    if (p2pUrl && !this.p2pListener) {
+      const listener = new AbortController()
+      this.p2pListener = listener
+      void this.getIdentity()
+        .then((identity) =>
+          listenForP2p(p2pUrl, identity, transportLog, listener.signal, (stream, phone, deviceId) => {
+            if (listener.signal.aborted) return stream.abort(new Error('Remote access is disabled'))
+            this.acceptStream(stream, 'p2p:' + deviceId, (_, reason) => stream.abort(new Error(reason)), stream, phone)
+          })
+        )
+        .catch((error: unknown) => {
+          if (!listener.signal.aborted) logger.warn('Could not start P2P signaling', error as Error)
+        })
+    }
     application.get('CacheService').setShared('feature.remote_access.discovery_status', 'starting')
     const advertised = endpoint
     void this.getIdentity()
@@ -152,31 +182,51 @@ export class RemoteAccessService extends BaseService {
       socket.close(1008, 'Remote access is disabled')
       return
     }
+    const stream = new RemoteSocketStream(socket, transportLog.forComponent('remote'), 'inbound')
+    this.acceptStream(stream, address, (code, reason) => socket.close(code, reason), socket)
+  }
+
+  private acceptStream(
+    stream: MessageStream,
+    address: string,
+    close: ConnectionEntry['close'],
+    activity: ConnectionActivity,
+    peerIdentity?: string
+  ): void {
     const sameAddress = [...this.connections.values()].filter((value) => value.address === address).length
     if (this.connections.size >= 32 || sameAddress >= 4) {
-      socket.close(1013, 'Too many remote connections')
+      close(1013, 'Too many remote connections')
       return
     }
-    socket.binaryType = 'arraybuffer'
-    const entry = {
+    const onMessage = () => {
+      entry.lastReceivedAt = performance.now()
+    }
+    const onClose = () => {
+      this.release(stream, entry)
+    }
+    const entry: ConnectionEntry = {
       address,
       openedAt: Date.now(),
       lastReceivedAt: performance.now(),
-      onMessage: () => {
-        // Every frame proves the encrypted peer is alive, even while decoding or sending blocks.
-        entry.lastReceivedAt = performance.now()
+      stopTracking: () => {
+        activity.removeEventListener('message', onMessage)
+        activity.removeEventListener('close', onClose)
       },
       abort: new AbortController(),
-      remote: undefined as RemoteConnection | undefined
+      close,
+      peerIdentity
     }
-    this.connections.set(socket, entry)
+    this.connections.set(stream, entry)
     this.ensureSweep()
-    socket.addEventListener('message', entry.onMessage)
-    socket.addEventListener('close', () => this.release(socket, entry))
-    void this.run(socket, entry).catch((error: unknown) => {
+    activity.addEventListener('message', onMessage)
+    activity.addEventListener('close', onClose)
+    void this.run(stream, entry).catch((error: unknown) => {
       if (entry.abort.signal.aborted && error === entry.abort.signal.reason) return
-      logger.warn('Remote session ended with an error', { address, error: (error as Error).message })
-      if (this.release(socket, entry)) socket.close(1011, 'Remote session failed')
+      logger.warn('Remote session ended with an error', {
+        address: peerIdentity ? 'p2p' : address,
+        error: (error as Error).message
+      })
+      if (this.release(stream, entry)) close(1011, 'Remote session failed')
     })
   }
 
@@ -184,15 +234,15 @@ export class RemoteAccessService extends BaseService {
   closeIngress(): void {
     this.updateDirectEndpoint(undefined)
     this.pairing.clear()
-    for (const [socket, entry] of this.connections) {
-      if (this.release(socket, entry)) socket.close(1001, 'Gateway stopping')
+    for (const [stream, entry] of this.connections) {
+      if (this.release(stream, entry)) entry.close(1001, 'Gateway stopping')
     }
   }
 
-  private release(socket: RemoteSocket, entry: ConnectionEntry): boolean {
-    if (this.connections.get(socket) !== entry) return false
-    this.connections.delete(socket)
-    socket.removeEventListener('message', entry.onMessage)
+  private release(stream: MessageStream, entry: ConnectionEntry): boolean {
+    if (this.connections.get(stream) !== entry) return false
+    this.connections.delete(stream)
+    entry.stopTracking()
     entry.abort.abort()
     entry.remote?.dispose()
     return true
@@ -205,20 +255,20 @@ export class RemoteAccessService extends BaseService {
   private sweep(): void {
     this.tokens.sweep()
     this.hub.sweep()
-    for (const [socket, entry] of this.connections) {
+    for (const [stream, entry] of this.connections) {
       try {
         entry.remote?.sweep()
         if (entry.remote?.isAuthenticated()) {
           const silence = performance.now() - entry.lastReceivedAt
-          if (silence >= remoteLimits.idleMs && this.release(socket, entry)) {
+          if (silence >= remoteLimits.idleMs && this.release(stream, entry)) {
             logger.warn('Remote peer idle timeout', { address: entry.address, silenceMs: silence })
-            socket.close(4000, 'Remote peer idle timeout')
+            entry.close(4000, 'Remote peer idle timeout')
           }
         } else if (Date.now() - entry.openedAt > remoteLimits.invitationMs) {
           throw new Error('Pairing timeout')
         }
       } catch {
-        if (this.release(socket, entry)) socket.close(1008, 'Remote session expired')
+        if (this.release(stream, entry)) entry.close(1008, 'Remote session expired')
       }
     }
     this.stopSweepWhenIdle()
@@ -240,8 +290,7 @@ export class RemoteAccessService extends BaseService {
     return this.identity
   }
 
-  private async run(socket: RemoteSocket, entry: ConnectionEntry): Promise<void> {
-    const stream = new RemoteSocketStream(socket, transportLog.forComponent('remote'), 'inbound')
+  private async run(stream: MessageStream, entry: ConnectionEntry): Promise<void> {
     const channel = await acceptSecureChannel(stream, {
       identity: await this.getIdentity(),
       logger: transportLog,
@@ -249,6 +298,8 @@ export class RemoteAccessService extends BaseService {
       signal: AbortSignal.any([entry.abort.signal, AbortSignal.timeout(10_000)])
     })
     if (entry.abort.signal.aborted) return
+    if (entry.peerIdentity && channel.remoteIdentity !== entry.peerIdentity)
+      throw new Error('Unexpected P2P peer identity')
     const write = channel.write.bind(channel)
     channel.write = (value, signal) => (entry.abort.signal.aborted ? Promise.resolve() : write(value, signal))
     const remote = new RemoteConnection(
@@ -268,7 +319,7 @@ export class RemoteAccessService extends BaseService {
       if (entry.abort.signal.aborted) return
       if (isUploadChunk(input)) {
         void remote.receiveUpload(input).catch(() => {
-          if (this.release(socket, entry)) socket.close(1011, 'Remote upload failed')
+          if (this.release(stream, entry)) entry.close(1011, 'Remote upload failed')
         })
         continue
       }
@@ -288,7 +339,7 @@ export class RemoteAccessService extends BaseService {
         })
         if (refusal)
           await remote.send(refusal).catch(() => {
-            if (this.release(socket, entry)) socket.close(1011, 'Remote request failed')
+            if (this.release(stream, entry)) entry.close(1011, 'Remote request failed')
           })
         continue
       }
@@ -299,7 +350,7 @@ export class RemoteAccessService extends BaseService {
           if (response !== null) await remote.send(response)
         })
         .catch(() => {
-          if (this.release(socket, entry)) socket.close(1011, 'Remote request failed')
+          if (this.release(stream, entry)) entry.close(1011, 'Remote request failed')
         })
     }
   }
