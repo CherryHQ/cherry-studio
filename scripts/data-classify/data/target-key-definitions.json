@@ -1634,11 +1634,11 @@
       "description": "Allow dragging conversation edges to resize centered column width when wide layout mode is off"
     },
     {
-      "targetKey": "chat.input.context_usage_format",
-      "type": "PreferenceTypes.ContextUsageDisplayFormat",
-      "defaultValue": "compact",
+      "targetKey": "data.export.markdown.show_message_timestamp",
+      "type": "boolean",
+      "defaultValue": false,
       "status": "classified",
-      "description": "Display format for token counts in composer context usage indicator"
+      "description": "Include each message's creation time in Markdown file exports"
     }
   ]
 }
