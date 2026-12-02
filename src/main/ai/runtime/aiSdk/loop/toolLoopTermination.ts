@@ -62,17 +62,27 @@ function readStepTotalTokens(step: StepResult<ToolSet>): number {
 /**
  * Per-task token budget breaker for #25333. Stops the loop once cumulative
  * step usage reaches `budgetTokens`. `undefined`/non-positive = unlimited.
+ *
+ * `priorUsedTokens` carries usage recorded by earlier streams of the same
+ * task (e.g. a stream that paused on tool approval): approval resumes with a
+ * fresh stream whose `steps` start empty, so without the seed the task would
+ * get a full fresh budget after every approval. A seed already at/over budget
+ * trips on the first evaluation, before the approved call replays.
  */
-export function createTokenBudgetStopCondition(budgetTokens: number | undefined): StopCondition<ToolSet> | undefined {
+export function createTokenBudgetStopCondition(
+  budgetTokens: number | undefined,
+  priorUsedTokens: number = 0
+): StopCondition<ToolSet> | undefined {
   if (budgetTokens === undefined || !Number.isFinite(budgetTokens) || budgetTokens <= 0) return undefined
   const budget = Math.floor(budgetTokens)
+  const seed = Number.isFinite(priorUsedTokens) && priorUsedTokens > 0 ? Math.floor(priorUsedTokens) : 0
   const condition: StopCondition<ToolSet> = ({ steps }) => {
-    let total = 0
+    let total = seed
     for (const step of steps) {
       total += readStepTotalTokens(step)
       if (total >= budget) return true
     }
-    return false
+    return total >= budget
   }
   return trackStopCondition('token-budget', condition)
 }

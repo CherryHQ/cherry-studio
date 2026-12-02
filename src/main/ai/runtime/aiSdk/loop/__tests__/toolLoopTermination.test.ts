@@ -180,6 +180,29 @@ describe('tool-loop termination', () => {
     expect(createTokenBudgetStopCondition(undefined)).toBeUndefined()
     expect(createTokenBudgetStopCondition(0)).toBeUndefined()
   })
+
+  it('carries prior-stream usage across approval boundaries', async () => {
+    const resumedSteps = [{ usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 }, toolResults: [] }] as never
+    // 90 tokens recorded before the approval pause + 15 in the resumed stream.
+    const stopWhen = createTokenBudgetStopCondition(100, 90)
+    expect(stopWhen).toBeDefined()
+    expect(await stopWhen!({ steps: resumedSteps })).toBe(true)
+    expect(resolveToolLoopTerminalError({ steps: resumedSteps, stopWhen })).toMatchObject({
+      name: 'ToolLoopTerminalError',
+      i18nKey: 'task_token_budget_reached'
+    })
+  })
+
+  it('trips immediately when prior usage already exhausted the budget', async () => {
+    const stopWhen = createTokenBudgetStopCondition(100, 100)
+    expect(await stopWhen!({ steps: [] })).toBe(true)
+  })
+
+  it('treats invalid prior usage as zero', async () => {
+    const steps = [{ usage: { totalTokens: 15 }, toolResults: [] }] as never
+    expect(await createTokenBudgetStopCondition(100, Number.NaN)!({ steps })).toBe(false)
+    expect(await createTokenBudgetStopCondition(100, -50)!({ steps })).toBe(false)
+  })
 })
 
 describe('resolveContentFilterTerminalError', () => {

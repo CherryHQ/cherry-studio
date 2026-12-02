@@ -276,13 +276,13 @@ export interface PreferenceSchemas {
     'chat.retry.max_attempts': number
     // target-key-definitions/complex/complex
     'chat.save.knowledge.last_base_id': string | null
-    // 25333: task-level token consumption controls (manual addition, pending generator sync)
+    // target-key-definitions/complex/complex
     'chat.task.auto_multi_step_enabled': boolean
-    // 25333: task-level token consumption controls (manual addition, pending generator sync)
+    // target-key-definitions/complex/complex
     'chat.task.confirm_enabled': boolean
-    // 25333: task-level token consumption controls (manual addition, pending generator sync)
+    // target-key-definitions/complex/complex
     'chat.task.show_call_details': boolean
-    // 25333: task-level token consumption controls (manual addition, pending generator sync)
+    // target-key-definitions/complex/complex
     'chat.task.token_budget': number
     // target-key-definitions/complex/complex
     'chat.topics.sort': PreferenceTypes.ConversationListSort
@@ -1133,7 +1133,7 @@ export const DefaultPreferences: PreferenceSchemas = {
 
 /**
  * 生成统计:
- * - 总配置项: 357
+ * - 总配置项: 361
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

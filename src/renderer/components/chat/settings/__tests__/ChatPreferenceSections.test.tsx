@@ -48,7 +48,11 @@ const mocks = vi.hoisted(() => ({
     'chat.code.viewer.theme_dark': 'auto',
     'chat.code.execution.enabled': false,
     'chat.code.execution.timeout_minutes': 1,
-    'chat.code.fancy_block': true
+    'chat.code.fancy_block': true,
+    'chat.task.confirm_enabled': true,
+    'chat.task.auto_multi_step_enabled': true,
+    'chat.task.show_call_details': true,
+    'chat.task.token_budget': 0
   } as Record<string, unknown>
 }))
 
@@ -153,9 +157,12 @@ describe('ChatPreferenceSections', () => {
     mocks.preferenceValues['chat.narrow_mode'] = true
     mocks.preferenceValues['chat.narrow_mode.resizable'] = false
     mocks.preferenceValues['chat.message.user_content.default_expanded'] = false
-    mocks.preferenceValues['chat.input.paste_long_text_as_file'] = false
     mocks.preferenceValues['chat.input.paste_long_text_threshold'] = 1500
     mocks.preferenceValues['chat.message.keep_intermediate_text'] = false
+    mocks.preferenceValues['chat.task.confirm_enabled'] = true
+    mocks.preferenceValues['chat.task.auto_multi_step_enabled'] = true
+    mocks.preferenceValues['chat.task.show_call_details'] = true
+    mocks.preferenceValues['chat.task.token_budget'] = 0
     mocks.loadThemeNames.mockClear()
     mocks.setPreference.mockClear()
   })
@@ -309,5 +316,43 @@ describe('ChatPreferenceSections', () => {
     await waitFor(() => {
       expect(screen.getByTestId('slider')).toHaveAttribute('data-value', '18')
     })
+  })
+
+  it('saves the task confirm choice and reads it again after remounting', async () => {
+    const user = userEvent.setup()
+    const view = render(<ChatPreferenceSections />)
+    const name = 'settings.messages.task.confirm_enabled.label'
+    expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'true')
+    await user.click(screen.getByRole('button', { name }))
+    expect(mocks.setPreference).toHaveBeenLastCalledWith('chat.task.confirm_enabled', false)
+    view.unmount()
+    render(<ChatPreferenceSections />)
+    expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'false')
+  })
+
+  it('lets the user update the task token budget through the real number field', async () => {
+    const user = userEvent.setup()
+    render(<ChatPreferenceSections />)
+
+    const budgetInput = screen.getByRole('spinbutton', { name: 'settings.messages.task.token_budget.label' })
+
+    await user.clear(budgetInput)
+    await user.type(budgetInput, '50000')
+    await user.tab()
+
+    expect(mocks.setPreference).toHaveBeenCalledWith('chat.task.token_budget', 50000)
+  })
+
+  it('clamps the task token budget into the supported range', async () => {
+    const user = userEvent.setup()
+    render(<ChatPreferenceSections />)
+
+    const budgetInput = screen.getByRole('spinbutton', { name: 'settings.messages.task.token_budget.label' })
+
+    await user.clear(budgetInput)
+    await user.type(budgetInput, '5')
+    await user.tab()
+
+    expect(mocks.setPreference).toHaveBeenCalledWith('chat.task.token_budget', 1000)
   })
 })
