@@ -1145,6 +1145,8 @@
   "chat.save.knowledge.error.file_partial_failed": "{{count}} 個檔案儲存失敗",
   "chat.save.knowledge.error.invalid_base": "所選知識庫未正確設定",
   "chat.save.knowledge.error.no_content_selected": "請至少選擇一種內容類型",
+  "chat.save.knowledge.error.note_empty": "筆記內容為空，無法儲存到知識庫",
+  "chat.save.knowledge.error.note_read_failed": "讀取筆記失敗，請確認檔案存在且可以存取",
   "chat.save.knowledge.error.save_failed": "儲存失敗，請檢查知識庫設定",
   "chat.save.knowledge.select.base.placeholder": "請選擇知識庫",
   "chat.save.knowledge.select.base.title": "選擇知識庫",

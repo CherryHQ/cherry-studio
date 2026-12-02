@@ -1147,6 +1147,8 @@
   "chat.save.knowledge.error.file_partial_failed": "{{count}} fișier(e) nu au putut fi salvate",
   "chat.save.knowledge.error.invalid_base": "Baza de cunoștințe selectată nu este configurată corect",
   "chat.save.knowledge.error.no_content_selected": "Te rugăm să selectezi cel puțin un tip de conținut",
+  "chat.save.knowledge.error.note_empty": "Notița este goală și nu poate fi salvată în baza de cunoștințe",
+  "chat.save.knowledge.error.note_read_failed": "Notița nu a putut fi citită. Te rugăm să verifici că fișierul există și este accesibil",
   "chat.save.knowledge.error.save_failed": "Salvarea a eșuat, te rugăm să verifici configurația bazei de cunoștințe",
   "chat.save.knowledge.select.base.placeholder": "Te rugăm să selectezi o bază de cunoștințe",
   "chat.save.knowledge.select.base.title": "Selectează baza de cunoștințe",

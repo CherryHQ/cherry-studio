@@ -1145,6 +1145,8 @@
   "chat.save.knowledge.error.file_partial_failed": "파일 {{count}}개를 저장하지 못했습니다",
   "chat.save.knowledge.error.invalid_base": "선택한 지식 베이스가 올바르게 설정되지 않았습니다",
   "chat.save.knowledge.error.no_content_selected": "콘텐츠 유형을 하나 이상 선택하세요",
+  "chat.save.knowledge.error.note_empty": "노트가 비어 있어 지식 베이스에 저장할 수 없습니다",
+  "chat.save.knowledge.error.note_read_failed": "노트를 읽지 못했습니다. 파일이 존재하고 접근 가능한지 확인하세요",
   "chat.save.knowledge.error.save_failed": "저장에 실패했습니다. 지식 베이스 설정을 확인하세요",
   "chat.save.knowledge.select.base.placeholder": "지식 베이스를 선택하세요",
   "chat.save.knowledge.select.base.title": "지식 베이스 선택",

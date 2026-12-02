@@ -1145,6 +1145,8 @@
   "chat.save.knowledge.error.file_partial_failed": "{{count}} Datei(en) konnte(n) nicht gespeichert werden",
   "chat.save.knowledge.error.invalid_base": "Die ausgewählte Wissensdatenbank ist nicht korrekt konfiguriert",
   "chat.save.knowledge.error.no_content_selected": "Bitte wählen Sie mindestens einen Inhaltstyp aus",
+  "chat.save.knowledge.error.note_empty": "Die Notiz ist leer und kann nicht in der Wissensdatenbank gespeichert werden",
+  "chat.save.knowledge.error.note_read_failed": "Die Notiz konnte nicht gelesen werden. Bitte stellen Sie sicher, dass die Datei existiert und zugänglich ist",
   "chat.save.knowledge.error.save_failed": "Speichern fehlgeschlagen, bitte überprüfen Sie die Wissensdatenbank-Konfiguration",
   "chat.save.knowledge.select.base.placeholder": "Bitte Wissensdatenbank auswählen",
   "chat.save.knowledge.select.base.title": "Wissensdatenbank auswählen",

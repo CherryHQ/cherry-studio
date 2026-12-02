@@ -1147,6 +1147,8 @@
   "chat.save.knowledge.error.file_partial_failed": "{{count}} souborů nelze uložit",
   "chat.save.knowledge.error.invalid_base": "Vybraná znalostní báze není správně nastavena",
   "chat.save.knowledge.error.no_content_selected": "Vyberte alespoň jeden typ obsahu",
+  "chat.save.knowledge.error.note_empty": "Poznámka je prázdná a nelze ji uložit do znalostní báze",
+  "chat.save.knowledge.error.note_read_failed": "Poznámku se nepodařilo načíst. Ověřte, že soubor existuje a je přístupný",
   "chat.save.knowledge.error.save_failed": "Uložení se nezdařilo, zkontrolujte nastavení znalostní báze",
   "chat.save.knowledge.select.base.placeholder": "Vyberte znalostní bázi",
   "chat.save.knowledge.select.base.title": "Vybrat znalostní bázi",

@@ -1145,6 +1145,8 @@
   "chat.save.knowledge.error.file_partial_failed": "{{count}} file(s) could not be saved",
   "chat.save.knowledge.error.invalid_base": "Selected knowledge base is not properly configured",
   "chat.save.knowledge.error.no_content_selected": "Please select at least one content type",
+  "chat.save.knowledge.error.note_empty": "The note is empty and cannot be saved to the knowledge base",
+  "chat.save.knowledge.error.note_read_failed": "Failed to read the note. Please make sure the file exists and is accessible",
   "chat.save.knowledge.error.save_failed": "Save failed, please check knowledge base configuration",
   "chat.save.knowledge.select.base.placeholder": "Please select a knowledge base",
   "chat.save.knowledge.select.base.title": "Select Knowledge Base",

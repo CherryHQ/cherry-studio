@@ -1163,6 +1163,8 @@
   "chat.save.knowledge.error.file_partial_failed": "{{count}} файл(ов) не удалось сохранить",
   "chat.save.knowledge.error.invalid_base": "Выбранная база знаний настроена неправильно",
   "chat.save.knowledge.error.no_content_selected": "Выберите хотя бы один тип контента",
+  "chat.save.knowledge.error.note_empty": "Заметка пуста и не может быть сохранена в базу знаний",
+  "chat.save.knowledge.error.note_read_failed": "Не удалось прочитать заметку. Убедитесь, что файл существует и доступен",
   "chat.save.knowledge.error.save_failed": "Сохранение не удалось, проверьте конфигурацию базы знаний",
   "chat.save.knowledge.select.base.placeholder": "Пожалуйста, выберите базу знаний",
   "chat.save.knowledge.select.base.title": "Выберите базу знаний",

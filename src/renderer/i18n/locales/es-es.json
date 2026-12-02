@@ -1145,6 +1145,8 @@
   "chat.save.knowledge.error.file_partial_failed": "{{count}} archivo(s) no se pudieron guardar",
   "chat.save.knowledge.error.invalid_base": "La base de conocimientos seleccionada no está configurada correctamente",
   "chat.save.knowledge.error.no_content_selected": "Por favor seleccione al menos un tipo de contenido",
+  "chat.save.knowledge.error.note_empty": "La nota está vacía y no se puede guardar en la base de conocimientos",
+  "chat.save.knowledge.error.note_read_failed": "No se pudo leer la nota. Asegúrese de que el archivo existe y es accesible",
   "chat.save.knowledge.error.save_failed": "Error al guardar, por favor verifique la configuración de la base de conocimientos",
   "chat.save.knowledge.select.base.placeholder": "Por favor seleccione una base de conocimientos",
   "chat.save.knowledge.select.base.title": "Seleccionar base de conocimientos",

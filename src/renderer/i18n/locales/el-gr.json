@@ -1145,6 +1145,8 @@
   "chat.save.knowledge.error.file_partial_failed": "{{count}} αρχείο(α) δεν μπόρεσαν να αποθηκευτούν",
   "chat.save.knowledge.error.invalid_base": "Η επιλεγμένη βάση γνώσεων δεν έχει ρυθμιστεί σωστά",
   "chat.save.knowledge.error.no_content_selected": "Παρακαλώ επιλέξτε τουλάχιστον ένα περιεχόμενο",
+  "chat.save.knowledge.error.note_empty": "Η σημείωση είναι κενή και δεν μπορεί να αποθηκευτεί στη βάση γνώσεων",
+  "chat.save.knowledge.error.note_read_failed": "Η ανάγνωση της σημείωσης απέτυχε. Βεβαιωθείτε ότι το αρχείο υπάρχει και είναι προσβάσιμο",
   "chat.save.knowledge.error.save_failed": "Η αποθήκευση απέτυχε. Ελέγξτε τη ρύθμιση της βάσης γνώσεων",
   "chat.save.knowledge.select.base.placeholder": "Παρακαλώ επιλέξτε βάση γνώσεων",
   "chat.save.knowledge.select.base.title": "Επιλογή βάσης γνώσεων",

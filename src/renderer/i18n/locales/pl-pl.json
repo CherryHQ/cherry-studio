@@ -1163,6 +1163,8 @@
   "chat.save.knowledge.error.file_partial_failed": "Liczba plików, których nie udało się zapisać: {{count}}",
   "chat.save.knowledge.error.invalid_base": "Wybrana baza wiedzy nie jest poprawnie skonfigurowana",
   "chat.save.knowledge.error.no_content_selected": "Wybierz co najmniej jeden typ treści",
+  "chat.save.knowledge.error.note_empty": "Notatka jest pusta i nie można jej zapisać w bazie wiedzy",
+  "chat.save.knowledge.error.note_read_failed": "Nie udało się odczytać notatki. Upewnij się, że plik istnieje i jest dostępny",
   "chat.save.knowledge.error.save_failed": "Zapisywanie nie powiodło się, sprawdź konfigurację bazy wiedzy",
   "chat.save.knowledge.select.base.placeholder": "Wybierz bazę wiedzy",
   "chat.save.knowledge.select.base.title": "Wybierz bazę wiedzy",

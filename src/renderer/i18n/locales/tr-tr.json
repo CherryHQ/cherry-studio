@@ -1145,6 +1145,8 @@
   "chat.save.knowledge.error.file_partial_failed": "{{count}} dosya kaydedilemedi",
   "chat.save.knowledge.error.invalid_base": "Seçilen bilgi tabanı doğru şekilde yapılandırılmamış",
   "chat.save.knowledge.error.no_content_selected": "En az bir içerik türü seçilmelidir",
+  "chat.save.knowledge.error.note_empty": "Not boş olduğu için bilgi tabanına kaydedilemez",
+  "chat.save.knowledge.error.note_read_failed": "Not okunamadı. Lütfen dosyanın mevcut ve erişilebilir olduğundan emin olun",
   "chat.save.knowledge.error.save_failed": "Kaydetme başarısız oldu. Bilgi tabanı yapılandırması kontrol edilmelidir",
   "chat.save.knowledge.select.base.placeholder": "Bir bilgi tabanı seçin",
   "chat.save.knowledge.select.base.title": "Bilgi Tabanı Seç",

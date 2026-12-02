@@ -1145,6 +1145,8 @@
   "chat.save.knowledge.error.file_partial_failed": "{{count}} tệp không thể được lưu",
   "chat.save.knowledge.error.invalid_base": "Cơ sở tri thức được chọn không được cấu hình đúng cách",
   "chat.save.knowledge.error.no_content_selected": "Vui lòng chọn ít nhất một loại nội dung",
+  "chat.save.knowledge.error.note_empty": "Ghi chú trống, không thể lưu vào cơ sở tri thức",
+  "chat.save.knowledge.error.note_read_failed": "Không thể đọc ghi chú. Vui lòng đảm bảo tệp tồn tại và có thể truy cập",
   "chat.save.knowledge.error.save_failed": "Lưu thất bại, vui lòng kiểm tra cấu hình cơ sở tri thức",
   "chat.save.knowledge.select.base.placeholder": "Vui lòng chọn một cơ sở tri thức",
   "chat.save.knowledge.select.base.title": "Chọn Cơ sở tri thức",

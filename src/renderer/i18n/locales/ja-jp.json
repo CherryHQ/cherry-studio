@@ -1145,6 +1145,8 @@
   "chat.save.knowledge.error.file_partial_failed": "{{count}}個のファイルを保存できませんでした",
   "chat.save.knowledge.error.invalid_base": "選択されたナレッジベースが正しく設定されていません",
   "chat.save.knowledge.error.no_content_selected": "少なくとも1つのコンテンツタイプを選択してください",
+  "chat.save.knowledge.error.note_empty": "ノートが空のため、ナレッジベースに保存できません",
+  "chat.save.knowledge.error.note_read_failed": "ノートを読み込めませんでした。ファイルが存在し、アクセス可能であることを確認してください",
   "chat.save.knowledge.error.save_failed": "保存に失敗しました。ナレッジベースの設定を確認してください",
   "chat.save.knowledge.select.base.placeholder": "ナレッジベースを選択してください",
   "chat.save.knowledge.select.base.title": "ナレッジベースを選択",

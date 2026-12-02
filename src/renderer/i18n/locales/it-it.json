@@ -1145,6 +1145,8 @@
   "chat.save.knowledge.error.file_partial_failed": "Impossibile salvare {{count}} file",
   "chat.save.knowledge.error.invalid_base": "La base di conoscenza selezionata non è configurata correttamente",
   "chat.save.knowledge.error.no_content_selected": "Seleziona almeno un tipo di contenuto",
+  "chat.save.knowledge.error.note_empty": "La nota è vuota e non può essere salvata nella base di conoscenza",
+  "chat.save.knowledge.error.note_read_failed": "Impossibile leggere la nota. Verifica che il file esista e sia accessibile",
   "chat.save.knowledge.error.save_failed": "Salvataggio non riuscito. Controlla la configurazione della base di conoscenza",
   "chat.save.knowledge.select.base.placeholder": "Seleziona una base di conoscenza",
   "chat.save.knowledge.select.base.title": "Seleziona base di conoscenza",

@@ -1145,6 +1145,8 @@
   "chat.save.knowledge.error.file_partial_failed": "ไม่สามารถบันทึก {{count}} ไฟล์",
   "chat.save.knowledge.error.invalid_base": "ฐานความรู้ที่เลือกไม่ได้กำหนดค่าอย่างถูกต้อง",
   "chat.save.knowledge.error.no_content_selected": "กรุณาเลือกประเภทเนื้อหาอย่างน้อยหนึ่งประเภท",
+  "chat.save.knowledge.error.note_empty": "โน้ตว่างเปล่า ไม่สามารถบันทึกลงฐานความรู้ได้",
+  "chat.save.knowledge.error.note_read_failed": "อ่านโน้ตไม่สำเร็จ โปรดตรวจสอบว่าไฟล์มีอยู่และสามารถเข้าถึงได้",
   "chat.save.knowledge.error.save_failed": "บันทึกไม่สำเร็จ โปรดตรวจสอบการตั้งค่าฐานความรู้",
   "chat.save.knowledge.select.base.placeholder": "กรุณาเลือกฐานความรู้",
   "chat.save.knowledge.select.base.title": "เลือกฐานความรู้",
