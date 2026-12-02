@@ -29,13 +29,14 @@ import {
   type OpenThread,
   type SessionOptions
 } from './configuration'
-import { CodexControls } from './controls'
+import { CodexControls, goalControls } from './controls'
 import {
   launchCodexAppServer,
   type CodexAppServerConnection,
   type CodexLaunch,
   type CodexProcessHost
 } from './launcher'
+import { type CodexThreadGoal, goalSchema } from './responses'
 import { CodexSkills } from './skills'
 import { subtractTokens, tokenUsageUpdate, turnUsage, type TokenCounts } from './usage'
 
@@ -44,6 +45,7 @@ export { codexCommandCatalog } from './commands'
 type ItemText = { itemId: string; phase?: string; kind: 'agentMessage' | 'plan' }
 export type CodexSessionEvent =
   | { type: 'thread-changed'; threadId: string }
+  | { type: 'goal-status'; goal: CodexThreadGoal | null }
   | { type: 'text'; text: string }
   | (ItemText & ({ type: 'text-open' } | { type: 'text-append' | 'text-finish'; text: string }))
   | { type: 'plan'; turnId: string; steps: { step: string; status: 'pending' | 'inProgress' | 'completed' }[] }
@@ -202,11 +204,18 @@ export class CodexSession {
     const threadId = this.id
     await controls.discover(this.client, threadId, this.thread.info.activeModel?.id)
     if (controls === this.controls && controls.goals && !this.options.signal.aborted)
-      await controls.goalCommand(this.client, threadId, '').catch(() => {
+      await this.goalCommand('').catch(() => {
         controls.goals = false
       })
     if (controls !== this.controls || this.options.signal.aborted) return
     this.host.emit({ type: 'options-changed' })
+  }
+
+  private goalCommand(args: string) {
+    const { controls, id } = this
+    return controls.goalCommand(this.client, id, args, (goal) => {
+      if (controls === this.controls && !this.options.signal.aborted) this.host.emit({ type: 'goal-status', goal })
+    })
   }
 
   async listCommands(refresh?: boolean): Promise<CodexCommand[]> {
@@ -292,6 +301,16 @@ export class CodexSession {
       return
     }
     if (params.threadId !== undefined && params.threadId !== this.id) return
+    if (method === 'thread/goal/updated' || method === 'thread/goal/cleared') {
+      if (params.threadId !== this.id || !this.controls.goals || this.options.signal.aborted) return
+      if (method === 'thread/goal/cleared') this.host.emit({ type: 'goal-status', goal: null })
+      else {
+        const result = goalSchema.safeParse(params.goal)
+        if (result.success && result.data.threadId === this.id)
+          this.host.emit({ type: 'goal-status', goal: result.data })
+      }
+      return
+    }
     if (method === 'serverRequest/resolved') {
       if (params.threadId === this.id && (typeof params.requestId === 'string' || typeof params.requestId === 'number'))
         this.requests.get(params.requestId)?.abort()
@@ -656,6 +675,14 @@ export class CodexSession {
   }
 
   async executeCommand(command: RuntimeCommandInvocation): Promise<string | undefined> {
+    const args = command.args.trim()
+    if (command.name.toLowerCase() === 'goal' && goalControls.some((control) => control === args)) {
+      const controls = this.controls
+      await this.loadControls()
+      this.options.signal.throwIfAborted()
+      if (controls !== this.controls || !controls.goals) throw new Error('/goal is unavailable in this Codex session.')
+      return this.goalCommand(args)
+    }
     const feedback: CommandFeedback = {}
     await this.dispatch([{ type: 'text', text: formatRuntimeCommand(command) }], command.inputId, feedback)
     return feedback.text
@@ -867,10 +894,11 @@ export class CodexSession {
       name: 'goal',
       description: 'Read, set, pause, resume or clear the thread goal',
       argumentHint: '[objective | pause | resume | clear]',
-      subcommands: ['pause', 'resume', 'clear'],
+      goalStatus: true,
+      subcommands: [...goalControls],
       available: (session) => session.controls.goals,
       run(session, _turn, args) {
-        return session.controls.goalCommand(session.client, session.id, args)
+        return session.goalCommand(args)
       }
     },
     {
@@ -938,12 +966,13 @@ export class CodexSession {
   static listBuiltinCommands(session?: CodexSession): CodexCommand[] {
     return CodexSession.registry
       .filter((cmd) => !cmd.available || (session && cmd.available(session)))
-      .map(({ name, aliases, description, argumentHint, subcommands }) => ({
+      .map(({ name, aliases, description, argumentHint, subcommands, goalStatus }) => ({
         name,
         description,
         argumentHint: argumentHint ?? '',
         ...(aliases && { aliases: [...aliases] }),
         ...(subcommands && { subcommands: [...subcommands] }),
+        ...(goalStatus && { goalStatus }),
         builtin: true
       }))
   }

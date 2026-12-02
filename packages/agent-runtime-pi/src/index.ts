@@ -9,3 +9,4 @@ export {
 } from './runtime'
 export type { PiObservation } from './runtimeProjection'
 export { piCommandCatalog } from './commands'
+export { readPiGoalStatus } from './goalStatus'

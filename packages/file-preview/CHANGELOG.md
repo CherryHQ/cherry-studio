@@ -6,6 +6,24 @@
 
 - Change the package license from AGPL-3.0-only to MIT.
 
+## 0.5.5
+
+### Patch Changes
+
+- [#26143](https://github.com/CherryHQ/cherry-studio/pull/26143) [`0a988f9`](https://github.com/CherryHQ/cherry-studio/commit/0a988f925ce19e0376645f8e20811b1317a2d5ad) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Display cached formula results of zero and false in XLSX previews.
+
+## 0.5.4
+
+### Patch Changes
+
+- [#26054](https://github.com/CherryHQ/cherry-studio/pull/26054) [`8fba99d`](https://github.com/CherryHQ/cherry-studio/commit/8fba99d980e52401ec67381cc4c30a011e98338c) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Fix elapsed hours, minutes, and seconds in spreadsheet previews for workbooks using either the 1900 or 1904 date system.
+
+## 0.5.3
+
+### Patch Changes
+
+- [#25735](https://github.com/CherryHQ/cherry-studio/pull/25735) [`02a4f18`](https://github.com/CherryHQ/cherry-studio/commit/02a4f18878249a77f58cc48c44342957750100a0) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Resolve worksheet names case-insensitively in XLSX formulas and preserve formula text when a referenced formula cannot be evaluated.
+
 ## 0.5.2
 
 ### Patch Changes

@@ -7,6 +7,7 @@ import {
 } from '@cherrystudio/agent-runtime-codex'
 import { selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import type { AgentGoalStatus } from '@shared/ai/agentSessionGoal'
 import type { LocalAgentSessionInfo } from '@shared/ai/localAgent'
 import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
@@ -136,6 +137,27 @@ export class CodexSessionHost extends LocalConnection {
           return
         }
         return this.publishResumeToken(event.threadId)
+      case 'goal-status': {
+        const contextId = this.contextId
+        if (!contextId) return
+        const { goal } = event
+        const status: AgentGoalStatus | null = goal && {
+          id: `${goal.threadId}:${goal.createdAt ?? goal.objective}`,
+          objective: goal.objective,
+          phase:
+            goal.status === 'active' || goal.status === 'paused' || goal.status === 'complete'
+              ? goal.status
+              : 'blocked',
+          canResume: goal.status === 'paused' || goal.status === 'blocked' || goal.status === 'usageLimited',
+          tokensUsed: goal.tokensUsed,
+          ...(goal.tokenBudget != null && { budget: { tokens: goal.tokenBudget } }),
+          ...((goal.status === 'usageLimited' || goal.status === 'budgetLimited') && {
+            lastStop: { code: goal.status }
+          })
+        }
+        this.events.push({ type: 'goal-status', contextId, status })
+        return
+      }
       case 'native-start': {
         const anchor = this.branchHead ?? agentSessionMessageService.captureHead(this.sessionId)
         if (!this.claimLocalContext(anchor, event.threadId)) return
@@ -324,10 +346,13 @@ export class CodexSessionHost extends LocalConnection {
 
   async runSlashCommand(name: string, args: string, requestId: string, branchHead: string) {
     if (this.commandHead) throw new Error('Codex is running another slash command')
+    const session = this.connected
+    if (name === 'goal' && args && !this.contextId && !this.claimLocalContext(branchHead, session.id))
+      throw new Error('The selected branch no longer matches the Codex thread')
     this.branchHead = branchHead
     this.commandHead = branchHead
     try {
-      const text = await this.connected.executeCommand({ name, args, inputId: runtimeId(requestId) })
+      const text = await session.executeCommand({ name, args, inputId: runtimeId(requestId) })
       return text ? { severity: 'info' as const, title: text } : undefined
     } finally {
       this.commandHead = undefined

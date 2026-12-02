@@ -45,13 +45,13 @@ import { getWebSearchFallbackProviderIds, resolveReadyWebSearchProvider } from '
 
 import { resolveRequestContextSettings } from '../../../contextBuild/resolveRequestContextSettings'
 import type { FileAttachmentRef } from '../../../messages/attachmentTypes'
-import { type NativeFileSupport, resolveNativeFileSupport } from '../../../messages/nativeFileSupport'
 import { collectRetainedContext, type RetainedContext } from '../../../messages/retainedContext'
 import { applyHttpTrace, type AgentRuntimeTraceContext } from '../../../observability'
 import type { ServingCredentialReceipt } from '../../../provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../../../provider/endpoint'
-import { getReplayRouteId, selectToolContinuation } from '../../../provider/replayRoute'
 import { resolveReplayRouteId, resolveSdkConfig } from '../../../provider/sdkConfig'
+import { decideContinuationRoute, getReplayRouteId } from '../../../replay/routePolicy'
+import { type ActiveToolStep, readReplayBinding } from '../../../replay/types'
 import type { RequestContext } from '../../../tools/adapters/aiSdk/context'
 import { applyDeferExposition } from '../../../tools/adapters/aiSdk/exposition/applyDeferExposition'
 import { syncMcpToolsToRegistry } from '../../../tools/adapters/aiSdk/mcp/mcpTools'
@@ -93,6 +93,7 @@ import type { RequestFeature } from './feature'
 import { hasAnchorRow } from './features/contextBuild'
 import { INTERNAL_FEATURES } from './features/internalFeatures'
 import { providerErrorBoundaryPlugin } from './features/providerErrorBoundary'
+import { type NativeFileSupport, resolveNativeFileSupport } from './nativeFileSupport'
 import type { RequestScope, SdkConfig } from './scope'
 
 const logger = loggerService.withContext('buildAgentParams')
@@ -217,26 +218,34 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
       )
     )
   )
-  const continuation = selectToolContinuation(
-    active
-      .filter((message) => message.role === 'assistant')
-      .map((message) => ({
-        source: message,
-        toolCallIds: message.parts.flatMap((part) =>
-          isToolUIPart(part) && !part.providerExecuted ? [part.toolCallId] : []
-        ),
-        requiredRoutes: message.parts.flatMap((part) => {
-          const metadata = isToolUIPart(part)
-            ? part.callProviderMetadata
-            : 'providerMetadata' in part
-              ? part.providerMetadata
-              : undefined
-          const route = metadata?.cherry?.replayRouteId
-          return typeof route === 'string' && metadata?.cherry?.replayRequiresRoute !== false ? [route] : []
-        })
-      })),
-    completed
-  )
+  // Every non-none binding pins its source route here: the endpoint choice below must find the
+  // route that produced the pending tool results, whatever the target would otherwise need.
+  const continuationSteps: ActiveToolStep<UIMessage>[] = active
+    .filter((message) => message.role === 'assistant')
+    .flatMap((message) => {
+      const toolCallIds = message.parts.flatMap((part) =>
+        isToolUIPart(part) && !part.providerExecuted ? [part.toolCallId] : []
+      )
+      return message.parts.flatMap((part) => {
+        const metadata = isToolUIPart(part)
+          ? part.callProviderMetadata
+          : 'providerMetadata' in part
+            ? part.providerMetadata
+            : undefined
+        const cherry = metadata?.cherry
+        const routeId = cherry?.replayRouteId
+        const binding = readReplayBinding(cherry)
+        return typeof routeId === 'string' && binding !== 'none'
+          ? [{ routeId, binding, toolCallIds, target: message }]
+          : []
+      })
+    })
+  const continuationDecision = decideContinuationRoute({
+    steps: continuationSteps,
+    completedToolCallIds: completed,
+    targetRequiresPlainReasoning: true
+  })
+  const continuation = continuationDecision.kind === 'pin-origin' ? continuationDecision : undefined
   if (continuation) {
     const endpoints = new Set([resolvedEndpoint.endpointType, ...(model.endpointTypes ?? [])])
     for (const endpoint of endpoints) {
@@ -380,26 +389,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     toolOutputCharCap: contextSettings.truncateThreshold
   }
 
-  const mcpInstructions = request.contextOwner === 'caller' ? '' : buildMcpInstructionsContext(mcpServerIds)
-  const system =
-    request.contextOwner === 'caller'
-      ? request.system
-      : request.system !== undefined
-        ? [request.system, mcpInstructions].filter(Boolean).join('\n\n')
-        : await assembleSystemPrompt({
-            assistant,
-            model,
-            tools,
-            deferredEntries,
-            hasCitableTools,
-            webSearchEnabled: finalWebToolRoutes.webSearch !== 'none',
-            mcpInstructions
-          })
-
   const scope: RequestScope = {
-    system,
-    tools,
-    requestedMaxOutputTokens,
     request,
     signal,
     registry,
@@ -431,6 +421,21 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   const features = extraFeatures?.length ? [...INTERNAL_FEATURES, ...extraFeatures] : INTERNAL_FEATURES
   const contributions = collectFromFeatures(scope, features)
 
+  const mcpInstructions = request.contextOwner === 'caller' ? '' : buildMcpInstructionsContext(mcpServerIds)
+  const system =
+    request.contextOwner === 'caller'
+      ? request.system
+      : request.system !== undefined
+        ? [request.system, mcpInstructions].filter(Boolean).join('\n\n')
+        : await assembleSystemPrompt({
+            assistant,
+            model,
+            tools,
+            deferredEntries,
+            hasCitableTools,
+            webSearchEnabled: finalWebToolRoutes.webSearch !== 'none',
+            mcpInstructions
+          })
   const options = buildAgentOptions(
     scope,
     contributions,

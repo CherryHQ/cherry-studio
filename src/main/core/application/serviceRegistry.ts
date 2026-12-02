@@ -11,6 +11,7 @@ import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRu
 import { AgentImportService } from '@main/ai/agentSession/import/AgentImportService'
 import { AiService } from '@main/ai/AiService'
 import { ChannelManager } from '@main/ai/channels'
+import { ComposerFollowupQueueService } from '@main/ai/ComposerFollowupQueueService'
 import { TtsInferenceService } from '@main/ai/localModel'
 import { AsrInferenceService } from '@main/ai/localModel'
 import { EmbeddingInferenceService } from '@main/ai/localModel'
@@ -64,6 +65,7 @@ import { ConversationImportService } from '@main/services/conversationImport/Con
 import { ConversationNavigationService } from '@main/services/ConversationNavigationService'
 import { ConversationNotificationService } from '@main/services/ConversationNotificationService'
 import { DeepSeekHarnessService } from '@main/services/deepSeekHarness'
+import { DesktopRegionService } from '@main/services/DesktopRegionService'
 import { DoctorAgentService, DoctorService } from '@main/services/diagnostics'
 import { ErrorReportingService } from '@main/services/errorReporting'
 import {
@@ -94,6 +96,8 @@ import { PythonService } from '@main/services/PythonService'
 import { QuickAssistantService } from '@main/services/QuickAssistantService'
 import { AttachmentPresenceService, RemoteAccessService } from '@main/services/remoteAccess'
 import { RuntimeQuitConfirmationService } from '@main/services/RuntimeQuitConfirmationService'
+import { SandboxDiagnosticsService } from '@main/services/SandboxDiagnosticsService'
+import { SandboxService } from '@main/services/SandboxService'
 import { ScreenshotOverlayService } from '@main/services/screenshot'
 import { ScreenshotChatService } from '@main/services/ScreenshotChatService'
 import { SelectionAgentWindowService } from '@main/services/selection/SelectionAgentWindowService'
@@ -156,6 +160,7 @@ export const services = {
   CommandService,
   ConversationNavigationService,
   CitationPreviewService,
+  DesktopRegionService,
   CherryCloudService,
   CherryCloudNotificationService,
   DeepSeekHarnessService,
@@ -195,6 +200,8 @@ export const services = {
   DoctorAgentService,
   LogRetentionService,
   PythonService,
+  SandboxService,
+  SandboxDiagnosticsService,
   TrayService,
   WebSearchService,
   WebviewService,
@@ -227,6 +234,7 @@ export const services = {
   ClaudeCodeWarmQueryManager,
   ClaudeCodeSessionStateService,
   AiStreamManager,
+  ComposerFollowupQueueService,
   AsrInferenceService,
   TtsInferenceService,
   EmbeddingInferenceService,

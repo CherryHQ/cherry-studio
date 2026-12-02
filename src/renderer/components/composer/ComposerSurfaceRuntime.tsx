@@ -1,4 +1,6 @@
 import type { JSONContent, TiptapEditorHTMLElement } from '@tiptap/core'
+import { redoDepth, undoDepth } from '@tiptap/pm/history'
+import { EditorState } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import type { Editor } from '@tiptap/react'
 import { EditorContent, type NodeViewProps } from '@tiptap/react'
@@ -60,7 +62,9 @@ import {
   appendComposerText,
   buildInsertedInlineContent,
   createComposerInputAdapter,
+  insertKnowledgeBaseTokenAtStart,
   insertComposerTokenAtCursor,
+  refreshComposerTokenLabel,
   updateComposerToken
 } from './composerInputAdapter'
 import {
@@ -184,7 +188,7 @@ interface ComposerFocusRestoreSnapshot {
 export interface ComposerSurfaceActions {
   focus: (position?: 'start' | 'end' | 'all' | number | boolean | null) => void
   onTextChange: (updater: string | ((prev: string) => string)) => void
-  replaceDraft: (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean }) => boolean
+  replaceDraft: (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean; resetHistory?: boolean }) => boolean
   appendText: (text: string) => boolean
   toggleExpanded: (nextState?: boolean) => void
   removeToken: (tokenId: string) => void
@@ -419,9 +423,19 @@ function addMissingToken(
   editor: Editor,
   token: ComposerDraftToken,
   existingTokens: readonly ComposerSerializedToken[]
-) {
-  if (existingTokens.some((existing) => existing.id === token.id)) return
+): boolean {
+  const existing = existingTokens.find((existingToken) => existingToken.id === token.id)
+  if (existing) {
+    // A restored draft can carry an older serialized label for the same token: refresh the display
+    // label in place so the chip picks up wording changes, preserving its stored prompt and position.
+    if (existing.label !== token.label) refreshComposerTokenLabel(editor, token)
+    return true
+  }
+  if (token.kind === 'knowledge') {
+    return insertKnowledgeBaseTokenAtStart(editor, token)
+  }
   insertComposerTokenAtCursor(editor, token)
+  return true
 }
 
 /** Keeps the cached draft current even when replacing content without an update event. */
@@ -894,6 +908,7 @@ export default function ComposerSurfaceRuntime({
     maxHeight: editorMaxHeight,
     minHeight: editorMinHeight,
     resizeHandleValue,
+    resetManualHeight,
     restoreDefaultHeight,
     startResize: startEditorResize,
     toggleExpanded: toggleEditorExpanded
@@ -1063,22 +1078,52 @@ export default function ComposerSurfaceRuntime({
   }, [])
 
   const replaceDraft = useCallback(
-    (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean }) => {
+    (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean; resetHistory?: boolean }) => {
       const editor = editorRef.current
       if (!editor || editor.isDestroyed) return false
 
       textRef.current = draft.text
       pendingLocalTextEchoRef.current = null
-      setComposerEditorContent(
-        editor,
-        lastSerializedDraftRef,
-        createComposerDraftContent(draft, { literalFencedCode: markdownLivePreview }),
-        options?.emitUpdate
-      )
+
+      if (options?.resetHistory) {
+        resetManualHeight()
+        if (quickPanelRef.current.isVisible) {
+          quickPanelRef.current.close('external')
+        }
+        const currentDraft = serializeComposerDocument(editor)
+        const bothEmpty =
+          currentDraft.text === '' && currentDraft.tokens.length === 0 && draft.text === '' && draft.tokens.length === 0
+        if (!bothEmpty) {
+          setComposerEditorContent(
+            editor,
+            lastSerializedDraftRef,
+            createComposerDraftContent(draft, { literalFencedCode: markdownLivePreview }),
+            options?.emitUpdate
+          )
+        }
+        if (!bothEmpty || undoDepth(editor.state) > 0 || redoDepth(editor.state) > 0) {
+          editor.view.updateState(
+            EditorState.create({
+              doc: editor.state.doc,
+              plugins: editor.state.plugins,
+              selection: editor.state.selection
+            })
+          )
+          lastSerializedDraftRef.current = serializeComposerDocument(editor)
+        }
+      } else {
+        setComposerEditorContent(
+          editor,
+          lastSerializedDraftRef,
+          createComposerDraftContent(draft, { literalFencedCode: markdownLivePreview }),
+          options?.emitUpdate
+        )
+      }
+
       trackedTokenSignatureRef.current = getTrackedTokenSignature(draft.tokens)
       return true
     },
-    [markdownLivePreview]
+    [markdownLivePreview, resetManualHeight]
   )
 
   useEffect(() => {
@@ -2005,6 +2050,7 @@ export default function ComposerSurfaceRuntime({
 
       const pasteOptions = {
         inlineLongText: !shouldDelegateLongTextPaste,
+        longTextThreshold: pasteLongTextThreshold,
         literalFencedCode: editor ? hasMarkdownLivePreview(editor.state) : false,
         insertionState: editor?.state,
         promptVariableStartIndex: editor ? getNextPromptVariableIndex(editor) : 0,
@@ -2191,9 +2237,11 @@ export default function ComposerSurfaceRuntime({
     const desiredTokenIds = getTokenIds(tokens)
     isSyncingTokensRef.current = true
 
+    let rejectedManagedToken = false
+
     try {
       for (const token of tokens) {
-        addMissingToken(editor, token, draft.tokens)
+        if (!addMissingToken(editor, token, draft.tokens)) rejectedManagedToken = true
       }
 
       removeComposerTokens(editor, (token) => managedTokenKindSet.has(token.kind) && !desiredTokenIds.has(token.id))
@@ -2202,7 +2250,15 @@ export default function ComposerSurfaceRuntime({
     }
 
     trackedTokenSignatureRef.current = getTrackedTokenSignature(serializeComposerDocument(editor).tokens)
-  }, [editor, managedTokenKindSet, tokens])
+
+    // A rejected insertion (a knowledge token that would exceed the input limit) leaves no document
+    // change, so no update event ever reconciles the desynced selection. Feed the actual tokens
+    // through the editor-to-state path so the tools unapply it (the picker unchecks) instead of the
+    // send paths silently dropping that base's retrieval instruction and scope.
+    if (rejectedManagedToken) {
+      onTokensChange(serializeComposerDocument(editor).tokens)
+    }
+  }, [editor, managedTokenKindSet, onTokensChange, tokens])
 
   const inputAdapter = useMemo<QuickPanelInputAdapter | undefined>(() => {
     if (!editor) return undefined

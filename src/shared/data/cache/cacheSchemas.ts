@@ -1,5 +1,7 @@
 import type { AgentSessionFollowupQueue } from '@shared/ai/agentSessionFollowups'
+import type { AgentSessionGoal } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionRuntimeControls } from '@shared/ai/agentSessionRuntimeControls'
+import type { ComposerFollowupAcceptance, ComposerFollowupQueueSnapshot } from '@shared/ai/composerFollowups'
 import type { LocalAgentSessionOverrides } from '@shared/ai/localAgent'
 import type { AiUsageRecordListSortBy, AiUsageRecordSortOrder } from '@shared/data/api/schemas/aiUsageRecords'
 import type { JobProgress, JobSnapshot } from '@shared/data/api/schemas/jobs'
@@ -148,6 +150,7 @@ export type UseCacheSchema = {
   'ui.window.chat.artifact_pane.width': number
   'ui.window.chat.resource_pane.width': number
   'ui.window.chat.profile_pane.width': number
+  'ui.window.chat.narrow_width': number
   'ui.window.chat.right_pane_open_override': boolean | null
   'ui.window.agent.right_pane_open_override': boolean | null
 
@@ -248,6 +251,7 @@ export const DefaultUseCache: UseCacheSchema = {
   'ui.window.chat.artifact_pane.width': 460,
   'ui.window.chat.resource_pane.width': 275,
   'ui.window.chat.profile_pane.width': 360,
+  'ui.window.chat.narrow_width': 800,
   'ui.window.chat.right_pane_open_override': null,
   'ui.window.agent.right_pane_open_override': null,
   'ui.window.chat.topic.expansion.time': [],
@@ -324,6 +328,7 @@ export type SharedCacheSchema = {
   'agent.model_switch_confirmation.skipped': boolean
   'agent.session.compaction.${sessionId}': CacheValueTypes.CacheAgentSessionCompactionState
   'agent.session.runtime_controls.${sessionId}': AgentSessionRuntimeControls | null
+  'agent.session.goal.${sessionId}': AgentSessionGoal | null
   'agent.session.stream_topic.${sessionId}': string | null
   'agent.session.followups.${topicId}': AgentSessionFollowupQueue
   'agent.session.closing.${sessionId}': boolean
@@ -336,6 +341,8 @@ export type SharedCacheSchema = {
   'agent.session.turn_origin.${sessionId}.${messageId}': CacheValueTypes.CacheAgentSessionTurnOrigin
   'message.context.compacting.${messageId}': boolean
   'topic.stream.statuses.${topicId}': TopicStatusSnapshotEntry | null
+  'composer.followups.${topicId}': ComposerFollowupQueueSnapshot
+  'composer.followup_acceptance.${itemId}': ComposerFollowupAcceptance | null
   'topic.stream.last_seen_completion.${topicId}': number | null
   'feature.openclaw.gateway_owned': boolean
   'feature.openclaw.gateway_status': CacheValueTypes.OpenClawGatewayStatus
@@ -416,6 +423,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'agent.model_switch_confirmation.skipped': false,
   'agent.session.compaction.${sessionId}': null,
   'agent.session.runtime_controls.${sessionId}': null,
+  'agent.session.goal.${sessionId}': null,
   'agent.session.stream_topic.${sessionId}': null,
   'agent.session.followups.${topicId}': { items: [], paused: false },
   'agent.session.closing.${sessionId}': false,
@@ -428,6 +436,8 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'agent.session.turn_origin.${sessionId}.${messageId}': null,
   'message.context.compacting.${messageId}': false,
   'topic.stream.statuses.${topicId}': null,
+  'composer.followups.${topicId}': { items: [], paused: false },
+  'composer.followup_acceptance.${itemId}': null,
   'topic.stream.last_seen_completion.${topicId}': null,
   'feature.openclaw.gateway_owned': false,
   'feature.openclaw.gateway_status': 'stopped',
@@ -486,6 +496,7 @@ export type RendererPersistCacheSchema = {
   'ui.chat.resource_pane.width': number
   // Right-pane width for the Assistant / Agent profile; its own key so the other panes keep theirs.
   'ui.chat.profile_pane.width': number
+  'ui.chat.narrow_width': number
   // Generated Agent suggestions / Assistant opening questions, regenerated when the identity hash changes.
   'ui.chat.profile_pane.starters': CacheValueTypes.ProfileStartersCache
   // Assistant / Agent IDs whose suggestions or opening questions the user hid.
@@ -573,6 +584,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.chat.artifact_pane.width': 280,
   'ui.chat.resource_pane.width': 275, // keep in sync with 'ui.chat.sidebar.width'
   'ui.chat.profile_pane.width': 360,
+  'ui.chat.narrow_width': 800,
   'ui.chat.profile_pane.starters': {},
   'ui.chat.profile_pane.hidden_starters': [],
   'ui.composer.input_history': [],

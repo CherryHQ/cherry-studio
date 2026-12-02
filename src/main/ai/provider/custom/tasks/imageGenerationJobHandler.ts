@@ -3,7 +3,7 @@ import type { ImageModelV3File } from '@ai-sdk/provider'
 import { application } from '@application'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import { loggerService } from '@logger'
-import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
+import { createAiUsageCaptureContext, resolveUsageFreeQuota } from '@main/ai/utils/usageCapture'
 import type { JobContext, JobHandler } from '@main/core/job/types'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
@@ -90,19 +90,25 @@ export const imageGenerationJobHandler: JobHandler<ImageGenerationJobPayload> = 
     // to job metadata so a resumed run can still attribute its cost; with
     // `recovery: 'abandon'` no run outlives the process, so persisting it would be
     // a write nobody reads — and would imply a durability this handler does not have.
+    const capturedModel = modelService.getByKey(providerId, modelId)
     const captureContext = createAiUsageCaptureContext({
       providerId: provider.id,
       providerName: provider.name,
       modelId: sdkConfig.modelId,
       modelName: model.name,
-      pricing: modelService.getByKey(providerId, modelId).pricing,
+      pricing: capturedModel.pricing,
       billing: providerService.getByProviderId(providerId).settings.billing,
       billingModelId: modelId,
       trustProviderReportedCost: provider.reportsActualCost,
       reportedCostCurrency: provider.reportedCostCurrency,
       credentialReceipt,
       source: input.source ?? null,
-      messageRef: null
+      messageRef: null,
+      isFreeQuota: resolveUsageFreeQuota({
+        providerId: provider.id,
+        modelId,
+        hasCustomPricing: capturedModel.hasCustomPricing
+      })
     })
     const usageStartedAt = Date.now()
     const submit = await transport.submit(submitInput)

@@ -75,7 +75,10 @@ describe('ApiGatewayPanel', () => {
   })
 
   it('shows the model list inline, filters it, and copies the exact provider-qualified ID', async () => {
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(192)
+    const getRect = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('dynamic-virtual-list') ? new DOMRect(0, 0, 600, 192) : getRect.call(this)
+    })
     const id = '12345678-df3f-484c-8ecf-6a65b31900a4:claude-sonnet'
     vi.mocked(window.api.ipcApi.request).mockResolvedValueOnce({
       ok: true,

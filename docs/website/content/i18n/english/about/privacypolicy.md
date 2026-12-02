@@ -27,9 +27,8 @@ This information helps ensure that core features work properly, securely, and ac
 
 To continue improving the product experience, we collect the following information under the same conditions:
 
-1. Feature usage: how often each feature is used, the outcome (success or failure and the type of failure), and the time taken. This includes interactions such as page views and time spent on pages, clicks, keyboard shortcuts, and changes to settings. For settings that accept text, we record only whether the setting changed.
-2. Model usage: model service type, model name, and token usage.
-3. Errors and crashes: error logs, crash stack traces, and similar information generated while the Software is running, used to troubleshoot issues and improve stability. For native crashes, the diagnostic report may also include a crash dump.
+1. Model usage: model service type, model name, and token usage.
+2. Errors and crashes: error logs, crash stack traces, and similar information generated while the Software is running, used to troubleshoot issues and improve stability. For native crashes, the diagnostic report may also include a crash dump.
 
 This information does not include your conversation content, API keys, knowledge base content, or text you enter.
 
@@ -37,7 +36,7 @@ This information does not include your conversation content, API keys, knowledge
 
 #### (3) Information Associated with Your Account
 
-You can use the core features without signing in. If you choose to sign in to your Cherry Studio account, the information described above will be linked to your account identifier. Related records generated on this device before you signed in may also be linked to your account so we can better serve you. After you sign out, newly generated information is no longer linked to your account. See the Cherry Studio Privacy Policy for accounts for details about how we handle personal information in connection with your account.
+You can use the core features without signing in. Launch, update, model usage, and error reports use a randomly generated client identifier. See the Cherry Studio Privacy Policy for accounts for details about how we handle personal information in connection with your account.
 
 #### (4) Storage Location and Retention Periods
 

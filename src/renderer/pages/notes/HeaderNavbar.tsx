@@ -61,7 +61,7 @@ const HeaderNavbar = ({
   >([])
   const [titleValue, setTitleValue] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
-  const titleInputRef = useRef<HTMLInputElement>(null)
+  const cancelTitleEditRef = useRef(false)
   const { settings, updateSettings } = useNotesSettings()
   const isActiveTab = useIsActiveTab()
   const printCommand = useResolvedCommand('app.print')
@@ -186,29 +186,29 @@ const HeaderNavbar = ({
   }, [])
 
   const handleTitleBlur = useCallback(async () => {
-    if (activeNode && titleValue.trim() && titleValue.trim() !== activeNode.name.replace('.md', '')) {
-      await onRenameNode?.(activeNode.id, titleValue.trim())
-    } else if (activeNode) {
-      // 如果没有更改或为空，恢复原始值
-      setTitleValue(activeNode.name.replace('.md', ''))
+    const cancelled = cancelTitleEditRef.current
+    cancelTitleEditRef.current = false
+
+    if (!activeNode) return
+    const originalTitle = activeNode.name.replace('.md', '')
+    const nextTitle = titleValue.trim()
+    if (!cancelled && nextTitle && nextTitle !== originalTitle) {
+      await onRenameNode?.(activeNode.id, nextTitle)
+    } else {
+      setTitleValue(originalTitle)
     }
   }, [activeNode, titleValue, onRenameNode])
 
-  const handleTitleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.key === 'Enter') {
-        e.preventDefault()
-        titleInputRef.current?.blur()
-      } else if (e.key === 'Escape') {
-        e.preventDefault()
-        if (activeNode) {
-          setTitleValue(activeNode.name.replace('.md', ''))
-        }
-        titleInputRef.current?.blur()
-      }
-    },
-    [activeNode]
-  )
+  const handleTitleKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+    // Some browsers only identify IME keydowns by key code 229.
+    // oxlint-disable-next-line no-deprecated
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+    if (e.key !== 'Enter' && e.key !== 'Escape') return
+
+    e.preventDefault()
+    cancelTitleEditRef.current = e.key === 'Escape'
+    e.currentTarget.blur()
+  }, [])
 
   const renderMenuItem = (item: NotesMenuItem) => {
     if (item.type === 'divider') {
@@ -339,7 +339,6 @@ const HeaderNavbar = ({
                       {isCurrentNote ? (
                         <div className="flex w-full max-w-none min-w-0 flex-1 items-center">
                           <Input
-                            ref={titleInputRef}
                             value={titleValue}
                             onChange={handleTitleChange}
                             onBlur={handleTitleBlur}

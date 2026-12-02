@@ -16,7 +16,8 @@ import {
 import { type ExtensionFactory, ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent'
 import { onTestFinished } from 'vitest'
 
-import type { ContractHarness, HarnessPorts, ScriptedReply, UsageFact } from '@cherrystudio/agent-behavior'
+import type { HarnessPorts, UsageFact } from '@cherrystudio/agent-behavior'
+import type { ContractHarness, ScriptedReply } from '@cherrystudio/agent-behavior/testing'
 
 import { type BehaviorSessionRequest, createPiBehavior, type PiBehavior } from '../src/behavior/harness'
 import { type AgentRuntimeSession, type AgentRuntimeSessionOptions, createAgentRuntimeSession } from '../src/session'
