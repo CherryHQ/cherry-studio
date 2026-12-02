@@ -25,15 +25,6 @@ import type { DbOrTx } from '@data/db/types'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from './agentSessionForkContract'
 import { ensureAgentSessionRootTx, getAgentSessionHead } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
-import {
-  asHarnessContextId,
-  asProductMessageId,
-  mintVerifiedContextCheckpoint,
-  toHarnessContext,
-  type ResolvedBranchContext,
-  type RuntimeKind,
-  type VerifiedContextCheckpoint
-} from './agentThreadOwnership'
 
 const locatorSchema = z.discriminatedUnion('kind', [
   z.object({ version: z.literal(1), kind: z.literal('local') }),
@@ -51,8 +42,13 @@ export interface RootProjectionCheckpoint {
   root: NonNullable<AgentSessionCheckpoints['root']>
 }
 
+export interface BranchContextRow {
+  readonly row: AgentSessionContextRow
+  readonly backend: AgentRuntimeBackendRow
+}
+
 export interface BranchContextResolution {
-  readonly branchContext: ResolvedBranchContext | undefined
+  readonly branchContext: BranchContextRow | undefined
   readonly hasVisibleHistory: boolean
 }
 
@@ -74,7 +70,11 @@ class AgentSessionContextService {
     return { ...row, locator: locatorSchema.parse(row.locator) }
   }
 
-  resolveBranchContext(sessionId: string, branchHeadId: string, preferredKind?: RuntimeKind): BranchContextResolution {
+  resolveBranchContext(
+    sessionId: string,
+    branchHeadId: string,
+    preferredKind?: AgentRuntimeLocator['kind']
+  ): BranchContextResolution {
     return this.resolveBranchContextTx(application.get('DbService').getDb(), sessionId, branchHeadId, preferredKind)
   }
 
@@ -86,7 +86,7 @@ class AgentSessionContextService {
     tx: DbOrTx,
     sessionId: string,
     branchHeadId: string,
-    preferredKind?: RuntimeKind
+    preferredKind?: AgentRuntimeLocator['kind']
   ): BranchContextResolution {
     const pathRows = tx.all<{
       id: string
@@ -183,7 +183,6 @@ class AgentSessionContextService {
     const backend = this.backendTx(tx, contextRow.backendId)
     return {
       branchContext: {
-        context: toHarnessContext(contextRow, backend.locator.kind),
         backend,
         row: contextRow
       },
@@ -218,24 +217,6 @@ class AgentSessionContextService {
       .from(contextCheckpoints)
       .where(and(eq(contextCheckpoints.contextId, contextId), eq(contextCheckpoints.messageId, messageId)))
       .get()?.checkpoint
-  }
-
-  readVerifiedCheckpointTx(
-    tx: DbOrTx,
-    contextId: string,
-    messageId: string,
-    expectedKind?: RuntimeKind
-  ): VerifiedContextCheckpoint | undefined {
-    const contextRow = tx.select().from(contexts).where(eq(contexts.id, contextId)).get()
-    if (!contextRow || contextRow.status !== 'active') return undefined
-    const backend = this.backendTx(tx, contextRow.backendId)
-    if (expectedKind && backend.locator.kind !== expectedKind) return undefined
-    const narrowed = toHarnessContext(contextRow, backend.locator.kind)
-    if (narrowed.status !== 'active') return undefined
-    const raw = this.readCheckpointTx(tx, contextId, messageId)
-    const parsed = RuntimeForkAnchorSchema.safeParse(raw)
-    if (!parsed.success) return undefined
-    return mintVerifiedContextCheckpoint(narrowed, asProductMessageId(messageId), parsed.data)
   }
 
   listCheckpointsForContextTx(tx: DbOrTx, contextId: string): Map<string, unknown> {
@@ -414,7 +395,7 @@ class AgentSessionContextService {
     return rows.map((row) => this.parseBackend(row.backend))
   }
 
-  listActiveNativeThreadIds(kind?: RuntimeKind): Set<string> {
+  listActiveNativeThreadIds(kind?: AgentRuntimeLocator['kind']): Set<string> {
     const db = application.get('DbService').getDb()
     const rows = kind
       ? db
@@ -437,7 +418,7 @@ class AgentSessionContextService {
     return new Set(rows.flatMap((row) => (row.nativeThreadId ? [row.nativeThreadId] : [])))
   }
 
-  isNativeThreadClaimed(kind: RuntimeKind, nativeThreadId: string): boolean {
+  isNativeThreadClaimed(kind: AgentRuntimeLocator['kind'], nativeThreadId: string): boolean {
     const found = application
       .get('DbService')
       .getDb()
@@ -472,14 +453,6 @@ class AgentSessionContextService {
     this.reclaimableObserver?.(reclaimed)
   }
 
-  asNarrowed(contextRow: AgentSessionContextRow, tx: DbOrTx = application.get('DbService').getDb()) {
-    const backend = this.backendTx(tx, contextRow.backendId)
-    return {
-      id: asHarnessContextId(contextRow.id),
-      context: toHarnessContext(contextRow, backend.locator.kind),
-      backend
-    }
-  }
   private claudeCodeReplayContext(tx: DbOrTx, sessionId: string) {
     return tx
       .select({ id: contexts.id, checkpoint: contexts.checkpointMapping })

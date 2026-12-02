@@ -1,9 +1,28 @@
 import fs from 'node:fs/promises'
 
-import type { VerifiedStorageReclaim } from '@data/services/agentThreadOwnership'
 import { loggerService } from '@logger'
+import type { HarnessBackendId } from '@main/ai/agentSession/threadOwnership'
 
 const logger = loggerService.withContext('VerifiedStorageUnlink')
+
+const reclaimProof: unique symbol = Symbol('storage-reclaim')
+
+export interface VerifiedStorageReclaim {
+  readonly [reclaimProof]: true
+  readonly backendId: HarnessBackendId
+  readonly kind: 'pi-durable' | 'claude-code'
+  readonly filePath: string
+}
+
+/** Mint a storage unlink proof only after shared-claim, live-connection, recovery, and sidecar gates pass. */
+export function mintVerifiedStorageReclaim(
+  backendId: HarnessBackendId,
+  kind: 'pi-durable' | 'claude-code',
+  filePath: string
+): VerifiedStorageReclaim {
+  if (!filePath.trim()) throw new TypeError('Reclaim filePath must not be empty')
+  return { [reclaimProof]: true, backendId, kind, filePath }
+}
 
 /** Remove a runtime storage file or directory only when authorized by a verified reclaim proof. */
 export async function unlinkVerifiedStorage(proof: VerifiedStorageReclaim): Promise<boolean> {

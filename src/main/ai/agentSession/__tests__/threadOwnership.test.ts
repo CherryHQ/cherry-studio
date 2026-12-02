@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { AgentRuntimeBackendRow } from '@data/db/schemas/agentRuntimeBackend'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { AgentSessionMessageStoredData } from '@data/db/schemas/agentSessionMessage'
+import { mintVerifiedStorageReclaim, type VerifiedStorageReclaim } from '@main/ai/runtime/verifiedStorageUnlink'
 
 import {
   type ActiveHarnessContext,
@@ -15,15 +16,13 @@ import {
   type HarnessContext,
   type HistoricalProvenance,
   mintVerifiedContextCheckpoint,
-  mintVerifiedStorageReclaim,
   type PendingHarnessContext,
   type ReclaimableHarnessContext,
   resolveExecutionTransition,
   type TargetAgentRuntime,
   toHarnessContext,
-  type VerifiedContextCheckpoint,
-  type VerifiedStorageReclaim
-} from '../agentThreadOwnership'
+  type VerifiedContextCheckpoint
+} from '../threadOwnership'
 
 function makeContextRow(overrides: Partial<AgentSessionContextRow> = {}): AgentSessionContextRow {
   return {
@@ -66,7 +65,7 @@ function makeBackend(
   }
 }
 
-describe('agentThreadOwnership contracts', () => {
+describe('agent thread ownership contracts', () => {
   it('enforces context narrowing invariants at runtime boundaries', () => {
     const active = toHarnessContext(makeContextRow(), 'pi-durable')
     expect(active.status).toBe('active')

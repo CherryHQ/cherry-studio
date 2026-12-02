@@ -5,8 +5,8 @@ import { application } from '@application'
 import { claudeCommandCatalog } from '@cherrystudio/agent-runtime-claude-code/commands'
 import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
-import { asHarnessBackendId, mintVerifiedStorageReclaim } from '@data/services/agentThreadOwnership'
 import { loggerService } from '@logger'
+import { asHarnessBackendId } from '@main/ai/agentSession/threadOwnership'
 import { AgentSessionForkError, type RuntimeForkInput, type RuntimeForkResult } from '@main/ai/runtime/fork'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
@@ -27,7 +27,7 @@ import type {
   AgentSessionRuntimeDriver,
   OrphanSessionReclaimOptions
 } from './types'
-import { unlinkVerifiedStorage } from './verifiedStorageUnlink'
+import { mintVerifiedStorageReclaim, unlinkVerifiedStorage } from './verifiedStorageUnlink'
 
 const logger = loggerService.withContext('LazyClaudeCodeRuntimeDriver')
 

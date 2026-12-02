@@ -11,10 +11,10 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { asHarnessBackendId, mintVerifiedStorageReclaim } from '@data/services/agentThreadOwnership'
 import { loggerService } from '@logger'
 import { openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
-import { unlinkVerifiedStorage } from '@main/ai/runtime/verifiedStorageUnlink'
+import { asHarnessBackendId } from '@main/ai/agentSession/threadOwnership'
+import { mintVerifiedStorageReclaim, unlinkVerifiedStorage } from '@main/ai/runtime/verifiedStorageUnlink'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { SequencerByKey } from '@shared/utils/async'
 

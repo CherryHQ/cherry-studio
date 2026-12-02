@@ -23,11 +23,15 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
-import { asProductMessageId, resolveExecutionTransition } from '@data/services/agentThreadOwnership'
 import { runScopedAutoGc, sweepAgentOrphans } from '@main/ai/agents/agentOrphanSweep'
 import { readHistoryActions } from '@main/ai/agentSession/fork/readHistoryActions'
 import { applyNativeSubmissionResult, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
+import {
+  asProductMessageId,
+  resolveBranchOwnership,
+  resolveExecutionTransition
+} from '@main/ai/agentSession/threadOwnership'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { PiDurableRuntimeDriver } from '@main/ai/runtime/piDurable/PiDurableRuntimeDriver'
@@ -157,8 +161,8 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'right ans' }] } }
     })
 
-    const leftRes = contexts.resolveBranchContext(sessionId, aLeft.id, 'claude-code')
-    const rightRes = contexts.resolveBranchContext(sessionId, aRight.id, 'pi-durable')
+    const leftRes = resolveBranchOwnership(sessionId, aLeft.id, 'claude-code')
+    const rightRes = resolveBranchOwnership(sessionId, aRight.id, 'pi-durable')
     expect(leftRes.branchContext?.context.id).toBe(ctxLeft.id)
     expect(rightRes.branchContext?.context.id).toBe(ctxRight.id)
 
@@ -236,7 +240,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
 
     // 2. Switch back BEFORE sending -> lossless reuse of H1.
     sessions.update(sessionId, { agentId: 'ag-cc' })
-    const backBeforeSend = contexts.resolveBranchContext(sessionId, a1.id, 'claude-code')
+    const backBeforeSend = resolveBranchOwnership(sessionId, a1.id, 'claude-code')
     expect(backBeforeSend.branchContext?.context.id).toBe(h1.id)
     expect(backBeforeSend.branchContext?.context.status).toBe('active')
 
@@ -271,7 +275,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     expect(contexts.context(h1.id).status).toBe('active')
     expect(contexts.context(h2.id).status).toBe('pending')
     sessions.update(sessionId, { agentId: 'ag-cc' })
-    const recovered = contexts.resolveBranchContext(sessionId, a2Failed.id, 'claude-code')
+    const recovered = resolveBranchOwnership(sessionId, a2Failed.id, 'claude-code')
     expect(recovered.branchContext?.context.id).toBe(h1.id)
     expect(recovered.branchContext?.context.status).toBe('active')
   })

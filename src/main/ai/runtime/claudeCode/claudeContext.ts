@@ -6,7 +6,11 @@ import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { asProductMessageId, resolveExecutionTransition } from '@data/services/agentThreadOwnership'
+import {
+  asProductMessageId,
+  resolveBranchOwnershipTx,
+  resolveExecutionTransition
+} from '@main/ai/agentSession/threadOwnership'
 
 export function prepareClaudeBranch(
   sessionId: string,
@@ -20,7 +24,7 @@ export function prepareClaudeBranch(
   const reserve = (tx: DbOrTx) => {
     const root = ensureAgentSessionRootTx(tx, sessionId)
     const anchor = messageId ?? getAgentSessionHead(tx, sessionId) ?? root
-    const resolution = contexts.resolveBranchContextTx(tx, sessionId, anchor, 'claude-code')
+    const resolution = resolveBranchOwnershipTx(tx, sessionId, anchor, 'claude-code')
     const existing = resolution.branchContext?.row ?? contexts.branchTx(tx, sessionId, anchor)
     const backend = contexts.ensureBackendTx(tx, { version: 1, kind: 'claude-code', configDir }, 'bound')
     if (existing && existing.status !== 'reclaimable') {

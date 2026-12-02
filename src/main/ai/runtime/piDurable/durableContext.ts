@@ -6,7 +6,11 @@ import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { asProductMessageId, resolveExecutionTransition } from '@data/services/agentThreadOwnership'
+import {
+  asProductMessageId,
+  resolveBranchOwnershipTx,
+  resolveExecutionTransition
+} from '@main/ai/agentSession/threadOwnership'
 
 export function allocateDurableBackendTx(tx: DbOrTx) {
   return contexts.ensureBackendTx(tx, { version: 1, kind: 'pi-durable', fileName: `${uuid()}.sqlite` }, 'creating')
@@ -44,7 +48,7 @@ export function prepareDurableBranch(sessionId: string, messageId?: string, miss
   const reserved = application.get('DbService').withWriteTx((tx) => {
     const root = ensureAgentSessionRootTx(tx, sessionId)
     const branchHead = messageId ?? root
-    const resolution = contexts.resolveBranchContextTx(tx, sessionId, branchHead, 'pi-durable')
+    const resolution = resolveBranchOwnershipTx(tx, sessionId, branchHead, 'pi-durable')
     const existing = resolution.branchContext?.row ?? contexts.branchTx(tx, sessionId, branchHead)
     if (existing) {
       const existingBackend = contexts.backendTx(tx, existing.backendId)

@@ -4,7 +4,6 @@ import { check, foreignKey, index, integer, primaryKey, sqliteTable, text, uniqu
 import type { AgentSessionDeliveryEnvelope, AgentSessionDeliveryStatus } from '@shared/ai/agentSessionDelivery'
 import type { CherryMessagePart, MessageData, MessageSnapshot, MessageStats } from '@shared/data/types/message'
 
-import type { ForbiddenHarnessFields } from '../../services/agentThreadOwnership'
 import { createUpdateTimestamps, uuidPrimaryKeyOrdered } from './_columnHelpers'
 import { agentSessionTable } from './agentSession'
 import { agentSessionContextTable } from './agentSessionContext'
@@ -90,6 +89,14 @@ export const agentSessionMessageTable = sqliteTable(
     )
   ]
 )
+
+/** Harness-internal metadata forbidden on Product Message stored JSON payloads. */
+export type ForbiddenHarnessFields = {
+  runtimeHistoryOnly?: never
+  runtimeAnchor?: never
+  nativeSessionId?: never
+  runtimeResumeToken?: never
+}
 
 export type AgentSessionMessageStoredData = Omit<MessageData, 'parts'> & {
   deliveryReplyAnchor?: string

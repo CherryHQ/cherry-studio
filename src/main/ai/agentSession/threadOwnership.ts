@@ -1,6 +1,9 @@
+import { application } from '@application'
 import type { AgentRuntimeBackendRow } from '@data/db/schemas/agentRuntimeBackend'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
-import type { RuntimeForkAnchor } from '@data/services/agentSessionForkContract'
+import type { DbOrTx } from '@data/db/types'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
+import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@data/services/agentSessionForkContract'
 
 declare const idKind: unique symbol
 type Brand<K extends string> = string & { readonly [idKind]: K }
@@ -155,7 +158,6 @@ export interface HistoricalProvenance {
 
 const executionPlanProof: unique symbol = Symbol('execution-plan')
 const checkpointProof: unique symbol = Symbol('context-checkpoint')
-const reclaimProof: unique symbol = Symbol('storage-reclaim')
 
 export type ExecutionPlan =
   | {
@@ -183,6 +185,43 @@ export interface ResolvedBranchContext {
   readonly context: HarnessContext
   readonly backend: AgentRuntimeBackendRow
   readonly row: AgentSessionContextRow
+}
+
+export interface BranchOwnershipResolution {
+  readonly branchContext: ResolvedBranchContext | undefined
+  readonly hasVisibleHistory: boolean
+}
+
+/** Resolve and narrow a branch's persisted harness context into an AI-domain lifecycle state. */
+export function resolveBranchOwnershipTx(
+  tx: DbOrTx,
+  sessionId: string,
+  branchHeadId: string,
+  preferredKind?: RuntimeKind
+): BranchOwnershipResolution {
+  const { branchContext, hasVisibleHistory } = agentSessionContextService.resolveBranchContextTx(
+    tx,
+    sessionId,
+    branchHeadId,
+    preferredKind
+  )
+  if (!branchContext) return { branchContext: undefined, hasVisibleHistory }
+  return {
+    branchContext: {
+      ...branchContext,
+      context: toHarnessContext(branchContext.row, branchContext.backend.locator.kind)
+    },
+    hasVisibleHistory
+  }
+}
+
+/** Resolve and narrow a branch's persisted harness context outside an explicit transaction. */
+export function resolveBranchOwnership(
+  sessionId: string,
+  branchHeadId: string,
+  preferredKind?: RuntimeKind
+): BranchOwnershipResolution {
+  return resolveBranchOwnershipTx(application.get('DbService').getDb(), sessionId, branchHeadId, preferredKind)
 }
 
 export interface ExecutionTransitionInput {
@@ -270,27 +309,21 @@ export function mintVerifiedContextCheckpoint(
   return { [checkpointProof]: true, context, messageId, anchor }
 }
 
-export interface VerifiedStorageReclaim {
-  readonly [reclaimProof]: true
-  readonly backendId: HarnessBackendId
-  readonly kind: 'pi-durable' | 'claude-code'
-  readonly filePath: string
-}
-
-/** Mint a storage unlink proof only after shared-claim, live-connection, recovery, and sidecar gates pass. */
-export function mintVerifiedStorageReclaim(
-  backendId: HarnessBackendId,
-  kind: 'pi-durable' | 'claude-code',
-  filePath: string
-): VerifiedStorageReclaim {
-  if (!filePath.trim()) throw new TypeError('Reclaim filePath must not be empty')
-  return { [reclaimProof]: true, backendId, kind, filePath }
-}
-
-/** Harness-internal metadata forbidden on Product Message stored JSON payloads. */
-export type ForbiddenHarnessFields = {
-  runtimeHistoryOnly?: never
-  runtimeAnchor?: never
-  nativeSessionId?: never
-  runtimeResumeToken?: never
+/** Read and verify an active context checkpoint for native fork/edit execution. */
+export function readVerifiedContextCheckpointTx(
+  tx: DbOrTx,
+  contextId: string,
+  messageId: string,
+  expectedKind?: RuntimeKind
+): VerifiedContextCheckpoint | undefined {
+  const contextRow = agentSessionContextService.contextTx(tx, contextId)
+  if (contextRow.status !== 'active') return undefined
+  const backend = agentSessionContextService.backendTx(tx, contextRow.backendId)
+  if (expectedKind && backend.locator.kind !== expectedKind) return undefined
+  const narrowed = toHarnessContext(contextRow, backend.locator.kind)
+  if (narrowed.status !== 'active') return undefined
+  const raw = agentSessionContextService.readCheckpointTx(tx, contextId, messageId)
+  const parsed = RuntimeForkAnchorSchema.safeParse(raw)
+  if (!parsed.success) return undefined
+  return mintVerifiedContextCheckpoint(narrowed, asProductMessageId(messageId), parsed.data)
 }
