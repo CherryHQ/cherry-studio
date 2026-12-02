@@ -41,7 +41,8 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Switch
+  Switch,
+  Textarea
 } from '@cherrystudio/ui'
 import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import PromptEditorField from '@renderer/components/PromptEditorField'
@@ -499,18 +500,27 @@ const TaskGuardField: FC<{
           </SelectGroup>
         </SelectContent>
       </Select>
-      {type !== 'always' && (
+      {type === 'file_changed' && (
         <Input
           value={value}
           disabled={disabled}
           aria-label={t('agent.tasks.guard.label')}
           aria-invalid={invalid || undefined}
-          placeholder={t(
-            type === 'file_changed'
-              ? 'agent.tasks.guard.placeholder.file_changed'
-              : 'agent.tasks.guard.placeholder.command'
-          )}
+          placeholder={t('agent.tasks.guard.placeholder.file_changed')}
           onChange={(event) => onValueChange(event.target.value)}
+        />
+      )}
+      {type === 'command' && (
+        // Multiline: a single-line input strips CR/LF, which would join separate lines of an accepted command.
+        <Textarea.Input
+          className="min-h-16 resize-y font-mono text-sm"
+          rows={3}
+          value={value}
+          disabled={disabled}
+          aria-label={t('agent.tasks.guard.label')}
+          aria-invalid={invalid || undefined}
+          placeholder={t('agent.tasks.guard.placeholder.command')}
+          onValueChange={onValueChange}
         />
       )}
       <FieldError>{invalid ? t('agent.tasks.guard.validation') : undefined}</FieldError>
