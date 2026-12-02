@@ -49,11 +49,12 @@ marks the default with `is_default`; the global Cloud does not serve it yet, so
 global accounts skip it. A failed read or an empty default changes nothing.
 
 `adoptCloudDefaultModel` takes the marked model only when the account's model
-sync shows it usable, free and not quota-exhausted, and offers it to chat or
-agents. It moves seeded defaults onto it once per install, then sets the Main
-persist-cache key `cherry_cloud.default_model_adopted`; a seeded value and a
-user's Qwen pick look identical, so later sign-ins never adopt again. "Seeded"
-means empty or the managed `cherryai::qwen`:
+sync shows it usable and not quota-exhausted, and offers it to chat or agents.
+The server decides the default, so a plan model qualifies as well as a free
+one. Adoption moves seeded defaults onto it once per install, then sets the
+Main persist-cache key `cherry_cloud.default_model_adopted`; a seeded value and
+a user's Qwen pick look identical, so later sign-ins never adopt again.
+"Seeded" means empty or the managed `cherryai::qwen`:
 
 - A model in the `general` list replaces a seeded `chat.default_model_id`, a
   quick or translate model still on `cherryai::qwen`, and the only assistant

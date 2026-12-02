@@ -24,14 +24,14 @@ const USER: UniqueModelId = 'openai::gpt-5'
 
 const GATEWAY_DEFAULT = new Set(['deepseek-free'])
 
-/** A model sync that lists the Cloud model in the given lists; `paid` and `exhausted` make it ineligible. */
+/** A model sync where the account uses the Cloud model as a plan model; `unusable` and `exhausted` make it ineligible. */
 function syncResult(
   features: Array<'agent' | 'general'>,
-  { paid = false, exhausted = false } = {}
+  { unusable = false, exhausted = false } = {}
 ): CherryCloudModelSyncResult {
   return {
-    entitledModelIds: [CLOUD],
-    freeModelIds: paid ? [] : [CLOUD],
+    entitledModelIds: unusable ? [] : [CLOUD],
+    freeModelIds: [],
     availableModelIds: {
       agent: features.includes('agent') ? [CLOUD] : [],
       general: features.includes('general') ? [CLOUD] : []
@@ -198,7 +198,11 @@ describe('adoptCloudDefaultModel', () => {
 
   it.each([
     { name: 'marks no default', models: syncResult(['agent', 'general']), defaults: new Set<string>() },
-    { name: 'marks a paid model', models: syncResult(['agent', 'general'], { paid: true }), defaults: GATEWAY_DEFAULT },
+    {
+      name: 'marks a model the account cannot use',
+      models: syncResult(['agent', 'general'], { unusable: true }),
+      defaults: GATEWAY_DEFAULT
+    },
     {
       name: 'marks a model without quota left',
       models: syncResult(['agent', 'general'], { exhausted: true }),
