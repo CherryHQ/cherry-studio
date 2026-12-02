@@ -6837,6 +6837,8 @@
   "settings.voice.auto_read.disclosure.content": "A leitura automática utiliza apenas o serviço de voz local do sistema. O texto da resposta permanece neste dispositivo e não é enviado para um fornecedor de voz remoto.",
   "settings.voice.auto_read.disclosure.title": "Ativar a leitura automática local?",
   "settings.voice.auto_read.label": "Ler respostas automaticamente",
+  "settings.voice.auto_read.min_chars.description": "Ler automaticamente as respostas do assistente apenas quando tiverem pelo menos este número de caracteres legíveis. Defina como 0 para ler todas as respostas não vazias.",
+  "settings.voice.auto_read.min_chars.label": "Caracteres mínimos para leitura automática",
   "settings.voice.auto_read.text_limit": "A leitura automática parou porque o texto ou o conteúdo pendente excedeu o limite. A geração da conversa continua.",
   "settings.voice.automatic": "Automático",
   "settings.voice.dictation.elapsed": "{{seconds}} s",

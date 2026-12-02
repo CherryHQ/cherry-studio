@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { ConfirmDialog, Tooltip } from '@cherrystudio/ui'
 import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
 import { type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
+import { cn } from '@renderer/utils/style'
 
 import { MessageActionButton } from './MessageActionButton'
 import type {
@@ -63,6 +64,7 @@ const ConfirmActionButton = ({
 
 const ActionButtonWithConfirm = ({
   action,
+  buttonClassName,
   executeAction,
   icon = action.icon,
   onConfirmOpen,
@@ -70,6 +72,7 @@ const ActionButtonWithConfirm = ({
   tooltip = action.label
 }: {
   action: MessageMenuBarResolvedAction
+  buttonClassName?: string
   executeAction: (action: MessageMenuBarResolvedAction) => void | Promise<void>
   icon?: ReactNode
   onConfirmOpen?: () => void
@@ -80,7 +83,7 @@ const ActionButtonWithConfirm = ({
   const label = typeof action.label === 'string' ? action.label : undefined
   const button = (
     <MessageActionButton
-      className="message-action-button"
+      className={cn('message-action-button', buttonClassName)}
       aria-label={label}
       onClick={(e) => {
         e.stopPropagation()
@@ -104,7 +107,7 @@ const ActionButtonWithConfirm = ({
       disabled={disabled}>
       {(open) => (
         <MessageActionButton
-          className="message-action-button"
+          className={cn('message-action-button', buttonClassName)}
           aria-label={label}
           onClick={(e) => {
             e.stopPropagation()
@@ -274,6 +277,22 @@ const useMenuTooltipState = (onOpenChange?: (open: boolean) => void) => {
 
 export function renderDefaultToolbarAction({ action, executeAction, softHoverBg }: MessageMenuBarToolbarRenderContext) {
   return <ActionButtonWithConfirm action={action} executeAction={executeAction} softHoverBg={softHoverBg} />
+}
+
+export function renderReadAloudToolbarAction({
+  action,
+  executeAction,
+  softHoverBg
+}: MessageMenuBarToolbarRenderContext) {
+  return (
+    <ActionButtonWithConfirm
+      action={action}
+      // Enlarged 36x36px hit target with extra spacing before Regenerate actions (#25232).
+      buttonClassName="size-9 p-2 ml-1 mr-3"
+      executeAction={executeAction}
+      softHoverBg={softHoverBg}
+    />
+  )
 }
 
 export function renderModelPickerToolbarAction({

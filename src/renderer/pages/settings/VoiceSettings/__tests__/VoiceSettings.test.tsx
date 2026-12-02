@@ -1611,6 +1611,43 @@ describe('VoiceSettings', () => {
     expect(toggle).toHaveFocus()
   })
 
+  it('persists, clamps, and restores the auto-read minimum character threshold', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<VoiceSettings />)
+
+    const input = await screen.findByRole('spinbutton', { name: /minimum characters for auto-read/i })
+    expect(input).toHaveValue('10')
+
+    await user.clear(input)
+    await user.type(input, '25')
+    await user.tab()
+    await waitFor(() => expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.auto_read.min_chars')).toBe(25))
+    rerender(<VoiceSettings />)
+    expect(input).toHaveValue('25')
+
+    await user.clear(input)
+    await user.type(input, '-5')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.auto_read.min_chars')).toBe(0))
+    rerender(<VoiceSettings />)
+    expect(input).toHaveValue('0')
+
+    await user.clear(input)
+    await user.type(input, '99999')
+    await user.tab()
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.auto_read.min_chars')).toBe(5000)
+    )
+    rerender(<VoiceSettings />)
+    expect(input).toHaveValue('5000')
+
+    await user.clear(input)
+    await user.tab()
+    await waitFor(() => expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.auto_read.min_chars')).toBe(10))
+    rerender(<VoiceSettings />)
+    expect(input).toHaveValue('10')
+  })
+
   it.each([
     { status: 'unsupported' },
     { status: 'not_installed', reason: 'voice_unavailable' },

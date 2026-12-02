@@ -6837,6 +6837,8 @@
   "settings.voice.auto_read.disclosure.content": "자동 읽기는 로컬 시스템 음성 서비스만 사용합니다. 응답 텍스트는 이 기기에만 남으며 원격 음성 제공자에 전송되지 않습니다.",
   "settings.voice.auto_read.disclosure.title": "로컬 자동 읽기를 활성화하시겠습니까?",
   "settings.voice.auto_read.label": "응답 자동 읽기",
+  "settings.voice.auto_read.min_chars.description": "어시스턴트 응답의 읽을 수 있는 글자 수가 이 값 이상일 때만 자동으로 읽습니다. 0으로 설정하면 비어 있지 않은 모든 응답을 읽습니다.",
+  "settings.voice.auto_read.min_chars.label": "자동 읽기 최소 글자 수",
   "settings.voice.auto_read.text_limit": "텍스트 또는 대기 중인 음성이 한도를 초과하여 자동 읽기가 중지되었습니다. 채팅 생성은 계속됩니다.",
   "settings.voice.automatic": "자동",
   "settings.voice.dictation.elapsed": "{{seconds}}초",

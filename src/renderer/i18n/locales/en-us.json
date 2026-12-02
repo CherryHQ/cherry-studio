@@ -6837,6 +6837,8 @@
   "settings.voice.auto_read.disclosure.content": "Auto-read uses only the local system speech service. Response text stays on this device and is not sent to a remote voice provider.",
   "settings.voice.auto_read.disclosure.title": "Enable local auto-read?",
   "settings.voice.auto_read.label": "Automatically read responses",
+  "settings.voice.auto_read.min_chars.description": "Only auto-read assistant replies with at least this many readable characters. Set to 0 to read all non-empty replies.",
+  "settings.voice.auto_read.min_chars.label": "Minimum characters for auto-read",
   "settings.voice.auto_read.text_limit": "Automatic reading stopped because the text or pending speech exceeded its limit. Chat generation continues.",
   "settings.voice.automatic": "Automatic",
   "settings.voice.dictation.elapsed": "{{seconds}} s",

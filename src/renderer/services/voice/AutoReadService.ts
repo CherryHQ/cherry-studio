@@ -3,6 +3,7 @@ import { toast } from '@renderer/services/toast'
 import type { ExecutionContentUpdate } from '@renderer/types/message'
 import { getTextFromParts, joinMessageText } from '@renderer/utils/message/partsHelpers'
 import { SpeechInputKind, SpeechOutputKind } from '@shared/ai/voice'
+import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 
@@ -34,7 +35,16 @@ export type AutoReadResult =
   | {
       status: 'skipped'
       key: string
-      reason: 'duplicate' | 'disabled' | 'ineligible' | 'aborted' | 'error' | 'empty' | 'busy' | 'too_long'
+      reason:
+        | 'duplicate'
+        | 'disabled'
+        | 'ineligible'
+        | 'aborted'
+        | 'error'
+        | 'empty'
+        | 'too_short'
+        | 'busy'
+        | 'too_long'
     }
   | { status: 'failed'; key: string; reason: VoiceErrorReason }
 
@@ -42,6 +52,16 @@ interface AutoReadServiceOptions {
   supportsStreaming?: () => Promise<boolean>
   playback?: AutoReadPlayback
   reportError?: (reason: AutoReadFailure) => void
+  minChars?: number
+}
+
+function normalizeMinChars(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return getDefaultValue('feature.voice.auto_read.min_chars')
+  return Math.max(0, Math.floor(value))
+}
+
+function countReadableChars(text: string): number {
+  return normalizeReadableText(text).replace(/\s+/g, '').length
 }
 
 const errorTranslationKeys: Partial<Record<AutoReadFailure, string>> = {
@@ -66,6 +86,8 @@ interface StreamingRead {
   readonly parser: IncrementalReadableText
   readonly input: SpeechTextInput
   text: string
+  bufferedText: string
+  bufferedChars: number
   parts?: Map<string, { text: string; next?: string }>
   firstTextPartId?: string
   lastTextPartId?: string
@@ -96,6 +118,7 @@ export class AutoReadService {
   readonly #reportError: (reason: AutoReadFailure) => void
   readonly #completionKeys = new Set<string>()
   #enabled: boolean | undefined
+  #minChars: number
   readonly #streams = new Map<string, StreamingRead>()
   readonly #supportsStreaming: () => Promise<boolean>
 
@@ -103,6 +126,11 @@ export class AutoReadService {
     this.#supportsStreaming = options.supportsStreaming ?? supportsTextStreaming
     this.#playback = options.playback ?? speechPlaybackService
     this.#reportError = options.reportError ?? reportAutoReadError
+    this.#minChars = normalizeMinChars(options.minChars)
+  }
+
+  setMinChars(minChars: number): void {
+    this.#minChars = normalizeMinChars(minChars)
   }
 
   async setEnabled(enabled: boolean): Promise<void> {
@@ -142,6 +170,8 @@ export class AutoReadService {
         parser: new IncrementalReadableText(),
         input: new SpeechTextInput(),
         text: '',
+        bufferedText: '',
+        bufferedChars: 0,
         final: false,
         fallback: false,
         checked: false,
@@ -235,6 +265,7 @@ export class AutoReadService {
 
   #drain(record: StreamingRead): void {
     if (record.draining || record.fallback) return
+    let drainedVersion = record.version
     record.draining = (async () => {
       if (!record.checked) {
         record.fallback = !(await this.#supportsStreaming())
@@ -243,29 +274,49 @@ export class AutoReadService {
       }
       while (!record.controller.signal.aborted) {
         const version = record.version
+        drainedVersion = version
         const text = record.parser.update(record.text, record.final)
-        if (text && !record.started) {
-          record.started = true
-          const result = await this.#playback.start({
-            text,
-            textInput: record.input,
-            signal: record.controller.signal,
-            trigger: 'auto_read',
-            mode: 'selection',
-            sourceLabel: 'message',
-            sourceEntityId: record.messageId
-          })
-          if (result.status !== 'started') {
-            record.outcome = { status: 'skipped', key: record.key, reason: 'too_long' }
-            this.#cancel(record)
-            return
+        if (record.started) {
+          if (text) record.input.push(text)
+        } else {
+          if (text) {
+            record.bufferedText += text
+            record.bufferedChars = countReadableChars(record.parser.committedSource)
           }
-        } else if (text) record.input.push(text)
+          if (record.bufferedText && record.bufferedChars >= this.#minChars) {
+            const initialText = record.bufferedText
+            record.bufferedText = ''
+            record.started = true
+            const result = await this.#playback.start({
+              text: initialText,
+              textInput: record.input,
+              signal: record.controller.signal,
+              trigger: 'auto_read',
+              mode: 'selection',
+              sourceLabel: 'message',
+              sourceEntityId: record.messageId
+            })
+            if (result.status !== 'started') {
+              record.outcome = { status: 'skipped', key: record.key, reason: 'too_long' }
+              this.#cancel(record)
+              return
+            }
+            if (record.controller.signal.aborted) return
+          }
+        }
         if (version !== record.version) continue
         if (record.final) {
           this.#claim(record.key)
-          if (record.started) record.input.finish()
-          else this.#cancel(record)
+          if (record.started) {
+            record.input.finish()
+          } else {
+            record.outcome = {
+              status: 'skipped',
+              key: record.key,
+              reason: record.bufferedText ? 'too_short' : 'empty'
+            }
+            this.#cancel(record)
+          }
         }
         return
       }
@@ -286,6 +337,14 @@ export class AutoReadService {
       })
       .finally(() => {
         record.draining = undefined
+        if (
+          !record.controller.signal.aborted &&
+          !record.fallback &&
+          this.#streams.get(record.key) === record &&
+          record.version !== drainedVersion
+        ) {
+          this.#drain(record)
+        }
       })
   }
 
@@ -325,7 +384,9 @@ export class AutoReadService {
 
     const text = getTextFromParts(input.message.parts ?? [])
     try {
-      if (!normalizeReadableText(text)) return { status: 'skipped', key, reason: 'empty' }
+      const readableChars = countReadableChars(text)
+      if (readableChars === 0) return { status: 'skipped', key, reason: 'empty' }
+      if (readableChars < this.#minChars) return { status: 'skipped', key, reason: 'too_short' }
 
       const result = await this.#playback.start({
         text,

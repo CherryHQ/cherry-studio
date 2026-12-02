@@ -7,6 +7,10 @@ export class IncrementalReadableText {
   private committed = ''
   private characters = 0
 
+  get committedSource(): string {
+    return this.committed
+  }
+
   update(snapshot: string, final = false): string {
     if (!snapshot.startsWith(this.committed)) throw new VoiceDomainError('invalid_request')
     if (snapshot.length > 20_000) throw new RangeError('Speech text limit exceeded')

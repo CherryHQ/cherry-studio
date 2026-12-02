@@ -205,4 +205,143 @@ describe('AutoReadService', () => {
     ).resolves.toMatchObject({ status: 'skipped', reason: 'disabled' })
     expect(playback.start).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ['9 ASCII chars', '123456789'],
+    ['9 CJK chars', '一二三四五六七八九'],
+    ['Markdown whose normalized readable text is 9 chars', '**123456789**']
+  ])('skips replies shorter than the default 10-char threshold (%s)', async (_label, text) => {
+    const { coordinator, playback, reportError } = createHarness()
+
+    await expect(
+      coordinator.consume({
+        enabled: true,
+        message: message('short-default', text),
+        attemptId: 1,
+        isAbort: false,
+        isError: false
+      })
+    ).resolves.toEqual({ status: 'skipped', key: 'auto-read:short-default:1', reason: 'too_short' })
+
+    expect(playback.start).not.toHaveBeenCalled()
+    expect(reportError).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['10 ASCII chars', '1234567890'],
+    ['10 CJK chars', '一二三四五六七八九十']
+  ])('plays replies reaching the default 10-char threshold (%s)', async (_label, text) => {
+    const { coordinator, playback } = createHarness()
+
+    await expect(
+      coordinator.consume({
+        enabled: true,
+        message: message('exact-default', text),
+        attemptId: 1,
+        isAbort: false,
+        isError: false
+      })
+    ).resolves.toEqual({ status: 'started', key: 'auto-read:exact-default:1' })
+
+    expect(playback.start).toHaveBeenCalledOnce()
+  })
+
+  it('excludes whitespace from the min-chars count while preserving spacing for speech', async () => {
+    const { coordinator, playback, reportError } = createHarness()
+
+    await expect(
+      coordinator.consume({
+        enabled: true,
+        message: message('spaced-short', 'Very good.'),
+        attemptId: 1,
+        isAbort: false,
+        isError: false
+      })
+    ).resolves.toEqual({ status: 'skipped', key: 'auto-read:spaced-short:1', reason: 'too_short' })
+    expect(playback.start).toHaveBeenCalledTimes(0)
+    expect(reportError).not.toHaveBeenCalled()
+
+    await expect(
+      coordinator.consume({
+        enabled: true,
+        message: message('spaced-exact', 'Great work.'),
+        attemptId: 1,
+        isAbort: false,
+        isError: false
+      })
+    ).resolves.toEqual({ status: 'started', key: 'auto-read:spaced-exact:1' })
+    expect(playback.start).toHaveBeenCalledTimes(1)
+    expect(playback.start).toHaveBeenCalledWith(expect.objectContaining({ text: 'Great work.' }))
+  })
+
+  it('enforces configurable N / N-1 boundaries and supports threshold 0 while still skipping empty text', async () => {
+    const { coordinator, playback } = createHarness()
+    coordinator.setMinChars(5)
+
+    await expect(
+      coordinator.consume({
+        enabled: true,
+        message: message('below-custom', '1234'),
+        attemptId: 1,
+        isAbort: false,
+        isError: false
+      })
+    ).resolves.toEqual({ status: 'skipped', key: 'auto-read:below-custom:1', reason: 'too_short' })
+
+    await expect(
+      coordinator.consume({
+        enabled: true,
+        message: message('exact-custom', '12345'),
+        attemptId: 1,
+        isAbort: false,
+        isError: false
+      })
+    ).resolves.toEqual({ status: 'started', key: 'auto-read:exact-custom:1' })
+
+    coordinator.setMinChars(0)
+    await expect(
+      coordinator.consume({
+        enabled: true,
+        message: message('one-char-zero-min', 'A'),
+        attemptId: 1,
+        isAbort: false,
+        isError: false
+      })
+    ).resolves.toEqual({ status: 'started', key: 'auto-read:one-char-zero-min:1' })
+
+    await expect(
+      coordinator.consume({
+        enabled: true,
+        message: message('empty-zero-min', '   '),
+        attemptId: 1,
+        isAbort: false,
+        isError: false
+      })
+    ).resolves.toEqual({ status: 'skipped', key: 'auto-read:empty-zero-min:1', reason: 'empty' })
+
+    expect(playback.start).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['unsupported', new VoiceDomainError('unsupported'), 'unsupported'],
+    ['unexpected failure', new Error('Audio device missing'), 'operation_failed']
+  ] as const)('fails safely when speech playback is unavailable (%s)', async (_label, error, expectedReason) => {
+    const { coordinator, playback, reportError } = createHarness()
+    playback.start.mockRejectedValueOnce(error)
+    const inputMessage = message('unavailable', 'Enough text to read aloud.')
+    const partsBefore = inputMessage.parts.map((part) => ({ ...part }))
+
+    await expect(
+      coordinator.consume({
+        enabled: true,
+        message: inputMessage,
+        attemptId: 1,
+        isAbort: false,
+        isError: false
+      })
+    ).resolves.toEqual({ status: 'failed', key: 'auto-read:unavailable:1', reason: expectedReason })
+
+    expect(reportError).toHaveBeenCalledExactlyOnceWith(expectedReason)
+    expect(inputMessage.parts).toEqual(partsBefore)
+  })
 })

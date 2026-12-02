@@ -4,6 +4,7 @@ import type { CherryUIMessage } from '@shared/data/types/message'
 
 import { AutoReadService } from '../AutoReadService'
 import type { SpeechPlaybackStartInput } from '../SpeechPlaybackService'
+import { VoiceDomainError } from '../VoiceService'
 
 const snapshot = (text: string, enabled = true, attemptId = 1) => ({
   type: 'snapshot' as const,
@@ -117,21 +118,21 @@ describe('incremental automatic reading', () => {
 
   it('starts before completion, excludes reasoning and never repeats the completion callback', async () => {
     const h = harness()
-    h.service.update(snapshot('Hello. unfinished'))
-    await vi.waitFor(() => expect(h.spoken).toEqual(['Hello.']))
-    h.service.update(snapshot('Hello. unfinished'))
-    await h.service.consume({ ...snapshot('Hello. Final tail'), isAbort: false, isError: false })
+    h.service.update(snapshot('Hello world. unfinished'))
+    await vi.waitFor(() => expect(h.spoken).toEqual(['Hello world.']))
+    h.service.update(snapshot('Hello world. unfinished'))
+    await h.service.consume({ ...snapshot('Hello world. Final tail'), isAbort: false, isError: false })
     await h.drained.promise
-    expect(h.spoken.join('')).toBe('Hello.\nFinal tail')
-    await h.service.consume({ ...snapshot('Hello. Final tail'), isAbort: false, isError: false })
+    expect(h.spoken.join('')).toBe('Hello world.\nFinal tail')
+    await h.service.consume({ ...snapshot('Hello world. Final tail'), isAbort: false, isError: false })
     expect(h.starts).toHaveLength(1)
   })
 
   it('keeps the existing completion path when the selected model has no text-stream operation', async () => {
     const h = harness(false)
-    h.service.update(snapshot('Hello. '))
-    await h.service.consume({ ...snapshot('Hello. Complete.'), isAbort: false, isError: false })
-    expect(h.spoken).toEqual(['Hello. Complete.'])
+    h.service.update(snapshot('Hello world. '))
+    await h.service.consume({ ...snapshot('Hello world. Complete.'), isAbort: false, isError: false })
+    expect(h.spoken).toEqual(['Hello world. Complete.'])
     expect(h.starts[0].textInput).toBeUndefined()
   })
 
@@ -139,19 +140,24 @@ describe('incremental automatic reading', () => {
     'invalidates a %s attempt so late snapshots cannot restart it',
     async (reason) => {
       const h = harness()
-      h.service.update(snapshot('Hello. '))
-      await vi.waitFor(() => expect(h.spoken).toEqual(['Hello.']))
+      h.service.update(snapshot('Hello world. '))
+      await vi.waitFor(() => expect(h.spoken).toEqual(['Hello world.']))
       if (reason === 'leave') h.service.cancelScope('topic')
       else if (reason === 'disable') {
         await h.service.setEnabled(true)
         await h.service.setEnabled(false)
         await h.service.setEnabled(true)
-      } else if (reason === 'revision') h.service.update(snapshot('Replaced. '))
-      else await h.service.consume({ ...snapshot('Hello. '), isAbort: reason === 'abort', isError: reason === 'error' })
+      } else if (reason === 'revision') h.service.update(snapshot('Replaced answer. '))
+      else
+        await h.service.consume({
+          ...snapshot('Hello world. '),
+          isAbort: reason === 'abort',
+          isError: reason === 'error'
+        })
       await h.drained.promise
-      h.service.update(snapshot('Hello. Late text. '))
+      h.service.update(snapshot('Hello world. Late text. '))
       await Promise.resolve()
-      expect(h.spoken).toEqual(['Hello.'])
+      expect(h.spoken).toEqual(['Hello world.'])
       expect(h.starts).toHaveLength(1)
       expect(h.starts[0].signal?.aborted).toBe(true)
     }
@@ -159,18 +165,18 @@ describe('incremental automatic reading', () => {
 
   it('reports cumulative overflow at EOF without reporting successful playback or restarting', async () => {
     const h = harness()
-    h.service.update(snapshot('Hello. '))
-    await vi.waitFor(() => expect(h.spoken).toEqual(['Hello.']))
+    h.service.update(snapshot('Hello world. '))
+    await vi.waitFor(() => expect(h.spoken).toEqual(['Hello world.']))
     const result = await h.service.consume({
-      ...snapshot('Hello. ' + 'a'.repeat(5000)),
+      ...snapshot('Hello world. ' + 'a'.repeat(5000)),
       isAbort: false,
       isError: false
     })
     expect(result).toMatchObject({ status: 'skipped', reason: 'too_long' })
     expect(h.reportError.mock.calls).toEqual([['text_limit']])
     await h.drained.promise
-    h.service.update(snapshot('Hello. Late. '))
-    expect(h.spoken).toEqual(['Hello.'])
+    h.service.update(snapshot('Hello world. Late. '))
+    expect(h.spoken).toEqual(['Hello world.'])
     expect(h.starts[0].signal?.aborted).toBe(true)
   })
 
@@ -181,8 +187,8 @@ describe('incremental automatic reading', () => {
       supportsStreaming: () => capability.promise,
       playback: { start, stopAutoRead: async () => true }
     })
-    service.update(snapshot('Hello. '))
-    const completion = service.consume({ ...snapshot('Hello. Tail'), isAbort: false, isError: false })
+    service.update(snapshot('Hello world. '))
+    const completion = service.consume({ ...snapshot('Hello world. Tail'), isAbort: false, isError: false })
     service.cancelScope('topic')
     capability.resolve(true)
     await expect(completion).resolves.toMatchObject({ status: 'skipped', reason: 'aborted' })
@@ -191,12 +197,134 @@ describe('incremental automatic reading', () => {
 
   it('does not replay a disabled attempt when enabled midway', async () => {
     const h = harness()
-    h.service.update(snapshot('Hidden. ', false))
-    h.service.update(snapshot('Hidden. More. ', true))
-    await h.service.consume({ ...snapshot('Hidden. More.'), isAbort: false, isError: false })
+    h.service.update(snapshot('Hidden reply. ', false))
+    h.service.update(snapshot('Hidden reply. More. ', true))
+    await h.service.consume({ ...snapshot('Hidden reply. More.'), isAbort: false, isError: false })
     expect(h.spoken).toEqual([])
-    h.service.update(snapshot('Retry. ', true, 2))
-    await vi.waitFor(() => expect(h.spoken).toEqual(['Retry.']))
+    h.service.update(snapshot('Retry answer. ', true, 2))
+    await vi.waitFor(() => expect(h.spoken).toEqual(['Retry answer.']))
     h.service.cancelScope('topic')
+  })
+
+  it.each([
+    ['9 ASCII chars', '123456789'],
+    ['multi-sentence 9 CJK chars', '你好。世界！测试。']
+  ])('never starts streaming playback when final readable text stays below 10 chars (%s)', async (_label, text) => {
+    const h = harness()
+    h.service.update(snapshot(text.slice(0, 4)))
+    h.service.update(snapshot(text))
+
+    await expect(h.service.consume({ ...snapshot(text), isAbort: false, isError: false })).resolves.toEqual({
+      status: 'skipped',
+      key: 'auto-read:answer:1',
+      reason: 'too_short'
+    })
+
+    expect(h.starts).toEqual([])
+    expect(h.spoken).toEqual([])
+    expect(h.reportError).not.toHaveBeenCalled()
+  })
+
+  it('excludes whitespace from streaming min-chars while preserving spacing for speech', async () => {
+    const short = harness()
+    short.service.update(snapshot('Very '))
+    short.service.update(snapshot('Very good.'))
+    await expect(short.service.consume({ ...snapshot('Very good.'), isAbort: false, isError: false })).resolves.toEqual(
+      {
+        status: 'skipped',
+        key: 'auto-read:answer:1',
+        reason: 'too_short'
+      }
+    )
+    expect(short.starts).toHaveLength(0)
+    expect(short.spoken).toEqual([])
+    expect(short.reportError).not.toHaveBeenCalled()
+
+    const midShort = harness()
+    midShort.service.update(snapshot('Very good. '))
+    await expect(
+      midShort.service.consume({ ...snapshot('Very good. '), isAbort: false, isError: false })
+    ).resolves.toEqual({
+      status: 'skipped',
+      key: 'auto-read:answer:1',
+      reason: 'too_short'
+    })
+    expect(midShort.starts).toHaveLength(0)
+    expect(midShort.spoken).toEqual([])
+
+    const exact = harness()
+    exact.service.update(snapshot('Great '))
+    exact.service.update(snapshot('Great work. '))
+    await vi.waitFor(() => expect(exact.starts).toHaveLength(1))
+    await expect(
+      exact.service.consume({ ...snapshot('Great work. '), isAbort: false, isError: false })
+    ).resolves.toEqual({
+      status: 'started',
+      key: 'auto-read:answer:1'
+    })
+    await exact.drained.promise
+    expect(exact.spoken).toEqual(['Great work.'])
+  })
+
+  it('buffers initial chunks below threshold and starts from the beginning once committed text reaches threshold', async () => {
+    const h = harness()
+    h.service.update(snapshot('Hello. '))
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(h.starts).toHaveLength(0)
+
+    h.service.update(snapshot('Hello. More text. '))
+    await vi.waitFor(() => expect(h.starts).toHaveLength(1))
+
+    await h.service.consume({ ...snapshot('Hello. More text. Tail'), isAbort: false, isError: false })
+    await h.drained.promise
+    expect(h.spoken.join('')).toBe('Hello.\nMore text.\nTail')
+  })
+
+  it('handles exact N and N-1 completion thresholds in streaming mode', async () => {
+    const h = harness()
+    h.service.setMinChars(8)
+
+    h.service.update(snapshot('1234567'))
+    await expect(h.service.consume({ ...snapshot('1234567'), isAbort: false, isError: false })).resolves.toEqual({
+      status: 'skipped',
+      key: 'auto-read:answer:1',
+      reason: 'too_short'
+    })
+    expect(h.starts).toHaveLength(0)
+
+    h.service.update(snapshot('12345678', true, 2))
+    await expect(
+      h.service.consume({ ...snapshot('12345678', true, 2), attemptId: 2, isAbort: false, isError: false })
+    ).resolves.toEqual({
+      status: 'started',
+      key: 'auto-read:answer:2'
+    })
+    await h.drained.promise
+    expect(h.spoken).toEqual(['12345678'])
+  })
+
+  it('fails safely without throwing when streaming playback is unavailable', async () => {
+    const reportError = vi.fn()
+    const service = new AutoReadService({
+      supportsStreaming: async () => true,
+      reportError,
+      playback: {
+        start: async () => {
+          throw new VoiceDomainError('voice_unavailable')
+        },
+        stopAutoRead: async () => true
+      }
+    })
+
+    service.update(snapshot('Enough readable text. '))
+    await expect(
+      service.consume({ ...snapshot('Enough readable text.'), isAbort: false, isError: false })
+    ).resolves.toEqual({
+      status: 'failed',
+      key: 'auto-read:answer:1',
+      reason: 'voice_unavailable'
+    })
+    expect(reportError).toHaveBeenCalledExactlyOnceWith('voice_unavailable')
   })
 })

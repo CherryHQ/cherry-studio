@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactNode } from 'react'
 
 import ActionIconButton from '@renderer/components/ActionIconButton'
-import { classNames } from '@renderer/utils/style'
+import { cn } from '@renderer/utils/style'
 
 type MessageActionButtonProps = Omit<ComponentProps<typeof ActionIconButton>, 'icon'> & {
   children?: ReactNode
@@ -21,7 +21,7 @@ export const MessageActionButton = ({
       type={type ?? 'button'}
       active={active}
       icon={children}
-      className={classNames(
+      className={cn(
         'flex size-6.5 items-center justify-center rounded-md border-0 bg-transparent p-1 text-muted-foreground! transition-all duration-150 ease-out',
         "[&_svg:not([class*='size-'])]:!size-[15px] [&_.icon]:text-current! [&_.lucide]:text-current!",
         'enabled:cursor-pointer enabled:hover:text-foreground!',

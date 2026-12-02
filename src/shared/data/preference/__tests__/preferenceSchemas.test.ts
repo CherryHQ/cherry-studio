@@ -22,6 +22,7 @@ describe('DefaultPreferences', () => {
     const speechSpeed: PreferenceSchemas['default']['feature.voice.speech.speed'] = 1
     const recognitionModelId: PreferenceSchemas['default']['feature.voice.recognition.model_id'] = ''
     const autoRead: PreferenceSchemas['default']['feature.voice.auto_read.enabled'] = false
+    const autoReadMinChars: PreferenceSchemas['default']['feature.voice.auto_read.min_chars'] = 10
     const defaults = DefaultPreferences.default as Record<string, unknown>
 
     expect({
@@ -32,6 +33,7 @@ describe('DefaultPreferences', () => {
       speechLanguage: defaults['feature.voice.speech.language'],
       speechSpeed: defaults['feature.voice.speech.speed'],
       autoRead: defaults['feature.voice.auto_read.enabled'],
+      autoReadMinChars: defaults['feature.voice.auto_read.min_chars'],
       disclosureConfirmed: defaults['feature.voice.auto_read.disclosure_confirmed']
     }).toEqual({
       recognitionModelId: '',
@@ -41,6 +43,7 @@ describe('DefaultPreferences', () => {
       speechLanguage: '',
       speechSpeed,
       autoRead,
+      autoReadMinChars,
       disclosureConfirmed: false
     })
     expect(recognitionModelId).toBe('')

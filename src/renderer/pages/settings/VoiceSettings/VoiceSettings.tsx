@@ -61,6 +61,8 @@ import {
   type LocalVoiceModelId,
   type LocalTranscriptionModelId
 } from '@shared/ai/localVoice'
+import { SPEECH_TEXT_STREAM_LIMIT } from '@shared/ai/voice'
+import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import { LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 import { defaultLanguage as fallbackSampleCatalog } from '@shared/utils/languages'
@@ -221,6 +223,7 @@ function VoiceSettings() {
   const microphoneQueryGeneration = useRef(0)
   const microphoneAuthorization = useRef<AbortController | null>(null)
   const [autoRead, setAutoRead] = usePreference('feature.voice.auto_read.enabled')
+  const [autoReadMinChars, setAutoReadMinChars] = usePreference('feature.voice.auto_read.min_chars')
   const [disclosureConfirmed, setDisclosureConfirmed] = usePreference('feature.voice.auto_read.disclosure_confirmed')
   const speech = useSyncExternalStore(
     speechPlaybackService.subscribe,
@@ -1261,6 +1264,24 @@ function VoiceSettings() {
             aria-label={t('settings.voice.auto_read.label')}
             checked={autoRead}
             onCheckedChange={(enabled) => void updateAutoRead(enabled)}
+          />
+        </SettingRow>
+        <SettingDivider />
+        <SettingRow id="setting-voice-auto-read-min-chars" className="scroll-mt-6 flex-wrap gap-3">
+          <SettingRowTitle className="gap-1">
+            <span>{t('settings.voice.auto_read.min_chars.label')}</span>
+            <HelpTooltip content={t('settings.voice.auto_read.min_chars.description')} placement="right" />
+          </SettingRowTitle>
+          <InputNumber
+            className="w-24"
+            aria-label={t('settings.voice.auto_read.min_chars.label')}
+            min={0}
+            max={SPEECH_TEXT_STREAM_LIMIT}
+            step={1}
+            value={autoReadMinChars}
+            onBlur={(value) =>
+              savePreference(() => setAutoReadMinChars(value ?? getDefaultValue('feature.voice.auto_read.min_chars')))
+            }
           />
         </SettingRow>
       </SettingGroup>

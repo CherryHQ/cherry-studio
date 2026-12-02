@@ -6837,6 +6837,8 @@
   "settings.voice.auto_read.disclosure.content": "การอ่านอัตโนมัติใช้บริการเสียงของระบบในเครื่องเท่านั้น ข้อความคำตอบยังอยู่บนอุปกรณ์นี้และไม่ถูกส่งออก",
   "settings.voice.auto_read.disclosure.title": "เปิดใช้การอ่านอัตโนมัติในเครื่อง?",
   "settings.voice.auto_read.label": "อ่านคำตอบอัตโนมัติ",
+  "settings.voice.auto_read.min_chars.description": "อ่านคำตอบของผู้ช่วยอัตโนมัติเฉพาะเมื่อมีจำนวนอักขระที่อ่านได้อย่างน้อยตามค่านี้ ตั้งเป็น 0 เพื่ออ่านทุกคำตอบที่ไม่ว่าง",
+  "settings.voice.auto_read.min_chars.label": "จำนวนอักขระขั้นต่ำสำหรับอ่านอัตโนมัติ",
   "settings.voice.auto_read.text_limit": "หยุดอ่านอัตโนมัติแล้ว เนื่องจากข้อความหรือเนื้อหาที่รออ่านเกินขีดจำกัด การสร้างคำตอบในแชตยังคงดำเนินต่อไป",
   "settings.voice.automatic": "อัตโนมัติ",
   "settings.voice.dictation.elapsed": "{{seconds}} วิ",

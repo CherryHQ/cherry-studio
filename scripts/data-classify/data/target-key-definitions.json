@@ -258,6 +258,13 @@
       "description": "Whether the user confirmed the automatic reading disclosure"
     },
     {
+      "targetKey": "feature.voice.auto_read.min_chars",
+      "type": "number",
+      "defaultValue": 10,
+      "status": "classified",
+      "description": "Minimum readable character count before automatic reading starts"
+    },
+    {
       "targetKey": "feature.local_model.hardware_acceleration.enabled",
       "type": "boolean",
       "defaultValue": true,
