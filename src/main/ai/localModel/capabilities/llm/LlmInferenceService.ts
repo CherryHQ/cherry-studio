@@ -6,7 +6,9 @@ import { defineUtilityProcess } from '@main/core/utilityProcess/defineUtilityPro
 import { t } from '@main/i18n'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
-import { bundleFile, getModelBundle } from '../../catalog/catalog'
+import { detectLlamaAcceleration } from '../../acquisition/llamaAcceleration'
+import { artifactPlatformFiles, platformFilesInstalled } from '../../acquisition/tarballArtifact'
+import { bundleFile, getModelBundle, getSharedArtifact } from '../../catalog/catalog'
 import { localModelStorageService } from '../../installation/LocalModelStorageService'
 import { InferenceServiceBase } from '../../runtime/InferenceServiceBase'
 import type {
@@ -24,11 +26,18 @@ export const llmInferenceProcess = defineUtilityProcess<LlmInferenceContract, Ll
   cancellation: 'cooperative',
   // Agent turns pause for tool execution; reloading the weights after each pause costs seconds.
   idleTimeoutMs: 10 * 60_000,
-  createInitData: () => ({
-    appPath: application.getPath('app.root'),
-    // The addon sits in `<binsDir>/<platform folder>/`, the layout the node-llama-cpp loader expects.
-    binsDir: path.dirname(path.dirname(localModelStorageService.artifactPath('node-llama-cpp')))
-  })
+  createInitData: async () => {
+    const artifact = getSharedArtifact('node-llama-cpp')
+    const acceleration = await detectLlamaAcceleration()
+    const archives = acceleration ? artifactPlatformFiles(artifact)?.accelerators?.[acceleration] : undefined
+    const gpu =
+      archives?.length && archives.every((item) => platformFilesInstalled(artifact, item)) ? acceleration : undefined
+    return {
+      appPath: application.getPath('app.root'),
+      binsDir: path.dirname(path.dirname(localModelStorageService.artifactPath('node-llama-cpp'))),
+      backend: process.platform === 'darwin' ? 'metal' : (gpu ?? false)
+    }
+  }
 })
 
 @Injectable('LlmInferenceService')

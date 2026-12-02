@@ -169,7 +169,9 @@ describe('local model catalog', () => {
   })
 
   it('installs node-llama-cpp binaries under the folder name its loader looks up', () => {
-    for (const files of Object.values(SHARED_ARTIFACTS['node-llama-cpp'].platforms)) {
+    const platforms = SHARED_ARTIFACTS['node-llama-cpp'].platforms
+    expect(Object.keys(platforms).sort()).toEqual(['darwin-arm64', 'linux-x64', 'win32-x64'])
+    for (const files of Object.values(platforms)) {
       const packageFolder = files.tarballPrefix.split('/').filter(Boolean).pop()
       expect(files.installSubdir.split('/').pop()).toBe(packageFolder)
       expect(files.entryFile).toBe('llama-addon.node')

@@ -43,6 +43,8 @@ export interface ArtifactPlatformFiles {
   /** sha256 of the whole npm tarball. */
   tarballSha256: string
   downloadBytes?: number
+  /** Optional GPU archives, installed before the CPU fallback becomes ready. */
+  accelerators?: Partial<Record<'cuda' | 'vulkan', ArtifactPlatformFiles[]>>
   /** Tarball path prefix holding this platform's files, e.g. `package/bin/napi-v6/darwin/arm64/`.
    * Entries are flattened onto the install dir, so its depth is also the strip count. */
   tarballPrefix: string

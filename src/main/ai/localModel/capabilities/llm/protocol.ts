@@ -51,6 +51,7 @@ export type LlmInferenceContract = {
 }
 
 export interface LlmInitData {
+  backend: false | 'metal' | 'cuda' | 'vulkan'
   appPath: string
   /** Directory holding the node-llama-cpp `<platform>/llama-addon.node` folders. */
   binsDir: string

@@ -1,0 +1,205 @@
+{
+  "win32-x64": {
+    "packageName": "@node-llama-cpp/win-x64",
+    "tarballSha256": "5bfd40b2088b5df8a2954a44480e257fde580d3f5fe6ea910a1e205bf8ca2715",
+    "downloadBytes": 10740573,
+    "tarballPrefix": "package/bins/win-x64/",
+    "installSubdir": "3.22.1/win-x64",
+    "entryFile": "llama-addon.node",
+    "supportFiles": [
+      "ggml-base.dll",
+      "ggml-cpu-alderlake.dll",
+      "ggml-cpu-cannonlake.dll",
+      "ggml-cpu-cascadelake.dll",
+      "ggml-cpu-cooperlake.dll",
+      "ggml-cpu-haswell.dll",
+      "ggml-cpu-icelake.dll",
+      "ggml-cpu-ivybridge.dll",
+      "ggml-cpu-piledriver.dll",
+      "ggml-cpu-sandybridge.dll",
+      "ggml-cpu-sapphirerapids.dll",
+      "ggml-cpu-skylakex.dll",
+      "ggml-cpu-sse42.dll",
+      "ggml-cpu-x64.dll",
+      "ggml-cpu-zen4.dll",
+      "ggml.v0.5.0.dll",
+      "llama-common.dll",
+      "llama.v0.5.0.dll",
+      "_nlcBuildMetadata.json"
+    ],
+    "accelerators": {
+      "cuda": [
+        {
+          "packageName": "@node-llama-cpp/win-x64-cuda-ext",
+          "tarballSha256": "0abda1d4d8be4c421ae3b83fe8443dbdd35757e88d750fb20311b4f6801908ca",
+          "downloadBytes": 175390760,
+          "tarballPrefix": "package/bins/win-x64-cuda/fallback/",
+          "installSubdir": "3.22.1/win-x64-cuda/fallback",
+          "entryFile": "ggml-cuda.dll",
+          "supportFiles": []
+        },
+        {
+          "packageName": "@node-llama-cpp/win-x64-cuda",
+          "tarballSha256": "5209bfeb4e1845bc99b70e906797935379ffa65a5ac44a8f6e3b36b9948483af",
+          "downloadBytes": 138519723,
+          "tarballPrefix": "package/bins/win-x64-cuda/",
+          "installSubdir": "3.22.1/win-x64-cuda",
+          "entryFile": "llama-addon.node",
+          "supportFiles": [
+            "ggml-base.dll",
+            "ggml-cpu-alderlake.dll",
+            "ggml-cpu-cannonlake.dll",
+            "ggml-cpu-cascadelake.dll",
+            "ggml-cpu-haswell.dll",
+            "ggml-cpu-icelake.dll",
+            "ggml-cpu-sandybridge.dll",
+            "ggml-cpu-skylakex.dll",
+            "ggml-cpu-sse42.dll",
+            "ggml-cpu-x64.dll",
+            "ggml-cuda.dll",
+            "ggml.cuda.v0.5.0.dll",
+            "llama-common.dll",
+            "llama.cuda.v0.5.0.dll",
+            "_nlcBuildMetadata.json"
+          ]
+        }
+      ],
+      "vulkan": [
+        {
+          "packageName": "@node-llama-cpp/win-x64-vulkan",
+          "tarballSha256": "34e1b9786326f28d7685791fd7df50e9ef1eebe659136d35daeaebb3f38e3d8e",
+          "downloadBytes": 24064957,
+          "tarballPrefix": "package/bins/win-x64-vulkan/",
+          "installSubdir": "3.22.1/win-x64-vulkan",
+          "entryFile": "llama-addon.node",
+          "supportFiles": [
+            "ggml-base.dll",
+            "ggml-cpu-alderlake.dll",
+            "ggml-cpu-cannonlake.dll",
+            "ggml-cpu-cascadelake.dll",
+            "ggml-cpu-cooperlake.dll",
+            "ggml-cpu-haswell.dll",
+            "ggml-cpu-icelake.dll",
+            "ggml-cpu-ivybridge.dll",
+            "ggml-cpu-piledriver.dll",
+            "ggml-cpu-sandybridge.dll",
+            "ggml-cpu-sapphirerapids.dll",
+            "ggml-cpu-skylakex.dll",
+            "ggml-cpu-sse42.dll",
+            "ggml-cpu-x64.dll",
+            "ggml-cpu-zen4.dll",
+            "ggml-vulkan.dll",
+            "ggml.vulkan.v0.5.0.dll",
+            "llama-common.dll",
+            "llama.vulkan.v0.5.0.dll",
+            "_nlcBuildMetadata.json"
+          ]
+        }
+      ]
+    }
+  },
+  "linux-x64": {
+    "packageName": "@node-llama-cpp/linux-x64",
+    "tarballSha256": "0d953e1503d5ab4608d8ed5b739132308c81ac05ffeb760d2a7f30e08a9f90e0",
+    "downloadBytes": 10824547,
+    "tarballPrefix": "package/bins/linux-x64/",
+    "installSubdir": "3.22.1/linux-x64",
+    "entryFile": "llama-addon.node",
+    "supportFiles": [
+      "_nlcBuildMetadata.json",
+      "libggml-base.so",
+      "libggml-cpu-alderlake.so",
+      "libggml-cpu-cannonlake.so",
+      "libggml-cpu-cascadelake.so",
+      "libggml-cpu-cooperlake.so",
+      "libggml-cpu-haswell.so",
+      "libggml-cpu-icelake.so",
+      "libggml-cpu-ivybridge.so",
+      "libggml-cpu-piledriver.so",
+      "libggml-cpu-sandybridge.so",
+      "libggml-cpu-sapphirerapids.so",
+      "libggml-cpu-skylakex.so",
+      "libggml-cpu-sse42.so",
+      "libggml-cpu-x64.so",
+      "libggml-cpu-zen4.so",
+      "libggml.v0.5.0.so",
+      "libllama-common.so",
+      "libllama.v0.5.0.so"
+    ],
+    "accelerators": {
+      "cuda": [
+        {
+          "packageName": "@node-llama-cpp/linux-x64-cuda-ext",
+          "tarballSha256": "1c4817215f51d0ebea37ea684a409a418e62cfb19fcbb5b6e0300e50c6ee9bee",
+          "downloadBytes": 176664119,
+          "tarballPrefix": "package/bins/linux-x64-cuda/fallback/",
+          "installSubdir": "3.22.1/linux-x64-cuda/fallback",
+          "entryFile": "libggml-cuda.so",
+          "supportFiles": []
+        },
+        {
+          "packageName": "@node-llama-cpp/linux-x64-cuda",
+          "tarballSha256": "d6cd3ff39a43b024816952e0bc6452d6711608d26256ff6eb0fe8cf7ff55bb2c",
+          "downloadBytes": 142898030,
+          "tarballPrefix": "package/bins/linux-x64-cuda/",
+          "installSubdir": "3.22.1/linux-x64-cuda",
+          "entryFile": "llama-addon.node",
+          "supportFiles": [
+            "_nlcBuildMetadata.json",
+            "libggml-base.so",
+            "libggml-cpu-alderlake.so",
+            "libggml-cpu-cannonlake.so",
+            "libggml-cpu-cascadelake.so",
+            "libggml-cpu-cooperlake.so",
+            "libggml-cpu-haswell.so",
+            "libggml-cpu-icelake.so",
+            "libggml-cpu-ivybridge.so",
+            "libggml-cpu-piledriver.so",
+            "libggml-cpu-sandybridge.so",
+            "libggml-cpu-sapphirerapids.so",
+            "libggml-cpu-skylakex.so",
+            "libggml-cpu-sse42.so",
+            "libggml-cpu-x64.so",
+            "libggml-cpu-zen4.so",
+            "libggml-cuda.so",
+            "libggml.cuda.v0.5.0.so",
+            "libllama-common.so",
+            "libllama.cuda.v0.5.0.so"
+          ]
+        }
+      ],
+      "vulkan": [
+        {
+          "packageName": "@node-llama-cpp/linux-x64-vulkan",
+          "tarballSha256": "e10577190fc4bd1649d3b655588e5c7a85fc6b6dbf7136fee596cbe9e25521e7",
+          "downloadBytes": 24311427,
+          "tarballPrefix": "package/bins/linux-x64-vulkan/",
+          "installSubdir": "3.22.1/linux-x64-vulkan",
+          "entryFile": "llama-addon.node",
+          "supportFiles": [
+            "_nlcBuildMetadata.json",
+            "libggml-base.so",
+            "libggml-cpu-alderlake.so",
+            "libggml-cpu-cannonlake.so",
+            "libggml-cpu-cascadelake.so",
+            "libggml-cpu-cooperlake.so",
+            "libggml-cpu-haswell.so",
+            "libggml-cpu-icelake.so",
+            "libggml-cpu-ivybridge.so",
+            "libggml-cpu-piledriver.so",
+            "libggml-cpu-sandybridge.so",
+            "libggml-cpu-sapphirerapids.so",
+            "libggml-cpu-skylakex.so",
+            "libggml-cpu-sse42.so",
+            "libggml-cpu-x64.so",
+            "libggml-cpu-zen4.so",
+            "libggml-vulkan.so",
+            "libggml.vulkan.v0.5.0.so",
+            "libllama-common.so",
+            "libllama.vulkan.v0.5.0.so"
+          ]
+        }
+      ]
+    }
+  }
+}

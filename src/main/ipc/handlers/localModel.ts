@@ -8,7 +8,7 @@ export const localModelHandlers: IpcHandlersFor<typeof localModelRequestSchemas>
   'local_model.get_acceleration_capability': async () => ({
     supported: application.get('LocalModelService').isHardwareAccelerationSupported()
   }),
-  'local_model.list': async () => ({ models: application.get('LocalModelService').listModels() }),
+  'local_model.list': async () => ({ models: await application.get('LocalModelService').listModels() }),
   'local_model.get_status': async ({ id }) => application.get('LocalModelService').refreshStatus(id),
   'local_model.download': async ({ id }) => ({
     result: await application

@@ -7,6 +7,7 @@ import { loggerService } from '@logger'
 import type { ArtifactPlatformFiles, SharedArtifact } from '../catalog/types'
 import { currentPlatformKey } from '../catalog/types'
 import { streamToFileVerified, withMirrorFallback } from './downloadEngine'
+import { detectLlamaAcceleration } from './llamaAcceleration'
 import { type DownloadSourcePreference, orderDownloadUrls } from './modelSource'
 
 const logger = loggerService.withContext('sharedArtifactAcquisition')
@@ -40,7 +41,7 @@ export function artifactPlatformFiles(artifact: SharedArtifact): ArtifactPlatfor
 
 export function isArtifactSupported(artifact: SharedArtifact): boolean {
   if (!artifactPlatformFiles(artifact)) return false
-  if (!artifact.minimumMacOS) return true
+  if (process.platform !== 'darwin' || !artifact.minimumMacOS) return true
   const actual = process.getSystemVersion?.().split('.').map(Number)
   const required = artifact.minimumMacOS.split('.').map(Number)
   if (!actual || actual.some((part) => !Number.isFinite(part))) return false
@@ -75,6 +76,10 @@ export function artifactEntryPath(artifact: SharedArtifact): string {
 export function isArtifactInstalled(artifact: SharedArtifact): boolean {
   const platform = artifactPlatformFiles(artifact)
   if (!platform) return true
+  return platformFilesInstalled(artifact, platform)
+}
+
+export function platformFilesInstalled(artifact: SharedArtifact, platform: ArtifactPlatformFiles): boolean {
   const dir = artifactInstallDir(artifact, platform)
   return [platform.entryFile, ...platform.supportFiles].every((file) => fs.existsSync(path.join(dir, file)))
 }
@@ -113,17 +118,39 @@ export async function installArtifact(
 
   const tmpDir = artifactStagingDir(artifact)
   await fs.promises.mkdir(tmpDir, { recursive: true })
-  const tarballPath = path.join(tmpDir, tarballFileName(platform, artifact.version))
-  const extractDir = path.join(tmpDir, `extract-${currentPlatformKey()}`)
 
   try {
-    await withMirrorFallback(tarballUrls(artifact, platform, registryOrder), signal, artifact.id, (url) =>
-      streamToFileVerified(url, tarballPath, { sha256: platform.tarballSha256, signal, onProgress })
-    )
-    signal.throwIfAborted()
-    await extractPlatformFiles(tarballPath, extractDir, platform)
-    signal.throwIfAborted()
-    await installExtractedFiles(extractDir, artifactInstallDir(artifact, platform), platform)
+    const backend = platform.accelerators && (await detectLlamaAcceleration())
+    const extra = backend ? (platform.accelerators?.[backend] ?? []) : []
+    const archives = [...extra, platform]
+    const total = archives.reduce((sum, item) => sum + (item.downloadBytes ?? 1), 0)
+    let completed = 0
+    for (const item of archives) {
+      signal.throwIfAborted()
+      const size = item.downloadBytes ?? 1
+      const tarballPath = path.join(tmpDir, tarballFileName(item, artifact.version))
+      const extractDir = path.join(tmpDir, 'extract', item.installSubdir)
+      try {
+        await withMirrorFallback(tarballUrls(artifact, item, registryOrder), signal, artifact.id, (url) =>
+          streamToFileVerified(url, tarballPath, {
+            sha256: item.tarballSha256,
+            signal,
+            onProgress: (fraction) => onProgress?.((completed + fraction * size) / total)
+          })
+        )
+        signal.throwIfAborted()
+        await extractPlatformFiles(tarballPath, extractDir, item)
+        signal.throwIfAborted()
+        await installExtractedFiles(extractDir, artifactInstallDir(artifact, item), item)
+      } catch (error) {
+        if (signal.aborted || item === platform) throw error
+        logger.warn('optional GPU runtime unavailable; installing the CPU runtime', {
+          packageName: item.packageName,
+          error
+        })
+      }
+      completed += size
+    }
     signal.throwIfAborted()
     logger.info('shared artifact installed', { artifact: artifact.id, platform: currentPlatformKey() })
   } finally {
