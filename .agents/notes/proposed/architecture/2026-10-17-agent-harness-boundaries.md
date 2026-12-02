@@ -94,9 +94,9 @@ Current Pi uses native `SessionManager` for files and branches, with an in-memor
 | Location | Current responsibility |
 | --- | --- |
 | [agent-runtime](../../../../packages/agent-runtime/README.md) | Common contracts, opaque IDs, and `ThreadFeed` observation delivery. No execution loop, SDK, Electron, AI SDK, or product entities. |
-| [agent-runtime-pi](../../../../packages/agent-runtime-pi/README.md) | Pi coding-agent access and our Pi-specific goal, tools, and subagent extensions, using native sessions and storage. |
+| `agent-runtime-pi` | Pi coding-agent access and our Pi-specific goal, tools, and subagent extensions, using native sessions and storage. |
 | [agent-runtime-pi-durable](../../../../packages/agent-runtime-pi-durable/README.md) | Independent integration with Pi Durable's `Harness`, conversation and task APIs, scheduler, and storage. |
-| [Cherry native provider binding](../../../../src/main/ai/runtime/pi/README.md) | Host model selection and native Pi provider registration against the internal gateway. Pi retains protocol streaming, replay and the tool loop; Cherry retains credentials and provider-call billing. |
+| [Cherry native provider binding](../../../../src/main/ai/runtime/piDurable/README.md) | Host model selection and native Pi provider registration against the internal gateway. Pi retains protocol streaming, replay and the tool loop; Cherry retains credentials and provider-call billing. |
 
 Pi Durable is a separate execution system, not a persistence switch on coding-agent. Both adapters depend on the common package and do not depend on each other. Desktop Pi and Pi Durable disable native retries. Internal object requests reuse `ai-retry` with three retries for retryable failures before the first content chunk; partial streams are not replayed, and exhaustion preserves the last upstream error. AI SDK built-in retries stay disabled. The gateway does not execute Pi's tools or enable API-key or model fallback. HTTP gateway requests retain their no-retry policy. Native compaction, verifier context, and child continuation use native messages and managers, not reconstruction from public display items.
 

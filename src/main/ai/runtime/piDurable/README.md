@@ -10,7 +10,7 @@ shell configuration and tool rendering. Each native provider call passes protoco
 gateway in process, which owns upstream credentials and billing without an internal HTTP/JSON/SSE round trip. Root and child bindings share
 the backend model registry and are restored before native execution resumes. Each binding uses its own native provider registration, preserving other models' routes,
 request options and usage callbacks even when their Cherry Provider is the same.
-For roots and children, the [gateway binding](../pi/README.md#model-requests) relays typed
+For roots and children, `gatewayModelBinding.ts` relays typed
 transport failures from Cherry's AI execution layer. That layer sets the retry budget and delay for
 resets and interruptions, and keeps planning attempts while the network is explicitly offline or
 suspended. Other eligible upstream failures use `ai-retry` before content. The Harness persists each

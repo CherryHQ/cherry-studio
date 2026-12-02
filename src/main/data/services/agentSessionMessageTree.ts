@@ -15,6 +15,7 @@ import {
 import type { DbOrTx } from '@data/db/types'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
+import type { AgentType } from '@shared/data/types/agent'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { messageProvenanceSql } from './importedSessionHistory'
@@ -482,4 +483,28 @@ export function advanceAgentSessionHeadTx(db: DbOrTx, sessionId: string, parentI
     .set({ activeNodeId: messageId })
     .where(and(eq(sessions.id, sessionId), eq(sessions.activeNodeId, parentId)))
     .run()
+}
+
+/** Read the active branch's live runtime kind, ignoring retired `'pi'` contexts. */
+export function readLiveBranchRuntimeTx(
+  db: DbOrTx,
+  sessionId: string,
+  messageId?: string | null
+): AgentType | undefined {
+  const target = messageId === undefined ? getAgentSessionHead(db, sessionId) : messageId
+  if (!target) return undefined
+  const [row] = db.all<{ kind: string | null }>(sql`
+    WITH RECURSIVE path(id, parent_id) AS (
+      SELECT id, parent_id FROM agent_session_message WHERE session_id = ${sessionId} AND id = ${target}
+      UNION SELECT m.id, m.parent_id FROM path JOIN agent_session_message m ON m.id = path.parent_id
+      WHERE m.session_id = ${sessionId}
+    )
+    SELECT json_extract(b.locator, '$.kind') AS kind
+    FROM path
+    CROSS JOIN agent_session_context c ON c.session_id = ${sessionId} AND c.anchor_message_id = path.id
+    INNER JOIN agent_runtime_backend b ON b.id = c.backend_id
+    LIMIT 1
+  `)
+  const kind = row?.kind
+  return kind === 'pi-durable' || kind === 'claude-code' || kind === 'local' ? kind : undefined
 }

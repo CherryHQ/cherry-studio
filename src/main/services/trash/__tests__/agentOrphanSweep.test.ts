@@ -10,7 +10,7 @@ import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { PiRuntimeDriver } from '@main/ai/runtime/pi/PiRuntimeDriver'
+import { registerRuntimeDrivers } from '@main/ai/runtime/registerDrivers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentSessionRuntimeDriver } from '@main/ai/runtime/types'
 
@@ -260,18 +260,18 @@ describe('sweepAgentOrphans', () => {
     })
 
     it('keeps a trashed session’s runtime state and reclaims it once the session row is purged', async () => {
-      const piSessions = path.join(root, 'pi-sessions')
-      mkdirSync(piSessions, { recursive: true })
-      const transcript = path.join(piSessions, '2026-08-19T00-00-00-000Z_token-live.jsonl')
+      const claudeProjects = path.join(root, 'claude-projects', '-tmp-work')
+      mkdirSync(claudeProjects, { recursive: true })
+      const transcript = path.join(claudeProjects, 'token-live.jsonl')
       writeFileSync(transcript, 'x')
       utimesSync(transcript, STALE_SECONDS, STALE_SECONDS)
       ;(application.getPath as Mock).mockImplementation((key: string) => {
         if (key === 'feature.agents.data') return root
         if (key === 'feature.agents.system_workspaces') return workspacesRoot
-        if (key === 'feature.agents.pi.sessions') return piSessions
+        if (key === 'feature.agents.claude.projects') return path.join(root, 'claude-projects')
         return path.join(root, `unused-${key}`)
       })
-      runtimeDriverRegistry.register(new PiRuntimeDriver())
+      registerRuntimeDrivers()
 
       // Trashed (soft-deleted) session: its message rows — and so its token — survive.
       await seedSessionWithToken('session-trashed', 'token-live')
@@ -291,19 +291,19 @@ describe('sweepAgentOrphans', () => {
       expect(existsSync(transcript)).toBe(false)
     })
 
-    it('keeps a runtime-claimed pi transcript until a later snapshot releases it', async () => {
-      const piSessions = path.join(root, 'pi-sessions')
-      mkdirSync(piSessions, { recursive: true })
-      const transcript = path.join(piSessions, '2026-08-19T00-00-00-000Z_token-runtime-only.jsonl')
+    it('keeps a runtime-claimed transcript until a later snapshot releases it', async () => {
+      const claudeProjects = path.join(root, 'claude-projects', '-tmp-work')
+      mkdirSync(claudeProjects, { recursive: true })
+      const transcript = path.join(claudeProjects, 'token-runtime-only.jsonl')
       writeFileSync(transcript, 'x')
       utimesSync(transcript, STALE_SECONDS, STALE_SECONDS)
       ;(application.getPath as Mock).mockImplementation((key: string) => {
         if (key === 'feature.agents.data') return root
         if (key === 'feature.agents.system_workspaces') return workspacesRoot
-        if (key === 'feature.agents.pi.sessions') return piSessions
+        if (key === 'feature.agents.claude.projects') return path.join(root, 'claude-projects')
         return path.join(root, `unused-${key}`)
       })
-      runtimeDriverRegistry.register(new PiRuntimeDriver())
+      registerRuntimeDrivers()
       runtimeClaimedResumeTokens.add('token-runtime-only')
 
       await sweepAgentOrphans()

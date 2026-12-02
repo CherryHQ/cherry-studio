@@ -45,7 +45,7 @@ import { findPersistedToolOutput } from '@main/ai/messages/persistedToolOutput'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { ClaudeForkCheckpointSchema } from '@main/ai/runtime/claudeCode/forkCheckpoint'
 import { AgentSessionForkError, type RuntimeForkInput } from '@main/ai/runtime/fork/checkpoint'
-import { PiForkCheckpointSchema } from '@main/ai/runtime/pi/forkCheckpoint'
+import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkCheckpoint'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
 import { DEFER_TOOL_OUTPUT_BYTES } from '@main/utils/messageOutputProjection'
@@ -1015,14 +1015,15 @@ describe('AgentSessionMessageService', () => {
           publish: []
         }))
         const connect = vi.fn()
-        for (const type of ['claude-code', 'pi']) {
+        for (const type of ['claude-code', 'pi-durable']) {
           runtimeDriverRegistry.register({
             type,
             validateSession: vi.fn(),
             connect,
             fork,
             isForkCheckpoint: (value) =>
-              (type === 'pi' ? PiForkCheckpointSchema : ClaudeForkCheckpointSchema).safeParse(value).success
+              (type === 'pi-durable' ? DurableForkCheckpointSchema : ClaudeForkCheckpointSchema).safeParse(value)
+                .success
           })
         }
         try {
@@ -1326,11 +1327,11 @@ describe('AgentSessionMessageService', () => {
           fork: vi.fn()
         })
         await seedAgent('fork-agent', 'Fork Agent')
-        dbh.db.update(agentTable).set({ type: 'pi' }).where(eq(agentTable.id, 'fork-agent')).run()
+        dbh.db.update(agentTable).set({ type: 'pi-durable' }).where(eq(agentTable.id, 'fork-agent')).run()
         runtimeDriverRegistry.register({
-          type: 'pi',
+          type: 'pi-durable',
           validateSession() {},
-          isForkCheckpoint: (value) => PiForkCheckpointSchema.safeParse(value).success,
+          isForkCheckpoint: (value) => DurableForkCheckpointSchema.safeParse(value).success,
           async connect() {
             throw new Error('History validation must not connect')
           },

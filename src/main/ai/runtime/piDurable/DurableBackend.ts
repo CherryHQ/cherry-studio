@@ -30,11 +30,11 @@ import { Sequencer } from '@shared/utils/async'
 import { createLocalError } from '@shared/utils/localError'
 import { getRawModelId } from '@shared/utils/model'
 
-import { createPiGatewayModelBinding } from '../pi/gatewayModelBinding'
-import { createPiBehaviorHost } from '../pi/piBehaviorHost'
 import { type AgentRuntimeConnectInput, type AgentRuntimeEvent, unavailableNativeContext } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
 import { readDurableRequest } from './durableRequest'
+import { createPiGatewayModelBinding } from './gatewayModelBinding'
+import { createPiBehaviorHost } from './piBehaviorHost'
 import { projectFollowupEdit } from './recoverDurableReplies'
 
 type Binding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>

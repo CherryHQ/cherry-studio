@@ -80,9 +80,9 @@ Observing child output and reporting an assignment's result to the parent are se
 
 | Implementation | Verified source behavior | Remaining boundary |
 | --- | --- | --- |
-| Pi adapter | [Common child input](../../../../packages/agent-runtime-pi/src/runtime.ts) and the model's `message_subagent` share the owner's `messageSubagent` admission path. | Only `steer` is exposed. Finished children require `SubagentPort.load`; user-stop refusal and continuation locks remain with the owner. |
+| Pi adapter | `Common child input` and the model's `message_subagent` share the owner's `messageSubagent` admission path. | Only `steer` is exposed. Finished children require `SubagentPort.load`; user-stop refusal and continuation locks remain with the owner. |
 | Pi Durable adapter | [Child access](../../../../packages/agent-runtime-pi-durable/src/runtime.ts) already exposes native conversation input, observation, and interruption. | Preserve native task ownership, background cancellation boundaries, and Harness-wide scheduler activation by submit/interrupt. |
-| Adapter coverage | The [Pi](../../../../packages/agent-runtime-pi/tests/runtime.test.ts) and [Durable](../../../../packages/agent-runtime-pi-durable/tests/runtime.test.ts) tests exercise child discovery, continued input, steering, independent observation after release, and stable relationship identity through native execution. | Unified spawn/cancel, cross-harness orchestration, crash recovery, and desktop acceptance remain outside this slice. |
+| Adapter coverage | The `Pi` and [Durable](../../../../packages/agent-runtime-pi-durable/tests/runtime.test.ts) tests exercise child discovery, continued input, steering, independent observation after release, and stable relationship identity through native execution. | Unified spawn/cancel, cross-harness orchestration, crash recovery, and desktop acceptance remain outside this slice. |
 
 Pi Durable's owned child is a native conversation. Its tool-call-bound `api.conversation()` handle expires with the invocation; host access uses `harness.conversation(id)`. The foreground and background subagent examples in Pi Durable 1.3.0 demonstrate different ownership boundaries; continued input alone does not arrange result reporting to the parent. These native differences remain relevant even when the public operation names match.
 

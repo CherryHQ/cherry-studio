@@ -10,7 +10,7 @@ import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
+import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 
 describe('native association transactions', () => {
   const dbh = setupTestDatabase()
@@ -52,8 +52,10 @@ describe('native association transactions', () => {
   it('keeps a reserved identity pending, confirms it once, and rejects identity changes', () => {
     const backend = application
       .get('DbService')
-      .withWriteTx((tx) => contexts.ensureBackendTx(tx, { version: 1, kind: 'pi' }, 'bound'))
-    const reserved = preparePiBranch('session', undefined, 'native')
+      .withWriteTx((tx) =>
+        contexts.ensureBackendTx(tx, { version: 1, kind: 'claude-code', configDir: '/test/claude' }, 'bound')
+      )
+    const reserved = prepareClaudeBranch('session', '/test/claude', 'native')
     expect(reserved).toMatchObject({ nativeThreadId: 'native', bindingState: 'pending' })
     expect(messages.hasRuntimeResumeToken('session', 'native')).toBe(false)
     expect(() => contexts.bindContext(reserved.id, 'different')).toThrow('identity cannot change')

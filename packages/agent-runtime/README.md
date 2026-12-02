@@ -105,7 +105,6 @@ Mixed edits stay in their original order in one `message.parts` event. The feed 
 positions together before notifying observers. A rejected batch leaves the source and its revision intact.
 Explicit snapshot and reconciliation reads materialize the accepted source when needed.
 
-Pi-specific APIs previously in this package live in `@cherrystudio/agent-runtime-pi`. Pi Durable
-has a separate adapter in `@cherrystudio/agent-runtime-pi-durable`; both are wired into the desktop.
+Pi Durable is wired into the desktop via `@cherrystudio/agent-runtime-pi-durable` (legacy `@cherrystudio/agent-runtime-pi` has been retired).
 [`@cherrystudio/agent-runtime-claude-code`](../agent-runtime-claude-code/README.md) provides Claude's
 package adapter and powers the Claude desktop connection. See the [runtime contract](../../.agents/notes/proposed/architecture/2026-10-17-agent-runtime-contract.md).

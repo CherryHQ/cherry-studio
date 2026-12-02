@@ -1504,7 +1504,8 @@ export class AgentSessionMessageService {
     })
     this.branchSelected.fire({ sessionId, head })
     notifyDataApiDataChange([
-      { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', routeParams: { sessionId } }
+      { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', routeParams: { sessionId } },
+      { endpoint: '/agent-sessions/:sessionId', entityIds: [sessionId] }
     ])
   }
 
@@ -3334,34 +3335,6 @@ export class AgentSessionMessageService {
     }
   }
 
-  readImportedHistory(sessionId: string, db: DbOrTx = application.get('DbService').getDb()) {
-    const session = db
-      .select({ session: sessionTable, workspace: agentWorkspaceTable, agent: agentTable })
-      .from(sessionTable)
-      .innerJoin(agentWorkspaceTable, eq(agentWorkspaceTable.id, sessionTable.workspaceId))
-      .innerJoin(agentTable, eq(agentTable.id, sessionTable.agentId))
-      .where(and(eq(sessionTable.id, sessionId), isNull(sessionTable.deletedAt), isNull(agentTable.deletedAt)))
-      .get()
-    if (!session || session.agent.type !== 'pi') throw new Error('target_changed')
-    const messages = readAgentSessionPath(db, sessionId)
-    return { ...session, messages }
-  }
-
-  setImportedAnchorsTx(tx: DbOrTx, sessionId: string, anchors: ReadonlyMap<string, unknown>): void {
-    for (const [id, anchor] of anchors) {
-      const row = tx
-        .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-        .from(sessionMessagesTable)
-        .where(and(eq(sessionMessagesTable.id, id), eq(sessionMessagesTable.sessionId, sessionId)))
-        .get()
-      if (!row) throw new Error('source_changed')
-      tx.update(sessionMessagesTable)
-        .set({ data: { ...row.data, runtimeAnchor: anchor }, updatedAt: row.updatedAt })
-        .where(eq(sessionMessagesTable.id, id))
-        .run()
-    }
-  }
-
   importMessagesTx(
     tx: DbOrTx,
     sessionId: string,
@@ -4253,7 +4226,11 @@ export class AgentSessionMessageService {
       (!session.agentUpdatedAt ||
         new Date(session.agentUpdatedAt).toISOString() !== expectedAgent.updatedAt ||
         session.agentModel !== expectedAgent.model ||
-        (session.agentType === 'cherry-claw' ? 'claude-code' : session.agentType) !== expectedAgent.type)
+        (session.agentType === 'cherry-claw'
+          ? 'claude-code'
+          : session.agentType === 'pi'
+            ? 'pi-durable'
+            : session.agentType) !== expectedAgent.type)
     ) {
       throw DataApiErrorFactory.concurrentModification('Agent', expectedAgent.id)
     }

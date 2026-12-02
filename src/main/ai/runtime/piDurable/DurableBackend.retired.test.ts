@@ -40,6 +40,9 @@ import { getShellEnv } from '@main/utils/shellEnv'
 import { ModelSchema } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
 
+import type * as AgentMcpServers from '../agentMcpServers'
+import { runtimeDriverRegistry } from '../registry'
+import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import {
   assistantReply,
   createTestBinding,
@@ -47,15 +50,12 @@ import {
   respondingModel,
   scriptedModel,
   tempDir
-} from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
-import { subagentCall, toolCallPart } from '../../../../../packages/agent-runtime-pi/tests/subagentSupport'
-import type * as AgentMcpServers from '../agentMcpServers'
-import type { PiConnectionSnapshot } from '../pi/piConnectionSignature'
-import { runtimeDriverRegistry } from '../registry'
-import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
+} from './__tests__/sessionSupport'
+import { subagentCall, toolCallPart } from './__tests__/subagentSupport'
 import type { DurableBackend } from './DurableBackend'
 import { prepareDurableBranch } from './durableContext'
 import * as durableDesktopModule from './durableDesktop'
+import type { PiConnectionSnapshot } from './piConnectionSignature'
 import type { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
 
@@ -97,12 +97,12 @@ vi.mock('@application', async () => {
   return mockApplicationFactory(overrides)
 })
 
-vi.mock('../pi/piConnectionSignature', () => ({
+vi.mock('./piConnectionSignature', () => ({
   capturePiConnectionSnapshot: mocks.capture,
   PiInvalidConnectionSnapshotError: class extends Error {}
 }))
 
-vi.mock('../pi/gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
+vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
 vi.mock('@main/ai/runtime/agentMcpServers', () => ({
   warmAgentMcpToolCatalogs: async () => {},

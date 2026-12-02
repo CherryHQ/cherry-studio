@@ -4,13 +4,9 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import type { LanguageModelV3CallOptions, LanguageModelV3StreamPart } from '@ai-sdk/provider'
-import { InMemoryCredentialStore, type Message } from '@earendil-works/pi-ai'
-import {
-  type SessionEntry,
-  ModelRuntime,
-  type ProviderModelConfig,
-  SessionManager
-} from '@earendil-works/pi-coding-agent'
+import { InMemoryCredentialStore } from '@earendil-works/pi-ai'
+import { ModelRuntime, type ProviderModelConfig } from '@earendil-works/pi-coding-agent'
+import { createRegistry, defineExtension, MemoryStorage, type ToolRegistration } from '@earendil-works/pi-durable'
 import {
   convertToModelMessages,
   type LanguageModel,
@@ -22,13 +18,17 @@ import {
 import { MockLanguageModelV3 } from 'ai/test'
 import { onTestFinished } from 'vitest'
 
-import { runtimeId, type InputState } from '@cherrystudio/agent-runtime'
-import { type PiSessionOptions, createPiRuntime } from '@cherrystudio/agent-runtime-pi'
-import { loadPiApiStreamSimple } from '@main/ai/runtime/pi/piSdk'
+import {
+  isLivePartInput,
+  runtimeId,
+  ThreadFeed,
+  type InputState,
+  type RuntimeMessage
+} from '@cherrystudio/agent-runtime'
+import { createPiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
+import { loadPiApiStreamSimple } from '@main/ai/runtime/piDurable/piSdk'
 import { type InputParamsMap, MessageConverterFactory, StreamAdapterFactory } from '@main/features/apiGateway/adapters'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
-
-import { createTestBehavior } from '../../packages/agent-runtime-pi/tests/sessionSupport'
 
 export type TestModel = Omit<Extract<ProviderModelConfig, { type?: 'chat' }>, 'id'> & { id: UniqueModelId }
 
@@ -129,8 +129,8 @@ export async function createTestBinding({ port, model = MODEL }: { port: Gateway
   })
   const nativeStream = await loadPiApiStreamSimple('openai-completions')
   modelRuntime.registerProvider(providerId, {
-    streamSimple: (model, context, options) =>
-      nativeStream(model, context, {
+    streamSimple: (target, context, options) =>
+      nativeStream(target, context, {
         ...options,
         maxRetries: 0,
         headers: { ...options?.headers, ...(options?.sessionId ? { 'x-fixture-session': options.sessionId } : {}) },
@@ -143,7 +143,7 @@ export async function createTestBinding({ port, model = MODEL }: { port: Gateway
     baseUrl: `http://127.0.0.1:${address.port}/v1`,
     models: [{ ...model, id: modelId, baseUrl: `http://127.0.0.1:${address.port}/v1` }]
   })
-  return { modelRuntime, model: modelRuntime.getModel(providerId, modelId)! }
+  return { models: modelRuntime, providerId, modelId }
 }
 
 export function tempDir(label: string): string {
@@ -152,53 +152,69 @@ export function tempDir(label: string): string {
   return dir
 }
 
-type Defaulted = 'cwd' | 'agentDir' | 'model' | 'modelRuntime' | 'systemPrompt' | 'behavior'
-export type TestSessionOptions = Omit<PiSessionOptions, Defaulted> &
-  Partial<Pick<PiSessionOptions, 'cwd' | 'agentDir' | 'systemPrompt'>> & {
-    entries?: SessionEntry[]
-    sessionId?: string
-    history?: Message[]
-    model?: TestModel
-    port: GatewayFixture
-  }
+export interface TestSessionOptions {
+  port: GatewayFixture
+  model?: TestModel
+  tools?: ToolRegistration[]
+  systemPrompt?: string
+}
 
 export async function createTestSession(options: TestSessionOptions) {
-  const { port, model, history, entries, sessionId, ...sessionOptions } = options
+  const { port, model, tools = [] } = options
   const binding = await createTestBinding({ port, model })
-  const cwd = options.cwd ?? tempDir('cwd')
-  const sessionManager = options.sessionManager ?? SessionManager.inMemory(cwd, { id: sessionId }, entries)
-  for (const message of history ?? []) sessionManager.appendMessage(message)
-  const created = await createPiRuntime({ backendId: runtimeId('gateway-fixture') })
+  const registry = createRegistry()
+  if (tools.length) registry.install(defineExtension({ name: 'test-tools', tools }))
+  const created = await createPiDurableRuntime({
+    backendId: runtimeId('gateway-fixture'),
+    openStorage: async () => new MemoryStorage(),
+    harness: { models: binding.models, registry }
+  })
   if (created.status !== 'confirmed') throw new Error(created.error.message)
   const runtime = created.value
   onTestFinished(async () => {
     await runtime.shutdown()
   })
   const opened = await runtime.create({
-    cwd,
-    sessionManager,
-    agentDir: options.agentDir ?? tempDir('agent'),
-    systemPrompt: 'You are Cherry.',
-    ...sessionOptions,
-    ...binding,
-    behavior: createTestBehavior(binding.model)
+    ownership: { kind: 'ownerless' },
+    agent: {
+      model: { provider: binding.providerId, modelId: binding.modelId },
+      ...(tools.length ? { tools } : {})
+    }
   })
   if (opened.status !== 'confirmed') throw new Error(opened.error.message)
   const handle = opened.value
   const inputs = new Map<string, InputState>()
+  const feed = new ThreadFeed(
+    { type: 'snapshot', messages: [], inputs: [], activity: { state: 'unknown' } },
+    (error) => {
+      throw error
+    }
+  )
   const observed = await handle.observe((event) => {
+    if (isLivePartInput(event)) feed.publishPart(event)
+    else feed.publish(event)
     if (event.type === 'input.changed' && event.input.inputId) inputs.set(event.input.inputId, event.input)
   })
   if (observed.status !== 'confirmed') throw new Error(observed.error.message)
+  onTestFinished(async () => {
+    await observed.value.stop()
+  })
   return {
     handle,
+    messages: (): readonly RuntimeMessage[] => feed.snapshot.messages,
     async prompt(text: string) {
       const inputId = runtimeId<'input'>(text)
       const result = await handle.input.submit!({ inputId, text })
       if (result.status !== 'acknowledged') throw new Error(result.error.message)
-      await handle.pi.settled()
+      let current: InputState | undefined
+      const deadline = Date.now() + 15_000
+      while (Date.now() < deadline) {
+        current = (await runtime.lookupInput(handle.thread, inputId)) ?? inputs.get(inputId)
+        if (current && ['completed', 'failed', 'aborted'].includes(current.outcome ?? '')) break
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
       await observed.value.drain()
-      return inputs.get(inputId)
+      return current
     }
   }
 }

@@ -5,7 +5,6 @@ sources:
   - src/main/ai/runtime
   - src/main/ai/runtime/claudeCode/settingsBuilder.ts
   - src/main/ai/runtime/claudeCode/identityHooks.ts
-  - src/main/ai/runtime/pi/identityExtension.ts
   - src/main/ai/agents/bootstrap.ts
   - src/main/ai/mcp/servers/agentMemory.ts
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts

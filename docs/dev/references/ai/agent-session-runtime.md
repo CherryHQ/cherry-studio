@@ -15,12 +15,10 @@ sources:
   - src/shared/ai/agentHeartbeat.ts
   - src/main/ai/runtime/types.ts
   - src/main/ai/runtime/claudeCode
-  - src/main/ai/runtime/pi
   - src/main/ai/runtime/piDurable
   - src/main/ai/agentSession/durableNativeContext.ts
   - src/shared/ai/piBuiltinTools.ts
   - packages/agent-behavior/src
-  - packages/agent-runtime-pi/src
   - packages/agent-runtime-pi-durable/src
   - src/main/ai/agents/prompt
   - src/main/ai/toolApproval/userDataSqliteGuard.ts
@@ -42,9 +40,11 @@ The boundary is:
 - `AgentSessionRuntimeService` owns Cherry's UI/session lifecycle.
 - `AgentSessionRuntimeDriver` owns the concrete agent-session runtime lifecycle.
 
-The built-in drivers are Claude Code, Pi and Pi Durable. Their
-query/session transports, tool surfaces, approval gates, and resume formats are
-driver internals behind the same host contract.
+The built-in drivers are Claude Code, Pi Durable, and Local. Dispatch, slash commands,
+goal refresh, and history operations resolve the effective runtime from the active branch's
+live `agent_session_context` -> `agent_runtime_backend.locator.kind`, falling back to `agent.type`
+when no live context exists (or only a retired `pi` context). Their query/session transports,
+tool surfaces, approval gates, and resume formats are driver internals behind the same host contract.
 
 ## Next-prompt suggestions
 
@@ -1399,28 +1399,30 @@ pending tasks, approvals or historical native Fork/Edit checkpoints are imported
 
 ## Retired Agent runtime migration
 
-Existing DSH agents are converted to Pi by `RetiredAgentRuntimeSeeder`, including archived
-agents. IDs, models, workspaces, message content, and resource links are preserved. Plan
-permissions become `default`; equivalent disabled file/shell tools keep their restrictions.
-Legacy MCP restrictions are mapped against the actual tool catalog before Pi starts; an
-unresolved restriction blocks startup and asks the user to reconfigure tool access.
-CodeMate's separately installed DeepSeek Harness tool is unchanged.
+Existing `dsh` and legacy `pi` agents are converted to `pi-durable` by `RetiredAgentRuntimeSeeder`
+(v2), including soft-deleted agents, while `claude-code` and `local` agents remain untouched.
+IDs, models, workspaces, message content, and resource links are preserved. Plan permissions on
+retired `dsh` agents become `default`; equivalent disabled file/shell tools keep their
+restrictions. Legacy `legacy-dsh:` MCP tool restrictions are resolved against the live MCP tool
+catalog in `src/main/ai/runtime/piDurable/legacyToolPolicy.ts` before Durable starts or
+reconciles; an unresolved or ambiguous restriction fails closed and asks the user to reconfigure
+tool access. CodeMate's separately installed DeepSeek Harness tool is unchanged.
 
-The seeder records each affected session in `app_state` and leaves native tokens intact.
-Fork recovery retires already-published retired-runtime journals without deleting their files.
-After fork recovery and crash-message reconciliation, `retiredSessionHistory` imports the
-persisted Cherry transcript through Pi's `SessionManager`, validates the generated file,
-and transactionally replaces resume tokens, fork checkpoints, and edited native identities
-while binding the imported native context to the product root branch.
-Tools appear as historical text and are never executed during import. Attachments retain
-managed file paths. Native DSH goals and child-process state are not carried over.
+In the same transaction, the seeder detaches active branch anchors (`anchor_message_id = null`) on
+contexts belonging to `{ version: 1, kind: 'pi' }` backends without deleting historical context or
+backend rows or mutating `backend.locator.kind`, and clears obsolete `agent-runtime-migration:*`
+and legacy Pi-only import initialization markers. Historical native files and thread identities
+remain untouched.
 
-A failed import retains its progress marker and original message metadata. Startup continues
-for other sessions; validation, connection, editing, and forking retry the import before
-using that session. No failed conversion silently starts an empty context. The original DSH
-files remain untouched. Restoring an older backup repeats the same conversion.
+When a migrated session sends its next message, `prepareDurableBranch` reserves a fresh
+`pi-durable` branch context with `checkpointMapping: { referenceHistory: true }` (also detaching
+any still-attached retired `pi` branch anchor restored from an older backup). On that first
+Durable turn, `readSessionHistory` injects the persisted product transcript prefix once. Native
+fork and edit-and-resend remain unavailable on pre-migration `pi`/`dsh` turns, while post-migration
+Durable turns natively fork/edit their Durable history and carry pre-migration messages forward as
+plain product history.
 
-Pi and Pi Durable model calls exchange native protocol request/event objects with Cherry's gateway
+Pi Durable model calls exchange native protocol request/event objects with Cherry's gateway
 in process, without internal HTTP/JSON/SSE codecs or a listener dependency. The gateway resolves
 the configured provider/model and owns credentials, request options and billing through Cherry's
 provider execution path. Each harness owns its tool execution and loop. Internal object requests use

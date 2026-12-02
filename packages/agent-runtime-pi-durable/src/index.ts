@@ -23,6 +23,7 @@ export type {
 
 export type { DurableObservation } from './projection'
 
+export { piBuiltinCommands } from './commandMetadata'
 export {
   followupEdit,
   followupSteerPlacement,

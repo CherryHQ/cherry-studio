@@ -12,7 +12,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { AiService } from '@main/ai/AiService'
-import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
+import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeConnection, AgentRuntimeEvent } from '@main/ai/runtime/types'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
@@ -55,7 +55,7 @@ function fixture() {
     .insert(agentTable)
     .values({
       id: 'agent',
-      type: 'pi',
+      type: 'pi-durable',
       name: 'Agent',
       instructions: '',
       model: 'test::model',
@@ -70,7 +70,7 @@ function fixture() {
     .insert(agentSessionTable)
     .values({ id: 'root', agentId: 'agent', workspaceId: 'workspace', name: 'Root', orderKey: 'a0' })
     .run()
-  const parent = preparePiBranch('root')
+  const parent = prepareDurableBranch('root')
   const context = contexts.child(parent.id, 'child', 'spawn', 'Child')
   messages.saveMessagesTx(dbh.db, {
     sessionId: context.sessionId,
@@ -99,7 +99,7 @@ function fixture() {
   }
   const connect = vi.fn(() => ready.promise)
   runtimeDriverRegistry.register({
-    type: 'pi',
+    type: 'pi-durable',
     connect,
     validateSession: () => {}
   })
@@ -134,7 +134,7 @@ it.each([false, true])('resolves MCP interactions from the initiating window (he
     sessionId: 'root',
     topicId: 'agent-session:root',
     agentId: 'agent',
-    agentType: 'pi',
+    agentType: 'pi-durable',
     modelId: 'test::model',
     assistantMessageId: replyId,
     headless

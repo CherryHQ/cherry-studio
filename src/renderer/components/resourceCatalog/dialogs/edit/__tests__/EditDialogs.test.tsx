@@ -615,7 +615,7 @@ const AGENT: AgentDetail = {
 const PI_AGENT: AgentDetail = {
   ...AGENT,
   id: 'pi-agent-1',
-  type: 'pi',
+  type: 'pi-durable',
   name: 'Pi Agent'
 }
 
@@ -1429,7 +1429,7 @@ describe('edit dialogs', () => {
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
   })
 
-  it.each(['pi', 'pi-durable', 'claude-code'] as const)('opens the same prompt editor on %s', (type) => {
+  it.each(['pi-durable', 'claude-code'] as const)('opens the same prompt editor on %s', (type) => {
     render(<AgentEditDialog open resource={{ ...AGENT, type }} onOpenChange={vi.fn()} initialTab="prompt" />)
 
     fireEvent.click(screen.getByRole('button', { name: 'library.config.agent.prompt.block.instructions' }))

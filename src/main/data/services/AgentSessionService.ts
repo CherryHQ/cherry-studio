@@ -54,7 +54,7 @@ import { isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared
 import { sanitizeConversationTitle } from '@shared/utils/conversationTitle'
 import { createNameComparator } from '@shared/utils/nameOrdering'
 
-import { ensureAgentSessionRootTx } from './agentSessionMessageTree'
+import { ensureAgentSessionRootTx, readLiveBranchRuntimeTx } from './agentSessionMessageTree'
 import {
   deleteImportedHistoryTx,
   findImportedSessionTx,
@@ -147,6 +147,14 @@ function rowToSession(row: JoinedSessionRow): AgentSessionEntity {
     createdAt: timestampToISO(row.session.createdAt),
     updatedAt: timestampToISO(row.session.updatedAt),
     deletedAt: row.session.deletedAt != null ? timestampToISO(row.session.deletedAt) : undefined
+  }
+}
+
+function rowToSessionWithRuntime(db: DbOrTx, row: JoinedSessionRow): AgentSessionEntity {
+  const runtimeType = readLiveBranchRuntimeTx(db, row.session.id, row.session.activeNodeId)
+  return {
+    ...rowToSession(row),
+    ...(runtimeType && { runtimeType })
   }
 }
 
@@ -539,7 +547,7 @@ export class AgentSessionService {
       .all()
     if (!row) throw DataApiErrorFactory.notFound('Session', id)
     return {
-      ...rowToSession(row),
+      ...rowToSessionWithRuntime(db, row),
       ...(includeTaskReuse && row.session.isTaskReuseTarget && { isTaskReuseTarget: true })
     }
   }
@@ -579,7 +587,7 @@ export class AgentSessionService {
       )
       .limit(1)
       .all()
-    return row ? rowToSession(row) : null
+    return row ? rowToSessionWithRuntime(tx, row) : null
   }
 
   /** Batch relation read for task list projections. */
@@ -754,7 +762,7 @@ export class AgentSessionService {
       .orderBy(desc(sessionsTable.lastActivityAt), asc(sessionsTable.id))
       .limit(1)
       .all()
-    return row ? rowToSession(row) : null
+    return row ? rowToSessionWithRuntime(db, row) : null
   }
 
   /** Reuse or create one exact empty placeholder under a serialized write transaction. */
@@ -1174,19 +1182,18 @@ export class AgentSessionService {
         throw DataApiErrorFactory.invalidOperation('change agent', 'Local agent is disabled')
       }
       if (patch.model === undefined && current.model != null) {
-        // A cross-runtime reassignment may make the override unservable, so clear it atomically;
-        // same-runtime reassignment keeps the override.
+        // Keep the override when a live branch context pins the runtime; otherwise clear cross-runtime overrides.
+        const liveRuntime = readLiveBranchRuntimeTx(tx, id)
         const typeOf = new Map(owners.map((row) => [row.id, row.type]))
-        if (previousAgentId != null) {
-          if (typeOf.get(previousAgentId) !== typeOf.get(patch.agentId as string)) {
+        if (!liveRuntime) {
+          if (previousAgentId != null) {
+            if (typeOf.get(previousAgentId) !== typeOf.get(patch.agentId as string)) {
+              patch.model = null
+            }
+          } else if (typeOf.get(patch.agentId as string) === 'pi-durable' && !isPiServableUniqueModel(current.model)) {
             patch.model = null
           }
-        } else if (
-          ['pi', 'pi-durable'].includes(typeOf.get(patch.agentId as string) ?? '') &&
-          !isPiServableUniqueModel(current.model)
-        ) {
-          // A deleted parent leaves no runtime type to compare; discard an override the new Pi agent
-          // cannot serve so the session can use its default.
+        } else if (liveRuntime === 'pi-durable' && previousAgentId == null && !isPiServableUniqueModel(current.model)) {
           patch.model = null
         }
       }

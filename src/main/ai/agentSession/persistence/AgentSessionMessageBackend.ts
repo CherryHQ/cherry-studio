@@ -12,7 +12,6 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@main/ai/runtime/fork'
-import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
 import type { AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import type { CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
@@ -72,18 +71,13 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
     const parts = finalMessage?.parts ?? []
     const messageId = finalMessage?.id ?? this.opts.assistantMessageId
     const placement = this.opts.partPlacement?.(messageId)
-    const save = (runtimeAnchor?: RuntimeForkAnchor) => {
-      const nativeContext =
-        runtimeResumeToken && runtimeAnchor?.checkpoint.runtime === 'pi'
-          ? preparePiBranch(this.opts.sessionId, messageId, runtimeResumeToken)
-          : undefined
-      return agentSessionMessageService.saveMessage(
+    const save = (runtimeAnchor?: RuntimeForkAnchor) =>
+      agentSessionMessageService.saveMessage(
         {
           sessionId: this.opts.sessionId,
           runtimeAnchor,
           localSessionCost: this.opts.localSessionCost?.(),
           localTurnUsage: this.opts.localTurnUsage?.(),
-          ...(runtimeAnchor && nativeContext ? { nativeContextId: nativeContext.id } : {}),
           ...(runtimeResumeToken ? { runtimeResumeToken } : {}),
           ...(runtimeStats ? { runtimeStats } : {}),
           ...placement,
@@ -101,7 +95,6 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
           projection
         }
       )
-    }
     let saved
     try {
       saved = save(forkAnchor)

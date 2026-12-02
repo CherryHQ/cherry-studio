@@ -80,9 +80,9 @@ DSH 通过存活的闭包提供精确 activation 控制；ACP 的实验 child �
 
 | 实现 | 已核对的源码行为 | 尚存边界 |
 | --- | --- | --- |
-| Pi 适配器 | [公共 child 输入](../../../../packages/agent-runtime-pi/src/runtime.ts)与模型的 `message_subagent` 共用所有者的 `messageSubagent` 接纳路径。 | 仅暴露 `steer`。已结束 child 需要 `SubagentPort.load`；用户停止后的拒绝规则和续接锁仍由所有者维护。 |
+| Pi 适配器 | `公共 child 输入`与模型的 `message_subagent` 共用所有者的 `messageSubagent` 接纳路径。 | 仅暴露 `steer`。已结束 child 需要 `SubagentPort.load`；用户停止后的拒绝规则和续接锁仍由所有者维护。 |
 | Pi Durable 适配器 | [子会话访问入口](../../../../packages/agent-runtime-pi-durable/src/runtime.ts)已经暴露原生会话输入、观察和中断。 | 保留原生任务所有权、后台取消边界，以及 submit/interrupt 会启用整个 Harness 调度器的行为。 |
-| 适配器覆盖范围 | [Pi](../../../../packages/agent-runtime-pi/tests/runtime.test.ts) 与 [Durable](../../../../packages/agent-runtime-pi-durable/tests/runtime.test.ts) 测试通过原生执行覆盖 child 发现、持续输入、steering、release 后独立观察和稳定的关系身份。 | 统一 spawn/cancel、跨 harness 编排、崩溃恢复和桌面验收不在本轮实现范围内。 |
+| 适配器覆盖范围 | `Pi` 与 [Durable](../../../../packages/agent-runtime-pi-durable/tests/runtime.test.ts) 测试通过原生执行覆盖 child 发现、持续输入、steering、release 后独立观察和稳定的关系身份。 | 统一 spawn/cancel、跨 harness 编排、崩溃恢复和桌面验收不在本轮实现范围内。 |
 
 Pi Durable 拥有的子上下文是原生会话。工具调用内的 `api.conversation()` 句柄随本次调用结束而失效，宿主访问使用 `harness.conversation(id)`。Pi Durable 1.3.0 的前台与后台子智能体示例展示了不同的所有权边界；能够继续输入，不等于已经安排了向父方报告结果。即使公共操作名称相同，这些原生差异仍然有效。
 

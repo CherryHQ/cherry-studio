@@ -58,7 +58,7 @@ describe('composer tool visibility', () => {
     expect(tools).toContain('slash_commands')
   })
 
-  it.each(['pi', 'claude-code'] as const)(
+  it.each(['pi-durable', 'claude-code'] as const)(
     'keeps Cherry permission controls available to the %s runtime',
     (agentType) => {
       const tools = getToolsForScope(TopicType.Session, { session: { agentId: 'agent', agentType } })

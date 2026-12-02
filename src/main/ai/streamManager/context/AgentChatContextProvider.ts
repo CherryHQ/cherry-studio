@@ -11,6 +11,7 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import {
   AgentSessionDeliveryRoutingError,
@@ -22,7 +23,6 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
-import { reservePiBranchTx } from '@main/ai/runtime/pi/piContext'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
@@ -66,7 +66,10 @@ export type ValidatedAgentDispatch = {
   agentId: string
   parentMessageId: string
   agentUpdatedAt: string
+  /** Effective execution runtime for the selected branch (context backend kind, else Agent type). */
   agentType: string
+  /** Agent row's own type — used for optimistic concurrency, not execution routing. */
+  agentRecordType: string
   agentName: string
   /** Parent agent default model — used for optimistic concurrency, not turn routing. */
   agentDefaultModel: UniqueModelId | null
@@ -139,11 +142,13 @@ export class AgentChatContextProvider implements ChatContextProvider {
       throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Agent not found for Session ${sessionId}`)
     }
 
+    const parentMessageId = agentSessionMessageService.captureHead(sessionId)
+    const runtimeType = agentSessionContextService.resolveRuntimeType(sessionId, agent.type, parentMessageId)
     const isHeadless = req.headless === true
     const permissionModeOverride = isHeadless ? authority.permissionModeOverride : undefined
     if (
       permissionModeOverride &&
-      !AGENT_RUNTIME_CAPABILITIES[agent.type].permissionModes.some((mode) => mode === permissionModeOverride)
+      !AGENT_RUNTIME_CAPABILITIES[runtimeType].permissionModes.some((mode) => mode === permissionModeOverride)
     ) {
       throw DataApiErrorFactory.invalidOperation(
         'run channel turn',
@@ -152,7 +157,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
     }
     // Interactive turns prefer the per-session override; headless runs keep the
     // agent default so background tasks stay independent of sibling sessions.
-    const candidate = agent.type === 'local' ? null : !isHeadless && session.model ? session.model : agent.model
+    const candidate = runtimeType === 'local' ? null : !isHeadless && session.model ? session.model : agent.model
     let providerUniqueModelId: UniqueModelId | null = null
     if (candidate) {
       try {
@@ -162,7 +167,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
         providerUniqueModelId = null
       }
     }
-    if (!providerUniqueModelId && agent.type !== 'local') {
+    if (!providerUniqueModelId && runtimeType !== 'local') {
       throw new AgentSessionDeliveryRoutingError(
         'TARGET_UNAVAILABLE',
         isHeadless && session.model
@@ -171,11 +176,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
       )
     }
 
-    const driver = runtimeDriverRegistry.getAgentSessionDriver(agent.type)
+    const driver = runtimeDriverRegistry.getAgentSessionDriver(runtimeType)
     if (!driver) {
-      throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Unsupported agent runtime type: ${agent.type}`)
+      throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Unsupported agent runtime type: ${runtimeType}`)
     }
-    const parentMessageId = agentSessionMessageService.captureHead(sessionId)
     await driver.validateSession(session, { headless: isHeadless })
 
     const deliveryMessage = req.agentDeliveryMessage
@@ -193,7 +197,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
     const userMessageParts = (unsent ? unsent.data.parts : (deliveryMessage?.data.parts ?? req.userMessageParts)) ?? []
     if (
       !deliveryMessage &&
-      !AGENT_RUNTIME_CAPABILITIES[agent.type].knowledgeBases &&
+      !AGENT_RUNTIME_CAPABILITIES[runtimeType].knowledgeBases &&
       userMessageParts.some((part) => part.type === 'data-knowledge-scope')
     ) {
       throw DataApiErrorFactory.invalidOperation(
@@ -224,7 +228,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
       topicId: req.topicId,
       agentId,
       agentUpdatedAt: agent.updatedAt,
-      agentType: agent.type,
+      agentType: runtimeType,
+      agentRecordType: agent.type,
       agentName: agent.name,
       agentDefaultModel: agent.model,
       uniqueModelId,
@@ -432,13 +437,11 @@ export class AgentChatContextProvider implements ChatContextProvider {
               id: validated.agentId,
               updatedAt: validated.agentUpdatedAt,
               model: validated.agentDefaultModel,
-              type: validated.agentType
+              type: validated.agentRecordType
             },
             'edit'
           )
-          if (validated.agentType === 'pi')
-            reservePiBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId)
-          else if (validated.agentType === 'claude-code')
+          if (validated.agentType === 'claude-code')
             reserveClaudeBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId, sourceBackendId)
           else if (validated.agentType === 'pi-durable')
             reserveDurableBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId, nativeContextId)

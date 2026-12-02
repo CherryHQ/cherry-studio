@@ -725,9 +725,8 @@ Public gateway clients continue to receive the sanitized errors above.
   directly, even if the newly requested model is disabled.
 - **Caller-owned loop.** Gateway requests use single-step SDK `streamText` /
   `generateText`, without `ToolLoopAgent`, local tool execution, AI tool repair,
-  or model fallback. HTTP gateway requests disable SDK request retries. Internal Pi object
-  requests use [ai-retry before content](../../../../src/main/ai/runtime/pi/README.md#model-requests).
-  Pi Durable's trusted object calls forward typed failures from the AI execution layer to
+  or model fallback. HTTP gateway requests disable SDK request retries.
+  Pi Durable's trusted object calls use `ai-retry` before content and forward typed failures from the AI execution layer to
   [native generation recovery](../../../../src/main/ai/runtime/piDurable/README.md).
   Application chat retains its loop.
 - **Assistant-agnostic.** No assistant/topic context. Sampling, client tools,

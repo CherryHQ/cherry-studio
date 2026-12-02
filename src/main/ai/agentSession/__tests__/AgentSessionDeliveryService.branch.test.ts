@@ -9,7 +9,8 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { preparePiBranch, reservePiBranchTx } from '@main/ai/runtime/pi/piContext'
+import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
+import { prepareDurableBranch, reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeEvent } from '@main/ai/runtime/types'
 import type { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
@@ -63,11 +64,11 @@ describe('durable delivery native branch admission', () => {
       }
     })
     runtimeDriverRegistry.register({
-      type: 'pi',
+      type: 'pi-durable',
       validateSession: async () => {},
       connect: async ({ sessionId, branchHead, resumeToken }) => {
         const branch = resumeToken ?? 'missing-history'
-        const context = preparePiBranch(sessionId, branchHead, resumeToken)
+        const context = prepareDurableBranch(sessionId, branchHead)
         const events = new AsyncEventQueue<AgentRuntimeEvent>()
         return {
           events,
@@ -116,7 +117,7 @@ describe('durable delivery native branch admission', () => {
       .run()
     dbh.db
       .insert(agentTable)
-      .values({ id: 'agent', type: 'pi', name: 'Agent', instructions: 'test', model: modelId, orderKey: 'a0' })
+      .values({ id: 'agent', type: 'pi-durable', name: 'Agent', instructions: 'test', model: modelId, orderKey: 'a0' })
       .run()
     dbh.db
       .insert(agentWorkspaceTable)
@@ -145,7 +146,7 @@ describe('durable delivery native branch admission', () => {
       runtimeResumeToken: 'native-A',
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'A history' }] } }
     })
-    application.get('DbService').withWriteTx((tx) => reservePiBranchTx(tx, 'target', a.id, 'native-A'))
+    application.get('DbService').withWriteTx((tx) => reserveDurableBranchTx(tx, 'target', a.id, 'native-A'))
     await runtime['ensureSessionConnection']('target')
     expect(runtime.getExecutionHead('target')).toBe(a.id)
     const b = messages.saveMessage({
@@ -154,7 +155,7 @@ describe('durable delivery native branch admission', () => {
       runtimeResumeToken: 'native-B',
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'B history' }] } }
     })
-    application.get('DbService').withWriteTx((tx) => reservePiBranchTx(tx, 'target', b.id, 'native-B'))
+    application.get('DbService').withWriteTx((tx) => reserveDurableBranchTx(tx, 'target', b.id, 'native-B'))
     messages.selectBranch('target', b.id)
     const delivery = messages.acceptSessionDelivery({
       senderAgentId: 'agent',
@@ -220,5 +221,65 @@ describe('durable delivery native branch admission', () => {
     const claimed = messages.getSessionMessage('target', delivery.id)
     expect(claimed.delivery?.status).toBe('delivering')
     expect(messages.sharesBranch('target', b.id, claimed.delivery!.turnRef!)).toBe(true)
+  })
+
+  it('delivers without CONCURRENT_MODIFICATION when branch runtime differs from the assigned agent type', async () => {
+    const claudeUsed: string[] = []
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'rebound', agentId: 'agent', workspaceId: 'work', name: 'Rebound', orderKey: 'a1' })
+      .run()
+    // Branch owns a live claude-code context while the assigned Agent row is pi-durable.
+    const claudeContext = prepareClaudeBranch('rebound', '/tmp/claude', 'claude-native-1')
+    runtimeDriverRegistry.register({
+      type: 'claude-code',
+      validateSession: async () => {},
+      connect: async ({ sessionId, resumeToken }) => {
+        const events = new AsyncEventQueue<AgentRuntimeEvent>()
+        return {
+          events,
+          contextId: claudeContext.id,
+          reconcile: async () => 'current' as const,
+          send: () => {
+            claudeUsed.push(`${sessionId}:${resumeToken ?? ''}`)
+            events.push({
+              type: 'message-projection',
+              projection: {
+                contextId: claudeContext.id,
+                messages: [
+                  {
+                    id: 'claude-reply',
+                    role: 'assistant',
+                    parts: [{ type: 'text', text: 'delivered-via-claude', state: 'done' }]
+                  }
+                ],
+                live: ['claude-reply'],
+                removed: [],
+                replaces: {}
+              }
+            })
+            events.push({ type: 'turn-complete' })
+          },
+          close: async () => {
+            events.close()
+          }
+        }
+      }
+    })
+    const delivery = messages.acceptSessionDelivery({
+      senderAgentId: 'agent',
+      senderSessionId: 'source',
+      receiverSessionId: 'rebound',
+      content: 'Deliver to rebound Claude session'
+    })
+
+    const service = new AgentSessionDeliveryService()
+    service.kick('rebound')
+    await service.drainSessionQueues(['rebound'])
+
+    expect(await completion).toBe('delivered-via-claude')
+    expect(claudeUsed).toEqual(['rebound:'])
+    expect(messages.getSessionMessage('rebound', delivery.id).delivery?.status).toBe('delivering')
+    await runtime.closeSession('rebound')
   })
 })

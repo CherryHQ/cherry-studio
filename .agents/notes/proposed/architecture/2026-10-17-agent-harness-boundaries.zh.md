@@ -94,9 +94,9 @@ Native harness facts -> adapter normalization -> host Lane/history projection ->
 | 位置 | 当前职责 |
 | --- | --- |
 | [agent-runtime](../../../../packages/agent-runtime/README.md) | 公共契约、不透明 ID 和 `ThreadFeed` 观察交付；不含执行循环、SDK、Electron、AI SDK 或产品实体。 |
-| [agent-runtime-pi](../../../../packages/agent-runtime-pi/README.md) | Pi coding-agent 接入及自有的 Pi goal、工具和子智能体扩展，使用原生会话与存储。 |
+| `agent-runtime-pi` | Pi coding-agent 接入及自有的 Pi goal、工具和子智能体扩展，使用原生会话与存储。 |
 | [agent-runtime-pi-durable](../../../../packages/agent-runtime-pi-durable/README.md) | 独立接入 Pi Durable 的 `Harness`、conversation/task API、调度器与存储。 |
-| [Cherry 原生 provider 绑定](../../../../src/main/ai/runtime/pi/README.md) | 宿主选择模型，将原生 Pi provider 注册到内部网关。Pi 保留协议流、重放和工具循环；Cherry 保留凭证管理与 provider 调用计费。 |
+| [Cherry 原生 provider 绑定](../../../../src/main/ai/runtime/piDurable/README.md) | 宿主选择模型，将原生 Pi provider 注册到内部网关。Pi 保留协议流、重放和工具循环；Cherry 保留凭证管理与 provider 调用计费。 |
 
 Pi Durable 是独立执行系统，不是 coding-agent 的持久化开关。两个适配器依赖公共包，互不依赖。桌面 Pi 和 Pi Durable 关闭原生重试。内部对象请求在第一个内容块输出前遇到可重试失败时，复用 `ai-retry` 最多重试三次；部分响应流不会重放，重试耗尽后保留最后一次上游错误。AI SDK 内置重试保持关闭。网关不执行 Pi 的工具，也不启用 API key 或模型回退。HTTP 网关请求保持不重试策略。原生压缩、验证器上下文和 child 续接使用原生消息与 manager，不从公共展示 Item 重建。
 

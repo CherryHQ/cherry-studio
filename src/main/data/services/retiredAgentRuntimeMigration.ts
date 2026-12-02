@@ -1,38 +1,27 @@
-import { randomUUID } from 'node:crypto'
-
-import { asc, eq, like } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, like, sql } from 'drizzle-orm'
 
 import { agentTable } from '@data/db/schemas/agent'
-import { agentSessionTable } from '@data/db/schemas/agentSession'
-import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
-import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentRuntimeBackendTable } from '@data/db/schemas/agentRuntimeBackend'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { appStateTable } from '@data/db/schemas/appState'
-import type { DbOrTx, DbType } from '@data/db/types'
+import type { DbType } from '@data/db/types'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
 
-import { agentSessionContextService } from './AgentSessionContextService'
-import type { RuntimeForkAnchor } from './agentSessionForkContract'
-import {
-  ensureAgentSessionRootTx,
-  attachAgentSessionMessagePartsTx,
-  hydrateAgentSessionMessageRowsTx
-} from './agentSessionMessageTree'
-
 const MIGRATION_KEY_PREFIX = 'agent-runtime-migration:'
+const IMPORT_SESSION_KEY_PREFIX = 'conversation-import:session:'
 const PI_FILE_SHELL_TOOLS = new Set(['read', 'edit', 'write', 'bash'])
 
-export interface RetiredAgentSessionMigration {
-  sessionId: string
-  resumeToken: string
-}
-
-/** Queue before any reader validates AgentType; retain native tokens until fork recovery finishes. */
-export function queueRetiredAgentRuntimeMigration(db: DbType): void {
+/**
+ * Upgrade retired `dsh` and legacy `pi` Agents to `pi-durable`, detach active
+ * `pi` branch anchors so sessions continue cleanly via Durable `referenceHistory`,
+ * and clear obsolete migration/import-initialization markers.
+ */
+export function migrateRetiredAgentRuntimes(db: DbType): void {
   db.transaction(
     (tx) => {
-      const agents = tx.select().from(agentTable).where(eq(agentTable.type, 'dsh')).all()
-      for (const agent of agents) {
+      const dshAgents = tx.select().from(agentTable).where(eq(agentTable.type, 'dsh')).all()
+      for (const agent of dshAgents) {
         const configuration = { ...agent.configuration }
         if (configuration.permission_mode === 'plan') configuration.permission_mode = 'default'
         const disabledTools = [
@@ -47,120 +36,58 @@ export function queueRetiredAgentRuntimeMigration(db: DbType): void {
             })
           )
         ]
-        for (const session of tx
-          .select()
-          .from(agentSessionTable)
-          .where(eq(agentSessionTable.agentId, agent.id))
-          .all()) {
-          tx.insert(appStateTable)
-            .values({
-              key: `${MIGRATION_KEY_PREFIX}${session.id}`,
-              value: { sessionId: session.id, resumeToken: randomUUID() } satisfies RetiredAgentSessionMigration
-            })
-            .onConflictDoNothing()
-            .run()
-        }
         tx.update(agentTable)
-          .set({ type: 'pi', configuration, disabledTools, updatedAt: agent.updatedAt })
+          .set({ type: 'pi-durable', configuration, disabledTools, updatedAt: agent.updatedAt })
           .where(eq(agentTable.id, agent.id))
           .run()
       }
+
+      const piAgents = tx
+        .select({ id: agentTable.id, updatedAt: agentTable.updatedAt })
+        .from(agentTable)
+        .where(eq(agentTable.type, 'pi'))
+        .all()
+      for (const agent of piAgents) {
+        tx.update(agentTable)
+          .set({ type: 'pi-durable', updatedAt: agent.updatedAt })
+          .where(eq(agentTable.id, agent.id))
+          .run()
+      }
+
+      const piBackends = tx
+        .select({ id: agentRuntimeBackendTable.id })
+        .from(agentRuntimeBackendTable)
+        .where(sql`json_extract(${agentRuntimeBackendTable.locator}, '$.kind') = 'pi'`)
+        .all()
+        .map((row) => row.id)
+
+      if (piBackends.length > 0) {
+        tx.update(agentSessionContextTable)
+          .set({ anchorMessageId: null, updatedAt: Date.now() })
+          .where(
+            and(
+              inArray(agentSessionContextTable.backendId, piBackends),
+              isNull(agentSessionContextTable.parentContextId),
+              isNotNull(agentSessionContextTable.anchorMessageId)
+            )
+          )
+          .run()
+      }
+
+      tx.delete(appStateTable)
+        .where(like(appStateTable.key, `${MIGRATION_KEY_PREFIX}%`))
+        .run()
+
+      tx.update(appStateTable)
+        .set({ value: sql`json_remove(${appStateTable.value}, '$.initialization')` })
+        .where(
+          and(
+            like(appStateTable.key, `${IMPORT_SESSION_KEY_PREFIX}%`),
+            sql`json_type(${appStateTable.value}, '$.initialization') IS NOT NULL`
+          )
+        )
+        .run()
     },
     { behavior: 'immediate' }
   )
-}
-
-export function listRetiredAgentSessionMigrations(db: DbOrTx): RetiredAgentSessionMigration[] {
-  return db
-    .select()
-    .from(appStateTable)
-    .where(like(appStateTable.key, `${MIGRATION_KEY_PREFIX}%`))
-    .all()
-    .map((row) => row.value as RetiredAgentSessionMigration)
-}
-
-export function getRetiredAgentSessionMigration(
-  db: DbOrTx,
-  sessionId: string
-): RetiredAgentSessionMigration | undefined {
-  return db
-    .select()
-    .from(appStateTable)
-    .where(eq(appStateTable.key, `${MIGRATION_KEY_PREFIX}${sessionId}`))
-    .get()?.value as RetiredAgentSessionMigration | undefined
-}
-
-export function readRetiredAgentSessionHistory(db: DbOrTx, sessionId: string) {
-  const session = db
-    .select({ path: agentWorkspaceTable.path })
-    .from(agentSessionTable)
-    .innerJoin(agentWorkspaceTable, eq(agentSessionTable.workspaceId, agentWorkspaceTable.id))
-    .where(eq(agentSessionTable.id, sessionId))
-    .get()
-  if (!session) return undefined
-  const messages = hydrateAgentSessionMessageRowsTx(
-    db,
-    attachAgentSessionMessagePartsTx(
-      db,
-      db
-        .select()
-        .from(agentSessionMessageTable)
-        .where(eq(agentSessionMessageTable.sessionId, sessionId))
-        .orderBy(asc(agentSessionMessageTable.createdAt), asc(agentSessionMessageTable.id))
-        .all()
-    )
-  )
-  return { workspacePath: session.path, messages }
-}
-
-export function commitRetiredAgentSessionMigration(
-  tx: DbOrTx,
-  migration: RetiredAgentSessionMigration,
-  anchors: ReadonlyMap<string, RuntimeForkAnchor>,
-  expectedHistory: ReturnType<typeof readRetiredAgentSessionHistory>,
-  pendingMessageIds: ReadonlySet<string>
-): void {
-  if (getRetiredAgentSessionMigration(tx, migration.sessionId)?.resumeToken !== migration.resumeToken)
-    throw new Error('Retired session migration changed')
-  if (JSON.stringify(readRetiredAgentSessionHistory(tx, migration.sessionId)) !== JSON.stringify(expectedHistory))
-    throw new Error('Retired session history changed during migration')
-  for (const row of tx
-    .select()
-    .from(agentSessionMessageTable)
-    .where(eq(agentSessionMessageTable.sessionId, migration.sessionId))
-    .all()) {
-    const data = { ...row.data }
-    delete data.runtimeAnchor
-    delete data.nativeSessionId
-    const anchor = anchors.get(row.id)
-    tx.update(agentSessionMessageTable)
-      .set({
-        data: { ...data, ...(anchor ? { runtimeAnchor: anchor } : {}) },
-        status: pendingMessageIds.has(row.id) ? 'pending' : row.status,
-        runtimeResumeToken: migration.resumeToken,
-        updatedAt: row.updatedAt
-      })
-      .where(eq(agentSessionMessageTable.id, row.id))
-      .run()
-  }
-  if (expectedHistory) {
-    const anchorMessageId = ensureAgentSessionRootTx(tx, migration.sessionId)
-    const backend = agentSessionContextService.ensureBackendTx(tx, { version: 1, kind: 'pi' }, 'bound')
-    const context = agentSessionContextService.reserveBranchTx(tx, {
-      sessionId: migration.sessionId,
-      backendId: backend.id,
-      anchorMessageId,
-      nativeThreadId: migration.resumeToken
-    })
-    agentSessionContextService.confirmBranchTx(
-      tx,
-      context.id,
-      migration.sessionId,
-      anchorMessageId,
-      migration.resumeToken
-    )
-  }
-  tx.delete(appStateTable)
-    .where(eq(appStateTable.key, `${MIGRATION_KEY_PREFIX}${migration.sessionId}`))
-    .run()
 }

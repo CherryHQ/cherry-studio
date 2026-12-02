@@ -14,7 +14,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
-import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
+import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeEvent } from '@main/ai/runtime/types'
 import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
@@ -58,7 +58,7 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
     .run()
   dbh.db
     .insert(agentTable)
-    .values({ id: 'agent', type: 'pi', name: 'Agent', instructions: '', model: 'test::model', orderKey: 'a0' })
+    .values({ id: 'agent', type: 'pi-durable', name: 'Agent', instructions: '', model: 'test::model', orderKey: 'a0' })
     .run()
   dbh.db
     .insert(agentWorkspaceTable)
@@ -68,7 +68,7 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
     .insert(agentSessionTable)
     .values({ id: 'root', agentId: 'agent', workspaceId: 'workspace', name: 'Root', orderKey: 'a0' })
     .run()
-  const context = preparePiBranch('root')
+  const context = prepareDurableBranch('root')
   const user = messages.saveMessage({
     sessionId: 'root',
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'User request B' }] } }
@@ -107,7 +107,7 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
   const queue = new AsyncEventQueue<{ event: AgentRuntimeEvent; consumed: () => void }>()
   const emit = (event: AgentRuntimeEvent) => new Promise<void>((consumed) => queue.push({ event, consumed }))
   runtimeDriverRegistry.register({
-    type: 'pi',
+    type: 'pi-durable',
     validateSession: () => {},
     connect: async () => ({
       contextId: context.id,
@@ -154,7 +154,7 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
         sessionId: 'root',
         topicId: 'agent-session:root',
         agentId: 'agent',
-        agentType: 'pi',
+        agentType: 'pi-durable',
         modelId: 'test::model',
         assistantMessageId: replyB.id,
         traceId: 'a'.repeat(32),
@@ -456,7 +456,7 @@ it.each(['before-admission', 'after-admission'] as const)(
       sessionId: 'root',
       topicId: 'agent-session:root',
       agentId: 'agent',
-      agentType: 'pi',
+      agentType: 'pi-durable',
       modelId: 'test::model',
       assistantMessageId: reply.id,
       userMessage: user,
@@ -1087,7 +1087,7 @@ it('restores a reply from its bound input before any projection checkpoint exist
     sessionId: 'root',
     topicId: 'agent-session:root',
     agentId: 'agent',
-    agentType: 'pi',
+    agentType: 'pi-durable',
     modelId: 'test::model',
     assistantMessageId: nextReply.id,
     traceId: 'a'.repeat(32),
