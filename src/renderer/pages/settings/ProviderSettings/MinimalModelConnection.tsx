@@ -3,27 +3,22 @@ import { useTranslation } from 'react-i18next'
 
 import {
   Button,
+  Combobox,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
-  DialogTitle,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
+  DialogTitle
 } from '@cherrystudio/ui'
 import { isProviderSettingsListVisibleProvider } from '@renderer/utils/providerSettings'
-import { cn } from '@renderer/utils/style'
 import type { Provider } from '@shared/data/types/provider'
 import { isLoginBasedProvider } from '@shared/utils/provider'
 
 import { ProviderAvatar } from './components/ProviderAvatar'
 import { providerListClasses } from './primitives/ProviderSettingsPrimitives'
 import { groupProvidersByPreset, orderProvidersByStatus } from './ProviderList'
-import { getFancyProviderName } from './utils/providerDisplay'
+import { getFancyProviderName, matchKeywordsInProvider } from './utils/providerDisplay'
 
 const ProviderApiSetupDialog = lazy(() => import('./ConnectionSettings/ProviderApiSetupDialog'))
 
@@ -34,7 +29,7 @@ export function MinimalModelConnection({
 }: {
   providers: readonly Provider[]
   onClose: () => void
-  onOpenProviders: () => void
+  onOpenProviders: (providerId?: string) => void
 }) {
   const { t } = useTranslation()
   const [providerId, setProviderId] = useState('')
@@ -43,8 +38,25 @@ export function MinimalModelConnection({
   const options = groupProvidersByPreset(orderedProviders)
     .flatMap((entry) => (entry.kind === 'single' ? [entry.provider] : entry.members))
     .filter((provider) => !provider.authOptional && !isLoginBasedProvider(provider))
-    .map((provider) => ({ ...provider, name: getFancyProviderName(provider) }))
-  const provider = options.find((option) => option.id === providerId)
+    .map((provider) => {
+      const label = getFancyProviderName(provider)
+      return {
+        value: provider.id,
+        label,
+        provider,
+        icon: (
+          <span aria-hidden="true">
+            <ProviderAvatar
+              provider={{ ...provider, name: label }}
+              size={26}
+              className={providerListClasses.itemAvatar}
+              displayContext="provider-list"
+            />
+          </span>
+        )
+      }
+    })
+  const provider = options.find((option) => option.value === providerId)?.provider
 
   if (setupProvider) {
     return (
@@ -69,46 +81,43 @@ export function MinimalModelConnection({
           <DialogTitle>{t('settings.minimal.connect_model')}</DialogTitle>
           <DialogDescription>{t('settings.minimal.connect_model_hint')}</DialogDescription>
         </DialogHeader>
-        <Select value={providerId} onValueChange={setProviderId}>
-          <SelectTrigger aria-label={t('settings.provider.title')} className="w-full">
-            <SelectValue className="min-w-0" placeholder={t('common.select')} />
-          </SelectTrigger>
-          <SelectContent>
-            {options.map((option) => (
-              <SelectItem
-                key={option.id}
-                value={option.id}
-                textValue={option.name}
-                aria-label={option.name}
-                className={cn(
-                  providerListClasses.item,
-                  'cursor-pointer pr-10 pl-2.5 focus:bg-muted data-[state=checked]:bg-muted data-[state=checked]:text-foreground *:[span]:last:min-w-0',
-                  option.isEnabled &&
-                    'before:absolute before:right-3 before:size-1.5 before:rounded-full before:bg-success data-[state=checked]:before:right-8'
-                )}>
-                <span aria-hidden="true" className="shrink-0">
-                  <ProviderAvatar
-                    provider={option}
-                    size={26}
-                    className={providerListClasses.itemAvatar}
-                    displayContext="provider-list"
-                  />
-                </span>
-                <span className={providerListClasses.itemLabel}>{option.name}</span>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <Combobox
+          value={providerId}
+          options={options}
+          onChange={(value) => {
+            if (typeof value === 'string') setProviderId(value)
+          }}
+          aria-label={t('settings.provider.title')}
+          className="h-9 w-full"
+          emptyText={t('common.no_results')}
+          placeholder={t('common.select')}
+          popoverClassName="w-(--radix-popover-trigger-width)"
+          searchPlaceholder={t('settings.provider.search')}
+          filterOption={(option, query) =>
+            matchKeywordsInProvider(query.toLowerCase().trim().split(/\s+/).filter(Boolean), option.provider)
+          }
+          renderOption={(option) => (
+            <>
+              <span className="shrink-0">{option.icon}</span>
+              <span className="min-w-0 flex-1 truncate">{option.label}</span>
+              {option.provider.isEnabled && (
+                <span aria-hidden="true" className="mr-1 size-1.5 shrink-0 rounded-full bg-success" />
+              )}
+            </>
+          )}
+        />
         <DialogFooter>
-          <Button variant="ghost" onClick={onOpenProviders}>
+          <Button variant="ghost" onClick={() => onOpenProviders()}>
             {t('settings.provider.title')}
           </Button>
           <Button
             disabled={!provider}
             onClick={() => {
-              if (provider) setSetupProvider(provider)
+              if (!provider) return
+              if (provider.isEnabled) onOpenProviders(provider.id)
+              else setSetupProvider(provider)
             }}>
-            {t('settings.provider.api_setup.next')}
+            {t(provider?.isEnabled ? 'common.open' : 'settings.provider.api_setup.next')}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -220,9 +220,9 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
         <MinimalModelConnection
           providers={providers}
           onClose={() => setConnecting(false)}
-          onOpenProviders={() => {
+          onOpenProviders={(providerId) => {
             setConnecting(false)
-            open('/settings/provider')
+            void navigate({ to: '/settings/provider', search: { id: providerId } })
           }}
         />
       )}

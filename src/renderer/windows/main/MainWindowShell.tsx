@@ -15,10 +15,10 @@ import { useTabs } from '@renderer/hooks/tab'
 import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import { useNativeFullscreen } from '@renderer/hooks/useNativeFullscreen'
 import { SidebarAvailableContext } from '@renderer/hooks/useSidebarAvailable'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
+import { isSettingsPath } from '@shared/data/types/settingsPath'
 
 import { useMinimalNavigation } from './hooks/useMinimalNavigation'
 import { LaunchpadDialog } from './LaunchpadDialog'
@@ -53,7 +53,13 @@ export function MainWindowShell() {
       <MiniLaunchpad onOpen={showLaunchpad} />
     </>
   )
-  const renderToolbar = (isHome: boolean, sidebarOpen = false, topBar?: ReactNode, onDetach?: () => void) => (
+  const renderToolbar = (
+    isHome: boolean,
+    sidebarOpen = false,
+    topBar?: ReactNode,
+    onDetach?: () => void,
+    onBack?: () => void
+  ) => (
     <header
       className={cn(
         'flex shrink-0 items-center gap-2 px-2 [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]',
@@ -66,8 +72,8 @@ export function MainWindowShell() {
         <>
           <BackButton
             className="pr-0"
-            aria-label={t(isSettingsDetail ? 'settings.title' : 'minimal.return_home')}
-            onClick={isSettingsDetail ? () => openSettingsTab('/settings') : navigation.returnHome}
+            aria-label={t(isSettingsPath(activeTab?.url) ? 'common.back' : 'minimal.return_home')}
+            onClick={onBack}
           />
           <Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-3" />
         </>
@@ -122,7 +128,7 @@ export function MainWindowShell() {
       <SidebarAvailableContext value={!navigation.enabled}>
         <AppShell
           minimalMode={navigation.enabled ? navigation : undefined}
-          minimalToolbar={(detachTab) =>
+          minimalToolbar={(detachTab, goBack) =>
             navigation.isHome
               ? null
               : renderToolbar(
@@ -134,7 +140,8 @@ export function MainWindowShell() {
                         detachTab(activeTab.id)
                         navigation.returnHome()
                       }
-                    : undefined
+                    : undefined,
+                  goBack
                 )
           }
         />

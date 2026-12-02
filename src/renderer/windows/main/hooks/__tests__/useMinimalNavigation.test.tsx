@@ -4,6 +4,7 @@ import { act, renderHook } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
 const capture = vi.hoisted(() => ({
@@ -53,6 +54,26 @@ afterEach(() => {
 })
 
 describe('minimal navigation', () => {
+  it('requests the exact settings page even when a settings tab already exists', () => {
+    MockUsePreferenceUtils.setPreferenceValue('ui.mode', 'minimal')
+    const { result } = renderHook(useMinimalNavigation)
+    act(() =>
+      capture.current?.setTabs([...initialTabs, { id: 'settings', type: 'route', url: '/settings', title: 'Settings' }])
+    )
+    let path: string | undefined
+    const handleRoute = (event: Event) => {
+      event.preventDefault()
+      path = (event as OpenMainRouteEvent).detail.path
+    }
+    window.addEventListener(OPEN_MAIN_ROUTE_EVENT, handleRoute, { once: true })
+    try {
+      act(() => result.current.openFeature('/settings/local-agents?tool=claude'))
+      expect(path).toBe('/settings/local-agents?tool=claude')
+    } finally {
+      window.removeEventListener(OPEN_MAIN_ROUTE_EVENT, handleRoute)
+    }
+  })
+
   it('opens a single Agent home when there are no conversation tabs', () => {
     MockUsePreferenceUtils.setPreferenceValue('ui.mode', 'efficiency')
     const { result, rerender } = renderHook(useMinimalNavigation)

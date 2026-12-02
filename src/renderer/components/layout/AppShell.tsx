@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 
 import { isMarkdownFilePreview, useOpenFilePreviewTab } from '@renderer/components/FilePreview'
 import { useCommandHandler, useCommandRuntime } from '@renderer/hooks/command'
@@ -9,6 +9,8 @@ import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { useNativeFullscreen } from '@renderer/hooks/useNativeFullscreen'
 import { useNumberShortcutHints } from '@renderer/hooks/useNumberShortcutHints'
 import { ipcApi } from '@renderer/ipc'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { TAB_NUMBER_COMMANDS } from '@renderer/utils/numberShortcuts'
 import { isMac } from '@renderer/utils/platform'
 import { getDefaultRouteTitle, isPageTitledRoute } from '@renderer/utils/routeTitle'
@@ -41,7 +43,7 @@ const AppShellContent = ({
   minimalToolbar
 }: {
   minimalMode?: { isHome: boolean; returnHome: () => void; homeTabId?: string }
-  minimalToolbar?: (detachTab: (id: string) => void) => ReactNode
+  minimalToolbar?: (detachTab: (id: string) => void, goBack: () => void) => ReactNode
 }) => {
   const isMinimal = !!minimalMode
 
@@ -89,6 +91,13 @@ const AppShellContent = ({
   const canCycleTabs = !isMinimal && tabs.length > 1 && !!activeTab
   const canCloseTab = !!activeTab
   const isSettingsTabActive = isSettingsPath(activeTab?.url)
+  const settingsPath = isSettingsTabActive ? parseAppRouteUrl(activeTab?.url ?? '')?.pathname : undefined
+  const isSettingsOverview = settingsPath === '/settings' || settingsPath === '/settings/'
+  const visitedSettingsOverviewRef = useRef(false)
+  useLayoutEffect(() => {
+    if (!isMinimal || !isSettingsTabActive) visitedSettingsOverviewRef.current = false
+    else if (isSettingsOverview) visitedSettingsOverviewRef.current = true
+  }, [isMinimal, isSettingsOverview, isSettingsTabActive])
   const previousWorkspaceTabIdRef = useRef<string | undefined>(undefined)
   if (activeTab && !isSettingsTabActive) {
     previousWorkspaceTabIdRef.current = activeTab.id
@@ -123,6 +132,20 @@ const AppShellContent = ({
     },
     [detachTab, tabs]
   )
+  const handleMinimalBack = () => {
+    if (isSettingsTabActive) {
+      if (!isSettingsOverview && visitedSettingsOverviewRef.current) {
+        openSettingsTab('/settings')
+        return
+      }
+      const previousTabId = previousWorkspaceTabIdRef.current
+      if (previousTabId && tabs.some((tab) => tab.id === previousTabId && !isSettingsPath(tab.url))) {
+        setActiveTab(previousTabId)
+        return
+      }
+    }
+    minimalMode?.returnHome()
+  }
 
   const handleOpenGlobalSearch = useCallback(() => {
     if (isSettingsTabActive) return
@@ -305,7 +328,7 @@ const AppShellContent = ({
 
   const contentColumn = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {isMinimal ? minimalToolbar?.(handleDetachTab) : tabBar}
+      {isMinimal ? minimalToolbar?.(handleDetachTab, handleMinimalBack) : tabBar}
       {contentArea}
     </div>
   )

@@ -3,7 +3,9 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import { useTabs } from '@renderer/hooks/tab'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { findMinimalFeatureTab, getMinimalFeatureKey } from '@renderer/utils/minimalNavigation'
+import { isSettingsPath } from '@shared/data/types/settingsPath'
 
 const HOME_URL = '/app/agents'
 
@@ -46,6 +48,10 @@ export function useMinimalNavigation() {
 
   const openFeature = useCallback(
     (url: string) => {
+      if (isSettingsPath(url)) {
+        openSettingsTab(url)
+        return
+      }
       const key = getMinimalFeatureKey(url)
       if (key === HOME_URL) {
         returnHome()
