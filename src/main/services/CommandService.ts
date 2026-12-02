@@ -82,7 +82,8 @@ export class CommandService extends BaseService {
     })
 
     this.registerHandler('app.settings.open', () => {
-      openSettingsInMainWindow()
+      if (application.get('PreferenceService').get('ui.mode') === 'minimal') openSettingsInMainWindow('/settings')
+      else openSettingsInMainWindow()
     })
 
     this.registerHandler('quick_assistant.toggle', () => {

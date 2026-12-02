@@ -29,6 +29,7 @@ vi.mock('@cherrystudio/ui', async (original) => {
     EmojiIcon: actual.EmojiIcon,
     Badge: ({ asChild, children }: { asChild?: boolean; children?: ReactNode }) =>
       asChild ? <>{children}</> : <span>{children}</span>,
+    Button: actual.Button,
     Checkbox: ({
       className,
       ...props
@@ -239,13 +240,29 @@ describe('MessageHeader', () => {
     expect(screen.queryByRole('button', { name: 'chat.profile_pane.open' })).toBeNull()
   })
 
-  it('hides the author profile affordance in simplified message lists', () => {
-    providerState.meta = { assistantProfile: { name: 'Writer', avatar: '✍️' } }
-    providerState.actions = { toggleAuthorProfile: vi.fn() }
+  it('opens the current agent profile from its name in simplified message lists', async () => {
+    providerState.meta = { assistantProfile: { id: 'writer', name: 'Writer', avatar: '✍️' } }
+    let opened = false
+    providerState.actions = {
+      toggleAuthorProfile: () => {
+        opened = true
+      }
+    }
     providerState.presentation = 'simplified'
 
-    render(<MessageHeader message={createMessage()} />)
+    const { rerender } = render(<MessageHeader message={createMessage()} showModelIdentity />)
+    const name = screen.getByRole('button', { name: 'chat.profile_pane.open' })
+    expect(name).toHaveTextContent('Writer')
+    await userEvent.click(name)
+    expect(opened).toBe(true)
 
+    rerender(
+      <MessageHeader
+        message={createMessage('assistant', { messageSnapshot: { id: 'other', name: 'Previous agent' } })}
+        showModelIdentity
+      />
+    )
+    expect(screen.getByText('Previous agent')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'chat.profile_pane.open' })).not.toBeInTheDocument()
   })
 

@@ -57,7 +57,13 @@ export const SettingsContentColumn = ({
     viewportProps={{ ...viewportProps, 'data-theme-mode': theme }}
     contentProps={{ ...contentProps, className: cn('p-6', contentProps?.className) }}
     {...rest}>
-    <div className={cn('mx-auto w-full max-w-5xl shrink-0', innerClassName)}>{children}</div>
+    <div
+      className={cn(
+        'mx-auto w-full max-w-[var(--settings-content-max-width,var(--container-5xl))] shrink-0',
+        innerClassName
+      )}>
+      {children}
+    </div>
   </ScrollArea>
 )
 

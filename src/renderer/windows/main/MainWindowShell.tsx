@@ -9,11 +9,14 @@ import GlobalSearchPopup from '@renderer/components/GlobalSearch/GlobalSearchPop
 import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
 import { AppShell } from '@renderer/components/layout/AppShell'
 import NavbarIcon from '@renderer/components/NavbarIcon'
+import { getSettingsSectionTitleKey } from '@renderer/components/settingsMenu'
 import { WindowControls } from '@renderer/components/WindowControls'
 import { useTabs } from '@renderer/hooks/tab'
 import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import { useNativeFullscreen } from '@renderer/hooks/useNativeFullscreen'
 import { SidebarAvailableContext } from '@renderer/hooks/useSidebarAvailable'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
@@ -26,6 +29,9 @@ export function MainWindowShell() {
   const navigation = useMinimalNavigation()
   const { t } = useTranslation()
   const { activeTab } = useTabs()
+  const activePath = activeTab ? parseAppRouteUrl(activeTab.url)?.pathname : undefined
+  const isSettingsDetail = !!activePath?.startsWith('/settings/') && activePath !== '/settings/'
+  const settingsSectionTitleKey = isSettingsDetail && activeTab ? getSettingsSectionTitleKey(activeTab.url) : undefined
   const launchpadTrigger = useRef<HTMLElement | null>(null)
   const showLaunchpad = () => {
     launchpadTrigger.current = document.activeElement as HTMLElement
@@ -58,11 +64,19 @@ export function MainWindowShell() {
       )}>
       {!isHome && (
         <>
-          <BackButton className="pr-0" aria-label={t('minimal.return_home')} onClick={navigation.returnHome} />
+          <BackButton
+            className="pr-0"
+            aria-label={t(isSettingsDetail ? 'settings.title' : 'minimal.return_home')}
+            onClick={isSettingsDetail ? () => openSettingsTab('/settings') : navigation.returnHome}
+          />
           <Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-3" />
         </>
       )}
-      {!isHome && <span className="min-w-0 truncate text-sm text-muted-foreground">{activeTab?.title}</span>}
+      {!isHome && (
+        <span className="min-w-0 truncate text-sm text-muted-foreground">
+          {settingsSectionTitleKey ? t(settingsSectionTitleKey) : activeTab?.title}
+        </span>
+      )}
       {isHome && (
         <div
           aria-hidden

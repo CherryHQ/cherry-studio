@@ -1,5 +1,9 @@
 import type { Provider } from '@shared/data/types/provider'
 
+export function orderProvidersByStatus(providers: readonly Provider[]): Provider[] {
+  return [...providers.filter((provider) => provider.isEnabled), ...providers.filter((provider) => !provider.isEnabled)]
+}
+
 /**
  * Sidebar entry produced by {@link groupProvidersByPreset}.
  *

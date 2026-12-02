@@ -5,7 +5,6 @@ import {
   type ReactElement,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -17,7 +16,10 @@ import { BackButton } from '@renderer/components/BackButton'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
 import type { OpenTabOptions, Tab } from '@renderer/hooks/tab'
-import { useLeadingWindowControlsOverlay } from '@renderer/hooks/useLeadingWindowControlsOverlay'
+import {
+  useLeadingWindowControlsOverlay,
+  useMacWindowControlsWidth
+} from '@renderer/hooks/useLeadingWindowControlsOverlay'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { MINI_APP_ROUTE_PREFIX } from '@renderer/utils/miniAppKeepAlive'
 import { isMac, isWin } from '@renderer/utils/platform'
@@ -605,40 +607,7 @@ export const AppShellTabBar = ({
   const { t } = useTranslation()
   const isMacTransparentWindow = useMacTransparentWindow()
   const hasLeadingWindowControls = useLeadingWindowControlsOverlay()
-  const [macWindowControls, setMacWindowControls] = useState<{
-    width: number
-    height: number
-    scale: number
-  } | null>(null)
-  useLayoutEffect(() => {
-    if (!isMac) return
-    const overlay = (
-      navigator as Navigator & {
-        windowControlsOverlay?: EventTarget & { visible: boolean; getTitlebarAreaRect(): DOMRect }
-      }
-    ).windowControlsOverlay
-    if (!overlay) return
-    const update = () => {
-      const { x, width, height } = overlay.getTitlebarAreaRect()
-      if (!overlay.visible || height <= 0 || Math.abs(x + width - window.innerWidth) > 1) return
-      const scale = window.devicePixelRatio
-      // Native resize shifts x and rounds width; reserve changes only with titlebar height or scale.
-      setMacWindowControls((current) =>
-        current?.height === height && current.scale === scale
-          ? current
-          : { width: window.innerWidth - width, height, scale }
-      )
-    }
-    update()
-    overlay.addEventListener('geometrychange', update)
-    window.addEventListener('resize', update)
-    return () => {
-      overlay.removeEventListener('geometrychange', update)
-      window.removeEventListener('resize', update)
-    }
-  }, [])
-  const leadingWindowControlsWidth =
-    isMac && macWindowControls ? `${macWindowControls.width}px` : 'env(titlebar-area-x, 0px)'
+  const leadingWindowControlsWidth = useMacWindowControlsWidth()
   // Chrome-style close-in-place: a pointer-initiated close freezes every normal
   // tab at the closed tab's width, so the next tab's X lands under the cursor for
   // repeated closing. Tabs re-flex once the mouse leaves the strip.

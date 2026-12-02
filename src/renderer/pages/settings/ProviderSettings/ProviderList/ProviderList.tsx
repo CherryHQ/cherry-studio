@@ -19,7 +19,7 @@ import { canManageProvider } from '@shared/utils/provider'
 
 import { useOvmsSupport } from '../hooks/useOvmsSupport'
 import type { ProviderFilterMode } from './providerFilterMode'
-import { getGroupedPresetIds } from './providerGrouping'
+import { getGroupedPresetIds, orderProvidersByStatus } from './providerGrouping'
 import ProviderListContent, { type ProviderListContentItemState } from './ProviderListContent'
 import ProviderListHeaderFilterMenu from './ProviderListHeaderFilterMenu'
 import ProviderListItemWithContextMenu from './ProviderListItemWithContextMenu'
@@ -165,8 +165,7 @@ export default function ProviderList({
       }
       return matchKeywordsInProvider(keywords, provider, providerModelsIndex?.get(provider.id))
     })
-    // Stable partition: enabled providers first, preserving relative order.
-    return [...matched.filter((p) => p.isEnabled), ...matched.filter((p) => !p.isEnabled)]
+    return orderProvidersByStatus(matched)
   }, [filterMode, isOvmsSupported, providers, providerModelsIndex, searchText])
 
   const providerCounts = useMemo(

@@ -116,6 +116,17 @@ describe('CommandService', () => {
     expect(selectionServiceMock.processSelectTextByShortcut).toHaveBeenCalledTimes(1)
   })
 
+  it('preserves the efficiency-mode settings destination and opens the overview in minimal mode', () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('ui.mode', 'efficiency')
+    service.execute('app.settings.open')
+    expect(openSettingsInMainWindowMock).toHaveBeenLastCalledWith()
+
+    MockMainPreferenceServiceUtils.setPreferenceValue('ui.mode', 'minimal')
+    service.execute('app.settings.open')
+
+    expect(openSettingsInMainWindowMock).toHaveBeenLastCalledWith('/settings')
+  })
+
   it('gates screenshot.capture on the feature preference through the command context', () => {
     // The built-in handler lands with the overlay service; the gate under test is the context key.
     service.registerHandler('screenshot.capture', vi.fn())

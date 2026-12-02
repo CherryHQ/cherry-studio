@@ -11,6 +11,7 @@ import NavbarIcon from '@renderer/components/NavbarIcon'
 import { UserAvatar } from '@renderer/components/Sidebar'
 import { UserAccountPanel } from '@renderer/components/UserAccountPanel'
 import useAvatar from '@renderer/hooks/useAvatar'
+import { useMacWindowControlsWidth } from '@renderer/hooks/useLeadingWindowControlsOverlay'
 import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { useNativeFullscreen } from '@renderer/hooks/useNativeFullscreen'
 import { isMac } from '@renderer/utils/platform'
@@ -26,12 +27,14 @@ export function MinimalSidebarToggle({
   onSidebarToggle?: () => void
 }) {
   const fullscreen = useNativeFullscreen()
+  const controlsWidth = useMacWindowControlsWidth()
   return (
     <div
       className={cn(
         'absolute top-7 left-2 z-20 -translate-y-1/2 [-webkit-app-region:no-drag]',
-        isMac && !fullscreen && 'top-5.75 left-[max(80px,env(titlebar-area-x))]'
-      )}>
+        isMac && !fullscreen && 'top-5.75'
+      )}
+      style={isMac && !fullscreen ? { left: `max(80px, ${controlsWidth})` } : undefined}>
       <ConversationSidebarToggleButton
         className="text-foreground"
         sidebarOpen={sidebarOpen}

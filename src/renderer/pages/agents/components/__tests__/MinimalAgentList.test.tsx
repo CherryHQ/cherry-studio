@@ -8,6 +8,8 @@ import { getI18n } from 'react-i18next'
 import { beforeAll, expect, it, vi } from 'vitest'
 
 import type * as DragDropRootModule from '@cherrystudio/ui/components/composites/sortable/drag-drop-root'
+import { PROFILE_PANE_ID } from '@renderer/components/chat/panes/profile'
+import { RightPanel, type RightPanelCapability, RightPanelProvider } from '@renderer/components/chat/panes/Shell'
 import { PopupHost } from '@renderer/components/PopupHost'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import { ipcApi } from '@renderer/ipc'
@@ -30,7 +32,7 @@ vi.mock('@renderer/hooks/agent/useAgent', () => ({
       { id: 'a', name: 'Writer', type: 'pi', orderKey: 'a0' },
       { id: 'c', name: 'Planner', type: 'pi', orderKey: 'a2' },
       { id: 'd', name: 'Reviewer', type: 'claude-code', orderKey: 'a3', configuration: { builtin_role: 'support' } },
-      { id: 'legacy', name: 'Unavailable', type: 'local', orderKey: 'a4' }
+      { id: 'legacy', name: 'Unavailable', type: 'legacy', orderKey: 'a4' }
     ],
     refetch: async () => undefined
   })
@@ -102,6 +104,30 @@ it('keeps a later sidebar selection after an earlier new task finishes creating'
 
   await act(async () => creation.resolve(session('new:a', 'a', '2026-03-01')))
   expect(screen.getByLabelText('Current conversation')).toHaveTextContent('other')
+})
+
+it('resumes the latest conversation without opening the profile when the selected agent is clicked', async () => {
+  const user = userEvent.setup()
+  const profile = {
+    component: () => <div>Agent profile content</div>,
+    resolve: () => ({
+      id: PROFILE_PANE_ID,
+      instanceKey: 'writer-profile',
+      title: 'Agent profile',
+      readiness: 'ready',
+      headerMode: 'content'
+    })
+  } satisfies RightPanelCapability<null>
+  render(
+    <RightPanelProvider capabilities={[profile]} scope={null}>
+      <Harness initialSessionId="old" loadLatestSession={async () => sessions[1]} />
+      <RightPanel />
+    </RightPanelProvider>
+  )
+  const writer = screen.getByRole('button', { name: 'Writer', pressed: true })
+  await user.click(writer)
+  await waitFor(() => expect(screen.getByLabelText('Current conversation')).toHaveTextContent('latest'))
+  expect(screen.queryByText('Agent profile content')).not.toBeInTheDocument()
 })
 
 it.each([null, sessions[1]])('ignores an old latest-session lookup after external navigation (%o)', async (result) => {

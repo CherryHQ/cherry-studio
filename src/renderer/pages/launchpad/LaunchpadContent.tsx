@@ -1,5 +1,4 @@
 import { arrayMove } from '@dnd-kit/helpers'
-import { X } from 'lucide-react'
 import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -460,17 +459,6 @@ export function LaunchpadContent({
           </nav>
         )}
       </div>
-      {onDismiss && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={t('common.close')}
-          onClick={onDismiss}
-          className="absolute top-4 right-4 size-9 rounded-full">
-          <X className="size-5" />
-        </Button>
-      )}
     </div>
   )
 }

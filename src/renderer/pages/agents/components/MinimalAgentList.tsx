@@ -25,13 +25,11 @@ import { SidebarSortableList } from '@renderer/components/Sidebar'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
 import type { AgentSessionsSource } from '@renderer/hooks/resourceViewSources'
 import { useAgentSessionHistoryQuery } from '@renderer/hooks/useAgentSessionParts'
-import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { toast } from '@renderer/services/toast'
 import { compareResourceOrderKey } from '@renderer/utils/chat/resourceListBase'
 import { markdownToPlainText } from '@renderer/utils/markdown'
 import { getTextFromParts } from '@renderer/utils/message/partsHelpers'
 import { applyOptimisticOrder } from '@renderer/utils/resourceEntity'
-import { cn } from '@renderer/utils/style'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import { type AgentEntity, AgentTypeSchema } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -106,7 +104,6 @@ export function MinimalAgentList({
   })
   const { trigger: reorderAgent } = useMutation('PATCH', '/agents/:id/order', { refresh: ['/agents'] })
   const { t } = useTranslation()
-  const isMacTransparentWindow = useMacTransparentWindow()
   const previewId = useId()
   const [resolvingSession, setResolvingSession] = useState(false)
   const [isReordering, startReorder] = useTransition()
@@ -263,10 +260,7 @@ export function MinimalAgentList({
               variant="ghost"
               aria-disabled={opening || undefined}
               aria-pressed={activeAgentId === agent.id}
-              className={cn(
-                'h-11 w-full min-w-0 justify-start gap-2 rounded-lg px-2 py-1 text-left transition-[color] focus-visible:inset-ring-1 focus-visible:inset-ring-sidebar-ring aria-pressed:font-medium aria-pressed:text-sidebar-accent-foreground',
-                isMacTransparentWindow ? 'aria-pressed:bg-accent' : 'aria-pressed:bg-sidebar-accent/50'
-              )}
+              className="h-11 w-full min-w-0 justify-start gap-2 rounded-lg px-2 py-1 text-left transition-[color] focus-visible:inset-ring-1 focus-visible:inset-ring-sidebar-ring aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-sidebar-accent-foreground"
               onClick={guardClick(agent.id, async () => {
                 if (opening) return
                 setResolvingSession(true)

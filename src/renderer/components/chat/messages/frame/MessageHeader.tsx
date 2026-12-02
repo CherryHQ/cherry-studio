@@ -4,7 +4,7 @@ import type { FC, ReactNode } from 'react'
 import { memo, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Checkbox, Tooltip } from '@cherrystudio/ui'
+import { Badge, Button, Checkbox, Tooltip } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -140,8 +140,8 @@ const MessageHeader: FC<Props> = memo(
     // Names remain historical; adapters may supply current avatars for authors that still exist.
     const authorSnapshot = message.messageSnapshot
     const authorName = authorSnapshot ? authorSnapshot.name : assistantProfile?.name
-    const authorIcon =
-      !authorSnapshot || authorSnapshot.id === assistantProfile?.id ? assistantProfile?.avatarIcon : undefined
+    const isCurrentAuthor = !authorSnapshot || authorSnapshot.id === assistantProfile?.id
+    const authorIcon = isCurrentAuthor ? assistantProfile?.avatarIcon : undefined
     const snapshotAvatarSrc = authorSnapshot?.avatarFileId
       ? meta.assistantAvatarSources?.get(authorSnapshot.avatarFileId)
       : undefined
@@ -229,7 +229,16 @@ const MessageHeader: FC<Props> = memo(
           className={hasBodySlot ? 'message-body-column flex min-h-0 min-w-0 flex-1 flex-col' : 'flex min-w-0 flex-1'}>
           {showHeader && (
             <div key="identity" className="flex w-full min-w-0 items-center gap-1.5">
-              {(!simplified || showModelIdentity) && (
+              {simplified && showModelIdentity && toggleAuthorProfile && authorName && isCurrentAuthor ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  aria-label={t('chat.profile_pane.open', { name: username })}
+                  onClick={toggleAuthorProfile}
+                  className="block min-h-0 shrink cursor-pointer truncate px-0 text-sm leading-5 font-medium hover:bg-transparent focus-visible:bg-transparent focus-visible:inset-ring-1 focus-visible:inset-ring-ring">
+                  {username}
+                </Button>
+              ) : !simplified || showModelIdentity ? (
                 <span
                   className={`truncate text-sm leading-5 ${simplified ? 'font-medium text-foreground' : 'font-semibold'}`}
                   style={
@@ -239,7 +248,7 @@ const MessageHeader: FC<Props> = memo(
                   }>
                   {username}
                 </span>
-              )}
+              ) : null}
               {!isAssistantMessage && delivery && <AgentSessionDeliveryBadge delivery={delivery} />}
               {isAssistantMessage && message.turnOrigin?.kind === 'goal-round' && (
                 <GoalRoundBadge round={message.turnOrigin.round} />

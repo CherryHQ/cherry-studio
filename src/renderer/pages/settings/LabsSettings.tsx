@@ -13,9 +13,28 @@ import {
 } from '@renderer/components/SettingsPrimitives'
 import { toast } from '@renderer/services/toast'
 
-export function LabsSettings() {
+export function InterfaceModeControl({ labelledBy }: { labelledBy: string }) {
   const { t } = useTranslation()
   const [mode, setMode] = usePreference('ui.mode', { optimistic: false })
+
+  return (
+    <SegmentedControl<'efficiency' | 'minimal'>
+      aria-labelledby={labelledBy}
+      className="shrink-0"
+      value={mode}
+      options={[
+        { value: 'efficiency', label: t('settings.labs.efficiency') },
+        { value: 'minimal', label: t('settings.labs.minimal') }
+      ]}
+      onValueChange={(value) => {
+        void setMode(value).catch(() => toast.error(t('settings.labs.save_error')))
+      }}
+    />
+  )
+}
+
+export function LabsSettings() {
+  const { t } = useTranslation()
 
   return (
     <SettingsContentColumn>
@@ -27,18 +46,7 @@ export function LabsSettings() {
             <SettingRowTitle id="interface-mode-label">{t('settings.labs.mode')}</SettingRowTitle>
             <SettingDescription>{t('settings.labs.description')}</SettingDescription>
           </div>
-          <SegmentedControl<'efficiency' | 'minimal'>
-            aria-labelledby="interface-mode-label"
-            className="shrink-0"
-            value={mode}
-            options={[
-              { value: 'efficiency', label: t('settings.labs.efficiency') },
-              { value: 'minimal', label: t('settings.labs.minimal') }
-            ]}
-            onValueChange={(value) => {
-              void setMode(value).catch(() => toast.error(t('settings.labs.save_error')))
-            }}
-          />
+          <InterfaceModeControl labelledBy="interface-mode-label" />
         </SettingRow>
       </SettingGroup>
     </SettingsContentColumn>
