@@ -123,6 +123,9 @@ export async function evaluateTaskGuard(
         const signalTree = (force: boolean) => {
           if (!child.pid) return
           if (process.platform === 'win32') {
+            // Once the root has exited its PID may be reused, and taskkill /T cannot find its orphaned
+            // descendants by that PID anyway, so a late cleanup could only hit an unrelated process.
+            if (child.exitCode !== null || child.signalCode !== null) return
             // Force the whole live tree before its shell can disappear; Windows has no process groups.
             // Absolute path: a bare name can resolve to an executable in the working directory before PATH.
             const taskkill = path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe')
