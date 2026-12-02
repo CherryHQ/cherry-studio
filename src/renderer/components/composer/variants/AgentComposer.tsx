@@ -2027,11 +2027,19 @@ const AgentComposerInner = ({
     workspaceChanging
   })
 
+  const hasDraftContent = text.trim().length > 0 || files.length > 0 || selectedSkills.length > 0
+  const renderMinimalPrimaryAction: ComposerSurfaceProps['renderPrimaryAction'] = (defaultAction, inputAdapter) => (
+    <div className="flex min-w-7.5 shrink-0 justify-end">
+      <ComposerDictationButton
+        inputAdapter={inputAdapter}
+        idleAction={hasDraftContent || isStreaming || launchOptions?.editing ? defaultAction : undefined}
+      />
+    </div>
+  )
   const sendAccessory: ComposerSurfaceProps['sendAccessory'] = (inputAdapter) => (
     <>
       {model ? (
         <ModelSpeedControl
-          iconOnly={minimalMode}
           model={model}
           reasoningEffort={reasoningEffort}
           serviceTier={serviceTier}
@@ -2053,7 +2061,7 @@ const AgentComposerInner = ({
           ) : null}
         </>
       ) : null}
-      {!minimalMode && <AgentComposerContextUsage model={model} sessionId={sessionId} />}
+      <AgentComposerContextUsage model={model} sessionId={sessionId} />
       <ComposerDictationButton inputAdapter={inputAdapter} />
     </>
   )
@@ -2095,7 +2103,7 @@ const AgentComposerInner = ({
             modelPending ||
             !!missingModelMessage ||
             quotaBlocksSend ||
-            (text.trim().length === 0 && files.length === 0 && selectedSkills.length === 0)
+            !hasDraftContent
           }
           sendBlockedReason={
             sendDisabled || isDirectSending || hasPendingReference ? t('common.loading') : missingModelMessage
@@ -2186,7 +2194,8 @@ const AgentComposerInner = ({
           rootPanelLeadingItems={rootPanelNewSessionItems}
           onRootPanelOpen={handleRootPanelOpen}
           onToolLauncherSelect={(launcher, options) => dispatchLauncher(launcher, options)}
-          sendAccessory={sendAccessory}
+          sendAccessory={minimalMode ? undefined : sendAccessory}
+          renderPrimaryAction={minimalMode ? renderMinimalPrimaryAction : undefined}
           compactWhenSingleLine={compactWhenSingleLine}
           previewInputFile={previewInputFile}
           deferQuickPanel={deferQuickPanel}

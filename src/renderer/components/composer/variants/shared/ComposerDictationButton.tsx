@@ -1,4 +1,5 @@
 import { X } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { BarVisualizer, Button, Tooltip } from '@cherrystudio/ui'
@@ -9,19 +10,26 @@ import { cn } from '@renderer/utils/style'
 
 import { COMPOSER_SEND_ACCESSORY_BUTTON_CLASS } from './ComposerControlScaffolding'
 
-export function ComposerDictationButton({ inputAdapter }: { inputAdapter?: QuickPanelInputAdapter }) {
+export function ComposerDictationButton({
+  inputAdapter,
+  idleAction
+}: {
+  inputAdapter?: QuickPanelInputAdapter
+  idleAction?: ReactNode
+}) {
   const { t } = useTranslation()
-  const minimalMode = useMinimalMode()
+  const minimalHome = useMinimalMode()?.isHome
   const quickPanel = useQuickPanel()
   const { launcher, snapshot } = useDictationLauncher(t)
   const { label } = launcher
   const capturing = ['starting', 'recording', 'stopping', 'transcribing'].includes(snapshot.phase)
+  const primaryAction = minimalHome && !launcher.active
   const discardLauncher =
     snapshot.phase === 'recorded' || snapshot.retryAvailable || snapshot.recoveryAvailable
       ? launcher.submenu?.find((item) => item.id === 'dictation:discard')
       : undefined
 
-  if (launcher.hidden) return null
+  if (launcher.hidden || (!capturing && idleAction != null)) return idleAction ?? null
 
   return (
     <div
@@ -58,13 +66,13 @@ export function ComposerDictationButton({ inputAdapter }: { inputAdapter?: Quick
         }>
         <Button
           type="button"
-          variant="ghost"
+          variant={primaryAction ? 'emphasis' : 'ghost'}
           size="icon-sm"
-          className={cn(
-            COMPOSER_SEND_ACCESSORY_BUTTON_CLASS,
-            minimalMode?.enabled && minimalMode.isHome && 'text-foreground!',
-            '[&>svg]:!size-4.5'
-          )}
+          className={
+            primaryAction
+              ? 'rounded-full focus-visible:inset-ring-1 focus-visible:inset-ring-ring'
+              : cn(COMPOSER_SEND_ACCESSORY_BUTTON_CLASS, minimalHome && 'text-foreground!', '[&>svg]:!size-4.5')
+          }
           aria-label={typeof label === 'string' ? label : undefined}
           data-active={launcher.active || undefined}
           disabled={launcher.disabled}

@@ -27,6 +27,7 @@ import {
   resolveNewlineShortcut,
   resolveSendShortcut
 } from '@renderer/utils/input'
+import { cn } from '@renderer/utils/style'
 
 import { useComposerLayerActive } from './ComposerContext'
 import { ComposerFocusShortcut } from './ComposerFocusShortcut'
@@ -359,6 +360,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
         shortcutLabel={getComposerShortcutLabel(sendMessageShortcut)}
       />
     )
+  const primaryAction = props.renderPrimaryAction ? props.renderPrimaryAction(sendAction) : sendAction
   const inputbarElement = (
     <div
       id="inputbar"
@@ -372,7 +374,9 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
         props.embedded
           ? 'inputbar-container relative'
           : `inputbar-container relative rounded-[20px] border-[0.5px] pt-2 ${
-              minimalHome ? 'border-border-strong' : 'border-border bg-composer-surface shadow-sm'
+              minimalHome
+                ? 'border-border focus-within:border-border-strong'
+                : 'border-border bg-composer-surface shadow-sm'
             } ${belowControls ? 'mb-0.5' : 'mb-3'}`
       }>
       {props.topContent}
@@ -394,7 +398,10 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
               readOnly={props.editable === false}
               spellCheck={props.enableSpellCheck}
               data-ui="part:composer-input"
-              className="box-border block field-sizing-content w-full min-w-0 resize-none overflow-hidden bg-transparent text-foreground outline-none"
+              className={cn(
+                'box-border block field-sizing-content w-full min-w-0 resize-none overflow-hidden bg-transparent text-foreground outline-none',
+                minimalHome && 'placeholder:text-muted-foreground'
+              )}
               style={{
                 minHeight: editorMinHeight,
                 padding: '6px 15px 0',
@@ -517,7 +524,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
         <div className="flex min-w-0 flex-1 items-center overflow-hidden">{leftControls}</div>
         <div className="flex flex-row items-center gap-1.5">
           {sendAccessoryElement}
-          {sendAction}
+          {primaryAction}
         </div>
       </div>
     </div>
