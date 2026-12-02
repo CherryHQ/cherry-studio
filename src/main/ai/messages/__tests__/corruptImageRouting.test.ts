@@ -80,15 +80,15 @@ describe('normal chat corrupt image handling', () => {
       })
       try {
         const message = { id: 'm', role: 'user' as const, parts: [part] }
-        const out = await prepareChatMessages([message], context)
+        const out = await prepareChatMessages([message], { ...context, imageEdgeLimit: 8192 })
         expect(out[0].parts).toEqual([
           {
             type: 'text',
-            text: 'Attached file "wide.png": [could not read this file: image exceeds the 8192 px provider limit and could not be resized].'
+            text: 'Attached file "wide.png": [could not read this file: image is 9000x20, over the 8192 px provider limit, and could not be resized].'
           }
         ])
         // The cached failure emits the same named note on later turns.
-        const again = await prepareChatMessages([{ ...message, id: 'm2' }], context)
+        const again = await prepareChatMessages([{ ...message, id: 'm2' }], { ...context, imageEdgeLimit: 8192 })
         expect(again[0].parts).toEqual(out[0].parts)
       } finally {
         resize.mockRestore()

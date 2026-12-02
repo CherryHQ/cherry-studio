@@ -135,6 +135,11 @@ export interface PrepareChatContext {
    * has the file reference.
    */
   keepUnroutableFileParts?: boolean
+  /**
+   * Longest image edge the target provider accepts, when it has a known limit (see
+   * `resolveImageEdgeLimit`). Larger images are downscaled; absent means originals are kept.
+   */
+  imageEdgeLimit?: number | null
   signal?: AbortSignal
 }
 
@@ -228,9 +233,13 @@ async function prepareChatMessage<T extends UIMessage>(
   const composerFileTokenIds = collectComposerFileTokenIds(message)
   const inlineNative = async (part: FileUIPart): Promise<{ inlined: FileUIPart | null; failure: string | null }> => {
     let failure: string | null = null
-    const inlined = await materializeNativeFilePart(part, (reason) => {
-      failure = reason
-    })
+    const inlined = await materializeNativeFilePart(
+      part,
+      (reason) => {
+        failure = reason
+      },
+      { imageEdgeLimit: ctx.imageEdgeLimit }
+    )
     return { inlined, failure }
   }
 

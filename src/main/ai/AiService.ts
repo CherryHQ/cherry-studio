@@ -72,6 +72,7 @@ import { createAnalyticsHook } from './hooks/analyticsHook'
 import { createAiUsagePlugin } from './hooks/billingHook'
 import { resolveAttachmentBudget } from './messages/attachmentBudget'
 import { prepareChatMessages } from './messages/attachmentRouting'
+import { resolveImageEdgeLimit } from './messages/fileProcessor'
 import { resolveMediaCapabilities, resolveToolResultMediaCapabilities } from './messages/messageCapabilities'
 import { applyHttpTrace } from './observability'
 import { resolveProviderAiSdkConfig } from './provider/config'
@@ -733,6 +734,11 @@ export class AiService extends BaseService {
     const preparedMessages = await prepareChatMessages(request.messages ?? [], {
       attachments: fileAttachments,
       nativeSupport: nativeFileSupport,
+      imageEdgeLimit: resolveImageEdgeLimit({
+        providerId: provider.id,
+        presetProviderId: provider.presetProviderId,
+        modelId: model.apiModelId ?? model.id
+      }),
       isToolCapable: isFunctionCallingModel(model),
       // A caller that owns its context (the gateway) manages its own window;
       // reshaping its attachments against ours would be guesswork.

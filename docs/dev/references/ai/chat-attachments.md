@@ -52,16 +52,18 @@ Decided per file part in `prepareChatMessages`
   also normalizes the `mediaType` to the on-disk MIME. The provider gets the real
   file as a user-message part. (The function is named for the boundary: provider
   File-API upload for large files would slot in behind the same signature.)
-  Locally decoded PNG, JPEG, WebP, and GIF images above the 8,192 px edge
-  compatibility cap are downscaled. Short edges below 15 px are padded with
-  opaque white; stored FileEntry and persisted message bytes stay unchanged.
+  Locally decoded PNG, JPEG, WebP, and GIF images above 8,192 px on an edge are
+  downscaled only when the request targets a provider with that known limit
+  (DeepSeek, resolved by `resolveImageEdgeLimit`); every other provider keeps
+  the original dimensions. Short edges below 15 px are padded with opaque white
+  for all providers; stored FileEntry and persisted message bytes stay unchanged.
   These fixed compatibility bounds do not replace provider-specific limits,
   including limits that depend on image count.
   Compliant images and inputs outside the strict decoder, including remote
   URLs and AVIF/HEIC, pass through unchanged. If oversized input cannot be
   transformed within both edge and pixel limits, including padding failure
-  after downscale, the model receives the named file failure note, not the
-  original oversized image. Padding-only failures retain the original image.
+  after downscale, the model receives the named file failure note, which gives the image
+  dimensions and the limit, not the original oversized image. Padding-only failures retain the original image.
   Multiframe APNGs retain original bytes for padding-only input; oversized
   multiframe APNGs use the failure note to avoid dropping frames. An APNG
   whose sole frame is its default image can resize normally.

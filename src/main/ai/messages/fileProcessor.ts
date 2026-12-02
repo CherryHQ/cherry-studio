@@ -30,10 +30,23 @@ const logger = loggerService.withContext('ai:fileProcessor')
 // Ark documents edges >14 px; 15 also satisfies an inclusive 14 px floor.
 // This is an attachment compatibility target, not a universal provider minimum.
 const MIN_ATTACHMENT_IMAGE_EDGE = 15
-// Providers reject images whose width or height exceeds their documented edge
-// limit (DeepSeek: "width and height must each be at most 8192 pixels").
-// Downscaling here keeps one oversized attachment from aborting the whole turn.
-const MAX_ATTACHMENT_IMAGE_EDGE = 8192
+// DeepSeek rejects images whose width or height exceeds 8192 px ("width and height
+// must each be at most 8192 pixels"). Downscaling only runs for requests routed to a
+// provider with a known edge limit, so providers that accept originals still get them.
+const DEEPSEEK_IMAGE_EDGE_LIMIT = 8192
+
+/**
+ * The image edge limit for a request's provider and model, or `null` when the target has no
+ * known limit and attachments must keep their original dimensions.
+ */
+export function resolveImageEdgeLimit(target: {
+  providerId?: string | null
+  presetProviderId?: string | null
+  modelId?: string | null
+}): number | null {
+  const ids = [target.providerId, target.presetProviderId, target.modelId]
+  return ids.some((id) => typeof id === 'string' && /deepseek/i.test(id)) ? DEEPSEEK_IMAGE_EDGE_LIMIT : null
+}
 const MAX_IMAGE_VALIDATIONS = 512
 // Replacement data URLs can be much larger than the digest-only decisions.
 // Bound both an individual retained payload and their combined UTF-8 bytes.
@@ -117,9 +130,10 @@ async function fileUrlToDataUrl(fileUrl: string) {
 export async function materializeNativeFilePart(
   part: FileUIPart,
   onFailure?: (reason: string | null) => void,
-  options: { enforceProviderImageEdges?: boolean } = {}
+  options: { enforceProviderImageEdges?: boolean; imageEdgeLimit?: number | null } = {}
 ): Promise<FileUIPart | null> {
   const enforceProviderImageEdges = options.enforceProviderImageEdges ?? true
+  const imageEdgeLimit = options.imageEdgeLimit ?? null
   const materialized = await materializeInner(part)
   if (materialized === null) return null
   const normalized = sanitizeFilePartMediaType(materialized)
@@ -128,7 +142,7 @@ export async function materializeNativeFilePart(
   if (!/^image\/(?:png|jpeg|webp|gif)$/i.test(normalized.mediaType) || !normalized.url.startsWith('data:'))
     return normalized
   // History images repeat on every native model call; validate each content once.
-  const key = `${enforceProviderImageEdges ? 'provider' : 'local'}:${hash('sha256', normalized.url)}`
+  const key = `${enforceProviderImageEdges ? `provider:${imageEdgeLimit ?? 'none'}` : 'local'}:${hash('sha256', normalized.url)}`
   const known = imageValidations.get(key)
   if (known !== undefined) {
     imageValidations.delete(key)
@@ -145,7 +159,8 @@ export async function materializeNativeFilePart(
     (reason) => {
       failure = reason
     },
-    enforceProviderImageEdges
+    enforceProviderImageEdges,
+    imageEdgeLimit
   )
   const decision =
     validated === null ? (failure ? { failure } : null) : validated === normalized ? {} : { url: validated.url }
@@ -189,8 +204,11 @@ function needsPngFramePreservation(bytes: Buffer): boolean {
 async function validateImage(
   normalized: FileUIPart,
   onFailure?: (reason: string | null) => void,
-  enforceProviderImageEdges = true
+  enforceProviderImageEdges = true,
+  imageEdgeLimit: number | null = null
 ): Promise<FileUIPart | null> {
+  // No known limit: the maximum edge never applies and only the minimum is padded.
+  const maxEdge = imageEdgeLimit ?? Number.POSITIVE_INFINITY
   try {
     const comma = normalized.url.indexOf(',')
     if (comma < 0) return null
@@ -221,14 +239,11 @@ async function validateImage(
       if (!width || !height) throw new Error('Image dimensions are unavailable')
       if (
         needsPngFramePreservation(bytes) &&
-        (width > MAX_ATTACHMENT_IMAGE_EDGE ||
-          height > MAX_ATTACHMENT_IMAGE_EDGE ||
-          width < MIN_ATTACHMENT_IMAGE_EDGE ||
-          height < MIN_ATTACHMENT_IMAGE_EDGE)
+        (width > maxEdge || height > maxEdge || width < MIN_ATTACHMENT_IMAGE_EDGE || height < MIN_ATTACHMENT_IMAGE_EDGE)
       ) {
-        if (width <= MAX_ATTACHMENT_IMAGE_EDGE && height <= MAX_ATTACHMENT_IMAGE_EDGE) return normalized
+        if (width <= maxEdge && height <= maxEdge) return normalized
         onFailure?.(
-          `animated PNG cannot be transformed without losing frames; provider image edges must be ${MIN_ATTACHMENT_IMAGE_EDGE}-${MAX_ATTACHMENT_IMAGE_EDGE} px`
+          `animated PNG cannot be transformed without losing frames; provider image edges must be ${MIN_ATTACHMENT_IMAGE_EDGE}-${maxEdge} px (this image is ${width}x${height})`
         )
         return null
       }
@@ -236,11 +251,11 @@ async function validateImage(
       let workingWidth = width
       let workingHeight = height
       let resizedOversized = false
-      if (width > MAX_ATTACHMENT_IMAGE_EDGE || height > MAX_ATTACHMENT_IMAGE_EDGE) {
-        const scale = MAX_ATTACHMENT_IMAGE_EDGE / Math.max(width, height)
+      if (width > maxEdge || height > maxEdge) {
+        const scale = maxEdge / Math.max(width, height)
         // Pin the long edge to the exact limit; the short edge follows the ratio.
-        const resizedWidth = width >= height ? MAX_ATTACHMENT_IMAGE_EDGE : Math.max(1, Math.floor(width * scale))
-        const resizedHeight = height > width ? MAX_ATTACHMENT_IMAGE_EDGE : Math.max(1, Math.floor(height * scale))
+        const resizedWidth = width >= height ? maxEdge : Math.max(1, Math.floor(width * scale))
+        const resizedHeight = height > width ? maxEdge : Math.max(1, Math.floor(height * scale))
         try {
           if (resizedWidth * resizedHeight * (metadata.pages ?? 1) > MAX_ATTACHMENT_IMAGE_PIXELS) {
             throw new Error('Downscaled image exceeds the pixel budget')
@@ -272,10 +287,10 @@ async function validateImage(
           logger.warn('Could not downscale an oversized image attachment; using the existing file failure note', {
             filename: normalized.filename,
             mediaType: normalized.mediaType,
-            limit: MAX_ATTACHMENT_IMAGE_EDGE,
+            limit: maxEdge,
             reason: error instanceof Error ? error.message : String(error)
           })
-          onFailure?.(`image exceeds the ${MAX_ATTACHMENT_IMAGE_EDGE} px provider limit and could not be resized`)
+          onFailure?.(`image is ${width}x${height}, over the ${maxEdge} px provider limit, and could not be resized`)
           return null
         }
       }
@@ -316,11 +331,11 @@ async function validateImage(
             {
               filename: normalized.filename,
               mediaType: normalized.mediaType,
-              limit: MAX_ATTACHMENT_IMAGE_EDGE,
+              limit: maxEdge,
               reason: error instanceof Error ? error.message : String(error)
             }
           )
-          onFailure?.(`image exceeds the ${MAX_ATTACHMENT_IMAGE_EDGE} px provider limit and could not be resized`)
+          onFailure?.(`image is ${width}x${height}, over the ${maxEdge} px provider limit, and could not be resized`)
           return null
         }
         throw error
@@ -332,11 +347,10 @@ async function validateImage(
           failOn: 'error',
           limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS
         }).metadata()
-        if (
-          (firstFrame.width ?? 0) > MAX_ATTACHMENT_IMAGE_EDGE ||
-          (firstFrame.pageHeight ?? firstFrame.height ?? 0) > MAX_ATTACHMENT_IMAGE_EDGE
-        ) {
-          onFailure?.(`image exceeds the ${MAX_ATTACHMENT_IMAGE_EDGE} px provider limit and could not be resized`)
+        if ((firstFrame.width ?? 0) > maxEdge || (firstFrame.pageHeight ?? firstFrame.height ?? 0) > maxEdge) {
+          onFailure?.(
+            `image is ${firstFrame.width ?? 0}x${firstFrame.pageHeight ?? firstFrame.height ?? 0}, over the ${maxEdge} px provider limit, and could not be resized`
+          )
           return null
         }
       } catch {
