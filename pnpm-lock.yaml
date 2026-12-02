@@ -1423,9 +1423,6 @@ importers:
       react-easy-crop:
         specifier: ^6.2.5
         version: 6.2.5(@types/react@19.2.7)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      react-error-boundary:
-        specifier: ^6.0.0
-        version: 6.0.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react-hook-form:
         specifier: ^7.55.0
         version: 7.75.0(react@19.3.1)

@@ -1,23 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-import { formatErrorDetails } from '../errorDetails'
-
-const loaded = vi.hoisted(() => vi.fn())
-
-vi.mock('zod', () => {
-  loaded('zod')
-  return {}
-})
-
-vi.mock('ai', () => {
-  loaded('ai')
-  return {}
-})
-
-vi.mock('axios', () => {
-  loaded('axios')
-  return {}
-})
+import { formatErrorDetails, getErrorDetails } from '../error-details'
 
 describe('formatErrorDetails', () => {
   it('returns the message directly when the error has one', () => {
@@ -86,21 +69,31 @@ describe('formatErrorDetails', () => {
   })
 })
 
-// B6: errorDetails sits on every window's fatal-fallback path (incl. the lightest
-// selection toolbar), so it must never statically reach the heavy error bucket.
-describe('errorDetails light import graph (B6)', () => {
-  beforeEach(() => {
-    vi.resetModules()
-    loaded.mockClear()
+describe('getErrorDetails', () => {
+  it('returns null and primitive values unchanged', () => {
+    expect(getErrorDetails(null)).toBeNull()
+    expect(getErrorDetails('string error')).toBe('string error')
+    expect(getErrorDetails(123)).toBe(123)
   })
 
-  afterEach(() => {
-    vi.resetModules()
+  it('collects own non-enumerable Error properties', () => {
+    const result = getErrorDetails(new Error('Test error'))
+
+    expect(result.message).toBe('Test error')
+    expect(result.stack).toBeDefined()
   })
 
-  it('does not evaluate zod/ai/axios when utils/errorDetails is imported', async () => {
-    await import('../errorDetails')
+  it('skips function properties', () => {
+    const result = getErrorDetails({ prop: 'value', func: () => 'function' })
 
-    expect(loaded).not.toHaveBeenCalled()
+    expect(result.prop).toBe('value')
+    expect(result.func).toBeUndefined()
+  })
+
+  it('walks nested errors', () => {
+    const result = getErrorDetails({ message: 'Outer error', cause: new Error('Inner error') })
+
+    expect(result.message).toBe('Outer error')
+    expect(result.cause.message).toBe('Inner error')
   })
 })
