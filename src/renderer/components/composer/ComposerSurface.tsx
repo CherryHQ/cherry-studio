@@ -18,6 +18,7 @@ import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import SendMessageButton from '@renderer/components/SendMessageButton'
 import { useTabInputFocus } from '@renderer/hooks/tab'
 import { useAppEdition } from '@renderer/hooks/useAppEdition'
+import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
 import {
@@ -78,6 +79,7 @@ function cloneTransfer(source: DataTransfer | null): DataTransfer | undefined {
 function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const { t } = useTranslation()
   const edition = useAppEdition()
+  const minimalHome = useMinimalMode()?.isHome
   const showAiDisclaimer = props.showAiDisclaimer && edition === 'cn'
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const selectionRef = useRef({ start: props.text.length, end: props.text.length })
@@ -369,9 +371,9 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       className={
         props.embedded
           ? 'inputbar-container relative'
-          : `inputbar-container bg-composer-surface relative rounded-[20px] border-[0.5px] border-border pt-2 shadow-sm ${
-              belowControls ? 'mb-0.5' : 'mb-3'
-            }`
+          : `inputbar-container relative rounded-[20px] border-[0.5px] pt-2 ${
+              minimalHome ? 'border-border-strong' : 'border-border bg-composer-surface shadow-sm'
+            } ${belowControls ? 'mb-0.5' : 'mb-3'}`
       }>
       {props.topContent}
       <div className={props.leadingContent ? 'flex items-start' : 'contents'}>

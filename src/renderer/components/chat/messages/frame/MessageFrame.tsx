@@ -322,6 +322,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           'message-assistant': isAssistantMessage,
           'message-user': isUserMessage,
           'message-system': message.role === 'system',
+          'pt-4 pb-1.5': simplified && isUserBubbleMessage,
           'bg-muted px-3 pb-2 opacity-70 outline-offset-[-1px] [outline:1px_solid_var(--border)]': isEditing,
           'cursor-pointer': isMultiSelectMode,
           'focus-visible:inset-ring-1 focus-visible:inset-ring-ring': showContextMenu

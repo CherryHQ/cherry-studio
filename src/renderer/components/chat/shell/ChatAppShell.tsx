@@ -16,7 +16,9 @@ import {
   CHAT_SHELL_TRANSITION,
   type ChatPanePosition,
   getRightPaneWidthPolicy,
+  MINIMAL_MAC_RESOURCE_LIST_PANE_MIN_WIDTH,
   RESOURCE_LIST_PANE_CACHE_KEY,
+  RESOURCE_LIST_PANE_MIN_WIDTH,
   RESOURCE_LIST_PANE_WINDOW_CACHE_KEY,
   type RightPaneWidthPolicy
 } from './paneLayout'
@@ -86,12 +88,14 @@ function clampPaneStoredWidth(width: number, { minWidth, maxWidth }: RightPaneWi
  */
 function useResourceListAutoCollapse({
   leftPaneOpen,
+  listMinWidth,
   listResizing,
   onPaneAutoCollapseChange,
   paneManualToggle,
   rootRef
 }: {
   leftPaneOpen: boolean
+  listMinWidth: number
   listResizing: boolean
   onPaneAutoCollapseChange?: (collapsed: boolean) => void
   paneManualToggle?: PaneManualToggleSignal
@@ -140,7 +144,7 @@ function useResourceListAutoCollapse({
   frozenRef.current = frozen
   dockedPaneOpenRef.current = dockedPaneOpen
   widthsRef.current = {
-    listWidth: clampResourceListPaneWidth(storedListWidth ?? 0),
+    listWidth: clampResourceListPaneWidth(storedListWidth ?? 0, listMinWidth),
     paneWidth: clampPaneStoredWidth(storedPaneWidth ?? 0, paneProfile),
     paneMin: paneProfile.minWidth
   }
@@ -228,7 +232,7 @@ function useResourceListAutoCollapse({
   // is an input too: presets can hold equal widths, and then only the floor moves the verdict.
   useLayoutEffect(() => {
     evaluate()
-  }, [evaluate, storedListWidth, storedPaneWidth, paneProfile.minWidth])
+  }, [evaluate, listMinWidth, storedListWidth, storedPaneWidth, paneProfile.minWidth])
 
   // Unfreeze → evaluate once (hard-blocked by suppression like every deferred pass).
   useLayoutEffect(() => {
@@ -303,6 +307,7 @@ export function ChatAppShell({
 }: ChatAppShellProps) {
   const minimal = useMinimalMode()
   const minimalMode = minimal?.enabled && minimal.isHome
+  const listMinWidth = minimalMode && isMac ? MINIMAL_MAC_RESOURCE_LIST_PANE_MIN_WIDTH : RESOURCE_LIST_PANE_MIN_WIDTH
   const fullHeightRightPane = Boolean(minimalMode && mainHeader && rightPane)
   const hasCenterContent = centerContent !== undefined
   const leftPaneOpen = Boolean(paneOpen && panePosition === 'left')
@@ -356,6 +361,7 @@ export function ChatAppShell({
 
   useResourceListAutoCollapse({
     leftPaneOpen,
+    listMinWidth,
     listResizing,
     onPaneAutoCollapseChange,
     paneManualToggle,
@@ -371,6 +377,7 @@ export function ChatAppShell({
       <div id={contentId} className="flex min-w-0 flex-1 shrink flex-row overflow-hidden">
         <PageSidebar
           open={leftPaneOpen}
+          minWidth={listMinWidth}
           hidden={hideLeftPane}
           onPaneCollapse={onPaneCollapse}
           onResizingChange={setListResizing}>

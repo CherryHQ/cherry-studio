@@ -45,6 +45,7 @@ import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
 import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { ipcApi } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { ConversationCenterSlot, PaneManualToggleSignal } from '@renderer/types/conversationLayout'
 import type { Citation } from '@renderer/types/message'
@@ -725,6 +726,8 @@ const AgentChatSessionCenter = ({
   openDiagnosticReport
 }: AgentChatSessionCenterProps) => {
   const { t } = useTranslation()
+  const minimal = useMinimalMode()
+  const profilePane = useProfilePaneToggle()
   const [localRestoreUnavailable, setLocalRestoreUnavailable] = useState<boolean>()
   const localRuntime = activeAgent?.type === 'local' ? activeAgent.localRuntime : undefined
   const protocol = localRuntime && getLocalAgentProtocol(localPresetId)
@@ -855,8 +858,27 @@ const AgentChatSessionCenter = ({
                 ? getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc)
                 : undefined
             }
-            title={homeWelcomeText ?? ''}
-          />
+            avatarAction={
+              minimal?.enabled && minimal.isHome && activeAgent && profilePane
+                ? { label: t('chat.profile_pane.open', { name: activeAgent.name }), onClick: profilePane.toggle }
+                : undefined
+            }
+            title={homeWelcomeText ?? ''}>
+            {minimal?.enabled &&
+              minimal.isHome &&
+              activeAgent &&
+              !composerPending &&
+              !activeModel &&
+              activeAgent.type !== 'local' && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="pointer-events-auto"
+                  onClick={() => openSettingsTab('/settings')}>
+                  {t('library.config.prompt.open_default_model_settings')}
+                </Button>
+              )}
+          </ConversationGreeting>
         </div>
       )}
       {messageList}

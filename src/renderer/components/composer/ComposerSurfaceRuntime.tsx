@@ -34,6 +34,7 @@ import { useRichTextEditorKernel } from '@renderer/components/RichEditor/useRich
 import SendMessageButton from '@renderer/components/SendMessageButton'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
+import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { toast } from '@renderer/services/toast'
 import { isPastedTextFileMetadata } from '@renderer/types/file'
@@ -691,6 +692,7 @@ export default function ComposerSurfaceRuntime({
   deferredIntent,
   showAiDisclaimer = false
 }: ComposerSurfaceProps) {
+  const minimalHome = useMinimalMode()?.isHome
   const [editorReady, setEditorReady] = useState(!deferQuickPanel)
   const quickPanelReady = !deferQuickPanel || editorReady
   const [preferredSendMessageShortcut] = usePreference('chat.input.send_message_shortcut')
@@ -2637,7 +2639,8 @@ export default function ComposerSurfaceRuntime({
       onFocusCapture={onVoiceTargetInteraction}
       className={cn(
         'inputbar-container relative transition-all duration-200 ease-in-out',
-        !embedded && 'bg-composer-surface rounded-[20px] border-[0.5px] border-border shadow-sm',
+        !embedded && 'rounded-[20px] border-[0.5px]',
+        !embedded && (minimalHome ? 'border-border-strong' : 'border-border bg-composer-surface shadow-sm'),
         isCompact || editingState || embedded ? 'pt-0' : 'pt-2',
         !embedded && (belowControls ? 'mb-0.5' : 'mb-3'),
         isEditingBorderHighlighted && !isDragging && 'border-primary ring-2 ring-primary/20',
