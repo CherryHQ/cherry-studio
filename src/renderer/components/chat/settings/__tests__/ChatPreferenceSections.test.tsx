@@ -1,9 +1,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { PropsWithChildren, ReactNode } from 'react'
+import { createContext, use } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
 import ChatPreferenceSections from '../ChatPreferenceSections'
 
@@ -84,6 +86,8 @@ vi.mock('@cherrystudio/ui/lib/utils', () => ({
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
   const { InputNumber } = await importOriginal<typeof CherryStudioUi>()
+  type SelectProps = { value?: string; onValueChange?: (value: string) => void }
+  const SelectContext = createContext<SelectProps>({})
 
   return {
     CustomTag: ({ children }: PropsWithChildren) => <span>{children}</span>,
@@ -92,10 +96,26 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     Flex: ({ children, className }: PropsWithChildren<{ className?: string }>) => (
       <div className={className}>{children}</div>
     ),
-    Select: ({ children }: PropsWithChildren) => <div>{children}</div>,
+    Select: ({ children, value, onValueChange }: PropsWithChildren<SelectProps>) => (
+      <SelectContext value={{ value, onValueChange }}>{children}</SelectContext>
+    ),
     SelectContent: ({ children }: PropsWithChildren) => <div>{children}</div>,
-    SelectItem: ({ children, value }: PropsWithChildren<{ value: string }>) => <div data-value={value}>{children}</div>,
-    SelectTrigger: ({ children }: PropsWithChildren) => <button type="button">{children}</button>,
+    SelectItem: ({ children, value }: PropsWithChildren<{ value: string }>) => {
+      const { onValueChange } = use(SelectContext)
+      return (
+        <button type="button" data-value={value} onClick={() => onValueChange?.(value)}>
+          {children}
+        </button>
+      )
+    },
+    SelectTrigger: ({ children, 'aria-label': ariaLabel }: PropsWithChildren<{ 'aria-label'?: string }>) => {
+      const { value } = use(SelectContext)
+      return (
+        <button type="button" aria-label={ariaLabel} data-value={value}>
+          {children}
+        </button>
+      )
+    },
     SelectValue: ({ placeholder }: { placeholder?: ReactNode }) => <span>{placeholder}</span>,
     Slider: ({ value }: { value: number[] }) => <div data-testid="slider" data-value={value.join(',')} />,
     Switch: ({
@@ -126,6 +146,7 @@ vi.mock('react-i18next', () => ({
 describe('ChatPreferenceSections', () => {
   beforeEach(() => {
     mocks.preferenceValues['chat.message.timestamp_context.enabled'] = false
+    mocks.preferenceValues['chat.input.context_usage_format'] = getDefaultValue('chat.input.context_usage_format')
     mocks.preferenceValues['chat.message.scroll_to_bottom_on_send'] = true
     mocks.preferenceValues['chat.message.font_size'] = 14
     mocks.preferenceValues['chat.narrow_mode'] = true
@@ -157,6 +178,20 @@ describe('ChatPreferenceSections', () => {
     const autoItems = screen.getAllByText('chat.settings.code_theme.cherry_default')
     expect(autoItems.map((item) => item.getAttribute('data-value'))).toEqual(['auto', 'auto'])
     expect(screen.queryByText('auto')).toBeNull()
+  })
+
+  it('defaults to compact context usage and reads the saved exact format after remounting', async () => {
+    const user = userEvent.setup()
+    const view = render(<ChatPreferenceSections />)
+    const name = 'settings.messages.input.context_usage_format.label'
+
+    expect(screen.getByRole('button', { name })).toHaveAttribute('data-value', 'compact')
+    await user.click(screen.getByRole('button', { name: 'settings.messages.input.context_usage_format.exact' }))
+    expect(mocks.setPreference).toHaveBeenCalledWith('chat.input.context_usage_format', 'exact')
+
+    view.unmount()
+    render(<ChatPreferenceSections />)
+    expect(screen.getByRole('button', { name })).toHaveAttribute('data-value', 'exact')
   })
 
   it('hides the long paste threshold until the paste-as-file toggle is enabled', async () => {

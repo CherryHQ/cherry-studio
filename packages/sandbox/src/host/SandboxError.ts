@@ -9,6 +9,7 @@ export class SandboxError extends Error {
       | 'START_TIMEOUT'
       | 'CANCELLED'
       | 'LIMIT_EXCEEDED'
+      | 'CHANNEL_FAILED'
       | 'TERMINATION_UNCONFIRMED'
       | 'CLEANUP_FAILED',
     message: string

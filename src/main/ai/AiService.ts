@@ -82,8 +82,8 @@ import { buildVendorProviderOptions } from './provider/custom/wire/buildImageReq
 import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from './provider/custom/wire/wireProfile'
 import { resolveEffectiveEndpoint, resolveWireModelId } from './provider/endpoint'
 import { listModels as listModelsFromProvider, probeOllamaModel } from './provider/listModels'
-import { ToolContinuationRouteError } from './provider/replayRoute'
 import { resolveSdkConfig } from './provider/sdkConfig'
+import { needsPlainToolReasoning, ToolContinuationRouteError } from './replay/routePolicy'
 import type {
   AgentLoopHooks,
   NativeFileSupport,
@@ -795,6 +795,7 @@ export class AiService extends BaseService {
       if (retryPolicy.enabled || apiKeyFallbacks.length > 0) sdkMaxRetries = 0
       wrapModel = createRetryableWrap({
         primaryReplayRouteId,
+        primaryRequiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
@@ -971,6 +972,7 @@ export class AiService extends BaseService {
     const repairUsagePlugins: { current?: AiPlugin[] } = {}
     const {
       sdkConfig,
+      endpointType,
       replayRouteId: primaryReplayRouteId,
       credentialReceipt,
       tools,
@@ -1024,6 +1026,7 @@ export class AiService extends BaseService {
       if (retryPolicy.enabled || apiKeyFallbacks.length > 0) sdkMaxRetries = 0
       wrapModel = createRetryableWrap({
         primaryReplayRouteId,
+        primaryRequiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,

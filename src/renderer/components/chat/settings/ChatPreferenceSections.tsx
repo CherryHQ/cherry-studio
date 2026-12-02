@@ -28,7 +28,7 @@ import {
   resolveSteerShortcut
 } from '@renderer/utils/input'
 import { isMac } from '@renderer/utils/platform'
-import type { ComposerShortcut } from '@shared/data/preference/preferenceTypes'
+import type { ComposerShortcut, ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 
 import {
@@ -92,6 +92,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
   const [multiModelMessageStyle, setMultiModelMessageStyle] = usePreference('chat.message.multi_model.style')
   const [mathEnableSingleDollar, setMathEnableSingleDollar] = usePreference('chat.message.math.single_dollar')
   const [showInputEstimatedTokens, setShowInputEstimatedTokens] = usePreference('chat.input.show_estimated_tokens')
+  const [contextUsageFormat, setContextUsageFormat] = usePreference('chat.input.context_usage_format')
   const [pasteLongTextAsFile, setPasteLongTextAsFile] = usePreference('chat.input.paste_long_text_as_file')
   const [pasteLongTextThreshold, setPasteLongTextThreshold] = usePreference('chat.input.paste_long_text_threshold')
   const [renderInputMessageAsMarkdown, setRenderInputMessageAsMarkdown] = usePreference(
@@ -296,6 +297,24 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               onCheckedChange={setShowInputEstimatedTokens}
               label={t('settings.messages.input.show_estimated_tokens')}
             />
+          </SettingRow>
+          <SettingDivider />
+          <SettingRow id="setting-appearance-context-usage-format" className="scroll-mt-6">
+            <SettingRowTitleSmall>{t('settings.messages.input.context_usage_format.label')}</SettingRowTitleSmall>
+            <Select
+              value={contextUsageFormat}
+              onValueChange={(value) => void setContextUsageFormat(value as ContextUsageDisplayFormat)}>
+              <SelectTrigger
+                aria-label={t('settings.messages.input.context_usage_format.label')}
+                size="sm"
+                className="w-[220px] text-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="text-sm">
+                <SelectItem value="compact">{t('settings.messages.input.context_usage_format.compact')}</SelectItem>
+                <SelectItem value="exact">{t('settings.messages.input.context_usage_format.exact')}</SelectItem>
+              </SelectContent>
+            </Select>
           </SettingRow>
           <SettingDivider />
           <SettingRow id="setting-appearance-markdown-rendering-input-message" className="scroll-mt-6">
