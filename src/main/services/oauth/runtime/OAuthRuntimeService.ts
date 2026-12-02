@@ -52,6 +52,7 @@ type OAuthFetchOptions<TContext extends OAuthRuntimeProviderContext = OAuthRunti
   context?: TContext
   notSignedInMessage?: string
   onUnauthorized?: (response: Response) => void | Promise<void>
+  onDiscardedResponse?: (response: Response) => void
 }
 
 /**
@@ -416,7 +417,7 @@ export class OAuthRuntimeService extends BaseService {
     options: OAuthFetchOptions = {}
   ): Promise<Response> {
     this.getDefinition(providerId)
-    const { context, notSignedInMessage, onUnauthorized } = options
+    const { context, notSignedInMessage, onUnauthorized, onDiscardedResponse } = options
     const creds = await this.getValidAccessToken(providerId, context)
     if (!creds?.accessToken) {
       throw new OAuthAuthenticationRequiredError(providerId, notSignedInMessage)
@@ -425,6 +426,14 @@ export class OAuthRuntimeService extends BaseService {
     const first = buildRequest(creds)
     let response = await doFetch(first.input, first.init)
     if (response.status === 401) {
+      const discard = () => {
+        try {
+          onDiscardedResponse?.(response)
+        } catch {
+          // An observer cannot affect OAuth recovery.
+        }
+        void response.body?.cancel?.()
+      }
       let refreshed: OAuthTokenCredentials | null
       try {
         refreshed = await this.getValidAccessToken(providerId, { ...context, forceRefresh: true })
@@ -432,15 +441,15 @@ export class OAuthRuntimeService extends BaseService {
         // A transient refresh failure propagates as a retry signal — but drain
         // the discarded 401 body first, or the underlying (undici) connection
         // leaks just as it would on the retry path below.
-        void response.body?.cancel?.()
+        discard()
         throw error
       }
       if (!refreshed?.accessToken) {
-        void response.body?.cancel?.()
+        discard()
         throw new OAuthAuthenticationRequiredError(providerId, notSignedInMessage)
       }
       // Release the first response before retrying with the refreshed credentials.
-      void response.body?.cancel?.()
+      discard()
       const retry = buildRequest(refreshed)
       response = await doFetch(retry.input, retry.init)
     }

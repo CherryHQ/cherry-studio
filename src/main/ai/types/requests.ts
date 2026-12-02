@@ -2,6 +2,7 @@ import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import type { ChatTransport, streamText, ToolChoice, ToolSet, UIMessage } from 'ai'
 
 import type { RecordAiInvocationInput, SourceSnapshot } from '@data/services/AiUsageRecordService'
+import type { UpstreamRequestIdSink } from '@main/ai/hooks/upstreamRequestId'
 import type { RetainedContext } from '@main/ai/messages/retainedContext'
 import type { AgentRuntimeTraceContext } from '@main/ai/observability'
 import type { ServiceTierSelection, UniqueModelId } from '@shared/data/types/model'
@@ -33,6 +34,7 @@ export interface InProcessUsageContext {
   source: SourceSnapshot | null
   /** Native correlation can arrive after the provider finishes. Captured prices and credentials stay immutable. */
   recordInvocation?: (input: RecordAiInvocationInput) => void
+  recordUpstreamRequestId?: UpstreamRequestIdSink
 }
 
 /** Identifies which layer owns prompts, tools, and history shaping for an in-process AI request. */

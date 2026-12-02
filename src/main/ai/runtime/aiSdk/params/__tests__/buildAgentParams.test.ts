@@ -7,14 +7,18 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
+import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
 import { generateText, InvalidToolInputError, type Tool, type ToolSet } from 'ai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
+import { application } from '@application'
 import { generateText as aiCoreGenerateText, resolveLanguageModel, streamText } from '@cherrystudio/ai-core'
+import { createChatUpstreamRequestIdSink, createUpstreamRequestIdSession } from '@main/ai/hooks/upstreamRequestId'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { FS_READ_TOOL_NAME } from '@shared/ai/builtinTools'
+import { upstreamRequestIdCacheKey } from '@shared/ai/upstreamRequestId'
 import {
   createUniqueModelId,
   ENDPOINT_TYPE,
@@ -57,6 +61,7 @@ vi.mock('@application', () => ({
       path.join(process.cwd(), 'packages/provider-registry/data', filename),
     get: (name: string) => {
       if (name === 'KnowledgeService') return { hasAnyBase: () => true }
+      if (name === 'CacheService') return MockMainCacheServiceExport.cacheService
       if (name === 'PreferenceService') return { get: preferenceGetMock }
       // No connected MCP server in these tests, so nothing declares the resources capability.
       if (name === 'McpRuntimeService')
@@ -290,7 +295,12 @@ describe('buildAgentParams provider resolution', () => {
         },
         credentialReceipt: { attribution: 'unknown' }
       })
-      const { options } = await buildAgentParams({
+      const cache = application.get('CacheService')
+      const messageId = 'tool-repair-isolation'
+      const key = upstreamRequestIdCacheKey('chat', messageId)
+      cache.deleteShared(key)
+      const { options, sdkConfig } = await buildAgentParams({
+        upstreamRequestIdSession: createUpstreamRequestIdSession(createChatUpstreamRequestIdSink(messageId)),
         request: { conversation: CONVERSATION, requestOptions: { headers: callerHeaders, maxRetries } },
         signal: undefined,
         provider: makeProvider({ id: 'opencode' }),
@@ -308,14 +318,36 @@ describe('buildAgentParams provider resolution', () => {
           cause: new Error('query required')
         })
       })
+      expect(cache.getShared(key)).toBeUndefined()
       if (valid) expect(repaired?.input).toBe('{"query":"fixed"}')
       else expect(repaired).toBeNull()
       expect(outgoing).toHaveLength(attempts)
       for (const headers of outgoing) {
         expect(headers.get('x-opencode-session')).toBe(callerHeaders ? 'caller-session' : CONVERSATION.id)
       }
+      const response = await sdkConfig.providerSettings.fetch!('https://provider.test/v1/chat/completions')
+      await response.json()
+      expect(cache.getShared(key)).toBe('repair-1')
     }
   )
+
+  it('reuses the customized fetch when no request ID session was supplied', async () => {
+    const fetch = vi.fn(async () => new Response())
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'openai-compatible', providerSettings: { name: 'fixture', fetch } },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const input = {
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider: makeProvider({ id: 'openai' }),
+      model: makeModel()
+    }
+    const first = await buildAgentParams(input)
+    const second = await buildAgentParams(input)
+    expect(first.sdkConfig.providerSettings.fetch).toBeDefined()
+    expect(second.sdkConfig.providerSettings.fetch).toBe(first.sdkConfig.providerSettings.fetch)
+  })
 
   it('adds no conversation header when the provider declares none', async () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({

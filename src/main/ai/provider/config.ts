@@ -9,6 +9,7 @@ import { isEmpty } from 'es-toolkit/compat'
 import { application } from '@application'
 import { formatPrivateKey, hasProviderConfig, type StringKeys } from '@cherrystudio/ai-core/provider'
 import type { CherryInProviderSettings } from '@cherrystudio/ai-sdk-provider'
+import { getDiscardedResponseObserver } from '@main/ai/hooks/upstreamRequestId'
 import { providerService, type ResolvedProviderApiKey } from '@main/data/services/ProviderService'
 import { t } from '@main/i18n'
 import { copilotService } from '@main/services/CopilotService'
@@ -501,8 +502,9 @@ function buildCodexFetch() {
   // Token fetch + not-signed-in guard + 401 force-refresh retry live in
   // OAuthRuntimeService.authenticatedFetch; this wrapper only shapes the codex
   // request (headers + body coercion), re-applied with the fresh token on retry.
-  return (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
-    application.get('OAuthRuntimeService').authenticatedFetch(
+  return (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const onDiscardedResponse = getDiscardedResponseObserver(init)
+    return application.get('OAuthRuntimeService').authenticatedFetch(
       OPENAI_CODEX_PROVIDER_ID,
       (creds) => ({
         input,
@@ -516,8 +518,12 @@ function buildCodexFetch() {
         }
       }),
       customFetch,
-      { notSignedInMessage: 'Not signed in to OpenAI Codex. Open the provider settings and sign in again.' }
+      {
+        notSignedInMessage: 'Not signed in to OpenAI Codex. Open the provider settings and sign in again.',
+        ...(onDiscardedResponse && { onDiscardedResponse })
+      }
     )
+  }
 }
 
 /**
@@ -566,6 +572,7 @@ function buildGrokCliFetch() {
       }
     }
 
+    const onDiscardedResponse = getDiscardedResponseObserver(init)
     return application.get('OAuthRuntimeService').authenticatedFetch(
       GROK_CLI_PROVIDER_ID,
       (creds) => ({
@@ -577,7 +584,10 @@ function buildGrokCliFetch() {
         }
       }),
       customFetch,
-      { notSignedInMessage: 'Not signed in to Grok CLI. Open the provider settings and sign in again.' }
+      {
+        notSignedInMessage: 'Not signed in to Grok CLI. Open the provider settings and sign in again.',
+        ...(onDiscardedResponse && { onDiscardedResponse })
+      }
     )
   }
 }

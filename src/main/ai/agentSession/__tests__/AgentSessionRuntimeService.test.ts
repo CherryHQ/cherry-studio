@@ -20,12 +20,15 @@ import type * as SessionModule from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import type * as UsageRecordModule from '@data/services/AiUsageRecordService'
 import type { AgentSessionForkResources } from '@main/ai/agentSession/fork/resources'
+import { createUpstreamRequestIdFetch, createUpstreamRequestIdSession } from '@main/ai/hooks/upstreamRequestId'
 import { PiForkCheckpointSchema } from '@main/ai/runtime/pi/forkCheckpoint'
 import type { AgentRuntimeConnection, AgentRuntimeEvent, AgentRuntimeInput } from '@main/ai/runtime/types'
 import type { StreamDoneResult, StreamErrorResult, StreamPausedResult } from '@main/ai/streamManager'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { MessageRuntimeTimingCollector } from '@main/ai/streamManager/MessageRuntimeTimingCollector'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { AiSdkToAnthropicSse } from '@main/features/apiGateway/adapters/stream/AiSdkToAnthropicSse'
+import { ApiGatewayService } from '@main/features/apiGateway/ApiGatewayService'
 import { MessagePartBody } from '@main/utils/MessagePartBody'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY } from '@shared/ai/agentSessionApiRetry'
 import {
@@ -35,6 +38,7 @@ import {
   type AcpHostPermissionMode,
   type LocalAgentSelection
 } from '@shared/ai/localAgent'
+import { upstreamRequestIdCacheKey } from '@shared/ai/upstreamRequestId'
 import { CodeCli } from '@shared/types/codeCli'
 
 import type { AgentRuntimeConnectInput, AgentRuntimeUserInput } from '../../runtime/types'
@@ -192,6 +196,15 @@ vi.mock('@main/ai/utils/usageCapture', () => ({
 
 vi.mock('@main/services/TopicNamingService', () => ({
   topicNamingService: { maybeRenameAgentSession: mocks.maybeRenameAgentSession }
+}))
+
+vi.mock('@main/features/apiGateway/server', () => ({
+  ApiGateway: class {
+    async start() {}
+    getPort() {
+      return 12345
+    }
+  }
 }))
 
 vi.mock('@application', async () => {
@@ -1385,11 +1398,33 @@ describe('AgentSessionRuntimeService', () => {
     await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalled())
 
+    const gateway = new ApiGatewayService()
+    const { apiKey } = await gateway.ensureInternalGateway('session-1')
+    const getService = mocks.applicationGet.getMockImplementation()!
+    mocks.applicationGet.mockImplementation((name) =>
+      name === 'AgentSessionRuntimeService' ? service : getService(name)
+    )
+    const headers = new Headers({ ...gateway.getAgentSessionUsageHeaders('session-1'), 'x-api-key': apiKey })
+    const responseId = new AiSdkToAnthropicSse({ model: 'claude-sonnet-4-5' }).getMessageId()
+    const context = gateway.resolveAgentSessionUsage(headers, responseId)
+    expect(context?.recordInvocation).toBeTypeOf('function')
+    expect(context?.recordUpstreamRequestId).toBeDefined()
+    const requestKey = upstreamRequestIdCacheKey('agent-session', 'assistant-1')
+    const cache = defaultServiceInstances.CacheService
+    cache.deleteShared(requestKey)
+    mocks.cacheSetShared.mockImplementation((key, value) => cache.setShared(key, value))
+    const fetch = createUpstreamRequestIdFetch(
+      async () => new Response(null, { headers: { 'x-request-id': 'provider-request' } }),
+      createUpstreamRequestIdSession(context!.recordUpstreamRequestId!)
+    )
+    await fetch('https://provider.test/messages')
+    expect(cache.getShared(requestKey)).toBeUndefined()
+
     events.push({
       type: 'usage',
       invocation: {
         requestId: 'claude-agent:sdk-request-1',
-        responseId: 'sdk-request-1',
+        responseId,
         model: 'claude-sonnet-4-5',
         messageAssociation: 'current-turn',
         usage: {
@@ -1437,7 +1472,20 @@ describe('AgentSessionRuntimeService', () => {
         })
       )
     )
-    events.push({ type: 'response-start', responseId: 'sdk-request-1' })
+    events.push({ type: 'response-start', responseId })
+    await vi.waitFor(() => expect(cache.getShared(requestKey)).toBe('provider-request'))
+    const verifier = gateway.captureAgentSessionUsage('session-1')
+    try {
+      const auxiliary = gateway.resolveAgentSessionUsage(
+        new Headers({ ...verifier.headers, 'x-api-key': apiKey }),
+        'verifier-response'
+      )
+      expect(auxiliary?.recordInvocation).toBeTypeOf('function')
+      expect(auxiliary?.recordUpstreamRequestId).toBeUndefined()
+    } finally {
+      verifier.release()
+      cache.deleteShared(requestKey)
+    }
     await vi.waitFor(() =>
       expect(mocks.associateUsage).toHaveBeenCalledWith('claude-agent:sdk-request-1', 'assistant-1')
     )

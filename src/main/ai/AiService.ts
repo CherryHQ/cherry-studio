@@ -32,6 +32,11 @@ import { assistantDataService } from '@data/services/AssistantService'
 import { jobService } from '@data/services/JobService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
+import {
+  createChatUpstreamRequestIdSink,
+  createUpstreamRequestIdSession,
+  type UpstreamRequestIdSession
+} from '@main/ai/hooks/upstreamRequestId'
 import type { JobHandle } from '@main/core/job/types'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { messageService } from '@main/data/services/MessageService'
@@ -688,6 +693,12 @@ export class AiService extends BaseService {
     reportTransportFailure?: (error: unknown) => void
   ): Promise<AiStreamSource> {
     const repairUsagePlugins: { current?: AiPlugin[] } = {}
+    const requestIdSink = request.usageContext
+      ? request.usageContext.recordUpstreamRequestId
+      : request.messageId
+        ? createChatUpstreamRequestIdSink(request.messageId)
+        : undefined
+    const upstreamRequestIdSession = requestIdSink ? createUpstreamRequestIdSession(requestIdSink) : undefined
     const {
       sdkConfig,
       endpointType,
@@ -703,7 +714,13 @@ export class AiService extends BaseService {
       hookParts,
       nativeFileSupport,
       fileAttachments
-    } = await this.buildAgentParamsFor(request, signal, extraFeatures, () => repairUsagePlugins.current ?? [])
+    } = await this.buildAgentParamsFor(
+      request,
+      signal,
+      extraFeatures,
+      () => repairUsagePlugins.current ?? [],
+      upstreamRequestIdSession
+    )
     const usageContext = createCaptureContext({
       provider,
       model,
@@ -780,6 +797,7 @@ export class AiService extends BaseService {
         assistant,
         signal,
         extraFeatures,
+        upstreamRequestIdSession,
         primaryCredentialReceipt: credentialReceipt,
         createUsagePlugin: (fallbackReceipt) =>
           createAiUsagePlugin(
@@ -812,6 +830,7 @@ export class AiService extends BaseService {
           primaryHasTools: !!tools && Object.keys(tools).length > 0,
           requiredNativeFileSupport: resolveRequiredNativeFileSupport(request.messages, nativeFileSupport),
           extraFeatures,
+          upstreamRequestIdSession,
           retryPolicy,
           createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>
             createAiUsagePlugin(
@@ -1818,7 +1837,8 @@ export class AiService extends BaseService {
       Pick<AiGenerateRequest, 'system'>,
     signal: AbortSignal | undefined,
     extraFeatures: readonly RequestFeature[] = [],
-    getRepairUsagePlugins?: () => AiPlugin[]
+    getRepairUsagePlugins?: () => AiPlugin[],
+    upstreamRequestIdSession?: UpstreamRequestIdSession
   ) {
     const { provider, model, assistant } = this.getProviderAndModel(request)
     const built = await buildAgentParams({
@@ -1830,6 +1850,7 @@ export class AiService extends BaseService {
       assistant,
       extraFeatures,
       getRepairUsagePlugins,
+      upstreamRequestIdSession,
       compactionSink: request.compactionSink
     })
     return { ...built, provider, model, assistant }

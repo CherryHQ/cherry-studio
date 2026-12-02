@@ -15,6 +15,7 @@
  */
 import { type AiPlugin, resolveLanguageModel } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
+import type { UpstreamRequestIdSession } from '@main/ai/hooks/upstreamRequestId'
 import type { ServingCredentialReceipt } from '@main/ai/provider/credential'
 import { needsPlainToolReasoning } from '@main/ai/replay/routePolicy'
 import { modelService } from '@main/data/services/ModelService'
@@ -49,6 +50,7 @@ export interface BuildFallbackModelsArgs {
   /** Native attachment shapes preserved for the primary and replayed to fallbacks. */
   requiredNativeFileSupport: NativeFileSupport
   extraFeatures: readonly RequestFeature[]
+  upstreamRequestIdSession?: UpstreamRequestIdSession
   retryPolicy: RetryPolicy
   createUsagePlugin: (input: {
     provider: Provider
@@ -161,6 +163,7 @@ async function resolveFallback(
       model,
       assistant: args.assistant,
       extraFeatures: args.extraFeatures,
+      upstreamRequestIdSession: args.upstreamRequestIdSession,
       getRepairUsagePlugins: () => repairUsagePlugins.current ?? []
     })
   const unsupportedNativeType = (Object.keys(required) as Array<keyof NativeFileSupport>).find(

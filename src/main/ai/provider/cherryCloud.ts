@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { getDiscardedResponseObserver } from '@main/ai/hooks/upstreamRequestId'
 import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE, type EndpointType, type UniqueModelId } from '@shared/data/types/model'
 
@@ -80,11 +81,13 @@ export function buildCherryCloudProviderConfig(
         throw new ModelUnavailableError('Cherry Cloud model is unavailable')
       }
 
+      const observer = getDiscardedResponseObserver(init)
       return service.modelFetch(`${url.pathname}${url.search}`, {
         method: request.method,
         headers: forwardedHeaders(request.headers),
         body: request.body ? await request.text() : undefined,
-        signal: request.signal
+        signal: request.signal,
+        ...(observer && { onDiscardedResponse: observer, onNonModelResponse: observer.skipNonModelResponse })
       })
     }
   }

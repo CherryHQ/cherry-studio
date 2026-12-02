@@ -9,6 +9,7 @@ import { projectRuntimeReasoning, providerRegistryService } from '@data/services
 import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
 import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
+import { createUpstreamRequestIdFetch, type UpstreamRequestIdSession } from '@main/ai/hooks/upstreamRequestId'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import { collectMcpToolResources } from '@main/ai/messages/mcpToolResources'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -118,6 +119,7 @@ export interface BuildAgentParamsInput {
   assistant?: Assistant
   /** Caller-supplied features merged after `INTERNAL_FEATURES`. */
   extraFeatures?: readonly RequestFeature[]
+  upstreamRequestIdSession?: UpstreamRequestIdSession
   /** Late-bound request usage middleware for nested tool-repair calls. */
   getRepairUsagePlugins?: () => AiPlugin[]
   /** Reports compaction progress to the UI; absent when there is no live stream. */
@@ -405,7 +407,18 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   }
 
   return {
-    sdkConfig,
+    sdkConfig: input.upstreamRequestIdSession
+      ? {
+          ...sdkConfig,
+          providerSettings: {
+            ...sdkConfig.providerSettings,
+            fetch: createUpstreamRequestIdFetch(
+              sdkConfig.providerSettings.fetch ?? globalThis.fetch,
+              input.upstreamRequestIdSession
+            )
+          }
+        }
+      : sdkConfig,
     replayRouteId,
     endpointType,
     credentialReceipt,

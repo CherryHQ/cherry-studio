@@ -299,7 +299,11 @@ describe('OAuthRuntimeService', () => {
       return { input: 'http://example/api', init: {} }
     }
 
-    const res = await service.authenticatedFetch('codex', buildRequest, doFetch)
+    const res = await service.authenticatedFetch('codex', buildRequest, doFetch, {
+      onDiscardedResponse() {
+        throw new Error('Observer failed')
+      }
+    })
     expect(res.status).toBe(200)
     expect(doFetch).toHaveBeenCalledTimes(2)
     expect(tokensSeen).toEqual(['tok', 'tok2'])
@@ -355,9 +359,13 @@ describe('OAuthRuntimeService', () => {
     const cancel = vi.fn()
     const doFetch = vi.fn().mockResolvedValue({ status: 401, body: { cancel } })
 
-    await expect(service.authenticatedFetch('codex', () => ({ input: 'x', init: {} }), doFetch)).rejects.toThrow(
-      OAuthTransientError
-    )
+    await expect(
+      service.authenticatedFetch('codex', () => ({ input: 'x', init: {} }), doFetch, {
+        onDiscardedResponse() {
+          throw new Error('Observer failed')
+        }
+      })
+    ).rejects.toThrow(OAuthTransientError)
     expect(cancel).toHaveBeenCalledTimes(1)
     expect(doFetch).toHaveBeenCalledTimes(1)
   })

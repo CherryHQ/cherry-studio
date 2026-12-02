@@ -19,6 +19,7 @@ import {
   COMPACTION_MIN_INPUT_BUDGET,
   CONTEXT_COMPACT_KEEP_BUDGET_OF_TRIGGER
 } from '@main/ai/constants'
+import { invalidateUpstreamRequestId } from '@main/ai/hooks/upstreamRequestId'
 import { collectFileAttachments } from '@main/ai/messages/attachmentRouting'
 import { collectPersistedOutputPaths } from '@main/ai/messages/persistedOutputRendering'
 import { collectRetainedContext, type RetainedContext } from '@main/ai/messages/retainedContext'
@@ -607,6 +608,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       // update deliberately does not write topic.activeNodeId, so retrying an off-path branch cannot
       // activate it.
       const resetMessage = messageService.resetAssistantForRetry(target.id)
+      invalidateUpstreamRequestId('chat', target.id)
       const listeners: StreamListener[] = [
         subscriber,
         new PersistenceListener({

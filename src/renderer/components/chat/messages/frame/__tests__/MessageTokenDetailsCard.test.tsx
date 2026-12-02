@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { MessageListItem } from '../../types'
@@ -13,7 +13,13 @@ vi.mock('@renderer/hooks/useProvider', () => ({
   useProviderDisplayName: () => 'Anthropic'
 }))
 
+vi.unmock('@cherrystudio/ui')
+
 const translations: Record<string, string> = {
+  'chat.message.token_details.copy_request_id': 'Copy request ID',
+  'chat.message.token_details.request_id': 'Request ID',
+  'chat.message.token_details.more_details': 'More details',
+  'chat.message.token_details.unavailable': '—',
   'chat.message.token_details.cost': 'Cost',
   'chat.message.token_details.cost_billed': 'Billed by provider',
   'chat.message.token_details.cost_estimated': 'Estimated',
@@ -168,5 +174,64 @@ describe('native-only message details', () => {
     expect(screen.getByTestId('message-metric-output')).toHaveTextContent('100 Tokens')
     expect(screen.getByTestId('message-metric-speed')).toBeInTheDocument()
     expect(screen.queryByTestId('message-metric-total')).not.toBeInTheDocument()
+  })
+})
+
+describe('MessageTokenDetailsCard upstream ID', () => {
+  it('places the request row below the metrics and above the expandable details', () => {
+    render(
+      <MessageTokenDetailsCard
+        message={createMessage({
+          ...usage,
+          timeFirstTokenMs: 200,
+          timeCompletionMs: 500,
+          runtimeTiming: { startedAt: 100, completedAt: 600, spans: [] }
+        })}
+      />
+    )
+    const metrics = screen.getByTestId('message-secondary-metrics')
+    const row = screen.getByTestId('message-request-id')
+    const details = screen.getByRole('button', { name: 'More details' })
+    expect(metrics.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(row.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it.each(['hover', 'focus'])('shows the full tooltip on %s and copies the full value', (interaction) => {
+    vi.useFakeTimers()
+    try {
+      const id = 'req_' + 'long-id-'.repeat(20)
+      const copied: string[] = []
+      render(
+        <MessageTokenDetailsCard
+          message={createMessage(usage)}
+          requestId={id}
+          onCopyRequestId={(value) => {
+            copied.push(value)
+          }}
+        />
+      )
+      const row = screen.getByTestId('message-request-id')
+      const copy = within(row).getByRole('button', { name: 'Copy request ID' })
+      expect(within(copy).getByText(id)).toHaveClass('truncate', 'font-mono')
+      if (interaction === 'hover') fireEvent.pointerMove(copy, { pointerType: 'mouse' })
+      else
+        act(() => {
+          copy.focus()
+        })
+      void act(() => vi.advanceTimersByTime(1000))
+      expect(screen.getByRole('tooltip')).toHaveTextContent(id)
+      fireEvent.click(copy)
+      expect(copied).toEqual([id])
+      expect(copy).toHaveAccessibleName('Copy request ID')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([undefined, null, '   '])('shows an unavailable value without a copy control (%s)', (requestId) => {
+    render(<MessageTokenDetailsCard message={createMessage(usage)} requestId={requestId} />)
+    const row = within(screen.getByTestId('message-request-id'))
+    expect(row.getByText('—').tagName).toBe('SPAN')
+    expect(row.queryByRole('button')).not.toBeInTheDocument()
   })
 })

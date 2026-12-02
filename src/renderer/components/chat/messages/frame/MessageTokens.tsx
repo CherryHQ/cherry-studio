@@ -1,9 +1,12 @@
-import type { FC, MouseEvent } from 'react'
+import type { ComponentProps, FC, MouseEvent } from 'react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@cherrystudio/ui'
+import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { useInfiniteFlatItems, useInfiniteQuery } from '@renderer/data/hooks/useDataApi'
+import { upstreamRequestIdCacheKey } from '@shared/ai/upstreamRequestId'
+import type { AiUsageRecordMessageKind } from '@shared/data/types/aiUsageRecord'
 
 import { useMessageListActions, useMessageListMeta } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
@@ -22,6 +25,23 @@ function UserMessageTokens({ label, onLocate }: { label: string; onLocate: () =>
       onClick={onLocate}>
       {label}
     </button>
+  )
+}
+
+function AssistantMessageTokenDetails({
+  messageKind,
+  ...props
+}: ComponentProps<typeof MessageTokenDetailsCard> & { messageKind: AiUsageRecordMessageKind }) {
+  const { t } = useTranslation()
+  const { copyText } = useMessageListActions()
+  const { message } = props
+  const requestId = useSharedCacheValue(upstreamRequestIdCacheKey(messageKind, message.sourceMessageId ?? message.id))
+  return (
+    <MessageTokenDetailsCard
+      {...props}
+      requestId={requestId}
+      onCopyRequestId={copyText ? (id) => copyText(id, { successMessage: t('message.copied') }) : undefined}
+    />
   )
 }
 
@@ -122,7 +142,8 @@ function AssistantMessageTokens({
         sideOffset={8}
         collisionPadding={12}
         className="w-[28rem] max-w-(--radix-hover-card-content-available-width) p-0">
-        <MessageTokenDetailsCard
+        <AssistantMessageTokenDetails
+          messageKind={messageKind}
           message={message}
           records={records}
           showMoreDetails={showMoreDetails}

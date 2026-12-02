@@ -1,4 +1,5 @@
 import { app, net, shell } from 'electron'
+import { omit } from 'es-toolkit'
 import type { infer as Infer, ZodType } from 'zod'
 
 import { application } from '@application'
@@ -84,7 +85,11 @@ const SYNC_INVALIDATING_FORBIDDEN_CODES = new Set([
   'AMD_CREDENTIAL_INVALID'
 ])
 
-type CherryCloudRequestInit = Omit<RequestInit, 'body'> & { body?: string }
+type CherryCloudRequestInit = Omit<RequestInit, 'body'> & {
+  body?: string
+  onDiscardedResponse?: (response: Response) => void
+  onNonModelResponse?: (response: Response) => void
+}
 type CherryCloudDevice = ReturnType<typeof createDeviceKeyPair>
 type AuthorizationOperation = {
   controller: AbortController
@@ -1321,7 +1326,26 @@ export class CherryCloudService extends BaseService {
     }
   }
 
-  public async authenticatedFetch(path: string, init?: CherryCloudRequestInit): Promise<Response> {
+  public async authenticatedFetch(
+    path: string,
+    { onDiscardedResponse, onNonModelResponse, ...init }: CherryCloudRequestInit = {}
+  ): Promise<Response> {
+    const nonModelResponse = (response: Response) => {
+      try {
+        onNonModelResponse?.(response)
+      } catch {
+        // Observation cannot affect authentication errors.
+      }
+      return response
+    }
+    const discard = (response: Response) => {
+      try {
+        onDiscardedResponse?.(response)
+      } catch {
+        // An observer cannot affect Cherry Cloud recovery.
+      }
+      discardResponse(response)
+    }
     init?.signal?.throwIfAborted()
     const initialSession = this.cloudState.session
     let session: ProductSession
@@ -1329,14 +1353,16 @@ export class CherryCloudService extends BaseService {
       session = await abortable(this.activeSession(), init?.signal)
     } catch (error) {
       init?.signal?.throwIfAborted()
-      if (error instanceof CherryCloudRefreshError) return error.response.clone()
+      if (error instanceof CherryCloudRefreshError) return nonModelResponse(error.response.clone())
       if (!(error instanceof CherryCloudSessionRequiredError)) throw error
-      return new Response(
-        JSON.stringify({
-          type: 'error',
-          error: { type: 'authentication_error', message: error.message }
-        }),
-        { status: 401, headers: { 'Content-Type': 'application/json' } }
+      return nonModelResponse(
+        new Response(
+          JSON.stringify({
+            type: 'error',
+            error: { type: 'authentication_error', message: error.message }
+          }),
+          { status: 401, headers: { 'Content-Type': 'application/json' } }
+        )
       )
     }
     const url = this.resolveRequestUrl(path, session.apiOrigin)
@@ -1385,15 +1411,15 @@ export class CherryCloudService extends BaseService {
       init?.signal?.throwIfAborted()
     } catch (error) {
       if (error instanceof CherryCloudSessionRequiredError) return response
-      discardResponse(response)
+      discard(response)
       init?.signal?.throwIfAborted()
-      if (error instanceof CherryCloudRefreshError) return error.response.clone()
+      if (error instanceof CherryCloudRefreshError) return nonModelResponse(error.response.clone())
       throw error
     }
     if (generation !== this.sessionGeneration || !this.cloudState.session) return response
     session = this.cloudState.session
 
-    discardResponse(response)
+    discard(response)
     response = await this.signedFetch(url, init, session, { bearer: true, idempotencyKey })
     if (requiresLogin(response)) await this.clearSession(session, signOutReason(response))
     if (
@@ -1742,7 +1768,11 @@ export class CherryCloudService extends BaseService {
       body: init.body ?? ''
     })
     for (const [name, value] of Object.entries(signature)) headers.set(name, value)
-    return net.fetch(url.toString(), { ...init, headers, redirect: 'error' })
+    return net.fetch(url.toString(), {
+      ...omit(init, ['onDiscardedResponse', 'onNonModelResponse']),
+      headers,
+      redirect: 'error'
+    })
   }
 
   /** The pre-login client HMAC; it gates unauthenticated requests but never identifies a user. */

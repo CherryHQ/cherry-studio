@@ -1093,7 +1093,8 @@ export class AgentSessionRuntimeService extends BaseService {
       source:
         sourceSnapshotFromMessageSnapshot(turn?.messageSnapshot ?? entry.messageSnapshot) ??
         (entry.messageSnapshot ? null : this.captureUsageSource(entry.agentId)),
-      ...(correlation ? { recordInvocation: attribution.capture(correlation) } : {})
+      ...(correlation ? { recordInvocation: attribution.capture(correlation) } : {}),
+      ...(responseId ? { recordUpstreamRequestId: attribution.captureRequestId(responseId) } : {})
     }
   }
 

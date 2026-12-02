@@ -3,6 +3,14 @@ import { createHash, createHmac } from 'node:crypto'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import {
+  createChatUpstreamRequestIdSink,
+  createUpstreamRequestIdFetch,
+  createUpstreamRequestIdSession
+} from '@main/ai/hooks/upstreamRequestId'
+import { buildCherryCloudProviderConfig } from '@main/ai/provider/cherryCloud'
+import { upstreamRequestIdCacheKey } from '@shared/ai/upstreamRequestId'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Model } from '@shared/data/types/model'
 
 import type * as AccountCredentialStore from '../CherryAccountCredentialStore'
@@ -347,6 +355,25 @@ async function startAuthorization(service: CherryCloudService) {
   void service.startLogin().catch(() => undefined)
   await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
   return service.getStatus()
+}
+
+function trackCloudModel(service: CherryCloudService, messageId: string) {
+  const modelId = 'cherryai-subscription::fixture'
+  vi.spyOn(service, 'syncEntitledModelsIfStale').mockResolvedValue({
+    entitledModelIds: [modelId],
+    freeModelIds: [],
+    availableModelIds: { agent: [modelId], general: [modelId] },
+    quotaExhaustedModelIds: [],
+    amdActivationRequiredModels: [],
+    signInRequiredModels: [],
+    catalogModelIds: [modelId]
+  })
+  const { providerSettings } = buildCherryCloudProviderConfig(ENDPOINT_TYPE.ANTHROPIC_MESSAGES, undefined, modelId)
+  const fetch = createUpstreamRequestIdFetch(
+    providerSettings.fetch!,
+    createUpstreamRequestIdSession(createChatUpstreamRequestIdSink(messageId))
+  )
+  return (init?: RequestInit) => fetch(new URL('/v1/messages', service.getApiOrigin()), init)
 }
 
 async function createSignedInService(): Promise<CherryCloudService> {
@@ -756,7 +783,13 @@ describe('CherryCloudService', () => {
       const response = await service.modelFetch('/v1/chat/completions', {
         method: 'POST',
         headers: { Authorization: 'Bearer managed-by-cherry-cloud', 'Content-Type': 'application/json' },
-        body
+        body,
+        onDiscardedResponse: () => {
+          throw new Error('Guest should not discard the response')
+        },
+        onNonModelResponse: () => {
+          throw new Error('Guest model response must be eligible')
+        }
       })
 
       expect(response.status).toBe(200)
@@ -764,6 +797,8 @@ describe('CherryCloudService', () => {
       const headers = new Headers(init.headers)
       const timestamp = headers.get('X-Timestamp')
       expect(init.body).toBe(body)
+      expect(init).not.toHaveProperty('onDiscardedResponse')
+      expect(init).not.toHaveProperty('onNonModelResponse')
       expect(headers.has('Authorization')).toBe(false)
       expect(headers.has('Idempotency-Key')).toBe(false)
       expect(headers.get('X-Signature')).toBe(
@@ -3096,6 +3131,73 @@ describe('CherryCloudService', () => {
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
   })
 
+  it.each(['refresh-only-id', undefined])(
+    'preserves the model ID when refresh returns a 503 (%s)',
+    async (refreshId) => {
+      const service = await createSignedInService()
+      const model = cloudErrorResponse(401, 'AUTH_REQUIRED')
+      model.headers.set('x-request-id', 'model-rejected')
+      const failure = cloudErrorResponse(503, 'SERVICE_UNAVAILABLE')
+      if (refreshId) failure.headers.set('x-request-id', refreshId)
+      mockCloudRoute('/v1/messages', model)
+      mockCloudRoute('/api/v1/product-sessions/refresh', failure)
+      const cache = application.get('CacheService')
+      const id = `cloud-model-${refreshId}`
+      const key = upstreamRequestIdCacheKey('chat', id)
+      const request = trackCloudModel(service, id)
+      const response = await request()
+      expect(response.status).toBe(503)
+      expect(response.headers.get('x-request-id')).toBe(refreshId ?? null)
+      await expect(response.json()).resolves.toMatchObject({ error: { code: 'SERVICE_UNAVAILABLE' } })
+      expect(cache.getShared(key)).toBe('model-rejected')
+      expect(requestCalls('/v1/messages')[0][1]).not.toHaveProperty('onDiscardedResponse')
+    }
+  )
+
+  it('keeps the earlier model ID when preflight refresh returns a 503', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2030-01-02T03:00:00Z'))
+    try {
+      const service = await createSignedInService()
+      const id = 'cloud-preflight'
+      const cache = application.get('CacheService')
+      const key = upstreamRequestIdCacheKey('chat', id)
+      cache.setShared(key, 'previous-model')
+      const failure = cloudErrorResponse(503, 'SERVICE_UNAVAILABLE')
+      failure.headers.set('x-request-id', 'preflight-only-id')
+      mockCloudRoute('/api/v1/product-sessions/refresh', failure)
+      clock.mockReturnValue(Date.parse('2030-01-02T03:09:30Z'))
+
+      const response = await trackCloudModel(service, id)()
+      expect(response.status).toBe(503)
+      await expect(response.json()).resolves.toMatchObject({ error: { code: 'SERVICE_UNAVAILABLE' } })
+      expect(requestCalls('/v1/messages')).toHaveLength(0)
+      expect(cache.getShared(key)).toBe('previous-model')
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it.each([401, 409])('clears the discarded model ID only after retry returns (HTTP %s)', async (status) => {
+    const service = await createSignedInService()
+    const id = `cloud-retry-${status}`
+    const cache = application.get('CacheService')
+    const key = upstreamRequestIdCacheKey('chat', id)
+    const model = cloudErrorResponse(status, status === 401 ? 'AUTH_REQUIRED' : 'REQUEST_REPLAYED')
+    model.headers.set('x-request-id', 'before-retry')
+    let atRetry: string | null | undefined
+    mockCloudRoute('/v1/messages', model, () => {
+      atRetry = cache.getShared(key)
+      return jsonResponse({ type: 'message', id: 'replacement-body' })
+    })
+    if (status === 401) mockCloudRoute('/api/v1/product-sessions/refresh', jsonResponse(refreshedTokenSet()))
+
+    const response = await trackCloudModel(service, id)({ method: 'POST' })
+    expect(atRetry).toBe('before-retry')
+    expect(cache.getShared(key)).toBeUndefined()
+    await expect(response.json()).resolves.toMatchObject({ id: 'replacement-body' })
+    expect(cache.getShared(key)).toBe('replacement-body')
+  })
+
   it.each([
     [503, 'SERVICE_UNAVAILABLE'],
     [429, 'RATE_LIMITED'],
@@ -3349,14 +3451,23 @@ describe('CherryCloudService', () => {
   it.each([401, 409])('does not recover a request cancelled when its %s response arrives', async (status) => {
     const service = await createSignedInService()
     const controller = new AbortController()
+    const model = cloudErrorResponse(status, status === 401 ? 'AUTH_REQUIRED' : 'REQUEST_REPLAYED')
+    model.headers.set('x-request-id', 'before-abort')
+    let discardedId: string | null | undefined
     mockCloudRoute('/v1/messages', () => {
       controller.abort()
-      return cloudErrorResponse(status, status === 401 ? 'AUTH_REQUIRED' : 'REQUEST_REPLAYED')
+      return model
     })
 
-    await expect(service.authenticatedFetch('/v1/messages', { signal: controller.signal })).rejects.toMatchObject({
-      name: 'AbortError'
-    })
+    await expect(
+      service.authenticatedFetch('/v1/messages', {
+        signal: controller.signal,
+        onDiscardedResponse: (response) => {
+          discardedId = response.headers.get('x-request-id')
+        }
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(discardedId).toBe('before-abort')
 
     expect(requestCalls('/v1/messages')).toHaveLength(1)
     expect(requestCalls('/api/v1/product-sessions/refresh')).toHaveLength(0)
