@@ -433,7 +433,7 @@ describe('Agent message tree', () => {
     }
     expect(caught).toBeInstanceOf(LocalInvariantError)
     const err = caught as LocalInvariantError
-    expect(err.message).toContain('Agent session message part IDs must be unique')
+    expect(err.message).toContain('Message part IDs must be unique')
     expect(err.message).toContain(sessionId)
     expect(err.message).toContain(messageId)
     expect(err.message).toContain(duplicatePartId)

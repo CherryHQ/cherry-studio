@@ -1259,3 +1259,217 @@ it('isolates pending tool identity and approval decisions when later turns reuse
   expect(firstAfter).not.toContain(secondAfter[0])
   expect(f.projection.parts(secondReply)).toMatchObject([{ state: 'output-available', output: 'ok' }])
 })
+
+it('preserves unanswered approval cards across snapshot handoff, live-edit handoff, and native source retraction', () => {
+  const f = fixture()
+  const inputTool = (
+    toolCallId: string,
+    input: Record<string, unknown> = {}
+  ): Extract<CherryUIMessage['parts'][number], { type: 'dynamic-tool' }> => ({
+    type: 'dynamic-tool',
+    toolName: 'Bash',
+    toolCallId,
+    state: 'input-available',
+    input
+  })
+
+  // 1. Approval-before-native surviving snapshot handoff + follow-up input-available snapshot.
+  const snapReply = f.reply()
+  f.projection.control(snapReply, {
+    type: 'tool-input-available',
+    toolCallId: 'snap-call',
+    toolName: 'Bash',
+    input: {}
+  })
+  f.projection.control(snapReply, { type: 'tool-approval-request', toolCallId: 'snap-call', approvalId: 'app-snap' })
+  const snapSlotBefore = f.projection.partPlacement(snapReply)!.partIds
+  f.projection.accept(
+    f.update([{ id: 'snap-src', role: 'assistant', parts: [inputTool('snap-call', { cmd: 'pwd' })] }]),
+    snapReply
+  )
+  expect(f.projection.partPlacement(snapReply)!.partIds).toEqual(snapSlotBefore)
+  expect(f.projection.parts(snapReply)).toMatchObject([
+    { toolCallId: 'snap-call', state: 'approval-requested', approval: { id: 'app-snap' } }
+  ])
+  f.projection.accept(
+    f.update([
+      { id: 'snap-src', role: 'assistant', parts: [inputTool('snap-call', { cmd: 'ls' }), text('t', 'Wait').parts[0]] }
+    ]),
+    snapReply
+  )
+  expect(f.projection.parts(snapReply)).toMatchObject([
+    { toolCallId: 'snap-call', state: 'approval-requested', approval: { id: 'app-snap' } },
+    { type: 'text', text: 'Wait' }
+  ])
+  f.projection.resolveToolApproval('snap-call', 'app-snap', true)
+  expect(f.projection.parts(snapReply)?.[0]).toMatchObject({
+    state: 'approval-responded',
+    approval: { id: 'app-snap', approved: true }
+  })
+
+  // 2. Approval-before-native surviving live-edit handoff + follow-up live edit.
+  const liveReply = f.reply()
+  f.projection.accept(f.update([text('live-src', 'Step')]), liveReply)
+  f.projection.control(liveReply, {
+    type: 'tool-input-available',
+    toolCallId: 'live-call',
+    toolName: 'Bash',
+    input: {}
+  })
+  f.projection.control(liveReply, { type: 'tool-approval-request', toolCallId: 'live-call', approvalId: 'app-live' })
+  const liveRef = {
+    session: { backendId: runtimeId<'backend'>('test'), id: runtimeId<'thread'>('thread') },
+    id: runtimeId<'item'>('live-src')
+  }
+  const firstEdit = f.projection.changePart({
+    type: 'message.parts',
+    ref: liveRef,
+    changes: [{ type: 'put', part: 1, value: inputTool('live-call', { cmd: 'whoami' }) }]
+  })
+  expect(firstEdit[0]?.patch).toMatchObject({
+    part: { toolCallId: 'live-call', state: 'approval-requested', approval: { id: 'app-live' } }
+  })
+  const secondEdit = f.projection.changePart({
+    type: 'message.parts',
+    ref: liveRef,
+    changes: [{ type: 'put', part: 1, value: inputTool('live-call', { cmd: 'id' }) }]
+  })
+  expect(secondEdit[0]?.patch).toMatchObject({
+    part: { toolCallId: 'live-call', state: 'approval-requested', approval: { id: 'app-live' } }
+  })
+
+  // 3. Native source retraction keeps unanswered approval card visible until settled.
+  const retractReply = f.reply()
+  f.projection.accept(
+    f.update([{ id: 'retract-src', role: 'assistant', parts: [inputTool('ret-call')] }]),
+    retractReply
+  )
+  f.projection.control(retractReply, {
+    type: 'tool-approval-request',
+    toolCallId: 'ret-call',
+    approvalId: 'app-retract'
+  })
+  f.projection.accept(f.update([], { removed: ['retract-src'] }), retractReply)
+  expect(f.projection.parts(retractReply)).toMatchObject([
+    { toolCallId: 'ret-call', state: 'approval-requested', approval: { id: 'app-retract' } }
+  ])
+  f.projection.resolveToolApproval('ret-call', 'app-retract', true)
+  expect(f.projection.parts(retractReply)).toMatchObject([
+    { toolCallId: 'ret-call', state: 'approval-responded', approval: { id: 'app-retract', approved: true } }
+  ])
+})
+
+it('archives and reopens two oversized tool outputs sharing the same toolCallId by partId', () => {
+  const f = fixture()
+  const replyId = f.reply()
+  const outputA = { content: 'A'.repeat(40_000) }
+  const outputB = { content: 'B'.repeat(40_000) }
+  const completedTool = (output: { content: string }): CherryUIMessage['parts'][number] => ({
+    type: 'dynamic-tool',
+    toolName: 'Read',
+    toolCallId: 'dup-call',
+    state: 'output-available',
+    input: {},
+    output
+  })
+
+  f.projection.accept(
+    f.update([{ id: 'src-dup', role: 'assistant', parts: [completedTool(outputA), completedTool(outputB)] }]),
+    replyId
+  )
+  f.save(replyId)
+
+  const stored = messages.getStoredMessageParts(f.sessionId, replyId)
+  expect(stored).toHaveLength(2)
+  expect(stored[0].partId).not.toBe(stored[1].partId)
+  expect(messages.getSessionToolOutput(f.sessionId, replyId, 'dup-call', stored[0].partId)).toEqual({
+    found: true,
+    output: outputA
+  })
+  expect(messages.getSessionToolOutput(f.sessionId, replyId, 'dup-call', stored[1].partId)).toEqual({
+    found: true,
+    output: outputB
+  })
+  expect(
+    messages.getSessionToolOutputRange(f.sessionId, replyId, 'dup-call', 0, stored[0].partId)?.bytes.toString()
+  ).toContain('A'.repeat(100))
+  expect(
+    messages.getSessionToolOutputRange(f.sessionId, replyId, 'dup-call', 0, stored[1].partId)?.bytes.toString()
+  ).toContain('B'.repeat(100))
+  expect(messages.getSessionMessage(f.sessionId, replyId).data.parts).toEqual([
+    completedTool(outputA),
+    completedTool(outputB)
+  ])
+  expect(messages.listSessionMessages(f.sessionId).items.find((item) => item.id === replyId)?.data.parts).toEqual([
+    completedTool(outputA),
+    completedTool(outputB)
+  ])
+})
+
+it('restores checkpoints with coexisting legacy/canonical sources or overlapping sources without corrupting save or part:1 edits', () => {
+  // 1. Legacy + canonical sources both present in the restored ledger before mergeSources.
+  const f1 = fixture()
+  const reply1 = f1.reply()
+  f1.projection.accept(f1.update([text('old-src', 'Legacy'), text('canon-src', 'Canonical')]), reply1)
+  f1.save(reply1)
+
+  const restored1 = f1.reopen()
+  const merged = restored1.accept(
+    f1.update([{ id: 'canon-src', role: 'assistant', parts: [text('canon-src', 'Merged canonical').parts[0]] }], {
+      live: [],
+      legacy: { 'old-src': { messageId: 'canon-src' } }
+    }),
+    reply1
+  )
+  const mergedEntries = merged.get(reply1)!
+  expect(mergedEntries).toHaveLength(1)
+  expect(new Set(mergedEntries.map((entry) => entry.partId)).size).toBe(1)
+  saveProjection(f1.sessionId, reply1, restored1)
+  expect(messages.getSessionMessage(f1.sessionId, reply1).data.parts).toEqual(text('', 'Merged canonical').parts)
+
+  // 2. Overlapping checkpoint sources preserve native index 1 of the second source for post-restore live edits.
+  const f2 = fixture()
+  const reply2 = f2.reply()
+  f2.projection.accept(
+    f2.update([
+      { id: 'src-a', role: 'assistant', parts: [text('p0', 'A0').parts[0], text('p1', 'Overlap').parts[0]] },
+      { id: 'src-b', role: 'assistant', parts: [text('p2', 'B1').parts[0]] }
+    ]),
+    reply2
+  )
+  f2.save(reply2)
+  const [p0Id, p1Id, p2Id] = f2.projection.partPlacement(reply2)!.partIds
+  const saved2 = f2.projection.checkpoint()
+  contexts.saveRootProjectionTx(dbh.db, f2.sessionId, {
+    ...saved2,
+    root: {
+      version: 3,
+      removed: [],
+      sources: {
+        'src-a': { messageId: reply2, partIds: [p0Id, p1Id] },
+        'src-b': { messageId: reply2, partIds: [p1Id, p2Id] }
+      }
+    }
+  })
+
+  const restored2 = f2.reopen()
+  const edited = restored2.changePart({
+    type: 'message.parts',
+    ref: {
+      session: { backendId: runtimeId<'backend'>('test'), id: runtimeId<'thread'>('thread') },
+      id: runtimeId<'item'>('src-b')
+    },
+    changes: [{ type: 'correct', part: 1, kind: 'text', text: 'Updated B1', state: 'done' }]
+  })
+  expect(edited[0]?.patch).toMatchObject({
+    type: 'part-correct',
+    partId: p2Id,
+    part: { type: 'text', text: 'Updated B1' }
+  })
+  saveProjection(f2.sessionId, reply2, restored2)
+  expect(messages.getSessionMessage(f2.sessionId, reply2).data.parts).toEqual([
+    { type: 'text', text: 'A0', state: 'done' },
+    { type: 'text', text: 'Overlap', state: 'done' },
+    { type: 'text', text: 'Updated B1', state: 'done' }
+  ])
+})

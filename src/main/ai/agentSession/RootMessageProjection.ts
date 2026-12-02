@@ -8,28 +8,24 @@ import {
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import type { AgentControlChunk, AgentRuntimeEvent, RuntimeMessageProjection } from '@main/ai/runtime/types'
 import { type ExecutionPart } from '@main/ai/streamManager'
-import {
-  type AgentReplyId,
-  asAgentReplyId,
-  asMessagePartId,
-  asNativeSourceId,
-  asToolCallId,
-  type MessagePartBody,
-  type MessagePartId,
-  type NativeSourceId,
-  type ToolCallId
-} from '@main/utils/MessagePartBody'
+import { asMessagePartId, type MessagePartBody, type MessagePartId } from '@main/utils/MessagePartBody'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
 
 import {
   type AcceptedRootPart,
+  type AgentReplyId,
   type ArchivedSourceRange,
+  asAgentReplyId,
+  asNativeSourceId,
+  asToolCallId,
   isPartDone,
+  type NativeSourceId,
   type Part,
   ReplyLedger,
   type TimelineClock,
-  type ToolApprovalDecision
+  type ToolApprovalDecision,
+  type ToolCallId
 } from './ReplyLedger'
 
 type ReplyEntry =
@@ -125,13 +121,13 @@ export class RootMessageProjection {
   private replaceSourceOrder(
     replacements: ReadonlyMap<NativeSourceId, readonly [NativeSourceId, AgentReplyId] | null>
   ): void {
-    const next: [NativeSourceId, AgentReplyId][] = []
+    const next = new Map<NativeSourceId, AgentReplyId>()
     for (const [sourceId, replyId] of this.sourceOwner) {
       const replacement = replacements.get(sourceId)
       if (replacement === undefined) {
-        next.push([sourceId, replyId])
-      } else if (replacement !== null) {
-        next.push([...replacement])
+        if (!next.has(sourceId)) next.set(sourceId, replyId)
+      } else if (replacement !== null && !next.has(replacement[0])) {
+        next.set(replacement[0], replacement[1])
       }
     }
     this.sourceOwner.clear()
@@ -326,18 +322,13 @@ export class RootMessageProjection {
     return { order: entries.map((entry) => entry.partId), parts, ...(positions && { positions }) }
   }
 
-  /** Releases a committed source value after SQLite can serve it. */
-  committed(parts: ReadonlyMap<string, Part>): void {
+  /** Releases committed source values for one reply after SQLite can serve them. */
+  committed(messageId: string, parts: ReadonlyMap<string, Part>): void {
+    const entry = this.replies.get(asAgentReplyId(messageId))
     for (const [rawId, part] of parts) {
       const partId = asMessagePartId(rawId)
-      let released = false
-      for (const entry of this.replies.values()) {
-        if (entry.kind === 'active' && entry.ledger.releasePart(partId)) {
-          released = true
-          break
-        }
-      }
-      if (!released) this.committedValues.add(part)
+      if (entry?.kind === 'active' && entry.ledger.releasePart(partId)) continue
+      this.committedValues.add(part)
     }
   }
 

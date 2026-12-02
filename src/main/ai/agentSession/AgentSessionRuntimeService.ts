@@ -896,9 +896,8 @@ export class AgentSessionRuntimeService extends BaseService {
         break
       case 'report-delivery-failure': {
         const manager = application.get('AiStreamManager')
-        const error = serializeError(effect.error)
         if (getAgentSessionRuntimeReply(entry.runtimeState, effect.turn)) {
-          manager.broadcastTopicError(entry.topicId, effect.turn.modelId, error)
+          manager.broadcastTopicError(entry.topicId, effect.turn.modelId, effect.error)
         } else {
           try {
             agentSessionMessageService.markAssistantMessageTerminalError(entry.sessionId, effect.turn.runId)
@@ -908,7 +907,7 @@ export class AgentSessionRuntimeService extends BaseService {
               error: persistenceError
             })
           }
-          manager.terminateHeldTopicStream(entry.topicId, effect.turn.modelId, error)
+          manager.terminateHeldTopicStream(entry.topicId, effect.turn.modelId, effect.error)
         }
         break
       }
@@ -4397,7 +4396,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!completed.parts.size) return
     try {
       if (agentSessionMessageService.saveCompletedMessageParts(entry.sessionId, turn.runId, completed))
-        projection.committed(completed.parts)
+        projection.committed(turn.runId, completed.parts)
     } catch (error) {
       // Reply completion saves the same parts again; a failed early save only narrows crash recovery.
       logger.warn('Failed to save completed agent reply parts', {
@@ -4694,7 +4693,7 @@ export class AgentSessionRuntimeService extends BaseService {
       this.applyRuntimeStateEvent(entry, {
         type: 'reply-delivery-failed',
         turn,
-        error: new Error(`Agent ${entry.agentId} has no model configured`)
+        error: serializeError(new Error(`Agent ${entry.agentId} has no model configured`))
       })
       return
     }
@@ -4712,10 +4711,11 @@ export class AgentSessionRuntimeService extends BaseService {
   private saveReply(entry: AgentSessionRuntimeEntry, turn: AgentSessionRun): void {
     const background = turn.origin?.kind === 'background-work'
     if (background) entry.persistedMessageIds?.delete(turn.runId)
+    const partBody = turn.projection?.partBody(turn.runId) ?? MessagePartBody.fromFreshParts([])
     agentSessionMessageService.saveMessage(
       {
         sessionId: entry.sessionId,
-        partBody: turn.projection?.partBody(turn.runId),
+        partBody,
         parentId: turn.parentId
           ? agentSessionMessageService.branchTip(
               entry.sessionId,
@@ -4728,7 +4728,7 @@ export class AgentSessionRuntimeService extends BaseService {
           id: turn.runId,
           role: 'assistant',
           status: 'pending',
-          data: { parts: turn.projection?.parts(turn.runId) ?? [] },
+          data: {},
           modelId: getProviderModelId(turn.modelId),
           messageSnapshot: turn.messageSnapshot
         }
@@ -4798,7 +4798,7 @@ export class AgentSessionRuntimeService extends BaseService {
     } catch (error) {
       rootSpan?.setStatus({ code: SpanStatusCode.ERROR, message: 'Reply preparation failed' })
       rootSpan?.end()
-      this.applyRuntimeStateEvent(entry, { type: 'reply-delivery-failed', turn, error })
+      this.applyRuntimeStateEvent(entry, { type: 'reply-delivery-failed', turn, error: serializeError(error) })
     }
   }
 

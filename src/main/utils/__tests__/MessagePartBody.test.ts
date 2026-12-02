@@ -2,16 +2,10 @@ import { describe, expect, it } from 'vitest'
 
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
+import { asAgentReplyId, asToolCallId } from '@main/ai/agentSession/ReplyLedger'
 
 import { LocalInvariantError } from '../LocalInvariantError'
-import {
-  asAgentReplyId,
-  asMessagePartId,
-  asToolCallId,
-  MessagePartBody,
-  type MessagePartId,
-  type ReadonlyMessagePartBody
-} from '../MessagePartBody'
+import { asMessagePartId, MessagePartBody, type MessagePartId, type ReadonlyMessagePartBody } from '../MessagePartBody'
 
 describe('MessagePartBody', () => {
   it('rejects duplicate part IDs by default with LocalInvariantError', () => {
@@ -32,7 +26,7 @@ describe('MessagePartBody', () => {
     const err = caught as LocalInvariantError
     expect(err.errorSource).toBe('local')
     expect(err.kind).toBe('duplicate-part-id')
-    expect(err.message).toContain('Agent session message part IDs must be unique')
+    expect(err.message).toContain('Message part IDs must be unique')
     expect(err.message).toContain('sess-1')
     expect(err.message).toContain('msg-1')
     expect(err.message).toContain('dup-id')

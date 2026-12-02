@@ -5,15 +5,9 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 import { LocalInvariantError } from './LocalInvariantError'
 
 declare const MessagePartIdBrand: unique symbol
-declare const AgentReplyIdBrand: unique symbol
-declare const NativeSourceIdBrand: unique symbol
-declare const ToolCallIdBrand: unique symbol
 export declare const MessagePartBodyContractBrand: unique symbol
 
 export type MessagePartId = string & { readonly [MessagePartIdBrand]: never }
-export type AgentReplyId = string & { readonly [AgentReplyIdBrand]: never }
-export type NativeSourceId = string & { readonly [NativeSourceIdBrand]: never }
-export type ToolCallId = string & { readonly [ToolCallIdBrand]: never }
 
 export type PositionedMessagePart<TPart extends CherryMessagePart = CherryMessagePart> = {
   readonly payload: TPart
@@ -26,6 +20,23 @@ export type MessagePartEntry<TPart extends CherryMessagePart = CherryMessagePart
 ]
 
 export type DuplicatePartIdPolicy = 'reject' | 'keep-first'
+
+export interface MessagePartInvariantContext {
+  readonly sessionId?: string
+  readonly messageId?: string
+  readonly partId?: string
+}
+
+function formatMessagePartError(headline: string, context: MessagePartInvariantContext): string {
+  // Prose avoids `session:` / `session=` because `redactSecretText` scrubs key-value pairs to end-of-line.
+  const location = [
+    context.sessionId !== undefined ? `session "${context.sessionId}"` : undefined,
+    context.messageId !== undefined ? `message "${context.messageId}"` : undefined,
+    context.partId !== undefined ? `part "${context.partId}"` : undefined
+  ].filter((part): part is string => part !== undefined)
+  const suffix = location.length > 0 ? ` in ${location.join(', ')}` : ''
+  return `${headline}${suffix}`
+}
 
 /**
  * Compile-time-enforced ordered collection of uniquely keyed message parts.
@@ -45,18 +56,6 @@ export interface ReadonlyMessagePartBody<TPart extends CherryMessagePart = Cherr
 
 export function asMessagePartId(id: string): MessagePartId {
   return id as MessagePartId
-}
-
-export function asAgentReplyId(id: string): AgentReplyId {
-  return id as AgentReplyId
-}
-
-export function asNativeSourceId(id: string): NativeSourceId {
-  return id as NativeSourceId
-}
-
-export function asToolCallId(id: string): ToolCallId {
-  return id as ToolCallId
 }
 
 export function newMessagePartId(): MessagePartId {
@@ -96,7 +95,10 @@ export class MessagePartBody<
     for (const [id, entry] of items) {
       if (map.has(id)) {
         if (onDuplicate === 'reject') {
-          throw new LocalInvariantError('duplicate-part-id', { sessionId, messageId, partId: id })
+          throw new LocalInvariantError(
+            'duplicate-part-id',
+            formatMessagePartError('Message part IDs must be unique', { sessionId, messageId, partId: id })
+          )
         }
         continue
       }
@@ -113,7 +115,10 @@ export class MessagePartBody<
   ): MessagePartBody<TPart> {
     if (!partIds) return MessagePartBody.fromFreshParts(parts)
     if (partIds.length !== parts.length) {
-      throw new LocalInvariantError('part-length-mismatch', context)
+      throw new LocalInvariantError(
+        'part-length-mismatch',
+        formatMessagePartError('Message part IDs must parallel its parts', context)
+      )
     }
     return MessagePartBody.fromEntries(
       partIds.map((id, index) => [asMessagePartId(id), { payload: parts[index], pos: positions?.get(id) ?? null }]),

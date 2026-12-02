@@ -12,6 +12,7 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { AgentSessionPartInvariantError } from '@data/services/agentSessionMessageTree'
 import { prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode'
 import { ClaudeCodeSessionStateService } from '@main/ai/runtime/claudeCode/ClaudeCodeSessionStateService'
@@ -1824,4 +1825,68 @@ it('keeps a late child tool flow on its originating reply during the next turn',
   await f.emit({ type: 'turn-complete' })
   expect((await done).finalMessage?.parts).toEqual(text('', 'Foreground').parts)
   expect(messages.getSessionMessage('root', f.reply.id).data.parts).toEqual([tool, ...text('', 'Child finished').parts])
+})
+
+it('preserves errorSource: "local" from a real PersistenceListener failure through report-delivery-failure broadcast', async () => {
+  const broadcasts: Array<{ topicId: string; error: unknown }> = []
+  let workTurn: StartRuntimeTurnInput | undefined
+  MockApplicationUtils.setService('AiStreamManager', {
+    broadcastTopicError: (topicId: string, _modelId: unknown, error: unknown) => {
+      broadcasts.push({ topicId, error })
+    },
+    startRuntimeTurn: (input: StartRuntimeTurnInput) => {
+      workTurn = input
+    },
+    suspendUnadmittedRuntimeTurn: async () => {},
+    resumeUnadmittedRuntimeTurn: () => {}
+  })
+
+  const f = await fixture(undefined, false, 'pi-durable')
+  await settleFirstTurn(f)
+  await f.emit({ type: 'autonomous-turn-state', state: 'started', origin: { kind: 'background-work' } })
+  await expect.poll(() => workTurn).toBeDefined()
+
+  const workRuntime = workTurn!.request.runtime
+  if (workRuntime?.kind !== 'agent-session') throw new Error('Expected agent-session work turn')
+  const workSource = f.service.openTurnStream({
+    sessionId: 'root',
+    turnId: workRuntime.turnId,
+    signal: workTurn!.abortController!.signal
+  })
+  if (workSource.kind !== 'messages') throw new Error('Expected work message stream')
+  const workMessageId = workTurn!.request.messageId!
+  const workDone = pipeMessageStream(
+    workSource,
+    workTurn!.abortController!.signal,
+    { id: workMessageId, role: 'assistant' },
+    () => {},
+    () => {},
+    () => {}
+  )
+
+  await f.project([text('work-msg', 'Work output')])
+  await f.emit({ type: 'turn-complete' })
+  const finished = await workDone
+
+  using saveSpy = vi.spyOn(messages, 'saveMessage').mockImplementationOnce(() => {
+    throw new AgentSessionPartInvariantError('duplicate-part-id', {
+      sessionId: 'root',
+      messageId: workMessageId,
+      partId: 'dup-part-1'
+    })
+  })
+  await expect(
+    workTurn!.listeners[0].onDone({ status: 'success', finalMessage: finished.finalMessage })
+  ).rejects.toThrow('Terminal persistence failed')
+  expect(saveSpy).toHaveBeenCalledTimes(1)
+
+  expect(broadcasts).toHaveLength(1)
+  expect(broadcasts[0]).toMatchObject({
+    topicId: 'agent-session:root',
+    error: expect.objectContaining({
+      name: 'AgentSessionPartInvariantError',
+      errorSource: 'local',
+      message: expect.stringContaining('dup-part-1')
+    })
+  })
 })

@@ -134,6 +134,7 @@ export const agentSessionToolOutputTable = sqliteTable(
       .notNull()
       .references(() => agentSessionMessageTable.id, { onDelete: 'cascade' }),
     toolCallId: text().notNull(),
+    partId: text().notNull().default(''),
     sessionId: text()
       .notNull()
       .references(() => agentSessionTable.id, { onDelete: 'cascade' }),
@@ -141,7 +142,7 @@ export const agentSessionToolOutputTable = sqliteTable(
     ...createUpdateTimestamps
   },
   (t) => [
-    primaryKey({ columns: [t.messageId, t.toolCallId] }),
+    primaryKey({ columns: [t.messageId, t.toolCallId, t.partId] }),
     index('agent_session_tool_output_session_idx').on(t.sessionId)
   ]
 )
