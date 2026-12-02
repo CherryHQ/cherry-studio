@@ -78,6 +78,20 @@ describe('resolveDoctorPlan', () => {
     expect(plan?.args.at(-5)).toBe('en')
   })
 
+  it('passes the startup failure reason when provided', () => {
+    const root = fixture()
+    writeBinary(join(root, 'packages', 'doctor', 'bin', `${process.platform}-${process.arch}`, binary))
+
+    const plan = resolveDoctorPlan({
+      ...base,
+      isPackaged: false,
+      appPath: root,
+      resourcesPath: undefined,
+      reason: 'DbService: database disk image is malformed'
+    })
+    expect(plan?.args.slice(-2)).toEqual(['--reason', 'DbService: database disk image is malformed'])
+  })
+
   it('uses the staged resources binary in packaged builds', () => {
     const root = fixture()
     const payload = join(root, 'doctor')

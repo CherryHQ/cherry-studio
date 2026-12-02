@@ -322,7 +322,7 @@ export class Application {
 
     if (result.response === 2 && doctorAvailable) {
       logger.info(`User chose to run Doctor after ${error.serviceName} initialization failure`)
-      launchDoctor()
+      launchDoctor(`${error.serviceName}: ${error.cause.message}`)
       this.forceExit(1)
       return
     }

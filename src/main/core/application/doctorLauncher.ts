@@ -25,6 +25,8 @@ export interface DoctorPlanOptions {
   executablePath: string
   locale: string
   parentPID?: number
+  /** Startup failure text shown on Doctor's first screen. */
+  reason?: string
 }
 
 function binaryName(): string {
@@ -46,31 +48,31 @@ export function resolveDoctorPlan(options: DoctorPlanOptions): DoctorCommandPlan
   if (!command) return null
 
   const locale = options.locale.toLowerCase().startsWith('zh') ? 'zh' : 'en'
-  return {
-    command,
-    args: [
-      '--user-data',
-      options.userDataPath,
-      '--executable',
-      options.executablePath,
-      '--locale',
-      locale,
-      '--parent-pid',
-      String(options.parentPID ?? process.pid),
-      '--skip-boot-check',
-      '--open'
-    ]
-  }
+  const args = [
+    '--user-data',
+    options.userDataPath,
+    '--executable',
+    options.executablePath,
+    '--locale',
+    locale,
+    '--parent-pid',
+    String(options.parentPID ?? process.pid),
+    '--skip-boot-check',
+    '--open'
+  ]
+  if (options.reason) args.push('--reason', options.reason)
+  return { command, args }
 }
 
-export function resolveCurrentDoctorPlan(): DoctorCommandPlan | null {
+export function resolveCurrentDoctorPlan(reason?: string): DoctorCommandPlan | null {
   return resolveDoctorPlan({
     isPackaged: app.isPackaged,
     appPath: app.getAppPath(),
     resourcesPath: process.resourcesPath,
     userDataPath: app.getPath('userData'),
     executablePath: process.execPath,
-    locale: app.getLocale()
+    locale: app.getLocale(),
+    reason
   })
 }
 
@@ -83,8 +85,8 @@ export function isDoctorAvailable(): boolean {
  * in the default browser and waits for the app process to exit before touching
  * the database.
  */
-export function launchDoctor(): boolean {
-  const plan = resolveCurrentDoctorPlan()
+export function launchDoctor(reason?: string): boolean {
+  const plan = resolveCurrentDoctorPlan(reason)
   if (!plan) {
     logger.warn('Doctor binary is not available in this build')
     return false
