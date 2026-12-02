@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-02-agent-config-approval-blocked-reason.md
+2026-12-02-agent-config-approval-blocked-reason.md: dbfa3fa8492ba6f248aa9793488f3cd7b67d77b5
+2026-12-02-agent-config-approval-blocked-reason.zh.md: f916b06bfeaf1a619599d3e7491c3b30ffbf8a2a

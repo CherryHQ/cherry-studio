@@ -7,7 +7,7 @@
 
 import { randomUUID } from 'node:crypto'
 
-import type * as z from 'zod'
+import * as z from 'zod'
 
 import { application } from '@application'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
@@ -24,6 +24,7 @@ import { t } from '@main/i18n'
 import { type AgentConfigToolKind, getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import type {
   AgentConfigChangePreview,
+  AgentConfigPreviewFailureCode,
   AgentConfigToolOutput,
   AssistantCreateToolOutput
 } from '@shared/ai/agentConfigToolOutput'
@@ -63,6 +64,15 @@ import { createAgent } from './createAgent'
 
 const logger = loggerService.withContext('AgentConfigTool')
 
+class ConfigPreviewError extends Error {
+  constructor(
+    readonly code: AgentConfigPreviewFailureCode,
+    message: string
+  ) {
+    super(message)
+  }
+}
+
 /** Every create entry point builds the runtime the create wizard defaults to. */
 const NEW_AGENT_TYPE: AgentType = 'pi-durable'
 const SUMMARY_TEXT_MAX_LENGTH = 60
@@ -82,11 +92,14 @@ function assertKnownIds(kind: string, ids: readonly string[], catalog: readonly 
   if (unknown.length === 0) return
   const available =
     catalog.map((item) => (item.name === item.id ? item.id : `${item.id} (${item.name})`)).join(', ') || 'none'
-  throw new Error(`Unknown ${kind} ID: ${unknown.join(', ')}. Installed ${kind}s: ${available}.`)
+  throw new ConfigPreviewError(
+    'invalid_request',
+    `Unknown ${kind} ID: ${unknown.join(', ')}. Installed ${kind}s: ${available}.`
+  )
 }
 
 function requireCapability(supported: boolean, field: string, agentType: AgentType): void {
-  if (!supported) throw new Error(`'${field}' is not supported by ${agentType} Agents.`)
+  if (!supported) throw new ConfigPreviewError('invalid_request', `'${field}' is not supported by ${agentType} Agents.`)
 }
 
 /** What the model has to drive: an Agent runtime, or a chat Assistant. */
@@ -100,7 +113,8 @@ function isModelUsableFor(target: ModelTarget, provider: Provider, model: Model)
 
 function resolveModel(raw: string, target: ModelTarget): UniqueModelId {
   const parsed = UniqueModelIdSchema.safeParse(raw.trim())
-  if (!parsed.success) throw new Error(`'model' must be in the form "providerId::modelId" (got "${raw}").`)
+  if (!parsed.success)
+    throw new ConfigPreviewError('invalid_request', `'model' must be in the form "providerId::modelId" (got "${raw}").`)
   const { providerId, modelId } = parseUniqueModelId(parsed.data)
   let model: ReturnType<typeof modelService.getByKey>
   let provider: ReturnType<typeof providerService.getByProviderId>
@@ -109,13 +123,15 @@ function resolveModel(raw: string, target: ModelTarget): UniqueModelId {
     provider = providerService.getByProviderId(providerId)
   } catch (error) {
     if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
-      throw new Error(`Model is not configured in Cherry Studio: ${parsed.data}`)
+      throw new ConfigPreviewError('invalid_request', `Model is not configured in Cherry Studio: ${parsed.data}`)
     }
     throw error
   }
-  if (!model.isEnabled || !provider.isEnabled) throw new Error(`Model is disabled in Cherry Studio: ${parsed.data}`)
+  if (!model.isEnabled || !provider.isEnabled)
+    throw new ConfigPreviewError('invalid_request', `Model is disabled in Cherry Studio: ${parsed.data}`)
   if (!isModelUsableFor(target, provider, model)) {
-    throw new Error(
+    throw new ConfigPreviewError(
+      'invalid_request',
       `Model ${parsed.data} cannot run ${target === 'assistant' ? 'an Assistant' : `a ${target} Agent`}. Choose another model.`
     )
   }
@@ -133,13 +149,15 @@ function tryResolveModel(raw: string | null | undefined, target: ModelTarget): U
 
 function resolvePermissionMode(mode: AgentPermissionMode, agentType: AgentType): AgentPermissionMode {
   if (mode === 'bypassPermissions') {
-    throw new Error(
+    throw new ConfigPreviewError(
+      'forbidden_permission_mode',
       'bypassPermissions (Full Access) cannot be set from a conversation. The user can choose it in the Agent settings.'
     )
   }
   const allowed = AGENT_RUNTIME_CAPABILITIES[agentType].permissionModes.filter((m) => m !== 'bypassPermissions')
   if (!allowed.includes(mode)) {
-    throw new Error(
+    throw new ConfigPreviewError(
+      'invalid_request',
       `Permission mode '${mode}' is not available for ${agentType} Agents. Use one of: ${allowed.join(', ')}.`
     )
   }
@@ -177,7 +195,10 @@ function parseLanguage(raw: string): AssistantReplyLanguage {
   if (value === 'inherit' || value === 'off') return { mode: value }
   const parsed = AgentLanguageSchema.safeParse(value)
   if (!parsed.success) {
-    throw new Error(`'language' must be "inherit", "off", or a single-line label of up to 50 characters.`)
+    throw new ConfigPreviewError(
+      'invalid_request',
+      `'language' must be "inherit", "off", or a single-line label of up to 50 characters.`
+    )
   }
   return { mode: 'custom', language: parsed.data }
 }
@@ -197,7 +218,8 @@ function applySettingsInput(
   if (input.instructions !== undefined) patch.instructions = input.instructions.trim()
   if (input.emoji !== undefined) {
     const emoji = toAvatarEmoji(input.emoji)
-    if (!emoji && !creating) throw new Error(`'emoji' must be a single emoji (got "${input.emoji}").`)
+    if (!emoji && !creating)
+      throw new ConfigPreviewError('invalid_request', `'emoji' must be a single emoji (got "${input.emoji}").`)
     patch.avatar = emoji ?? DEFAULT_AGENT_CREATE_AVATAR
   }
   if (input.model !== undefined) patch.model = resolveModel(input.model, agentType)
@@ -553,7 +575,11 @@ function toOutput(agent: AgentEntity, summary: string[]): AgentConfigToolOutput 
 function resolveDefaultModel(fallbackModel: string | undefined, target: ModelTarget): UniqueModelId {
   const preferred = application.get('PreferenceService').get('chat.default_model_id')
   const model = tryResolveModel(preferred, target) ?? tryResolveModel(fallbackModel, target)
-  if (!model) throw new Error("Neither the default model nor this Agent's model can be used. Pass 'model' explicitly.")
+  if (!model)
+    throw new ConfigPreviewError(
+      'invalid_request',
+      "Neither the default model nor this Agent's model can be used. Pass 'model' explicitly."
+    )
   return model
 }
 
@@ -703,9 +729,10 @@ function callerModel(sessionId: string, serverPart: string): string | undefined 
 
 function planAgentUpdate(agentId: string, input: SettingsInput, { self }: { self: boolean }) {
   const agent = agentService.getAgent(agentId)
-  if (!agent) throw new Error(`Agent not found: ${agentId}`)
+  if (!agent) throw new ConfigPreviewError('invalid_request', `Agent not found: ${agentId}`)
   if (isProtectedBuiltinAgentRole(agent.configuration?.builtin_role)) {
-    throw new Error(
+    throw new ConfigPreviewError(
+      'protected_builtin_agent',
       self
         ? 'Built-in Agents cannot change these settings from a conversation. Only the status, rename, channel and bootstrap config actions are available.'
         : `"${agent.name}" is a built-in Agent and cannot be changed with this tool.`
@@ -720,7 +747,8 @@ function planAgentUpdate(agentId: string, input: SettingsInput, { self }: { self
   const baseline = agent.avatarFileId ? { ...loaded, avatar: t('agent.config_tool.value.uploaded_image') } : loaded
   const next = applySettingsInput(baseline, input, agent.type, { creating: false })
   const diff = diffAgentUpdate(baseline, next)
-  if (!diff) throw new Error('Nothing to change: every given value matches the current setting.')
+  if (!diff)
+    throw new ConfigPreviewError('no_changes', 'Nothing to change: every given value matches the current setting.')
   const effort = planReasoningEffort(agent, baseline, next)
   return {
     agentId,
@@ -761,14 +789,15 @@ const STALE_APPROVAL_REASON =
 export function previewAgentConfigChange(approvalId: string): AgentConfigChangePreview {
   for (const id of shownPlans.keys()) if (!toolApprovalRegistry.peek(id)) shownPlans.delete(id)
   const call = toolApprovalRegistry.peekCall(approvalId)
-  const name = call && parseFunctionCallToolName(call.toolName)
+  if (!call) return { ok: false, code: 'approval_unavailable' }
+  const name = parseFunctionCallToolName(call.toolName)
   const kind = name && getAgentConfigToolKind(name.serverPart, name.toolPart)
-  if (!call || !name || !kind) return { ok: false }
+  if (!name || !kind) return { ok: false, code: 'invalid_request' }
   const existing = shownPlans.get(approvalId)
   if (existing?.originalInput === call.originalInput && existing.plan.kind === kind) return existing.plan.preview
 
   try {
-    if (Object.hasOwn(call.originalInput, 'cherryApprovalExecution')) return { ok: false }
+    if (Object.hasOwn(call.originalInput, 'cherryApprovalExecution')) return { ok: false, code: 'invalid_request' }
     let prepared: ConfigPlan
     if (kind === 'create_agent') {
       const input = CreateAgentToolInputSchema.parse(call.originalInput)
@@ -813,7 +842,7 @@ export function previewAgentConfigChange(approvalId: string): AgentConfigChangeP
             ...SelfUpdateToolInputSchema.parse(call.originalInput)
           }
         : UpdateAgentToolInputSchema.parse(call.originalInput)
-      if (!agentId) throw new Error(`Session has no Agent: ${call.sessionId}`)
+      if (!agentId) throw new ConfigPreviewError('invalid_request', `Session has no Agent: ${call.sessionId}`)
       const data = planAgentUpdate(agentId, settings, { self })
       const { summary, details } = data
       prepared = { kind, data, preview: { ok: true, summary, ...(details.length ? { details } : {}) } }
@@ -821,8 +850,12 @@ export function previewAgentConfigChange(approvalId: string): AgentConfigChangeP
     shownPlans.set(approvalId, { originalInput: call.originalInput, plan: prepared })
     return prepared.preview
   } catch (error) {
+    if (error instanceof ConfigPreviewError) return { ok: false, code: error.code }
+    if (error instanceof z.ZodError || (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND)) {
+      return { ok: false, code: 'invalid_request' }
+    }
     logger.warn('Agent config preview failed', { approvalId, error })
-    return { ok: false }
+    return { ok: false, code: 'preview_failed' }
   }
 }
 

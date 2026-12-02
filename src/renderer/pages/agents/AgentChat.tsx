@@ -82,7 +82,6 @@ function AgentPermissionRequestComposer(props: PermissionRequestComposerProps) {
   return (
     <PermissionRequestComposer
       {...props}
-      requiresAgentConfigPreview
       onOpenSource={
         canOpenAgentToolFlow
           ? (source) => openAgentToolFlow({ toolCallId: source.toolCallId, title: source.title })

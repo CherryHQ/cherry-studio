@@ -1,8 +1,8 @@
+import type { TFunction } from 'i18next'
 import { ArrowUpRight, ChevronDown, Loader2, ShieldCheck, TriangleAlert } from 'lucide-react'
-import { type ComponentType, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { type ComponentType, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useHotkeys } from 'react-hotkeys-hook'
 import { useTranslation } from 'react-i18next'
-import useSWRImmutable from 'swr/immutable'
 
 import { ScrollArea } from '@cherrystudio/ui'
 import { Button, Kbd, Textarea } from '@cherrystudio/ui'
@@ -181,7 +181,6 @@ export type PermissionRequestComposerProps = {
   onRespond: (input: MessageToolApprovalInput) => void | Promise<void>
   className?: string
   agentName?: string
-  requiresAgentConfigPreview?: boolean
   onOpenSource?: (source: NonNullable<PermissionRequestComposerRequest['source']>) => void
 }
 
@@ -301,18 +300,21 @@ function BuiltinPermissionToolDisclosure({
   )
 }
 
-type ConfigPreviewProps = { data?: ConfigPreview; failed: boolean }
+type ConfigPreviewState = {
+  approvalId: string
+  status: 'loading' | 'ready' | 'failed'
+  data?: ConfigPreview
+}
 
-function McpPermissionPreview({
-  toolResponse,
-  configPreview
-}: {
-  toolResponse: McpToolResponse
-  configPreview: ConfigPreviewProps | null
-}) {
-  const { t } = useTranslation()
-  const args = normalizeArgs(stripLocalPermissionEnvelope(toolResponse.arguments) as ToolResponseLike['arguments'])
-  const argsPreview = args ? (
+type ConfigPreviewProps = Omit<ConfigPreviewState, 'approvalId'> & {
+  statusId: string
+  isSubmitting: boolean
+  onRetry: () => void
+}
+
+function renderArgsPreview(rawArgs: ToolResponseLike['arguments'], t: TFunction) {
+  const args = normalizeArgs(stripLocalPermissionEnvelope(rawArgs) as ToolResponseLike['arguments'])
+  return args ? (
     <ScrollArea
       viewportProps={{ className: 'overflow-x-hidden', 'data-testid': 'permission-mcp-args-scroll' }}
       className="max-h-60">
@@ -321,18 +323,14 @@ function McpPermissionPreview({
   ) : (
     <div className="py-2 text-muted-foreground text-xs">{t('message.tools.noData')}</div>
   )
+}
 
+function McpPermissionPreview({ toolResponse }: { toolResponse: McpToolResponse }) {
+  const { t } = useTranslation()
   return (
     <div className="px-3 py-2">
-      {/* The card title already names an Agent config call, so its preview skips the raw tool name. */}
-      {configPreview ? (
-        <AgentConfigChangePreview {...configPreview} args={argsPreview} />
-      ) : (
-        <>
-          <PermissionPreviewHeader toolName={toolResponse.tool.name} description={toolResponse.tool.description} />
-          {argsPreview}
-        </>
-      )}
+      <PermissionPreviewHeader toolName={toolResponse.tool.name} description={toolResponse.tool.description} />
+      {renderArgsPreview(toolResponse.arguments, t)}
     </div>
   )
 }
@@ -346,6 +344,13 @@ function PermissionPreview({
 }) {
   const { t } = useTranslation()
   const args = toolResponse.arguments
+  if (configPreview) {
+    return (
+      <div className="px-3 py-2">
+        <AgentConfigChangePreview {...configPreview} args={renderArgsPreview(args, t)} />
+      </div>
+    )
+  }
   const command =
     args && typeof args === 'object' && 'command' in args && typeof args.command === 'string' ? args.command : undefined
   if (
@@ -364,7 +369,7 @@ function PermissionPreview({
     )
   }
   if (isMcpToolResponse(toolResponse)) {
-    return <McpPermissionPreview toolResponse={toolResponse} configPreview={configPreview} />
+    return <McpPermissionPreview toolResponse={toolResponse} />
   }
 
   return <BuiltinPermissionPreview toolResponse={toolResponse} />
@@ -428,7 +433,6 @@ export default function PermissionRequestComposer({
   className,
   keyboardShortcuts = true,
   agentName,
-  requiresAgentConfigPreview = false,
   onOpenSource
 }: PermissionRequestComposerProps) {
   const { t } = useTranslation()
@@ -456,8 +460,9 @@ export default function PermissionRequestComposer({
   const rejectionReason = rejectionDraft.approvalId === request.approvalId ? rejectionDraft.value : ''
   // A typed reason means the user is denying — Enter must not approve behind their back.
   const hasRejectionReason = rejectionReason.trim().length > 0
-  const parsedOptions = LocalPermissionOptionsSchema.safeParse(request.toolResponse.arguments)
-  const localOptions = parsedOptions.success ? parsedOptions.data.localPermissionOptions : undefined
+  const configKind = getAgentConfigToolKind(request.toolResponse)
+  const parsedOptions = configKind ? null : LocalPermissionOptionsSchema.safeParse(request.toolResponse.arguments)
+  const localOptions = parsedOptions?.success ? parsedOptions.data.localPermissionOptions : undefined
   const optionWarnings = localOptions
     ? [...new Set(localOptions.flatMap((option) => (option.warning?.trim() ? [option.warning.trim()] : [])))]
     : []
@@ -494,12 +499,37 @@ export default function PermissionRequestComposer({
         (option) => resolvedLocalOptions!.find((entry) => entry.option === option)!
       )
     : undefined
-  const configKind = getAgentConfigToolKind(request.toolResponse)
-  const { data: configPreview, error: configPreviewError } = useSWRImmutable(
-    configKind ? ['ai.agent.preview_config_change', request.approvalId] : null,
-    ([, approvalId]) => ipcApi.request('ai.agent.preview_config_change', { approvalId })
-  )
-  const cannotApprove = isSubmitting || (requiresAgentConfigPreview && !!configKind && !configPreview?.ok)
+  const [previewState, setPreviewState] = useState<ConfigPreviewState | null>(null)
+  const [retryCount, setRetryCount] = useState(0)
+  useEffect(() => {
+    if (!configKind) return
+    const approvalId = request.approvalId
+    let active = true
+    setPreviewState({ approvalId, status: 'loading' })
+    void ipcApi
+      .request('ai.agent.preview_config_change', { approvalId })
+      .then((data) => {
+        if (active) setPreviewState({ approvalId, status: data.ok ? 'ready' : 'failed', data })
+      })
+      .catch((error) => {
+        if (!active) return
+        logger.warn('Agent config preview request failed', { approvalId, error })
+        setPreviewState({ approvalId, status: 'failed' })
+      })
+    return () => {
+      active = false
+    }
+  }, [configKind, request.approvalId, retryCount])
+
+  const activePreview = configKind && previewState?.approvalId === request.approvalId ? previewState : undefined
+  const configPreviewStatus = activePreview?.status ?? 'loading'
+  const configPreviewReady = configPreviewStatus === 'ready' && activePreview?.data?.ok === true
+  const previewBlocked = Boolean(configKind) && !configPreviewReady
+  const cannotApprove = isSubmitting || previewBlocked
+  const configPreviewStatusId = useId()
+  const retryConfigPreview = useCallback(() => {
+    if (!isSubmitting) setRetryCount((count) => count + 1)
+  }, [isSubmitting])
   // The preview already shows the description, so an Agent config call needs no subtitle.
   const subtitle = configKind ? null : getPermissionRequestSubtitle(request)
 
@@ -688,7 +718,17 @@ export default function PermissionRequestComposer({
         <div className="mt-2 overflow-hidden rounded-[12px] bg-muted dark:bg-muted/30" data-testid="permission-preview">
           <PermissionPreview
             toolResponse={request.toolResponse}
-            configPreview={configKind ? { data: configPreview, failed: Boolean(configPreviewError) } : null}
+            configPreview={
+              configKind
+                ? {
+                    status: configPreviewStatus,
+                    data: activePreview?.data,
+                    statusId: configPreviewStatusId,
+                    isSubmitting,
+                    onRetry: retryConfigPreview
+                  }
+                : null
+            }
           />
         </div>
 
@@ -810,11 +850,16 @@ export default function PermissionRequestComposer({
                   </Kbd>
                 )}
               </Button>
-              <Button type="button" variant="emphasis" disabled={cannotApprove} onClick={() => void approve()}>
+              <Button
+                type="button"
+                variant="emphasis"
+                disabled={cannotApprove}
+                aria-describedby={previewBlocked ? configPreviewStatusId : undefined}
+                onClick={() => void approve()}>
                 {t(
                   request.commandPolicy ? 'agent.toolPermission.button.allowOnce' : 'agent.toolPermission.button.allow'
                 )}
-                {!hasRejectionReason && keyboardShortcuts && (
+                {!hasRejectionReason && !cannotApprove && keyboardShortcuts && (
                   <Kbd aria-hidden="true" className="bg-current/10 text-current">
                     Enter
                   </Kbd>
