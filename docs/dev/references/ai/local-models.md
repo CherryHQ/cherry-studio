@@ -393,20 +393,11 @@ are long:
 - The context grows to 64k tokens. A prompt that still does not fit fails as a non-retryable
   `400`, so retry layers and agents stop instead of resending it.
 
-The catalog ships Qwen3.5 4B and 9B (Q4_K_M). Each chat bundle records `memoryBytes`: what the
-weights plus context need at its full context and at 8k, estimated once with node-llama-cpp's
-`GgufInsights` (`configurationResolver.resolveAndScoreConfig({ targetContextSize })`) for the
-pinned file on Metal, so it must be re-measured when the weights change. `list` compares it with
-`os.totalmem()` (`capabilities/llm/memoryFit.ts`). Memory is shared with the GPU and the rest of
-the system, so a model is **recommended** when its full context fits in half of memory, and
-**runnable** when an 8k context fits in about two thirds (llama.cpp then shrinks the context to
-what fits); otherwise it is **not recommended**. The fit says nothing about speed or answer
-quality.
+The catalog estimates the Qwen3.5 4B and 9B Metal memory requirements at 64k and 8k context from the pinned weights. The main process compares these estimates with available unified memory when listing models. A full-context tool-loop trial on matching hardware makes a model eligible for **Usable**. **Recommended** additionally requires at least 20% headroom, a median resident-model time to first token of at most five seconds and generation of at least ten tokens per second. A machine with insufficient memory even for the smaller context is **Incompatible**. Missing device or performance evidence leaves the fit **Unverified**.
 
-| Model | Full 64k context | 8k context | 8 GB | 16 GB | 24 GB+ |
-|---|---|---|---|---|---|
-| 4B | 5.8 GB | 3.8 GB | runnable | recommended | recommended |
-| 9B | 8.5 GB | 6.6 GB | not recommended | runnable | recommended |
+The 4B trial reported in [#21882](https://github.com/CherryHQ/cherry-studio/pull/21882) covers an Apple M5 with 24 GiB. Its reported agent prompt was about 35k tokens. The 8k estimate provides a lower bound on memory consumption. Suitability for shorter agent tasks requires a separate trial.
+
+Settings shows one localized use case per model and the rating as an icon and text. The remaining download size includes missing weights and the missing shared runtime when their sizes are known. Choosing a ready chat model opens the agent creation wizard with the local model selected.
 
 The AI SDK side is the `local-llm` provider (`provider/custom/localLlm`), separate from
 `local-embedding`. The seeder creates its provider row and one model row per chat bundle, with

@@ -27,6 +27,7 @@ export function useLocalModel(id: LocalModelBundleId) {
     hintCode: snapshot?.hintCode ?? null,
     isStatusResolved: snapshot !== undefined,
     percent: snapshot?.percent ?? 0,
+    remainingDownloadBytes: snapshot?.remainingDownloadBytes,
     download,
     cancel,
     remove

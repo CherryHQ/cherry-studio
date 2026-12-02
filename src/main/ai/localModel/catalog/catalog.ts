@@ -214,6 +214,7 @@ export const SHARED_ARTIFACTS = {
     platforms: {
       'darwin-arm64': {
         packageName: '@node-llama-cpp/mac-arm64-metal',
+        downloadBytes: 4_943_227,
         tarballSha256: '6315f36a1af49e83a7535cdccffe2e633b70119e3ab96871853849efc9be9a93',
         tarballPrefix: 'package/bins/mac-arm64-metal/',
         installSubdir: '3.22.1/mac-arm64-metal',
@@ -646,6 +647,8 @@ export const LOCAL_MODEL_BUNDLES = {
         maxContextSize: 65_536,
         // Thinking-mode general settings from the Qwen3.5 model card.
         sampling: { temperature: 1, topP: 0.95, topK: 20, presencePenalty: 1.5 },
+        // #21882 verifies the agent tool loop on an M5 Mac with 24 GiB.
+        agentTrial: { cpu: 'Apple M5', memoryBytes: 24 * 1024 ** 3, engineVersion: '3.22.1', backend: 'metal' },
         memoryBytes: { maxContext: 6_187_757_632, minContext: 4_129_402_944 }
       }
     },

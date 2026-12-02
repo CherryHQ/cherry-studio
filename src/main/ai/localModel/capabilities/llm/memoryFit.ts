@@ -2,16 +2,34 @@ import type { LocalChatModelFit } from '@shared/data/presets/localModel'
 
 import type { ChatModelRuntime } from '../../catalog/types'
 
-// macOS shares memory between the CPU and GPU, so the system and other apps keep the rest.
-const RECOMMENDED_SHARE = 0.5
-const RUNNABLE_SHARE = 0.65
+export interface ChatModelHost {
+  availableBytes: number
+  totalBytes: number
+  cpu: string
+  backend: 'metal' | 'cpu' | 'cuda' | 'vulkan'
+  engineVersion: string
+}
 
-/**
- * Recommended when the model fits its full context in half of memory; runnable when it fits
- * an 8k context in about two thirds, where llama.cpp shrinks the context to what fits.
- */
-export function chatModelMemoryFit(runtime: ChatModelRuntime, totalMemoryBytes: number): LocalChatModelFit {
-  if (runtime.memoryBytes.maxContext <= totalMemoryBytes * RECOMMENDED_SHARE) return 'recommended'
-  if (runtime.memoryBytes.minContext <= totalMemoryBytes * RUNNABLE_SHARE) return 'runnable'
-  return 'not_recommended'
+/** Metal estimates cover a single unified memory pool. Other backends need their own measurements. */
+export function chatModelMemoryFit(runtime: ChatModelRuntime, host: ChatModelHost): LocalChatModelFit {
+  const memory = runtime.memoryBytes
+  if (host.backend !== 'metal' || !memory || !(host.availableBytes > 0)) return 'unverified'
+  if (memory.minContext >= host.availableBytes) return 'not_recommended'
+  const trial = runtime.agentTrial
+  if (
+    !trial ||
+    trial.cpu !== host.cpu ||
+    trial.memoryBytes !== host.totalBytes ||
+    trial.engineVersion !== host.engineVersion ||
+    trial.backend !== host.backend ||
+    memory.maxContext >= host.availableBytes
+  )
+    return 'unverified'
+
+  const responsive =
+    trial.medianFirstTokenMs !== undefined &&
+    trial.medianFirstTokenMs <= 5000 &&
+    trial.medianTokensPerSecond !== undefined &&
+    trial.medianTokensPerSecond >= 10
+  return responsive && memory.maxContext <= host.availableBytes * 0.8 ? 'recommended' : 'runnable'
 }

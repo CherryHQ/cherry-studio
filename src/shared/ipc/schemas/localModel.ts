@@ -41,7 +41,7 @@ export const localModelRequestSchemas = {
           id: z.enum(LOCAL_MODEL_BUNDLE_IDS),
           capability: z.enum(LOCAL_MODEL_CAPABILITIES),
           memory: z
-            .object({ bytes: z.number(), contextSize: z.number(), fit: z.enum(LOCAL_CHAT_MODEL_FITS) })
+            .object({ bytes: z.number().optional(), contextSize: z.number(), fit: z.enum(LOCAL_CHAT_MODEL_FITS) })
             .optional()
         })
       )

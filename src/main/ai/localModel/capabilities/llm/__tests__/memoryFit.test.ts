@@ -1,27 +1,36 @@
 import { describe, expect, it } from 'vitest'
 
 import { getModelBundle } from '../../../catalog/catalog'
-import { chatModelMemoryFit } from '../memoryFit'
+import { type ChatModelHost, chatModelMemoryFit } from '../memoryFit'
 
-const GB = 1024 ** 3
-
-function fit(id: 'qwen3.5-4b-q4_k_m' | 'qwen3.5-9b-q4_k_m', memoryGb: number) {
-  return chatModelMemoryFit(getModelBundle(id).runtime!.chat!, memoryGb * GB)
+const runtime = getModelBundle('qwen3.5-4b-q4_k_m').runtime!.chat!
+const host: ChatModelHost = {
+  backend: 'metal',
+  cpu: 'Apple M5',
+  engineVersion: '3.22.1',
+  totalBytes: 24 * 1024 ** 3,
+  availableBytes: 12 * 1024 ** 3
 }
 
 describe('chatModelMemoryFit', () => {
-  it('only lets an 8 GB Mac run the 4B model, with a reduced context', () => {
-    expect(fit('qwen3.5-4b-q4_k_m', 8)).toBe('runnable')
-    expect(fit('qwen3.5-9b-q4_k_m', 8)).toBe('not_recommended')
+  it('distinguishes insufficient memory from unknown capacity or unmatched tool-loop evidence', () => {
+    expect(chatModelMemoryFit(runtime, { ...host, availableBytes: runtime.memoryBytes!.minContext })).toBe(
+      'not_recommended'
+    )
+    expect(chatModelMemoryFit(runtime, { ...host, availableBytes: 0 })).toBe('unverified')
+    expect(chatModelMemoryFit(runtime, { ...host, backend: 'cuda' })).toBe('unverified')
+    expect(chatModelMemoryFit(runtime, { ...host, cpu: 'Apple M1' })).toBe('unverified')
   })
 
-  it('recommends the 4B model on a 16 GB Mac and lets it run the 9B one', () => {
-    expect(fit('qwen3.5-4b-q4_k_m', 16)).toBe('recommended')
-    expect(fit('qwen3.5-9b-q4_k_m', 16)).toBe('runnable')
-  })
-
-  it('recommends both models from 24 GB up', () => {
-    expect(fit('qwen3.5-4b-q4_k_m', 24)).toBe('recommended')
-    expect(fit('qwen3.5-9b-q4_k_m', 24)).toBe('recommended')
+  it('requires matching interactive timings as well as a successful tool loop to recommend', () => {
+    expect(chatModelMemoryFit(runtime, host)).toBe('runnable')
+    const measured = {
+      ...runtime,
+      agentTrial: { ...runtime.agentTrial!, medianFirstTokenMs: 4800, medianTokensPerSecond: 12 }
+    }
+    expect(chatModelMemoryFit(measured, host)).toBe('recommended')
+    expect(chatModelMemoryFit(measured, { ...host, availableBytes: runtime.memoryBytes!.maxContext + 1 })).toBe(
+      'runnable'
+    )
   })
 })

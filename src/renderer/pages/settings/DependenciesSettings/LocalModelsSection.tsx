@@ -1,5 +1,20 @@
 import { useNavigate } from '@tanstack/react-router'
-import { Boxes, Download, MessageSquareText, RefreshCw, ScanText, Mic, Volume2, Trash2, X } from 'lucide-react'
+import {
+  type LucideIcon,
+  CircleHelp,
+  CircleAlert,
+  Minus,
+  ThumbsUp,
+  Boxes,
+  Download,
+  MessageSquareText,
+  RefreshCw,
+  ScanText,
+  Mic,
+  Volume2,
+  Trash2,
+  X
+} from 'lucide-react'
 import type { FC, ReactNode } from 'react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -13,6 +28,7 @@ import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
+import { formatFileSize } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import {
@@ -37,18 +53,26 @@ const GROUP_TITLE_KEYS = {
 
 const FIT_BADGES = {
   recommended: {
+    Icon: ThumbsUp,
     labelKey: 'settings.dependencies.localModels.fit.recommended',
     className: 'border-success-border bg-success-subtle text-success-subtle-foreground'
   },
   runnable: {
+    Icon: Minus,
     labelKey: 'settings.dependencies.localModels.fit.runnable',
     className: 'border-warning-border bg-warning-subtle text-warning-subtle-foreground'
   },
+  unverified: {
+    Icon: CircleHelp,
+    labelKey: 'settings.dependencies.localModels.fit.unverified',
+    className: 'text-muted-foreground'
+  },
   not_recommended: {
+    Icon: CircleAlert,
     labelKey: 'settings.dependencies.localModels.fit.not_recommended',
     className: 'border-error-border bg-error-subtle text-error-subtle-foreground'
   }
-} as const satisfies Record<LocalChatModelFit, { labelKey: string; className: string }>
+} as const satisfies Record<LocalChatModelFit, { Icon: LucideIcon; labelKey: string; className: string }>
 
 const CARD_NOTICE_KEYS = {
   modelUnavailable: 'settings.dependencies.localModels.notice.modelUnavailable',
@@ -96,14 +120,19 @@ const MODEL_CARDS = {
   'qwen3.5-4b-q4_k_m': {
     icon: <MessageSquareText className="size-5" />,
     nameKey: 'settings.dependencies.localModels.chat.qwen3_5_4b',
+    summaryKey: 'settings.dependencies.localModels.summary.qwen3.5-4b-q4_k_m',
     sources: ['unsloth/Qwen3.5-4B-GGUF']
   },
   'qwen3.5-9b-q4_k_m': {
     icon: <MessageSquareText className="size-5" />,
     nameKey: 'settings.dependencies.localModels.chat.qwen3_5_9b',
+    summaryKey: 'settings.dependencies.localModels.summary.qwen3.5-9b-q4_k_m',
     sources: ['unsloth/Qwen3.5-9B-GGUF']
   }
-} as const satisfies Record<LocalModelBundleId, { icon: ReactNode; nameKey: string; sources: readonly string[] }>
+} as const satisfies Record<
+  LocalModelBundleId,
+  { icon: ReactNode; nameKey: string; summaryKey?: string; sources: readonly string[] }
+>
 
 /**
  * Settings-specific notice state layered over the shared local-model lifecycle.
@@ -186,24 +215,24 @@ interface ModelCardProps extends ListedModel {
 
 const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange, onCreateAgent }) => {
   const { t } = useTranslation()
-  const { status, percent, notice, download, cancel, remove } = useLocalModelCard(
+  const { status, percent, remainingDownloadBytes, notice, download, cancel, remove } = useLocalModelCard(
     id,
     capability === 'llm' ? onCreateAgent : undefined
   )
-  const { icon, nameKey, sources } = MODEL_CARDS[id]
+  const card = MODEL_CARDS[id]
+  const { icon, nameKey, sources } = card
   useEffect(() => {
     onStatusChange(id, status)
   }, [id, status, onStatusChange])
-  if (status === 'unsupported') return null
+  if (status === 'unsupported' && capability !== 'llm') return null
   const ready = status === 'ready'
   const downloading = status === 'downloading'
   const retrying = status === 'error'
-  const memoryText =
-    memory &&
-    t('settings.dependencies.localModels.memory', {
-      size: (memory.bytes / 1024 ** 3).toFixed(1),
-      context: memory.contextSize / 1024
-    })
+  const rating =
+    capability === 'llm'
+      ? FIT_BADGES[status === 'unsupported' ? 'not_recommended' : (memory?.fit ?? 'unverified')]
+      : null
+  const description = 'summaryKey' in card ? card.summaryKey : null
 
   return (
     <div
@@ -228,17 +257,19 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange,
               </Badge>
             )}
           </div>
-          {memory && (
-            <div className="mt-1 flex items-center gap-1.5 text-muted-foreground text-xs leading-5">
-              <Badge
-                variant="outline"
-                className={cn('px-1.5 py-0 text-[11px] leading-4', FIT_BADGES[memory.fit].className)}>
-                {t(FIT_BADGES[memory.fit].labelKey)}
-              </Badge>
-              <span className="truncate" title={memoryText}>
-                {memoryText}
-              </span>
-            </div>
+          {description && <p className="mt-1 text-xs text-muted-foreground">{t(description)}</p>}
+          {rating && (
+            <Badge variant="outline" className={cn('mt-1 gap-1', rating.className)}>
+              <rating.Icon className="size-3" aria-hidden="true" />
+              {t(rating.labelKey)}
+            </Badge>
+          )}
+          {!ready && remainingDownloadBytes !== undefined && remainingDownloadBytes > 0 && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t('settings.dependencies.localModels.remainingDownload', {
+                size: formatFileSize(remainingDownloadBytes)
+              })}
+            </p>
           )}
           <div className="mt-1 flex flex-col text-[11px] leading-4">
             {sources.map((source) => (
@@ -304,7 +335,12 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange,
                 {t('settings.dependencies.localModels.cancel')}
               </Button>
             ) : (
-              <Button variant="outline" size="sm" className="h-7 w-full gap-1 text-xs" onClick={() => void download()}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 w-full gap-1 text-xs"
+                disabled={status === 'unsupported' || (!ready && memory?.fit === 'not_recommended')}
+                onClick={() => void download()}>
                 {ready ? (
                   <MessageSquareText className="size-3.5" />
                 ) : retrying ? (
@@ -369,11 +405,14 @@ const LocalModelsSection: FC = () => {
     }
   }, [])
 
-  const unsupported = models.length > 0 && models.every((model) => statuses[model.id] === 'unsupported')
+  const unsupported =
+    models.length > 0 && models.every((model) => model.capability !== 'llm' && statuses[model.id] === 'unsupported')
   const groups = LOCAL_MODEL_CAPABILITIES.map((capability) => ({
     capability,
     models: models.filter((model) => model.capability === capability)
-  })).filter((group) => group.models.some((model) => statuses[model.id] !== 'unsupported'))
+  })).filter(
+    (group) => group.capability === 'llm' || group.models.some((model) => statuses[model.id] !== 'unsupported')
+  )
 
   return (
     <div className="min-w-0">
