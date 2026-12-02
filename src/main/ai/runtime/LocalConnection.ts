@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { isDeepStrictEqual } from 'node:util'
 
 import type { SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type { DynamicToolUIPart, FinishReason } from 'ai'
@@ -27,6 +26,7 @@ import {
   type LocalLaunchTarget
 } from '../agentSession/localContext'
 import { bindNativeInput } from '../agentSession/nativeSubmission'
+import { contextRuntimeBackendKey } from '../agentSession/threadOwnership'
 import type {
   AgentRuntimeConnection,
   AgentRuntimeEvent,
@@ -158,11 +158,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
   }
 
   claimLocalContext(inputId: string, resume = this.nativeThreadId): boolean {
-    if (
-      this.context &&
-      (!resume || this.context.nativeThreadId === resume) &&
-      isDeepStrictEqual(this.context.localModel, this.target.model)
-    ) {
+    if (this.context && (!resume || this.context.nativeThreadId === resume)) {
       return localBindingMatches(this.target, agentProviderService.getBinding(this.agentId), this.config.browserControl)
     }
     const context = localContext(this.sessionId, this.agentId, inputId, this.target, this.config.browserControl, resume)
@@ -170,6 +166,14 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     this.context = resume && !context.nativeThreadId ? bindLocalContext(context.id, resume) : context
     this.target = { ...this.target, kind: 'resume', context: this.context }
     return true
+  }
+
+  private confirmPendingAdmission() {
+    if (!this.context || !this.context.nativeThreadId) return
+    if (this.context.status === 'pending' || this.context.handoffStatus === 'pending') {
+      this.context = agentSessionContextService.confirmNativeAdmission(this.context.id)?.activated ?? this.context
+      this.target = { ...this.target, kind: 'resume', context: this.context }
+    }
   }
 
   protected begin(input: string | AgentRuntimeUserInput, resume = this.nativeThreadId) {
@@ -202,7 +206,10 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     const context = this.context
     if (!context) throw new Error('Local turn has no execution context')
     const id = runtimeId<'item'>(randomUUID())
-    const ref: ItemRef = { id, session: { id: runtimeId(context.id), backendId: runtimeId(context.backendId) } }
+    const ref: ItemRef = {
+      id,
+      session: { id: runtimeId(context.id), backendId: runtimeId(contextRuntimeBackendKey(context)) }
+    }
     this.events.push({
       type: 'message-projection',
       projection: {
@@ -237,6 +244,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
   }
   protected content(delta: string, type: 'text' | 'reasoning' = 'text', providerMetadata?: SharedV3ProviderMetadata) {
     if (!this.active || !delta) return
+    this.confirmPendingAdmission()
     if (this.contentPart?.type !== type) {
       this.endContent()
       this.contentPart = { type, part: this.source.nextPart++ }
@@ -253,6 +261,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     this.tools.clear()
     this.activeSource = undefined
     if (!publish) return
+    if (!error) this.confirmPendingAdmission()
     if (!error && finishReason !== 'cancelled' && this.unattendedDenial) error = new Error(this.unattendedDenial)
     if (error) this.events.push({ type: 'error', error })
     else {
@@ -270,6 +279,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     )
   }
   protected publishToolPart(value: DynamicToolUIPart, pendingInput?: unknown) {
+    this.confirmPendingAdmission()
     const previous = this.tools.get(value.toolCallId)
     const source = previous?.source ?? this.source
     const part = previous?.part ?? source.nextPart++

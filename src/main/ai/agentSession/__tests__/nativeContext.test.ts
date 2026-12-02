@@ -38,13 +38,11 @@ import {
   type PiDurableRuntimeOptions
 } from '@cherrystudio/agent-runtime-pi-durable'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentRuntimeBackendTable } from '@data/db/schemas/agentRuntimeBackend'
+import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { AgentSessionContextSeeder } from '@data/db/seeding/seeders/AgentSessionContextSeeder'
-import { SeedRunner } from '@data/db/seeding/SeedRunner'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
@@ -58,6 +56,7 @@ import {
   prepareDurableRoot
 } from '../durableNativeContext'
 import { applyNativeSubmissionResult, lookupNativeInput, prepareNativeSubmission } from '../nativeSubmission'
+import { contextRuntimeBackendKey } from '../threadOwnership'
 
 function confirmed<T>(result: OperationResult<T>): T {
   if (result.status !== 'confirmed') throw new Error(result.error.message)
@@ -65,7 +64,7 @@ function confirmed<T>(result: OperationResult<T>): T {
 }
 
 function loadPiSession(backendId: string, nativeId: string, cwd?: string): SessionManager {
-  if (contexts.backend(backendId).locator.kind !== 'pi') throw new Error('Backend is not Pi')
+  if (backendId !== 'pi') throw new Error('Backend is not Pi')
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(nativeId)) throw new Error('Invalid Pi session identity')
   const directory = application.getPath('feature.agents.pi.sessions')
   const files = readdirSync(directory).filter((file) => file.endsWith(`_${nativeId}.jsonl`))
@@ -90,13 +89,11 @@ async function openDurableBackend(backendId: string, harness: PiDurableRuntimeOp
 }
 
 function allocatePiBackend() {
-  return application
-    .get('DbService')
-    .withWriteTx((tx) => contexts.ensureBackendTx(tx, { version: 1, kind: 'pi' }, 'bound'))
+  return { id: 'pi' }
 }
 
 function openPiBackend(backendId: string, loadOptions: (thread: Thread) => Promise<PiSessionOptions>) {
-  if (contexts.backend(backendId).locator.kind !== 'pi') throw new Error('Backend is not Pi')
+  if (backendId !== 'pi') throw new Error('Backend is not Pi')
   return createPiRuntime({
     backendId: runtimeId(backendId),
     load: async (thread) => {
@@ -107,7 +104,7 @@ function openPiBackend(backendId: string, loadOptions: (thread: Thread) => Promi
 }
 
 async function createPiContext(sessionId: string, backendId: string, runtime: PiRuntime, options: PiSessionOptions) {
-  if (contexts.backend(backendId).locator.kind !== 'pi') throw new Error('Backend is not Pi')
+  if (backendId !== 'pi') throw new Error('Backend is not Pi')
   const intent = preparePiBranch(sessionId)
   const sessionManager = SessionManager.create(options.cwd, application.getPath('feature.agents.pi.sessions'), {
     id: intent.nativeThreadId!
@@ -124,7 +121,7 @@ async function createPiContext(sessionId: string, backendId: string, runtime: Pi
 function confirmPiContext(contextId: string) {
   const context = contexts.context(contextId)
   if (!context.nativeThreadId) throw new Error('Pi context has no native identity')
-  loadPiSession(context.backendId, context.nativeThreadId)
+  loadPiSession(contextRuntimeBackendKey(context), context.nativeThreadId)
   return contexts.bindContext(context.id, context.nativeThreadId)
 }
 
@@ -133,8 +130,11 @@ async function openNativeContext(
   runtime: PiRuntime | PiDurableRuntime
 ): Promise<OperationResult<ThreadHandle>> {
   const context = contexts.context(contextId)
-  if (context.bindingState !== 'bound' || !context.nativeThreadId) throw new Error('Native context is unbound')
-  return runtime.open({ backendId: runtimeId(context.backendId), id: runtimeId(context.nativeThreadId) })
+  if (context.status !== 'active' || !context.nativeThreadId) throw new Error('Native context is unbound')
+  return runtime.open({
+    backendId: runtimeId(contextRuntimeBackendKey(context)),
+    id: runtimeId(context.nativeThreadId)
+  })
 }
 
 // Exercise real adapters and native storage: receipt-only mocks cannot prove reattachment or deduplication.
@@ -218,7 +218,7 @@ describe('native context storage and reconciliation', () => {
     const options = { models, registry: createRegistry() }
     const runtime = confirmed(
       await createPiDurableRuntime({
-        backendId: runtimeId(intent.backendId),
+        backendId: runtimeId(intent.durableStoreId!),
         openStorage: async () => root.storage,
         harness: options
       })
@@ -229,22 +229,21 @@ describe('native context storage and reconciliation', () => {
       const context = result.status === 'confirmed' ? contexts.bindContext(intent.id, result.value.thread.id) : intent
       return { context, result }
     }
-    return { backend: contexts.backend(intent.backendId), runtime, options, faux, create }
+    return { backend: contexts.durableStore(intent.durableStoreId!), runtime, options, faux, create }
   }
 
   it('reserves one Durable branch without opening storage or permitting another harness to reuse it', () => {
     const intent = prepareDurableBranch(sessionId)
-    const backend = contexts.backend(intent.backendId)
-    if (backend.locator.kind !== 'pi-durable') throw new Error('Expected Durable backend')
+    const backend = contexts.durableStore(intent.durableStoreId!)
     expect(backend.state).toBe('creating')
-    expect(existsSync(application.getPath('feature.agents.durable.stores', backend.locator.fileName))).toBe(false)
+    expect(existsSync(application.getPath('feature.agents.durable.stores', backend.fileName))).toBe(false)
     expect(prepareDurableBranch(sessionId).id).toBe(intent.id)
     expect(() => preparePiBranch(sessionId)).toThrow('another runtime')
     expect(sessionContexts().map((context) => context.id)).toEqual([intent.id])
     expect(
       dbh.db
         .select()
-        .from(agentRuntimeBackendTable)
+        .from(agentDurableStoreTable)
         .all()
         .map((row) => row.id)
     ).toEqual([backend.id])
@@ -259,7 +258,7 @@ describe('native context storage and reconciliation', () => {
       const { createPiDurableRuntime } = await import('@cherrystudio/agent-runtime-pi-durable')
       const runtime = confirmed(
         await createPiDurableRuntime({
-          backendId: runtimeId(intent.backendId),
+          backendId: runtimeId(intent.durableStoreId!),
           openStorage: async () => root.storage,
           harness: { models: createModels(), registry: createRegistry() }
         })
@@ -272,13 +271,13 @@ describe('native context storage and reconciliation', () => {
           .set({ nativeThreadId: handle.thread.id })
           .where(eq(agentSessionContextTable.id, intent.id))
           .run()
-      expect(contexts.context(intent.id).bindingState).toBe('pending')
+      expect(contexts.context(intent.id).status).toBe('pending')
       await runtime.shutdown()
       const recovered = await prepareDurableRoot(intent.id)
       if ('status' in recovered) throw new Error(recovered.reason)
       try {
         expect(recovered.nativeId).toBe(handle.thread.id)
-        expect(contexts.context(intent.id)).toMatchObject({ nativeThreadId: handle.thread.id, bindingState: 'bound' })
+        expect(contexts.context(intent.id)).toMatchObject({ nativeThreadId: handle.thread.id, status: 'active' })
         expect((await recovered.storage.scanConversations({}, 100, undefined, BACKGROUND_CONTEXT)).items).toHaveLength(
           1
         )
@@ -292,8 +291,7 @@ describe('native context storage and reconciliation', () => {
     'retries a Durable %s initialization failure on the same branch',
     async (stage) => {
       const intent = prepareDurableBranch(sessionId)
-      const backend = contexts.backend(intent.backendId)
-      if (backend.locator.kind !== 'pi-durable') throw new Error('Expected Durable backend')
+      const backend = contexts.durableStore(intent.durableStoreId!)
       const failure = new Error('native initialization failed')
       const fault =
         stage === 'schema'
@@ -302,18 +300,18 @@ describe('native context storage and reconciliation', () => {
 
       await expect(prepareDurableRoot(intent.id)).rejects.toThrow(failure)
       fault.mockRestore()
-      expect(contexts.backend(backend.id).state).toBe('creating')
+      expect(contexts.durableStore(backend.id).state).toBe('creating')
       expect(prepareDurableBranch(sessionId).id).toBe(intent.id)
 
       const root = await prepareDurableRoot(intent.id)
       if ('status' in root) throw new Error(root.reason)
       try {
-        expect(contexts.backend(backend.id).state).toBe('bound')
+        expect(contexts.durableStore(backend.id).state).toBe('bound')
         expect((await root.storage.scanConversations({}, 10, undefined, BACKGROUND_CONTEXT)).items).toEqual([])
       } finally {
         await root.storage.close(BACKGROUND_CONTEXT)
       }
-      const reopened = await openDurableStorage(contexts.backend(backend.id))
+      const reopened = await openDurableStorage(contexts.durableStore(backend.id))
       await reopened.close(BACKGROUND_CONTEXT)
     }
   )
@@ -322,9 +320,8 @@ describe('native context storage and reconciliation', () => {
     'does not replace a %s store during Durable creation retry',
     async (kind) => {
       const intent = prepareDurableBranch(sessionId)
-      const backend = contexts.backend(intent.backendId)
-      if (backend.locator.kind !== 'pi-durable') throw new Error('Expected Durable backend')
-      const path = application.getPath('feature.agents.durable.stores', backend.locator.fileName)
+      const backend = contexts.durableStore(intent.durableStoreId!)
+      const path = application.getPath('feature.agents.durable.stores', backend.fileName)
       mkdirSync(application.getPath('feature.agents.durable.stores'), { recursive: true })
       if (kind === 'empty') writeFileSync(path, '')
       else if (kind === 'unmarked') {
@@ -332,14 +329,13 @@ describe('native context storage and reconciliation', () => {
         await storage.close(BACKGROUND_CONTEXT)
       } else {
         const other = await createDurableBackend()
-        if (other.locator.kind !== 'pi-durable') throw new Error('Expected Durable backend')
-        copyFileSync(application.getPath('feature.agents.durable.stores', other.locator.fileName), path)
+        copyFileSync(application.getPath('feature.agents.durable.stores', other.fileName), path)
       }
       const before = readFileSync(path)
       await expect(prepareDurableRoot(intent.id)).rejects.toThrow()
       expect(readFileSync(path)).toEqual(before)
-      expect(contexts.backend(backend.id).state).toBe('creating')
-      expect(contexts.context(intent.id).bindingState).toBe('pending')
+      expect(contexts.durableStore(backend.id).state).toBe('creating')
+      expect(contexts.context(intent.id).status).toBe('pending')
     }
   )
 
@@ -393,8 +389,7 @@ describe('native context storage and reconciliation', () => {
     expect(() => loadPiSession(backend.id, manager.getSessionId())).toThrow('ambiguous')
   })
 
-  it('confirms seeded identities separately and retries missing files after seeding is complete', async () => {
-    const { backend } = await pi()
+  it('confirms pending identities separately and retries missing files after creation is complete', () => {
     const agentId = uuid()
     dbh.db.insert(agentTable).values({ id: agentId, type: 'pi', name: 'Pi', instructions: '', orderKey: 'a0' }).run()
     dbh.db.update(agentSessionTable).set({ agentId }).where(eq(agentSessionTable.id, sessionId)).run()
@@ -402,28 +397,38 @@ describe('native context storage and reconciliation', () => {
     manager.appendMessage(fauxAssistantMessage('old native answer'))
     const first = message('old visible question')
     const second = message('pending delivery')
+    const availableCtx = contexts.reserveBranchTx(dbh.db, {
+      sessionId,
+      runtimeKind: 'pi',
+      nativeThreadId: manager.getSessionId(),
+      status: 'pending'
+    })
+    const missingCtx = contexts.reserveBranchTx(dbh.db, {
+      sessionId,
+      runtimeKind: 'pi',
+      nativeThreadId: 'missing-native',
+      status: 'pending'
+    })
     dbh.db
       .update(agentSessionMessageTable)
-      .set({ runtimeResumeToken: manager.getSessionId() })
+      .set({ contextId: availableCtx.id })
       .where(eq(agentSessionMessageTable.id, first))
       .run()
     dbh.db
       .update(agentSessionMessageTable)
-      .set({ runtimeResumeToken: 'missing-native', deliveryStatus: 'accepted' })
+      .set({ contextId: missingCtx.id, deliveryStatus: 'accepted' })
       .where(eq(agentSessionMessageTable.id, second))
       .run()
     const before = dbh.db.select().from(agentSessionMessageTable).all()
     const files = readdirSync(application.getPath('feature.agents.pi.sessions'))
-    const seeder = new AgentSessionContextSeeder()
-    new SeedRunner(dbh.db).runAll([seeder])
     const pending = sessionContexts()
     expect(pending).toHaveLength(2)
-    expect(pending.every((row) => row.bindingState === 'pending' && row.backendId === backend.id)).toBe(true)
+    expect(pending.every((row) => row.status === 'pending' && row.runtimeKind === 'pi')).toBe(true)
     const available = pending.find((row) => row.nativeThreadId === manager.getSessionId())!
     const missing = pending.find((row) => row.nativeThreadId === 'missing-native')!
     expect(confirmPiContext(available.id).nativeThreadId).toBe(manager.getSessionId())
     expect(() => confirmPiContext(missing.id)).toThrow('missing')
-    expect(contexts.context(missing.id).bindingState).toBe('pending')
+    expect(contexts.context(missing.id).status).toBe('pending')
     expect(dbh.db.select().from(agentSessionMessageTable).all()).toEqual(before)
     expect(readdirSync(application.getPath('feature.agents.pi.sessions'))).toEqual(files)
 
@@ -431,8 +436,7 @@ describe('native context storage and reconciliation', () => {
       id: 'missing-native'
     })
     recovered.appendMessage(fauxAssistantMessage('recovered native history'))
-    new SeedRunner(dbh.db).runAll([seeder])
-    expect(contexts.context(missing.id).bindingState).toBe('pending')
+    expect(contexts.context(missing.id).status).toBe('pending')
     expect(confirmPiContext(missing.id).nativeThreadId).toBe('missing-native')
     expect(sessionContexts()).toHaveLength(2)
     expect(dbh.db.select().from(agentSessionMessageTable).all()).toEqual(before)
@@ -503,13 +507,12 @@ describe('native context storage and reconciliation', () => {
 
   it('recovers a reserved directory without losing its contents or durable turn history', async () => {
     const intent = prepareDurableBranch(sessionId)
-    const reserved = contexts.backend(intent.backendId)
-    if (reserved.locator.kind !== 'pi-durable') throw new Error('Expected Durable backend')
-    const target = application.getPath('feature.agents.durable.stores', reserved.locator.fileName)
+    const reserved = contexts.durableStore(intent.durableStoreId!)
+    const target = application.getPath('feature.agents.durable.stores', reserved.fileName)
     mkdirSync(target, { recursive: true })
     writeFileSync(join(target, 'sentinel'), 'preserved data')
     const { backend, runtime, faux, options, create } = await durable()
-    expect(backend).toMatchObject({ id: reserved.id, locator: reserved.locator, state: 'bound' })
+    expect(backend).toMatchObject({ id: reserved.id, fileName: reserved.fileName, state: 'bound' })
     expect(lstatSync(target).isFile()).toBe(true)
     const parent = application.getPath('feature.agents.durable.stores')
     const quarantines = readdirSync(parent).filter((name) => name.startsWith(`.quarantine-${backend.id}-`))
@@ -550,7 +553,7 @@ describe('native context storage and reconciliation', () => {
     const second = message('second question')
     expect((await submitInput(restored, second, created.context.id)).status).toBe('acknowledged')
     await expect.poll(() => inputs.inputs.get(second)?.outcome).toBe('completed')
-    expect(contexts.backend(backend.id).locator).toEqual(reserved.locator)
+    expect(contexts.durableStore(backend.id).fileName).toEqual(reserved.fileName)
   })
 
   it('restores Durable inputs by their original message key without scheduling work on reopen', async () => {
@@ -664,8 +667,9 @@ describe('native context storage and reconciliation', () => {
     const sibling = application.get('DbService').withWriteTx((tx) =>
       contexts.reserveBranchTx(tx, {
         sessionId,
-        backendId: backend.id,
-        anchorMessageId,
+        runtimeKind: 'pi-durable',
+        durableStoreId: backend.id,
+        handoffCutoffMessageId: anchorMessageId,
         nativeThreadId: other.thread.id
       })
     )
@@ -691,41 +695,38 @@ describe('native context storage and reconciliation', () => {
   it('does not create a missing Durable store or relabel an empty, unmarked or swapped one', async () => {
     const left = await createDurableBackend()
     const right = await createDurableBackend()
-    const path = (id: string) => {
-      const locator = contexts.backend(id).locator
-      if (locator.kind !== 'pi-durable') throw new Error('wrong test backend')
-      return application.getPath('feature.agents.durable.stores', locator.fileName)
-    }
+    const path = (id: string) =>
+      application.getPath('feature.agents.durable.stores', contexts.durableStore(id).fileName)
     copyFileSync(path(right.id), path(left.id))
     const before = readFileSync(path(left.id))
-    await expect(openDurableStorage(contexts.backend(left.id))).rejects.toThrow('identity')
+    await expect(openDurableStorage(contexts.durableStore(left.id))).rejects.toThrow('identity')
     expect(readFileSync(path(left.id))).toEqual(before)
     writeFileSync(path(left.id), '')
-    await expect(openDurableStorage(contexts.backend(left.id))).rejects.toThrow()
+    await expect(openDurableStorage(contexts.durableStore(left.id))).rejects.toThrow()
     expect(readFileSync(path(left.id))).toHaveLength(0)
     const unmarked = await openNodeSqliteStorage(path(left.id))
     await unmarked.close(BACKGROUND_CONTEXT)
     const unmarkedBytes = readFileSync(path(left.id))
-    await expect(openDurableStorage(contexts.backend(left.id))).rejects.toThrow('identity')
+    await expect(openDurableStorage(contexts.durableStore(left.id))).rejects.toThrow('identity')
     expect(readFileSync(path(left.id))).toEqual(unmarkedBytes)
     rmSync(path(left.id))
-    await expect(openDurableStorage(contexts.backend(left.id))).rejects.toThrow()
+    await expect(openDurableStorage(contexts.durableStore(left.id))).rejects.toThrow()
     expect(existsSync(path(left.id))).toBe(false)
   })
 
   it('reconciles a native backend marker after the Cherry binding commit fails', async () => {
-    const spy = vi.spyOn(contexts, 'bindBackend').mockImplementationOnce(() => {
+    const spy = vi.spyOn(contexts, 'bindDurableStore').mockImplementationOnce(() => {
       throw new Error('DB unavailable')
     })
     await expect(createDurableBackend()).rejects.toThrow('DB unavailable')
-    const row = dbh.sqlite.prepare('SELECT id FROM agent_runtime_backend').get() as { id: string }
+    const row = dbh.sqlite.prepare('SELECT id FROM agent_durable_store').get() as { id: string }
     spy.mockRestore()
-    expect(contexts.backend(row.id).state).toBe('creating')
-    const storage = await openDurableStorage(contexts.backend(row.id))
+    expect(contexts.durableStore(row.id).state).toBe('creating')
+    const storage = await openDurableStorage(contexts.durableStore(row.id))
     await storage.close(BACKGROUND_CONTEXT)
-    expect(contexts.backend(row.id).state).toBe('creating')
+    expect(contexts.durableStore(row.id).state).toBe('creating')
     const recovered = await reconcileDurableBackend(row.id)
     await recovered.close(BACKGROUND_CONTEXT)
-    expect(contexts.backend(row.id).state).toBe('bound')
+    expect(contexts.durableStore(row.id).state).toBe('bound')
   })
 })

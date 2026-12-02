@@ -27,6 +27,7 @@ import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionForkService } from '@data/services/AgentSessionForkService'
 import { sessionMessageOrdering } from '@data/services/agentSessionMessageOrder'
 import type { AgentSessionDeliveryRoutingError } from '@data/services/AgentSessionMessageService'
@@ -71,8 +72,12 @@ type AgentSessionInsert = typeof agentSessionTable.$inferInsert
 describe('AgentSessionMessageService', () => {
   const dbh = setupTestDatabase()
 
-  function commitData(input: Omit<Parameters<typeof agentSessionForkService.commitTx>[1], 'contexts'>): void {
-    application.get('DbService').withWriteTx((tx) => agentSessionForkService.commitTx(tx, { ...input, contexts: [] }))
+  function commitData(
+    input: Omit<Parameters<typeof agentSessionForkService.commitTx>[1], 'contexts'> & {
+      contexts?: Parameters<typeof agentSessionForkService.commitTx>[1]['contexts']
+    }
+  ): void {
+    application.get('DbService').withWriteTx((tx) => agentSessionForkService.commitTx(tx, { contexts: [], ...input }))
   }
 
   async function seedSession(values: Omit<AgentSessionInsert, 'workspaceId'> & { workspaceId?: string }) {
@@ -123,7 +128,7 @@ describe('AgentSessionMessageService', () => {
     expect(second.anchor).not.toBe(first.anchor)
     expect(messages.captureHead(SESSION_ID)).toBe(second.anchor)
     expect(prepareClaudeBranch(SESSION_ID, '/test/context', undefined, undefined, true)).toMatchObject({
-      bindingState: 'bound',
+      status: 'active',
       nativeThreadId: 'second-native'
     })
     expect(messages.getSessionMessage(SESSION_ID, second.anchor)).toMatchObject({
@@ -822,6 +827,18 @@ describe('AgentSessionMessageService', () => {
     const base = Date.UTC(2026, 0, 1)
     const ids = ['wb-user', 'wb-call', 'wb-result', 'wb-answer']
     const times = [base, base + 200, base + 9, base + 300]
+    const importedContext = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: SESSION_ID,
+      runtimeKind: 'pi',
+      nativeThreadId: 'imported-token',
+      status: 'active'
+    })
+    const nativeContext = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: SESSION_ID,
+      runtimeKind: 'pi',
+      nativeThreadId: 'native-token',
+      status: 'active'
+    })
     application.get('DbService').withWriteTx((tx) => {
       agentSessionMessageService.importMessagesTx(
         tx,
@@ -833,14 +850,15 @@ describe('AgentSessionMessageService', () => {
           data: { parts: [{ type: 'text', text: id }] },
           createdAt: times[sourceOrder],
           updatedAt: times[sourceOrder],
-          runtimeResumeToken: 'imported-token',
+          contextId: importedContext.id,
           provenance: { source: 'workbuddy', sourceOrder }
         }))
       )
     })
     agentSessionMessageService.saveMessage({
       sessionId: SESSION_ID,
-      runtimeResumeToken: 'native-token',
+      nativeContextId: nativeContext.id,
+      nativeThreadId: 'native-token',
       message: { id: USER_MESSAGE_ID, role: 'user', data: { parts: [{ type: 'text', text: 'continue' }] } }
     })
     const read: string[] = []
@@ -1027,9 +1045,18 @@ describe('AgentSessionMessageService', () => {
           })
         }
         try {
+          const sourceContextId =
+            storedType === 'pi'
+              ? agentSessionContextService.reserveBranchTx(dbh.db, {
+                  sessionId: 'fork-source',
+                  runtimeKind: 'pi',
+                  nativeThreadId: 'native-parent',
+                  status: 'active'
+                }).id
+              : prepareClaudeBranch('fork-source', directory, 'native-parent', undefined, false, dbh.db).id
           agentSessionMessageService.saveMessage({
             sessionId: 'fork-source',
-            runtimeResumeToken: 'native-parent',
+            contextId: sourceContextId,
             runtimeAnchor: { checkpoint },
             message: {
               id: ASSISTANT_MESSAGE_ID,
@@ -1038,7 +1065,6 @@ describe('AgentSessionMessageService', () => {
               data: { parts: [{ type: 'text', text: 'answer' }] }
             }
           })
-          if (storedType !== 'pi') prepareClaudeBranch('fork-source', directory, 'native-parent')
           const operations = new AgentSessionForkOperations()
           if (storedType === 'claude-code') {
             fork.mockRejectedValueOnce(new AgentSessionForkError('history_missing'))
@@ -1061,7 +1087,7 @@ describe('AgentSessionMessageService', () => {
             })
             const child = agentSessionMessageService.listSessionMessages(childId).items[0]
             expect(child.id).not.toBe(ASSISTANT_MESSAGE_ID)
-            expect(child.runtimeResumeToken).toBe('native-child')
+            expect(agentSessionMessageService.getLastRuntimeResumeToken(childId)).toBe('native-child')
 
             expect(agentSessionMessageService.readForkPrefixTx(dbh.db, childId, child.id)![0].forkAnchor).toMatchObject(
               { checkpoint: { ...checkpoint, runtimeSessionId: 'native-child' } }
@@ -1152,13 +1178,15 @@ describe('AgentSessionMessageService', () => {
         }
       })
       try {
+        const sourceContextId = prepareClaudeBranch(SESSION_ID, directory, 'native-parent').id
         agentSessionMessageService.saveMessage({
           sessionId: SESSION_ID,
+          contextId: sourceContextId,
           message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Prompt' }] } }
         })
         const run = agentSessionMessageService.saveMessage({
           sessionId: SESSION_ID,
-          runtimeResumeToken: 'native-parent',
+          contextId: sourceContextId,
           runtimeAnchor: { checkpoint },
           partIds: ['run-before', 'run-after'],
           positions: new Map([
@@ -1443,9 +1471,15 @@ describe('AgentSessionMessageService', () => {
       await seedAgent('fork-agent', 'Fork Agent')
       await seedSession({ id: 'fork-source', agentId: 'fork-agent', name: sourceName, orderKey: 'fork-order' })
       await seedSession({ id: 'existing-name', agentId: 'fork-agent', name: existingName, orderKey: 'existing-order' })
+      const sourceCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: 'fork-source',
+        runtimeKind: 'pi',
+        nativeThreadId: 'original-token',
+        status: 'active'
+      })
       agentSessionMessageService.saveMessage({
         sessionId: 'fork-source',
-        runtimeResumeToken: 'original-token',
+        contextId: sourceCtx.id,
         runtimeAnchor: {
           checkpoint: { runtime: 'pi', runtimeSessionId: 'native', leafId: 'leaf' }
         },
@@ -1476,17 +1510,35 @@ describe('AgentSessionMessageService', () => {
           data: { parts: [{ type: 'text', text: 'later' }] }
         }
       })
+      const childContextId = 'fork-child-ctx'
       commitData({
         source,
         messageId: ASSISTANT_MESSAGE_ID,
         targetSessionId: journal.targetSessionId,
         createdAt: journal.createdAt,
         excludedIds: [],
+        contexts: [
+          {
+            id: childContextId,
+            runtimeKind: 'pi',
+            durableStoreId: null,
+            localProviderId: null,
+            runtimeMeta: null,
+            nativeThreadId: 'child-token'
+          }
+        ],
+        checkpoints: [
+          {
+            contextId: childContextId,
+            messageId: FILE_ENTRY_ID,
+            checkpoint: source.messages[0].forkAnchor!
+          }
+        ],
         messages: source.messages.map((row) => ({
           ...row,
           partIds: undefined,
           id: FILE_ENTRY_ID,
-          runtimeResumeToken: 'child-token'
+          contextId: childContextId
         }))
       })
       expect(agentSessionService.getById('fork-child').workspaceId).toBe(source.workspace.id)
@@ -1494,7 +1546,7 @@ describe('AgentSessionMessageService', () => {
       expect(agentSessionService.getById('existing-name').name).toBe(existingName)
       expect(agentSessionService.getById('fork-source').name).toBe(sourceName)
       const child = agentSessionMessageService.getSessionMessage('fork-child', FILE_ENTRY_ID)
-      expect(child.runtimeResumeToken).toBe('child-token')
+      expect(agentSessionMessageService.getLastRuntimeResumeToken('fork-child')).toBe('child-token')
       expect(child.data.parts).toEqual(source.messages[0].data.parts)
 
       expect(agentSessionMessageService.readForkPrefixTx(dbh.db, 'fork-child', FILE_ENTRY_ID)![0].forkAnchor).toEqual(
@@ -1510,7 +1562,12 @@ describe('AgentSessionMessageService', () => {
           targetSessionId: 'fork-grandchild',
           createdAt: journal.createdAt,
           excludedIds: [],
-          messages: childSource.messages.map((row) => ({ ...row, partIds: undefined, id: 'grandchild-message' }))
+          messages: childSource.messages.map((row) => ({
+            ...row,
+            partIds: undefined,
+            id: 'grandchild-message',
+            contextId: null
+          }))
         })
         expect(agentSessionService.getById('fork-grandchild').name).toBe('test(3)')
         commitData({
@@ -1519,7 +1576,12 @@ describe('AgentSessionMessageService', () => {
           targetSessionId: 'fork-sibling',
           createdAt: journal.createdAt,
           excludedIds: [],
-          messages: source.messages.map((row) => ({ ...row, partIds: undefined, id: 'sibling-message' }))
+          messages: source.messages.map((row) => ({
+            ...row,
+            partIds: undefined,
+            id: 'sibling-message',
+            contextId: null
+          }))
         })
         expect(agentSessionService.getById('fork-sibling').name).toBe('test(4)')
         expect(agentSessionService.getById('fork-child').name).toBe('test(2)')
@@ -2279,19 +2341,37 @@ describe('AgentSessionMessageService', () => {
       const PENDING = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d020'
       const EARLIER = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d021'
       const OTHER = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d022'
+      const earlierCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'pi',
+        nativeThreadId: 'token-earlier',
+        status: 'active'
+      })
+      const crashedCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'pi',
+        nativeThreadId: 'token-crashed',
+        status: 'active'
+      })
+      const otherCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: OTHER_SESSION_ID,
+        runtimeKind: 'pi',
+        nativeThreadId: 'token-other',
+        status: 'active'
+      })
       agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
-        runtimeResumeToken: 'token-earlier',
+        contextId: earlierCtx.id,
         message: { id: EARLIER, role: 'assistant', status: 'success', data: { parts: [] } }
       })
       agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
-        runtimeResumeToken: 'token-crashed',
+        contextId: crashedCtx.id,
         message: { id: PENDING, role: 'assistant', status: 'pending', data: { parts: [] } }
       })
       agentSessionMessageService.saveMessage({
         sessionId: OTHER_SESSION_ID,
-        runtimeResumeToken: 'token-other',
+        contextId: otherCtx.id,
         message: { id: OTHER, role: 'assistant', status: 'success', data: { parts: [] } }
       })
 
@@ -2722,9 +2802,15 @@ describe('AgentSessionMessageService', () => {
   })
 
   it('terminalizes a pending assistant after live persistence fails', () => {
+    const resumeCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: SESSION_ID,
+      runtimeKind: 'pi',
+      nativeThreadId: 'resume-token',
+      status: 'active'
+    })
     agentSessionMessageService.saveMessage({
       sessionId: SESSION_ID,
-      runtimeResumeToken: 'resume-token',
+      contextId: resumeCtx.id,
       message: { id: USER_MESSAGE_ID, role: 'user', status: 'success', data: { parts: [] } }
     })
     agentSessionMessageService.saveMessage({
@@ -3184,7 +3270,6 @@ describe('AgentSessionMessageService', () => {
         role: 'assistant',
         data: { parts: [{ type: 'text', text: '结束🙂\n"quoted"\\slash' }] },
         status: 'success',
-        runtimeResumeToken: 'resume-token',
         delivery: {
           version: 1,
           sender: { agentId: 'sender-agent', sessionId: 'sender-session' },

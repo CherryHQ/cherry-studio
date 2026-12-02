@@ -1,7 +1,9 @@
+import { and, eq, isNull, ne } from 'drizzle-orm'
 import { v4 as uuid } from 'uuid'
 
 import { application } from '@application'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
@@ -26,21 +28,25 @@ export function prepareClaudeBranch(
     const root = ensureAgentSessionRootTx(tx, sessionId)
     const anchor = resolvePreTurnBranchHeadTx(tx, sessionId, messageId ?? getAgentSessionHead(tx, sessionId) ?? root)
     const resolution = resolveBranchOwnershipTx(tx, sessionId, anchor, 'claude-code')
-    const existing = resolution.branchContext?.row ?? contexts.branchTx(tx, sessionId, anchor)
-    const backend = contexts.ensureBackendTx(tx, { version: 1, kind: 'claude-code', configDir }, 'bound')
-    if (existing && existing.status !== 'reclaimable') {
-      const existingKind = contexts.backendTx(tx, existing.backendId).locator.kind
-      if (existingKind === 'claude-code') {
-        if (existing.backendId !== backend.id) {
-          throw new Error('The selected branch belongs to another runtime backend')
-        }
-        if (opening || !nativeId || existing.nativeThreadId === nativeId) {
-          return existing
-        }
+    const existing = resolution.branchContext?.row
+    const normalizedConfigDir = configDir || null
+    if (
+      existing &&
+      existing.status !== 'reclaimable' &&
+      existing.runtimeKind === 'claude-code' &&
+      (existing.runtimeMeta?.configDir ?? null) === normalizedConfigDir
+    ) {
+      if (opening || !nativeId || existing.nativeThreadId === nativeId) {
+        return existing
       }
     }
     const plan = resolveExecutionTransition({
-      target: { kind: 'claude-code', agentId: '', agentUpdatedAt: '' },
+      target: {
+        kind: 'claude-code',
+        agentId: '',
+        agentUpdatedAt: '',
+        claudeConfigDir: normalizedConfigDir
+      },
       branchContext: resolution.branchContext,
       branchHead: asProductMessageId(anchor),
       hasVisibleHistory: resolution.hasVisibleHistory
@@ -54,18 +60,15 @@ export function prepareClaudeBranch(
           ? anchor
           : null
     const boundImmediately = Boolean(db && nativeId)
-    const anchorMessageId = contexts.hasSessionAnchorTx(tx, sessionId, anchor) ? null : anchor
     return contexts.reserveBranchTx(tx, {
       sessionId,
-      backendId: backend.id,
+      runtimeKind: 'claude-code',
+      runtimeMeta: normalizedConfigDir ? { configDir: normalizedConfigDir } : null,
       nativeThreadId: nativeId ?? uuid(),
-      anchorMessageId,
-      ...(boundImmediately
-        ? { bindingState: 'bound' as const, status: 'active' as const }
-        : { status: 'pending' as const }),
+      status: boundImmediately ? 'active' : 'pending',
       handoffCutoffMessageId: cutoff,
       handoffStatus: cutoff ? 'pending' : 'none',
-      checkpointMapping: cutoff || (opening && !nativeId) ? { referenceHistory: true } : undefined
+      projectionState: cutoff || (opening && !nativeId) ? { referenceHistory: true } : undefined
     })
   }
   return db ? reserve(db) : application.get('DbService').withWriteTx(reserve)
@@ -73,7 +76,7 @@ export function prepareClaudeBranch(
 
 export function claudeBranchQueryIdentity(context: AgentSessionContextRow, requestedResume?: string) {
   const nativeId = context.nativeThreadId!
-  const resume = context.bindingState === 'bound' || requestedResume === nativeId ? nativeId : undefined
+  const resume = context.status === 'active' || requestedResume === nativeId ? nativeId : undefined
   return { resume, sessionId: resume ? undefined : context.nativeThreadId! }
 }
 
@@ -82,15 +85,45 @@ export function reserveClaudeBranchTx(
   sessionId: string,
   anchor: string,
   nativeId: string,
-  sourceBackendId?: string
+  configDirOrContextId?: string
 ) {
-  const backendId = contexts.branchTx(tx, sessionId, anchor)?.backendId ?? sourceBackendId
-  if (!backendId || contexts.backendTx(tx, backendId).locator.kind !== 'claude-code')
+  const branch = resolveBranchOwnershipTx(tx, sessionId, anchor, 'claude-code').branchContext?.row
+  let source = branch?.runtimeKind === 'claude-code' ? branch : undefined
+  if (!source && configDirOrContextId) {
+    try {
+      const candidate = contexts.contextTx(tx, configDirOrContextId)
+      if (candidate.runtimeKind === 'claude-code') source = candidate
+    } catch {
+      // Caller passed an explicit configDir path rather than a context id.
+    }
+  }
+  const configDir = source ? (source.runtimeMeta?.configDir ?? null) : (configDirOrContextId ?? undefined)
+  if (!source && configDir === undefined) {
     throw new Error('Claude edit requires an existing native backend')
-  return contexts.reserveBranchTx(tx, {
+  }
+  const root = ensureAgentSessionRootTx(tx, sessionId)
+  const cutoff = anchor && anchor !== root ? anchor : null
+  const reserved = contexts.reserveBranchTx(tx, {
     sessionId,
-    backendId,
-    anchorMessageId: anchor,
-    nativeThreadId: nativeId
+    runtimeKind: 'claude-code',
+    runtimeMeta: configDir ? { configDir } : null,
+    nativeThreadId: nativeId,
+    status: 'pending',
+    handoffCutoffMessageId: cutoff,
+    handoffStatus: cutoff ? 'pending' : 'none'
   })
+  if (cutoff) {
+    tx.update(agentSessionMessageTable)
+      .set({ contextId: reserved.id })
+      .where(
+        and(
+          eq(agentSessionMessageTable.sessionId, sessionId),
+          eq(agentSessionMessageTable.id, cutoff),
+          ne(agentSessionMessageTable.role, 'root'),
+          isNull(agentSessionMessageTable.contextId)
+        )
+      )
+      .run()
+  }
+  return reserved
 }

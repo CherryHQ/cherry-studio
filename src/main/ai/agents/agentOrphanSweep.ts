@@ -4,6 +4,10 @@ import path from 'node:path'
 import { application } from '@application'
 import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import { agentTable } from '@data/db/schemas/agent'
+import type {
+  AgentSessionContextRuntimeKind,
+  AgentSessionContextRuntimeMeta
+} from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { loggerService } from '@logger'
@@ -155,14 +159,14 @@ async function reclaimRuntimeSessions(
   const failedDrivers: string[] = []
 
   if (piDurableDriver?.reclaimDurableBackend) {
-    for (const backend of agentSessionContextService.reclaimableDurableBackends()) {
+    for (const store of agentSessionContextService.reclaimableDurableStores()) {
       signal?.throwIfAborted()
       try {
-        const paths = await piDurableDriver.reclaimDurableBackend(backend.id)
+        const paths = await piDurableDriver.reclaimDurableBackend(store.id)
         removed.push(...paths)
         runtimeSessions['pi-durable'] = (runtimeSessions['pi-durable'] ?? 0) + paths.length
       } catch (error) {
-        logger.warn('Durable backend autoGC failed — residue retried next sweep', { backendId: backend.id, error })
+        logger.warn('Durable store autoGC failed — residue retried next sweep', { durableStoreId: store.id, error })
       }
     }
   }
@@ -183,8 +187,10 @@ async function reclaimRuntimeSessions(
 }
 
 export type ScopedAutoGcTarget = {
-  readonly id?: string
-  readonly backendId: string
+  readonly id: string
+  readonly runtimeKind: AgentSessionContextRuntimeKind
+  readonly durableStoreId: string | null
+  readonly runtimeMeta: AgentSessionContextRuntimeMeta | null
   readonly nativeThreadId: string | null
 }
 
@@ -194,7 +200,7 @@ export type ScopedAutoGcTarget = {
  */
 export async function runScopedAutoGc(targets: readonly ScopedAutoGcTarget[]): Promise<string[]> {
   if (targets.length === 0 || hasPendingRestore()) return []
-  const seenBackends = new Set<string>()
+  const seenStores = new Set<string>()
   const seenTranscripts = new Set<string>()
   const removed: string[] = []
 
@@ -203,32 +209,27 @@ export async function runScopedAutoGc(targets: readonly ScopedAutoGcTarget[]): P
 
   for (const target of targets) {
     if (hasPendingRestore()) return removed
-    let kind: string
-    try {
-      kind = agentSessionContextService.backend(target.backendId).locator.kind
-    } catch {
-      continue
-    }
-    if (kind === 'pi-durable') {
-      if (seenBackends.has(target.backendId) || !piDurableDriver?.reclaimDurableBackend) continue
-      seenBackends.add(target.backendId)
+    if (target.runtimeKind === 'pi-durable' && target.durableStoreId) {
+      if (seenStores.has(target.durableStoreId) || !piDurableDriver?.reclaimDurableBackend) continue
+      seenStores.add(target.durableStoreId)
       try {
-        removed.push(...(await piDurableDriver.reclaimDurableBackend(target.backendId)))
+        removed.push(...(await piDurableDriver.reclaimDurableBackend(target.durableStoreId)))
       } catch (error) {
         logger.warn('Scoped Durable autoGC failed — retained for periodic sweep', {
-          backendId: target.backendId,
+          durableStoreId: target.durableStoreId,
           error
         })
       }
-    } else if (kind === 'claude-code' && target.nativeThreadId) {
-      const key = `${target.backendId}:${target.nativeThreadId}`
+    } else if (target.runtimeKind === 'claude-code' && target.nativeThreadId) {
+      const configDir = target.runtimeMeta?.configDir ?? null
+      const key = `${configDir ?? 'default'}:${target.nativeThreadId}`
       if (seenTranscripts.has(key) || !claudeDriver?.reclaimTranscript) continue
       seenTranscripts.add(key)
       try {
-        removed.push(...(await claudeDriver.reclaimTranscript(target.backendId, target.nativeThreadId)))
+        removed.push(...(await claudeDriver.reclaimTranscript(target.id, target.nativeThreadId, configDir)))
       } catch (error) {
         logger.warn('Scoped Claude autoGC failed — retained for periodic sweep', {
-          backendId: target.backendId,
+          contextId: target.id,
           nativeThreadId: target.nativeThreadId,
           error
         })
@@ -240,7 +241,13 @@ export async function runScopedAutoGc(targets: readonly ScopedAutoGcTarget[]): P
 
 export function enqueueScopedAutoGc(targets: readonly ScopedAutoGcTarget[]): void {
   if (targets.length === 0 || hasPendingRestore()) return
-  const snapshot = targets.map((t) => ({ id: t.id, backendId: t.backendId, nativeThreadId: t.nativeThreadId }))
+  const snapshot = targets.map((t) => ({
+    id: t.id,
+    runtimeKind: t.runtimeKind,
+    durableStoreId: t.durableStoreId,
+    runtimeMeta: t.runtimeMeta,
+    nativeThreadId: t.nativeThreadId
+  }))
   queueMicrotask(() => {
     void runScopedAutoGc(snapshot).catch((error) => {
       logger.warn('Async scoped autoGC pass failed — residue retained for periodic sweep', { error })

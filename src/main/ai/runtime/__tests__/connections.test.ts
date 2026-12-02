@@ -37,9 +37,14 @@ import { localLaunch } from './fixtures/localLaunch'
 import { observedParts } from './observedParts'
 
 vi.mock('../../agentSession/localContext', () => ({
-  localContext: () => ({ id: 'local-context', backendId: 'local-backend' }),
+  localContext: () => ({ id: 'local-context', runtimeKind: 'local', localProviderId: 'local-backend' }),
   localBindingMatches: () => true,
-  bindLocalContext: (id: string, nativeThreadId: string) => ({ id, backendId: 'local-backend', nativeThreadId })
+  bindLocalContext: (id: string, nativeThreadId: string) => ({
+    id,
+    runtimeKind: 'local',
+    localProviderId: 'local-backend',
+    nativeThreadId
+  })
 }))
 
 const gateway = vi.hoisted(() => ({ acquireGateway: vi.fn() }))

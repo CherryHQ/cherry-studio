@@ -237,11 +237,11 @@ describe('agent thread model upgrade scale stress & EXPLAIN QUERY PLAN (AC10)', 
           's-deep',
           'active'
         ]),
-        explainPlanText(sqlite, 'SELECT id FROM agent_session_context WHERE backend_id = ? AND status IN (?, ?)', [
-          'b-stress-0',
-          'pending',
-          'active'
-        ]),
+        explainPlanText(
+          sqlite,
+          'SELECT id FROM agent_session_context WHERE durable_store_id = ? AND status IN (?, ?)',
+          ['b-stress-0', 'pending', 'active']
+        ),
         explainPlanText(
           sqlite,
           'SELECT checkpoint FROM agent_session_context_checkpoint WHERE context_id = ? AND message_id = ?',

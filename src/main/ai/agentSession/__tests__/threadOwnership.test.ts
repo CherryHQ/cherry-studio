@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 
-import type { AgentRuntimeBackendRow } from '@data/db/schemas/agentRuntimeBackend'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { AgentSessionMessageStoredData } from '@data/db/schemas/agentSessionMessage'
 import { mintVerifiedStorageReclaim, type VerifiedStorageReclaim } from '@main/ai/runtime/verifiedStorageUnlink'
@@ -8,7 +7,7 @@ import { mintVerifiedStorageReclaim, type VerifiedStorageReclaim } from '@main/a
 import {
   type ActiveHarnessContext,
   type AdmissibleExecutionPlan,
-  asHarnessBackendId,
+  asDurableStoreId,
   asHarnessContextId,
   asNativeThreadId,
   asProductMessageId,
@@ -30,71 +29,63 @@ function makeContextRow(overrides: Partial<AgentSessionContextRow> = {}): AgentS
     parentContextId: null,
     spawnToolCallId: null,
     sessionId: 'sess-1',
-    backendId: 'backend-1',
+    runtimeKind: 'pi-durable',
+    durableStoreId: 'store-1',
+    localProviderId: null,
+    runtimeMeta: null,
     nativeThreadId: 'native-1',
-    localModel: null,
-    bindingState: 'bound',
     status: 'active',
     handoffCutoffMessageId: null,
     handoffStatus: 'none',
-    anchorMessageId: null,
-    checkpointMapping: null,
+    projectionState: null,
     createdAt: 1,
     updatedAt: 1,
     ...overrides
   }
 }
 
-function makeBackend(
-  kind: 'pi-durable' | 'claude-code' | 'local' | 'pi',
-  localProviderId?: string
-): AgentRuntimeBackendRow {
-  return {
-    id: 'backend-1',
-    locator:
-      kind === 'claude-code'
-        ? { version: 1, kind: 'claude-code', configDir: '/tmp/claude' }
-        : kind === 'pi-durable'
-          ? { version: 1, kind: 'pi-durable', fileName: 'store.sqlite' }
-          : { version: 1, kind },
-    localProviderId: localProviderId ?? null,
-    state: 'bound',
-    needsRecoveryCheck: false,
-    createdAt: 1,
-    updatedAt: 1
-  }
-}
-
 describe('agent thread ownership contracts', () => {
   it('enforces context narrowing invariants at runtime boundaries', () => {
-    const active = toHarnessContext(makeContextRow(), 'pi-durable')
+    const active = toHarnessContext(makeContextRow())
     expect(active.status).toBe('active')
 
-    const retiredPi = toHarnessContext(makeContextRow({ status: 'active' }), 'pi')
+    const retiredPi = toHarnessContext(makeContextRow({ runtimeKind: 'pi', durableStoreId: null, status: 'active' }))
     expect(retiredPi.status).toBe('reclaimable')
 
-    expect(() => toHarnessContext(makeContextRow({ status: 'active', nativeThreadId: null }), 'claude-code')).toThrow(
-      /requires nativeThreadId/
-    )
     expect(() =>
       toHarnessContext(
-        makeContextRow({ status: 'active', handoffStatus: 'pending', handoffCutoffMessageId: 'msg-1' }),
-        'pi-durable'
+        makeContextRow({ runtimeKind: 'claude-code', durableStoreId: null, status: 'active', nativeThreadId: null })
       )
+    ).toThrow(/requires nativeThreadId/)
+    expect(() =>
+      toHarnessContext(makeContextRow({ status: 'active', handoffStatus: 'pending', handoffCutoffMessageId: 'msg-1' }))
     ).toThrow(/cannot have pending handoff/)
     expect(() =>
-      toHarnessContext(
-        makeContextRow({ status: 'pending', handoffStatus: 'pending', handoffCutoffMessageId: null }),
-        'pi-durable'
-      )
+      toHarnessContext(makeContextRow({ status: 'pending', handoffStatus: 'pending', handoffCutoffMessageId: null }))
     ).toThrow(/requires a cutoffMessageId/)
   })
 
-  it('decides reuse vs. fresh handoff vs. rejection deterministically', () => {
+  it('decides reuse vs. fresh handoff deterministically across all runtimes', () => {
     const head = asProductMessageId('msg-head')
     const targetDurable: TargetAgentRuntime = { kind: 'pi-durable', agentId: 'a-dur', agentUpdatedAt: '2026-01-01' }
-    const targetClaude: TargetAgentRuntime = { kind: 'claude-code', agentId: 'a-claude', agentUpdatedAt: '2026-01-01' }
-    const targetLocal: TargetAgentRuntime = { kind: 'local', agentId: 'a-local', agentUpdatedAt: '2026-01-01' }
+    const targetClaude: TargetAgentRuntime = {
+      kind: 'claude-code',
+      agentId: 'a-claude',
+      agentUpdatedAt: '2026-01-01',
+      claudeConfigDir: '/tmp/claude'
+    }
+    const targetLocalCodex: TargetAgentRuntime = {
+      kind: 'local',
+      agentId: 'a-local-codex',
+      agentUpdatedAt: '2026-01-01',
+      localProviderId: 'codex'
+    }
+    const targetLocalCursor: TargetAgentRuntime = {
+      kind: 'local',
+      agentId: 'a-local-cursor',
+      agentUpdatedAt: '2026-01-01',
+      localProviderId: 'cursor'
+    }
 
     // Empty session
     expect(
@@ -117,21 +108,26 @@ describe('agent thread ownership contracts', () => {
     ).toMatchObject({ kind: 'create_fresh', handoffCutoffMessageId: head, supersedesPriorSessionContexts: false })
 
     // Retired pi context
-    const piRow = makeContextRow({ status: 'reclaimable' })
+    const piRow = makeContextRow({ runtimeKind: 'pi', durableStoreId: null, status: 'reclaimable' })
     expect(
       resolveExecutionTransition({
         target: targetDurable,
-        branchContext: { context: toHarnessContext(piRow, 'pi'), backend: makeBackend('pi'), row: piRow },
+        branchContext: { context: toHarnessContext(piRow), row: piRow },
         branchHead: head,
         hasVisibleHistory: true
       })
     ).toMatchObject({ kind: 'create_fresh', handoffCutoffMessageId: head, supersedesPriorSessionContexts: false })
 
     // Active matching runtime -> reuse
-    const claudeRow = makeContextRow({ status: 'active', nativeThreadId: 'c-1' })
+    const claudeRow = makeContextRow({
+      runtimeKind: 'claude-code',
+      durableStoreId: null,
+      runtimeMeta: { configDir: '/tmp/claude' },
+      status: 'active',
+      nativeThreadId: 'c-1'
+    })
     const claudeBranch = {
-      context: toHarnessContext(claudeRow, 'claude-code'),
-      backend: makeBackend('claude-code'),
+      context: toHarnessContext(claudeRow),
       row: claudeRow
     }
     expect(
@@ -153,23 +149,58 @@ describe('agent thread ownership contracts', () => {
       })
     ).toMatchObject({ kind: 'create_fresh', handoffCutoffMessageId: head, supersedesPriorSessionContexts: true })
 
-    // Local CLI non-empty restriction
+    // Seamless switch Claude -> Local CLI with handoff
     expect(
       resolveExecutionTransition({
-        target: targetLocal,
+        target: targetLocalCodex,
         branchContext: claudeBranch,
         branchHead: head,
-        hasVisibleHistory: true,
-        targetLocalProviderId: 'codex'
+        hasVisibleHistory: true
       })
-    ).toMatchObject({ kind: 'reject', reason: 'local_non_empty_switch' })
+    ).toMatchObject({ kind: 'create_fresh', handoffCutoffMessageId: head, supersedesPriorSessionContexts: true })
+
+    // Local provider match -> reuse; provider switch -> create_fresh handoff
+    const localRow = makeContextRow({
+      runtimeKind: 'local',
+      durableStoreId: null,
+      localProviderId: 'codex',
+      status: 'active',
+      nativeThreadId: 'loc-1'
+    })
+    const localBranch = { context: toHarnessContext(localRow), row: localRow }
+    expect(
+      resolveExecutionTransition({
+        target: targetLocalCodex,
+        branchContext: localBranch,
+        branchHead: head,
+        hasVisibleHistory: true
+      })
+    ).toMatchObject({ kind: 'reuse', context: { id: asHarnessContextId('ctx-1'), status: 'active' } })
+    expect(
+      resolveExecutionTransition({
+        target: targetLocalCursor,
+        branchContext: localBranch,
+        branchHead: head,
+        hasVisibleHistory: true
+      })
+    ).toMatchObject({ kind: 'create_fresh', handoffCutoffMessageId: head, supersedesPriorSessionContexts: true })
+
+    // Claude configDir change -> create_fresh handoff
+    expect(
+      resolveExecutionTransition({
+        target: { ...targetClaude, claudeConfigDir: '/tmp/claude-alt' },
+        branchContext: claudeBranch,
+        branchHead: head,
+        hasVisibleHistory: true
+      })
+    ).toMatchObject({ kind: 'create_fresh', handoffCutoffMessageId: head, supersedesPriorSessionContexts: true })
   })
 
   it('enforces compile-time branded IDs, state narrowing, proofs, and forbidden message fields', () => {
     const sess = asProductSessionId('s1')
     const msg = asProductMessageId('m1')
     const ctxId = asHarnessContextId('c1')
-    const backendId = asHarnessBackendId('b1')
+    const storeId = asDurableStoreId('s-store-1')
     const nativeId = asNativeThreadId('n1')
 
     // @ts-expect-error ProductSessionId cannot be assigned to HarnessContextId
@@ -181,7 +212,9 @@ describe('agent thread ownership contracts', () => {
     const pending: PendingHarnessContext = {
       id: ctxId,
       sessionId: sess,
-      backendId,
+      durableStoreId: storeId,
+      localProviderId: null,
+      configDir: null,
       kind: 'pi-durable',
       status: 'pending',
       nativeThreadId: null,
@@ -190,7 +223,9 @@ describe('agent thread ownership contracts', () => {
     const reclaimable: ReclaimableHarnessContext = {
       id: ctxId,
       sessionId: sess,
-      backendId,
+      durableStoreId: null,
+      localProviderId: null,
+      configDir: null,
       kind: 'pi',
       status: 'reclaimable',
       nativeThreadId: nativeId
@@ -201,9 +236,9 @@ describe('agent thread ownership contracts', () => {
     // @ts-expect-error ReclaimableHarnessContext cannot satisfy ActiveHarnessContext
     resume(reclaimable)
 
-    const active = toHarnessContext(makeContextRow(), 'pi-durable') as ActiveHarnessContext
+    const active = toHarnessContext(makeContextRow()) as ActiveHarnessContext
     const checkpoint = mintVerifiedContextCheckpoint(active, msg, { checkpoint: { runtime: 'pi-durable' } })
-    const reclaim = mintVerifiedStorageReclaim(backendId, 'pi-durable', '/tmp/store.sqlite')
+    const reclaim = mintVerifiedStorageReclaim(storeId, 'pi-durable', '/tmp/store.sqlite')
     expect(checkpoint.messageId).toBe(msg)
     expect(reclaim.kind).toBe('pi-durable')
 
@@ -214,7 +249,11 @@ describe('agent thread ownership contracts', () => {
       anchor: { checkpoint: { runtime: 'pi-durable' } }
     }
     // @ts-expect-error Unminted plain object cannot satisfy VerifiedStorageReclaim
-    const _forgedReclaim: VerifiedStorageReclaim = { backendId, kind: 'pi-durable', filePath: '/tmp/store.sqlite' }
+    const _forgedReclaim: VerifiedStorageReclaim = {
+      ownerId: storeId,
+      kind: 'pi-durable',
+      filePath: '/tmp/store.sqlite'
+    }
     // @ts-expect-error Unminted plain object cannot satisfy AdmissibleExecutionPlan
     const _forgedPlan: AdmissibleExecutionPlan = {
       kind: 'reuse',

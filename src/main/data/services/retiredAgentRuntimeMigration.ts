@@ -13,11 +13,7 @@ import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
 
 import { agentSessionContextService } from './AgentSessionContextService'
 import type { RuntimeForkAnchor } from './agentSessionForkContract'
-import {
-  ensureAgentSessionRootTx,
-  attachAgentSessionMessagePartsTx,
-  hydrateAgentSessionMessageRowsTx
-} from './agentSessionMessageTree'
+import { attachAgentSessionMessagePartsTx, hydrateAgentSessionMessageRowsTx } from './agentSessionMessageTree'
 
 const MIGRATION_KEY_PREFIX = 'agent-runtime-migration:'
 const PI_FILE_SHELL_TOOLS = new Set(['read', 'edit', 'write', 'bash'])
@@ -126,22 +122,12 @@ export function commitRetiredAgentSessionMigration(
     throw new Error('Retired session history changed during migration')
   let contextId: string | undefined
   if (expectedHistory) {
-    const anchorMessageId = ensureAgentSessionRootTx(tx, migration.sessionId)
-    const backend = agentSessionContextService.ensureBackendTx(tx, { version: 1, kind: 'pi' }, 'bound')
     const context = agentSessionContextService.reserveBranchTx(tx, {
       sessionId: migration.sessionId,
-      backendId: backend.id,
-      anchorMessageId,
+      runtimeKind: 'pi',
       nativeThreadId: migration.resumeToken,
-      status: 'pending'
+      status: 'active'
     })
-    agentSessionContextService.confirmBranchTx(
-      tx,
-      context.id,
-      migration.sessionId,
-      anchorMessageId,
-      migration.resumeToken
-    )
     contextId = context.id
   }
   for (const row of tx
@@ -155,7 +141,6 @@ export function commitRetiredAgentSessionMigration(
         ...(contextId && row.role !== 'root' ? { contextId } : {}),
         data: sql`json_remove(${agentSessionMessageTable.data}, '$.runtimeAnchor', '$.nativeSessionId')`,
         status: pendingMessageIds.has(row.id) ? 'pending' : row.status,
-        runtimeResumeToken: migration.resumeToken,
         updatedAt: row.updatedAt
       })
       .where(eq(agentSessionMessageTable.id, row.id))

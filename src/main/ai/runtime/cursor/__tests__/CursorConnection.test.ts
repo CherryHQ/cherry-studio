@@ -18,8 +18,13 @@ import { CursorConnection } from '../CursorConnection'
 import { listCursorSkillCommands } from '../cursorSkillCommands'
 
 vi.mock('../../../agentSession/localContext', () => ({
-  localContext: () => ({ id: 'local-context', backendId: 'local-backend' }),
-  bindLocalContext: (id: string, nativeThreadId: string) => ({ id, backendId: 'local-backend', nativeThreadId })
+  localContext: () => ({ id: 'local-context', runtimeKind: 'local', localProviderId: 'local-backend' }),
+  bindLocalContext: (id: string, nativeThreadId: string) => ({
+    id,
+    runtimeKind: 'local',
+    localProviderId: 'local-backend',
+    nativeThreadId
+  })
 }))
 
 vi.mock(import('@cherrystudio/agent-runtime-cursor'), async (importOriginal) => ({

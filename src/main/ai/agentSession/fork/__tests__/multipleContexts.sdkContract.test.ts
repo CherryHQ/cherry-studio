@@ -5,7 +5,7 @@ import path from 'node:path'
 
 import { SessionManager } from '@earendil-works/pi-coding-agent'
 import { setupTestDatabase } from '@test-helpers/db'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -121,7 +121,6 @@ function answer(text: string, native: SessionManager, target = sessionId) {
   })
   return messages.saveMessage({
     sessionId: target,
-    runtimeResumeToken: native.getSessionId(),
     nativeContextId: preparePiBranch(target, messages.captureHead(target) ?? undefined, native.getSessionId()).id,
     runtimeAnchor: {
       checkpoint: { runtime: 'pi', runtimeSessionId: native.getSessionId(), leafId: native.getLeafId() }
@@ -159,15 +158,15 @@ it('keeps both histories independent after source removal and can fork either co
   expect(new Set(bindings.map((row) => row.nativeThreadId))).toEqual(
     new Set([old.runtimeSessionId, current.runtimeSessionId])
   )
-  expect(bindings.every((row) => row.bindingState === 'bound')).toBe(true)
+  expect(bindings.every((row) => row.status === 'active')).toBe(true)
   expect(messages.getNativeSessionId(child)).toBe(current.runtimeSessionId)
   expect(
-    agentSessionContextService.branchTx(
+    agentSessionContextService.resolveBranchContextTx(
       dbh.db,
       child,
       rows.find((row) => row.data.parts?.some((part) => part.type === 'text' && part.text === 'CURRENT_CONTEXT_ONLY'))!
         .id
-    )?.nativeThreadId
+    ).branchContext?.row?.nativeThreadId
   ).toBe(current.runtimeSessionId)
   const native = SessionManager.open(resolveResumeTokenSessionFile(current.runtimeSessionId, sessions)!, sessions)
   expect(JSON.stringify(native.getBranch())).toContain('CURRENT_CONTEXT_ONLY')
@@ -242,7 +241,7 @@ it.each(['preparation', 'bindings changed', 'publication'] as const)(
       if (failure === 'publication') return
       dbh.db
         .update(agentSessionContextTable)
-        .set({ checkpointMapping: { fork: {} } })
+        .set({ nativeThreadId: sql`${agentSessionContextTable.nativeThreadId} || '-changed'` })
         .where(eq(agentSessionContextTable.sessionId, sessionId))
         .run()
     }

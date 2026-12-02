@@ -11,7 +11,6 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { PiRuntimeDriver } from '@main/ai/runtime/pi/PiRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentSessionRuntimeDriver } from '@main/ai/runtime/types'
@@ -95,29 +94,27 @@ describe('sweepAgentOrphans', () => {
     await dbh.db
       .insert(agentSessionTable)
       .values({ id: sessionId, agentId: null, name: sessionId, workspaceId: `ws-${sessionId}`, orderKey: 'a0' })
+    const ctx = dbh.db
+      .insert(agentSessionContextTable)
+      .values({
+        sessionId,
+        runtimeKind: 'claude-code',
+        runtimeMeta: { configDir: `/tmp/${sessionId}` },
+        nativeThreadId: resumeToken,
+        status: 'active'
+      })
+      .returning()
+      .get()
     const msgId = `msg-${sessionId}`
     insertAgentSessionMessages(dbh.db, {
       parentId: seedSessionRoot(dbh.db, sessionId),
       id: msgId,
       sessionId,
+      contextId: ctx.id,
       role: 'user',
       data: { parts: [{ type: 'text', text: 'hi' }] },
       searchableText: 'hi',
-      status: 'success',
-      runtimeResumeToken: resumeToken
-    })
-    const backend = agentSessionContextService.ensureBackendTx(
-      dbh.db,
-      { version: 1, kind: 'claude-code', configDir: `/tmp/${sessionId}` },
-      'bound'
-    )
-    await dbh.db.insert(agentSessionContextTable).values({
-      sessionId,
-      backendId: backend.id,
-      nativeThreadId: resumeToken,
-      bindingState: 'bound',
-      status: 'active',
-      anchorMessageId: msgId
+      status: 'success'
     })
   }
 

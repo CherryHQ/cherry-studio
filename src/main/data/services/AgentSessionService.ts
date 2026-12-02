@@ -1168,7 +1168,6 @@ export class AgentSessionService {
           )
         )
         .all()
-      if (owners.some((owner) => owner.type === 'local')) this.assertSessionHasNoMessagesTx(tx, id)
       const target = owners.find((owner) => owner.id === patch.agentId)
       if (target?.type === 'local' && !agentProviderService.isEnabledTx(tx, target.id)) {
         throw DataApiErrorFactory.invalidOperation('change agent', 'Local agent is disabled')

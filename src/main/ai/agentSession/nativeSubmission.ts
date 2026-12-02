@@ -119,11 +119,12 @@ export async function lookupNativeInput(
   if (target.locallyHandled)
     return { status: 'confirmed', value: { found: true, input: { inputId: id, facts: ['locally-handled'] } } }
   if (!target.threadId) return unknown()
-  const thread = { backendId: runtimeId<'backend'>(target.backendId), id: runtimeId<'thread'>(target.threadId) }
+  const backendId = target.durableStoreId ?? target.localProviderId ?? target.runtimeMeta?.configDir ?? target.kind
+  const thread = { backendId: runtimeId<'backend'>(backendId), id: runtimeId<'thread'>(target.threadId) }
   const legacyId = target.nativeInputId ? runtimeId<'native-input'>(target.nativeInputId) : undefined
   let input
   try {
-    if (live?.backendId === target.backendId) input = await live.lookupInput(thread, id, legacyId)
+    if (live?.backendId === backendId) input = await live.lookupInput(thread, id, legacyId)
     else if (target.kind === 'pi-durable') {
       const { lookupStoredDurableInput } = await import('./durableNativeContext')
       input = await lookupStoredDurableInput(thread, id, legacyId)

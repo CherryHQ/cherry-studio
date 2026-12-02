@@ -6,7 +6,7 @@ import { claudeCommandCatalog } from '@cherrystudio/agent-runtime-claude-code/co
 import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { loggerService } from '@logger'
-import { asHarnessBackendId } from '@main/ai/agentSession/threadOwnership'
+import { asHarnessContextId } from '@main/ai/agentSession/threadOwnership'
 import { AgentSessionForkError, type RuntimeForkInput, type RuntimeForkResult } from '@main/ai/runtime/fork'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
@@ -163,7 +163,7 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
   }
 
   /** Scoped autoGC for an explicitly reclaimable Claude transcript outside the send hot path. */
-  async reclaimTranscript(backendId: string, nativeThreadId: string): Promise<string[]> {
+  async reclaimTranscript(contextId: string, nativeThreadId: string, configDir?: string | null): Promise<string[]> {
     if (hasPendingRestore() || !isSafeSinglePathSegment(nativeThreadId)) return []
     const runtimeService = application.isReady() ? application.get('AgentSessionRuntimeService') : undefined
     if (
@@ -173,13 +173,17 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
       return []
     }
     const roots = new Set<string>([application.getPath('feature.agents.claude.projects')])
-    try {
-      const backend = contexts.backend(backendId)
-      if (backend.locator.kind === 'claude-code' && backend.locator.configDir) {
-        roots.add(path.join(backend.locator.configDir, 'projects'))
+    let resolvedConfigDir = configDir ?? undefined
+    if (!resolvedConfigDir) {
+      try {
+        const ctx = contexts.context(contextId)
+        if (ctx.runtimeKind === 'claude-code') resolvedConfigDir = ctx.runtimeMeta?.configDir
+      } catch {
+        // Context row missing or unavailable; fall back to default Claude projects root.
       }
-    } catch {
-      // Backend row missing or unavailable; fall back to default Claude projects root.
+    }
+    if (resolvedConfigDir) {
+      roots.add(path.join(resolvedConfigDir, 'projects'))
     }
     const removed: string[] = []
     for (const projectsRoot of roots) {
@@ -198,7 +202,7 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
               ) {
                 return removed
               }
-              const proof = mintVerifiedStorageReclaim(asHarnessBackendId(backendId), 'claude-code', jsonlTarget)
+              const proof = mintVerifiedStorageReclaim(asHarnessContextId(contextId), 'claude-code', jsonlTarget)
               if (await unlinkVerifiedStorage(proof)) removed.push(jsonlTarget)
             }
           } catch (error) {
@@ -219,7 +223,7 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
               ) {
                 return removed
               }
-              const proof = mintVerifiedStorageReclaim(asHarnessBackendId(backendId), 'claude-code', subagentDir)
+              const proof = mintVerifiedStorageReclaim(asHarnessContextId(contextId), 'claude-code', subagentDir)
               if (await unlinkVerifiedStorage(proof)) removed.push(subagentDir)
             }
           } catch (error) {

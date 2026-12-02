@@ -1,9 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { isDeepStrictEqual } from 'node:util'
 
 import type { ModelInfo, Options } from '@anthropic-ai/claude-agent-sdk'
 
-import { application } from '@application'
 import {
   claudeEffortControl,
   localClaudeOptions,
@@ -18,7 +16,6 @@ import { selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
-import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
@@ -113,6 +110,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
   private unattendedDenial = false
   private permissionModeSource?: 'native' | 'selection'
   private target: LocalLaunchTarget = this.input.localTarget
+  private provisionalNativeConfirmed = false
 
   get localRuntime(): LocalAgentRuntime {
     return this.config
@@ -140,23 +138,20 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     if (!this.context && this.target.kind === 'resume') return this.target.context
     if (this.target.kind === 'new') {
       if (this.context) return { ...this.context, nativeThreadId: nativeId ?? this.context.nativeThreadId }
-      const { id: backendId } = application
-        .get('DbService')
-        .withWriteTx((tx) => agentSessionContextService.ensureLocalBackendTx(tx, this.target.providerId))
       return {
         id: randomUUID(),
-        backendId,
         sessionId,
-        nativeThreadId: nativeId ?? randomUUID(),
-        localModel: this.target.model,
-        bindingState: 'pending',
+        runtimeKind: 'local',
         status: 'pending',
-        handoffCutoffMessageId: null,
-        handoffStatus: 'none',
+        nativeThreadId: nativeId ?? randomUUID(),
+        durableStoreId: null,
+        localProviderId: this.target.providerId,
+        runtimeMeta: null,
+        handoffCutoffMessageId: this.target.handoffCutoffMessageId ?? null,
+        handoffStatus: this.target.handoffCutoffMessageId ? 'pending' : 'none',
         parentContextId: null,
         spawnToolCallId: null,
-        anchorMessageId: null,
-        checkpointMapping: null,
+        projectionState: null,
         createdAt: Date.now(),
         updatedAt: Date.now()
       }
@@ -167,9 +162,11 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
   }
 
   protected override bindNativeContext(context: AgentSessionContextRow, nativeId: string): AgentSessionContextRow {
-    return this.target.kind === 'new'
-      ? { ...context, nativeThreadId: nativeId, bindingState: 'bound' }
-      : super.bindNativeContext(context, nativeId)
+    if (this.target.kind === 'new') {
+      this.provisionalNativeConfirmed = true
+      return { ...context, nativeThreadId: nativeId }
+    }
+    return super.bindNativeContext(context, nativeId)
   }
 
   private reserveContext(anchor: string, nativeId?: string, db?: DbOrTx) {
@@ -181,18 +178,14 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       this.config.browserControl,
       nativeId,
       this.target.kind === 'new' && this.context
-        ? { id: this.context.id, nativeConfirmed: this.context.bindingState === 'bound' }
+        ? { id: this.context.id, nativeConfirmed: this.provisionalNativeConfirmed }
         : undefined,
       db
     )
   }
 
   claimLocalContext(anchor: string): boolean {
-    if (
-      this.target.kind === 'resume' &&
-      this.context &&
-      isDeepStrictEqual(this.context.localModel, this.target.model)
-    ) {
+    if (this.target.kind === 'resume' && this.context) {
       return localBindingMatches(
         this.target,
         agentProviderService.getBinding(this.input.agentId),
@@ -200,12 +193,12 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       )
     }
     const nativeId = this.context?.nativeThreadId ?? undefined
+    const wasConfirmed = this.provisionalNativeConfirmed
     const context = this.reserveContext(anchor, nativeId)
     if (!context) return false
-    const binding = this.context?.bindingState
     this.target = { ...this.target, kind: 'resume', context }
     this.context =
-      nativeId && binding === 'bound' && !context.nativeThreadId ? this.bindNativeContext(context, nativeId) : context
+      nativeId && wasConfirmed && !context.nativeThreadId ? this.bindNativeContext(context, nativeId) : context
     return true
   }
 
@@ -311,7 +304,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     const traceEnv = await this.prepareTraceEnv()
     options.env = { ...options.env, ...traceEnv, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' }
     const context = this.prepareContext(options.env, this.resumeToken, branchHead)
-    if (this.resumeToken || context.bindingState === 'bound')
+    if (this.resumeToken || context.status === 'active')
       options.resume = this.resumeToken ?? context.nativeThreadId ?? undefined
     else options.sessionId = context.nativeThreadId ?? undefined
     await this.startSdk(options, context, launch.contextWindow)

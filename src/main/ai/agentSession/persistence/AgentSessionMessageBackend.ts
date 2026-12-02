@@ -86,7 +86,7 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
           localTurnUsage: this.opts.localTurnUsage?.(),
           ...(contextId ? { contextId } : {}),
           ...(runtimeAnchor && nativeContext ? { nativeContextId: nativeContext.id } : {}),
-          ...(runtimeResumeToken ? { runtimeResumeToken } : {}),
+          ...(runtimeResumeToken ? { nativeThreadId: runtimeResumeToken } : {}),
           ...(runtimeStats ? { runtimeStats } : {}),
           partBody,
           message: {

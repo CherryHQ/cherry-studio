@@ -196,7 +196,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       }
     }
     const opened = await this.runtime.open({
-      backendId: runtimeId(this.context.backendId),
+      backendId: runtimeId(this.context.durableStoreId!),
       id: runtimeId(this.context.nativeThreadId!)
     })
     if (opened.status === 'rejected' && opened.error.code === 'not-found')
@@ -212,7 +212,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     this.providerSessionId = await this.handle.durable.providerSessionId()
     const observed = await this.handle.durable.observe(
       (batch) => this.onObservation(batch),
-      Object.keys(this.context.checkpointMapping?.root?.sources ?? {})
+      Object.keys(this.context.projectionState?.root?.sources ?? {})
     )
     if (observed.status !== 'confirmed') throw new Error(observed.error.message)
     this.observation = observed.value
@@ -342,7 +342,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       inputId,
       this.runtime &&
         this.context && {
-          backendId: this.context.backendId,
+          backendId: this.context.durableStoreId!,
           lookupInput: this.runtime.lookupInput
         }
     )
@@ -656,7 +656,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           forkAnchor: {
             checkpoint: {
               runtime: 'pi-durable',
-              backendId: this.context!.backendId,
+              backendId: this.context!.durableStoreId!,
               conversationId: this.handle!.thread.id,
               entryId: answer.entryId
             }
@@ -743,7 +743,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
               forkAnchor: {
                 checkpoint: {
                   runtime: 'pi-durable',
-                  backendId: this.context!.backendId,
+                  backendId: this.context!.durableStoreId!,
                   conversationId: this.handle!.thread.id,
                   entryId
                 }
@@ -776,7 +776,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   private childKey(id: string): string {
-    return JSON.stringify([this.context!.backendId, id])
+    return JSON.stringify([this.context!.durableStoreId!, id])
   }
 
   private childOrigin(id: string) {
@@ -813,7 +813,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     await resource.projection.stop()
     if (resource.through && this.access)
       await this.access.owner.acknowledgeChild(
-        this.access.root.context.backendId,
+        this.access.root.context.durableStoreId!,
         resource.handle.thread.id,
         resource.through
       )
@@ -892,7 +892,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       .then(async () => {
         if (granted) handle = granted
         else {
-          const opened = await this.runtime!.open({ backendId: runtimeId(this.context!.backendId), id: runtimeId(id) })
+          const opened = await this.runtime!.open({
+            backendId: runtimeId(this.context!.durableStoreId!),
+            id: runtimeId(id)
+          })
           if (opened.status !== 'confirmed') throw new Error(opened.error.message)
           handle = opened.value
         }

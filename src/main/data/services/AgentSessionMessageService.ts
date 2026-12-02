@@ -26,10 +26,12 @@ import { application } from '@application'
 import { isAcceptedToolPart } from '@cherrystudio/agent-runtime'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentRuntimeBackendTable, type AgentRuntimeLocator } from '@data/db/schemas/agentRuntimeBackend'
 import { agentSessionTable as sessionTable } from '@data/db/schemas/agentSession'
-import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
-import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import {
+  type AgentSessionContextRow,
+  type AgentSessionContextRuntimeKind,
+  agentSessionContextTable
+} from '@data/db/schemas/agentSessionContext'
 import {
   type AgentSessionMessageRow,
   agentSessionMessagePartTable as sessionMessagePartsTable,
@@ -172,10 +174,10 @@ export interface AgentSessionMessageRangeMetadata {
   readonly sessionId: string
 }
 
-function canRepairAfterCrash(nativeKinds: readonly AgentRuntimeLocator['kind'][] = []): SQL {
-  const resumeToken = sql`coalesce(json_extract(${sessionMessagesTable.data}, '$.nativeSessionId'), ${sessionMessagesTable.runtimeResumeToken})`
+function canRepairAfterCrash(nativeKinds: readonly AgentSessionContextRuntimeKind[] = []): SQL {
+  const resumeToken = sql`json_extract(${sessionMessagesTable.data}, '$.nativeSessionId')`
   const retainedKinds = nativeKinds.length
-    ? sql`AND json_extract(backend.locator, '$.kind') NOT IN (${sql.join(
+    ? sql`AND c.runtime_kind NOT IN (${sql.join(
         nativeKinds.map((kind) => sql`${kind}`),
         sql`, `
       )})`
@@ -200,7 +202,6 @@ function canRepairAfterCrash(nativeKinds: readonly AgentRuntimeLocator['kind'][]
           AND EXISTS (SELECT 1 FROM agent_session_message WHERE session_id = c.session_id AND input_context_id = c.id)
     )
     SELECT 1 FROM owners JOIN agent_session_context AS c ON c.id = owners.context_id
-      JOIN agent_runtime_backend AS backend ON backend.id = c.backend_id
       WHERE c.session_id = ${sessionMessagesTable.sessionId} ${retainedKinds}
   )`
 }
@@ -241,7 +242,6 @@ function agentSessionMessageEntityJsonBytes(): SQL<number> {
     'modelId', ${sessionMessagesTable.modelId},
     'messageSnapshot', json(${sessionMessagesTable.messageSnapshot}),
     'stats', json(${sessionMessagesTable.stats}),
-    'runtimeResumeToken', ${sessionMessagesTable.runtimeResumeToken},
     'pos', ${sessionMessagesTable.pos},
     'replyId', ${sessionMessagesTable.replyId},
     'delivery', json(case
@@ -332,7 +332,7 @@ type SaveAgentSessionMessageBaseParams = {
   stageFollowup?: true
   deliveryReplyAnchor?: string
   runtimeAnchor?: unknown
-  runtimeResumeToken?: string
+  nativeThreadId?: string
   runtimeStats?: MessageRuntimeStatsInput
   unchangedToolCallIds?: ReadonlySet<string>
   localSessionCost?: AgentSessionCostSnapshot
@@ -689,7 +689,8 @@ export class AgentSessionMessageService {
         .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.id, runId)))
         .get()
       if (!row || row.role !== 'assistant' || row.status !== 'success') return false
-      const contextId = row.contextId ?? agentSessionContextService.branchTx(tx, sessionId, runId)?.id
+      const contextId =
+        row.contextId ?? agentSessionContextService.resolveBranchContextTx(tx, sessionId, runId).branchContext?.row.id
       if (contextId) {
         const existing = agentSessionContextService.readCheckpointTx(tx, contextId, runId)
         if (JSON.stringify(existing) === value) return false
@@ -744,7 +745,9 @@ export class AgentSessionMessageService {
           string | null
         >`case when ${sessionMessagesTable.role} = 'user' then ${sessionMessagesTable.searchableText} end`,
         nativeSessionId: sql<string | null>`json_extract(${sessionMessagesTable.data}, '$.nativeSessionId')`,
-        resumeToken: sessionMessagesTable.runtimeResumeToken,
+        resumeToken: sql<
+          string | null
+        >`case when ${agentSessionContextTable.status} = 'active' then ${agentSessionContextTable.nativeThreadId} end`,
         checkpoint: sql<
           string | null
         >`coalesce((SELECT json_extract(c.checkpoint, '$.checkpoint') FROM agent_session_context_checkpoint c WHERE c.context_id = ${sessionMessagesTable.contextId} AND c.message_id = ${sessionMessagesTable.id}), json_extract(${sessionMessagesTable.data}, '$.runtimeAnchor.checkpoint'))`
@@ -754,6 +757,7 @@ export class AgentSessionMessageService {
         sessionMessagesTable,
         and(eq(sessionTable.id, sessionMessagesTable.sessionId), ne(sessionMessagesTable.role, 'root'))
       )
+      .leftJoin(agentSessionContextTable, eq(agentSessionContextTable.id, sessionMessagesTable.contextId))
       .leftJoin(agentTable, eq(agentTable.id, sessionTable.agentId))
       .where(eq(sessionTable.workspaceId, workspaceId))
       .all()
@@ -934,10 +938,12 @@ export class AgentSessionMessageService {
       .getDb()
       .select({
         contextId: agentSessionContextTable.id,
-        anchor: agentSessionContextTable.anchorMessageId,
-        backendId: agentSessionContextTable.backendId,
+        status: agentSessionContextTable.status,
+        durableStoreId: agentSessionContextTable.durableStoreId,
+        localProviderId: agentSessionContextTable.localProviderId,
+        runtimeMeta: agentSessionContextTable.runtimeMeta,
         threadId: agentSessionContextTable.nativeThreadId,
-        kind: sql<string>`json_extract(${agentRuntimeBackendTable.locator}, '$.kind')`,
+        kind: agentSessionContextTable.runtimeKind,
         nativeInputId: sessionMessagesTable.nativeInputId,
         locallyHandled: sql<number>`coalesce(json_extract(${sessionMessagesTable.data}, '$.locallyHandled'), 0)`
       })
@@ -949,7 +955,6 @@ export class AgentSessionMessageService {
           eq(agentSessionContextTable.sessionId, sessionMessagesTable.sessionId)
         )
       )
-      .innerJoin(agentRuntimeBackendTable, eq(agentRuntimeBackendTable.id, agentSessionContextTable.backendId))
       .where(
         and(
           eq(sessionMessagesTable.sessionId, sessionId),
@@ -967,7 +972,7 @@ export class AgentSessionMessageService {
       contextId: string
       runId: string
       inputId: string
-      backendId: string
+      durableStoreId: string | null
       threadId: string | null
       nativeInputId: string | null
     }>(sql`
@@ -995,17 +1000,16 @@ export class AgentSessionMessageService {
           )
       )
       SELECT u.session_id AS sessionId, c.id AS contextId, inputs.run_id AS runId, u.id AS inputId,
-             c.backend_id AS backendId, c.native_thread_id AS threadId, u.native_input_id AS nativeInputId
+             c.durable_store_id AS durableStoreId, c.native_thread_id AS threadId, u.native_input_id AS nativeInputId
       FROM inputs CROSS JOIN agent_session_message u ON u.id = inputs.id
       JOIN agent_session_context c ON c.id = u.input_context_id AND c.session_id = u.session_id
-      JOIN agent_runtime_backend b ON b.id = c.backend_id
       JOIN agent_session s ON s.id = u.session_id AND s.deleted_at IS NULL
       WHERE coalesce(json_extract(u.data, '$.locallyHandled'), 0) = 0
         AND NOT EXISTS (SELECT 1 FROM agent_session_message unbound WHERE unbound.session_id = u.session_id
           AND unbound.reply_id = inputs.run_id AND unbound.role = 'user' AND unbound.input_context_id IS NULL
           AND coalesce(json_extract(unbound.data, '$.locallyHandled'), 0) = 0)
         ${scope.contextId ? sql`AND c.id = ${scope.contextId}` : sql``}
-        ${scope.durableOnly ? sql`AND json_extract(b.locator, '$.kind') = 'pi-durable'` : sql``}
+        ${scope.durableOnly ? sql`AND c.runtime_kind = 'pi-durable'` : sql``}
     `)
   }
 
@@ -1037,7 +1041,7 @@ export class AgentSessionMessageService {
           .where(and(eq(sessionMessagesTable.sessionId, sessionId), inArray(sessionMessagesTable.id, placed)))
           .run()
       const context = agentSessionContextService.context(contextId)
-      const checkpoint = context.checkpointMapping?.root
+      const checkpoint = context.projectionState?.root
       const removed = new Set(checkpoint?.removed)
       if (
         sources.some(
@@ -1509,7 +1513,7 @@ export class AgentSessionMessageService {
         .from(agentSessionContextTable)
         .where(eq(agentSessionContextTable.id, row.inputContextId))
         .get()
-      if (!context.checkpointMapping?.referenceHistory || previous?.anchorMessageId || previous?.parentContextId)
+      if (context.handoffStatus !== 'pending' || previous?.status !== 'reclaimable' || previous?.parentContextId)
         throw new Error('Message already bound; create a new input')
     }
     const nextContextId =
@@ -1596,9 +1600,10 @@ export class AgentSessionMessageService {
             AND json_extract(data, '$.stagedFollowup') IS NULL
           ${
             contextId
-              ? sql`AND NOT EXISTS (
+              ? sql`AND (agent_session_message.context_id IS NULL OR agent_session_message.context_id = ${contextId})
+          AND NOT EXISTS (
             SELECT 1 FROM agent_session_context c WHERE c.session_id = ${sessionId}
-            AND c.anchor_message_id = agent_session_message.id AND c.id != ${contextId}
+            AND c.handoff_cutoff_message_id = agent_session_message.id AND c.id != ${contextId} AND c.status != 'reclaimable'
           )`
               : sql``
           }
@@ -1739,7 +1744,7 @@ export class AgentSessionMessageService {
   }
 
   hasRuntimeResumeToken(sessionId: string, resumeToken: string, contextId?: string): boolean {
-    if (
+    return Boolean(
       application
         .get('DbService')
         .getDb()
@@ -1749,24 +1754,10 @@ export class AgentSessionMessageService {
           and(
             eq(agentSessionContextTable.sessionId, sessionId),
             contextId ? eq(agentSessionContextTable.id, contextId) : undefined,
-            eq(agentSessionContextTable.bindingState, 'bound'),
+            eq(agentSessionContextTable.status, 'active'),
             eq(agentSessionContextTable.nativeThreadId, resumeToken)
           )
         )
-        .get()
-    )
-      return true
-    if (contextId) return false
-    return Boolean(
-      application
-        .get('DbService')
-        .getDb()
-        .select({ id: sessionMessagesTable.id })
-        .from(sessionMessagesTable)
-        .where(
-          and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.runtimeResumeToken, resumeToken))
-        )
-        .limit(1)
         .get()
     )
   }
@@ -1800,7 +1791,6 @@ export class AgentSessionMessageService {
       .select({
         id: sessionMessagesTable.id,
         parentId: sessionMessagesTable.parentId,
-        runtimeResumeToken: sessionMessagesTable.runtimeResumeToken,
         nativeSessionId: sql<string | null>`json_extract(${sessionMessagesTable.data}, '$.nativeSessionId')`
       })
       .from(sessionMessagesTable)
@@ -1810,9 +1800,16 @@ export class AgentSessionMessageService {
   }
 
   getNativeSessionId(sessionId: string, messageId?: string): string | undefined {
+    const db = application.get('DbService').getDb()
+    const head = messageId ?? getAgentSessionHead(db, sessionId)
+    if (head) {
+      const resolved = agentSessionContextService.resolveBranchContextTx(db, sessionId, head).branchContext?.row
+      if (resolved && resolved.status !== 'reclaimable' && resolved.nativeThreadId) {
+        return resolved.nativeThreadId
+      }
+    }
     const rows = this.nativePath(sessionId, messageId).toReversed()
-    const row = rows.find((row) => row.nativeSessionId || row.runtimeResumeToken)
-    return row?.nativeSessionId ?? row?.runtimeResumeToken ?? undefined
+    return rows.find((row) => row.nativeSessionId)?.nativeSessionId ?? undefined
   }
 
   /** Main-only native fork read. API callers must never receive these raw rows. */
@@ -1864,6 +1861,9 @@ export class AgentSessionMessageService {
       rows = metadata(head)
     }
     const ordered = head ? orderAgentSessionPath(rows, head) : []
+    const branchContext = head
+      ? agentSessionContextService.resolveBranchContextTx(tx, sessionId, head).branchContext?.row
+      : undefined
     const sessionCheckpoints = agentSessionContextService.listCheckpointsBySessionTx(tx, sessionId)
     const checkpointByPair = new Map<string, unknown>()
     const statusByContext = new Map<string, string>()
@@ -1873,7 +1873,13 @@ export class AgentSessionMessageService {
     }
     const checkpoints = new Map<string, unknown>()
     for (const row of ordered) {
-      if (row.contextId) {
+      const branchCp =
+        branchContext && statusByContext.get(branchContext.id) === 'active'
+          ? checkpointByPair.get(`${branchContext.id}:${row.id}`)
+          : undefined
+      if (branchCp !== undefined) {
+        checkpoints.set(row.id, branchCp)
+      } else if (row.contextId) {
         if (statusByContext.get(row.contextId) === 'active') {
           const cp = checkpointByPair.get(`${row.contextId}:${row.id}`)
           if (cp !== undefined) checkpoints.set(row.id, cp)
@@ -1892,11 +1898,10 @@ export class AgentSessionMessageService {
     messageId: string,
     rows: SessionMessage[]
   ): {
-    rows: Array<SessionMessage & { forkAnchor?: unknown }>
+    rows: Array<SessionMessage & { forkAnchor?: unknown; checkpointContextId?: string }>
     checkpoints: Map<string, unknown>
   } {
-    const branchContext = agentSessionContextService.branchTx(tx, sessionId, messageId)
-    const mapping = branchContext?.checkpointMapping?.fork
+    const branchContext = agentSessionContextService.resolveBranchContextTx(tx, sessionId, messageId).branchContext?.row
     const sessionCheckpoints = agentSessionContextService.listCheckpointsBySessionTx(tx, sessionId)
     const byPair = new Map<string, unknown>()
     const statusByContext = new Map<string, string>()
@@ -1912,6 +1917,12 @@ export class AgentSessionMessageService {
         row.contextId && statusByContext.get(row.contextId) !== 'reclaimable'
           ? byPair.get(`${row.contextId}:${row.id}`)
           : undefined
+      const checkpointContextId =
+        contextCheckpoint !== undefined
+          ? branchContext!.id
+          : tableCheckpoint !== undefined
+            ? (row.contextId ?? undefined)
+            : undefined
       const baseRaw = contextCheckpoint ?? tableCheckpoint ?? (!row.contextId ? legacyAnchor : undefined)
       const anchor = RuntimeForkAnchorSchema.safeParse(baseRaw)
       const importedCheckpoint = anchor.data?.checkpoint
@@ -1919,21 +1930,21 @@ export class AgentSessionMessageService {
         row.data.importedHistory &&
         importedCheckpoint?.runtime === 'pi-durable' &&
         branchContext &&
-        importedCheckpoint.backendId === branchContext.backendId &&
+        importedCheckpoint.backendId === branchContext.durableStoreId &&
         branchContext.nativeThreadId
           ? { ...importedCheckpoint, conversationId: branchContext.nativeThreadId }
-          : (mapping?.[row.id] ?? importedCheckpoint)
+          : importedCheckpoint
       if (anchor.success && checkpoint) {
         const resolvedAnchor = { ...anchor.data, checkpoint }
         checkpoints.set(row.id, resolvedAnchor)
         return {
           ...row,
-          ...(branchContext && !row.runtimeResumeToken ? { runtimeResumeToken: branchContext.nativeThreadId } : {}),
+          ...(checkpointContextId ? { checkpointContextId } : {}),
           forkAnchor: resolvedAnchor
         }
       }
-      return row.contextId && statusByContext.get(row.contextId) !== 'reclaimable' && baseRaw !== undefined
-        ? (checkpoints.set(row.id, baseRaw), { ...row, forkAnchor: baseRaw })
+      return checkpointContextId && baseRaw !== undefined
+        ? (checkpoints.set(row.id, baseRaw), { ...row, checkpointContextId, forkAnchor: baseRaw })
         : row.contextId === null && baseRaw !== undefined
           ? (checkpoints.set(row.id, baseRaw), { ...row, forkAnchor: baseRaw })
           : row
@@ -1946,15 +1957,7 @@ export class AgentSessionMessageService {
     sessionId: string,
     rows: readonly Pick<
       SessionMessage,
-      | 'id'
-      | 'parentId'
-      | 'role'
-      | 'data'
-      | 'status'
-      | 'messageSnapshot'
-      | 'runtimeResumeToken'
-      | 'createdAt'
-      | 'updatedAt'
+      'id' | 'parentId' | 'role' | 'data' | 'status' | 'messageSnapshot' | 'createdAt' | 'updatedAt'
     >[],
     activeNodeId: string | null
   ): void {
@@ -2017,7 +2020,6 @@ export class AgentSessionMessageService {
           status: row.status,
           modelId: row.modelId,
           messageSnapshot: row.messageSnapshot,
-          runtimeResumeToken: row.runtimeResumeToken,
           createdAt: row.createdAt,
           updatedAt: row.updatedAt
         })
@@ -2895,7 +2897,7 @@ export class AgentSessionMessageService {
   }
 
   /** Legacy orphans plus native agent types whose caller owns restart terminalization. */
-  findCrashOrphanedAssistantMessages(nativeKinds: readonly AgentRuntimeLocator['kind'][] = []): Array<{
+  findCrashOrphanedAssistantMessages(nativeKinds: readonly AgentSessionContextRuntimeKind[] = []): Array<{
     id: string
     sessionId: string
     data: AgentSessionMessageEntity['data']
@@ -2939,10 +2941,10 @@ export class AgentSessionMessageService {
    */
   resolveCrashOrphanedMessages(
     messages: Array<{ id: string; data: AgentSessionMessageEntity['data'] }>,
-    sessionIds: string[]
+    sessionIds: string[] = []
   ): void {
     if (messages.length === 0) return
-    application.get('DbService').withWriteTx((tx) => {
+    const reclaimed = application.get('DbService').withWriteTx((tx) => {
       const updatedAt = Date.now()
       for (const message of messages) {
         const [existing] = attachAgentSessionMessagePartsTx(
@@ -2977,19 +2979,39 @@ export class AgentSessionMessageService {
         })
         syncMessageToolOutputsTx(tx, existing.sessionId, message.id, offloaded, retainedArchiveKeys, true, updatedAt)
       }
-      if (sessionIds.length > 0) {
-        tx.update(sessionMessagesTable)
-          .set({ runtimeResumeToken: null })
-          .where(
-            and(
-              inArray(sessionMessagesTable.sessionId, sessionIds),
-              isNotNull(sessionMessagesTable.runtimeResumeToken),
-              canRepairAfterCrash()
+      if (sessionIds.length === 0) return []
+      const updatedContexts: AgentSessionContextRow[] = []
+      for (const idChunk of chunk([...new Set(sessionIds)], SQLITE_INARRAY_CHUNK)) {
+        updatedContexts.push(
+          ...tx
+            .update(agentSessionContextTable)
+            .set({
+              status: 'reclaimable',
+              handoffStatus: 'none',
+              handoffCutoffMessageId: null,
+              updatedAt
+            })
+            .where(
+              and(
+                inArray(agentSessionContextTable.sessionId, idChunk),
+                ne(agentSessionContextTable.status, 'reclaimable'),
+                or(
+                  eq(agentSessionContextTable.runtimeKind, 'pi'),
+                  sql`NOT EXISTS (
+                    SELECT 1 FROM agent_session_message AS m
+                    WHERE m.session_id = ${agentSessionContextTable.sessionId}
+                      AND m.input_context_id = ${agentSessionContextTable.id}
+                  )`
+                )
+              )
             )
-          )
-          .run()
+            .returning()
+            .all()
+        )
       }
+      return updatedContexts
     })
+    if (reclaimed.length > 0) agentSessionContextService.notifyReclaimable(reclaimed)
   }
 
   /** Best-effort terminalization after a live assistant persistence failure. */
@@ -3148,7 +3170,6 @@ export class AgentSessionMessageService {
       modelId: row.modelId,
       messageSnapshot: row.messageSnapshot,
       stats: row.stats,
-      runtimeResumeToken: row.runtimeResumeToken,
       pos: row.pos,
       replyId: row.replyId,
       delivery:
@@ -3168,18 +3189,9 @@ export class AgentSessionMessageService {
   getLastRuntimeResumeToken(sessionId: string, messageId?: string): string | null {
     const db = application.get('DbService').getDb()
     const head = messageId ?? getAgentSessionHead(db, sessionId)
-    const context = head && agentSessionContextService.branchTx(db, sessionId, head)
-    if (context && context.checkpointMapping?.referenceHistory)
-      return context.bindingState === 'bound' ? context.nativeThreadId : null
-    const path = this.nativePath(sessionId, head ?? undefined)
-    for (const row of path.toReversed()) {
-      if (row.runtimeResumeToken) return row.runtimeResumeToken
-      if (row.nativeSessionId) {
-        const context = agentSessionContextService.branchTx(db, sessionId, row.id)
-        return context?.bindingState === 'bound' ? context.nativeThreadId : null
-      }
-    }
-    return null
+    if (!head) return null
+    const branchContext = agentSessionContextService.resolveBranchContextTx(db, sessionId, head).branchContext?.row
+    return branchContext && branchContext.status === 'active' ? branchContext.nativeThreadId : null
   }
 
   /**
@@ -3226,24 +3238,18 @@ export class AgentSessionMessageService {
       owners.map(({ id }) => id),
       SQLITE_INARRAY_CHUNK
     )) {
-      const rows = db
-        .selectDistinct({
-          sessionId: sessionMessagesTable.sessionId,
-          runtimeResumeToken: sessionMessagesTable.runtimeResumeToken
-        })
-        .from(sessionMessagesTable)
-        .where(
-          and(inArray(sessionMessagesTable.sessionId, idChunk), isNotNull(sessionMessagesTable.runtimeResumeToken))
-        )
-        .all()
-      for (const row of rows) collect(row.sessionId, row.runtimeResumeToken)
       const bindings = db
         .select({
           sessionId: agentSessionContextTable.sessionId,
           nativeThreadId: agentSessionContextTable.nativeThreadId
         })
         .from(agentSessionContextTable)
-        .where(inArray(agentSessionContextTable.sessionId, idChunk))
+        .where(
+          and(
+            inArray(agentSessionContextTable.sessionId, idChunk),
+            inArray(agentSessionContextTable.status, ['pending', 'active'])
+          )
+        )
         .all()
       for (const binding of bindings) {
         collect(binding.sessionId, binding.nativeThreadId)
@@ -3289,7 +3295,7 @@ export class AgentSessionMessageService {
     params: SaveAgentSessionMessageParams,
     timestampMs = Date.now()
   ): SavedAgentSessionMessage {
-    const { sessionId, runtimeResumeToken = null, runtimeStats, message } = params
+    const { sessionId, runtimeStats, message } = params
     const messageId = message.id ?? uuidv7()
     const status = message.status ?? 'success'
 
@@ -3340,7 +3346,6 @@ export class AgentSessionMessageService {
       ) {
         throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
       }
-      const runtimeResumeTokenToPersist = runtimeResumeToken ?? existingRow.runtimeResumeToken ?? null
       const updatedAtMs = timestampMs
       const modelId = message.modelId === undefined ? existingRow.modelId : message.modelId
       const messageSnapshot =
@@ -3381,7 +3386,6 @@ export class AgentSessionMessageService {
               modelId,
               messageSnapshot,
               stats,
-              runtimeResumeToken: runtimeResumeTokenToPersist,
               delivery,
               deliveryStatus,
               deliveryTurnRef,
@@ -3418,7 +3422,6 @@ export class AgentSessionMessageService {
           modelId,
           messageSnapshot,
           stats,
-          runtimeResumeToken: runtimeResumeTokenToPersist,
           delivery,
           deliveryStatus,
           deliveryTurnRef,
@@ -3454,7 +3457,6 @@ export class AgentSessionMessageService {
       modelId: message.modelId,
       messageSnapshot: message.messageSnapshot,
       stats: mergeMessageRuntimeStats(undefined, runtimeStats) ?? null,
-      runtimeResumeToken,
       delivery: message.delivery,
       deliveryStatus: message.deliveryStatus,
       deliveryTurnRef: message.deliveryTurnRef,
@@ -3494,13 +3496,13 @@ export class AgentSessionMessageService {
   ): SavedAgentSessionMessage & { supersededContexts?: readonly AgentSessionContextRow[] } {
     const result = this.upsertMessage(db, params, timestampMs)
     let supersededContexts: readonly AgentSessionContextRow[] | undefined
-    if (params.nativeContextId && params.runtimeResumeToken) {
+    if (params.nativeContextId && params.nativeThreadId) {
       supersededContexts = agentSessionContextService.confirmBranchTx(
         db,
         params.nativeContextId,
         params.sessionId,
         result.entity.id,
-        params.runtimeResumeToken
+        params.nativeThreadId
       ).superseded
     }
     agentSessionService.touchUpdatedAtTx(db, params.sessionId, timestampMs)
@@ -3579,7 +3581,8 @@ export class AgentSessionMessageService {
         .where(and(eq(sessionMessagesTable.id, id), eq(sessionMessagesTable.sessionId, sessionId)))
         .get()
       if (!row) throw new Error('source_changed')
-      const contextId = row.contextId ?? agentSessionContextService.branchTx(tx, sessionId, id)?.id
+      const contextId =
+        row.contextId ?? agentSessionContextService.resolveBranchContextTx(tx, sessionId, id).branchContext?.row.id
       if (contextId) {
         agentSessionContextService.saveCheckpointTx(tx, contextId, id, anchor)
         if (!row.contextId) {
@@ -3666,7 +3669,7 @@ export class AgentSessionMessageService {
     },
     expectedAgent?: string | { id: string; updatedAt: string; model: string | null; type: string }
   ): AgentSessionMessageEntity[] {
-    const { sessionId, runtimeResumeToken, messages } = params
+    const { sessionId, messages } = params
     this.assertExpectedAgentTx(tx, sessionId, expectedAgent)
     const timestampMs = Date.now()
     let parentId = params.parentId
@@ -3676,7 +3679,6 @@ export class AgentSessionMessageService {
         {
           sessionId,
           contextId: params.contextId,
-          runtimeResumeToken,
           message,
           parentId,
           unchangedToolCallIds: message.id ? params.unchangedToolCallIds?.get(message.id) : undefined,

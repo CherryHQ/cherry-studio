@@ -158,8 +158,7 @@ describe('retired DSH session migration', () => {
               url: pathToFileURL(path.join(directory, 'cherry-notes.txt')).href
             }
           ]
-        } as unknown as Record<string, unknown>,
-        runtimeResumeToken: 'old-dsh-token'
+        } as unknown as Record<string, unknown>
       },
       {
         parentId: seedSessionRoot(dbh.db, 'conversation'),
@@ -181,8 +180,7 @@ describe('retired DSH session migration', () => {
               output: 'finished previously'
             }
           ]
-        } as unknown as Record<string, unknown>,
-        runtimeResumeToken: 'old-dsh-token'
+        } as unknown as Record<string, unknown>
       },
       {
         parentId: seedSessionRoot(dbh.db, 'conversation'),
@@ -200,8 +198,7 @@ describe('retired DSH session migration', () => {
         role: 'assistant',
         status: 'success',
         createdAt: 40,
-        data: { parts: [{ type: 'text', text: 'Second response' }] },
-        runtimeResumeToken: 'old-dsh-token'
+        data: { parts: [{ type: 'text', text: 'Second response' }] }
       }
     ])
     linkSessionMessageChain(dbh.db, 'conversation', ['user-1', 'assistant-1', 'user-2', 'assistant-2'])
@@ -281,8 +278,8 @@ describe('retired DSH session migration', () => {
     )
     expect(
       dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, 'assistant-1')).get()
-        ?.runtimeResumeToken
-    ).toBe('old-dsh-token')
+        ?.contextId
+    ).toBeNull()
     expect(listRetiredAgentSessionMigrations(dbh.db)).toHaveLength(3)
     const journal = listRetiredAgentSessionMigrations(dbh.db)
     new SeedRunner(dbh.db).runAll([seeder])
@@ -299,9 +296,11 @@ describe('retired DSH session migration', () => {
       .get()!
     const migration = getRetiredAgentSessionMigration(dbh.db, 'conversation')!
     await ensureRetiredSessionHistory('conversation')
-    expect(agentSessionContextService.branchTx(dbh.db, 'conversation', 'assistant-1')).toMatchObject({
+    expect(
+      agentSessionContextService.resolveBranchContextTx(dbh.db, 'conversation', 'assistant-1').branchContext?.row
+    ).toMatchObject({
       id: intent.id,
-      bindingState: 'bound',
+      status: 'active',
       nativeThreadId: migration.resumeToken
     })
     const file = resolveResumeTokenSessionFile(migration.resumeToken, path.join(directory, 'sessions'))!
@@ -320,7 +319,7 @@ describe('retired DSH session migration', () => {
       .from(agentSessionMessageTable)
       .where(eq(agentSessionMessageTable.id, 'assistant-1'))
       .get()!
-    expect(row.runtimeResumeToken).toBe(migration.resumeToken)
+    expect(agentSessionContextService.context(row.contextId!).nativeThreadId).toBe(migration.resumeToken)
     expect(getRetiredAgentSessionMigration(dbh.db, 'conversation')).toBeUndefined()
     expect(
       (
@@ -437,7 +436,8 @@ describe('retired DSH session migration', () => {
       agentSessionContextService.readCheckpointTx(dbh.db, row.contextId!, row.id)
     )
     expect(anchor.excludedMessageIds).toContain('user-3')
-    const file = resolveResumeTokenSessionFile(row.runtimeResumeToken!, path.join(directory, 'sessions'))!
+    const token = agentSessionContextService.context(row.contextId!).nativeThreadId!
+    const file = resolveResumeTokenSessionFile(token, path.join(directory, 'sessions'))!
     const manager = SessionManager.open(file, path.dirname(file), directory)
     const markers = ['Second turn', 'Second response', 'Third queued prompt', 'Third response']
     const order = manager
@@ -470,8 +470,8 @@ describe('retired DSH session migration', () => {
     expect(getRetiredAgentSessionMigration(dbh.db, 'conversation')).toBeDefined()
     expect(
       dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, 'assistant-1')).get()
-        ?.runtimeResumeToken
-    ).toBe('old-dsh-token')
+        ?.contextId
+    ).toBeNull()
     rmSync(path.join(directory, 'sessions'))
     await Promise.all([ensureRetiredSessionHistory('conversation'), ensureRetiredSessionHistory('conversation')])
     expect(getRetiredAgentSessionMigration(dbh.db, 'conversation')).toBeUndefined()
@@ -495,7 +495,7 @@ describe('retired DSH session migration', () => {
       'unacknowledged-tail'
     ])
     seeder.run(dbh.db)
-    const binding = vi.spyOn(agentSessionContextService, 'confirmBranchTx')
+    const binding = vi.spyOn(agentSessionContextService, 'reserveBranchTx')
     binding.mockImplementationOnce(() => {
       throw new Error('interrupted before commit')
     })
@@ -507,16 +507,19 @@ describe('retired DSH session migration', () => {
     ).toBe('success')
     expect(
       dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, 'assistant-1')).get()
-        ?.runtimeResumeToken
-    ).toBe('old-dsh-token')
-    expect(agentSessionContextService.branchTx(dbh.db, 'conversation', 'assistant-1')).toBeUndefined()
+        ?.contextId
+    ).toBeNull()
+    expect(
+      agentSessionContextService.resolveBranchContextTx(dbh.db, 'conversation', 'assistant-1').branchContext
+    ).toBeUndefined()
     binding.mockRestore()
     await ensureRetiredSessionHistory('conversation')
-    const token = dbh.db
+    const row = dbh.db
       .select()
       .from(agentSessionMessageTable)
       .where(eq(agentSessionMessageTable.id, 'assistant-1'))
-      .get()!.runtimeResumeToken!
+      .get()!
+    const token = agentSessionContextService.context(row.contextId!).nativeThreadId!
     const file = resolveResumeTokenSessionFile(token, path.join(directory, 'sessions'))!
     expect(SessionManager.open(file, path.dirname(file), directory).buildContextEntries()).toHaveLength(4)
     expect(
@@ -532,11 +535,12 @@ describe('retired DSH session migration', () => {
     await expect(migrating).rejects.toThrow('history changed')
     expect(getRetiredAgentSessionMigration(dbh.db, 'conversation')).toBeDefined()
     await ensureRetiredSessionHistory('conversation')
-    const token = dbh.db
+    const row = dbh.db
       .select()
       .from(agentSessionMessageTable)
       .where(eq(agentSessionMessageTable.id, 'assistant-1'))
-      .get()!.runtimeResumeToken!
+      .get()!
+    const token = agentSessionContextService.context(row.contextId!).nativeThreadId!
     const file = resolveResumeTokenSessionFile(token, path.join(directory, 'sessions'))!
     expect(JSON.stringify(SessionManager.open(file, path.dirname(file), directory).buildContextEntries())).toContain(
       'Updated history'
@@ -561,7 +565,8 @@ describe('retired DSH session migration', () => {
       .from(agentSessionMessageTable)
       .where(eq(agentSessionMessageTable.id, 'assistant-1'))
       .get()!
-    const file = resolveResumeTokenSessionFile(row.runtimeResumeToken!, path.join(directory, 'sessions'))!
+    const token = agentSessionContextService.context(row.contextId!).nativeThreadId!
+    const file = resolveResumeTokenSessionFile(token, path.join(directory, 'sessions'))!
     expect(
       JSON.stringify(SessionManager.open(file, path.dirname(file), directory).buildContextEntries())
     ).not.toContain('Must wait for dispatch')
@@ -599,7 +604,7 @@ describe('retired DSH session migration', () => {
       .from(agentSessionMessageTable)
       .where(eq(agentSessionMessageTable.id, 'queued-after-crash'))
       .get()!
-    expect(queued).toMatchObject({ status: 'success', deliveryStatus: null, runtimeResumeToken: null })
+    expect(queued).toMatchObject({ status: 'success', deliveryStatus: null })
     expect(
       dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, 'assistant-2')).get()?.status
     ).toBe('error')
@@ -640,7 +645,8 @@ describe('retired DSH session migration', () => {
       .from(agentSessionMessageTable)
       .where(eq(agentSessionMessageTable.id, queued.id))
       .get()!
-    const file = resolveResumeTokenSessionFile(retained.runtimeResumeToken!, path.join(directory, 'sessions'))!
+    const retainedToken = agentSessionContextService.context(retained.contextId!).nativeThreadId!
+    const file = resolveResumeTokenSessionFile(retainedToken, path.join(directory, 'sessions'))!
     const manager = SessionManager.open(file, path.dirname(file), directory)
     expect(JSON.stringify(manager.buildContextEntries())).toContain('cherry-pi-928')
     expect(JSON.stringify(manager.buildContextEntries())).not.toContain('Unconsumed FIFO prompt')
@@ -685,12 +691,13 @@ describe('retired DSH session migration', () => {
     })
     const continued = agentSessionMessageService.saveMessage({
       sessionId: 'conversation',
-      nativeContextId: agentSessionContextService.branchTx(dbh.db, 'conversation', 'assistant-1')!.id,
-      runtimeResumeToken: retained.runtimeResumeToken!,
+      nativeContextId: agentSessionContextService.resolveBranchContextTx(dbh.db, 'conversation', 'assistant-1')
+        .branchContext!.row.id,
+      nativeThreadId: retainedToken,
       runtimeAnchor: {
         checkpoint: {
           runtime: 'pi',
-          runtimeSessionId: retained.runtimeResumeToken!,
+          runtimeSessionId: retainedToken,
           leafId: manager.getLeafId()!
         }
       },
@@ -759,7 +766,8 @@ describe('retired DSH session migration', () => {
       .from(agentSessionMessageTable)
       .where(eq(agentSessionMessageTable.id, 'consumed-tail'))
       .get()!
-    const file = resolveResumeTokenSessionFile(row.runtimeResumeToken!, path.join(directory, 'sessions'))!
+    const token = agentSessionContextService.context(row.contextId!).nativeThreadId!
+    const file = resolveResumeTokenSessionFile(token, path.join(directory, 'sessions'))!
     expect(JSON.stringify(SessionManager.open(file, path.dirname(file), directory).buildContextEntries())).toContain(
       'Acknowledged steering input'
     )
@@ -833,13 +841,19 @@ describe('retired DSH session migration', () => {
       .values({ id: sessionId, name: 'Published fork', agentId: 'legacy', workspaceId: 'workspace', orderKey: 'a3' })
       .run()
     const messageId = randomUUID()
+    const publishedContext = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId,
+      runtimeKind: 'pi',
+      nativeThreadId: 'published-old-token',
+      status: 'active'
+    })
     insertAgentSessionMessages(dbh.db, {
       id: messageId,
       parentId: seedSessionRoot(dbh.db, sessionId),
       sessionId,
+      contextId: publishedContext.id,
       role: 'assistant',
       status: 'success',
-      runtimeResumeToken: 'published-old-token',
       data: { parts: [{ type: 'text', text: 'Forked history' }] }
     })
     linkSessionMessageChain(dbh.db, sessionId, [messageId])
@@ -891,7 +905,12 @@ describe('retired DSH session migration', () => {
         .from(agentSessionMessageTable)
         .where(eq(agentSessionMessageTable.id, 'assistant-1'))
         .get()!
-      const file = resolveResumeTokenSessionFile(message.runtimeResumeToken!, path.join(directory, 'sessions'))!
+      const token = restored
+        .select()
+        .from(agentSessionContextTable)
+        .where(eq(agentSessionContextTable.id, message.contextId!))
+        .get()!.nativeThreadId!
+      const file = resolveResumeTokenSessionFile(token, path.join(directory, 'sessions'))!
       expect(JSON.stringify(SessionManager.open(file, path.dirname(file), directory).buildContextEntries())).toContain(
         'cherry-pi-928'
       )
@@ -933,6 +952,17 @@ describe('retired DSH session migration', () => {
         .where(eq(agentSessionMessageTable.id, 'user-2'))
         .run()
       setParts('user-2', [{ type: 'text', text: 'Durable delivery context 21400' }])
+      const priorContext = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: 'conversation',
+        runtimeKind: 'pi',
+        nativeThreadId: 'old-dsh-token',
+        status: 'active'
+      })
+      dbh.db
+        .update(agentSessionMessageTable)
+        .set({ contextId: priorContext.id })
+        .where(eq(agentSessionMessageTable.id, 'assistant-1'))
+        .run()
       seeder.run(dbh.db)
       new AgentSessionMessageTreeSeeder().run(dbh.db)
       BaseService.resetInstances()

@@ -70,6 +70,7 @@ export type ValidatedAgentDispatch = {
   agentUpdatedAt: string
   agentType: string
   agentName: string
+  localProviderId?: string
   /** Parent agent default model — used for optimistic concurrency, not turn routing. */
   agentDefaultModel: UniqueModelId | null
   uniqueModelId: ExecutionId
@@ -228,6 +229,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       agentUpdatedAt: agent.updatedAt,
       agentType: agent.type,
       agentName: agent.name,
+      ...(localRuntime ? { localProviderId: localRuntime.providerId } : {}),
       agentDefaultModel: agent.model,
       uniqueModelId,
       reasoningEffort: req.reasoningEffort ?? agent.configuration?.reasoning_effort ?? 'default',
@@ -279,7 +281,11 @@ export class AgentChatContextProvider implements ChatContextProvider {
         validated.parentMessageId,
         isLiveRuntimeKind(validated.agentType) ? validated.agentType : undefined
       ).branchContext
-      if (resolvedBranch?.row.status === 'active' && resolvedBranch.backend.locator.kind === validated.agentType) {
+      if (
+        resolvedBranch?.row.status === 'active' &&
+        resolvedBranch.row.runtimeKind === validated.agentType &&
+        (validated.agentType !== 'local' || resolvedBranch.row.localProviderId === validated.localProviderId)
+      ) {
         resolvedContextId = resolvedBranch.row.id
       }
     }

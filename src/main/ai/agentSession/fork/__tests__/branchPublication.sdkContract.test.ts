@@ -95,8 +95,8 @@ describe('Pi branch publication with native files', () => {
       })
       return messages.saveMessage({
         sessionId: 'product',
-        runtimeResumeToken: manager.getSessionId(),
         nativeContextId: preparePiBranch('product', messages.captureHead('product'), manager.getSessionId()).id,
+        nativeThreadId: manager.getSessionId(),
         runtimeAnchor: {
           checkpoint: { runtime: 'pi', runtimeSessionId: manager.getSessionId(), leafId: manager.getLeafId()! }
         },

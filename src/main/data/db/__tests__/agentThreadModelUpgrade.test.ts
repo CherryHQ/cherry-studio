@@ -112,8 +112,11 @@ describe('agent thread model multi-version populated upgrade & dirty-data matrix
 
     assertUpgradeInvariants(sqlite, db)
 
-    // Pre-0031 messages had no contexts; context_id remains NULL and content/FTS/attachments are intact.
+    // Token-only rows from pre-0031 schemas are promoted into retired pi contexts and attributed by context_id.
     expect(sqlite.prepare('SELECT context_id FROM agent_session_message WHERE id = ?').get('m-dsh-1')).toEqual({
+      context_id: expect.any(String)
+    })
+    expect(sqlite.prepare('SELECT context_id FROM agent_session_message WHERE id = ?').get('m-orph-1')).toEqual({
       context_id: null
     })
     expect(
@@ -433,14 +436,15 @@ describe('agent thread model multi-version populated upgrade & dirty-data matrix
     expect(
       sqlite
         .prepare(
-          'SELECT status, handoff_cutoff_message_id, handoff_status, local_model FROM agent_session_context WHERE id = ?'
+          'SELECT status, runtime_kind, local_provider_id, handoff_cutoff_message_id, handoff_status FROM agent_session_context WHERE id = ?'
         )
         .get('ctx-loc-pending')
     ).toEqual({
       status: 'pending',
+      runtime_kind: 'local',
+      local_provider_id: 'prov-1',
       handoff_cutoff_message_id: 'm-44-1',
-      handoff_status: 'pending',
-      local_model: 'o3'
+      handoff_status: 'pending'
     })
   })
 })

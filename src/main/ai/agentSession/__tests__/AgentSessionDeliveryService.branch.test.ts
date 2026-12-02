@@ -142,7 +142,6 @@ describe('durable delivery native branch admission', () => {
     const a = messages.saveMessage({
       sessionId: 'target',
       parentId: root,
-      runtimeResumeToken: 'native-A',
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'A history' }] } }
     })
     application.get('DbService').withWriteTx((tx) => reservePiBranchTx(tx, 'target', a.id, 'native-A'))
@@ -151,7 +150,6 @@ describe('durable delivery native branch admission', () => {
     const b = messages.saveMessage({
       sessionId: 'target',
       parentId: root,
-      runtimeResumeToken: 'native-B',
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'B history' }] } }
     })
     application.get('DbService').withWriteTx((tx) => reservePiBranchTx(tx, 'target', b.id, 'native-B'))

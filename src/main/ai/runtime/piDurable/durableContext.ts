@@ -4,7 +4,7 @@ import { application } from '@application'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
-import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
+import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import {
   asProductMessageId,
@@ -14,7 +14,7 @@ import {
 } from '@main/ai/agentSession/threadOwnership'
 
 export function allocateDurableBackendTx(tx: DbOrTx) {
-  return contexts.ensureBackendTx(tx, { version: 1, kind: 'pi-durable', fileName: `${uuid()}.sqlite` }, 'creating')
+  return contexts.createDurableStoreTx(tx, `${uuid()}.sqlite`, 'creating')
 }
 
 export function reserveDurableBranchTx(
@@ -24,21 +24,23 @@ export function reserveDurableBranchTx(
   nativeId: string,
   contextId?: string
 ) {
-  if (!contextId)
+  if (!contextId) {
     return contexts.reserveBranchTx(tx, {
       id: nativeId,
       sessionId,
-      backendId: allocateDurableBackendTx(tx).id,
-      anchorMessageId
+      runtimeKind: 'pi-durable',
+      durableStoreId: allocateDurableBackendTx(tx).id
     })
-  const parent = contexts.branchTx(tx, sessionId, anchorMessageId)
-  if (!parent || contexts.backendTx(tx, parent.backendId).locator.kind !== 'pi-durable')
+  }
+  const parent = resolveBranchOwnershipTx(tx, sessionId, anchorMessageId, 'pi-durable').branchContext?.row
+  if (parent?.runtimeKind !== 'pi-durable' || !parent.durableStoreId) {
     throw new Error('Durable edit requires an existing native backend')
+  }
   return contexts.reserveBranchTx(tx, {
     id: contextId,
     sessionId,
-    backendId: parent.backendId,
-    anchorMessageId,
+    runtimeKind: 'pi-durable',
+    durableStoreId: parent.durableStoreId,
     nativeThreadId: nativeId
   })
 }
@@ -50,12 +52,11 @@ export function prepareDurableBranch(sessionId: string, messageId?: string, miss
     const root = ensureAgentSessionRootTx(tx, sessionId)
     const branchHead = resolvePreTurnBranchHeadTx(tx, sessionId, messageId ?? root)
     const resolution = resolveBranchOwnershipTx(tx, sessionId, branchHead, 'pi-durable')
-    const existing = resolution.branchContext?.row ?? contexts.branchTx(tx, sessionId, branchHead)
+    const existing = resolution.branchContext?.row
     if (existing) {
-      const existingBackend = contexts.backendTx(tx, existing.backendId)
       if (existing.id === missingContextId) {
         detached = contexts.detachBranchTx(tx, existing.id)
-      } else if (existingBackend.locator.kind === 'pi-durable' && existing.status !== 'reclaimable') {
+      } else if (existing.runtimeKind === 'pi-durable' && existing.status !== 'reclaimable') {
         return existing
       }
     }
@@ -71,23 +72,15 @@ export function prepareDurableBranch(sessionId: string, messageId?: string, miss
         : resolution.hasVisibleHistory
           ? branchHead
           : null
-    const effectiveHead = resolvePreTurnBranchHeadTx(tx, sessionId, getAgentSessionHead(tx, sessionId) ?? branchHead)
-    const anchorTarget =
-      messageId !== undefined
-        ? branchHead
-        : contexts.hasSessionAnchorTx(tx, sessionId, branchHead)
-          ? effectiveHead
-          : branchHead
-    const anchorMessageId = contexts.hasSessionAnchorTx(tx, sessionId, anchorTarget) ? null : anchorTarget
-    const backend = allocateDurableBackendTx(tx)
+    const store = allocateDurableBackendTx(tx)
     return contexts.reserveBranchTx(tx, {
       sessionId,
-      backendId: backend.id,
-      anchorMessageId,
+      runtimeKind: 'pi-durable',
+      durableStoreId: store.id,
       status: 'pending',
       handoffCutoffMessageId: cutoff,
       handoffStatus: cutoff ? 'pending' : 'none',
-      checkpointMapping: { referenceHistory: true }
+      projectionState: { referenceHistory: true }
     })
   })
   if (detached) contexts.notifyReclaimable([detached])

@@ -1,21 +1,16 @@
-import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
-import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { v4 as uuid } from 'uuid'
-import * as z from 'zod'
 
 import { application } from '@application'
-import {
-  agentRuntimeBackendTable as backends,
-  type AgentRuntimeBackendRow,
-  type AgentRuntimeLocator
-} from '@data/db/schemas/agentRuntimeBackend'
+import { agentDurableStoreTable as durableStores, type AgentDurableStoreRow } from '@data/db/schemas/agentDurableStore'
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
 import {
   agentSessionContextTable as contexts,
-  type AgentSessionCheckpoints,
   type AgentSessionContextRow,
+  type AgentSessionContextRuntimeKind,
+  type AgentSessionProjectionState,
   type ClaudeCodeReplayEntry
 } from '@data/db/schemas/agentSessionContext'
 import { agentSessionContextCheckpointTable as contextCheckpoints } from '@data/db/schemas/agentSessionContextCheckpoint'
@@ -23,28 +18,17 @@ import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSess
 import type { DbOrTx } from '@data/db/types'
 
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from './agentSessionForkContract'
-import { ensureAgentSessionRootTx, getAgentSessionHead } from './agentSessionMessageTree'
+import { getAgentSessionHead } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
-
-const locatorSchema = z.discriminatedUnion('kind', [
-  z.object({ version: z.literal(1), kind: z.literal('local') }),
-  z.object({ version: z.literal(1), kind: z.literal('pi') }),
-  z.object({
-    version: z.literal(1),
-    kind: z.literal('pi-durable'),
-    fileName: z.string().regex(/^[a-zA-Z0-9_-]+\.sqlite$/)
-  }),
-  z.object({ version: z.literal(1), kind: z.literal('claude-code'), configDir: z.string().refine(path.isAbsolute) })
-])
 
 export interface RootProjectionCheckpoint {
   contextId: string
-  root: NonNullable<AgentSessionCheckpoints['root']>
+  root: NonNullable<AgentSessionProjectionState['root']>
 }
 
 export interface BranchContextRow {
   readonly row: AgentSessionContextRow
-  readonly backend: AgentRuntimeBackendRow
+  readonly durableStore?: AgentDurableStoreRow
 }
 
 export interface BranchContextResolution {
@@ -66,41 +50,36 @@ class AgentSessionContextService {
     this.reclaimableObserver = observer
   }
 
-  private parseBackend(row: AgentRuntimeBackendRow): AgentRuntimeBackendRow {
-    return { ...row, locator: locatorSchema.parse(row.locator) }
-  }
-
   resolveBranchContext(
     sessionId: string,
     branchHeadId: string,
-    preferredKind?: AgentRuntimeLocator['kind']
+    preferredKind?: AgentSessionContextRuntimeKind
   ): BranchContextResolution {
     return this.resolveBranchContextTx(application.get('DbService').getDb(), sessionId, branchHeadId, preferredKind)
   }
 
-  /**
-   * Walk backward from `branchHeadId` stopping at root or `data-clear` to locate
-   * the nearest message-owned `context_id` (falling back to non-reclaimable anchor rows).
-   */
+  /** Walk backward from `branchHeadId` stopping at root or `data-clear` to locate message-owned `context_id`. */
   resolveBranchContextTx(
     tx: DbOrTx,
     sessionId: string,
     branchHeadId: string,
-    preferredKind?: AgentRuntimeLocator['kind']
+    preferredKind?: AgentSessionContextRuntimeKind
   ): BranchContextResolution {
     const pathRows = tx.all<{
       id: string
       role: string
       contextId: string | null
+      inputContextId: string | null
       depth: number
       stopHere: number
     }>(sql`
-      WITH RECURSIVE path(id, parent_id, role, context_id, depth, stop_here) AS (
+      WITH RECURSIVE path(id, parent_id, role, context_id, input_context_id, depth, stop_here) AS (
         SELECT
           m.id,
           m.parent_id,
           m.role,
           m.context_id,
+          m.input_context_id,
           0,
           CASE WHEN m.role = 'root' OR EXISTS (
             SELECT 1 FROM agent_session_message_part p WHERE p.message_id = m.id AND p.type = 'data-clear'
@@ -113,6 +92,7 @@ class AgentSessionContextService {
           parent.parent_id,
           parent.role,
           parent.context_id,
+          parent.input_context_id,
           path.depth + 1,
           CASE WHEN parent.role = 'root' OR EXISTS (
             SELECT 1 FROM agent_session_message_part p WHERE p.message_id = parent.id AND p.type = 'data-clear'
@@ -121,7 +101,7 @@ class AgentSessionContextService {
         JOIN agent_session_message parent ON parent.session_id = ${sessionId} AND parent.id = path.parent_id
         WHERE path.stop_here = 0
       )
-      SELECT id, role, context_id AS contextId, depth, stop_here AS stopHere
+      SELECT id, role, context_id AS contextId, input_context_id AS inputContextId, depth, stop_here AS stopHere
       FROM path
       ORDER BY depth ASC
     `)
@@ -134,57 +114,58 @@ class AgentSessionContextService {
     if (pathRows.length > 0) {
       const sessionContexts = tx.select().from(contexts).where(eq(contexts.sessionId, sessionId)).all()
       const byId = new Map(sessionContexts.map((row) => [row.id, row]))
-      const anchoredByMsg = new Map<string, AgentSessionContextRow[]>()
+      const rank = (ctx: AgentSessionContextRow) =>
+        (preferredKind && ctx.runtimeKind === preferredKind ? 0 : 2) + (ctx.status === 'active' ? 0 : 1)
+      const compareCandidates = (a: AgentSessionContextRow, b: AgentSessionContextRow) =>
+        rank(a) - rank(b) || b.createdAt - a.createdAt || b.id.localeCompare(a.id)
+      const handoffByMessageId = new Map<string, AgentSessionContextRow[]>()
       for (const ctx of sessionContexts) {
-        if (!ctx.anchorMessageId || ctx.status === 'reclaimable') continue
-        const list = anchoredByMsg.get(ctx.anchorMessageId) ?? []
-        list.push(ctx)
-        anchoredByMsg.set(ctx.anchorMessageId, list)
+        if (ctx.parentContextId !== null || ctx.status === 'reclaimable' || ctx.handoffCutoffMessageId === null) {
+          continue
+        }
+        const bucket = handoffByMessageId.get(ctx.handoffCutoffMessageId)
+        if (bucket) bucket.push(ctx)
+        else handoffByMessageId.set(ctx.handoffCutoffMessageId, [ctx])
       }
+      for (const bucket of handoffByMessageId.values()) bucket.sort(compareCandidates)
+
       const ordered: AgentSessionContextRow[] = []
       const seenIds = new Set<string>()
       const pushCandidate = (candidate: AgentSessionContextRow | undefined) => {
-        if (!candidate || seenIds.has(candidate.id)) return
+        if (!candidate || candidate.status === 'reclaimable' || seenIds.has(candidate.id)) return
         seenIds.add(candidate.id)
         ordered.push(candidate)
       }
       for (const row of pathRows) {
-        const anchored = anchoredByMsg.get(row.id)
-        if (anchored?.length) {
-          anchored.sort((a, b) => {
-            if (a.status !== b.status) return a.status === 'active' ? -1 : 1
-            return b.createdAt - a.createdAt
-          })
-          for (const ctx of anchored) pushCandidate(ctx)
-        }
+        for (const ctx of handoffByMessageId.get(row.id) ?? []) pushCandidate(ctx)
         if (row.contextId) pushCandidate(byId.get(row.contextId))
+        if (row.inputContextId) pushCandidate(byId.get(row.inputContextId))
       }
       if (ordered.length === 0) {
-        pushCandidate(
-          sessionContexts.find((ctx) => ctx.handoffCutoffMessageId === branchHeadId && ctx.status === 'pending')
-        )
+        const unattached = sessionContexts
+          .filter(
+            (ctx) =>
+              ctx.parentContextId === null &&
+              ctx.status !== 'reclaimable' &&
+              ctx.handoffCutoffMessageId === null &&
+              (!hasVisibleHistory || this.latestMessageIdForContextTx(tx, sessionId, ctx.id) === undefined)
+          )
+          .sort(compareCandidates)
+        for (const ctx of unattached) pushCandidate(ctx)
       }
       contextRow = ordered[0]
-      if (contextRow?.status === 'pending' && preferredKind) {
-        const firstBackend = this.backendTx(tx, contextRow.backendId)
-        if (firstBackend.locator.kind !== preferredKind) {
-          for (const candidate of ordered.slice(1)) {
-            if (candidate.status !== 'active') continue
-            if (this.backendTx(tx, candidate.backendId).locator.kind === preferredKind) {
-              contextRow = candidate
-              break
-            }
-          }
-        }
+      if (contextRow?.status === 'pending' && preferredKind && contextRow.runtimeKind !== preferredKind) {
+        const matchingActive = ordered.slice(1).find((c) => c.status === 'active' && c.runtimeKind === preferredKind)
+        if (matchingActive) contextRow = matchingActive
       }
     }
 
     if (!contextRow) return { branchContext: undefined, hasVisibleHistory }
-    const backend = this.backendTx(tx, contextRow.backendId)
+    const durableStore = contextRow.durableStoreId ? this.durableStoreTx(tx, contextRow.durableStoreId) : undefined
     return {
       branchContext: {
-        backend,
-        row: contextRow
+        row: contextRow,
+        ...(durableStore ? { durableStore } : {})
       },
       hasVisibleHistory
     }
@@ -237,7 +218,8 @@ class AgentSessionContextService {
         messageId: contextCheckpoints.messageId,
         checkpoint: contextCheckpoints.checkpoint,
         contextStatus: contexts.status,
-        backendId: contexts.backendId
+        runtimeKind: contexts.runtimeKind,
+        durableStoreId: contexts.durableStoreId
       })
       .from(contextCheckpoints)
       .innerJoin(contexts, eq(contexts.id, contextCheckpoints.contextId))
@@ -261,7 +243,6 @@ class AgentSessionContextService {
       .update(contexts)
       .set({
         nativeThreadId,
-        bindingState: 'bound',
         status: 'active',
         ...(row.handoffStatus === 'pending' ? { handoffStatus: 'delivered' as const } : {}),
         updatedAt: now
@@ -286,7 +267,14 @@ class AgentSessionContextService {
         )
       )
       .all()
-    if (candidates.length === 0) return { activated, superseded: [] }
+    const incompatible = candidates.filter(
+      (candidate) =>
+        candidate.runtimeKind !== row.runtimeKind ||
+        (row.runtimeKind === 'local' && candidate.localProviderId !== row.localProviderId) ||
+        (row.runtimeKind === 'claude-code' &&
+          (candidate.runtimeMeta?.configDir ?? null) !== (row.runtimeMeta?.configDir ?? null))
+    )
+    if (incompatible.length === 0) return { activated, superseded: [] }
 
     const superseded = tx
       .update(contexts)
@@ -297,11 +285,9 @@ class AgentSessionContextService {
         updatedAt: now
       })
       .where(
-        and(
-          eq(contexts.sessionId, row.sessionId),
-          isNull(contexts.parentContextId),
-          ne(contexts.id, row.id),
-          ne(contexts.status, 'reclaimable')
+        inArray(
+          contexts.id,
+          incompatible.map((candidate) => candidate.id)
         )
       )
       .returning()
@@ -361,70 +347,68 @@ class AgentSessionContextService {
     return orphaned
   }
 
-  isDurableBackendClaimed(backendId: string): boolean {
+  isDurableStoreClaimed(durableStoreId: string): boolean {
     const activeClaim = application
       .get('DbService')
       .getDb()
       .select({ id: contexts.id })
       .from(contexts)
-      .where(and(eq(contexts.backendId, backendId), inArray(contexts.status, ['pending', 'active'])))
+      .where(and(eq(contexts.durableStoreId, durableStoreId), inArray(contexts.status, ['pending', 'active'])))
       .limit(1)
       .get()
     return activeClaim !== undefined
   }
 
-  reclaimableDurableBackends(): AgentRuntimeBackendRow[] {
-    const rows = application
+  reclaimableDurableStores(): AgentDurableStoreRow[] {
+    return application
       .get('DbService')
       .getDb()
-      .selectDistinct({ backend: backends })
-      .from(backends)
-      .innerJoin(contexts, eq(contexts.backendId, backends.id))
+      .selectDistinct({ store: durableStores })
+      .from(durableStores)
+      .innerJoin(contexts, eq(contexts.durableStoreId, durableStores.id))
       .where(
         and(
-          sql`json_extract(${backends.locator}, '$.kind') = 'pi-durable'`,
+          eq(contexts.runtimeKind, 'pi-durable'),
           eq(contexts.status, 'reclaimable'),
           sql`NOT EXISTS (
             SELECT 1 FROM agent_session_context active_ctx
-            WHERE active_ctx.backend_id = ${backends.id}
+            WHERE active_ctx.durable_store_id = ${durableStores.id}
               AND active_ctx.status IN ('pending', 'active')
           )`
         )
       )
       .all()
-    return rows.map((row) => this.parseBackend(row.backend))
+      .map((row) => row.store)
   }
 
-  listActiveNativeThreadIds(kind?: AgentRuntimeLocator['kind']): Set<string> {
+  listActiveNativeThreadIds(kind?: AgentSessionContextRuntimeKind): Set<string> {
     const db = application.get('DbService').getDb()
-    const kindFilter = kind ? sql`AND json_extract(b.locator, '$.kind') = ${kind}` : sql``
+    const kindFilter = kind ? sql`AND claimed.runtime_kind = ${kind}` : sql``
     const rows = db.all<{ nativeThreadId: string }>(sql`
-      WITH RECURSIVE claimed(id, parent_context_id, backend_id, native_thread_id) AS (
-        SELECT id, parent_context_id, backend_id, native_thread_id
+      WITH RECURSIVE claimed(id, parent_context_id, runtime_kind, native_thread_id) AS (
+        SELECT id, parent_context_id, runtime_kind, native_thread_id
         FROM agent_session_context
         WHERE status IN ('pending', 'active')
         UNION
-        SELECT parent.id, parent.parent_context_id, parent.backend_id, parent.native_thread_id
+        SELECT parent.id, parent.parent_context_id, parent.runtime_kind, parent.native_thread_id
         FROM claimed
         JOIN agent_session_context parent ON parent.id = claimed.parent_context_id
       )
       SELECT DISTINCT claimed.native_thread_id AS nativeThreadId
       FROM claimed
-      JOIN agent_runtime_backend b ON b.id = claimed.backend_id
       WHERE claimed.native_thread_id IS NOT NULL
         ${kindFilter}
     `)
     return new Set(rows.map((row) => row.nativeThreadId))
   }
 
-  isNativeThreadClaimed(kind: AgentRuntimeLocator['kind'], nativeThreadId: string): boolean {
+  isNativeThreadClaimed(kind: AgentSessionContextRuntimeKind, nativeThreadId: string): boolean {
     const found = application.get('DbService').getDb().get<{ id: string }>(sql`
         WITH RECURSIVE subtree(id) AS (
-          SELECT c.id
-          FROM agent_session_context c
-          JOIN agent_runtime_backend b ON b.id = c.backend_id
-          WHERE c.native_thread_id = ${nativeThreadId}
-            AND json_extract(b.locator, '$.kind') = ${kind}
+          SELECT id
+          FROM agent_session_context
+          WHERE runtime_kind = ${kind}
+            AND native_thread_id = ${nativeThreadId}
           UNION
           SELECT child.id
           FROM subtree
@@ -439,14 +423,18 @@ class AgentSessionContextService {
     return found !== undefined
   }
 
-  hasSessionAnchorTx(tx: DbOrTx, sessionId: string, anchorMessageId: string): boolean {
+  latestMessageIdForContextTx(tx: DbOrTx, sessionId: string, contextId: string): string | undefined {
     return (
       tx
-        .select({ id: contexts.id })
-        .from(contexts)
-        .where(and(eq(contexts.sessionId, sessionId), eq(contexts.anchorMessageId, anchorMessageId)))
+        .select({ id: messages.id })
+        .from(messages)
+        .where(and(eq(messages.sessionId, sessionId), eq(messages.contextId, contextId)))
+        .orderBy(desc(messages.createdAt), desc(messages.id))
         .limit(1)
-        .get() !== undefined
+        .get()?.id ??
+      tx.select({ cutoff: contexts.handoffCutoffMessageId }).from(contexts).where(eq(contexts.id, contextId)).get()
+        ?.cutoff ??
+      undefined
     )
   }
 
@@ -457,18 +445,17 @@ class AgentSessionContextService {
 
   private claudeCodeReplayContext(tx: DbOrTx, sessionId: string) {
     return tx
-      .select({ id: contexts.id, checkpoint: contexts.checkpointMapping })
+      .select({ id: contexts.id, projectionState: contexts.projectionState })
       .from(contexts)
-      .innerJoin(backends, eq(backends.id, contexts.backendId))
       .where(
         and(
           eq(contexts.sessionId, sessionId),
           isNull(contexts.parentContextId),
-          sql`json_extract(${backends.locator}, '$.kind') = 'claude-code'`
+          eq(contexts.runtimeKind, 'claude-code')
         )
       )
       .orderBy(
-        sql`json_type(${contexts.checkpointMapping}, '$.claudeCodeReplay') IS NULL`,
+        sql`json_type(${contexts.projectionState}, '$.claudeCodeReplay') IS NULL`,
         contexts.createdAt,
         contexts.id
       )
@@ -477,7 +464,8 @@ class AgentSessionContextService {
   }
 
   readClaudeCodeReplay(sessionId: string) {
-    return this.claudeCodeReplayContext(application.get('DbService').getDb(), sessionId)?.checkpoint?.claudeCodeReplay
+    return this.claudeCodeReplayContext(application.get('DbService').getDb(), sessionId)?.projectionState
+      ?.claudeCodeReplay
   }
 
   saveClaudeCodeReplay(
@@ -487,14 +475,13 @@ class AgentSessionContextService {
     application.get('DbService').withWriteTx((tx) => {
       const context = this.claudeCodeReplayContext(tx, sessionId)
       if (!context) return
-      const claudeCodeReplay = { ...context.checkpoint?.claudeCodeReplay }
+      const claudeCodeReplay = { ...context.projectionState?.claudeCodeReplay }
       for (const [key, state] of states) {
-        // A repeated block with different state has no unambiguous origin.
         claudeCodeReplay[key] =
           !Object.hasOwn(claudeCodeReplay, key) || isDeepStrictEqual(claudeCodeReplay[key], state) ? state : 'ambiguous'
       }
       tx.update(contexts)
-        .set({ checkpointMapping: { ...context.checkpoint, claudeCodeReplay } })
+        .set({ projectionState: { ...context.projectionState, claudeCodeReplay } })
         .where(eq(contexts.id, context.id))
         .run()
     })
@@ -504,7 +491,7 @@ class AgentSessionContextService {
     const row = application
       .get('DbService')
       .getDb()
-      .select({ removed: sql<string | null>`json_extract(${contexts.checkpointMapping}, '$.root.removed')` })
+      .select({ removed: sql<string | null>`json_extract(${contexts.projectionState}, '$.root.removed')` })
       .from(contexts)
       .where(eq(contexts.id, contextId))
       .get()
@@ -515,14 +502,14 @@ class AgentSessionContextService {
   saveRootProjectionTx(tx: DbOrTx, sessionId: string, checkpoint: RootProjectionCheckpoint): void {
     const context = tx.select().from(contexts).where(eq(contexts.id, checkpoint.contextId)).get()
     if (context?.sessionId !== sessionId) throw new Error('Projection belongs to another session')
-    const removed = new Set([...(context.checkpointMapping?.root?.removed ?? []), ...checkpoint.root.removed])
+    const removed = new Set([...(context.projectionState?.root?.removed ?? []), ...checkpoint.root.removed])
     const root = {
       ...checkpoint.root,
       sources: Object.fromEntries(Object.entries(checkpoint.root.sources).filter(([id]) => !removed.has(id))),
       removed: [...removed]
     }
     tx.update(contexts)
-      .set({ checkpointMapping: { ...context.checkpointMapping, root } })
+      .set({ projectionState: { ...context.projectionState, root } })
       .where(eq(contexts.id, context.id))
       .run()
   }
@@ -530,7 +517,7 @@ class AgentSessionContextService {
   removeRootMessagesTx(tx: DbOrTx, sessionId: string, messageIds: readonly string[]): void {
     const removedMessages = new Set(messageIds)
     for (const context of tx.select().from(contexts).where(eq(contexts.sessionId, sessionId)).all()) {
-      const root = context.checkpointMapping?.root
+      const root = context.projectionState?.root
       if (!root) continue
       const deleted = Object.keys(root.sources).filter((id) => removedMessages.has(root.sources[id].messageId))
       if (!deleted.length) continue
@@ -540,27 +527,28 @@ class AgentSessionContextService {
       })
     }
   }
-  backendsNeedingRecovery(): AgentRuntimeBackendRow[] {
+
+  durableStoresNeedingRecovery(): AgentDurableStoreRow[] {
     return application
       .get('DbService')
       .getDb()
       .select()
-      .from(backends)
-      .where(sql`${backends.needsRecoveryCheck} = 1`)
+      .from(durableStores)
+      .where(sql`${durableStores.needsRecoveryCheck} = 1`)
       .all()
   }
 
-  markRecoveryCheck(id: string, needed: boolean): void {
+  markDurableStoreRecoveryCheck(id: string, needed: boolean): void {
     application
       .get('DbService')
       .getDb()
-      .update(backends)
+      .update(durableStores)
       .set({ needsRecoveryCheck: needed })
-      .where(and(eq(backends.id, id), eq(backends.needsRecoveryCheck, !needed)))
+      .where(and(eq(durableStores.id, id), eq(durableStores.needsRecoveryCheck, !needed)))
       .run()
   }
 
-  rootForThread(backendId: string, nativeThreadId: string): AgentSessionContextRow | undefined {
+  rootForThread(durableStoreId: string, nativeThreadId: string): AgentSessionContextRow | undefined {
     const rows = application
       .get('DbService')
       .getDb()
@@ -569,7 +557,7 @@ class AgentSessionContextService {
       .innerJoin(sessions, eq(sessions.id, contexts.sessionId))
       .where(
         and(
-          eq(contexts.backendId, backendId),
+          eq(contexts.durableStoreId, durableStoreId),
           eq(contexts.nativeThreadId, nativeThreadId),
           isNull(contexts.parentContextId),
           isNull(sessions.deletedAt),
@@ -587,12 +575,12 @@ class AgentSessionContextService {
       .getDb()
       .select({ context: contexts })
       .from(contexts)
-      .innerJoin(backends, eq(backends.id, contexts.backendId))
       .innerJoin(sessions, eq(sessions.id, contexts.sessionId))
       .where(
         and(
           eq(contexts.sessionId, sessionId),
-          eq(backends.localProviderId, providerId),
+          eq(contexts.runtimeKind, 'local'),
+          eq(contexts.localProviderId, providerId),
           eq(contexts.nativeThreadId, nativeThreadId),
           isNull(contexts.parentContextId),
           isNull(sessions.deletedAt),
@@ -602,7 +590,7 @@ class AgentSessionContextService {
       .get()?.context
   }
 
-  roots(backendId: string): AgentSessionContextRow[] {
+  roots(durableStoreId: string): AgentSessionContextRow[] {
     return application
       .get('DbService')
       .getDb()
@@ -611,7 +599,7 @@ class AgentSessionContextService {
       .innerJoin(sessions, eq(sessions.id, contexts.sessionId))
       .where(
         and(
-          eq(contexts.backendId, backendId),
+          eq(contexts.durableStoreId, durableStoreId),
           isNull(contexts.parentContextId),
           isNull(sessions.deletedAt),
           ne(contexts.status, 'reclaimable')
@@ -652,13 +640,14 @@ class AgentSessionContextService {
         .values({
           sessionId,
           parentContextId,
+          runtimeKind: parent.runtimeKind,
+          durableStoreId: parent.durableStoreId,
+          localProviderId: parent.localProviderId,
+          runtimeMeta: parent.runtimeMeta,
           nativeThreadId,
-          bindingState: 'bound',
           status: 'active',
-          backendId: parent.backendId,
           spawnToolCallId: toolCallId,
-          anchorMessageId: ensureAgentSessionRootTx(tx, sessionId),
-          checkpointMapping: { child: { sources: {} } }
+          projectionState: { child: { sources: {} } }
         })
         .returning()
         .get()
@@ -673,13 +662,12 @@ class AgentSessionContextService {
         id: contexts.id,
         sessionId: contexts.sessionId,
         canSubmit:
-          sql<boolean>`${contexts.nativeThreadId} IS NOT NULL AND json_extract(${backends.locator}, '$.kind') != 'claude-code'`.mapWith(
+          sql<boolean>`${contexts.nativeThreadId} IS NOT NULL AND ${contexts.runtimeKind} != 'claude-code'`.mapWith(
             Boolean
           )
       })
       .from(contexts)
       .innerJoin(sessions, eq(sessions.id, contexts.sessionId))
-      .innerJoin(backends, eq(backends.id, contexts.backendId))
       .where(and(eq(sessions.ownerSessionId, ownerSessionId), eq(contexts.spawnToolCallId, toolCallId)))
       .limit(2)
       .all()
@@ -687,10 +675,10 @@ class AgentSessionContextService {
   }
 
   childPageMetadata(contextId: string, messageIds: readonly string[]) {
-    type Composition = NonNullable<NonNullable<AgentSessionCheckpoints['child']>['composition']>
+    type Composition = NonNullable<NonNullable<AgentSessionProjectionState['child']>['composition']>
     const saved = application.get('DbService').getDb().get<{ gap: string | null; groups: string }>(sql`
-      SELECT json_extract(checkpoint_mapping, '$.child.gap') AS gap,
-        (SELECT json_group_object(g.key, json(g.value)) FROM json_each(checkpoint_mapping, '$.child.composition') AS g
+      SELECT json_extract(projection_state, '$.child.gap') AS gap,
+        (SELECT json_group_object(g.key, json(g.value)) FROM json_each(projection_state, '$.child.composition') AS g
          WHERE g.key IN (SELECT value FROM json_each(${JSON.stringify(messageIds)}))) AS groups
       FROM agent_session_context WHERE id = ${contextId}
     `)
@@ -705,13 +693,13 @@ class AgentSessionContextService {
     removed?: readonly string[],
     composition?: Record<string, { messageId: string; parts: number[] }[]>
   ): void {
-    const checkpoint = tx.select().from(contexts).where(eq(contexts.id, contextId)).get()?.checkpointMapping
+    const projectionState = tx.select().from(contexts).where(eq(contexts.id, contextId)).get()?.projectionState
     tx.update(contexts)
       .set({
-        checkpointMapping: {
-          ...checkpoint,
+        projectionState: {
+          ...projectionState,
           child: {
-            ...checkpoint?.child,
+            ...projectionState?.child,
             sources: mapping,
             gap,
             ...(removed && { removed }),
@@ -725,28 +713,32 @@ class AgentSessionContextService {
 
   reserveBranchTx(
     tx: DbOrTx,
-    binding: Pick<AgentSessionContextRow, 'sessionId' | 'backendId'> & {
-      anchorMessageId?: string | null
-    } & Partial<
+    binding: Pick<AgentSessionContextRow, 'sessionId' | 'runtimeKind'> &
+      Partial<
         Pick<
           AgentSessionContextRow,
           | 'id'
+          | 'parentContextId'
+          | 'spawnToolCallId'
           | 'nativeThreadId'
-          | 'bindingState'
           | 'status'
+          | 'durableStoreId'
+          | 'localProviderId'
+          | 'runtimeMeta'
           | 'handoffCutoffMessageId'
           | 'handoffStatus'
-          | 'checkpointMapping'
-          | 'localModel'
+          | 'projectionState'
         >
       >
   ): AgentSessionContextRow {
-    this.backendTx(tx, binding.backendId)
-    if (!binding.anchorMessageId && !binding.handoffCutoffMessageId) {
-      throw new Error('Branch anchor or handoff cutoff is required')
+    if (binding.runtimeKind === 'pi-durable') {
+      if (!binding.durableStoreId) throw new Error('Pi Durable context requires durableStoreId')
+      this.durableStoreTx(tx, binding.durableStoreId)
     }
-    const derivedStatus =
-      binding.status ?? (binding.bindingState === 'bound' && binding.nativeThreadId ? 'active' : 'pending')
+    if (binding.runtimeKind === 'local' && !binding.localProviderId) {
+      throw new Error('Local context requires localProviderId')
+    }
+    const status = binding.status ?? 'pending'
     const nativeId = binding.nativeThreadId
     const existing = nativeId
       ? tx
@@ -755,15 +747,19 @@ class AgentSessionContextService {
           .where(
             and(
               eq(contexts.sessionId, binding.sessionId),
-              eq(contexts.backendId, binding.backendId),
-              eq(contexts.nativeThreadId, nativeId)
+              eq(contexts.runtimeKind, binding.runtimeKind),
+              eq(contexts.nativeThreadId, nativeId),
+              binding.durableStoreId
+                ? eq(contexts.durableStoreId, binding.durableStoreId)
+                : isNull(contexts.durableStoreId),
+              binding.localProviderId
+                ? eq(contexts.localProviderId, binding.localProviderId)
+                : isNull(contexts.localProviderId)
             )
           )
           .get()
       : undefined
     if (existing) {
-      if (existing.anchorMessageId && binding.anchorMessageId && existing.anchorMessageId !== binding.anchorMessageId)
-        throw new Error('Native context already belongs to another branch')
       return tx
         .update(contexts)
         .set({ ...binding, status: binding.status ?? existing.status })
@@ -773,24 +769,9 @@ class AgentSessionContextService {
     }
     return tx
       .insert(contexts)
-      .values({ ...binding, anchorMessageId: binding.anchorMessageId ?? null, status: derivedStatus })
+      .values({ ...binding, status })
       .returning()
       .get()
-  }
-
-  branchTx(tx: DbOrTx, sessionId: string, messageId: string): AgentSessionContextRow | undefined {
-    const resolved = this.resolveBranchContextTx(tx, sessionId, messageId).branchContext?.row
-    if (resolved && resolved.status !== 'reclaimable') return resolved
-    const [anchor] = tx.all<{ id: string }>(sql`
-      WITH RECURSIVE path(id, parent_id) AS (
-        SELECT id, parent_id FROM agent_session_message WHERE session_id = ${sessionId} AND id = ${messageId}
-        UNION SELECT m.id, m.parent_id FROM path JOIN agent_session_message m ON m.id = path.parent_id
-        WHERE m.session_id = ${sessionId}
-      )
-      SELECT c.id FROM path CROSS JOIN agent_session_context c
-      WHERE c.session_id = ${sessionId} AND c.anchor_message_id = path.id AND c.status != 'reclaimable' LIMIT 1
-    `)
-    return anchor && tx.select().from(contexts).where(eq(contexts.id, anchor.id)).get()
   }
 
   detachBranchTx(tx: DbOrTx, contextId: string): AgentSessionContextRow {
@@ -798,9 +779,7 @@ class AgentSessionContextService {
     return tx
       .update(contexts)
       .set({
-        anchorMessageId: null,
         nativeThreadId: null,
-        bindingState: 'pending',
         status: 'reclaimable',
         handoffStatus: 'none',
         handoffCutoffMessageId: null,
@@ -814,35 +793,39 @@ class AgentSessionContextService {
   rebuildFileBranch(context: AgentSessionContextRow): AgentSessionContextRow {
     let detached: AgentSessionContextRow | undefined
     const reserved = application.get('DbService').withWriteTx((tx) => {
-      const anchorMessageId =
-        context.anchorMessageId ??
-        getAgentSessionHead(tx, context.sessionId) ??
-        ensureAgentSessionRootTx(tx, context.sessionId)
-      const current = this.branchTx(tx, context.sessionId, anchorMessageId)
+      const head =
+        this.latestMessageIdForContextTx(tx, context.sessionId, context.id) ??
+        getAgentSessionHead(tx, context.sessionId)
+      const current = head ? this.resolveBranchContextTx(tx, context.sessionId, head).branchContext?.row : undefined
       if (!current) throw new Error('The branch no longer exists')
       if (current.id !== context.id) return current
-      const cutoff = getAgentSessionHead(tx, context.sessionId) ?? anchorMessageId
+      const cutoff = head ?? null
       detached = this.detachBranchTx(tx, context.id)
-      const freshAnchor = this.hasSessionAnchorTx(tx, context.sessionId, anchorMessageId) ? null : anchorMessageId
       return this.reserveBranchTx(tx, {
         sessionId: context.sessionId,
-        backendId: context.backendId,
-        anchorMessageId: freshAnchor,
+        runtimeKind: context.runtimeKind,
+        durableStoreId: context.durableStoreId,
+        localProviderId: context.localProviderId,
+        runtimeMeta: context.runtimeMeta,
         nativeThreadId: uuid(),
         status: 'pending',
         handoffCutoffMessageId: cutoff,
-        handoffStatus: cutoff ? 'pending' : 'none',
-        checkpointMapping: { referenceHistory: true }
+        handoffStatus: cutoff ? 'pending' : 'none'
       })
     })
     if (detached) this.notifyReclaimable([detached])
     return reserved
   }
 
-  publishBranchTx(tx: DbOrTx, sessionId: string, nativeId: string, checkpointMapping: Record<string, unknown>): void {
+  publishBranchTx(
+    tx: DbOrTx,
+    sessionId: string,
+    nativeId: string,
+    checkpointMapping: Record<string, unknown>
+  ): AgentSessionContextRow {
     const head = getAgentSessionHead(tx, sessionId)
     const context =
-      (head ? this.branchTx(tx, sessionId, head) : undefined) ??
+      (head ? this.resolveBranchContextTx(tx, sessionId, head).branchContext?.row : undefined) ??
       tx
         .select()
         .from(contexts)
@@ -860,32 +843,16 @@ class AgentSessionContextService {
             .map((row) => row.id)
         )
       : new Set<string>()
-    const legacyFork: Record<string, unknown> = {}
     for (const [msgId, value] of Object.entries(checkpointMapping)) {
-      if (validIds.has(msgId)) {
-        const existing = RuntimeForkAnchorSchema.safeParse(this.readCheckpointTx(tx, context.id, msgId))
-        const payload =
-          typeof value === 'object' && value !== null && 'checkpoint' in value
-            ? value
-            : { ...(existing.success ? existing.data : {}), checkpoint: value }
-        this.saveCheckpointTx(tx, context.id, msgId, payload)
-      } else {
-        legacyFork[msgId] = value
-      }
+      if (!validIds.has(msgId)) continue
+      const existing = RuntimeForkAnchorSchema.safeParse(this.readCheckpointTx(tx, context.id, msgId))
+      const payload =
+        typeof value === 'object' && value !== null && 'checkpoint' in value
+          ? value
+          : { ...(existing.success ? existing.data : {}), checkpoint: value }
+      this.saveCheckpointTx(tx, context.id, msgId, payload)
     }
-    this.activateContextTx(tx, context.id, nativeId, { supersedeSession: false })
-    if (Object.keys(legacyFork).length > 0) {
-      tx.update(contexts)
-        .set({
-          checkpointMapping: {
-            ...context.checkpointMapping,
-            fork: legacyFork,
-            claudeCodeReplay: context.checkpointMapping?.claudeCodeReplay
-          }
-        })
-        .where(eq(contexts.id, context.id))
-        .run()
-    }
+    return this.activateContextTx(tx, context.id, nativeId, { supersedeSession: false }).activated
   }
 
   confirmBranchTx(
@@ -897,50 +864,38 @@ class AgentSessionContextService {
     options?: { supersedeSession?: boolean }
   ): ActivateContextResult {
     const binding = this.contextTx(tx, contextId)
-    const branch = this.branchTx(tx, sessionId, messageId)
+    const branch = this.resolveBranchContextTx(tx, sessionId, messageId).branchContext?.row
     if (binding.sessionId !== sessionId || (branch?.id !== contextId && binding.status === 'reclaimable'))
       throw new Error('Native output belongs to another branch')
     if (binding.nativeThreadId !== nativeId) throw new Error('Native context identity cannot change')
     return this.activateContextTx(tx, contextId, nativeId, options)
   }
 
-  ensureBackendTx(
+  createDurableStoreTx(
     tx: DbOrTx,
-    locator: AgentRuntimeLocator,
-    state: AgentRuntimeBackendRow['state']
-  ): AgentRuntimeBackendRow {
-    const parsed = locatorSchema.parse(locator)
-    if (parsed.kind === 'local') throw new Error('A local backend requires a provider')
-    const existing = tx.select().from(backends).where(eq(backends.locator, parsed)).get()
-    return existing ?? tx.insert(backends).values({ locator: parsed, state }).returning().get()
+    fileName: string,
+    state: AgentDurableStoreRow['state'] = 'creating'
+  ): AgentDurableStoreRow {
+    if (!/^[a-zA-Z0-9_-]+\.sqlite$/.test(fileName)) {
+      throw new Error('Invalid durable store file name')
+    }
+    return tx.insert(durableStores).values({ fileName, state }).returning().get()
   }
 
-  ensureLocalBackendTx(tx: DbOrTx, providerId: string): AgentRuntimeBackendRow {
-    const existing = tx.select().from(backends).where(eq(backends.localProviderId, providerId)).get()
-    return (
-      existing ??
-      tx
-        .insert(backends)
-        .values({ locator: { version: 1, kind: 'local' }, state: 'bound', localProviderId: providerId })
-        .returning()
-        .get()
-    )
+  durableStore(id: string): AgentDurableStoreRow {
+    return this.durableStoreTx(application.get('DbService').getDb(), id)
   }
 
-  backend(id: string): AgentRuntimeBackendRow {
-    return this.backendTx(application.get('DbService').getDb(), id)
+  durableStoreTx(tx: DbOrTx, id: string): AgentDurableStoreRow {
+    const row = tx.select().from(durableStores).where(eq(durableStores.id, id)).get()
+    if (!row) throw new Error('Durable store does not exist')
+    return row
   }
 
-  backendTx(tx: DbOrTx, id: string): AgentRuntimeBackendRow {
-    const row = tx.select().from(backends).where(eq(backends.id, id)).get()
-    if (!row) throw new Error('Runtime backend does not exist')
-    return { ...row, locator: locatorSchema.parse(row.locator) }
-  }
-
-  bindBackend(id: string): void {
+  bindDurableStore(id: string): void {
     application.get('DbService').withWriteTx((tx) => {
-      if (this.backendTx(tx, id).state === 'bound') return
-      tx.update(backends).set({ state: 'bound', updatedAt: Date.now() }).where(eq(backends.id, id)).run()
+      if (this.durableStoreTx(tx, id).state === 'bound') return
+      tx.update(durableStores).set({ state: 'bound', updatedAt: Date.now() }).where(eq(durableStores.id, id)).run()
     })
   }
 
@@ -952,10 +907,6 @@ class AgentSessionContextService {
     const row = tx.select().from(contexts).where(eq(contexts.id, id)).get()
     if (!row) throw new Error('Native context does not exist')
     return row
-  }
-
-  setLocalModelTx(tx: DbOrTx, contextId: string, localModel: NonNullable<AgentSessionContextRow['localModel']>) {
-    return tx.update(contexts).set({ localModel }).where(eq(contexts.id, contextId)).returning().get()
   }
 
   bindContext(
@@ -978,12 +929,11 @@ class AgentSessionContextService {
       if (row.nativeThreadId && row.nativeThreadId !== nativeThreadId) {
         throw new Error('Native context identity cannot change')
       }
-      // Pending handoffs (from cross-harness switch/rebuild) bind their native id first and commit
-      // active/delivered once native input admission confirms, unless explicitly forced by caller.
+      // Pending handoffs record their nativeThreadId first and become active/delivered on native admission.
       if (row.handoffStatus === 'pending' && !options.deliverHandoff && !options.supersedeSession) {
         const boundPending = tx
           .update(contexts)
-          .set({ nativeThreadId, bindingState: 'bound', updatedAt: Date.now() })
+          .set({ nativeThreadId, updatedAt: Date.now() })
           .where(eq(contexts.id, id))
           .returning()
           .get()

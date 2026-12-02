@@ -1,14 +1,9 @@
-import { and, eq, inArray, ne, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, ne, or } from 'drizzle-orm'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentRuntimeBackendTable } from '@data/db/schemas/agentRuntimeBackend'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
-import {
-  agentSessionContextTable,
-  type AgentSessionCheckpoints,
-  type AgentSessionContextRow
-} from '@data/db/schemas/agentSessionContext'
+import { agentSessionContextTable, type AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import type { DbOrTx } from '@data/db/types'
@@ -16,7 +11,7 @@ import type { UniqueModelId } from '@shared/data/types/model'
 
 import { agentSessionContextService } from './AgentSessionContextService'
 import { agentSessionMessageService } from './AgentSessionMessageService'
-import { agentSessionPathIds, ensureAgentSessionRootTx } from './agentSessionMessageTree'
+import { agentSessionPathIds } from './agentSessionMessageTree'
 import type { AgentSessionMessageRecord } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
 
@@ -35,30 +30,26 @@ export class AgentSessionForkService {
       .from(agentSessionMessageTable)
       .where(and(eq(agentSessionMessageTable.sessionId, sessionId), inArray(agentSessionMessageTable.id, pathIds)))
       .groupBy(agentSessionMessageTable.contextId)
+    const branchContextId = agentSessionContextService.resolveBranchContextTx(tx, sessionId, messageId).branchContext
+      ?.row.id
     return tx
       .select({
         id: agentSessionContextTable.id,
-        backendId: agentSessionContextTable.backendId,
-        locator: agentRuntimeBackendTable.locator,
+        runtimeKind: agentSessionContextTable.runtimeKind,
+        durableStoreId: agentSessionContextTable.durableStoreId,
+        localProviderId: agentSessionContextTable.localProviderId,
+        runtimeMeta: agentSessionContextTable.runtimeMeta,
         nativeThreadId: agentSessionContextTable.nativeThreadId,
-        status: agentSessionContextTable.status,
-        anchorMessageId: agentSessionContextTable.anchorMessageId,
-        forkMapping: sql<
-          AgentSessionCheckpoints['fork'] | null
-        >`json_quote(json_extract(${agentSessionContextTable.checkpointMapping}, '$.fork'))`.mapWith(
-          (value: string): AgentSessionCheckpoints['fork'] | null => JSON.parse(value)
-        )
+        status: agentSessionContextTable.status
       })
       .from(agentSessionContextTable)
-      .innerJoin(agentRuntimeBackendTable, eq(agentRuntimeBackendTable.id, agentSessionContextTable.backendId))
       .where(
         and(
           eq(agentSessionContextTable.sessionId, sessionId),
           ne(agentSessionContextTable.status, 'reclaimable'),
-          or(
-            inArray(agentSessionContextTable.anchorMessageId, pathIds),
-            inArray(agentSessionContextTable.id, msgContextIds)
-          )
+          branchContextId
+            ? or(inArray(agentSessionContextTable.id, msgContextIds), eq(agentSessionContextTable.id, branchContextId))
+            : inArray(agentSessionContextTable.id, msgContextIds)
         )
       )
       .orderBy(agentSessionContextTable.id)
@@ -125,7 +116,10 @@ export class AgentSessionForkService {
       messageId: string
       messages: AgentSessionMessageRecord[]
       contexts: Array<
-        Pick<AgentSessionContextRow, 'backendId' | 'anchorMessageId'> & { id?: string; nativeThreadId: string }
+        Pick<AgentSessionContextRow, 'runtimeKind' | 'durableStoreId' | 'localProviderId' | 'runtimeMeta'> & {
+          id?: string
+          nativeThreadId: string
+        }
       >
       checkpoints?: ReadonlyArray<{ contextId: string; messageId: string; checkpoint: unknown }>
     }
@@ -184,18 +178,21 @@ export class AgentSessionForkService {
       input.messages.map((row) => ({ ...row, contextId: null }))
     )
     for (const binding of input.contexts) {
-      const anchor = binding.anchorMessageId ?? ensureAgentSessionRootTx(tx, input.targetSessionId)
       const context = agentSessionContextService.reserveBranchTx(tx, {
         id: binding.id,
         sessionId: input.targetSessionId,
-        backendId: binding.backendId,
+        runtimeKind: binding.runtimeKind,
+        durableStoreId: binding.durableStoreId,
+        localProviderId: binding.localProviderId,
+        runtimeMeta: binding.runtimeMeta,
         nativeThreadId: binding.nativeThreadId,
-        anchorMessageId: anchor
+        status: 'active'
       })
-      agentSessionContextService.confirmBranchTx(tx, context.id, input.targetSessionId, anchor, binding.nativeThreadId)
+      agentSessionContextService.activateContextTx(tx, context.id, binding.nativeThreadId, { supersedeSession: false })
     }
+    const targetContextIds = new Set(input.contexts.map((binding) => binding.id))
     for (const row of input.messages) {
-      if (row.contextId) {
+      if (row.contextId && targetContextIds.has(row.contextId)) {
         tx.update(agentSessionMessageTable)
           .set({ contextId: row.contextId })
           .where(eq(agentSessionMessageTable.id, row.id))

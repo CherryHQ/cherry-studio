@@ -14,7 +14,8 @@ import { application } from '@application'
 import { applyMigrations } from '@data/db/applyMigrations'
 import * as restoreJournal from '@data/db/restore/restoreJournal'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentRuntimeBackendTable } from '@data/db/schemas/agentRuntimeBackend'
+import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
+import { agentProviderTable, agentProviderBindingTable } from '@data/db/schemas/agentProvider'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionContextCheckpointTable } from '@data/db/schemas/agentSessionContextCheckpoint'
@@ -28,6 +29,7 @@ import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { runScopedAutoGc, sweepAgentOrphans } from '@main/ai/agents/agentOrphanSweep'
 import { readHistoryActions } from '@main/ai/agentSession/fork/readHistoryActions'
+import { localContext } from '@main/ai/agentSession/localContext'
 import { applyNativeSubmissionResult, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
 import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/AgentSessionMessageBackend'
 import { RootMessageProjection } from '@main/ai/agentSession/RootMessageProjection'
@@ -179,7 +181,12 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       parentId: uRight.id,
       contextId: ctxRight.id,
       runtimeAnchor: {
-        checkpoint: { runtime: 'pi-durable', backendId: ctxRight.backendId, conversationId: '1', entryId: 'e-right' }
+        checkpoint: {
+          runtime: 'pi-durable',
+          backendId: ctxRight.durableStoreId,
+          conversationId: '1',
+          entryId: 'e-right'
+        }
       },
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'right ans' }] } }
     })
@@ -191,7 +198,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
 
     expect(
       resolveExecutionTransition({
-        target: { kind: 'claude-code', agentId: 'ag-cc', agentUpdatedAt: '1' },
+        target: { kind: 'claude-code', agentId: 'ag-cc', agentUpdatedAt: '1', claudeConfigDir: '/tmp/cc' },
         branchContext: leftRes.branchContext,
         branchHead: asProductMessageId(aLeft.id),
         hasVisibleHistory: leftRes.hasVisibleHistory
@@ -221,7 +228,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       .where(eq(agentSessionMessageTable.id, aRight.id))
       .get()!
     expect((rawARight.data as Record<string, unknown>).runtimeAnchor).toBeUndefined()
-    expect(contexts.context(ctxRight.id).checkpointMapping?.fork).toBeUndefined()
+    expect((contexts.context(ctxRight.id).projectionState as Record<string, unknown> | null)?.fork).toBeUndefined()
   })
 
   it('keeps prior harness untouched on PATCH, supports lossless switch-back and failed first turn recovery (AC3)', () => {
@@ -313,10 +320,9 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
 
     // Start on Pi Durable (H1) with a real sqlite file on disk
     const h1 = contexts.bindContext(prepareDurableBranch(sessionId, rootId).id, '1')
-    const durBackend1 = contexts.backend(h1.backendId)
-    expect(durBackend1.locator.kind).toBe('pi-durable')
-    if (durBackend1.locator.kind !== 'pi-durable') throw new Error('expected pi-durable')
-    const durFile1 = join(durableDir, durBackend1.locator.fileName)
+    expect(h1.runtimeKind).toBe('pi-durable')
+    const durStore1 = contexts.durableStore(h1.durableStoreId!)
+    const durFile1 = join(durableDir, durStore1.fileName)
     writeFileSync(durFile1, 'sqlite-dummy-1')
     const durWal1 = `${durFile1}-wal`
     writeFileSync(durWal1, 'wal-in-flight')
@@ -332,7 +338,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       parentId: u1.id,
       contextId: h1.id,
       runtimeAnchor: {
-        checkpoint: { runtime: 'pi-durable', backendId: h1.backendId, conversationId: '1', entryId: 'e1' }
+        checkpoint: { runtime: 'pi-durable', backendId: h1.durableStoreId, conversationId: '1', entryId: 'e1' }
       },
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'durable answer' }] } }
     })
@@ -343,14 +349,13 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       .insert(agentSessionTable)
       .values({ id: forkedSessionId, agentId: 'ag-dur', workspaceId: 'ws-1', name: 'Shared Fork', orderKey: 'a1' })
       .run()
-    const forkRoot = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, forkedSessionId))
+    application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, forkedSessionId))
     const sharedCtx = application.get('DbService').withWriteTx((tx) => {
       const ctx = contexts.reserveBranchTx(tx, {
         sessionId: forkedSessionId,
-        backendId: h1.backendId,
-        anchorMessageId: forkRoot,
+        runtimeKind: 'pi-durable',
+        durableStoreId: h1.durableStoreId,
         nativeThreadId: '2',
-        bindingState: 'bound',
         status: 'active'
       })
       return ctx
@@ -415,13 +420,8 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     // u2 (first input after switch) is editable (boundary a1 is from H1 while u2 belongs to H2)!
     expect(readHistoryActions(sessionId, [a1.id, u2.id]).get(u2.id)?.edit).toBeNull()
 
-    // Orphan keep-set excludes H1's reclaimable nativeThreadId even if legacy message.runtimeResumeToken existed!
-    dbh.db
-      .update(agentSessionMessageTable)
-      .set({ runtimeResumeToken: 'stale-msg-only-token' })
-      .where(eq(agentSessionMessageTable.id, a1.id))
-      .run()
-    expect(messages.listAllRuntimeResumeTokens().has('stale-msg-only-token')).toBe(false)
+    // Orphan keep-set excludes H1's reclaimable nativeThreadId while keeping active native contexts!
+    expect(messages.listAllRuntimeResumeTokens().has('1')).toBe(false)
     expect(messages.listAllRuntimeResumeTokens().has('cc-cutover-2')).toBe(true)
 
     // Scoped autoGC MUST preserve durFile1 while sharedCtx is active AND while -wal sidecar or needsRecoveryCheck exists
@@ -436,18 +436,18 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     // Remove -wal sidecar, set needsRecoveryCheck = true -> still blocked!
     rmSync(durWal1)
     dbh.db
-      .update(agentRuntimeBackendTable)
+      .update(agentDurableStoreTable)
       .set({ needsRecoveryCheck: true })
-      .where(eq(agentRuntimeBackendTable.id, h1.backendId))
+      .where(eq(agentDurableStoreTable.id, h1.durableStoreId!))
       .run()
     await runScopedAutoGc([h1Reclaimable])
     expect(existsSync(durFile1)).toBe(true)
 
     // Clear needsRecoveryCheck, set pending restore -> still blocked!
     dbh.db
-      .update(agentRuntimeBackendTable)
+      .update(agentDurableStoreTable)
       .set({ needsRecoveryCheck: false })
-      .where(eq(agentRuntimeBackendTable.id, h1.backendId))
+      .where(eq(agentDurableStoreTable.id, h1.durableStoreId!))
       .run()
     const restoreSpy = vi.spyOn(restoreJournal, 'hasPendingRestore').mockReturnValue(true)
     await runScopedAutoGc([h1Reclaimable])
@@ -562,7 +562,6 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
         )
       )
     const durContext = prepareDurableBranch('s-cold-dur', durDispatched.assistantMessageId)
-    expect(durContext.anchorMessageId).toBe(durRoot)
     expect(durContext.handoffCutoffMessageId).toBeNull()
     expect(durContext.handoffStatus).toBe('none')
     expect(await readSessionHistory('s-cold-dur', durDispatched.userMessage.id, durContext.id)).toBeUndefined()
@@ -594,13 +593,13 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     })
     const staleHandoffCtx = contexts.reserveBranchTx(dbh.db, {
       sessionId: 's-cold-dur',
-      backendId: durContext.backendId,
+      runtimeKind: 'pi-durable',
+      durableStoreId: durContext.durableStoreId,
       nativeThreadId: 'stale-handoff-thread',
-      anchorMessageId: null,
       status: 'pending',
       handoffCutoffMessageId: nextUser.id,
       handoffStatus: 'pending',
-      checkpointMapping: { referenceHistory: true }
+      projectionState: { referenceHistory: true }
     })
     const clampedHistory = await readSessionHistory('s-cold-dur', nextUser.id, staleHandoffCtx.id)
     expect(
@@ -677,7 +676,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       runtimeResumeToken: () => '1',
       contextId: () => h2.id,
       forkAnchor: () => ({
-        checkpoint: { runtime: 'pi-durable', backendId: h2.backendId, conversationId: '1', entryId: '2' }
+        checkpoint: { runtime: 'pi-durable', backendId: h2.durableStoreId!, conversationId: '1', entryId: '2' }
       }),
       projection: () => projection.checkpoint(new Set())
     }).persistAssistant({
@@ -759,5 +758,122 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     expect(await driver?.reclaimTranscript?.('missing-backend', 'sub/escape-victim')).toEqual([])
     expect(await driver?.reclaimTranscript?.('missing-backend', '..')).toEqual([])
     expect(existsSync(escapedJsonl)).toBe(true)
+  })
+
+  it('switches seamlessly between pi-durable, local providers (Codex <-> Cursor), and back with create_fresh handoff', async () => {
+    dbh.db
+      .insert(agentProviderTable)
+      .values([
+        { id: 'prov-codex', presetId: 'codex', createdAt: 100, updatedAt: 100 },
+        { id: 'prov-cursor', presetId: 'cursor', createdAt: 100, updatedAt: 100 }
+      ])
+      .run()
+    dbh.db
+      .insert(agentTable)
+      .values([{ id: 'ag-loc', type: 'local', name: 'Local CLI', instructions: '', orderKey: 'a2' }])
+      .run()
+    dbh.db
+      .insert(agentProviderBindingTable)
+      .values({ agentId: 'ag-loc', providerId: 'prov-codex', enabled: true, model: { kind: 'native-default' } })
+      .run()
+
+    const sessionId = 's-local-seamless'
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: sessionId, agentId: 'ag-dur', workspaceId: 'ws-1', name: 'Seamless', orderKey: 'a0' })
+      .run()
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
+    const hDur = contexts.bindContext(prepareDurableBranch(sessionId, rootId).id, '1')
+    const u1 = messages.saveMessage({
+      sessionId,
+      parentId: rootId,
+      contextId: hDur.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'durable origin' }] } }
+    })
+    const a1 = messages.saveMessage({
+      sessionId,
+      parentId: u1.id,
+      contextId: hDur.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'durable reply' }] } }
+    })
+
+    // Switch pi-durable -> local (codex)
+    sessions.update(sessionId, { agentId: 'ag-loc' })
+    const u2 = messages.saveMessage({
+      sessionId,
+      parentId: a1.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'switch to codex' }] } }
+    })
+    const hCodex = localContext(
+      sessionId,
+      'ag-loc',
+      u2.id,
+      {
+        kind: 'new',
+        providerId: 'prov-codex',
+        model: { kind: 'native-default' },
+        env: {},
+        encryptedEnv: null,
+        handoffCutoffMessageId: a1.id,
+        supersedesPriorSessionContexts: true
+      },
+      undefined,
+      'codex-thread-1'
+    )!
+    expect(hCodex.status).toBe('pending')
+    expect(hCodex.handoffStatus).toBe('pending')
+    expect(hCodex.handoffCutoffMessageId).toBe(a1.id)
+    const codexHandoff = await readSessionHistory(sessionId, u2.id, hCodex.id)
+    expect(codexHandoff?.[0]).toMatchObject({ type: 'text', text: expect.stringContaining('durable reply') })
+
+    contexts.confirmNativeAdmission(hCodex.id)
+    expect(contexts.context(hDur.id).status).toBe('reclaimable')
+    expect(contexts.context(hCodex.id)).toMatchObject({ status: 'active', handoffStatus: 'delivered' })
+    const a2 = messages.saveMessage({
+      sessionId,
+      parentId: u2.id,
+      contextId: hCodex.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'codex reply' }] } }
+    })
+
+    // Switch local provider codex -> cursor on same non-empty session
+    dbh.db
+      .update(agentProviderBindingTable)
+      .set({ providerId: 'prov-cursor' })
+      .where(eq(agentProviderBindingTable.agentId, 'ag-loc'))
+      .run()
+    const u3 = messages.saveMessage({
+      sessionId,
+      parentId: a2.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'switch to cursor' }] } }
+    })
+    const hCursor = localContext(
+      sessionId,
+      'ag-loc',
+      u3.id,
+      {
+        kind: 'new',
+        providerId: 'prov-cursor',
+        model: { kind: 'native-default' },
+        env: {},
+        encryptedEnv: null,
+        handoffCutoffMessageId: a2.id,
+        supersedesPriorSessionContexts: true
+      },
+      undefined,
+      'cursor-thread-1'
+    )!
+    expect(hCursor.status).toBe('pending')
+    expect(hCursor.handoffCutoffMessageId).toBe(a2.id)
+    const cursorHandoff = await readSessionHistory(sessionId, u3.id, hCursor.id)
+    expect(cursorHandoff?.[0]).toMatchObject({ type: 'text', text: expect.stringContaining('codex reply') })
+
+    contexts.confirmNativeAdmission(hCursor.id)
+    expect(contexts.context(hCodex.id).status).toBe('reclaimable')
+    expect(contexts.context(hCursor.id)).toMatchObject({
+      status: 'active',
+      handoffStatus: 'delivered',
+      localProviderId: 'prov-cursor'
+    })
   })
 })

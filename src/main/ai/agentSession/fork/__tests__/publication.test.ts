@@ -64,10 +64,11 @@ describe('Agent fork publication', () => {
       .insert(agentSessionTable)
       .values({ id: sessionId, agentId, workspaceId, name: 'Source', orderKey: 'a0' })
       .run()
+    const sourceCtx = preparePiBranch(sessionId, undefined, 'native-parent')
     agentSessionMessageService.saveMessage({
       sessionId,
-      runtimeResumeToken: 'native-parent',
-      nativeContextId: preparePiBranch(sessionId, undefined, 'native-parent').id,
+      nativeContextId: sourceCtx.id,
+      nativeThreadId: 'native-parent',
       runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: 'native-parent', leafId: 'leaf' } },
       message: {
         id: messageId,
@@ -168,7 +169,8 @@ describe('Agent fork publication', () => {
       const steer = input('S', b.id)
       const withdrawn = outcome === 'withdrawn' ? input('Withdrawn Q', steer.id) : undefined
       if (withdrawn) {
-        const context = agentSessionContextService.branchTx(dbh.db, sessionId, steer.id)!
+        const context = agentSessionContextService.resolveBranchContextTx(dbh.db, sessionId, steer.id).branchContext
+          ?.row!
         dbh.db
           .update(agentSessionMessageTable)
           .set({ inputContextId: context.id, status: 'paused' })
@@ -185,7 +187,8 @@ describe('Agent fork publication', () => {
         agentSessionMessageService.saveMessage({
           sessionId,
           parentId,
-          runtimeResumeToken: 'native-parent',
+          contextId: agentSessionContextService.resolveBranchContextTx(dbh.db, sessionId, parentId).branchContext?.row
+            .id,
           runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: 'native-parent', leafId: text } },
           message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text }] } }
         })
@@ -275,7 +278,7 @@ describe('Agent fork publication', () => {
     const queued = input('Unplaced D')
     const rb = agentSessionMessageService.saveMessage({
       sessionId,
-      runtimeResumeToken: 'native-parent',
+      contextId: context.id,
       runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: 'native-parent', leafId: 'B' } },
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'B reply' }] } }
     })
@@ -488,9 +491,12 @@ describe('Agent fork publication', () => {
           ).toEqual([{ checkpoint: expect.objectContaining({ runtimeSessionId: 'native-child' }) }])
         } else expect(agentSessionMessageService.getNativeSessionId(sessionId)).toMatch(/^[\da-f-]{36}$/)
         expect(agentSessionMessageService.getNativeSessionId(sessionId)).not.toBe(sessionId)
-        expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBe(
-          outcome === 'commit' || outcome === 'after steer' ? 'native-child' : null
-        )
+        expect(
+          agentSessionContextService.resolveBranchContextTx(dbh.db, sessionId, newId).branchContext?.row?.status
+        ).toBe(outcome === 'commit' || outcome === 'after steer' ? 'active' : 'pending')
+        if (outcome === 'commit' || outcome === 'after steer') {
+          expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBe('native-child')
+        }
         expect(agentSessionService.getById(sessionId).workspace.path).toBe(directory)
         await new AgentSessionForkOperations().recover()
         if (outcome === 'commit' || outcome === 'after steer') {
@@ -509,9 +515,12 @@ describe('Agent fork publication', () => {
         ).rejects.toMatchObject({ reason: 'invalid_target' })
         for (const row of tail) expect(() => agentSessionMessageService.getSessionMessage(sessionId, row.id)).toThrow()
         expect(rows.at(-1)?.siblings).toEqual([newId])
-        expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBe(
-          outcome === 'commit' || outcome === 'after steer' ? 'native-child' : null
-        )
+        expect(
+          agentSessionContextService.resolveBranchContextTx(dbh.db, sessionId, newId).branchContext?.row?.status
+        ).toBe(outcome === 'commit' || outcome === 'after steer' ? 'active' : 'pending')
+        if (outcome === 'commit' || outcome === 'after steer') {
+          expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBe('native-child')
+        }
       } else {
         await expect(operation).rejects.toThrow()
         expect(
@@ -574,7 +583,11 @@ describe('Agent fork publication', () => {
     const nextMessageId = randomUUID()
     agentSessionMessageService.saveMessage({
       sessionId: childId,
-      runtimeResumeToken: 'native-child',
+      contextId: agentSessionContextService.resolveBranchContextTx(
+        dbh.db,
+        childId,
+        agentSessionMessageService.captureHead(childId)
+      ).branchContext?.row.id,
       runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: 'native-child', leafId: 'next' } },
       message: {
         id: nextMessageId,

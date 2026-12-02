@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 
 import { application } from '@application'
-import type { AgentRuntimeBackendRow } from '@data/db/schemas/agentRuntimeBackend'
+import type { AgentDurableStoreRow } from '@data/db/schemas/agentDurableStore'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
@@ -14,7 +14,7 @@ type Brand<K extends string> = string & { readonly [idKind]: K }
 export type ProductSessionId = Brand<'product-session'>
 export type ProductMessageId = Brand<'product-message'>
 export type HarnessContextId = Brand<'harness-context'>
-export type HarnessBackendId = Brand<'harness-backend'>
+export type DurableStoreId = Brand<'durable-store'>
 export type NativeThreadId = Brand<'native-thread'>
 
 function brandNonEmpty<K extends string>(label: string, value: string): Brand<K> {
@@ -34,12 +34,18 @@ export function asHarnessContextId(id: string): HarnessContextId {
   return brandNonEmpty<'harness-context'>('HarnessContextId', id)
 }
 
-export function asHarnessBackendId(id: string): HarnessBackendId {
-  return brandNonEmpty<'harness-backend'>('HarnessBackendId', id)
+export function asDurableStoreId(id: string): DurableStoreId {
+  return brandNonEmpty<'durable-store'>('DurableStoreId', id)
 }
 
 export function asNativeThreadId(id: string): NativeThreadId {
   return brandNonEmpty<'native-thread'>('NativeThreadId', id)
+}
+
+export function contextRuntimeBackendKey(
+  row: Pick<AgentSessionContextRow, 'runtimeKind' | 'durableStoreId' | 'localProviderId' | 'runtimeMeta'>
+): string {
+  return row.durableStoreId ?? row.localProviderId ?? row.runtimeMeta?.configDir ?? row.runtimeKind
 }
 
 export type LiveRuntimeKind = 'pi-durable' | 'claude-code' | 'local'
@@ -57,7 +63,9 @@ export type HandoffState =
 export type PendingHarnessContext = {
   readonly id: HarnessContextId
   readonly sessionId: ProductSessionId
-  readonly backendId: HarnessBackendId
+  readonly durableStoreId: DurableStoreId | null
+  readonly localProviderId: string | null
+  readonly configDir: string | null
   readonly kind: LiveRuntimeKind
   readonly status: 'pending'
   readonly nativeThreadId: NativeThreadId | null
@@ -67,7 +75,9 @@ export type PendingHarnessContext = {
 export type ActiveHarnessContext = {
   readonly id: HarnessContextId
   readonly sessionId: ProductSessionId
-  readonly backendId: HarnessBackendId
+  readonly durableStoreId: DurableStoreId | null
+  readonly localProviderId: string | null
+  readonly configDir: string | null
   readonly kind: LiveRuntimeKind
   readonly status: 'active'
   readonly nativeThreadId: NativeThreadId
@@ -77,7 +87,9 @@ export type ActiveHarnessContext = {
 export type ReclaimableHarnessContext = {
   readonly id: HarnessContextId
   readonly sessionId: ProductSessionId
-  readonly backendId: HarnessBackendId
+  readonly durableStoreId: DurableStoreId | null
+  readonly localProviderId: string | null
+  readonly configDir: string | null
   readonly kind: RuntimeKind
   readonly status: 'reclaimable'
   readonly nativeThreadId: NativeThreadId | null
@@ -97,24 +109,37 @@ export function toHandoffState(
   return { status, cutoffMessageId: asProductMessageId(cutoffMessageId) }
 }
 
-/** Narrow a persisted context row + backend kind into a validated lifecycle state. */
+/** Narrow a persisted context row into a validated lifecycle state. */
 export function toHarnessContext(
   row: Pick<
     AgentSessionContextRow,
-    'id' | 'sessionId' | 'backendId' | 'nativeThreadId' | 'status' | 'handoffCutoffMessageId' | 'handoffStatus'
-  >,
-  kind: RuntimeKind
+    | 'id'
+    | 'sessionId'
+    | 'runtimeKind'
+    | 'durableStoreId'
+    | 'localProviderId'
+    | 'runtimeMeta'
+    | 'nativeThreadId'
+    | 'status'
+    | 'handoffCutoffMessageId'
+    | 'handoffStatus'
+  >
 ): HarnessContext {
   const id = asHarnessContextId(row.id)
   const sessionId = asProductSessionId(row.sessionId)
-  const backendId = asHarnessBackendId(row.backendId)
+  const kind = row.runtimeKind
+  const durableStoreId = row.durableStoreId ? asDurableStoreId(row.durableStoreId) : null
+  const localProviderId = row.localProviderId ?? null
+  const configDir = row.runtimeMeta?.configDir ?? null
   const nativeThreadId = row.nativeThreadId ? asNativeThreadId(row.nativeThreadId) : null
 
   if (row.status === 'reclaimable' || kind === 'pi') {
     return {
       id,
       sessionId,
-      backendId,
+      durableStoreId,
+      localProviderId,
+      configDir,
       kind,
       status: 'reclaimable',
       nativeThreadId
@@ -128,7 +153,9 @@ export function toHarnessContext(
     return {
       id,
       sessionId,
-      backendId,
+      durableStoreId,
+      localProviderId,
+      configDir,
       kind,
       status: 'active',
       nativeThreadId,
@@ -139,7 +166,9 @@ export function toHarnessContext(
   return {
     id,
     sessionId,
-    backendId,
+    durableStoreId,
+    localProviderId,
+    configDir,
     kind,
     status: 'pending',
     nativeThreadId,
@@ -151,6 +180,8 @@ export interface TargetAgentRuntime {
   readonly kind: LiveRuntimeKind
   readonly agentId: string
   readonly agentUpdatedAt: string
+  readonly localProviderId?: string | null
+  readonly claudeConfigDir?: string | null
 }
 
 export interface HistoricalProvenance {
@@ -176,17 +207,12 @@ export type ExecutionPlan =
       readonly handoffCutoffMessageId: ProductMessageId | null
       readonly supersedesPriorSessionContexts: boolean
     }
-  | {
-      readonly [executionPlanProof]: true
-      readonly kind: 'reject'
-      readonly reason: 'local_non_empty_switch' | 'runtime_unavailable'
-    }
 
-export type AdmissibleExecutionPlan = Exclude<ExecutionPlan, { kind: 'reject' }>
+export type AdmissibleExecutionPlan = ExecutionPlan
 
 export interface ResolvedBranchContext {
   readonly context: HarnessContext
-  readonly backend: AgentRuntimeBackendRow
+  readonly durableStore?: AgentDurableStoreRow
   readonly row: AgentSessionContextRow
 }
 
@@ -253,7 +279,7 @@ export function resolveBranchOwnershipTx(
   return {
     branchContext: {
       ...branchContext,
-      context: toHarnessContext(branchContext.row, branchContext.backend.locator.kind)
+      context: toHarnessContext(branchContext.row)
     },
     hasVisibleHistory
   }
@@ -273,18 +299,14 @@ export interface ExecutionTransitionInput {
   readonly branchContext: ResolvedBranchContext | undefined
   readonly branchHead: ProductMessageId
   readonly hasVisibleHistory: boolean
-  readonly targetLocalProviderId?: string | null
 }
 
-/** Pure transition policy deciding reuse vs. fresh-context handoff vs. rejection. */
+/** Pure transition policy deciding reuse vs. fresh-context handoff across all runtimes. */
 export function resolveExecutionTransition(input: ExecutionTransitionInput): ExecutionPlan {
-  const { target, branchContext, branchHead, hasVisibleHistory, targetLocalProviderId } = input
+  const { target, branchContext, branchHead, hasVisibleHistory } = input
   const cutoff = hasVisibleHistory ? branchHead : null
 
   if (!branchContext || branchContext.context.status !== 'active') {
-    if (target.kind === 'local' && hasVisibleHistory && branchContext?.context.kind !== 'local') {
-      return { [executionPlanProof]: true, kind: 'reject', reason: 'local_non_empty_switch' }
-    }
     return {
       [executionPlanProof]: true,
       kind: 'create_fresh',
@@ -296,12 +318,6 @@ export function resolveExecutionTransition(input: ExecutionTransitionInput): Exe
 
   const active = branchContext.context
   if (active.kind !== target.kind) {
-    if (target.kind === 'local' && hasVisibleHistory) {
-      return { [executionPlanProof]: true, kind: 'reject', reason: 'local_non_empty_switch' }
-    }
-    if (active.kind === 'local' && hasVisibleHistory) {
-      return { [executionPlanProof]: true, kind: 'reject', reason: 'local_non_empty_switch' }
-    }
     return {
       [executionPlanProof]: true,
       kind: 'create_fresh',
@@ -311,21 +327,23 @@ export function resolveExecutionTransition(input: ExecutionTransitionInput): Exe
     }
   }
 
-  if (
-    target.kind === 'local' &&
-    targetLocalProviderId &&
-    branchContext.backend.localProviderId &&
-    targetLocalProviderId !== branchContext.backend.localProviderId
-  ) {
-    if (hasVisibleHistory) {
-      return { [executionPlanProof]: true, kind: 'reject', reason: 'local_non_empty_switch' }
-    }
+  if (target.kind === 'local' && (active.localProviderId ?? null) !== (target.localProviderId ?? null)) {
     return {
       [executionPlanProof]: true,
       kind: 'create_fresh',
       target,
-      handoffCutoffMessageId: null,
-      supersedesPriorSessionContexts: false
+      handoffCutoffMessageId: cutoff,
+      supersedesPriorSessionContexts: true
+    }
+  }
+
+  if (target.kind === 'claude-code' && (active.configDir ?? null) !== (target.claudeConfigDir ?? null)) {
+    return {
+      [executionPlanProof]: true,
+      kind: 'create_fresh',
+      target,
+      handoffCutoffMessageId: cutoff,
+      supersedesPriorSessionContexts: true
     }
   }
 
@@ -362,9 +380,8 @@ export function readVerifiedContextCheckpointTx(
 ): VerifiedContextCheckpoint | undefined {
   const contextRow = agentSessionContextService.contextTx(tx, contextId)
   if (contextRow.status !== 'active') return undefined
-  const backend = agentSessionContextService.backendTx(tx, contextRow.backendId)
-  if (expectedKind && backend.locator.kind !== expectedKind) return undefined
-  const narrowed = toHarnessContext(contextRow, backend.locator.kind)
+  if (expectedKind && contextRow.runtimeKind !== expectedKind) return undefined
+  const narrowed = toHarnessContext(contextRow)
   if (narrowed.status !== 'active') return undefined
   const raw = agentSessionContextService.readCheckpointTx(tx, contextId, messageId)
   const parsed = RuntimeForkAnchorSchema.safeParse(raw)

@@ -14,6 +14,7 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
@@ -303,6 +304,7 @@ it('reclaims an idle ACP connection after the last interactive view leaves and r
   const launch = resolveLocalLaunch('session', 'agent')!
   const context = localContext('session', 'agent', anchor.id, launch.target, undefined)!
   bindLocalContext(context.id, 'native-session')
+  agentSessionContextService.confirmNativeAdmission(context.id)
   await Promise.all([
     service.setLocalSessionInteractive('first-window', 'session', true),
     service.setLocalSessionInteractive('second-window', 'session', true)
@@ -512,7 +514,7 @@ it.each(['acp', 'codex'] as const)(
   }
 )
 
-it('reconnects a claimed ACP context to its original provider after its Agent switches providers', async () => {
+it('switches a claimed ACP session to the new provider via fresh handoff after its Agent switches providers', async () => {
   setup('acp')
   await service.refreshSessionCommands('session')
   expect(resolveLocalContext('session')).toBeUndefined()
@@ -529,11 +531,18 @@ it('reconnects a claimed ACP context to its original provider after its Agent sw
     env: { FIXTURE_LOG: path.join(directory, 'new-provider.jsonl') }
   })
   await service.refreshSessionCommands('session')
-  expect(service.getLocalSessionView('session').providerId).toBe(original.providerId)
-  expect(
-    (await readAcpRequests()).filter(({ method }) => method === 'session/load').map(({ params }) => params.sessionId)
-  ).toEqual(['native-session'])
-  expect(resolveLocalContext('session')?.context.id).toBe(original.context.id)
+  expect(service.getLocalSessionView('session').providerId).toBe(next.providerId)
+  expect((await readAcpRequests()).filter(({ method }) => method === 'session/load')).toHaveLength(0)
+  expect((await readAcpRequests('new-provider.jsonl')).filter(({ method }) => method === 'session/new')).toHaveLength(1)
+
+  const followup = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'second' }] } }
+  })
+  await connections.at(-1)!.send({ message: followup })
+  const switched = resolveLocalContext('session')!
+  expect(switched.providerId).toBe(next.providerId)
+  expect(switched.context.id).not.toBe(original.context.id)
 
   const fresh = agentSessionService.create({
     agentId: 'agent',
@@ -542,7 +551,7 @@ it('reconnects a claimed ACP context to its original provider after its Agent sw
   })
   await service.refreshSessionCommands(fresh.id)
   expect(service.getLocalSessionView(fresh.id).providerId).toBe(next.providerId)
-  expect((await readAcpRequests('new-provider.jsonl')).filter(({ method }) => method === 'session/new')).toHaveLength(1)
+  expect((await readAcpRequests('new-provider.jsonl')).filter(({ method }) => method === 'session/new')).toHaveLength(2)
   await service.closeSession(fresh.id)
 })
 
@@ -577,7 +586,8 @@ it('reopens the original native thread when the provider login changes', async (
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'first' }] } }
   })
   const launch = resolveLocalLaunch('session', 'agent')!
-  localContext('session', 'agent', message.id, launch.target, undefined, 'native-session')
+  const seeded = localContext('session', 'agent', message.id, launch.target, undefined, 'native-session')!
+  agentSessionContextService.confirmNativeAdmission(seeded.id)
   const original = resolveLocalContext('session')!
   await service.refreshSessionCommands('session')
 
@@ -610,9 +620,10 @@ it.each([
     })
     const launch = resolveLocalLaunch('session', 'agent')!
     const original = localContext('session', 'agent', remembered.id, launch.target, undefined, 'lost-thread')!
+    agentSessionContextService.confirmNativeAdmission(original.id)
     agentSessionMessageService.saveMessage({
       sessionId: 'session',
-      runtimeResumeToken: 'lost-thread',
+      contextId: original.id,
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Notebook saved' }] } }
     })
     await service.refreshSessionCommands('session')
