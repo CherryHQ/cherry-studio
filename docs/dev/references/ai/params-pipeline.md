@@ -78,6 +78,9 @@ their own tools.
 On `google-generate-content`, any tool `enum` or `const` the Google adapter would
 still reject moves into the description with a warning naming the tool, so one
 tool schema cannot abort the whole request.
+For native Gemini, the middleware also normalizes reachable `anyOf[*].required`
+constraints and reports the tool name and branch location before sending the
+request if a constraint cannot be safely normalized.
 
 Chat records the provider connection, protocol, SDK adapter, wire model, and
 Base URL with replayable state. `buildAgentParams` derives the route ID once
