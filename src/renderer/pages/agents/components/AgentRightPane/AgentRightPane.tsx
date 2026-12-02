@@ -135,11 +135,7 @@ import {
   isAgentStatusPart,
   isAgentPreviewUrlSourceAfterFrontier
 } from './agentRightPaneProjection'
-import {
-  AgentSessionDetailsProvider,
-  AgentSessionDetailsToggle,
-  AgentSessionDetailsLayout
-} from './AgentSessionDetails'
+import { AgentSessionDetailsProvider, AgentSessionDetailsToggle } from './AgentSessionDetails'
 import { AgentRunTaskStopsProvider, AgentSessionDetailsSections, TaskStatusIcon } from './AgentSessionDetailsSections'
 import { AgentSubscriptionUsage } from './AgentSubscriptionUsage'
 import { AgentWorkspaceOpenShortcut } from './AgentWorkspaceOpenShortcut'
@@ -1737,7 +1733,7 @@ function ProfileDetailsExclusivity() {
   const panelActions = useRightPanelActions()
   const details = useAgentSessionDetails()
   const profileOpen = panel.isActive(PROFILE_PANE_ID)
-  const detailsOpen = details.available && (details.mode === 'inline' ? details.inlineOpen : details.popupOpen)
+  const detailsOpen = details.popupOpen
   const previousRef = useRef({ profileOpen, detailsOpen })
 
   useEffect(() => {
@@ -1848,10 +1844,6 @@ function AgentDetailsContent() {
       )}
     </div>
   )
-}
-
-function AgentDetailsLayout({ children }: { children: ReactNode }) {
-  return <AgentSessionDetailsLayout details={<AgentDetailsContent />}>{children}</AgentSessionDetailsLayout>
 }
 
 function AgentTraceRightPanel({ active, scope }: RightPanelComponentProps<AgentRightPanelScope>) {
@@ -1985,8 +1977,7 @@ const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
 export const AgentRightPane = {
   Scope: AgentRightPaneStateProvider,
   Viewport: AgentRightPaneViewport,
-  Shortcuts: AgentRightPaneShortcuts,
-  DetailsLayout: AgentDetailsLayout
-} satisfies RightPanelComposition & { DetailsLayout: typeof AgentDetailsLayout }
+  Shortcuts: AgentRightPaneShortcuts
+} satisfies RightPanelComposition
 
 export type { AgentToolFlowOpenInput }
