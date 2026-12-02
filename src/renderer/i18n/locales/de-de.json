@@ -3557,6 +3557,7 @@
   "notes.print_failed": "Drucken der Notiz fehlgeschlagen",
   "notes.rename": "Umbenennen",
   "notes.rename_failed": "Fehler beim Umbenennen der Notiz",
+  "notes.rename_hidden_name": "Wähle einen Namen, der nicht mit einem Punkt beginnt. Dateien und Ordner mit solchen Namen werden in den Notizen ausgeblendet.",
   "notes.save": "In Notizen speichern",
   "notes.save_blocked_load_failed": "Speichern blockiert, da die Notiz nicht geladen werden konnte",
   "notes.save_failed": "Fehler beim Speichern der Notiz",

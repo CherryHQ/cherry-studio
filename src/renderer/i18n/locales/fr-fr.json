@@ -3557,6 +3557,7 @@
   "notes.print_failed": "Échec de l'impression de la note",
   "notes.rename": "renommer",
   "notes.rename_failed": "Échec du renommage de la note",
+  "notes.rename_hidden_name": "Choisissez un nom qui ne commence pas par un point. Les fichiers et dossiers dont le nom commence par un point sont masqués dans les notes.",
   "notes.save": "sauvegarder dans les notes",
   "notes.save_blocked_load_failed": "Enregistrement bloqué car la note n’a pas pu se charger",
   "notes.save_failed": "Échec de l'enregistrement de la note",

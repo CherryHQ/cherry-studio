@@ -3601,6 +3601,7 @@
   "notes.print_failed": "Nie udało się wydrukować notatki",
   "notes.rename": "Zmień nazwę",
   "notes.rename_failed": "Nie udało się zmienić nazwy notatki",
+  "notes.rename_hidden_name": "Wybierz nazwę, która nie zaczyna się kropką. Notatki ukrywają pliki i foldery o takich nazwach.",
   "notes.save": "Zapisz w Notatkach",
   "notes.save_blocked_load_failed": "Zapisywanie zablokowane, ponieważ nie udało się załadować notatki",
   "notes.save_failed": "Nie udało się zapisać notatki",

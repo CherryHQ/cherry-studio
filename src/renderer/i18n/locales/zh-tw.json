@@ -3557,6 +3557,7 @@
   "notes.print_failed": "列印筆記失敗",
   "notes.rename": "重新命名",
   "notes.rename_failed": "重新命名筆記失敗",
+  "notes.rename_hidden_name": "請使用其他字元開頭的名稱。筆記清單會隱藏以點號開頭的檔案和資料夾。",
   "notes.save": "儲存到筆記",
   "notes.save_blocked_load_failed": "筆記載入失敗，已阻止儲存",
   "notes.save_failed": "儲存筆記失敗",

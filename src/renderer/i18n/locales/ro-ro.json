@@ -3561,6 +3561,7 @@
   "notes.print_failed": "Nu s-a putut imprima nota",
   "notes.rename": "Redenumește",
   "notes.rename_failed": "Nu s-a putut redenumi nota",
+  "notes.rename_hidden_name": "Alege un nume care nu începe cu punct. Fișierele și dosarele cu astfel de nume sunt ascunse în lista de notițe.",
   "notes.save": "Salvează în Notițe",
   "notes.save_blocked_load_failed": "Salvarea a fost blocată deoarece nota nu a putut fi încărcată",
   "notes.save_failed": "Nu s-a reușit salvarea notei",

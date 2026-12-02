@@ -3561,6 +3561,7 @@
   "notes.print_failed": "Tisk poznámky se nezdařil",
   "notes.rename": "Přejmenovat",
   "notes.rename_failed": "Přejmenování poznámky se nezdařilo",
+  "notes.rename_hidden_name": "Zvolte název, který nezačíná tečkou. Poznámky skrývají soubory a složky s takovými názvy.",
   "notes.save": "Uložit do poznámek",
   "notes.save_blocked_load_failed": "Uložení bylo zablokováno, protože se poznámku nepodařilo načíst",
   "notes.save_failed": "Uložení poznámky se nezdařilo",

@@ -3557,6 +3557,7 @@
   "notes.print_failed": "Not yazdırılamadı",
   "notes.rename": "Yeniden adlandır",
   "notes.rename_failed": "Not yeniden adlandırılamadı",
+  "notes.rename_hidden_name": "Noktayla başlamayan bir ad seçin. Notlar, bu tür adlara sahip dosya ve klasörleri gizler.",
   "notes.save": "Notlara Kaydet",
   "notes.save_blocked_load_failed": "Not yüklenemediği için kaydetme engellendi",
   "notes.save_failed": "Not kaydedilemedi",

@@ -3557,6 +3557,7 @@
   "notes.print_failed": "Impossibile stampare la nota",
   "notes.rename": "Rinomina",
   "notes.rename_failed": "Impossibile rinominare la nota",
+  "notes.rename_hidden_name": "Scegli un nome che non inizi con un punto. Le note nascondono i file e le cartelle con questi nomi.",
   "notes.save": "Salva nelle note",
   "notes.save_blocked_load_failed": "Salvataggio bloccato perché la nota non è stata caricata",
   "notes.save_failed": "Impossibile salvare la nota",

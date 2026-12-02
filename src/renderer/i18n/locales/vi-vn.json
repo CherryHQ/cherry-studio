@@ -3557,6 +3557,7 @@
   "notes.print_failed": "Không thể in ghi chú",
   "notes.rename": "Đổi tên",
   "notes.rename_failed": "Không đổi được tên ghi chú",
+  "notes.rename_hidden_name": "Chọn tên không bắt đầu bằng dấu chấm. Danh sách ghi chú sẽ ẩn các tệp và thư mục có tên bắt đầu bằng dấu chấm.",
   "notes.save": "Lưu vào Ghi chú",
   "notes.save_blocked_load_failed": "Không thể lưu vì ghi chú không tải được",
   "notes.save_failed": "Không lưu được ghi chú",

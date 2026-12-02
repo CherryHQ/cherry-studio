@@ -3557,6 +3557,7 @@
   "notes.print_failed": "Failed to print note",
   "notes.rename": "Rename",
   "notes.rename_failed": "Failed to rename note",
+  "notes.rename_hidden_name": "Choose a name that does not start with a dot. Notes hides files and folders with these names.",
   "notes.save": "Save to Notes",
   "notes.save_blocked_load_failed": "Save blocked because the note failed to load",
   "notes.save_failed": "Failed to save note",
