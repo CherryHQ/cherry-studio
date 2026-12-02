@@ -146,6 +146,7 @@ export const defaultServiceInstances = {
   LocalAgentInstallService: { isUninstalling: vi.fn(() => false) },
   AgentDelegationService: { cancelOwnedBy: vi.fn(async () => {}) },
   AgentSessionRuntimeService: { closeIdleSessions: vi.fn(async () => true) },
+  ComposerFollowupQueueService: { hasQueuedItemsForSession: vi.fn(() => false) },
   BinaryManager: { getToolSnapshots: vi.fn(async () => ({})) },
   AgentImportService: {
     pause: vi.fn(() => ({ dispose: vi.fn() })),

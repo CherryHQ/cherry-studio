@@ -715,6 +715,64 @@ describe('local agent settings navigation', () => {
     )
   })
 
+  it.each(['retry', 'uninstall and reinstall'])(
+    'can %s after discovery finds an unusable launcher',
+    async (recovery) => {
+      let attempts = 0
+      let present = false
+      const failedProbe = 'Installed executable failed verification (--version)'
+      const launcherPath = '/user/bin/claude'
+      const components = [{ executable: 'claude', path: launcherPath }]
+      vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+        if (route === 'ai.local_agents.detect') {
+          return [
+            present
+              ? { presetId: 'claude', source: 'system', path: launcherPath }
+              : { presetId: 'claude', source: 'none' }
+          ] as never
+        }
+        if (route === 'ai.local_agents.install') {
+          present = true
+          return (
+            ++attempts === 1
+              ? { ok: false, reason: 'failed', detail: failedProbe }
+              : { ok: true, reused: false, path: launcherPath }
+          ) as never
+        }
+        if (route === 'ai.local_agents.uninstall_components') return components
+        if (route === 'ai.local_agents.uninstall') {
+          present = false
+          return { ok: true } as never
+        }
+        return { models: [] } as never
+      })
+      const user = userEvent.setup()
+      render(<LocalAgentDirectory />)
+
+      await user.click(await screen.findByRole('button', { name: '安装' }))
+      await user.click(screen.getByRole('button', { name: '重新检测' }))
+
+      expect(await screen.findByRole('button', { name: 'Claude Code · 已安装' })).toBeVisible()
+      expect(screen.getByText(/Installed executable failed verification/)).toBeVisible()
+      if (recovery === 'retry') {
+        await user.click(await screen.findByRole('button', { name: '重试' }))
+      } else {
+        vi.mocked(popup.confirm).mockResolvedValueOnce(true)
+        await user.click(await screen.findByRole('button', { name: '卸载' }))
+        expect(await screen.findByText(/已卸载，配置和聊天历史已保留/)).toBeVisible()
+        expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.uninstall', {
+          presetId: 'claude',
+          expectedPath: launcherPath,
+          expectedComponents: components
+        })
+        await user.click(screen.getByRole('button', { name: '重新检测' }))
+        await user.click(await screen.findByRole('button', { name: '安装' }))
+      }
+      expect(await screen.findByText(/已找到安装/)).toBeVisible()
+      expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument()
+    }
+  )
+
   it.each([true, false])('opens the selected local agent only when enabled: %s', async (enabled) => {
     publishAgent(localAgent('Claude Code', { presetId: 'claude', enabled }, 'local-claude'))
     render(<LocalAgentDirectory />)
