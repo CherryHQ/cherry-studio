@@ -43,10 +43,14 @@ export function prepareDurableBranch(sessionId: string, messageId?: string, miss
     const anchorMessageId = messageId ?? root
     const existing = contexts.branchTx(tx, sessionId, anchorMessageId)
     if (existing) {
-      if (contexts.backendTx(tx, existing.backendId).locator.kind !== 'pi-durable')
-        throw new Error('The selected branch belongs to another runtime')
-      if (existing.id !== missingContextId) return existing
-      contexts.detachBranchTx(tx, existing.id)
+      const kind = contexts.backendTx(tx, existing.backendId).locator.kind
+      if (kind === 'pi') {
+        contexts.detachRetiredBranchTx(tx, existing.id)
+      } else {
+        if (kind !== 'pi-durable') throw new Error('The selected branch belongs to another runtime')
+        if (existing.id !== missingContextId) return existing
+        contexts.detachBranchTx(tx, existing.id)
+      }
     }
     const backend = allocateDurableBackendTx(tx)
     return contexts.reserveBranchTx(tx, {

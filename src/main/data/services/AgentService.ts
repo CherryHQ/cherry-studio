@@ -230,7 +230,7 @@ function rowToAgent(
     ...(avatarFileId ? { avatarFileId, avatarSrc: application.get('FileManager').getUrl(avatarFileId) } : {}),
     mcps,
     knowledgeBaseIds,
-    type: (row.type === 'cherry-claw' ? 'claude-code' : row.type) as AgentType,
+    type: (row.type === 'cherry-claw' ? 'claude-code' : row.type === 'pi' ? 'pi-durable' : row.type) as AgentType,
     model: (clean.model ?? null) as UniqueModelId | null,
     planModel: clean.planModel as UniqueModelId | undefined,
     smallModel: clean.smallModel as UniqueModelId | undefined,

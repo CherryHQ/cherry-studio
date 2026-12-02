@@ -27,9 +27,9 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
-import { readPiApprovalFacts } from '../pi/piApprovalFacts'
 import type { AgentRuntimeConnectInput } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
+import { readPiApprovalFacts } from './piApprovalFacts'
 
 vi.mock('@main/utils/shellEnv', () => ({
   getShellEnv: vi.fn(async (): Promise<Record<string, string>> => ({})),

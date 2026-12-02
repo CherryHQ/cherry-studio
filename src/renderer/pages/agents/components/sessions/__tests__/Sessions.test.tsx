@@ -3830,7 +3830,7 @@ describe('Sessions', () => {
     }
     dataApiMocks.agentRows = [
       openCode,
-      { ...openCode, id: 'agent-a', name: 'Regular Agent', type: 'pi', localRuntime: undefined }
+      { ...openCode, id: 'agent-a', name: 'Regular Agent', type: 'pi-durable', localRuntime: undefined }
     ]
     agentDataMocks.useAgents.mockImplementation(useAgents)
     const { rerender } = render(<SessionsForTest />)

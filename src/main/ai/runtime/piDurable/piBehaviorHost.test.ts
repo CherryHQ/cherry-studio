@@ -9,8 +9,8 @@ import { modelService } from '@data/services/ModelService'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 
-import { createTestBinding, scriptedModel } from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
 import type { AgentRuntimeEvent } from '../types'
+import { createTestBinding, scriptedModel } from './__tests__/sessionSupport'
 import { createPiBehaviorHost, createPiInteractionPorts } from './piBehaviorHost'
 
 const root = runtimeId<'thread'>('root')

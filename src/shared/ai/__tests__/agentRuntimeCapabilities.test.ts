@@ -37,8 +37,8 @@ function makeModel(overrides: Partial<Model>): Model {
 }
 
 describe('AGENT_RUNTIME_CAPABILITIES', () => {
-  it.each(['pi', 'pi-durable'] as const)('offers PowerShell only on Windows for %s', (runtime) => {
-    const tools = AGENT_RUNTIME_CAPABILITIES[runtime].builtinTools
+  it('offers PowerShell only on Windows for pi-durable', () => {
+    const tools = AGENT_RUNTIME_CAPABILITIES['pi-durable'].builtinTools
     expect(tools('win32').map((tool) => tool.id)).toContain('powershell')
     expect(tools('darwin').map((tool) => tool.id)).not.toContain('powershell')
     expect(tools('linux').map((tool) => tool.id)).not.toContain('powershell')
@@ -46,7 +46,7 @@ describe('AGENT_RUNTIME_CAPABILITIES', () => {
   })
 
   describe('isModelCompatible — managed CherryAI default model', () => {
-    const piIsCompatible = AGENT_RUNTIME_CAPABILITIES.pi.isModelCompatible
+    const piIsCompatible = AGENT_RUNTIME_CAPABILITIES['pi-durable'].isModelCompatible
     const claudeIsCompatible = AGENT_RUNTIME_CAPABILITIES['claude-code'].isModelCompatible
 
     // A CherryAI provider whose endpoint pi can drive, hosting the managed free-quota default model.
@@ -83,7 +83,7 @@ describe('AGENT_RUNTIME_CAPABILITIES', () => {
     })
 
     expect(AGENT_RUNTIME_CAPABILITIES['claude-code'].isModelCompatible(provider, cloudModel)).toBe(true)
-    expect(AGENT_RUNTIME_CAPABILITIES.pi.isModelCompatible(provider, cloudModel)).toBe(true)
+    expect(AGENT_RUNTIME_CAPABILITIES['pi-durable'].isModelCompatible(provider, cloudModel)).toBe(true)
   })
 
   it('does not grant Cloud compatibility from the display group alone', () => {
@@ -94,6 +94,6 @@ describe('AGENT_RUNTIME_CAPABILITIES', () => {
       capabilities: ['embedding']
     })
 
-    expect(AGENT_RUNTIME_CAPABILITIES.pi.isModelCompatible(provider, model)).toBe(false)
+    expect(AGENT_RUNTIME_CAPABILITIES['pi-durable'].isModelCompatible(provider, model)).toBe(false)
   })
 })

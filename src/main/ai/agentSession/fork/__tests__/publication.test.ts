@@ -18,9 +18,9 @@ import { agentSessionContextService } from '@data/services/AgentSessionContextSe
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { prepareClaudeBranch, reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode/claudeContext'
+import { ClaudeForkCheckpointSchema } from '@main/ai/runtime/claudeCode/forkCheckpoint'
 import type { RuntimeForkInput, RuntimeForkResult } from '@main/ai/runtime/fork'
-import { PiForkCheckpointSchema } from '@main/ai/runtime/pi/forkCheckpoint'
-import { preparePiBranch, reservePiBranchTx } from '@main/ai/runtime/pi/piContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import * as fileUtils from '@main/utils/file'
 
@@ -39,6 +39,14 @@ describe('Agent fork publication', () => {
   let invalidCheckpoint: boolean
   let artifactSourceFor: (artifactDirectory: string) => string
   let previous: ReturnType<typeof runtimeDriverRegistry.getAgentSessionDriver>
+  const parentNativeId = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1a001'
+  const childNativeId = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1a002'
+  const claudeCheckpoint = (messageUuid: string, runtimeSessionId = parentNativeId) => ({
+    runtime: 'claude-code' as const,
+    runtimeSessionId,
+    messageUuid,
+    configDir: directory
+  })
 
   beforeEach(async () => {
     directory = await mkdtemp(path.join(tmpdir(), 'fork-publication-'))
@@ -54,7 +62,10 @@ describe('Agent fork publication', () => {
     const workspaceId = randomUUID()
     sessionId = randomUUID()
     messageId = randomUUID()
-    dbh.db.insert(agentTable).values({ id: agentId, type: 'pi', name: 'Agent', instructions: '', orderKey: 'a0' }).run()
+    dbh.db
+      .insert(agentTable)
+      .values({ id: agentId, type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
+      .run()
     dbh.db
       .insert(agentWorkspaceTable)
       .values({ id: workspaceId, name: 'Workspace', path: directory, type: 'user', orderKey: 'a0' })
@@ -65,9 +76,9 @@ describe('Agent fork publication', () => {
       .run()
     agentSessionMessageService.saveMessage({
       sessionId,
-      runtimeResumeToken: 'native-parent',
-      nativeContextId: preparePiBranch(sessionId, undefined, 'native-parent').id,
-      runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: 'native-parent', leafId: 'leaf' } },
+      runtimeResumeToken: parentNativeId,
+      nativeContextId: prepareClaudeBranch(sessionId, directory, parentNativeId).id,
+      runtimeAnchor: { checkpoint: claudeCheckpoint(messageId) },
       message: {
         id: messageId,
         role: 'assistant',
@@ -75,10 +86,10 @@ describe('Agent fork publication', () => {
         data: { parts: [{ type: 'text', text: 'Preserved answer' }] }
       }
     })
-    previous = runtimeDriverRegistry.getAgentSessionDriver('pi')
+    previous = runtimeDriverRegistry.getAgentSessionDriver('claude-code')
     runtimeDriverRegistry.register({
-      type: 'pi',
-      isForkCheckpoint: (value) => PiForkCheckpointSchema.safeParse(value).success,
+      type: 'claude-code',
+      isForkCheckpoint: (value) => ClaudeForkCheckpointSchema.safeParse(value).success,
       validateSession() {},
       async connect() {
         throw new Error('Fork must not start a conversation')
@@ -89,12 +100,12 @@ describe('Agent fork publication', () => {
         await writeFile(source, 'native child history')
         await beforeForkResult(input)
         return {
-          resumeToken: 'native-child',
+          resumeToken: childNativeId,
           publish: [{ source, target: publishedFile }],
           checkpoints: input.checkpoints.map((checkpoint) => ({
             ...checkpoint,
             runtime: invalidCheckpoint ? '' : checkpoint.runtime,
-            runtimeSessionId: 'native-child'
+            runtimeSessionId: childNativeId
           }))
         }
       }
@@ -110,7 +121,7 @@ describe('Agent fork publication', () => {
   })
 
   it('rejects unsupported runtimes without blaming missing checkpoints or changing history', async () => {
-    const driver = runtimeDriverRegistry.getAgentSessionDriver('pi')!
+    const driver = runtimeDriverRegistry.getAgentSessionDriver('claude-code')!
     runtimeDriverRegistry.register({ ...driver, fork: undefined })
     agentSessionMessageService.saveMessage({
       sessionId,
@@ -180,14 +191,16 @@ describe('Agent fork publication', () => {
         .set({ parentId: a.id })
         .where(eq(agentSessionMessageTable.id, messageId))
         .run()
-      const reply = (text: string, parentId: string) =>
-        agentSessionMessageService.saveMessage({
+      const reply = (text: string, parentId: string) => {
+        const replyId = randomUUID()
+        return agentSessionMessageService.saveMessage({
           sessionId,
           parentId,
-          runtimeResumeToken: 'native-parent',
-          runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: 'native-parent', leafId: text } },
-          message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text }] } }
+          runtimeResumeToken: parentNativeId,
+          runtimeAnchor: { checkpoint: claudeCheckpoint(replyId) },
+          message: { id: replyId, role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text }] } }
         })
+      }
       const rb = reply('B reply', c.id)
       const rc = reply('C reply', rb.id)
       const sibling = input('Independent sibling', rb.id)
@@ -205,7 +218,7 @@ describe('Agent fork publication', () => {
       }
       dbh.db.update(agentSessionTable).set({ activeNodeId: rc.id }).where(eq(agentSessionTable.id, sessionId)).run()
       beforeForkResult = async (input) => {
-        expect(input.checkpoint).toMatchObject({ leafId: 'B reply' })
+        expect(input.checkpoint).toMatchObject({ messageUuid: rb.id })
       }
       const version = agentSessionMessageService.readEditSnapshotTx(dbh.db, sessionId, c.id).version
       const before = dbh.db
@@ -217,12 +230,12 @@ describe('Agent fork publication', () => {
         sessionId,
         { messageId: c.id, version },
         async () => {},
-        (tx, nativeSessionId) => {
+        (tx, nativeSessionId, _contextId, sourceBackendId) => {
           const saved = agentSessionMessageService.saveMessagesTx(tx, {
             sessionId,
             messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Edited C' }] } }]
           })[0]
-          reservePiBranchTx(tx, sessionId, saved.id, nativeSessionId)
+          reserveClaudeBranchTx(tx, sessionId, saved.id, nativeSessionId, sourceBackendId)
           if (outcome === 'write failed') throw new Error('write failed')
           return saved.id
         }
@@ -251,7 +264,7 @@ describe('Agent fork publication', () => {
   )
 
   it('forks a Run without a bound unplaced queue input while retaining positionless legacy input', async () => {
-    const context = preparePiBranch(sessionId, undefined, 'native-parent')
+    const context = prepareClaudeBranch(sessionId, directory, parentNativeId)
     const input = (text: string) =>
       agentSessionMessageService.saveMessage({
         sessionId,
@@ -272,11 +285,12 @@ describe('Agent fork publication', () => {
     })
     const b = input('B')
     const queued = input('Unplaced D')
+    const rbId = randomUUID()
     const rb = agentSessionMessageService.saveMessage({
       sessionId,
-      runtimeResumeToken: 'native-parent',
-      runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: 'native-parent', leafId: 'B' } },
-      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'B reply' }] } }
+      runtimeResumeToken: parentNativeId,
+      runtimeAnchor: { checkpoint: claudeCheckpoint(rbId) },
+      message: { id: rbId, role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'B reply' }] } }
     })
     dbh.db
       .update(agentSessionMessageTable)
@@ -310,7 +324,7 @@ describe('Agent fork publication', () => {
       expect(dbh.sqlite.inTransaction).toBe(false)
       for (const id of ids) {
         expect(agentSessionService.getById(id).name).toBe('Source (1)')
-        expect(agentSessionMessageService.getLastRuntimeResumeToken(id)).toBe('native-child')
+        expect(agentSessionMessageService.getLastRuntimeResumeToken(id)).toBe(childNativeId)
         notified.push(id)
       }
     })
@@ -337,7 +351,7 @@ describe('Agent fork publication', () => {
     dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, sessionId)).run()
     await new AgentSessionForkOperations().recover()
     expect(await readFile(publishedFile, 'utf8')).toBe('native child history')
-    expect(agentSessionMessageService.getLastRuntimeResumeToken(childId)).toBe('native-child')
+    expect(agentSessionMessageService.getLastRuntimeResumeToken(childId)).toBe(childNativeId)
     expect(agentSessionMessageService.listSessionMessages(childId).items[0].data.parts?.at(-1)).toEqual({
       type: 'data-agent-session-fork',
       data: { sourceSessionId: sessionId }
@@ -442,7 +456,7 @@ describe('Agent fork publication', () => {
       beforeForkResult = async (input) => {
         if (outcome === 'first message') throw new Error('Empty history must not fork the old native session')
         expect(input.targetCwd).toBe(directory)
-        expect(input.checkpoint).toMatchObject({ leafId: 'leaf' })
+        expect(input.checkpoint).toMatchObject({ messageUuid: messageId })
         if (outcome === 'history changed')
           tail.push(
             ...dbh.db.transaction((tx) =>
@@ -459,12 +473,12 @@ describe('Agent fork publication', () => {
         async () => {
           if (outcome === 'close failed') throw new Error('close failed')
         },
-        (tx, nativeSessionId) => {
+        (tx, nativeSessionId, _contextId, sourceBackendId) => {
           const saved = agentSessionMessageService.saveMessagesTx(tx, {
             sessionId,
             messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'New question' }] } }]
           })
-          reservePiBranchTx(tx, sessionId, saved[0].id, nativeSessionId)
+          reserveClaudeBranchTx(tx, sessionId, saved[0].id, nativeSessionId, sourceBackendId)
           agentSessionMessageService.setEditRuntimeTx(tx, sessionId, saved[0].id, nativeSessionId)
           if (outcome === 'write failed') throw new Error('write failed')
           return saved[0].id
@@ -478,7 +492,7 @@ describe('Agent fork publication', () => {
         )
         expect(rows.at(-1)?.data).toEqual({ parts: [{ type: 'text', text: 'New question' }] })
         if (outcome === 'commit' || outcome === 'after steer') {
-          expect(agentSessionMessageService.getNativeSessionId(sessionId)).toBe('native-child')
+          expect(agentSessionMessageService.getNativeSessionId(sessionId)).toBe(childNativeId)
           expect(
             agentSessionMessageService
               .readEditSnapshotTx(dbh.db, sessionId, newId)
@@ -486,13 +500,13 @@ describe('Agent fork publication', () => {
               .map((row) => row.data)
           ).toEqual([
             expect.objectContaining({
-              runtimeAnchor: { checkpoint: expect.objectContaining({ runtimeSessionId: 'native-child' }) }
+              runtimeAnchor: { checkpoint: expect.objectContaining({ runtimeSessionId: childNativeId }) }
             })
           ])
         } else expect(agentSessionMessageService.getNativeSessionId(sessionId)).toMatch(/^[\da-f-]{36}$/)
         expect(agentSessionMessageService.getNativeSessionId(sessionId)).not.toBe(sessionId)
         expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBe(
-          outcome === 'commit' || outcome === 'after steer' ? 'native-child' : null
+          outcome === 'commit' || outcome === 'after steer' ? childNativeId : null
         )
         expect(agentSessionService.getById(sessionId).workspace.path).toBe(directory)
         await new AgentSessionForkOperations().recover()
@@ -513,7 +527,7 @@ describe('Agent fork publication', () => {
         for (const row of tail) expect(() => agentSessionMessageService.getSessionMessage(sessionId, row.id)).toThrow()
         expect(rows.at(-1)?.siblings).toEqual([newId])
         expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBe(
-          outcome === 'commit' || outcome === 'after steer' ? 'native-child' : null
+          outcome === 'commit' || outcome === 'after steer' ? childNativeId : null
         )
       } else {
         await expect(operation).rejects.toThrow()
@@ -523,7 +537,7 @@ describe('Agent fork publication', () => {
             .items.toReversed()
             .map((row) => row.id)
         ).toEqual([messageId, ...tail.map((row) => row.id)])
-        expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBe('native-parent')
+        expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBe(parentNativeId)
         expect(await readForkResources()).toEqual([])
       }
     }
@@ -573,8 +587,8 @@ describe('Agent fork publication', () => {
     const nextMessageId = randomUUID()
     agentSessionMessageService.saveMessage({
       sessionId: childId,
-      runtimeResumeToken: 'native-child',
-      runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: 'native-child', leafId: 'next' } },
+      runtimeResumeToken: childNativeId,
+      runtimeAnchor: { checkpoint: claudeCheckpoint(nextMessageId, childNativeId) },
       message: {
         id: nextMessageId,
         role: 'assistant',
@@ -658,7 +672,7 @@ describe('Agent fork publication', () => {
       release.resolve()
     }
     const childId = await pending
-    expect(agentSessionMessageService.getLastRuntimeResumeToken(childId)).toBe('native-child')
+    expect(agentSessionMessageService.getLastRuntimeResumeToken(childId)).toBe(childNativeId)
   })
 
   it('refuses to publish a runtime artifact from outside the fork artifact directory', async () => {
@@ -682,7 +696,7 @@ describe('Agent fork publication', () => {
     await expect(readFile(publishedFile)).rejects.toMatchObject({ code: 'ENOENT' })
     injected.mockRestore()
     const childId = await new AgentSessionForkOperations().fork(sessionId, messageId)
-    expect(agentSessionMessageService.getLastRuntimeResumeToken(childId)).toBe('native-child')
+    expect(agentSessionMessageService.getLastRuntimeResumeToken(childId)).toBe(childNativeId)
     expect(await readFile(publishedFile, 'utf8')).toBe('native child history')
   })
 

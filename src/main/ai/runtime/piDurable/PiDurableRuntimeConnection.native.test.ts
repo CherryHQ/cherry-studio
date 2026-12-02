@@ -83,6 +83,10 @@ import type { SpanEntity } from '@shared/data/types/trace'
 import { withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
+import type * as AgentMcpServers from '../agentMcpServers'
+import { listCursorSkillCommands } from '../cursor/cursorSkillCommands'
+import { runtimeDriverRegistry } from '../registry'
+import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import {
   assistantReply,
   createTestBinding,
@@ -90,19 +94,15 @@ import {
   scriptedModel,
   respondingModel,
   tempDir
-} from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
-import { subagentCall, gate, toolCallPart } from '../../../../../packages/agent-runtime-pi/tests/subagentSupport'
-import type * as AgentMcpServers from '../agentMcpServers'
-import { listCursorSkillCommands } from '../cursor/cursorSkillCommands'
-import type * as GatewayBinding from '../pi/gatewayModelBinding'
-import { listPiSkillCommands } from '../pi/piCommandCatalog'
-import type * as PiConnectionSources from '../pi/piConnectionSignature'
-import type { PiConnectionSnapshot } from '../pi/piConnectionSignature'
-import { runtimeDriverRegistry } from '../registry'
-import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
+} from './__tests__/sessionSupport'
+import { subagentCall, gate, toolCallPart } from './__tests__/subagentSupport'
 import { allocateDurableBackendTx, prepareDurableBranch, reserveDurableBranchTx } from './durableContext'
 import { prepareDurableDesktop } from './durableDesktop'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
+import type * as GatewayBinding from './gatewayModelBinding'
+import { listPiSkillCommands } from './piCommandCatalog'
+import type * as PiConnectionSources from './piConnectionSignature'
+import type { PiConnectionSnapshot } from './piConnectionSignature'
 import type { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
 
@@ -153,7 +153,7 @@ vi.mock('@application', async () => {
   }
   return mockApplicationFactory(overrides)
 })
-vi.mock('../pi/piConnectionSignature', async (importOriginal) => ({
+vi.mock('./piConnectionSignature', async (importOriginal) => ({
   ...(await importOriginal<typeof PiConnectionSources>()),
   capturePiConnectionSnapshot: mocks.capture,
   PiInvalidConnectionSnapshotError: class extends Error {}
@@ -177,7 +177,7 @@ vi.mock('@cherrystudio/agent-runtime-pi-durable', async (importOriginal) => {
     }
   }
 })
-vi.mock('../pi/gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
+vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
 vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
   ...(await importOriginal<typeof AgentMcpServers>()),
@@ -1478,7 +1478,7 @@ describe('desktop Pi Durable connection', () => {
 
   it('restores concurrent roots using the provider names committed in their native checkpoints', async () => {
     sharedHosts()
-    const gateway = await vi.importActual<typeof GatewayBinding>('../pi/gatewayModelBinding')
+    const gateway = await vi.importActual<typeof GatewayBinding>('./gatewayModelBinding')
     const aliases: string[] = []
     const requests: { sessionId: string; prompt: string; effort?: string; fast?: boolean }[] = []
     const held = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>()

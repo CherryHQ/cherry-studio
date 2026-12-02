@@ -33,7 +33,6 @@ const TOOL_BINDINGS = {
     },
     shellFields: { Bash: 'command', PowerShell: 'command' }
   },
-  pi: PI_TOOL_BINDING,
   'pi-durable': PI_TOOL_BINDING
 } satisfies Record<AgentType, ToolBinding>
 

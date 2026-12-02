@@ -27,7 +27,12 @@ const mocks = vi.hoisted(() => ({
   runtimeValidateSession: vi.fn(),
   setEditRuntimeTx: vi.fn(),
   reserveDurableBranchTx: vi.fn(),
+  resolveRuntimeType: vi.fn((_sessionId: string, fallbackType: string) => fallbackType),
   getModelNames: vi.fn(() => new Map<string, string>())
+}))
+
+vi.mock('@data/services/AgentSessionContextService', () => ({
+  agentSessionContextService: { resolveRuntimeType: mocks.resolveRuntimeType }
 }))
 
 vi.mock('@data/services/AgentSessionService', () => ({
@@ -36,7 +41,6 @@ vi.mock('@data/services/AgentSessionService', () => ({
 
 vi.mock('@data/services/agentSessionMessageTree', () => ({ getAgentSessionHead: () => mocks.captureHead() }))
 vi.mock('@main/ai/runtime/claudeCode', () => ({ reserveClaudeBranchTx: vi.fn() }))
-vi.mock('@main/ai/runtime/pi/piContext', () => ({ reservePiBranchTx: vi.fn() }))
 vi.mock('@main/ai/runtime/piDurable/durableContext', () => ({ reserveDurableBranchTx: mocks.reserveDurableBranchTx }))
 
 vi.mock('@data/services/AgentService', () => ({
@@ -114,6 +118,7 @@ describe('AgentChatContextProvider', () => {
       validateSession: mocks.runtimeValidateSession
     })
     mocks.getSession.mockReturnValue({ id: 'session-1', agentId: 'agent-1', workspace: { path: '/tmp' } })
+    mocks.resolveRuntimeType.mockImplementation((_sessionId: string, fallbackType: string) => fallbackType)
     mocks.ensureTraceIdTx.mockReturnValue('a'.repeat(32))
     mocks.getAgent.mockReturnValue({
       id: 'agent-1',
@@ -644,6 +649,40 @@ describe('AgentChatContextProvider', () => {
       )
     ).rejects.toThrow('knowledge bases are not supported by the agent runtime')
     expect(mocks.saveMessagesTx).not.toHaveBeenCalled()
+  })
+
+  it('routes dispatch through the live branch context runtime when it differs from agent.type', async () => {
+    const claudeValidate = vi.fn()
+    const durableValidate = vi.fn()
+    runtimeDriverRegistry.register({ type: 'claude-code', connect: vi.fn(), validateSession: claudeValidate })
+    runtimeDriverRegistry.register({ type: 'pi-durable', connect: vi.fn(), validateSession: durableValidate })
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      name: 'My Agent',
+      type: 'pi-durable',
+      model: 'anthropic::claude-sonnet',
+      modelName: 'Claude Sonnet',
+      updatedAt: '2026-01-01T00:00:00.000Z'
+    })
+    mocks.resolveRuntimeType.mockReturnValue('claude-code')
+
+    await provider.prepareDispatch(makeSubscriber(), openReq())
+
+    expect(claudeValidate).toHaveBeenCalledOnce()
+    expect(durableValidate).not.toHaveBeenCalled()
+    expect(mocks.runtimeBeginTurn).toHaveBeenCalledWith(expect.objectContaining({ agentType: 'claude-code' }))
+
+    await provider.prepareDispatch(makeSubscriber(), {
+      ...openReq({ userMessageParts: [{ type: 'text', text: 'edited' }] }),
+      trigger: 'edit-agent-message',
+      editTarget: { messageId: 'msg-1', version: 'v1' }
+    } as MainDispatchRequest)
+
+    expect(mocks.saveMessagesTx).toHaveBeenLastCalledWith(
+      {},
+      expect.anything(),
+      expect.objectContaining({ id: 'agent-1', type: 'pi-durable' })
+    )
   })
 
   it('rejects agent sessions without a registered runtime driver', async () => {

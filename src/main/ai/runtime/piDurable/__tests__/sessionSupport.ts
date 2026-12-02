@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import {
+  type Api,
   type AssistantMessage,
   calculateCost,
   createAssistantMessageEventStream,
@@ -11,24 +12,23 @@ import {
   getCurrentTools,
   InMemoryCredentialStore,
   type Message,
+  type Model,
   type SimpleStreamOptions,
   type StreamFunction,
   type Tool,
   type TranscriptContext
 } from '@earendil-works/pi-ai'
-import { type AgentSession, ModelRuntime, type SessionEntry, SessionManager } from '@earendil-works/pi-coding-agent'
+import { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import { onTestFinished } from 'vitest'
 
 import { createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 
-import { type AgentRuntimeEvent } from '../src'
-import { type AgentRuntimeModel, type AgentRuntimeSessionOptions, createAgentRuntimeSession } from '../src/session'
-
+export type TestPiModel = Model<Api>
 export type ModelCall = TranscriptContext &
-  SimpleStreamOptions & { model: AgentRuntimeModel; tools: Tool[]; systemPrompt: string }
+  SimpleStreamOptions & { model: TestPiModel; tools: Tool[]; systemPrompt: string }
 export type TestStream = StreamFunction<string, SimpleStreamOptions>
 
-export const MODEL: AgentRuntimeModel = {
+export const MODEL: TestPiModel = {
   id: 'test-model',
   provider: 'test',
   api: 'test',
@@ -139,7 +139,7 @@ export async function createTestBinding({
   signal
 }: {
   stream: TestStream
-  model?: AgentRuntimeModel
+  model?: TestPiModel
   signal?: AbortSignal
 }) {
   const modelRuntime = await ModelRuntime.create({
@@ -167,44 +167,6 @@ export function tempDir(label: string): string {
   return dir
 }
 
-type Defaulted = 'cwd' | 'agentDir' | 'model' | 'modelRuntime' | 'systemPrompt'
-export type TestSessionOptions = Omit<AgentRuntimeSessionOptions, Defaulted | 'onEvent'> &
-  Partial<Pick<AgentRuntimeSessionOptions, 'cwd' | 'agentDir' | 'systemPrompt'>> & {
-    onEvent?: (event: AgentRuntimeEvent, manager: SessionManager) => void
-    entries?: SessionEntry[]
-    sessionId?: string
-    history?: Message[]
-    model?: AgentRuntimeModel
-    stream: TestStream
-    signal?: AbortSignal
-  }
-
-export async function createTestSession(options: TestSessionOptions) {
-  const { stream, model, history, entries, sessionId, signal, onEvent, ...sessionOptions } = options
-  const binding = await createTestBinding({ stream, model, signal })
-  const cwd = options.cwd ?? tempDir('cwd')
-  const sessionManager = options.sessionManager ?? SessionManager.inMemory(cwd, { id: sessionId }, entries)
-  for (const message of history ?? []) sessionManager.appendMessage(message)
-  const runtime = await createAgentRuntimeSession({
-    cwd,
-    sessionManager,
-    agentDir: options.agentDir ?? tempDir('agent'),
-    systemPrompt: 'You are Cherry.',
-    ...sessionOptions,
-    onEvent: onEvent && ((event) => onEvent(event, sessionManager)),
-    settings: { retry: { enabled: false }, ...sessionOptions.settings },
-    ...binding
-  })
-  onTestFinished(() => runtime.dispose())
-  return runtime
-}
-
-export function lastAssistant(session: AgentSession): AssistantMessage {
-  const message = session.messages.filter((m) => m.role === 'assistant').at(-1)
-  if (!message) throw new Error('no assistant message')
-  return message
-}
-
 export const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value))
 
 export const messageText = (message: Message) =>
@@ -212,17 +174,7 @@ export const messageText = (message: Message) =>
     ? message.content
     : message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
 
-export function hostStore() {
-  const entries: SessionEntry[] = []
-  const events: AgentRuntimeEvent[] = []
-  const onEvent = (event: AgentRuntimeEvent, manager: SessionManager) => {
-    events.push(event)
-    if (event.type === 'session-append') entries.push(...plain(event.entries.map(({ id }) => manager.getEntry(id)!)))
-  }
-  return { entries, events, onEvent }
-}
-
-export function createTestBehavior(model: Pick<AgentRuntimeModel, 'provider' | 'id'> = MODEL) {
+export function createTestBehavior(model: Pick<TestPiModel, 'provider' | 'id'> = MODEL) {
   const modelKey = `${model.provider}/${model.id}`
   return {
     host: createScriptedHost({

@@ -15,7 +15,6 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { buildAgentUserContent, withAgentContext } from '@main/ai/runtime/agentUserContent'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
-import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
 import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { MessageDataSchema, type CherryMessagePart } from '@shared/data/types/message'
 
@@ -259,8 +258,8 @@ it('reuses persisted text excerpts without cutting their line boundaries a secon
 })
 
 it('keeps history available after warming a fresh native identity and stops rebuilding after native input', async () => {
-  const context = preparePiBranch('session', head)
-  contexts.bindContext(context.id, context.nativeThreadId!)
+  const context = prepareDurableBranch('session', head)
+  contexts.bindContext(context.id, 'durable-thread-1')
   const current = save('user', [{ type: 'text', text: 'Continue' }])
   const history = await readSessionHistory('session', current.id, context.id)
   expect(history?.length).toBeGreaterThan(0)
@@ -344,15 +343,13 @@ it('preserves native recovery when existing product history has a resume token',
   expect(await readSessionHistory('session', current.id)).toBeUndefined()
 })
 
-it.each(['pi', 'pi-durable', 'claude-code'] as const)(
+it.each(['pi-durable', 'claude-code'] as const)(
   'isolates unbound %s branches without changing their source messages or creating history checkpoints',
   (runtime) => {
     const prepare = (id: string) =>
-      runtime === 'pi'
-        ? preparePiBranch('session', id)
-        : runtime === 'pi-durable'
-          ? prepareDurableBranch('session', id)
-          : prepareClaudeBranch('session', '/test/claude', undefined, id)
+      runtime === 'pi-durable'
+        ? prepareDurableBranch('session', id)
+        : prepareClaudeBranch('session', '/test/claude', undefined, id)
     const selected = prepare(head)
     const other = prepare(sibling)
     expect(selected.id).not.toBe(other.id)

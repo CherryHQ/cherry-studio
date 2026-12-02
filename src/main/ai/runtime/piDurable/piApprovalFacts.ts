@@ -64,7 +64,7 @@ export async function readPiApprovalFacts(
   const sqlite = disabled
     ? undefined
     : await evaluateUserDataSqliteGuard({
-        runtime: 'pi',
+        runtime: 'pi-durable',
         toolName: name,
         args: input,
         cwd: ctx.workspacePath,

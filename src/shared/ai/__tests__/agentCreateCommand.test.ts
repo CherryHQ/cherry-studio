@@ -26,7 +26,7 @@ const defaultSettings: AgentCreateSettings = {
 }
 
 describe('buildCreateAgentCommand', () => {
-  it.each(['claude-code', 'pi', 'pi-durable'] as const)(
+  it.each(['claude-code', 'pi-durable'] as const)(
     'sends auto-selected MCP servers to a %s agent only when its runtime supports MCP',
     (agentType) => {
       const command = buildCreateAgentCommand({ ...values, agentType, mcpServerIds: ['mcp-1'] })
@@ -105,9 +105,9 @@ describe('buildCreateAgentCommand', () => {
     expect(command).not.toHaveProperty('disabledTools')
   })
 
-  it('uses pi runtime defaults and omits unsupported model tiers', () => {
-    expect(buildCreateAgentCommand({ ...values, agentType: 'pi', permissionMode: 'acceptEdits' })).toEqual({
-      type: 'pi',
+  it('uses pi-durable runtime defaults and omits unsupported model tiers', () => {
+    expect(buildCreateAgentCommand({ ...values, agentType: 'pi-durable', permissionMode: 'acceptEdits' })).toEqual({
+      type: 'pi-durable',
       name: 'Researcher',
       model: 'provider::model',
       description: 'Investigates a topic',

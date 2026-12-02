@@ -11,14 +11,14 @@ import { isUniqueModelId } from '@shared/data/types/model'
 
 import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '../agentMcpServers'
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
-import { capturePiConnectionSnapshot } from '../pi/piConnectionSignature'
-import { buildPiMcpToolName, isPiToolDisabled } from '../pi/piMcpExtension'
-import { loadPiSdk } from '../pi/piSdk'
-import { buildPiLoginPathPrefix, mergePiShellExecutionEnv, resolvePiShellPath } from '../pi/piShell'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { createDurableMcp } from './durableMcp'
 import { buildDurablePrompt } from './durablePrompt'
 import { withDurableShellTimeout } from './durableShellTimeout'
+import { capturePiConnectionSnapshot } from './piConnectionSignature'
+import { buildPiMcpToolName, isPiToolDisabled } from './piMcpExtension'
+import { loadPiSdk } from './piSdk'
+import { buildPiLoginPathPrefix, mergePiShellExecutionEnv, resolvePiShellPath } from './piShell'
 
 export async function prepareDurableDesktop(
   input: AgentRuntimeConnectInput,

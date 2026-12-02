@@ -2799,7 +2799,6 @@ describe('AgentComposer', () => {
   )
 
   it.each([
-    { runtime: 'pi', cataloged: true },
     { runtime: 'pi-durable', cataloged: false },
     { runtime: 'pi-durable', cataloged: true },
     { runtime: 'local', cataloged: true }

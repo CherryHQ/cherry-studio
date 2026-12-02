@@ -25,7 +25,7 @@ The source baseline is commit `3ace7c1389454fea8cb02aa3029fefa15dc7c3df`. These 
 | Durable desktop history | Driver has no `fork()`; no desktop fork checkpoint is emitted | Present unsupported operation honestly; require a separate native-storage design before enabling it |
 | Workspace rewind | No desktop file-checkpoint/rewind integration | Keep history actions free of file rollback and state their scope |
 
-Source owners are [fork operations](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts), [checkpoint persistence](../../../../src/main/ai/agentSession/persistence/AgentSessionMessageBackend.ts), [Claude fork](../../../../src/main/ai/runtime/claudeCode/claudeFork.ts), [Pi fork](../../../../src/main/ai/runtime/pi/piFork.ts), [Durable driver](../../../../src/main/ai/runtime/piDurable/PiDurableRuntimeDriver.ts), and [message action availability](../../../../src/renderer/pages/agents/messages/agentSessionFork.ts).
+Source owners are [fork operations](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts), [checkpoint persistence](../../../../src/main/ai/agentSession/persistence/AgentSessionMessageBackend.ts), [Claude fork](../../../../src/main/ai/runtime/claudeCode/claudeFork.ts), `Pi fork`, [Durable driver](../../../../src/main/ai/runtime/piDurable/PiDurableRuntimeDriver.ts), and [message action availability](../../../../src/renderer/pages/agents/messages/agentSessionFork.ts).
 
 ## Proposal
 

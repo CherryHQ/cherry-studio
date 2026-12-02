@@ -15,9 +15,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
-import { getImportedHistoryState } from '@data/services/importedSessionHistory'
 import { modelService } from '@data/services/ModelService'
-import { getRetiredAgentSessionMigration } from '@data/services/retiredAgentRuntimeMigration'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions } from '@main/ai/agentSession/fork'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
@@ -816,7 +814,7 @@ export class AgentSessionRuntimeService extends BaseService {
       try {
         const text = await connection.predictPrompt!(controller.signal)
         return eligible() && !controller.signal.aborted
-          ? entry.agentType === 'pi' || entry.agentType === 'pi-durable'
+          ? entry.agentType === 'pi-durable'
             ? normalizePromptSuggestion(text)
             : text
           : ''
@@ -1222,10 +1220,11 @@ export class AgentSessionRuntimeService extends BaseService {
 
   private getAgentExecutionId(
     agent: AgentEntity | null | undefined,
-    sessionModelOverride?: UniqueModelId | null
+    sessionModelOverride?: UniqueModelId | null,
+    runtimeType?: string
   ): ExecutionId | undefined {
     if (!agent) return
-    const driver = runtimeDriverRegistry.getAgentSessionDriver(agent.type)
+    const driver = runtimeDriverRegistry.getAgentSessionDriver(runtimeType ?? agent.type)
     return driver?.getExecutionId ? driver.getExecutionId(agent) : (sessionModelOverride ?? agent.model ?? undefined)
   }
 
@@ -1273,7 +1272,10 @@ export class AgentSessionRuntimeService extends BaseService {
     if (cached) return cached.filter((command) => command.source !== 'offline' || command.builtin)
     const session = agentSessionService.getById(sessionId)
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
-    return agent ? this.builtinCommands(agent.type) : []
+    if (!agent) return []
+    const head = getAgentSessionHead(application.get('DbService').getDb(), sessionId)
+    const runtimeType = childContexts.resolveRuntimeType(sessionId, agent.type, head)
+    return this.builtinCommands(runtimeType)
   }
 
   private builtinCommands(type: AgentEntity['type']): AgentSessionSlashCommand[] {
@@ -1284,12 +1286,15 @@ export class AgentSessionRuntimeService extends BaseService {
     if (this.isShuttingDown || this.isWriteQuiesced) return
     const session = agentSessionService.getById(sessionId)
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
-    const driver = agent && runtimeDriverRegistry.getAgentSessionDriver(agent.type)
-    if (session.deletedAt || !driver) return
+    if (session.deletedAt || !agent) return
 
     const db = application.get('DbService').getDb()
     const head = getAgentSessionHead(db, sessionId)
     const root = head ? childContexts.branchTx(db, sessionId, head) : undefined
+    const branchKind = root ? childContexts.backendTx(db, root.backendId).locator.kind : undefined
+    const runtimeType = branchKind && branchKind !== 'pi' ? branchKind : agent.type
+    const driver = runtimeDriverRegistry.getAgentSessionDriver(runtimeType)
+    if (!driver) return
     const cache = application.get('CacheService')
     const key = AGENT_SESSION_GOAL_CACHE_KEY(sessionId)
     const cached = cache.getShared(key)
@@ -1326,7 +1331,8 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!agent || session.deletedAt || !session.workspace?.path || this.isShuttingDown || this.isWriteQuiesced)
       return []
     const head = agentSessionMessageService.captureHead(sessionId)
-    const capabilities = await runtimeDriverRegistry.getAgentSessionDriver(agent.type)?.commands?.({
+    const runtimeType = childContexts.resolveRuntimeType(sessionId, agent.type, head)
+    const capabilities = await runtimeDriverRegistry.getAgentSessionDriver(runtimeType)?.commands?.({
       agent,
       session,
       branchHead: head
@@ -1338,7 +1344,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (offline) {
       const live = (cache.getShared(key) ?? []).filter((command) => command.source !== 'offline')
       const displayCommands = [
-        ...this.builtinCommands(agent.type),
+        ...this.builtinCommands(runtimeType),
         ...offline.map((descriptor) => {
           const command: RuntimeCatalogCommand = { ...descriptor }
           delete command.skillPath
@@ -1375,7 +1381,7 @@ export class AgentSessionRuntimeService extends BaseService {
         if (commands) return this.publishSupportedCommands(entry, commands) ?? []
       }
     }
-    return cache.getShared(key) ?? this.builtinCommands(agent.type)
+    return cache.getShared(key) ?? this.builtinCommands(runtimeType)
   }
 
   private mergeCommandCatalog(live: AgentSessionSlashCommand[], offline: AgentSessionSlashCommand[]) {
@@ -1426,12 +1432,19 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!entry) {
       const session = agentSessionService.getById(sessionId)
       const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
-      const modelId = agent && this.getAgentExecutionId(agent, session.model)
-      if (!agent || !modelId) return
+      if (!agent) return
+      const rootKind = offBranch ? childContexts.backend(root.backendId).locator.kind : undefined
+      const runtimeType = offBranch
+        ? rootKind && rootKind !== 'pi'
+          ? rootKind
+          : agent.type
+        : childContexts.resolveRuntimeType(sessionId, agent.type, head)
+      const modelId = this.getAgentExecutionId(agent, session.model, runtimeType)
+      if (!modelId) return
       entry = {
         sessionId,
         agentId: agent.id,
-        agentType: agent.type,
+        agentType: runtimeType,
         modelId,
         runtimeState: createAgentSessionRuntimeState(),
         topicId: buildAgentSessionTopicId(sessionId, offBranch ? root.id : undefined),
@@ -1465,7 +1478,11 @@ export class AgentSessionRuntimeService extends BaseService {
 
       // A cleared model (`PATCH { model: null }`) is unroutable only when no
       // session override remains — a session with its own model stays routable.
-      const effectiveModel = this.getAgentExecutionId(agent, this.readSessionModelOverride(entry.sessionId))
+      const effectiveModel = this.getAgentExecutionId(
+        agent,
+        this.readSessionModelOverride(entry.sessionId),
+        entry.agentType
+      )
       if (modelEdited && !effectiveModel) {
         this.invalidateModelClearedEntry(entry)
         continue
@@ -3016,20 +3033,6 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private hydrateResumeToken(entry: AgentSessionRuntimeEntry): void {
-    const imported = getImportedHistoryState(application.get('DbService').getDb(), entry.sessionId)
-    if (imported?.status === 'pending') {
-      entry.lastResumeToken = imported.nativeSessionId
-      return
-    }
-    const migration =
-      entry.agentType === 'pi'
-        ? getRetiredAgentSessionMigration(application.get('DbService').getDb(), entry.sessionId)
-        : undefined
-    if (migration) {
-      // Claim the Pi identity before a retry can finish importing and remove the migration marker.
-      entry.lastResumeToken = migration.resumeToken
-      return
-    }
     const runtimeResumeToken = agentSessionMessageService.getLastRuntimeResumeToken(entry.sessionId, entry.branchHead)
     if (runtimeResumeToken && !entry.lastResumeToken) entry.lastResumeToken = runtimeResumeToken
   }
@@ -3483,7 +3486,8 @@ export class AgentSessionRuntimeService extends BaseService {
       childContexts.branchTx(application.get('DbService').getDb(), sessionId, branchHead)?.id !== expectedContextId
     )
       return { accepted: false }
-    const capabilities = await runtimeDriverRegistry.getAgentSessionDriver(agent.type)?.commands?.({
+    const runtimeType = childContexts.resolveRuntimeType(sessionId, agent.type, branchHead)
+    const capabilities = await runtimeDriverRegistry.getAgentSessionDriver(runtimeType)?.commands?.({
       agent,
       session,
       branchHead
@@ -3491,7 +3495,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const matches = (item: AgentSessionSlashCommand) =>
       (item.name === invocation.name || item.aliases?.includes(invocation.name)) &&
       (!commandName || item.name === commandName)
-    const builtin = this.builtinCommands(agent.type).find(matches)
+    const builtin = this.builtinCommands(runtimeType).find(matches)
     const compact = invocation.name === 'compact' && (!commandName || commandName === 'compact')
     const missing = (): { accepted: false; unrecognized?: true } =>
       commandName ? { accepted: false } : { accepted: false, unrecognized: true }

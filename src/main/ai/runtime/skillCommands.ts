@@ -1,5 +1,6 @@
 import { buildSkillCommandPrompt } from '@cherrystudio/agent-runtime'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { isAgentSkillName, parseAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
@@ -16,7 +17,8 @@ export async function withRuntimeSkillPrompt(sessionId: string, message: AgentSe
   const session = agentSessionService.getById(sessionId)
   const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
   if (!agent) return message
-  const catalog = await runtimeDriverRegistry.getAgentSessionDriver(agent.type)?.commands?.({ agent, session })
+  const runtimeType = agentSessionContextService.resolveRuntimeType(sessionId, agent.type, message.id)
+  const catalog = await runtimeDriverRegistry.getAgentSessionDriver(runtimeType)?.commands?.({ agent, session })
   const skill = (await catalog?.listOffline?.())?.find(({ name }) => name === invocation.name)
   if (!skill) return message
   const text = buildSkillCommandPrompt(skill.skillPath, invocation.args)

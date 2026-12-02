@@ -15,12 +15,10 @@ sources:
   - src/shared/ai/agentHeartbeat.ts
   - src/main/ai/runtime/types.ts
   - src/main/ai/runtime/claudeCode
-  - src/main/ai/runtime/pi
   - src/main/ai/runtime/piDurable
   - src/main/ai/agentSession/durableNativeContext.ts
   - src/shared/ai/piBuiltinTools.ts
   - packages/agent-behavior/src
-  - packages/agent-runtime-pi/src
   - packages/agent-runtime-pi-durable/src
   - src/main/ai/agents/prompt
   - src/main/ai/toolApproval/userDataSqliteGuard.ts
@@ -42,9 +40,11 @@ The boundary is:
 - `AgentSessionRuntimeService` owns Cherry's UI/session lifecycle.
 - `AgentSessionRuntimeDriver` owns the concrete agent-session runtime lifecycle.
 
-The built-in drivers are Claude Code, Pi and Pi Durable. Their
-query/session transports, tool surfaces, approval gates, and resume formats are
-driver internals behind the same host contract.
+The built-in drivers are Claude Code, Pi Durable, and Local. Dispatch, slash commands,
+goal refresh, and history operations resolve the effective runtime from the active branch's
+live `agent_session_context` -> `agent_runtime_backend.locator.kind`, falling back to `agent.type`
+when no live context exists (or only a retired `pi` context). Their query/session transports,
+tool surfaces, approval gates, and resume formats are driver internals behind the same host contract.
 
 ## Next-prompt suggestions
 

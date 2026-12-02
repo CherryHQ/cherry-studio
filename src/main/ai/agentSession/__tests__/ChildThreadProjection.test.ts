@@ -16,7 +16,7 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { readAgentSessionPath } from '@data/services/agentSessionMessageTree'
-import { preparePiBranch, reservePiBranchTx } from '@main/ai/runtime/pi/piContext'
+import { prepareDurableBranch, reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import type { AgentChildUpdate } from '@shared/ai/agentChildProjection'
 
 import { savedChildView } from '../childArchive'
@@ -47,7 +47,7 @@ function fixture(
     .run()
   const root = randomUUID()
   dbh.db.insert(agentSessionTable).values({ id: root, workspaceId, name: 'Root', orderKey: 'a0' }).run()
-  const parent = preparePiBranch(root)
+  const parent = prepareDurableBranch(root)
   const context = contexts.child(parent.id, 'child', 'spawn', 'Child')
   const thread = { backendId: runtimeId<'backend'>(parent.backendId), id: runtimeId<'thread'>('child') }
   let sink!: ObservationSink
@@ -1123,7 +1123,7 @@ it.each(['same-context', 'other-context', 'other-session'] as const)(
         : target === 'other-context'
           ? application
               .get('DbService')
-              .withWriteTx((tx) => reservePiBranchTx(tx, sessionId, user.id, 'another-branch'))
+              .withWriteTx((tx) => reserveDurableBranchTx(tx, sessionId, user.id, 'another-branch'))
           : f.context
     prepareNativeSubmission(owner.sessionId, user.id, owner.id)
     await f.projection.attach()

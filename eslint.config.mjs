@@ -149,8 +149,6 @@ const AGENT_BEHAVIOR_IMPORTS = {
         '@shared/**',
         '@renderer/**',
         '@data/**',
-        '@cherrystudio/agent-runtime-pi',
-        '@cherrystudio/agent-runtime-pi/**',
         '@cherrystudio/agent-runtime-pi-durable',
         '@cherrystudio/agent-runtime-pi-durable/**',
         '**/src/main/**',
@@ -268,13 +266,7 @@ const collectIndexTs = (dir, out = []) => {
   }
   return out
 }
-const RUNTIME_PACKAGES = [
-  'agent-runtime',
-  'agent-behavior',
-  'agent-runtime-pi',
-  'agent-runtime-pi-durable',
-  'agent-runtime-claude-code'
-]
+const RUNTIME_PACKAGES = ['agent-runtime', 'agent-behavior', 'agent-runtime-pi-durable', 'agent-runtime-claude-code']
 const RUNTIME_SOURCE_DIRS = RUNTIME_PACKAGES.map((name) => path.join(RENDERER_DIRNAME, 'packages', name, 'src'))
 const RUNTIME_PACKAGE_ENTRIES = new Set(
   RUNTIME_PACKAGES.flatMap((name) => {

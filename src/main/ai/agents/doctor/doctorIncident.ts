@@ -8,6 +8,7 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { messageService } from '@data/services/MessageService'
@@ -330,16 +331,23 @@ export async function incidentTranscript(incident: DoctorAgentIncident, maxEntri
   const sessionId = conversationIdOf(incident.topicId)
   const session = agentSessionService.getById(sessionId)
   const agent = session.agentId ? agentService.getAgent(session.agentId) : null
-  const driver = agent ? runtimeDriverRegistry.getAgentSessionDriver(agent.type) : undefined
-  if (!agent || !driver?.readTranscriptEvidence) {
-    return { unavailable: `the ${agent?.type ?? 'unknown'} runtime keeps no readable transcript` }
-  }
   const message = readIncidentMessage(incident) as AgentSessionMessageEntity | undefined
+  const runtimeType = agent
+    ? agentSessionContextService.resolveRuntimeType(
+        sessionId,
+        agent.type,
+        message?.id ?? agentSessionMessageService.captureHead(sessionId)
+      )
+    : undefined
+  const driver = runtimeType ? runtimeDriverRegistry.getAgentSessionDriver(runtimeType) : undefined
+  if (!agent || !runtimeType || !driver?.readTranscriptEvidence) {
+    return { unavailable: `the ${runtimeType ?? 'unknown'} runtime keeps no readable transcript` }
+  }
   // The message's own token survives forks and edits; the session's latest one is the fallback.
   const token = message?.runtimeResumeToken ?? agentSessionMessageService.getNativeSessionId(sessionId)
   const events = token ? await driver.readTranscriptEvidence(token, maxEntries) : undefined
   if (!events) return { unavailable: 'no transcript for this session (Claude-login sessions keep theirs in ~/.claude)' }
   let kept = events
   while (kept.length > 1 && JSON.stringify(kept).length > OUTPUT_LIMIT) kept = kept.slice(1)
-  return untrustedForModel({ runtime: agent.type, events: kept })
+  return untrustedForModel({ runtime: runtimeType, events: kept })
 }

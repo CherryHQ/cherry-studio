@@ -9,7 +9,8 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { PiForkCheckpointSchema } from '@main/ai/runtime/pi/forkCheckpoint'
+import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
+import { ClaudeForkCheckpointSchema } from '@main/ai/runtime/claudeCode/forkCheckpoint'
 import { PiDurableRuntimeDriver } from '@main/ai/runtime/piDurable/PiDurableRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -24,16 +25,25 @@ let agentId: string
 let runtime: AgentSessionRuntimeService
 let previous: ReturnType<typeof runtimeDriverRegistry.getAgentSessionDriver>
 
+function claudeCheckpoint(messageUuid = randomUUID(), runtimeSessionId = randomUUID()) {
+  return {
+    runtime: 'claude-code' as const,
+    runtimeSessionId,
+    messageUuid,
+    configDir: '/test'
+  }
+}
+
 beforeEach(() => {
   sessionId = randomUUID()
   agentId = randomUUID()
   BaseService.resetInstances()
   runtime = new AgentSessionRuntimeService()
-  previous = runtimeDriverRegistry.getAgentSessionDriver('pi')
+  previous = runtimeDriverRegistry.getAgentSessionDriver('claude-code')
   runtimeDriverRegistry.register({
-    type: 'pi',
+    type: 'claude-code',
     validateSession() {},
-    isForkCheckpoint: (value) => PiForkCheckpointSchema.safeParse(value).success,
+    isForkCheckpoint: (value) => ClaudeForkCheckpointSchema.safeParse(value).success,
     async connect() {
       throw new Error('Reading history must not connect a runtime')
     },
@@ -42,7 +52,10 @@ beforeEach(() => {
     }
   })
   const workspaceId = randomUUID()
-  dbh.db.insert(agentTable).values({ id: agentId, type: 'pi', name: 'History', instructions: '', orderKey: 'a0' }).run()
+  dbh.db
+    .insert(agentTable)
+    .values({ id: agentId, type: 'claude-code', name: 'History', instructions: '', orderKey: 'a0' })
+    .run()
   dbh.db
     .insert(agentWorkspaceTable)
     .values({ id: workspaceId, name: 'History', type: 'user', path: '/test', orderKey: 'a0' })
@@ -73,7 +86,7 @@ function answer(checkpoint?: unknown) {
 
 it('offers native-backed boundaries and lets edit preparation use a predecessor outside the requested page', async () => {
   const first = user('First')
-  const completed = answer({ runtime: 'pi', runtimeSessionId: 'native', leafId: 'leaf' })
+  const completed = answer(claudeCheckpoint())
   const next = user('Next')
   const page = messages.listSessionMessages(sessionId, { messageId: next.id, limit: 1 })
   expect(page.items.map((row) => row.id)).toEqual([next.id])
@@ -106,13 +119,13 @@ it('refuses legacy, malformed and foreign-runtime checkpoints consistently in li
   user('First')
   const legacy = answer()
   const legacyEdit = user('Legacy edit')
-  const malformed = answer({ runtime: 'pi', runtimeSessionId: 'native' })
+  const malformed = answer({ runtime: 'claude-code', runtimeSessionId: 'native' })
   const malformedEdit = user('Malformed edit')
   const foreign = answer({
-    runtime: 'claude-code',
-    runtimeSessionId: randomUUID(),
-    messageUuid: randomUUID(),
-    configDir: '/test'
+    runtime: 'pi-durable',
+    backendId: randomUUID(),
+    conversationId: '1',
+    entryId: '2'
   })
   const foreignEdit = user('Foreign edit')
   const rows = messages.listSessionMessages(sessionId).items
@@ -259,7 +272,7 @@ it('enables Durable edits at first inputs and committed predecessor boundaries',
 
 it('rejects editing an input that joined the Run represented by its parent checkpoint', async () => {
   user('Initial')
-  const run = answer({ runtime: 'pi', runtimeSessionId: randomUUID(), leafId: randomUUID() })
+  const run = answer(claudeCheckpoint())
   const steer = user('Steer inside that Run')
   messages.linkReply(sessionId, [steer.id], run.id)
   expect(readHistoryActions(sessionId, [steer.id]).get(steer.id)?.edit).toBe('checkpoint_unsupported')
@@ -268,11 +281,11 @@ it('rejects editing an input that joined the Run represented by its parent check
 
 it('allows editing an ordinary input after a steered Run but refuses editing its steer', async () => {
   user('Initial')
-  const run = answer({ runtime: 'pi', runtimeSessionId: 'native', leafId: 'leaf' })
+  const run = answer(claudeCheckpoint())
   const steer = user('Steered input')
   messages.linkReply(sessionId, [steer.id], run.id)
   const next = user('Ordinary input')
-  answer({ runtime: 'pi', runtimeSessionId: 'native', leafId: 'next-leaf' })
+  answer(claudeCheckpoint())
   const actions = readHistoryActions(sessionId, [steer.id, next.id])
   expect(actions.get(steer.id)?.edit).toBe('checkpoint_unsupported')
   expect(actions.get(next.id)?.edit).toBeNull()
@@ -281,7 +294,7 @@ it('allows editing an ordinary input after a steered Run but refuses editing its
 
 it('preserves fork actions for addressed rows when a sibling branch becomes active', () => {
   const first = user('Shared')
-  const left = answer({ runtime: 'pi', runtimeSessionId: 'native', leafId: 'left' })
+  const left = answer(claudeCheckpoint())
   const before = readHistoryActions(sessionId, [left.id]).get(left.id)
   const sibling = messages.saveMessage({
     sessionId,
@@ -291,7 +304,7 @@ it('preserves fork actions for addressed rows when a sibling branch becomes acti
   const right = messages.saveMessage({
     sessionId,
     parentId: sibling.id,
-    runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: 'native', leafId: 'right' } },
+    runtimeAnchor: { checkpoint: claudeCheckpoint() },
     message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Right' }] } }
   })
   messages.selectBranch(sessionId, right.id)
@@ -306,7 +319,7 @@ it('resolves a page of inactive-branch actions with a bounded number of database
   const shared = user('Shared')
   const selected = Array.from({ length: 50 }, (_, index) => {
     user(`Left ${index}`)
-    return answer({ runtime: 'pi', runtimeSessionId: 'native', leafId: `left-${index}` }).id
+    return answer(claudeCheckpoint()).id
   })
   const right = messages.saveMessage({
     sessionId,
@@ -328,4 +341,17 @@ it('resolves a page of inactive-branch actions with a bounded number of database
   } finally {
     reads.mockRestore()
   }
+})
+
+it('routes history actions through the live branch context runtime even after the agent type changes', () => {
+  runtimeDriverRegistry.register(new PiDurableRuntimeDriver())
+  const nativeId = randomUUID()
+  prepareClaudeBranch(sessionId, '/test', nativeId)
+  const first = user('First')
+  const completed = answer(claudeCheckpoint(randomUUID(), nativeId))
+  const next = user('Next')
+  dbh.db.update(agentTable).set({ type: 'pi-durable' }).where(eq(agentTable.id, agentId)).run()
+  const actions = readHistoryActions(sessionId, [first.id, completed.id, next.id])
+  expect(actions.get(completed.id)?.fork).toBeNull()
+  expect(actions.get(next.id)?.edit).toBeNull()
 })

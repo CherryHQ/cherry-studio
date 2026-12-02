@@ -14,8 +14,8 @@ import { serializeError } from '@main/ai/utils/serializeError'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
-import { PiMessageMetadata } from '../pi/PiMessageMetadata'
 import { readDurableRequest } from './durableRequest'
+import { PiMessageMetadata } from './PiMessageMetadata'
 
 const logger = loggerService.withContext('recoverDurableReplies')
 

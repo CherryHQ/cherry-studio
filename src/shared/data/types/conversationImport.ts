@@ -1,7 +1,7 @@
 import * as z from 'zod'
 
 export function supportsHistoryImport(type: string): boolean {
-  return type === 'pi-durable' || type === 'pi'
+  return type === 'pi-durable'
 }
 
 export const HISTORY_IMPORT_BATCH_SIZE = 100

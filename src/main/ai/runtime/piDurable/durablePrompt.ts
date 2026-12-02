@@ -12,8 +12,8 @@ import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
 import { isEditablePromptSection } from '@shared/ai/agentPromptSections'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 
-import { buildPiAgentPrompt } from '../pi/piPrompt'
-import type { loadPiSdk } from '../pi/piSdk'
+import { buildPiAgentPrompt } from './piPrompt'
+import type { loadPiSdk } from './piSdk'
 
 type PiSdk = Awaited<ReturnType<typeof loadPiSdk>>
 
