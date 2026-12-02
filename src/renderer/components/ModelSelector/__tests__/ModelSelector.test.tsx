@@ -147,6 +147,7 @@ vi.mock('@renderer/components/SelectorShell', () => ({
           <div data-testid={dataTestId}>
             {search ? (
               <input
+                ref={search.inputRef}
                 aria-label={search.placeholder}
                 aria-activedescendant={search.activeDescendant}
                 aria-controls={search.ariaControls}
@@ -539,6 +540,44 @@ describe('ModelSelector', () => {
     expect(screen.queryByRole('option', { name: /claude$/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('option', { name: /gpt-3\.5$/ }))
     expect(onSelect).toHaveBeenLastCalledWith([firstModel, otherModel, replacement])
+  })
+
+  it('tabs to the highlighted model pin and skips the other model pins', async () => {
+    const user = userEvent.setup()
+    render(<ModelSelector open multiple={false} trigger={<button type="button">open</button>} onSelect={vi.fn()} />)
+    const search = screen.getByRole('textbox', { name: 'models.search.placeholder' })
+    const [, secondOption] = screen.getAllByRole('option')
+    const pins = screen.getAllByRole('button', { name: 'models.action.pin' })
+    search.focus()
+    await user.keyboard('{ArrowDown}')
+    expect(search).toHaveAttribute('aria-activedescendant', secondOption.id)
+
+    await user.tab()
+    const providerSettings = screen.getByRole('button', { name: 'navigate.provider_settings' })
+    expect(providerSettings).toHaveFocus()
+    await user.tab()
+    expect(pins[1]).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(providerSettings).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(search).toHaveFocus()
+  })
+
+  it('returns focus to model navigation when using an arrow key from a pin button', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    render(<ModelSelector open multiple={false} trigger={<button type="button">open</button>} onSelect={onSelect} />)
+    const search = screen.getByRole('textbox', { name: 'models.search.placeholder' })
+    await waitFor(() => expect(search).toHaveFocus())
+    await user.tab()
+    await user.tab()
+    expect(screen.getAllByRole('button', { name: 'models.action.pin' })[0]).toHaveFocus()
+
+    await user.keyboard('{ArrowDown}')
+    expect(search).toHaveFocus()
+    expect(search).toHaveAttribute('aria-activedescendant', screen.getAllByRole('option')[1].id)
+    await user.keyboard('{Enter}')
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'openai::gpt-3.5' }))
   })
 
   it('shows an error toast when pinning fails', async () => {
