@@ -15,8 +15,12 @@ export interface BackendLease {
   }): Promise<{ status: SandboxCompletion['cleanup']; issues: SandboxCompletion['issues'] }>
 }
 
+export interface LaunchOptions {
+  rpcBufferBytes?: number
+}
+
 export interface SandboxBackend {
   readonly id: string
   probe(spec: SandboxSpec): Promise<SandboxProbe>
-  launch(instanceId: string, spec: SandboxSpec): BackendLease
+  launch(instanceId: string, spec: SandboxSpec, options?: LaunchOptions): BackendLease
 }
