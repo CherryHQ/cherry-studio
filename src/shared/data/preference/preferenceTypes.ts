@@ -513,3 +513,5 @@ export type AdvertisedRemoteEndpoint = DirectEndpoint & {
   /** Original validated input for display; transport endpoints omit this field. */
   inputUrl?: string
 }
+
+export type ContextUsageDisplayFormat = 'compact' | 'exact'

@@ -574,6 +574,7 @@ function AgentComposerContextUsage({ model, sessionId }: { model?: Model; sessio
   const { percentage, usage } = useAgentSessionContextUsage(sessionId, model)
   const cost = useAgentSessionCost(sessionId)
   const compaction = useAgentSessionCompaction(sessionId)
+  const [contextUsageFormat] = usePreference('chat.input.context_usage_format')
   const isCompacting = compaction.status === 'compacting'
   if (isCompacting)
     return (
@@ -605,6 +606,7 @@ function AgentComposerContextUsage({ model, sessionId }: { model?: Model; sessio
           isCompacting={isCompacting}
           modelName={model?.name}
           showCategories={false}
+          tokenFormat={contextUsageFormat}
         />
       }>
       <ContextUsageMeter

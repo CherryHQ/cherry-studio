@@ -9,6 +9,7 @@ import { type ComponentType, type ReactNode, useEffect } from 'react'
 import type * as ReactI18nextModule from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import * as ui from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { MessageEditingProvider, useMessageEditing } from '@renderer/components/chat/editing/MessageEditingContext'
 import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedControl'
@@ -17,6 +18,8 @@ import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQ
 import type * as UseProviderModule from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
+import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
+import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import { createUniqueModelId, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -36,6 +39,8 @@ const wireFollowupQueueToChatSend = (send: (text: string, payload: any) => unkno
 }
 
 const mocks = vi.hoisted(() => ({
+  contextUsageFormat: undefined as ContextUsageDisplayFormat | undefined,
+  contextWindow: 100,
   quotaExhaustion: null as CherryCloudQuotaExhaustion | null,
   exhaustedTargets: new Set<string>(),
   availabilityRevision: 1,
@@ -518,6 +523,7 @@ vi.mock('@renderer/data/hooks/usePreference', () => ({
       'chat.message.font_size': 14,
       'chat.narrow_mode': false,
       'chat.input.send_message_shortcut': 'Enter',
+      'chat.input.context_usage_format': mocks.contextUsageFormat,
       'chat.input.toolbar.pinned_tools': mocks.pinnedToolIds,
       'chat.message.render_as_markdown': mocks.renderAsMarkdown,
       'topic.tab.display_mode': mocks.topicLayout === 'classic' ? 'assistant' : 'time'
@@ -565,7 +571,7 @@ vi.mock('@renderer/hooks/useModel', () => ({
           ...(modelId === modelB.id ? modelB : model),
           ...(mocks.lastModelAudio ? { capabilities: [MODEL_CAPABILITY.AUDIO_RECOGNITION] } : {}),
           id: modelId,
-          contextWindow: 100
+          contextWindow: mocks.contextWindow
         }
       : undefined
   }),
@@ -738,6 +744,8 @@ const originalFetch = globalThis.fetch
 
 describe('ChatComposer', () => {
   beforeEach(() => {
+    mocks.contextUsageFormat = getDefaultValue('chat.input.context_usage_format')
+    mocks.contextWindow = 100
     mocks.quotaExhaustion = null
     mocks.exhaustedTargets.clear()
     mocks.availabilityRevision = 1
@@ -1186,6 +1194,30 @@ describe('ChatComposer', () => {
     })
     expect(indicator).toHaveAttribute('tabindex', '0')
     expect(indicator).toHaveAttribute('aria-valuenow', '42')
+  })
+
+  it('updates context usage text when the format preference changes', ({ onTestFinished }) => {
+    const tooltip = vi.spyOn(ui, 'NormalTooltip').mockImplementation(({ children, content }) => (
+      <>
+        {children}
+        {content}
+      </>
+    ))
+    onTestFinished(() => tooltip.mockRestore())
+    mocks.contextWindow = 1_048_576
+    const props = {
+      topic,
+      contextUsage: { contextTokens: 55_198, modelId: model.id },
+      onSend: vi.fn()
+    }
+    const view = render(<ChatComposer {...props} />)
+
+    expect(screen.getByText('55K / 1M (5%)')).toBeInTheDocument()
+
+    mocks.contextUsageFormat = 'exact'
+    view.rerender(<ChatComposer {...props} />)
+
+    expect(screen.getByText('55,198 / 1,048,576 (5%)')).toBeInTheDocument()
   })
 
   it('snapshots a newly selected reasoning effort before its assistant PATCH finishes', async () => {
