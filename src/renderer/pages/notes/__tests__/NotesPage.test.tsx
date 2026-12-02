@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@renderer/data/CacheService'
-import { addNote } from '@renderer/services/NotesService'
+import { addNote, HiddenNoteNameError } from '@renderer/services/NotesService'
 import { toast } from '@renderer/services/toast'
 import type { NotesTreeNode, RenameNote } from '@renderer/types/note'
 
@@ -280,7 +280,9 @@ vi.mock('@renderer/hooks/useFileEditSession', () => ({
   })
 }))
 
-vi.mock('@renderer/services/NotesService', () => ({
+vi.mock('@renderer/services/NotesService', async (importOriginal) => ({
+  HiddenNoteNameError: (await importOriginal<{ HiddenNoteNameError: typeof HiddenNoteNameError }>())
+    .HiddenNoteNameError,
   projectNotesTree: vi.fn(() => mocks.projectedNodes),
   sortTree: mocks.sortTree,
   addDir: vi.fn(),
@@ -1049,6 +1051,13 @@ describe('NotesPage print payloads', () => {
     })
     return outcome
   }
+
+  it('explains why the requested title would disappear from Notes', async () => {
+    mocks.renameEntry.mockRejectedValue(new HiddenNoteNameError())
+    expect(await rename('.NET')).toEqual({ ok: false, reason: 'failed' })
+    expect(toast.error).toHaveBeenCalledWith('notes.rename_hidden_name')
+    expect(mocks.rewritePath).not.toHaveBeenCalled()
+  })
 
   it('returns the actual renamed stem only after cleanup and active-path updates settle', async () => {
     mocks.showWorkspace = true

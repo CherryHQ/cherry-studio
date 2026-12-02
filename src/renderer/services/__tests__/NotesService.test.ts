@@ -20,10 +20,38 @@ vi.mock('@renderer/ipc', () => ({
 }))
 
 vi.mock('@renderer/utils/file', () => ({
-  getFileDirectory: vi.fn()
+  getFileDirectory: vi.fn(() => '/notes')
 }))
 
 let resolveNotesPath: (parentPath: string) => Promise<ResolvedNotesPath>
+
+describe('renameNode', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each(['file', 'folder'] as const)(
+    'keeps a %s at its current path when the new name would hide it',
+    async (type) => {
+      const { HiddenNoteNameError, renameNode } = await import('../NotesService')
+      const rename = vi.fn()
+      vi.stubGlobal('api', {
+        file: { checkFileName: async () => ({ safeName: '.NET', exists: false }), rename, renameDir: rename }
+      })
+      const externalPath = type === 'file' ? '/notes/Guide.md' : '/notes/Guide'
+      const node = {
+        type,
+        externalPath,
+        id: externalPath,
+        name: 'Guide',
+        treePath: '/Guide',
+        createdAt: '',
+        updatedAt: ''
+      }
+
+      await expect(renameNode(node, '.NET')).rejects.toBeInstanceOf(HiddenNoteNameError)
+      expect(rename).not.toHaveBeenCalled()
+    }
+  )
+})
 
 describe('uploadNotes', () => {
   afterEach(() => vi.unstubAllGlobals())

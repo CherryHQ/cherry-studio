@@ -9,6 +9,7 @@ import { type ComponentType, type ReactNode, useEffect } from 'react'
 import type * as ReactI18nextModule from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import * as ui from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { MessageEditingProvider, useMessageEditing } from '@renderer/components/chat/editing/MessageEditingContext'
 import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedControl'
@@ -17,6 +18,8 @@ import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQ
 import type * as UseProviderModule from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
+import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
+import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import { createUniqueModelId, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -36,6 +39,8 @@ const wireFollowupQueueToChatSend = (send: (text: string, payload: any) => unkno
 }
 
 const mocks = vi.hoisted(() => ({
+  contextUsageFormat: undefined as ContextUsageDisplayFormat | undefined,
+  contextWindow: 100,
   quotaExhaustion: null as CherryCloudQuotaExhaustion | null,
   exhaustedTargets: new Set<string>(),
   availabilityRevision: 1,
@@ -70,6 +75,7 @@ const mocks = vi.hoisted(() => ({
   model: undefined as Model | undefined,
   assistantLoading: false,
   modelPending: false,
+  lastModelAudio: false,
   modelMissing: undefined as boolean | undefined,
   selectedModel: undefined as Model | undefined,
   modelSelectorProps: [] as any[],
@@ -78,6 +84,7 @@ const mocks = vi.hoisted(() => ({
   awaitingApproval: false,
   surfaceProps: undefined as ComposerSurfaceProps | undefined,
   realSurface: undefined as ComponentType<ComposerSurfaceProps> | undefined,
+  toolRuntimeModel: undefined as Model | undefined,
   derivedToolState: undefined as { couldAddImageFile: boolean; extensions: string[] } | undefined,
   toolLaunchers: [] as any[],
   toolLaunchersVersion: 0,
@@ -291,7 +298,10 @@ vi.mock('@renderer/components/composer/ComposerToolRuntime', () => ({
     mocks.derivedToolState = { couldAddImageFile, extensions }
     return <>{children}</>
   },
-  ComposerToolRuntimeHost: () => null,
+  ComposerToolRuntimeHost: ({ model }: { model?: Model }) => {
+    mocks.toolRuntimeModel = model
+    return null
+  },
   ComposerToolMenu: () => <button type="button">tool menu</button>,
   ComposerActiveToolControls: () => null,
   ComposerToolFooterActionsSync: () => null,
@@ -513,6 +523,7 @@ vi.mock('@renderer/data/hooks/usePreference', () => ({
       'chat.message.font_size': 14,
       'chat.narrow_mode': false,
       'chat.input.send_message_shortcut': 'Enter',
+      'chat.input.context_usage_format': mocks.contextUsageFormat,
       'chat.input.toolbar.pinned_tools': mocks.pinnedToolIds,
       'chat.message.render_as_markdown': mocks.renderAsMarkdown,
       'topic.tab.display_mode': mocks.topicLayout === 'classic' ? 'assistant' : 'time'
@@ -554,7 +565,16 @@ vi.mock('@renderer/hooks/useKnowledgeBase', () => ({
 
 vi.mock('@renderer/hooks/useModel', () => ({
   useDefaultModel: () => ({ setDefaultModel: mocks.setDefaultModel }),
-  useModelById: (modelId?: string) => ({ model: modelId ? { ...model, id: modelId, contextWindow: 100 } : undefined }),
+  useModelById: (modelId?: string) => ({
+    model: modelId
+      ? {
+          ...(modelId === modelB.id ? modelB : model),
+          ...(mocks.lastModelAudio ? { capabilities: [MODEL_CAPABILITY.AUDIO_RECOGNITION] } : {}),
+          id: modelId,
+          contextWindow: mocks.contextWindow
+        }
+      : undefined
+  }),
   useModels: (...args: unknown[]) => {
     mocks.modelHookArgs.push(args)
     return { models: [mocks.model ?? model, modelB] }
@@ -655,6 +675,7 @@ vi.mock('react-i18next', async (importOriginal) => {
     useTranslation: () => ({
       t: (key: string, options?: Record<string, unknown>) => {
         if (key === 'common.selectedItems') return `${options?.count ?? 0} selected`
+        if (key === 'chat.input.knowledge_base_retrieval_label') return 'Retrieval'
         return String(options?.defaultValue ?? key)
       },
       i18n: { resolvedLanguage: 'en-US' }
@@ -723,6 +744,8 @@ const originalFetch = globalThis.fetch
 
 describe('ChatComposer', () => {
   beforeEach(() => {
+    mocks.contextUsageFormat = getDefaultValue('chat.input.context_usage_format')
+    mocks.contextWindow = 100
     mocks.quotaExhaustion = null
     mocks.exhaustedTargets.clear()
     mocks.availabilityRevision = 1
@@ -1171,6 +1194,30 @@ describe('ChatComposer', () => {
     })
     expect(indicator).toHaveAttribute('tabindex', '0')
     expect(indicator).toHaveAttribute('aria-valuenow', '42')
+  })
+
+  it('updates context usage text when the format preference changes', ({ onTestFinished }) => {
+    const tooltip = vi.spyOn(ui, 'NormalTooltip').mockImplementation(({ children, content }) => (
+      <>
+        {children}
+        {content}
+      </>
+    ))
+    onTestFinished(() => tooltip.mockRestore())
+    mocks.contextWindow = 1_048_576
+    const props = {
+      topic,
+      contextUsage: { contextTokens: 55_198, modelId: model.id },
+      onSend: vi.fn()
+    }
+    const view = render(<ChatComposer {...props} />)
+
+    expect(screen.getByText('55K / 1M (5%)')).toBeInTheDocument()
+
+    mocks.contextUsageFormat = 'exact'
+    view.rerender(<ChatComposer {...props} />)
+
+    expect(screen.getByText('55,198 / 1,048,576 (5%)')).toBeInTheDocument()
   })
 
   it('snapshots a newly selected reasoning effort before its assistant PATCH finishes', async () => {
@@ -3478,6 +3525,159 @@ describe('ChatComposer', () => {
     })
   })
 
+  it('submits the restored last-used model for an assistant-less topic', async () => {
+    mocks.assistant = undefined
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    render(
+      <ChatHomeComposer topic={{ ...topic, assistantId: undefined }} onSend={onSend} lastUsedModelId={modelB.id} />
+    )
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    await mocks.surfaceProps?.onSendDraft({ text: 'restored model', tokens: [] })
+    expect(onSend).toHaveBeenCalledWith('restored model', expect.objectContaining({ mentionedModels: [modelB.id] }))
+  })
+
+  it('keeps dispatching the visible restored model after history is cleared in place', async () => {
+    mocks.assistant = undefined
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    const unlinked = { ...topic, assistantId: undefined }
+    const view = render(<ChatHomeComposer topic={unlinked} onSend={onSend} lastUsedModelId={modelB.id} />)
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    // Clearing messages drops the last-used model while the picker keeps showing B.
+    view.rerender(<ChatHomeComposer topic={unlinked} onSend={onSend} lastUsedModelId={null} />)
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    await mocks.surfaceProps?.onSendDraft({ text: 'after clear', tokens: [] })
+    expect(onSend).toHaveBeenCalledWith('after clear', expect.objectContaining({ mentionedModels: [modelB.id] }))
+  })
+
+  it('uses the restored model for assistant-bound attachment capabilities', async () => {
+    mocks.lastModelAudio = true
+    try {
+      render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={modelB.id} />)
+      await waitFor(() => expect(mocks.derivedToolState?.extensions).toContain('.mp3'))
+    } finally {
+      mocks.lastModelAudio = false
+    }
+  })
+
+  it('preserves a user model choice while last-used history is pending', async () => {
+    const view = render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelPending />)
+    fireEvent.click(screen.getByText('select model 2'))
+    view.rerender(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={model.id} />)
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+  })
+
+  it('preserves explicit multi-select mode through pending history', async () => {
+    const view = render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelPending />)
+    fireEvent.click(screen.getByText('toggle model multi select'))
+    fireEvent.click(screen.getByText('select models 1 and 2'))
+    view.rerender(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={model.id} />)
+    await waitFor(() => expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'true'))
+    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '2')
+  })
+
+  it('preserves explicit empty selection through pending history', async () => {
+    const view = render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelPending />)
+    fireEvent.click(screen.getByText('clear model selection'))
+    view.rerender(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={model.id} />)
+    await waitFor(() => expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '0'))
+    expect(mocks.surfaceProps?.sendDisabled).toBe(true)
+  })
+
+  it('preserves hydrated single-model draft through pending history', async () => {
+    vi.mocked(cacheService.get).mockImplementation((key: string) =>
+      key === 'chat.composer_draft.topic-1'
+        ? {
+            text: 'saved',
+            tokens: [],
+            files: [],
+            knowledgeBaseIds: [],
+            mentionedModelIds: [modelB.id],
+            modelMultiSelectMode: false
+          }
+        : undefined
+    )
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    const view = render(<ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelPending />)
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    view.rerender(<ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelId={model.id} />)
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    await mocks.surfaceProps?.onSendDraft({ text: 'saved', tokens: [] })
+    expect(onSend).toHaveBeenCalledWith('saved', expect.objectContaining({ mentionedModels: [modelB.id] }))
+  })
+
+  it('sends with the restored history model when the retained assistant model is unavailable', async () => {
+    mocks.model = undefined
+    mocks.modelMissing = true
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    render(<ChatHomeComposer topic={topic} onSend={onSend} lastUsedModelId={modelB.id} />)
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    act(() => mocks.surfaceProps?.onTextChange('restored model message'))
+    expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+    expect(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
+    await mocks.surfaceProps?.onSendDraft({ text: 'restored model message', tokens: [] })
+    expect(onSend).toHaveBeenCalledWith(
+      'restored model message',
+      expect.objectContaining({ mentionedModels: [modelB.id] })
+    )
+    expect(mocks.setModel).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalledWith('code.model_required')
+  })
+
+  it('keeps sending blocked when neither the assistant nor history resolves a model', async () => {
+    mocks.model = undefined
+    mocks.modelMissing = true
+    const onSend = vi.fn()
+    render(<ChatHomeComposer topic={topic} onSend={onSend} />)
+    act(() => mocks.surfaceProps?.onTextChange('no model message'))
+    expect(mocks.surfaceProps?.sendDisabled).toBe(true)
+    await mocks.surfaceProps?.onSendDraft({ text: 'no model message', tokens: [] })
+    expect(onSend).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('code.model_required')
+  })
+
+  it('restores an explicitly empty multi-select draft without history seeding', async () => {
+    vi.mocked(cacheService.get).mockImplementation((key: string) =>
+      key === 'chat.composer_draft.topic-1'
+        ? {
+            text: 'saved',
+            tokens: [],
+            files: [],
+            knowledgeBaseIds: [],
+            mentionedModelIds: [],
+            modelMultiSelectMode: true
+          }
+        : undefined
+    )
+    render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={modelB.id} />)
+    await waitFor(() => expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'true'))
+    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '0')
+    expect(mocks.surfaceProps?.sendDisabled).toBe(true)
+  })
+
+  it('passes the restored effective submitted model to the tool runtime', async () => {
+    render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={modelB.id} />)
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    expect(mocks.toolRuntimeModel?.id).toBe(modelB.id)
+  })
+
+  it('keeps an ordinary empty draft available for history seeding', async () => {
+    vi.mocked(cacheService.get).mockImplementation((key: string) =>
+      key === 'chat.composer_draft.topic-1'
+        ? {
+            text: 'saved',
+            tokens: [],
+            files: [],
+            knowledgeBaseIds: [],
+            mentionedModelIds: [],
+            modelMultiSelectMode: false
+          }
+        : undefined
+    )
+    render(<ChatHomeComposer topic={topic} onSend={vi.fn()} lastUsedModelId={modelB.id} />)
+    await waitFor(() => expect(screen.getByTestId('composer-below-controls')).toHaveTextContent('Model B'))
+    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'false')
+  })
+
   it('keeps the selected model in the next send after the assistant model refresh completes', async () => {
     const user = userEvent.setup()
     const onSend = vi.fn().mockResolvedValue(undefined)
@@ -4375,7 +4575,7 @@ describe('ChatComposer', () => {
         expect.objectContaining({
           id: 'knowledge:kb-1',
           kind: 'knowledge',
-          label: 'Knowledge One'
+          label: 'Retrieval · Knowledge One'
         })
       ])
     )
@@ -4404,7 +4604,7 @@ describe('ChatComposer', () => {
               expect.objectContaining({
                 id: 'knowledge:kb-1',
                 kind: 'knowledge',
-                label: 'Knowledge One'
+                label: 'Retrieval · Knowledge One'
               })
             ]
           }
@@ -4981,7 +5181,8 @@ describe('ChatComposer', () => {
     const [knowledgeToken] = mocks.surfaceProps?.tokens ?? []
     expect(knowledgeToken).toMatchObject({
       id: 'knowledge:kb-1',
-      kind: 'knowledge'
+      kind: 'knowledge',
+      label: 'Retrieval · Knowledge One'
     })
 
     await mocks.surfaceProps?.onSendDraft({ text: 'hello', tokens: [serializeComposerToken(knowledgeToken)] })

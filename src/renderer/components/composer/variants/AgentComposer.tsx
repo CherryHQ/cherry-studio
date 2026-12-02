@@ -574,6 +574,7 @@ function AgentComposerContextUsage({ model, sessionId }: { model?: Model; sessio
   const { percentage, usage } = useAgentSessionContextUsage(sessionId, model)
   const cost = useAgentSessionCost(sessionId)
   const compaction = useAgentSessionCompaction(sessionId)
+  const [contextUsageFormat] = usePreference('chat.input.context_usage_format')
   const isCompacting = compaction.status === 'compacting'
   if (isCompacting)
     return (
@@ -605,6 +606,7 @@ function AgentComposerContextUsage({ model, sessionId }: { model?: Model; sessio
           isCompacting={isCompacting}
           modelName={model?.name}
           showCategories={false}
+          tokenFormat={contextUsageFormat}
         />
       }>
       <ContextUsageMeter
@@ -699,6 +701,7 @@ const AgentComposerInner = ({
     customizeFooterAction
   } = useComposerToolbarPinnedTools('agent.input.toolbar.pinned_tools')
   const { t } = useTranslation()
+  const knowledgeBaseRetrievalLabel = t('chat.input.knowledge_base_retrieval_label')
   const agentModelFilter = useAgentModelFilter(agent?.type)
   const isModelUnavailable = Boolean(agent) && agent?.type !== 'local' && !model && !modelPending
   const missingModelMessage =
@@ -1036,6 +1039,7 @@ const AgentComposerInner = ({
     scopeKey: selectedKnowledgeBasesScopeKey,
     selectedKnowledgeBases,
     setSelectedKnowledgeBases,
+    knowledgeBaseRetrievalLabel,
     initialKnowledgeBaseIds: supportsKnowledgeBases ? initialDraft.knowledgeBaseIds : [],
     // The tool provider above is keyed by agent + session + workspace, so this hook remounts with the scope.
     remountsOnScopeChange: true
@@ -1099,10 +1103,12 @@ const AgentComposerInner = ({
   const tokens = useMemo(
     () => [
       ...files.map(agentFileToComposerToken),
-      ...selectedKnowledgeBasesInScope.map(agentKnowledgeBaseToComposerToken),
+      ...selectedKnowledgeBasesInScope.map((base) =>
+        agentKnowledgeBaseToComposerToken(base, knowledgeBaseRetrievalLabel)
+      ),
       ...selectedSkills.map(agentSkillToComposerToken)
     ],
-    [files, selectedKnowledgeBasesInScope, selectedSkills]
+    [files, knowledgeBaseRetrievalLabel, selectedKnowledgeBasesInScope, selectedSkills]
   )
   const resolveSkillMarker = useCallback(
     (marker: string): ComposerDraftToken | null => {
