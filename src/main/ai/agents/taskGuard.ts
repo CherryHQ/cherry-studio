@@ -124,7 +124,9 @@ export async function evaluateTaskGuard(
           if (!child.pid) return
           if (process.platform === 'win32') {
             // Force the whole live tree before its shell can disappear; Windows has no process groups.
-            execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {})
+            // Absolute path: a bare name can resolve to an executable in the working directory before PATH.
+            const taskkill = path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe')
+            execFile(taskkill, ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {})
           } else {
             try {
               process.kill(-child.pid, force ? 'SIGKILL' : 'SIGTERM')
