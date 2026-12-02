@@ -8,7 +8,7 @@ import {
   resolveEffectiveEndpoint,
   resolveEndpointProviderOptionsKey
 } from '@main/ai/provider/endpoint'
-import { needsPlainToolReasoning, ToolContinuationRouteError } from '@main/ai/provider/replayRoute'
+import { needsPlainToolReasoning, ToolContinuationRouteError } from '@main/ai/replay/routePolicy'
 import type { CallOverrides, InProcessUsageContext } from '@main/ai/types'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
@@ -21,7 +21,7 @@ import { appendInternalAgentContinuation } from './utils/agentContinuation'
 import { stripAnthropicBillingHeader } from './utils/anthropicBillingHeader'
 import { normalizeAnthropicToolHistory } from './utils/anthropicToolHistory'
 import { positionInlineSystemMessages } from './utils/inlineSystemMessages'
-import { resolveGatewayModelAddress } from './utils/models'
+import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from './utils/models'
 import { applyAgentPromptCacheKey } from './utils/promptCacheKey'
 
 const logger = loggerService.withContext('GatewayMessage')
@@ -52,29 +52,32 @@ export async function prepareGatewayMessage(config: MessageConfig) {
 
   const claudeCodeSession =
     isInternalAnthropicAgentRequest && outputFormat === 'anthropic' && !config.agentContext ? agentSessionId : undefined
-  let requirePlainReasoning = true
+  let resolvedTarget: ResolvedGatewayModelAddress | undefined
+  let targetRequiresPlainReasoning = true
   if (claudeCodeSession) {
-    const target = await resolveGatewayModelAddress(incoming.modelString, incoming.isInternalRequest).catch(
+    resolvedTarget = await resolveGatewayModelAddress(incoming.modelString, incoming.isInternalRequest).catch(
       () => undefined
     )
-    if (target) {
+    if (resolvedTarget) {
       const targetEndpoint = resolveEffectiveEndpoint(
-        config.provider ?? target.provider,
-        target.model,
+        config.provider ?? resolvedTarget.provider,
+        resolvedTarget.model,
         incoming.isInternalAnthropicAgentRequest ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES : undefined
       )
-      requirePlainReasoning = needsPlainToolReasoning(targetEndpoint.endpointType, target.model)
+      targetRequiresPlainReasoning = needsPlainToolReasoning(targetEndpoint.endpointType, resolvedTarget.model)
     }
   }
   const replay = claudeCodeSession
     ? readClaudeCodeReplay(claudeCodeSession, (effectiveParams as MessageCreateParams).messages, {
-        requirePlainReasoning
+        targetRequiresPlainReasoning
       })
     : undefined
-  const request = await resolveGatewayRequest(config, incoming, replay?.continuation).catch((error: unknown) => {
-    if (replay?.continuation) throw asClientError(new ToolContinuationRouteError())
-    throw error
-  })
+  const request = await resolveGatewayRequest(config, incoming, replay?.continuation, resolvedTarget).catch(
+    (error: unknown) => {
+      if (replay?.continuation) throw asClientError(new ToolContinuationRouteError())
+      throw error
+    }
+  )
   const { provider, model, endpoint, reasoning, modelId, modelAddress, logContext } = request
   const internal = request.isInternalRequest
   if (inputFormat === 'anthropic' && endpoint.endpointType !== ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {

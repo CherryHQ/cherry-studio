@@ -34,11 +34,11 @@ import {
   type LocalPermissionOption,
   LocalPermissionOptionsSchema
 } from '@shared/ai/localAgent'
+import { getPermissionRiskEffects, type PermissionRiskEffect } from '@shared/ai/permissionRisk'
 
 import type { ComposerOverride } from '../ComposerContext'
 import { AgentConfigChangePreview } from './AgentConfigChangePreview'
 import type { PermissionRequestComposerRequest } from './permissionRequestComposerRequest'
-import { getPermissionRiskEffects, type PermissionRiskEffect } from './permissionRisk'
 
 export type { PermissionRequestComposerRequest } from './permissionRequestComposerRequest'
 export { findNextPendingPermissionRequest } from './permissionRequestComposerRequest'

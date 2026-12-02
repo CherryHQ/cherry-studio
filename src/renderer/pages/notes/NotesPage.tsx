@@ -161,23 +161,21 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
     })
   }, [])
 
-  // Project the FS tree (from `useDirectoryTree`) into the legacy
-  // `NotesTreeNode[]` shape every time the FS changes — watcher events
-  // bump `treeVersion`, the user toggling sort changes `sortType`, and
-  // the initial mount triggers when `treeRoot` first becomes non-null.
+  const directoryNotes = useMemo(() => {
+    return treeRoot && notesPath ? projectNotesTree(treeRoot, notesPath) : null
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Directory mutations retain root identity and increment version.
+  }, [treeRoot, treeVersion, notesPath])
+
   useEffect(() => {
-    if (!treeRoot || !notesPath) {
+    if (!directoryNotes) {
       setNotesTree([])
       setHasProjectedTree(false)
       return
     }
-    const projected = projectNotesTree(treeRoot, notesPath)
-    const sorted = sortTree(projected, sortType)
+    const sorted = sortTree(directoryNotes, sortType)
     setNotesTree(mergeTreeState(sorted))
     setHasProjectedTree(true)
-    // `treeVersion` participates so that watcher-driven mutations re-derive
-    // the projection even though `treeRoot` is the same object identity.
-  }, [treeRoot, treeVersion, notesPath, sortType, mergeTreeState])
+  }, [directoryNotes, sortType, mergeTreeState])
 
   // Re-merge tree state when note metadata changes
   useEffect(() => {
@@ -1083,6 +1081,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
               style={{ height: '100%', overflow: 'hidden', flexShrink: 0 }}>
               <NotesSidebar
                 notesTree={notesTree}
+                searchTree={directoryNotes}
                 activeFilePath={activeFilePath}
                 sortType={sortType}
                 selectedFolderId={selectedFolderId}
