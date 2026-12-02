@@ -20,7 +20,8 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: mocks.ipcApiRequest }
 }))
 
-vi.mock('@cherrystudio/ui', () => ({
+vi.mock('@cherrystudio/ui', async () => ({
+  ErrorBoundary: (await import('@cherrystudio/ui/components/primitives/error-boundary')).ErrorBoundary,
   EmptyState: ({
     icon: Icon,
     title,
@@ -230,4 +231,9 @@ describe('FilePreview', () => {
 
     expect(onSelectionReference).toHaveBeenCalledWith(SELECTION_REFERENCE_FIXTURE)
   })
+})
+
+vi.mock('@renderer/services/fileObservation', async () => {
+  const { mockFileObservationService } = await import('@test-mocks/renderer/FileObservationService')
+  return { fileObservationService: mockFileObservationService }
 })

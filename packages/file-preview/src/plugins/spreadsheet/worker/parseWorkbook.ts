@@ -95,7 +95,6 @@ function isHyperlinkValue(value: unknown): value is HyperlinkCellValue {
 interface FormulaCellValue {
   formula?: string
   sharedFormula?: string
-  result?: number | string | boolean | Date | { error: string }
 }
 
 function isFormulaValue(value: unknown): value is FormulaCellValue {
@@ -634,15 +633,17 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
   }
 
   const readParsedCellValue: CellValueReader = (sheetName, row, col) => {
-    const dateSerial = formulaDateSerialsBySheet.get(sheetName)?.get(row * FORMULA_DATE_KEY_STRIDE + col)
+    const sheetKey = sheetName.toLowerCase()
+    const dateSerial = formulaDateSerialsBySheet.get(sheetKey)?.get(row * FORMULA_DATE_KEY_STRIDE + col)
     if (dateSerial !== undefined) return dateSerial
-    return sheetCellsByName.get(sheetName)?.[`${row}:${col}`]?.raw ?? null
+    return sheetCellsByName.get(sheetKey)?.[`${row}:${col}`]?.raw ?? null
   }
 
   const sheetPartPaths = await sheetPartPathsPromise
   for (const worksheet of workbook.worksheets) {
     const cells: Record<string, CellRenderModel> = {}
-    sheetCellsByName.set(worksheet.name, cells)
+    const sheetKey = worksheet.name.toLowerCase()
+    sheetCellsByName.set(sheetKey, cells)
 
     let maxRow = 0
     let maxCol = 0
@@ -676,28 +677,29 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
         }
 
         if (isFormulaValue(value)) {
-          const errorStr = errorResultToString(value.result)
-          const hasResult = value.result !== undefined
+          // ExcelJS omits zero and false from the cell.value copy but preserves them in cell.result.
+          const result = cell.result
           // ExcelJS value.formula exists only on regular formulas and shared-formula masters. Shared-formula
           // dependents only have sharedFormula (the master address). cell.formula returns the formula shifted to
           // the current position.
           const formulaText = cell.formula || value.formula
 
-          if (hasResult) {
-            const dateResult = value.result instanceof Date ? value.result : null
+          if (result !== undefined) {
+            const errorStr = errorResultToString(result)
+            const dateResult = result instanceof Date ? result : null
             const rawResult: string | number | boolean | null =
               errorStr !== undefined
                 ? errorStr
                 : dateResult
                   ? dateResult.toISOString()
-                  : (value.result as string | number | boolean)
+                  : (result as string | number | boolean)
             cellModel.raw = rawResult
             cellModel.formula = formulaText || undefined
             cellModel.formulaState = 'cached'
             cellModel.text = formatCellValue(dateResult ?? rawResult, cell.numFmt, date1904)
             // Keep date math numeric without duplicating every ordinary cell into a second value table.
             if (dateResult) {
-              setFormulaDateSerial(worksheet.name, rowNumber, colNumber, dateToExcelSerial(dateResult))
+              setFormulaDateSerial(sheetKey, rowNumber, colNumber, dateToExcelSerial(dateResult, date1904))
             }
           } else if (formulaText) {
             // Formula text without a cached value enters the second-pass evaluator.
@@ -750,8 +752,7 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
           cellModel.raw = value.toISOString()
           cellModel.text = formatCellValue(value, cell.numFmt, date1904)
           cells[key] = cellModel
-          // numfmt renders in the 1900 system, so formulas use that serial regardless of date1904.
-          setFormulaDateSerial(worksheet.name, rowNumber, colNumber, dateToExcelSerial(value))
+          setFormulaDateSerial(sheetKey, rowNumber, colNumber, dateToExcelSerial(value, date1904))
           return
         }
 
@@ -909,33 +910,29 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
 
   // Formula evaluation second pass.
   if (pendingFormulas.length > 0 && date1904) {
-    // fast-formula-parser hard-codes the 1900 epoch (its date functions are built on a d1900 constant with no
-    // 1904 option) and date overrides use 1900-system serials, so evaluating a 1904-system workbook could
-    // silently shift results by 1462 days wherever the workbook's own serial convention shows through (serial
-    // literals in formulas, raw serial display). Prefer honestly unevaluated formulas over wrong values: skip
-    // the second pass and keep the first-pass unevaluated state. Cached formula results are unaffected.
+    // fast-formula-parser's date functions assume the 1900 epoch. Leave uncached 1904 formulas unevaluated.
     warnings.add('formulas-unevaluated-date1904')
   } else if (pendingFormulas.length > 0) {
     // Forward refs to formula cells later in file order evaluate recursively before falling back to parsed cell data.
     // The evaluator has memoization and cycle detection, so re-entry is safe.
     const pendingByKey = new Map<string, PendingFormulaCell>()
     for (const pending of pendingFormulas) {
-      pendingByKey.set(`${pending.sheetName}!${pending.row}:${pending.col}`, pending)
+      pendingByKey.set(`${pending.sheetName.toLowerCase()}!${pending.row}:${pending.col}`, pending)
     }
 
     // eslint-disable-next-line prefer-const -- evalContext and evaluator reference each other, so declare before assign.
     let evaluator: ReturnType<typeof createFormulaEvaluator>
     const evalContext: EvalContext = {
       getCellValue(ref: FormulaCellRef) {
-        const refKey = `${ref.sheet}!${ref.row}:${ref.col}`
+        const refKey = `${ref.sheet.toLowerCase()}!${ref.row}:${ref.col}`
         const pending = pendingByKey.get(refKey)
         if (pending) {
-          // Memoization makes completed cells O(1). Cycles/failures are classified by the evaluator as unevaluated -> null.
-          const outcome = evaluator.evaluate(pending.formula, { sheet: ref.sheet, row: ref.row, col: ref.col })
+          const outcome = evaluator.evaluate(pending.formula, { sheet: pending.sheetName, row: ref.row, col: ref.col })
           if (outcome.state === 'evaluated') {
             return outcome.value ?? null
           }
-          return null
+          // The parser treats null as a blank cell and may silently count it as zero.
+          throw new Error(`Cannot evaluate referenced formula at ${refKey}`)
         }
         return readParsedCellValue(ref.sheet, ref.row, ref.col)
       }
@@ -948,7 +945,7 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
         row: pending.row,
         col: pending.col
       })
-      const cellsForSheet = sheetCellsByName.get(pending.sheetName)
+      const cellsForSheet = sheetCellsByName.get(pending.sheetName.toLowerCase())
       if (!cellsForSheet) continue
       const key = `${pending.row}:${pending.col}`
       const cellModel = cellsForSheet[key]

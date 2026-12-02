@@ -12,20 +12,21 @@ import {
   SelectTrigger,
   SelectValue,
   Switch,
-  Tooltip
+  Tooltip,
+  HelpTooltip
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
   SettingDivider,
   SettingGroup,
-  SettingHelpText,
   SettingRow,
   SettingRowTitle,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { AppInfo } from '@renderer/types/app'
@@ -224,30 +225,39 @@ const BasicDataSettings: React.FC = () => {
           if (legacyRequested && legacyMarkerReady) {
             const legacyIndex = results.findIndex(({ group }) => group === 'legacy_v1')
             const mainLegacyResult = results[legacyIndex]
-            if (!mainLegacyResult) throw new Error('Missing main-process v1 cleanup result')
-            results[legacyIndex] = finalizeLegacyV1Cleanup(
-              mergeLegacyV1CleanupResults(
-                mainLegacyResult,
-                await clearLegacyV1BrowserData(() =>
-                  toast.warning(t('settings.data.clear_cache.waiting_for_legacy_database'))
+            if (mainLegacyResult) {
+              try {
+                results[legacyIndex] = finalizeLegacyV1Cleanup(
+                  mergeLegacyV1CleanupResults(
+                    mainLegacyResult,
+                    await clearLegacyV1BrowserData(() =>
+                      toast.warning(t('settings.data.clear_cache.waiting_for_legacy_database'))
+                    )
+                  )
                 )
-              )
-            )
+              } catch (error) {
+                logger.error('Legacy browser data cleanup failed', error as Error)
+                results[legacyIndex] = { group: 'legacy_v1', status: 'failed' }
+              }
+            }
           } else if (legacyRequested) {
             results.push({ group: 'legacy_v1', status: 'failed' })
           }
 
-          const hasFailures = results.some(({ status }) => ['partial', 'skipped', 'failed'].includes(status))
-          if (hasFailures) {
+          const remaining = groups.filter(
+            (group) =>
+              !results.some((result) => result.group === group && ['cleared', 'not_found'].includes(result.status))
+          )
+          if (remaining.length > 0) {
             toast.warning(t('settings.data.clear_cache.partial_success'))
           } else {
             toast.success(t('settings.data.clear_cache.success'))
           }
-          return !hasFailures
+          return remaining
         } catch (error) {
           logger.error('Cache cleanup failed', error as Error)
           toast.error(t('settings.data.clear_cache.error'))
-          return false
+          return groups
         } finally {
           setClearingCache(false)
           void refreshCacheSize()
@@ -296,11 +306,11 @@ const BasicDataSettings: React.FC = () => {
         </SettingRow>
         <SettingDivider />
         <SettingRow id="setting-data-data-skip-file-data" className="scroll-mt-6">
-          <SettingRowTitle>{t('settings.data.backup.skip_file_data_title')}</SettingRowTitle>
+          <SettingRowTitle className="flex items-center gap-1.5">
+            {t('settings.data.backup.skip_file_data_title')}{' '}
+            <HelpTooltip content={t('settings.data.backup.skip_file_data_help')} />
+          </SettingRowTitle>
           <Switch checked={skipBackupFile} onCheckedChange={(value) => void setSkipBackupFile(value)} />
-        </SettingRow>
-        <SettingRow>
-          <SettingHelpText>{t('settings.data.backup.skip_file_data_help')}</SettingHelpText>
         </SettingRow>
       </SettingGroup>
       <SettingGroup theme={theme}>
@@ -348,9 +358,11 @@ const BasicDataSettings: React.FC = () => {
         </SettingRow>
         <SettingDivider />
         <SettingRow id="setting-data-data-log-retention" className="scroll-mt-6">
-          <SettingRowTitle>{t('settings.data.log_retention.label')}</SettingRowTitle>
+          <SettingRowTitle className="flex items-center gap-1.5">
+            {t('settings.data.log_retention.label')} <HelpTooltip content={t('settings.data.log_retention.help')} />
+          </SettingRowTitle>
           <Select value={String(logRetentionDays)} onValueChange={(value) => void setLogRetentionDays(Number(value))}>
-            <SelectTrigger className="w-40" aria-label={t('settings.data.log_retention.label')}>
+            <SelectTrigger className={settingsControlClasses.field} aria-label={t('settings.data.log_retention.label')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -361,9 +373,6 @@ const BasicDataSettings: React.FC = () => {
               ))}
             </SelectContent>
           </Select>
-        </SettingRow>
-        <SettingRow>
-          <SettingHelpText>{t('settings.data.log_retention.help')}</SettingHelpText>
         </SettingRow>
         <SettingDivider />
         <SettingRow id="setting-data-data-clear-cache" className="scroll-mt-6">

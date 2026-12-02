@@ -146,6 +146,7 @@ function Harness(overrides: Partial<ComposerSurfaceProps> = {}) {
 
 describe('deferred ComposerSurface', () => {
   beforeEach(() => {
+    vi.stubGlobal('__APP_EDITION__', 'global')
     vi.stubGlobal('DataTransfer', FakeDataTransfer)
     mocks.runtimeIntent = undefined
     mocks.runtimeTokens = []
@@ -170,7 +171,6 @@ describe('deferred ComposerSurface', () => {
   })
 
   it('shows the AI-generated content disclaimer only in the CN edition', () => {
-    vi.stubGlobal('__APP_EDITION__', 'global')
     const view = render(<Harness showAiDisclaimer />)
 
     expect(screen.queryByText('内容由 AI 生成，仅供参考')).not.toBeInTheDocument()
@@ -201,7 +201,7 @@ describe('deferred ComposerSurface', () => {
   it('keeps one voice target binding across the fallback-to-runtime handoff', async () => {
     const view = render(<Harness voiceTarget={{ targetId: 'composer:chat:topic-1', sourceEntityId: 'topic-1' }} />)
     const manager = mocks.targetManager!
-    const input = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement
+    const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' })
     input.setSelectionRange(0, 0)
     fireEvent.select(input)
 

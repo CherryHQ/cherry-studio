@@ -32,6 +32,7 @@ async function helper(source: string, timeoutMs = 2000) {
   return { directory, sourcePath, client: new SystemSpeechNativeClient({ helperPath, timeoutMs, killGraceMs: 250 }) }
 }
 
+// oxlint-disable-next-line native-platform/explicit-tags -- These tests launch POSIX executable fixtures.
 describe.skipIf(process.platform === 'win32')('system speech streaming process contract', () => {
   it('runs a writable scenario without executing its writable inode', async () => {
     const { client, sourcePath } = await helper(

@@ -9,8 +9,13 @@ export { default as CustomTag, type CustomTagProps } from './primitives/custom-t
 export { Divider, type DividerProps } from './primitives/divider'
 export { default as DividerWithText } from './primitives/divider-with-text'
 export { default as EmojiIcon } from './primitives/emoji-icon'
-export type { CustomFallbackProps, ErrorBoundaryCustomizedProps } from './primitives/error-boundary'
-export { ErrorBoundary } from './primitives/error-boundary'
+export type {
+  ErrorBoundaryProps,
+  ErrorDetailsProps,
+  ErrorFallbackProps,
+  FallbackProps
+} from './primitives/error-boundary'
+export { ErrorBoundary, ErrorDetails, ErrorFallback } from './primitives/error-boundary'
 export { default as IndicatorLight } from './primitives/indicator-light'
 export {
   DialogPortalContainerProvider,
@@ -48,12 +53,7 @@ export {
 } from './composites/date-time-picker'
 export { default as Ellipsis } from './composites/ellipsis'
 export { default as EmojiAvatar } from './composites/emoji-avatar'
-export {
-  EmptyState,
-  type EmptyStateIllustration,
-  type EmptyStatePreset,
-  type EmptyStateProps
-} from './composites/empty-state'
+export { EmptyState, type EmptyStateIllustration, type EmptyStateProps } from './composites/empty-state'
 export {
   type EntityItemBase,
   EntitySelector,
@@ -149,7 +149,9 @@ export {
   type SelectItem as CompositeInputSelectItem
 } from './composites/composite-input'
 export {
-  BlurCancelPointerSensor,
+  BUTTON_HANDLE_DRAG_SENSORS,
+  DragDropRoot,
+  type DragDropRootProps,
   Sortable,
   type SortableAccessibility,
   type SortableDragHandleProps,

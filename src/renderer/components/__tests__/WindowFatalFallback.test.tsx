@@ -41,8 +41,8 @@ describe('WindowFatalFallback', () => {
     render(<WindowFatalFallback error={error} resetErrorBoundary={vi.fn()} />)
 
     const details = screen.getByText((_, element) => element?.textContent === errorMessage)
-    // The global body rule disables selection; this class is the user-visible bug contract.
-    expect(details).toHaveClass('selectable')
+    // The global body rule disables selection; user-select: text is the user-visible bug contract.
+    expect(details).toHaveClass('select-text')
 
     await user.click(screen.getByRole('button', { name: i18n.t('common.copy') }))
 

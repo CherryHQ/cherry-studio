@@ -63,6 +63,8 @@ const {
   mockAgentIngressHold,
   mockJobManager,
   mockAgentJobs,
+  mockArtifactBackfill,
+  mockArtifactBackfillHold,
   mockHeartbeatHold,
   mockJobHold,
   mockAiStreamManager,
@@ -86,6 +88,7 @@ const {
   const mockAgentIngressHold = { dispose: vi.fn() }
   const mockJobHold = { dispose: vi.fn() }
   const mockHeartbeatHold = { dispose: vi.fn() }
+  const mockArtifactBackfillHold = { dispose: vi.fn() }
   const mockAiStreamHold = { dispose: vi.fn() }
   const mockAgentExecutionHold = { dispose: vi.fn() }
   const mockZipExtract = vi.fn()
@@ -123,6 +126,11 @@ const {
       pause: vi.fn(() => mockHeartbeatHold),
       drainInFlight: vi.fn(async () => ({ settled: true }))
     },
+    mockArtifactBackfill: {
+      pause: vi.fn(() => mockArtifactBackfillHold),
+      drainInFlight: vi.fn(async () => ({ settled: true }))
+    },
+    mockArtifactBackfillHold,
     mockAiStreamManager: {
       pause: vi.fn(() => mockAiStreamHold),
       drainInFlight: vi.fn(async (): Promise<{ stragglerIds: string[] }> => ({ stragglerIds: [] })),
@@ -225,11 +233,9 @@ vi.mock('fs-extra', () => ({
     writeJson: vi.fn(),
     createWriteStream: vi.fn(),
     createReadStream: vi.fn(),
-    lstatSync: vi.fn(),
-    readdirSync: vi.fn(),
-    openSync: vi.fn(),
-    fsyncSync: vi.fn(),
-    closeSync: vi.fn(),
+    open: vi.fn(),
+    fsync: vi.fn(),
+    close: vi.fn(),
     existsSync: vi.fn(),
     promises: {
       mkdir: vi.fn(),
@@ -254,11 +260,9 @@ vi.mock('fs-extra', () => ({
   writeJson: vi.fn(),
   createWriteStream: vi.fn(),
   createReadStream: vi.fn(),
-  lstatSync: vi.fn(),
-  readdirSync: vi.fn(),
-  openSync: vi.fn(),
-  fsyncSync: vi.fn(),
-  closeSync: vi.fn(),
+  open: vi.fn(),
+  fsync: vi.fn(),
+  close: vi.fn(),
   existsSync: vi.fn(),
   promises: {
     mkdir: vi.fn(),
@@ -286,6 +290,7 @@ vi.mock('@application', () => ({
         return mockAgentLifecycle
       }
       if (name === 'AgentJobsService') return mockAgentJobs
+      if (name === 'ArtifactBackfillService') return mockArtifactBackfill
       if (name === 'JobManager') {
         return mockJobManager
       }
@@ -332,7 +337,13 @@ vi.mock('node-stream-zip', () => ({
 import { ZipArchive } from 'archiver'
 import * as fs from 'fs-extra'
 
-import BackupManager, { BackupOperationBusyError } from '../LegacyBackupManager'
+import { shouldReportFailure } from '@shared/utils/errorReporting'
+
+import BackupManager, {
+  BackupOperationBusyError,
+  BackupActiveWritersError,
+  classifyBackupFailure
+} from '../LegacyBackupManager'
 import WebDav from '../WebDav'
 
 const createDirent = (name: string, type: 'directory' | 'file' = 'file') => ({
@@ -819,7 +830,7 @@ describe('BackupManager direct v2 data compatibility', () => {
     vi.spyOn(backupManager as any, 'validateStagedDatabase').mockReturnValue([
       { folderMillis: 1, hash: 'migration-hash' }
     ])
-    vi.spyOn(backupManager as any, 'fsyncTree').mockImplementation(() => {})
+    vi.spyOn(backupManager as any, 'fsyncTree').mockResolvedValue(undefined)
   }
 
   it('keeps restore progress monotonic after copying Data', async () => {
@@ -859,6 +870,19 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(fs.remove).toHaveBeenCalledWith('/mock/userData/restore-staging/operation-id')
   })
 
+  it('leaves restore unstaged if artifact backfill can still write to the live database', async () => {
+    arrangeDirectRestore()
+    mockArtifactBackfill.drainInFlight.mockResolvedValueOnce({ settled: false })
+
+    await expect((backupManager as any).restoreDirect('/extract')).rejects.toThrow(
+      'Background data writes did not quiesce'
+    )
+
+    expect(mockDbService.checkpointTruncate).not.toHaveBeenCalled()
+    expect(mockWriteRestoreJournal).not.toHaveBeenCalled()
+    expect(mockArtifactBackfillHold.dispose).toHaveBeenCalledOnce()
+  })
+
   it('refuses backup capture while an admitted heartbeat write has not drained', async () => {
     mockAgentJobs.drainInFlight.mockResolvedValueOnce({ settled: false })
 
@@ -871,27 +895,41 @@ describe('BackupManager direct v2 data compatibility', () => {
     expect(mockCreateAtomicWriteStream).not.toHaveBeenCalled()
   })
 
-  it('opens staged files with write access before fsync on Windows', () => {
+  it('leaves backup uncaptured if artifact backfill can still write to the live database', async () => {
+    mockArtifactBackfill.drainInFlight.mockResolvedValueOnce({ settled: false })
+
+    await expect(backupManager.backup({} as Electron.IpcMainInvokeEvent, 'backup.zip', '/backups')).rejects.toThrow(
+      'Background data writes did not quiesce'
+    )
+
+    expect(mockDbService.checkpointTruncate).not.toHaveBeenCalled()
+    expect(mockCreateAtomicWriteStream).not.toHaveBeenCalled()
+    expect(mockArtifactBackfillHold.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('opens staged files with write access before fsync on Windows', async () => {
     const originalPlatform = process.platform
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
-    vi.mocked(fs.lstatSync).mockReturnValue(createStats('file') as never)
-    vi.mocked(fs.openSync).mockReturnValue(42)
+    vi.mocked(fs.lstat).mockResolvedValue(createStats('file') as never)
+    vi.mocked(fs.open).mockResolvedValue(42 as never)
 
     try {
-      ;(backupManager as any).fsyncTree('/mock/userData/restore-staging/work.sqlite')
+      await (backupManager as any).fsyncTree('/mock/userData/restore-staging/work.sqlite')
     } finally {
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
 
-    expect(fs.openSync).toHaveBeenCalledWith('/mock/userData/restore-staging/work.sqlite', 'r+')
-    expect(fs.fsyncSync).toHaveBeenCalledWith(42)
-    expect(fs.closeSync).toHaveBeenCalledWith(42)
+    expect(fs.open).toHaveBeenCalledWith('/mock/userData/restore-staging/work.sqlite', 'r+')
+    expect(fs.fsync).toHaveBeenCalledWith(42)
+    expect(fs.close).toHaveBeenCalledWith(42)
   })
 
   it('commits one crash-safe restore journal without relaunching inside staging', async () => {
     arrangeDirectRestore()
 
     await (backupManager as any).restoreDirect('/extract')
+
+    expect(mockArtifactBackfillHold.dispose).not.toHaveBeenCalled()
 
     expect(mockWriteRestoreJournal).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1170,7 +1208,7 @@ describe('BackupManager direct v2 data compatibility', () => {
     const getDirectoryContents = vi.fn().mockResolvedValue([
       {
         type: 'file',
-        basename: 'cherry-studio.20260804020000.test-host.mac.zip',
+        basename: 'cherry-studio.20260804020000123.test-host.mac.zip',
         lastmod: '2026-08-04T02:00:00.000Z',
         size: 1
       },
@@ -1178,6 +1216,12 @@ describe('BackupManager direct v2 data compatibility', () => {
         type: 'file',
         basename: 'cherry-studio.20260804015000.other-test-host.mac.zip',
         lastmod: '2026-08-04T01:50:00.000Z',
+        size: 1
+      },
+      {
+        type: 'file',
+        basename: 'cherry-studio.20260804014500.office.test-host.mac.zip',
+        lastmod: '2026-08-04T01:45:00.000Z',
         size: 1
       },
       {
@@ -1942,5 +1986,31 @@ describe('WebDAV client cache (S6 allowSelfSignedTls switch)', () => {
 
     expect(explicitFalse).toBe(first)
     expect(WebDav).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('backup failure reporting', () => {
+  it.each(['list', 'delete'] as const)('preserves ownership when wrapping a remote %s failure', async (operation) => {
+    const manager = new BackupManager()
+    const denied = Object.assign(new Error('authentication required'), { status: 401 })
+    vi.spyOn(manager as any, 'getWebDavInstance').mockReturnValue({
+      getDirectoryContents: vi.fn().mockRejectedValue(denied),
+      deleteFile: vi.fn().mockRejectedValue(denied)
+    })
+    const config = { webdavHost: 'https://example.com/dav' }
+    const result =
+      operation === 'list'
+        ? manager.listWebdavFiles(null, config)
+        : manager.deleteWebdavFile(null, 'backup.zip', config)
+    await expect(result).rejects.toMatchObject({ message: 'authentication required', reportingHandled: true })
+  })
+
+  it('keeps busy preconditions local without suppressing snapshot consistency failures', () => {
+    expect(shouldReportFailure(classifyBackupFailure(new BackupOperationBusyError()))).toBe(false)
+    expect(shouldReportFailure(classifyBackupFailure(new BackupActiveWritersError()))).toBe(false)
+    expect(classifyBackupFailure(new Error('snapshot integrity failed')).kind).toBe('reliability')
+    expect(shouldReportFailure(classifyBackupFailure(Object.assign(new Error('disk full'), { code: 'ENOSPC' })))).toBe(
+      true
+    )
   })
 })

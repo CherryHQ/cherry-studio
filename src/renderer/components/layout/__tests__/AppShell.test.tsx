@@ -81,11 +81,12 @@ vi.mock('@renderer/components/GlobalSearch/GlobalSearchPopup', () => ({
   default: {
     show: mocks.showSearchPopup,
     hide: mocks.hideSearchPopup
-  }
+  },
+  preloadGlobalSearchPanel: vi.fn()
 }))
 
 vi.mock('../../../hooks/tab', async () => {
-  const actual = (await vi.importActual('../../../hooks/tab')) as Record<string, unknown>
+  const actual = await vi.importActual<Record<string, unknown>>('../../../hooks/tab')
   return {
     ...(actual as object),
     useMainWindowNavigation: vi.fn(),

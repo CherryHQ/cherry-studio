@@ -1,6 +1,13 @@
 export {
   workspaceSelectionSchema,
   interactionResponseSchema,
+  interactionActionLabelKeySchema,
+  interactionActionSchema,
+  interactionBlockSchema,
+  interactionFieldSchema,
+  interactionFieldValueSchema,
+  interactionFormSchema,
+  interactionNoticeSchema,
   questionInputSchema,
   agentAuthorizationSchema,
   agentCursorSchema,
@@ -9,10 +16,13 @@ export {
   messageSummarySchema,
   messageListItemSchema,
   messageUsageSchema,
+  modelOptionSchema,
+  modelSelectionSchema,
   modelSummarySchema,
   partSchema,
   executionSchema,
   interactionSchema,
+  interactionSummarySchema,
   contentRefSchema,
   commandReceiptSchema
 } from './agent/resources'
@@ -29,6 +39,14 @@ export type {
   AgentPart,
   AgentExecution,
   AgentInteraction,
+  AgentInteractionSummary,
+  InteractionActionLabelKey,
+  InteractionAction,
+  InteractionBlock,
+  InteractionField,
+  InteractionFieldValue,
+  InteractionForm,
+  InteractionNotice,
   ContentRef,
   CommandReceipt
 } from './agent/resources'
@@ -61,7 +79,7 @@ export {
 } from './agent/checkpoints'
 export type { AgentCheckpointDescriptor, AgentCheckpointPage } from './agent/checkpoints'
 export { encodeAgentCommand } from './agent/commands'
-export { applyAgentEvents, installAgentCheckpoint, textByteLength } from './agent/reducer'
+export { applyAgentEvents, createAgentJournalWriter, installAgentCheckpoint, textByteLength } from './agent/reducer'
 export type { MaterializedContent, ApplyAgentEventsResult, InstallAgentCheckpointResult } from './agent/reducer'
 
 export { agentUploadLimits, uploadMetadataSchema, uploadReferenceSchema, uploadReferencesSchema } from './agent/uploads'

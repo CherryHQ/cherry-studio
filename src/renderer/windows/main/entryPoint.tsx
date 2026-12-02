@@ -6,7 +6,7 @@ import { prepareWindow } from '@renderer/windows/prepareWindow'
 
 import MainApp from './MainApp'
 
-await prepareWindow({ preference: 'all' })
+await prepareWindow({ preference: 'all', appEdition: true })
 
 const root = createRoot(document.getElementById('root') as HTMLElement)
 root.render(<MainApp />)
