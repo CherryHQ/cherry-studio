@@ -13,6 +13,42 @@ void test('automatic organization uses the validated proposal and leaves the fir
   assert.equal((await session.read('MEMORY.md')).content, 'Organized.')
   assert.equal((await session.context()).content, 'Original.')
 })
+void test('organizes new facts after clear and keeps the original protection marker', async () => {
+  const { session, ports, approve, engine, access } = engineHost()
+  const path = 'MEMORY.md'
+  const initial = await session.read(path)
+  await session.commit([{ kind: 'write', receipt: initial.receipt, content: 'Old fact' }], approve)
+  await session.clear((await session.previewClear()).token, approve)
+  const fresh = engine.open(access)
+  const marker = (await fresh.read(path)).content.trim()
+  const current = await fresh.modelRead(path)
+  await fresh.commit([{ kind: 'write', receipt: current.receipt, content: 'New fact' }], approve)
+  const due = ports.now() + 7 * 86400000
+  ports.now = () => due
+  const model = await ports.model()
+  ports.model = async () => ({
+    ...model,
+    generate: async ({ prompt }) => {
+      assert.equal(JSON.parse(prompt).files[0].content.trim(), 'New fact')
+      return {
+        finishReason: 'stop',
+        text: JSON.stringify({
+          writes: [
+            { path, content: 'Organized fact' },
+            { path: '.memories/new.md', content: 'New details' }
+          ],
+          deletes: []
+        })
+      }
+    }
+  })
+  const options = { extraction: false, organization: true }
+  assert.equal(await fresh.runMaintenance(options), 'organized')
+  assert.equal((await fresh.modelRead(path)).content.trim(), 'Organized fact')
+  assert.ok((await fresh.read(path)).content.includes(marker))
+  assert.equal((await fresh.read('.memories/new.md')).content, 'New details')
+  assert.equal(await fresh.runMaintenance(options), 'idle')
+})
 void test('interrupting a model call discards its output and preserves automatic eligibility', async () => {
   const { session, ports, engine, approve } = engineHost()
   const { receipt } = await session.read('MEMORY.md')

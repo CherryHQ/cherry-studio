@@ -447,13 +447,13 @@ export function createMemoryEngine(ports: MemoryEnginePorts) {
           try {
             const topics = eligible.filter((f) => f.path !== MEMORY_ENTRY)
             const stable = reads.filter((f) => f.path !== MEMORY_ENTRY && !dueFiles.includes(f))
-            const batch = fitDreamingInputs([reads[0], ...topics, ...stable].slice(0, 10), model)
-            for (const file of batch.inputs) {
+            const candidates = []
+            for (const file of [reads[0], ...topics, ...stable].slice(0, 10)) {
               const checked = await store.modelRead(guard, file.path, 'current', undefined, true)
-              if (checked.hash !== file.hash || checked.content !== file.content)
-                throw Error('Organization snapshot changed')
-              file.receipt = checked.receipt
+              if (checked.hash !== file.hash) throw Error('Organization snapshot changed')
+              candidates.push(checked)
             }
+            const batch = fitDreamingInputs(candidates, model)
             if (batch.inputs.some((f) => !f.receipt)) throw Error('Memory is protected')
             check()
             const output = await model.generate({
@@ -466,7 +466,7 @@ export function createMemoryEngine(ports: MemoryEnginePorts) {
             if (output.finishReason !== 'stop' || utf8Length(output.text) > 550000)
               throw Error('Invalid organization output')
             const plan = await prepareDreamingPlan(output.text, batch.inputs, paths, {
-              read: (p) => store.read(guard, p)
+              read: (p) => store.modelRead(guard, p, 'current', undefined, true)
             })
             const result = await store.commit(guard, plan.mutations, 'dreaming', async () => check, {
               readReceipts: batch.inputs.map((f) => f.receipt),
