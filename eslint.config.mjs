@@ -1260,6 +1260,19 @@ export default defineConfig([
       ]
     }
   },
+  // The app resolves @cherrystudio/ui from src through root node_modules, so a missing declaration
+  // only surfaces when tsdown inlines that package into dist next to the externalized ones.
+  {
+    files: ['packages/ui/src/**/*.{ts,tsx}'],
+    ignores: ['packages/ui/src/**/*.test.*', 'packages/ui/src/**/__tests__/**'],
+    plugins: { 'import-x': importX },
+    rules: {
+      'import-x/no-extraneous-dependencies': [
+        'error',
+        { devDependencies: false, packageDir: path.join(RENDERER_DIRNAME, 'packages/ui') }
+      ]
+    }
+  },
   {
     files: ['packages/file-preview/src/{core,source,selection,documentAnchor,officeZipPreflight}.ts'],
     rules: {
