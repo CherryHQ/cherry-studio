@@ -886,7 +886,8 @@ describe('ResourceList', () => {
     expect(onReorder).toHaveBeenCalledTimes(2)
   })
 
-  it('cancels inline rename with Escape without committing the draft name', () => {
+  it('returns focus to the row after Escape cancels inline rename without committing', async () => {
+    const user = userEvent.setup()
     const onRenameItem = vi.fn()
     const Provider = ResourceList.Provider<TestItem>
 
@@ -916,11 +917,15 @@ describe('ResourceList', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Rename Alpha' }))
     const input = screen.getByLabelText('Rename Alpha')
+    const row = input.closest('[role="option"]')
+    act(() => input.focus())
+    expect(input).toHaveFocus()
     fireEvent.change(input, { target: { value: 'Draft Alpha' } })
-    fireEvent.keyDown(input, { key: 'Escape' })
+    await user.keyboard('{Escape}')
 
     expect(onRenameItem).not.toHaveBeenCalled()
     expect(screen.queryByLabelText('Rename Alpha')).not.toBeInTheDocument()
+    expect(row).toHaveFocus()
     expect(JSON.parse(screen.getByTestId('inspector').textContent ?? '{}')).toMatchObject({
       renamingId: null
     })
