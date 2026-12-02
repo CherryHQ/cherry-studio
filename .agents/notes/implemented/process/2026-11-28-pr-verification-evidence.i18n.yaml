@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/process/2026-11-28-pr-verification-evidence.md
+2026-11-28-pr-verification-evidence.md: 9208bf333609065c4df0ba390d40347072808eee
+2026-11-28-pr-verification-evidence.zh.md: 62379bd8554c0eb2edf8eb697dce9619cf206570

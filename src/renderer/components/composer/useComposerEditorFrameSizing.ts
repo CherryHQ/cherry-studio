@@ -309,6 +309,13 @@ export function useComposerEditorFrameSizing({
     if (isExpanded) onExpandedChange(false)
   }, [clearAnimationFrame, isExpanded, onExpandedChange, requestedManualHeight])
 
+  const resetManualHeight = useCallback(() => {
+    clearAnimationFrame()
+    pendingExpandedRef.current = null
+    setAnimatedHeight(null)
+    setManualHeight(null)
+  }, [clearAnimationFrame])
+
   const resolvedFrameHeight =
     animatedHeight ?? (isExpanded ? `${maxHeight}px` : manualHeight !== null ? `${manualHeight}px` : undefined)
 
@@ -357,6 +364,7 @@ export function useComposerEditorFrameSizing({
     handleTransitionEnd,
     toggleExpanded,
     restoreDefaultHeight,
-    fitContentHeight
+    fitContentHeight,
+    resetManualHeight
   }
 }
