@@ -1,4 +1,5 @@
 import { type AiPlugin, resolveLanguageModel } from '@cherrystudio/ai-core'
+import type { UpstreamRequestIdSession } from '@main/ai/hooks/upstreamRequestId'
 import type { ServingCredentialReceipt } from '@main/ai/provider/credential'
 import { providerService } from '@main/data/services/ProviderService'
 import type { CompactionSink } from '@shared/ai/compaction'
@@ -19,6 +20,7 @@ export interface BuildApiKeyFallbackModelsArgs {
   assistant: Assistant | undefined
   signal: AbortSignal | undefined
   extraFeatures: readonly RequestFeature[]
+  upstreamRequestIdSession?: UpstreamRequestIdSession
   primaryCredentialReceipt: ServingCredentialReceipt
   createUsagePlugin: (credentialReceipt: ServingCredentialReceipt) => AiPlugin
 }
@@ -39,6 +41,7 @@ export function buildApiKeyFallbackModels(args: BuildApiKeyFallbackModelsArgs): 
       model: args.model,
       assistant: args.assistant,
       extraFeatures: args.extraFeatures,
+      upstreamRequestIdSession: args.upstreamRequestIdSession,
       getRepairUsagePlugins: () => repairUsagePlugins.current ?? [],
       compactionSink: args.request.compactionSink
     })

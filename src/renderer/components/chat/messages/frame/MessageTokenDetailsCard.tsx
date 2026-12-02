@@ -1,8 +1,8 @@
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, Copy } from 'lucide-react'
 import { useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@cherrystudio/ui'
+import { Button, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { useProviderDisplayName } from '@renderer/hooks/useProvider'
@@ -205,13 +205,17 @@ const MessageTokenDetailsCard = ({
   records = [],
   showMoreDetails = false,
   isLoadingDetails = false,
-  onShowMoreDetailsChange
+  onShowMoreDetailsChange,
+  requestId,
+  onCopyRequestId
 }: {
   message: MessageListItem
   records?: readonly AiUsageRecordEntry[]
   showMoreDetails?: boolean
   isLoadingDetails?: boolean
   onShowMoreDetailsChange?: (show: boolean) => void
+  requestId?: string | null
+  onCopyRequestId?: (requestId: string) => void | Promise<void>
 }) => {
   const { t, i18n } = useTranslation()
   const moreDetailsId = useId()
@@ -255,6 +259,7 @@ const MessageTokenDetailsCard = ({
   const createdAtLabel = Number.isFinite(createdAt) ? dateFormatter.format(new Date(createdAt)) : undefined
   const formatTokens = (value: number) =>
     t('chat.message.token_details.tokens', { value: numberFormatter.format(value) })
+  const normalizedRequestId = requestId?.trim()
   const unavailableLabel = t('chat.message.token_details.unavailable')
   const formatOptionalTokens = (value: number | undefined) =>
     value === undefined ? unavailableLabel : formatTokens(value)
@@ -438,6 +443,35 @@ const MessageTokenDetailsCard = ({
             ))}
           </dl>
         ) : null}
+
+        <div
+          className="flex items-center justify-between gap-2 text-xs text-muted-foreground"
+          data-testid="message-request-id">
+          <span className="shrink-0">{t('chat.message.token_details.request_id')}</span>
+          {normalizedRequestId ? (
+            <Tooltip
+              asChild
+              content={<span className="font-mono break-all">{normalizedRequestId}</span>}
+              className="pointer-events-none">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-auto min-w-0 shrink gap-1 px-1 py-0"
+                aria-label={t('chat.message.token_details.copy_request_id')}
+                onClick={() =>
+                  onCopyRequestId
+                    ? onCopyRequestId(normalizedRequestId)
+                    : navigator.clipboard?.writeText(normalizedRequestId)
+                }>
+                <span className="truncate font-mono text-foreground text-xs leading-5">{normalizedRequestId}</span>
+                <Copy className="shrink-0 text-muted-foreground lucide-custom" aria-hidden />
+              </Button>
+            </Tooltip>
+          ) : (
+            <span>{unavailableLabel}</span>
+          )}
+        </div>
 
         {nativeSummary ? (
           <p className="text-[11px] text-muted-foreground leading-4">

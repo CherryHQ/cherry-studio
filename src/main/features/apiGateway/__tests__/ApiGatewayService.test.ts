@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { AgentSessionUsageAttribution } from '@main/ai/agentSession/AgentSessionUsageAttribution'
+import { createUpstreamRequestIdFetch, createUpstreamRequestIdSession } from '@main/ai/hooks/upstreamRequestId'
 import { BaseService } from '@main/core/lifecycle'
+import { upstreamRequestIdCacheKey } from '@shared/ai/upstreamRequestId'
 import type { AdvertisedRemoteEndpoint } from '@shared/data/preference/preferenceTypes'
 
 /**
@@ -464,6 +467,47 @@ describe('ApiGatewayService internal gateway', () => {
     )
     expect(mockGetActiveUsageContext).toHaveBeenLastCalledWith('session-1', 'native-response-id')
     boundScoped.dispose()
+  })
+
+  it('keeps verifier and restricted credential traffic out of the visible message card', async () => {
+    const service = new ApiGatewayService()
+    const internal = await startInternalGateway(service, 'session-1')
+    const scoped = await service.createScopedCredential({ ...CHAT_SCOPE, agentSessionId: 'session-1' })
+    const attribution = new AgentSessionUsageAttribution()
+    const recordInvocation = vi.fn()
+    mockGetActiveUsageContext.mockImplementation((sessionId: string, responseId?: string) => ({
+      agentSessionId: sessionId,
+      source: null,
+      recordInvocation,
+      recordUpstreamRequestId: responseId ? attribution.captureRequestId(responseId) : undefined
+    }))
+    const headers = new Headers({ ...service.getAgentSessionUsageHeaders('session-1'), 'x-api-key': internal.apiKey })
+    const primary = service.resolveAgentSessionUsage(headers, 'visible-response')
+    const fetch = createUpstreamRequestIdFetch(
+      async () => new Response(null, { headers: { 'x-request-id': 'visible-provider-id' } }),
+      createUpstreamRequestIdSession(primary!.recordUpstreamRequestId!)
+    )
+    await fetch('https://provider.test/chat/completions')
+    const cacheKey = upstreamRequestIdCacheKey('agent-session', 'source-message')
+    expect(mockSetShared).not.toHaveBeenCalledWith(cacheKey, 'visible-provider-id')
+    attribution.bind('visible-response', 'source-message')
+    expect(mockSetShared).toHaveBeenCalledWith(cacheKey, 'visible-provider-id')
+
+    const verifier = service.captureAgentSessionUsage('session-1')
+    try {
+      const auxiliaryHeaders = new Headers({ ...verifier.headers, 'x-api-key': internal.apiKey })
+      const auxiliary = [
+        service.resolveAgentSessionUsage(auxiliaryHeaders, 'verifier-response'),
+        service.resolveAgentSessionUsage(new Headers({ 'x-api-key': scoped.apiKey }), 'child-response')
+      ]
+      for (const context of auxiliary) {
+        expect(context?.recordInvocation).toBe(recordInvocation)
+        expect(context?.recordUpstreamRequestId).toBeUndefined()
+      }
+    } finally {
+      verifier.release()
+      scoped.dispose()
+    }
   })
 
   it('isolates sessions using the same model and leaves public-key requests unassociated', async () => {

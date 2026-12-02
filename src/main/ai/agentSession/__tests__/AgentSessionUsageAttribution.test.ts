@@ -2,6 +2,7 @@ import { insertAgentSessionMessages, setupTestDatabase, seedSessionRoot } from '
 import { eq } from 'drizzle-orm'
 import { expect, it } from 'vitest'
 
+import { application } from '@application'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
@@ -10,6 +11,7 @@ import { aiUsageRecordService, type RecordAiInvocationInput } from '@data/servic
 import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
 import { AiSdkToOpenAiResponsesSse } from '@main/features/apiGateway/adapters/stream/AiSdkToOpenAiResponsesSse'
 import { AiSdkToOpenAiSse } from '@main/features/apiGateway/adapters/stream/AiSdkToOpenAiSse'
+import { upstreamRequestIdCacheKey } from '@shared/ai/upstreamRequestId'
 
 import { AgentSessionUsageAttribution } from '../AgentSessionUsageAttribution'
 
@@ -179,3 +181,64 @@ it.each(['chat', 'responses'] as const)(
     }
   }
 )
+
+it.each([
+  { readyOnBind: true, latest: 'req-new' },
+  { readyOnBind: true, latest: null },
+  { readyOnBind: false, latest: 'req-new' },
+  { readyOnBind: false, latest: null }
+])(
+  'publishes the newest response despite earlier delayed binding ($readyOnBind, $latest)',
+  ({ readyOnBind, latest }) => {
+    const attribution = new AgentSessionUsageAttribution()
+    const messageId = 'visible-answer'
+    const cache = application.get('CacheService')
+    const key = upstreamRequestIdCacheKey('agent-session', messageId)
+    cache.setShared(key, 'previous')
+    const older = attribution.captureRequestId('resp-1')
+    const newer = attribution.captureRequestId('resp-2')
+    older.clear(1)
+    older.set('req-old', 1)
+    newer.clear(1)
+    if (latest) newer.set(latest, 1)
+    expect(cache.getShared(key)).toBe('previous')
+
+    let ready = readyOnBind
+    attribution.bind('resp-2', messageId, () => ready)
+    attribution.bind('resp-1', messageId, () => ready)
+    if (!ready) {
+      expect(cache.getShared(key)).toBe('previous')
+      ready = true
+      attribution.flush(messageId)
+    }
+    older.set('late-body', 1)
+    newer.clear(1)
+    expect(cache.getShared(key)).toBe(latest ?? undefined)
+    cache.deleteShared(key)
+  }
+)
+
+it('allows same-response body promotion and prevents ready owners publishing after close', () => {
+  const attribution = new AgentSessionUsageAttribution()
+  const cache = application.get('CacheService')
+  const key = upstreamRequestIdCacheKey('agent-session', 'finished-answer')
+  cache.setShared(key, 'earlier-response')
+  const live = attribution.captureRequestId('resp-live')
+  attribution.bind('resp-live', 'finished-answer')
+  live.clear(1)
+  expect(cache.getShared(key)).toBeUndefined()
+  live.set('from-body', 1)
+  live.clear(1)
+  expect(cache.getShared(key)).toBe('from-body')
+  live.set('next-response', 2)
+  live.clear(1)
+  expect(cache.getShared(key)).toBe('next-response')
+  const unbound = attribution.captureRequestId('resp-unbound')
+  unbound.set('buffered', 1)
+  attribution.close()
+  attribution.bind('resp-unbound', 'finished-answer')
+  live.set('after-close', 3)
+  live.clear(4)
+  expect(cache.getShared(key)).toBe('next-response')
+  cache.deleteShared(key)
+})

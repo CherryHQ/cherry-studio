@@ -4,10 +4,20 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { type CherryInProviderSettings, createCherryIn } from '@cherrystudio/ai-sdk-provider'
 import { readProviderRegistry, RegistryLoader } from '@cherrystudio/provider-registry/node'
 import { mergePresetModel } from '@data/services/ProviderRegistryService'
+import {
+  createChatUpstreamRequestIdSink,
+  createUpstreamRequestIdFetch,
+  createUpstreamRequestIdSession
+} from '@main/ai/hooks/upstreamRequestId'
 import type * as CherryCloudProviderModule from '@main/ai/provider/cherryCloud'
+import { BaseService } from '@main/core/lifecycle'
+import { OAuthAuthenticationRequiredError, OAuthTransientError } from '@main/services/oauth/errors'
+import { OAuthRuntimeService } from '@main/services/oauth/runtime/OAuthRuntimeService'
+import { upstreamRequestIdCacheKey } from '@shared/ai/upstreamRequestId'
 import {
   CHERRY_CLOUD_MODEL_GROUP,
   CHERRY_CLOUD_PROVIDER_ID,
@@ -2613,4 +2623,61 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect((config.providerSettings as Record<string, unknown>).baseURL).toBe(expected)
     })
   })
+})
+
+describe.each(['openai-codex', 'grok-cli'])('%s model request IDs through OAuth', (providerId) => {
+  it.each(['transient', 'signed-out', 'header', 'body', 'no-response'] as const)(
+    'accounts for the discarded 401 before %s recovery',
+    async (outcome) => {
+      BaseService.resetInstances()
+      const service = new OAuthRuntimeService()
+      MockApplicationUtils.setService('OAuthRuntimeService', service)
+      const credentials = vi.spyOn(service, 'getValidAccessToken').mockResolvedValueOnce({ accessToken: 'fixture' })
+      const transient = new OAuthTransientError('refresh offline')
+      const network = new Error('retry offline')
+      if (outcome === 'transient') credentials.mockRejectedValueOnce(transient)
+      else credentials.mockResolvedValueOnce(outcome === 'signed-out' ? null : { accessToken: 'refreshed' })
+
+      const cache = application.get('CacheService')
+      const messageId = `${providerId}-${outcome}`
+      const key = upstreamRequestIdCacheKey('chat', messageId)
+      let atCancel: string | null | undefined
+      const response = new Response(
+        new ReadableStream({
+          cancel() {
+            atCancel = cache.getShared(key)
+          }
+        }),
+        { status: 401, headers: { 'x-request-id': 'model-401' } }
+      )
+      const modelFetch = vi.mocked(net.fetch).mockResolvedValueOnce(response)
+      if (outcome === 'no-response') modelFetch.mockRejectedValueOnce(network)
+      if (outcome === 'header')
+        modelFetch.mockResolvedValueOnce(new Response(null, { headers: { 'request-id': 'recovered' } }))
+      if (outcome === 'body') modelFetch.mockResolvedValueOnce(Response.json({ object: 'response', id: 'recovered' }))
+
+      const { config } = await resolveProviderAiSdkConfig(
+        makeProvider({ id: providerId, authMethods: ['oauth'] }),
+        makeModel({ providerId, apiModelId: 'fixture', endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] })
+      )
+      const fetch = createUpstreamRequestIdFetch(
+        config.providerSettings.fetch!,
+        createUpstreamRequestIdSession(createChatUpstreamRequestIdSink(messageId))
+      )
+      const request = fetch('https://provider.test/responses', { method: 'POST', body: '{"model":"fixture"}' })
+      if (outcome === 'transient') await expect(request).rejects.toBe(transient)
+      else if (outcome === 'signed-out') await expect(request).rejects.toBeInstanceOf(OAuthAuthenticationRequiredError)
+      else if (outcome === 'no-response') await expect(request).rejects.toBe(network)
+      else {
+        const recovered = await request
+        expect(recovered.status).toBe(200)
+        if (outcome === 'body') {
+          expect(cache.getShared(key)).toBeUndefined()
+          await expect(recovered.json()).resolves.toEqual({ object: 'response', id: 'recovered' })
+        }
+      }
+      expect(atCancel).toBe('model-401')
+      expect(cache.getShared(key)).toBe(outcome === 'header' || outcome === 'body' ? 'recovered' : 'model-401')
+    }
+  )
 })

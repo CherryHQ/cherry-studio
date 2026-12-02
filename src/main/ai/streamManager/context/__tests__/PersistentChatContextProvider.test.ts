@@ -2,6 +2,7 @@ import { setupTestDatabase, withRoot } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { messageTable } from '@data/db/schemas/message'
 import { topicTable } from '@data/db/schemas/topic'
@@ -12,7 +13,9 @@ import { fileRefService } from '@data/services/FileRefService'
 import { messageService } from '@data/services/MessageService'
 import { topicService } from '@data/services/TopicService'
 import { generateOrderKeySequence } from '@data/services/utils/orderKey'
+import { createChatUpstreamRequestIdSink } from '@main/ai/hooks/upstreamRequestId'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
+import { upstreamRequestIdCacheKey } from '@shared/ai/upstreamRequestId'
 import type { FileEntryId } from '@shared/data/types/file'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
@@ -30,7 +33,7 @@ import { resolveAssistantModelId, resolveModels, resolvePersistentSiblingsGroupI
 const MODEL_ID = createUniqueModelId('openai', 'gpt-4o')
 const aiStreamManager = vi.hoisted(() => ({
   admitLiveExecutionChange: vi.fn(),
-  awaitExecutionRetry: vi.fn(),
+  awaitExecutionRetry: vi.fn(async () => ({ mode: 'start-new' as const })),
   broadcastTopicError: vi.fn()
 }))
 
@@ -477,6 +480,49 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
       { role: 'user', text: 'retry from before' }
     ])
   })
+
+  it.each([false, true])(
+    'invalidates the reused assistant row only after a successful reset (reset fails: %s)',
+    async (fails) => {
+      const cache = application.get('CacheService')
+      const key = upstreamRequestIdCacheKey('chat', 'a1')
+      const stale = createChatUpstreamRequestIdSink('a1')
+      stale.set('original-request', 1)
+      const failure = new Error('reset failed')
+      const reset = fails
+        ? vi.spyOn(messageService, 'resetAssistantForRetry').mockImplementationOnce(() => {
+            throw failure
+          })
+        : undefined
+      try {
+        const retry = provider.prepareDispatch(
+          makeSubscriber(),
+          {
+            trigger: 'regenerate-message',
+            topicId: 'topic-1',
+            parentAnchorId: 'u1',
+            retryMessageId: 'a1'
+          },
+          { hasLiveStream: false }
+        )
+        if (fails) {
+          await expect(retry).rejects.toBe(failure)
+          expect(cache.getShared(key)).toBe('original-request')
+        } else {
+          await retry
+          expect(cache.getShared(key)).toBeUndefined()
+          stale.set('late-original', 2)
+          expect(cache.getShared(key)).toBeUndefined()
+          createChatUpstreamRequestIdSink('a1').set('new-request', 1)
+          stale.clear(3)
+          expect(cache.getShared(key)).toBe('new-request')
+        }
+      } finally {
+        reset?.mockRestore()
+        cache.deleteShared(key)
+      }
+    }
+  )
 
   it('uses an explicit assistant-less model without reading the default preference', async () => {
     const selectedModelId = createUniqueModelId('anthropic', 'claude-sonnet-4-5')

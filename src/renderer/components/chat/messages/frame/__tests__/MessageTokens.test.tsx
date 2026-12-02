@@ -1,10 +1,12 @@
-import '@testing-library/jest-dom/vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import '@testing-library/jest-dom/vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import { cacheService } from '@data/CacheService'
 import { toAgentSessionUIMessage } from '@renderer/hooks/useAgentSessionParts'
 import type { Topic } from '@renderer/types/topic'
+import { upstreamRequestIdCacheKey } from '@shared/ai/upstreamRequestId'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 
 import { MessageListProvider } from '../../MessageListProvider'
@@ -24,6 +26,8 @@ const dataApiMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@renderer/data/hooks/useDataApi', () => dataApiMocks)
+vi.unmock('@data/CacheService')
+vi.unmock('@data/hooks/useCache')
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
@@ -36,6 +40,9 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 }))
 
 const translations: Record<string, string> = {
+  'chat.message.token_details.copy_request_id': 'Copy request ID',
+  'chat.message.token_details.request_id': 'Request ID',
+  'message.copied': 'Copied',
   'chat.message.token_details.cache_read': 'Cache read',
   'chat.message.token_details.cache_write': 'Cache write',
   'chat.message.token_details.cost': 'Cost',
@@ -105,7 +112,8 @@ function createMessage(
 
 function renderWithProvider(
   message: MessageListItem,
-  aiUsageMessageKind?: MessageListProviderValue['meta']['aiUsageMessageKind']
+  aiUsageMessageKind?: MessageListProviderValue['meta']['aiUsageMessageKind'],
+  copyText?: MessageListProviderValue['actions']['copyText']
 ) {
   const locateMessage = vi.fn()
   const value: MessageListProviderValue = {
@@ -130,7 +138,8 @@ function renderWithProvider(
       translationLanguages: []
     },
     actions: {
-      locateMessage
+      locateMessage,
+      copyText
     },
     meta: {
       selectionLayer: false,
@@ -170,6 +179,46 @@ function expandMoreDetails() {
 describe('MessageTokens', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
+
+  it.each(['error', 'paused'] as const)(
+    'reads the live request ID for a tokenless %s message from the source cache key',
+    (status) => {
+      const sourceMessageId = `source-${status}`
+      const agentKey = upstreamRequestIdCacheKey('agent-session', sourceMessageId)
+      const chatKey = upstreamRequestIdCacheKey('chat', sourceMessageId)
+      const id = 'gateway-id-' + 'x'.repeat(70)
+      cacheService.setShared(agentKey, id)
+      cacheService.setShared(chatKey, 'unrelated-chat-id')
+      const copies: unknown[] = []
+      try {
+        renderWithProvider(
+          createMessage(
+            'assistant',
+            {
+              runtimeTiming: { startedAt: 1_000, completedAt: 2_000, spans: [] }
+            },
+            { id: 'display-only-row', sourceMessageId, status }
+          ),
+          'agent-session',
+          (...args) => {
+            copies.push(args)
+          }
+        )
+        expect(screen.queryByTestId('message-request-id')).not.toBeInTheDocument()
+        openDetails()
+        const row = within(screen.getByTestId('message-request-id'))
+        expect(row.getByText(id)).toBeInTheDocument()
+        expect(row.queryByText('unrelated-chat-id')).not.toBeInTheDocument()
+        fireEvent.click(row.getByRole('button', { name: 'Copy request ID' }))
+        expect(copies).toEqual([[id, { successMessage: 'Copied' }]])
+        void act(() => cacheService.deleteShared(agentKey))
+        expect(row.queryByRole('button')).not.toBeInTheDocument()
+      } finally {
+        cacheService.deleteShared(agentKey)
+        cacheService.deleteShared(chatKey)
+      }
+    }
+  )
 
   it('renders the user message token total', () => {
     const { container } = renderWithProvider(createMessage('user', { totalTokens: 42 }))

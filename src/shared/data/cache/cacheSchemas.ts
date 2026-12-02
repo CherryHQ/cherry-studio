@@ -340,6 +340,7 @@ export type SharedCacheSchema = {
   'agent.session.task_events.${sessionId}': CacheValueTypes.CacheAgentSessionTaskEvents
   'agent.session.turn_origin.${sessionId}.${messageId}': CacheValueTypes.CacheAgentSessionTurnOrigin
   'message.context.compacting.${messageId}': boolean
+  'message.upstream_request_id.${messageKey}': string | null
   'topic.stream.statuses.${topicId}': TopicStatusSnapshotEntry | null
   'composer.followups.${topicId}': ComposerFollowupQueueSnapshot
   'composer.followup_acceptance.${itemId}': ComposerFollowupAcceptance | null
@@ -435,6 +436,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'agent.session.task_events.${sessionId}': {},
   'agent.session.turn_origin.${sessionId}.${messageId}': null,
   'message.context.compacting.${messageId}': false,
+  'message.upstream_request_id.${messageKey}': null,
   'topic.stream.statuses.${topicId}': null,
   'composer.followups.${topicId}': { items: [], paused: false },
   'composer.followup_acceptance.${itemId}': null,
