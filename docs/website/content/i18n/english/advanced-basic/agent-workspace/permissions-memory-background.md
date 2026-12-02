@@ -33,6 +33,19 @@ Configuration path: Left navigation **Work** → Agent menu → **Edit** → **B
 Channels can individually override the Agent's permission mode. External chat entry points are more likely to receive unexpected instructions, so you should usually choose **Inherit Agent Settings** or a stricter mode than the Agent. Do not enable Full Access just to avoid a few confirmations.
 {% endhint %}
 
+### Container Isolation (Podman & Docker)
+
+While permission modes control approval prompts, **Pi Durable** Work Agents can also run their file and shell tools inside an isolated **Podman** or **Docker** container so the Agent only sees its active workspace and explicitly mounted folders.
+
+* **What is mounted**: Only the active session workspace is mounted at `/workspace`. You can attach additional host folders under `/mnt/<name>`, with an optional **Read-only** toggle per folder.
+* **Hardening**: Containers run ephemerally (`--rm`, `--init`) with dropped Linux capabilities (`--cap-drop=ALL`), `no-new-privileges`, PID limits, and an optional **Disable network access** toggle (`--network=none`). Orphaned containers are cleaned up automatically on app startup.
+* **Global defaults**: Configure the default sandboxing policy under **Settings** → **Default Runtime** (**Work Agent Sandboxing**: `Auto (Podman → Docker)`, `None (Host)`, `Podman`, or `Docker`, plus **Default Container Image** and **Disable Network by Default**). When set to `Auto`, new Pi Durable Agents automatically enable container isolation if Podman or Docker is detected.
+* **Per-Agent overrides**: Configure container isolation, engine (`Podman` / `Docker`), container image, network access, and extra mounted folders in the creation wizard's **Advanced** step or in **Work** → Agent menu → **Edit** → **Advanced**.
+
+{% hint style="info" %}
+Custom container images must include Node.js (the default is `docker.io/library/node:22-slim`). Container isolation applies to Pi Durable file and shell tools; host-side integrations such as Computer Use, Browser Control, and host-configured MCP servers still execute on the host if enabled on the Agent.
+{% endhint %}
+
 ### Agent Memory
 
 Agent memory follows the Agent, not a specific task or working directory. It is suitable for storing long-term preferences, project facts, technical decisions, and experience; one-time progress should be recorded as timestamped logs for retrieval by subsequent tasks.

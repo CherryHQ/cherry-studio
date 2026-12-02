@@ -97,6 +97,7 @@
       "/settings/prompts",
       "/settings/provider",
       "/settings/quick-assistant",
+      "/settings/runtime",
       "/settings/scheduled-tasks",
       "/settings/screenshot",
       "/settings/search",

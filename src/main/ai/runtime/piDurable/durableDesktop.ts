@@ -1,4 +1,5 @@
 import type { AgentChange } from '@earendil-works/pi-durable'
+import type { ExecutionEnv } from '@earendil-works/pi-durable/env'
 
 import { application } from '@application'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
@@ -6,6 +7,7 @@ import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCa
 import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
+import { getActiveContainerSandboxProvider, PODMAN_WORKSPACE_MOUNT } from '@shared/ai/agentSandbox'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { isUniqueModelId } from '@shared/data/types/model'
 
@@ -19,6 +21,8 @@ import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { createDurableMcp } from './durableMcp'
 import { buildDurablePrompt } from './durablePrompt'
 import { withDurableShellTimeout } from './durableShellTimeout'
+import { buildPodmanMountTable } from './podman/pathMapper'
+import { PodmanExecutionEnv } from './podman/PodmanExecutionEnv'
 
 export async function prepareDurableDesktop(
   input: AgentRuntimeConnectInput,
@@ -105,11 +109,14 @@ export async function prepareDurableDesktop(
     )
   )
   try {
+    const sandbox = agent.configuration?.sandbox
+    const sandboxProvider = getActiveContainerSandboxProvider(sandbox)
+    const sandboxEnabled = sandboxProvider !== undefined
     const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
     const bash = tools.createBashTool({
-      commandPrefix: buildPiLoginPathPrefix(getPathFromEnvironment(env))
+      ...(sandboxEnabled ? {} : { commandPrefix: buildPiLoginPathPrefix(getPathFromEnvironment(env)) })
     })
     registry.install(
       native.defineExtension({
@@ -117,26 +124,72 @@ export async function prepareDurableDesktop(
         tools: [
           ...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'),
           withDurableShellTimeout(bash),
-          ...(process.platform === 'win32' ? [withDurableShellTimeout(tools.createPowerShellTool())] : [])
+          ...(!sandboxEnabled && process.platform === 'win32'
+            ? [withDurableShellTimeout(tools.createPowerShellTool())]
+            : [])
         ]
       })
     )
     registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
     registry.install(createToolSearchExtension())
     registry.install(mcp.extension)
-    registry.install(native.defineExtension({ name: 'cherry.desktop', sections: prompt.sections }))
+
+    let environment: ExecutionEnv
+    let effectiveCwd = cwd
+    let sandboxPromptSection: { key: string; render: () => string } | undefined
+
+    if (sandboxEnabled) {
+      const mounts = buildPodmanMountTable({
+        workspacePath: cwd,
+        extraMounts: sandbox?.mounts,
+        skillPaths: prompt.skillPaths
+      })
+      const networkMode = sandbox?.network ?? 'default'
+      const containerEnv = new PodmanExecutionEnv({
+        provider: sandboxProvider,
+        sessionId: input.sessionId,
+        mounts,
+        image: sandbox?.image,
+        network: networkMode,
+        env: agent.configuration?.env_vars
+      })
+      await containerEnv.start()
+      environment = containerEnv
+      effectiveCwd = PODMAN_WORKSPACE_MOUNT
+      const engineLabel = sandboxProvider === 'docker' ? 'Docker' : 'Podman'
+      const mountLines = mounts
+        .filter((m) => m.kind !== 'skill')
+        .map((m) => `- ${m.containerPath}${m.readOnly ? ' (read-only)' : ''}`)
+      sandboxPromptSection = {
+        key: 'sandbox',
+        render: () =>
+          [
+            `You are running inside an isolated Linux ${engineLabel} container.`,
+            `Your working directory is ${PODMAN_WORKSPACE_MOUNT}.`,
+            'Accessible mounted directories:',
+            ...mountLines,
+            networkMode === 'none'
+              ? 'Container networking is disabled (--network=none).'
+              : 'Container networking is enabled.'
+          ].join('\n')
+      }
+    } else {
+      environment = new NodeExecutionEnv({
+        cwd,
+        shellPath: resolvePiShellPath(),
+        // Per-call PATH overrides the SDK's inherited environment. Merge the complete PATH here.
+        shellEnv: mergePiShellExecutionEnv(env)
+      })
+    }
+
+    const desktopSections = sandboxPromptSection ? [...prompt.sections, sandboxPromptSection] : prompt.sections
+    registry.install(native.defineExtension({ name: 'cherry.desktop', sections: desktopSections }))
     if (namespace) {
       for (const extension of registry.snapshot().installed()) {
         registry.uninstall(extension)
         registry.install(native.defineExtension({ ...extension, name: `${namespace}/${extension.name}` }))
       }
     }
-    const environment = new NodeExecutionEnv({
-      cwd,
-      shellPath: resolvePiShellPath(),
-      // Per-call PATH overrides the SDK's inherited environment. Merge the complete PATH here.
-      shellEnv: mergePiShellExecutionEnv(env)
-    })
     const agentConfig: AgentChange = {
       ...(namespace && { extensions: registry.snapshot().installed() }),
       tools: {
@@ -146,7 +199,7 @@ export async function prepareDurableDesktop(
           .flatMap((extension) => extension.tools ?? [])
           .filter((tool) => isDisabled(tool.name))
       },
-      cwd,
+      cwd: effectiveCwd,
       instructions: prompt.instructions
     }
     return {

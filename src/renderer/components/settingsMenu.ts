@@ -6,6 +6,7 @@ import {
   Bot,
   Cloud,
   Command,
+  Cpu,
   Crop,
   FileBox,
   FileCode,
@@ -78,6 +79,7 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     badgeTooltipKey: 'local_agents.beta_tooltip'
   },
   { route: '/settings/model', titleKey: 'settings.model', icon: createElement(Package) },
+  { route: '/settings/runtime', titleKey: 'settings.runtime.title', icon: createElement(Cpu) },
   {
     route: '/settings/local-models',
     titleKey: 'settings.dependencies.localModels.title',

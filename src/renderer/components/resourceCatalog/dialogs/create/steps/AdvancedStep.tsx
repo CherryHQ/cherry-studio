@@ -4,22 +4,25 @@ import { useTranslation } from 'react-i18next'
 
 import { FormControl, FormField, FormItem, FormLabel, Textarea } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
+import { AgentPodmanSandboxPanel } from '@renderer/components/resourceCatalog/dialogs/components/AgentPodmanSandboxPanel'
 import { AgentPromptField } from '@renderer/components/resourceCatalog/dialogs/components/AgentPromptField'
 import { settingsPillClassName } from '@renderer/components/resourceCatalog/dialogs/components/EditDialogPages'
 import { HeartbeatCard } from '@renderer/components/resourceCatalog/dialogs/components/HeartbeatCard'
 import { ReplyLanguageSelect } from '@renderer/components/resourceCatalog/dialogs/components/ReplyLanguageSelect'
 import { type AgentCreateSettings, normalizeAgentLanguageInput } from '@shared/ai/agentForm'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import { DEFAULT_SANDBOX_IMAGE, type SandboxRuntimesStatus } from '@shared/ai/agentSandbox'
 
 import type { ResourceCreateWizardFormValues } from '../types'
 
 type AdvancedStepProps = {
   form: UseFormReturn<ResourceCreateWizardFormValues>
   portalContainer: HTMLElement | null
+  runtimesStatus?: SandboxRuntimesStatus
 }
 
-/** Agent's last step: System Prompt, reply language, heartbeat (when the runtime has one), and env vars. */
-export function AdvancedStep({ form, portalContainer }: AdvancedStepProps) {
+/** Agent's last step: System Prompt, reply language, heartbeat (when the runtime has one), container sandbox, and env vars. */
+export function AdvancedStep({ form, portalContainer, runtimesStatus }: AdvancedStepProps) {
   const { t } = useTranslation()
   const [replyLanguageDraft, setReplyLanguageDraft] = useState<string>()
   const previewLanguage = replyLanguageDraft === '' ? '' : normalizeAgentLanguageInput(replyLanguageDraft)
@@ -36,7 +39,12 @@ export function AdvancedStep({ form, portalContainer }: AdvancedStepProps) {
     languageCustom,
     heartbeatEnabled,
     heartbeatInterval,
-    heartbeatTimeoutMinutes
+    heartbeatTimeoutMinutes,
+    podmanSandboxEnabled,
+    sandboxProvider,
+    podmanImage,
+    podmanNetwork,
+    podmanMounts
   ] = useWatch({
     control: form.control,
     name: [
@@ -52,7 +60,12 @@ export function AdvancedStep({ form, portalContainer }: AdvancedStepProps) {
       'languageCustom',
       'heartbeatEnabled',
       'heartbeatInterval',
-      'heartbeatTimeoutMinutes'
+      'heartbeatTimeoutMinutes',
+      'podmanSandboxEnabled',
+      'sandboxProvider',
+      'podmanImage',
+      'podmanNetwork',
+      'podmanMounts'
     ]
   })
   const patch = (values: Partial<AgentCreateSettings>) => {
@@ -97,6 +110,17 @@ export function AdvancedStep({ form, portalContainer }: AdvancedStepProps) {
           value={{ heartbeatEnabled, heartbeatInterval, heartbeatTimeoutMinutes }}
           onChange={patch}
           description={t('library.config.dialogs.create.heartbeat_description')}
+        />
+      ) : null}
+      {agentType === 'pi-durable' ? (
+        <AgentPodmanSandboxPanel
+          enabled={Boolean(podmanSandboxEnabled)}
+          provider={sandboxProvider ?? 'podman'}
+          image={podmanImage ?? DEFAULT_SANDBOX_IMAGE}
+          network={podmanNetwork ?? 'default'}
+          mounts={podmanMounts ?? []}
+          runtimesStatus={runtimesStatus}
+          onChange={patch}
         />
       ) : null}
       <FormField

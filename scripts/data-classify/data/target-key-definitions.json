@@ -76,6 +76,34 @@
       "description": "Export skills to external agents (v2 new feature, no v1 source)"
     },
     {
+      "targetKey": "agent.default_runtime",
+      "type": "PreferenceTypes.DefaultWorkAgentRuntime",
+      "defaultValue": "pi-durable",
+      "status": "classified",
+      "description": "Default runtime engine for newly created work agents (pi-durable, pi, claude-code)"
+    },
+    {
+      "targetKey": "agent.sandbox.default_provider",
+      "type": "PreferenceTypes.DefaultSandboxMode",
+      "defaultValue": "auto",
+      "status": "classified",
+      "description": "Default container sandboxing provider for Pi Durable work agents (auto, none, podman, docker)"
+    },
+    {
+      "targetKey": "agent.sandbox.default_image",
+      "type": "string",
+      "defaultValue": "docker.io/library/node:22-slim",
+      "status": "classified",
+      "description": "Default container image for sandboxed Pi Durable work agents"
+    },
+    {
+      "targetKey": "agent.sandbox.disable_network_by_default",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Whether container networking is disabled by default (--network=none) for new sandboxed Pi Durable work agents"
+    },
+    {
       "targetKey": "app.browser.agent_control.enabled",
       "type": "boolean",
       "defaultValue": true,

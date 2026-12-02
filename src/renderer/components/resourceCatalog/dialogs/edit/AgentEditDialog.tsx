@@ -32,6 +32,11 @@ import {
 } from '@shared/ai/agentForm'
 import type { AgentPromptOverrides } from '@shared/ai/agentPromptSections'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import {
+  type AgentSandboxMount,
+  type ContainerSandboxProvider,
+  type SandboxRuntimesStatus
+} from '@shared/ai/agentSandbox'
 import { isSealedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
 import type { AgentPermissionMode, UpdateAgentDto } from '@shared/data/api/schemas/agents'
@@ -42,6 +47,7 @@ import type { InstalledSkill } from '@shared/types/skill'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
 
 import { AgentAvatarPicker } from '../components/AgentAvatarPicker'
+import { AgentPodmanSandboxPanel } from '../components/AgentPodmanSandboxPanel'
 import { getPromptBlockTitleKey, AgentPromptField } from '../components/AgentPromptField'
 import { getAgentBuiltinTools } from '../components/builtinTools'
 import { BuiltinToolsField } from '../components/BuiltinToolsField'
@@ -95,6 +101,11 @@ type AgentEditFormValues = {
   languageCustom: string
   claudeCodeNativePromptEnabled: boolean
   promptOverrides: AgentPromptOverrides
+  podmanSandboxEnabled: boolean
+  sandboxProvider: ContainerSandboxProvider
+  podmanImage: string
+  podmanNetwork: 'none' | 'default'
+  podmanMounts: AgentSandboxMount[]
 }
 
 const logger = loggerService.withContext('AgentEditDialog')
@@ -138,7 +149,12 @@ function defaultValuesForAgent(resource: AgentDetail): AgentEditFormValues {
     languageMode: form.languageMode,
     languageCustom: form.languageCustom,
     claudeCodeNativePromptEnabled: form.claudeCodeNativePromptEnabled,
-    promptOverrides: form.promptOverrides
+    promptOverrides: form.promptOverrides,
+    podmanSandboxEnabled: form.podmanSandboxEnabled,
+    sandboxProvider: form.sandboxProvider,
+    podmanImage: form.podmanImage,
+    podmanNetwork: form.podmanNetwork,
+    podmanMounts: form.podmanMounts.map((m) => ({ ...m }))
   }
 }
 
@@ -173,7 +189,12 @@ function buildAgentFormState(baseline: AgentFormState, values: AgentEditFormValu
     languageMode: values.languageMode,
     languageCustom: values.languageCustom,
     claudeCodeNativePromptEnabled: values.claudeCodeNativePromptEnabled,
-    promptOverrides: values.promptOverrides
+    promptOverrides: values.promptOverrides,
+    podmanSandboxEnabled: values.podmanSandboxEnabled,
+    sandboxProvider: values.sandboxProvider,
+    podmanImage: values.podmanImage,
+    podmanNetwork: values.podmanNetwork,
+    podmanMounts: values.podmanMounts.map((m) => ({ ...m }))
   }
 }
 
@@ -216,6 +237,13 @@ function advanceAgentFormBaseline(
     if (hasOwn(configuration, 'claude_code_native_prompt_enabled'))
       next.claudeCodeNativePromptEnabled = submitted.claudeCodeNativePromptEnabled
     if (hasOwn(configuration, 'prompt_overrides')) next.promptOverrides = { ...submitted.promptOverrides }
+    if (hasOwn(configuration, 'sandbox')) {
+      next.podmanSandboxEnabled = submitted.podmanSandboxEnabled
+      next.sandboxProvider = submitted.sandboxProvider
+      next.podmanImage = submitted.podmanImage
+      next.podmanNetwork = submitted.podmanNetwork
+      next.podmanMounts = submitted.podmanMounts.map((m) => ({ ...m }))
+    }
   }
 
   return next
@@ -235,6 +263,11 @@ function syncAgentFormState(form: UseFormReturn<AgentEditFormValues>, next: Agen
   form.setValue('heartbeatTimeoutMinutes', next.heartbeatTimeoutMinutes, { shouldDirty: true })
   form.setValue('languageMode', next.languageMode, { shouldDirty: true })
   form.setValue('languageCustom', next.languageCustom, { shouldDirty: true })
+  form.setValue('podmanSandboxEnabled', next.podmanSandboxEnabled, { shouldDirty: true })
+  form.setValue('sandboxProvider', next.sandboxProvider, { shouldDirty: true })
+  form.setValue('podmanImage', next.podmanImage, { shouldDirty: true })
+  form.setValue('podmanNetwork', next.podmanNetwork, { shouldDirty: true })
+  form.setValue('podmanMounts', next.podmanMounts, { shouldDirty: true })
 }
 
 export function AgentEditDialog({
@@ -864,6 +897,8 @@ function AgentSettingsCards({
         />
       ) : null}
 
+      {agent.type === 'pi-durable' ? <PodmanSandboxSection form={form} patchAgentForm={patchAgentForm} /> : null}
+
       <SettingsSection title={t('library.config.dialogs.edit.advanced_tab')}>
         <SettingsRow label={promptLabel}>
           <SettingsLinkButton
@@ -1015,6 +1050,47 @@ function countHeartbeatTasks(content: string): number {
     .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
     .split('\n')
     .filter((line) => line.trim()).length
+}
+
+function PodmanSandboxSection({
+  form,
+  patchAgentForm
+}: {
+  form: UseFormReturn<AgentEditFormValues>
+  patchAgentForm: (patch: Partial<AgentFormState>) => void
+}) {
+  const [podmanSandboxEnabled, sandboxProvider, podmanImage, podmanNetwork, podmanMounts] = useWatch({
+    control: form.control,
+    name: ['podmanSandboxEnabled', 'sandboxProvider', 'podmanImage', 'podmanNetwork', 'podmanMounts']
+  })
+  const [runtimesStatus, setRuntimesStatus] = useState<SandboxRuntimesStatus | undefined>(undefined)
+
+  useEffect(() => {
+    let cancelled = false
+    void ipcApi
+      .request('agent.sandbox.status', undefined)
+      .then((status) => {
+        if (!cancelled) setRuntimesStatus(status)
+      })
+      .catch(() => {
+        if (!cancelled) setRuntimesStatus({ podman: { available: false }, docker: { available: false } })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  return (
+    <AgentPodmanSandboxPanel
+      enabled={podmanSandboxEnabled}
+      provider={sandboxProvider}
+      image={podmanImage}
+      network={podmanNetwork}
+      mounts={podmanMounts}
+      runtimesStatus={runtimesStatus}
+      onChange={patchAgentForm}
+    />
+  )
 }
 
 function EnvVarsRow({ form }: { form: UseFormReturn<AgentEditFormValues> }) {
