@@ -506,6 +506,27 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntri
     }
   })
 
+  it('tolerates a loop diagnostic whose ancestor path contains ": " (macOS)', async () => {
+    // Pinned ripgrep 14.1.1 reports `rg: File system loop found:
+    // ./sub: x/loop points to an ancestor ./sub: x` when the ancestor path
+    // itself contains `: `. Splitting on the last `: ` would truncate the
+    // diagnostic to `x` and reject the default Files search; the anchored
+    // `File system loop found:` prefix keeps the whole cycle diagnostic.
+    mockRipgrepResultOnce({
+      exitCode: 2,
+      stdoutChunks: [],
+      stderr: 'rg: File system loop found: ./sub: x/loop points to an ancestor ./sub: x\n'
+    })
+
+    await expect(
+      listDirectory(tmp as AbsoluteFilePath, {
+        includeFiles: true,
+        includeDirectories: false,
+        searchPattern: 'query'
+      })
+    ).resolves.toEqual([])
+  })
+
   it('does not fuzzy-match candidates through the absolute search-root prefix', async () => {
     const searchRoot = path.join(tmp, 'target-root')
     await mkdir(path.join(searchRoot, 'unrelated-dir'), { recursive: true })

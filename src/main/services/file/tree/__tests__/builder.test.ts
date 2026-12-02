@@ -149,8 +149,6 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — initial scan', () =>
   )
 
   it('includes symlink-to-directory entries and their content (issue #23903)', async () => {
-
-  it('includes symlink-to-directory entries and their content (issue #23903)', async () => {
     await writeFile(path.join(tmp, 'README.md'), 'readme')
     const target = path.join(tmp, 'real-target')
     await mkdir(target)
