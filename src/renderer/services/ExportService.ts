@@ -247,21 +247,23 @@ const getRoleText = async (
   }
 }
 
+const CITATION_LINE_RE = /^\[(\d+)\]\s*(.+)/
+
 /**
  * 标准化引用内容为Markdown脚注格式
  * @param citations 引用列表
  * @returns Markdown脚注格式的引用内容
  */
-const formatCitationsAsFootnotes = (citations: string): string => {
+const formatCitationsAsFootnotes = (citations: string, formatLabel: (num: string) => string = (num) => num): string => {
   if (!citations.trim()) return ''
 
   // 将引用列表转换为脚注格式
   const lines = citations.split('\n\n')
   const footnotes = lines.map((line) => {
-    const match = line.match(/^\[(\d+)\]\s*(.+)/)
+    const match = line.match(CITATION_LINE_RE)
     if (match) {
       const [, num, content] = match
-      return `[^${num}]: ${content}`
+      return `[^${formatLabel(num)}]: ${content}`
     }
     return line
   })
@@ -280,7 +282,8 @@ const createBaseMarkdown = async (
   excludeCitations: boolean = false,
   normalizeCitations: boolean = true,
   rawContentOverride?: string,
-  { attributeModel, showTimestamp }: MarkdownHeadingOptions = {}
+  { attributeModel, showTimestamp }: MarkdownHeadingOptions = {},
+  footnotePrefix?: string
 ): Promise<{ titleSection: string; reasoningSection: string; contentSection: string; citation: string }> => {
   const forceDollarMathInMarkdown = await preferenceService.get('data.export.markdown.force_dollar_math')
   const author = 'messageSnapshot' in message ? message.messageSnapshot : undefined
@@ -343,8 +346,17 @@ const createBaseMarkdown = async (
   if (excludeCitations) {
     processedContent = processCitations(processedContent, 'remove')
   } else if (normalizeCitations) {
-    processedContent = processCitations(processedContent, 'normalize')
-    citation = formatCitationsAsFootnotes(citation)
+    let formatLabel: ((num: string) => string) | undefined
+    if (footnotePrefix && citation.trim()) {
+      const defined = new Set<string>()
+      for (const line of citation.split('\n\n')) {
+        const match = line.match(CITATION_LINE_RE)
+        if (match) defined.add(match[1])
+      }
+      formatLabel = (num) => (defined.has(num) ? `${footnotePrefix}-${num}` : num)
+    }
+    processedContent = processCitations(processedContent, 'normalize', formatLabel)
+    citation = formatCitationsAsFootnotes(citation, formatLabel)
   }
 
   return { titleSection, reasoningSection, contentSection: processedContent, citation }
@@ -382,49 +394,45 @@ export async function getMessageTitle(message: ExportableMessage, length = 30): 
   return title
 }
 
-export const messageToMarkdown = async (
+const convertMessageToMarkdown = async (
   message: ExportableMessage,
+  exportReasoning?: boolean,
   excludeCitations?: boolean,
   rawContentOverride?: string,
-  headingOptions?: MarkdownHeadingOptions
+  headingOptions?: MarkdownHeadingOptions,
+  footnotePrefix?: string
 ): Promise<string> => {
   const { excludeCitationsInExport, standardizeCitationsInExport } = await preferenceService.getMultiple({
     excludeCitationsInExport: 'data.export.markdown.exclude_citations',
     standardizeCitationsInExport: 'data.export.markdown.standardize_citations'
   })
-  const shouldExcludeCitations = excludeCitations ?? excludeCitationsInExport
-  const { titleSection, contentSection, citation } = await createBaseMarkdown(
+  const { titleSection, reasoningSection, contentSection, citation } = await createBaseMarkdown(
     message,
-    false,
-    shouldExcludeCitations,
+    exportReasoning,
+    excludeCitations ?? excludeCitationsInExport,
     standardizeCitationsInExport,
     rawContentOverride,
-    headingOptions
+    headingOptions,
+    footnotePrefix
   )
-  return [titleSection, '', contentSection, citation].join('\n')
+  return exportReasoning
+    ? [titleSection, '', reasoningSection, contentSection, citation].join('\n')
+    : [titleSection, '', contentSection, citation].join('\n')
 }
+
+export const messageToMarkdown = async (
+  message: ExportableMessage,
+  excludeCitations?: boolean,
+  rawContentOverride?: string,
+  headingOptions?: MarkdownHeadingOptions
+): Promise<string> => convertMessageToMarkdown(message, false, excludeCitations, rawContentOverride, headingOptions)
 
 export const messageToMarkdownWithReasoning = async (
   message: ExportableMessage,
   excludeCitations?: boolean,
   rawContentOverride?: string,
   headingOptions?: MarkdownHeadingOptions
-): Promise<string> => {
-  const { excludeCitationsInExport, standardizeCitationsInExport } = await preferenceService.getMultiple({
-    excludeCitationsInExport: 'data.export.markdown.exclude_citations',
-    standardizeCitationsInExport: 'data.export.markdown.standardize_citations'
-  })
-  const shouldExcludeCitations = excludeCitations ?? excludeCitationsInExport
-  const { titleSection, reasoningSection, contentSection, citation } = await createBaseMarkdown(
-    message,
-    true,
-    shouldExcludeCitations,
-    standardizeCitationsInExport,
-    rawContentOverride,
-    headingOptions
-  )
-  return [titleSection, '', reasoningSection, contentSection, citation].join('\n')
-}
+): Promise<string> => convertMessageToMarkdown(message, true, excludeCitations, rawContentOverride, headingOptions)
 
 export const messagesToMarkdown = async (
   messages: ExportableMessage[],
@@ -433,10 +441,16 @@ export const messagesToMarkdown = async (
   rawContentOverrides?: Map<string, string>,
   headingOptions?: MarkdownHeadingOptions
 ): Promise<string> => {
-  const converter = exportReasoning ? messageToMarkdownWithReasoning : messageToMarkdown
   const markdowns = await Promise.all(
-    messages.map((message) =>
-      converter(message, excludeCitations, rawContentOverrides?.get(message.id), headingOptions)
+    messages.map((message, index) =>
+      convertMessageToMarkdown(
+        message,
+        exportReasoning,
+        excludeCitations,
+        rawContentOverrides?.get(message.id),
+        headingOptions,
+        messages.length > 1 ? String(index + 1) : undefined
+      )
     )
   )
   return markdowns.join('\n---\n')

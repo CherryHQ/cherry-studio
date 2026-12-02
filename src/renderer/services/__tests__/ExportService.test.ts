@@ -1028,28 +1028,34 @@ describe('ExportService', () => {
   it.each([false, true])(
     'includes stored local times only in opted-in Markdown files (reasoning=%s)',
     async (reasoning) => {
+      const [north, south] = createRegionalAnswers()
       const messages = [
         { ...createExportView([{ type: 'text', text: 'First' }], 'user'), createdAt: '2026-04-01T09:04:00' },
-        { ...createExportView([{ type: 'text', text: 'Second' }]), createdAt: '2026-04-01T11:15:00' },
-        { ...createExportView([{ type: 'text', text: 'Imported' }], 'user'), createdAt: '' }
+        { ...north, createdAt: '2026-04-01T11:15:00' },
+        { ...south, createdAt: '' }
       ]
       const save = vi.mocked(window.api.file.save).mockResolvedValue('/tmp/notes.md')
       const headers = (text: string) => text.split('\n').filter((line) => line.startsWith('## '))
       const writeFile = async () => {
         expect(await exportMessagesAsMarkdown(messages, reasoning, 'notes')).toBe(true)
-        return headers(String(save.mock.lastCall?.[1]))
+        return String(save.mock.lastCall?.[1])
       }
-      const plain = ['## 🧑‍💻 User', '## 🤖 Assistant', '## 🧑‍💻 User']
+      const plain = ['## 🧑‍💻 User', '## 🤖 Assistant', '## 🤖 Assistant']
 
       await preferenceService.set('data.export.markdown.path', null)
-      expect(await writeFile()).toEqual(plain)
+      expect(headers(await writeFile())).toEqual(plain)
       await preferenceService.set('data.export.markdown.show_message_timestamp', true)
       try {
-        expect(await writeFile()).toEqual([
+        const markdown = await writeFile()
+        expect(headers(markdown)).toEqual([
           '## 🧑‍💻 User (2026-04-01 09:04)',
           '## 🤖 Assistant (2026-04-01 11:15)',
           plain[2]
         ])
+        expectFootnoteSources(markdown, {
+          North: ['https://example.org/north', 'https://example.org/north'],
+          South: ['https://example.org/south']
+        })
         expect(headers(await messagesToMarkdown(messages))).toEqual(plain)
       } finally {
         await preferenceService.set('data.export.markdown.show_message_timestamp', false)
