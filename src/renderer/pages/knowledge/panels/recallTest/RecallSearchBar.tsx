@@ -1,5 +1,5 @@
 import { History, Search, Zap } from 'lucide-react'
-import type { FocusEvent, MouseEvent } from 'react'
+import { type FocusEvent, type MouseEvent, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Input, ScrollArea } from '@cherrystudio/ui'
@@ -9,9 +9,10 @@ import { useRecallQuery, useRecallResult } from './RecallTestProvider'
 
 const RecallSearchBar = () => {
   const { t } = useTranslation()
+  const queryInputRef = useRef<HTMLInputElement>(null)
   const {
     state: { query, historyItems, isHistoryOpen },
-    actions: { setQuery, setHistoryOpen, runSearch }
+    actions: { setQuery, setHistoryOpen, runSearch, selectHistory }
   } = useRecallQuery()
   const {
     state: { isSearching }
@@ -44,6 +45,7 @@ const RecallSearchBar = () => {
         onBlur={closeHistoryOnFocusLeave}>
         <Search className="size-3.5 shrink-0 text-foreground-tertiary" />
         <Input
+          ref={queryInputRef}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onFocus={() => setHistoryOpen(hasHistory)}
@@ -82,7 +84,13 @@ const RecallSearchBar = () => {
             className="absolute top-full right-0 left-0 z-300 mt-1 rounded-lg border border-border bg-popover shadow-lg"
             onMouseDown={keepInputFocus}>
             <ScrollArea type="auto" className="max-h-45" contentProps={{ className: 'p-1' }}>
-              <RecallHistoryList />
+              <RecallHistoryList
+                onSelect={(item) => {
+                  // Focusing the input can open history, so restore focus before selecting the item closes it.
+                  queryInputRef.current?.focus()
+                  selectHistory(item)
+                }}
+              />
             </ScrollArea>
           </div>
         ) : null}
