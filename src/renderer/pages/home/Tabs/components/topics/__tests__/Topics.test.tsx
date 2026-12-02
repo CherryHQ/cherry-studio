@@ -1434,13 +1434,10 @@ describe('Topics', () => {
   })
 
   it('pins from the trailing row button without selecting the topic', async () => {
-    const { getByText, setActiveTopic } = renderTopicList()
+    const { setActiveTopic } = renderTopicList()
+    const pinButton = screen.getByRole('button', { name: 'Pin Conversation Alpha topic' })
 
-    const alphaRow = getByText('Alpha topic').closest('[data-testid="topic-list-row"]')
-    const pinButton = alphaRow?.querySelector('[aria-label="Pin Conversation"]')
-    expect(pinButton ?? null).toBeInTheDocument()
-
-    fireEvent.click(pinButton as Element)
+    fireEvent.click(pinButton)
 
     await vi.waitFor(() =>
       expect(pinMutationMocks.createPin).toHaveBeenCalledWith({
@@ -1467,13 +1464,10 @@ describe('Topics', () => {
   })
 
   it('unpins from the trailing row button', async () => {
-    const { getByText } = renderTopicList()
+    renderTopicList()
+    const unpinButton = screen.getByRole('button', { name: 'Unpin Conversation Beta pinned' })
 
-    const betaRow = getByText('Beta pinned').closest('[data-testid="topic-list-row"]')
-    const unpinButton = betaRow?.querySelector('[aria-label="Unpin Conversation"]')
-    expect(unpinButton ?? null).toBeInTheDocument()
-
-    fireEvent.click(unpinButton as Element)
+    fireEvent.click(unpinButton)
 
     await vi.waitFor(() => expect(pinMutationMocks.deletePin).toHaveBeenCalledWith({ params: { id: 'pin-topic-b' } }))
   })
