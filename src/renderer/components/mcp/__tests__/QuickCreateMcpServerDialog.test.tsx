@@ -2,8 +2,6 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { McpServer } from '@shared/data/types/mcpServer'
-
 import QuickCreateMcpServerDialog from '../QuickCreateMcpServerDialog'
 
 vi.mock('react-i18next', async (importOriginal) => {
@@ -17,22 +15,11 @@ vi.mock('react-i18next', async (importOriginal) => {
   }
 })
 
-const existing = [{ id: '1', name: 'taken' }] as McpServer[]
-
 function setup(onCreate = vi.fn().mockResolvedValue(undefined)) {
   const onOpenChange = vi.fn()
-  const { rerender } = render(
-    <QuickCreateMcpServerDialog open onOpenChange={onOpenChange} existingServers={existing} onCreate={onCreate} />
-  )
+  const { rerender } = render(<QuickCreateMcpServerDialog open onOpenChange={onOpenChange} onCreate={onCreate} />)
   const setOpen = (open: boolean) =>
-    rerender(
-      <QuickCreateMcpServerDialog
-        open={open}
-        onOpenChange={onOpenChange}
-        existingServers={existing}
-        onCreate={onCreate}
-      />
-    )
+    rerender(<QuickCreateMcpServerDialog open={open} onOpenChange={onOpenChange} onCreate={onCreate} />)
 
   return { onCreate, onOpenChange, setOpen, user: userEvent.setup() }
 }
@@ -85,17 +72,6 @@ describe('QuickCreateMcpServerDialog', () => {
       })
     )
     expect(onOpenChange).toHaveBeenCalledWith(false)
-  })
-
-  it('rejects a duplicate name instead of creating', async () => {
-    const { onCreate, user } = setup()
-
-    await user.type(screen.getByLabelText('settings.mcp.name'), 'taken')
-    await user.type(screen.getByLabelText('settings.mcp.command'), 'npx')
-    await user.click(submit())
-
-    expect(await screen.findByText('settings.mcp.addServer.importFrom.nameExists')).toBeInTheDocument()
-    expect(onCreate).not.toHaveBeenCalled()
   })
 
   it('rejects a whitespace-only name with inline validation', async () => {

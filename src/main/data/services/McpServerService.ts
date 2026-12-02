@@ -257,16 +257,17 @@ export class McpServerService {
   }
 
   /**
-   * Find an MCP server by ID or name. Returns undefined if not found.
+   * Find an MCP server by ID or name. Returns undefined if not found, or if the
+   * name is shared by several servers (names are display labels, not unique).
    */
   findByIdOrName(idOrName: string): McpServer | undefined {
     const [row] = this.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, idOrName)).limit(1).all()
 
     if (row) return rowToMcpServer(row)
 
-    const [byName] = this.db.select().from(mcpServerTable).where(eq(mcpServerTable.name, idOrName)).limit(1).all()
+    const byName = this.db.select().from(mcpServerTable).where(eq(mcpServerTable.name, idOrName)).limit(2).all()
 
-    return byName ? rowToMcpServer(byName) : undefined
+    return byName.length === 1 ? rowToMcpServer(byName[0]) : undefined
   }
 
   /**

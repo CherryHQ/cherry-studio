@@ -85,15 +85,7 @@ const importJson = async (config: unknown) => {
   const onClose = vi.fn()
   const user = userEvent.setup()
 
-  render(
-    <AddMcpServerModal
-      visible
-      onClose={onClose}
-      onSuccess={onSuccess}
-      existingServers={[]}
-      initialImportMethod="json"
-    />
-  )
+  render(<AddMcpServerModal visible onClose={onClose} onSuccess={onSuccess} initialImportMethod="json" />)
 
   fireEvent.change(screen.getByRole('textbox', { name: 'server config' }), {
     target: { value: JSON.stringify(config) }
@@ -154,6 +146,21 @@ describe('AddMcpServerModal', () => {
       })
     ])
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('imports servers that share a display name as separate servers', async () => {
+    const { onSuccess } = await importJson({
+      mcpServers: {
+        'github-work': { name: 'github', command: 'npx', env: { GITHUB_TOKEN: 'work' } },
+        'github-personal': { name: 'github', command: 'npx', env: { GITHUB_TOKEN: 'personal' } }
+      }
+    })
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1))
+    expect(onSuccess).toHaveBeenCalledWith([
+      expect.objectContaining({ name: 'github', env: { GITHUB_TOKEN: 'work' } }),
+      expect.objectContaining({ name: 'github', env: { GITHUB_TOKEN: 'personal' } })
+    ])
   })
 
   it('leaves imported servers enabled once they connect', async () => {

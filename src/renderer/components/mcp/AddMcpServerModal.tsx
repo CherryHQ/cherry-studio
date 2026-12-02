@@ -46,7 +46,6 @@ interface AddMcpServerModalProps {
   visible: boolean
   onClose: () => void
   onSuccess: (servers: CreateMcpServerDto[]) => Promise<McpServer[]>
-  existingServers: McpServer[]
   initialImportMethod?: 'json' | 'dxt' | 'mcpb'
 }
 
@@ -99,7 +98,6 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
   visible,
   onClose,
   onSuccess,
-  existingServers,
   initialImportMethod = 'json'
 }) => {
   const { t } = useTranslation()
@@ -212,13 +210,6 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
 
           const { manifest, extractDir } = result.data
 
-          // Check for duplicate names
-          if (existingServers && existingServers.some((server) => server.name === manifest.name)) {
-            toast.error(t('settings.mcp.addServer.importFrom.nameExists', { name: manifest.name }))
-            setLoading(false)
-            return
-          }
-
           // Process args with variable substitution
           const processedArgs = manifest.server.mcp_config.args
             .map((arg) => {
@@ -296,22 +287,6 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
 
         if (error !== null) {
           form.setError('serverConfig', { type: 'manual', message: error })
-          setLoading(false)
-          return
-        }
-
-        const seenNames = new Set(existingServers.map((server) => server.name))
-        const duplicateServer = serversToAdd.find((server) => {
-          if (!server.name) return false
-          if (seenNames.has(server.name)) return true
-          seenNames.add(server.name)
-          return false
-        })
-        if (duplicateServer) {
-          form.setError('serverConfig', {
-            type: 'manual',
-            message: t('settings.mcp.addServer.importFrom.nameExists', { name: duplicateServer.name })
-          })
           setLoading(false)
           return
         }

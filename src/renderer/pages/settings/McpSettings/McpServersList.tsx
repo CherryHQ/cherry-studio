@@ -32,11 +32,7 @@ import EnvironmentDependencies from '@renderer/pages/settings/DependenciesSettin
 import { toast } from '@renderer/services/toast'
 import type { AppRouter } from '@renderer/types/router'
 import { matchKeywordsInString } from '@renderer/utils/match'
-import {
-  DuplicateMcpServerNameError,
-  isExportableMcpServer,
-  serializeMcpServersForExport
-} from '@renderer/utils/mcpTransfer'
+import { isExportableMcpServer, serializeMcpServersForExport } from '@renderer/utils/mcpTransfer'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { ProtocolMcpInstallRequest } from '@shared/data/types/mcpProtocolInstall'
 import type { McpServer } from '@shared/data/types/mcpServer'
@@ -258,12 +254,8 @@ const McpServersList: FC = () => {
       await window.api.file.save('mcp-servers.json', new TextEncoder().encode(content), {
         filters: [{ name: t('assistants.presets.import.file_filter'), extensions: ['json'] }]
       })
-    } catch (error) {
-      toast.error(
-        error instanceof DuplicateMcpServerNameError
-          ? t('settings.mcp.exportDuplicateName', { name: error.serverName })
-          : t('settings.mcp.exportFailed')
-      )
+    } catch {
+      toast.error(t('settings.mcp.exportFailed'))
     } finally {
       setExporting(false)
     }
@@ -390,7 +382,6 @@ const McpServersList: FC = () => {
       <QuickCreateMcpServerDialog
         open={isQuickCreateOpen}
         onOpenChange={setIsQuickCreateOpen}
-        existingServers={mcpServers}
         onCreate={handleQuickCreate}
       />
 
@@ -398,7 +389,6 @@ const McpServersList: FC = () => {
         visible={isAddModalVisible}
         onClose={() => setIsAddModalVisible(false)}
         onSuccess={handleAddServerSuccess}
-        existingServers={mcpServers} // 傳遞現有的伺服器列表
         initialImportMethod={modalType}
       />
 
