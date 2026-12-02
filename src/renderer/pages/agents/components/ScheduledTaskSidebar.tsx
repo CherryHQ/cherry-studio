@@ -137,15 +137,6 @@ function TaskRow({
               {t('agent.tasks.guard.approve')}
             </DropdownMenuItem>
           )}
-          {task.status === 'completed' &&
-            guardCommand !== null && (
-              // A one-shot can fire before its command guard is approved and complete as a skip; keep the
-              // rerun reachable from this menu so approving and rerunning happen on the same page.
-              <DropdownMenuItem disabled={busy} onSelect={() => void perform(() => runTask(task.agentId, task.id))}>
-                <Play />
-                {t('scheduledTasks.runNow')}
-              </DropdownMenuItem>
-            )}
           {task.status !== 'completed' && (
             <>
               <DropdownMenuGroup>

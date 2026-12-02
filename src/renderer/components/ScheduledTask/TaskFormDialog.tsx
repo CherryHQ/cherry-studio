@@ -518,7 +518,8 @@ const TaskGuardField: FC<{
           value={value}
           disabled={disabled}
           aria-label={t('agent.tasks.guard.label')}
-          aria-invalid={invalid || undefined}
+          // Textarea.Input derives aria-invalid from hasError and overrides a passed aria-invalid.
+          hasError={invalid}
           placeholder={t('agent.tasks.guard.placeholder.command')}
           onValueChange={onValueChange}
         />

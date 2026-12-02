@@ -240,28 +240,3 @@ it('requires exact command confirmation before approving a pending guard', async
     })
   )
 })
-
-it('keeps Run now reachable for a completed one-shot whose command guard is still pending approval', async () => {
-  const guarded = {
-    ...task,
-    status: 'completed' as const,
-    guard: { type: 'command' as const, command: 'test -f /tmp/ready' },
-    guardApproval: null
-  }
-  request.mockResolvedValue(undefined)
-  render(
-    <ScheduledTaskGroup
-      status="completed"
-      source={source({ tasks: [guarded] })}
-      agents={new Map()}
-      onSelect={vi.fn()}
-    />
-  )
-  await userEvent.click(screen.getByRole('button', { name: 'More Daily report' }))
-  expect(screen.getByRole('menuitem', { name: en['agent.tasks.guard.approve'] })).toBeVisible()
-  await userEvent.click(screen.getByRole('menuitem', { name: 'Run now' }))
-  await waitFor(() => expect(request).toHaveBeenCalledWith('ai.agent.task.run', { agentId: 'agent', taskId: 'task' }))
-  for (const name of ['Continue', 'Pause', 'Edit']) {
-    expect(screen.queryByRole('menuitem', { name })).not.toBeInTheDocument()
-  }
-})
