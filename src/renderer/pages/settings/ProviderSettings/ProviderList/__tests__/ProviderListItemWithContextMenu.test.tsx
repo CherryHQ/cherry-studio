@@ -24,63 +24,64 @@ vi.mock('@renderer/components/command', () => ({
       </div>
     </div>
   ),
-  CommandPopupMenu: ({ extraItems }: { extraItems: Array<{ id: string; label: string }> }) => (
-    <div role="group" aria-label="More actions">
-      {extraItems.map((item) => (
-        <button key={item.id} type="button">
-          {item.label}
-        </button>
-      ))}
-    </div>
-  )
-}))
-vi.mock('../../components/ProviderListItem', () => ({
-  default: ({
-    provider,
-    renderMenuButton
+  CommandPopupMenu: ({
+    children,
+    extraItems
   }: {
-    provider: Provider
-    renderMenuButton: (button: ReactNode) => ReactNode
+    children: ReactNode
+    extraItems: Array<{ id: string; label: string }>
   }) => (
-    <div>
-      {provider.name}
-      {renderMenuButton(null)}
-    </div>
+    <>
+      {children}
+      <div role="group" aria-label="More actions">
+        {extraItems.map((item) => (
+          <button key={item.id} type="button">
+            {item.label}
+          </button>
+        ))}
+      </div>
+    </>
   )
 }))
+vi.mock('@renderer/pages/settings/ProviderSettings/components/ProviderAvatar', () => ({ ProviderAvatar: () => null }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
 import ProviderListItemWithContextMenu from '../ProviderListItemWithContextMenu'
+
+function renderRow(showManagementActions: boolean, onDuplicate?: () => void) {
+  const provider = {
+    id: 'provider-1',
+    name: 'Provider One',
+    apiKeys: [],
+    authType: 'api-key',
+    isEnabled: true,
+    reportsActualCost: false,
+    settings: {}
+  } as Provider
+
+  render(
+    <ProviderListItemWithContextMenu
+      provider={provider}
+      selected={false}
+      contextOpen={false}
+      onContextOpenChange={vi.fn()}
+      onSelect={vi.fn()}
+      onEdit={vi.fn()}
+      onDelete={vi.fn()}
+      onDuplicate={onDuplicate}
+      showManagementActions={showManagementActions}
+      listState={{ dragging: false }}
+      onSetListItemRef={vi.fn()}
+    />
+  )
+}
 
 describe('ProviderListItemWithContextMenu', () => {
   it.each([true, false])(
     'offers the available provider actions in both menus (management: %s)',
     (showManagementActions) => {
-      const provider = {
-        id: 'provider-1',
-        name: 'Provider One',
-        apiKeys: [],
-        authType: 'api-key',
-        isEnabled: true,
-        reportsActualCost: false,
-        settings: {}
-      } as Provider
-
-      render(
-        <ProviderListItemWithContextMenu
-          provider={provider}
-          selected={false}
-          contextOpen={false}
-          onContextOpenChange={vi.fn()}
-          onSelect={vi.fn()}
-          onEdit={vi.fn()}
-          onDelete={vi.fn()}
-          onDuplicate={vi.fn()}
-          showManagementActions={showManagementActions}
-          listState={{ dragging: false }}
-          onSetListItemRef={vi.fn()}
-        />
-      )
+      renderRow(showManagementActions, vi.fn())
+      expect(screen.getByTestId('provider-list-menu-provider-1')).toBeInTheDocument()
 
       for (const name of ['Context actions', 'More actions']) {
         const menu = within(screen.getByRole('group', { name }))
@@ -92,4 +93,11 @@ describe('ProviderListItemWithContextMenu', () => {
       }
     }
   )
+
+  it('hides the menu button when the provider row has no actions', () => {
+    renderRow(false)
+
+    expect(screen.getByTestId('provider-list-item-provider-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('provider-list-menu-provider-1')).not.toBeInTheDocument()
+  })
 })

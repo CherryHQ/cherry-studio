@@ -84,7 +84,7 @@ export default function ProviderListItemWithContextMenu({
           selected={selected}
           dragging={listState.dragging}
           onClick={onSelect}
-          onOpenMenu={() => onContextOpenChange(true)}
+          onOpenMenu={menuItems.length > 0 ? () => onContextOpenChange(true) : undefined}
           renderMenuButton={(button) => (
             <CommandPopupMenu
               location="webcontents.context"
