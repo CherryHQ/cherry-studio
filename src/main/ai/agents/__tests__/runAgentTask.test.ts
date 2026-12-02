@@ -230,13 +230,14 @@ function makeSchedule(
     timeoutMinutes: 2,
     workspace: { type: 'user', workspaceId: 'ws-1' },
     reuseRevision: 0
-  }
+  },
+  trigger: Record<string, unknown> = { kind: 'interval', ms: 60_000 }
 ) {
   return {
     id: 's1',
     type: 'agent.task',
     name,
-    trigger: { kind: 'interval', ms: 60_000 },
+    trigger,
     // The live template the workspace-deleted pause guard checks against —
     // mirrors the enqueue-time input of makeCtx.
     jobInputTemplate,
@@ -332,10 +333,9 @@ describe('runAgentTask', () => {
 
     it('tells the user to recreate a one-time task that fired before approval', async () => {
       vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
-      vi.mocked(jobScheduleService.getById).mockReturnValueOnce({
-        ...makeSchedule('task', {}, taskTemplate),
-        trigger: { kind: 'once', at: 1_000 }
-      } as ReturnType<typeof makeSchedule>)
+      vi.mocked(jobScheduleService.getById).mockReturnValueOnce(
+        makeSchedule('task', {}, taskTemplate, { kind: 'once', at: 1_000 })
+      )
       vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent({}))
       const out = await runAgentTask(
         makeCtx({ input: { prompt: 'do work', guard: { type: 'command', command: passingCommand } } })
