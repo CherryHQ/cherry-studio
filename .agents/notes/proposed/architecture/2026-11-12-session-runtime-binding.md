@@ -21,7 +21,7 @@ Do not add a `runtime_type` column to `agent_session`. Existing `agent_session_c
 - If the selected branch has an attached live context (`pi-durable`, `claude-code`, or `local`), route through that backend's kind.
 - If the branch has no attached context (or only a retired `pi` backend), fall back to the Agent's `type`.
 
-Apply this rule consistently across dispatch (`AgentChatContextProvider`), runtime connection/commands/goals/slash commands (`AgentSessionRuntimeService`), fork and edit-and-resend (`AgentSessionForkOperations`), skill command expansion (`skillCommands`), and diagnostic transcripts (`doctorIncident`). Keep optimistic concurrency checks comparing against the Agent row's own `type` separately from execution routing.
+Apply this rule consistently across dispatch (`AgentChatContextProvider`), runtime connection/commands/goals/slash commands (`AgentSessionRuntimeService`), fork and edit-and-resend (`AgentSessionForkOperations`), skill command expansion (`skillCommands`), and diagnostic transcripts (`doctorIncident`). Expose the derived live branch runtime as an optional read-model field (`AgentSessionEntity.runtimeType`, no database column) from `AgentSessionService` so renderer runtime gating (Claude Code binary checks, model filtering, slash command defaults) prefers the branch runtime over `agent.type`. Keep optimistic concurrency checks comparing against the Agent row's own `type` separately from execution routing.
 
 ### 2. Migrate legacy `pi` (and retired `dsh`) to `pi-durable`
 
@@ -37,7 +37,7 @@ Keep `{ version: 1, kind: 'pi' }` in `AgentRuntimeLocator` and `AgentSessionCont
 
 ### 3. Remove `packages/agent-runtime-pi`, `src/main/ai/runtime/pi`, and dead UI
 
-- Move shared Pi helpers used by `pi-durable` (`PiChildTasks`, `PiMessageMetadata`, `PiTurnUsage`, `gatewayModelBinding`, `piBehaviorHost`, `piConnectionSignature`, `piCommandCatalog`, `piMcpExtension`, `piPrompt`, `piSdk`, `piShell`, `piShellTimeout`, `piApprovalFacts`, `piSubagentModelMatch`, `piToolCallForm`, `replayHistory`, `childTaskStatus`) into `src/main/ai/runtime/piDurable/`.
+- Move shared Pi helpers used by `pi-durable` (`PiChildTasks`, `PiMessageMetadata`, `PiTurnUsage`, `gatewayModelBinding`, `legacyToolPolicy`, `piBehaviorHost`, `piConnectionSignature`, `piCommandCatalog`, `piMcpExtension`, `piPrompt`, `piSdk`, `piShell`, `piShellTimeout`, `piApprovalFacts`, `piSubagentModelMatch`, `piToolCallForm`, `replayHistory`, `childTaskStatus`) into `src/main/ai/runtime/piDurable/`, preserving fail-closed `legacy-dsh:` MCP disabled-tool resolution.
 - Move `piBuiltinCommands` and `piCommandCatalog` into `@cherrystudio/agent-runtime-pi-durable` (exposing `./commands`).
 - Delete `packages/agent-runtime-pi`, the legacy non-durable `pi` runtime driver/connection/fork/import/migration modules, `'pi'` from `AGENT_TYPES`, and the unused `AgentRuntimeOption.tsx` component.
 - Retain `claude-code` (`cherry-doctor` and existing Claude Code / Claude subscription workflows) and `local` CLI runtimes.

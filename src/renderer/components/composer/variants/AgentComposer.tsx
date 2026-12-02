@@ -90,7 +90,7 @@ import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY, type ComposerFollowupQueueItem 
 import { getLocalAgentProtocol, getLocalSessionPermission } from '@shared/ai/localAgent'
 import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
-import type { AgentEntity } from '@shared/data/types/agent'
+import type { AgentEntity, AgentType } from '@shared/data/types/agent'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { CherryMessagePart, CherryUIMessage, FileUIPart } from '@shared/data/types/message'
 import type { Model, ServiceTierSelection } from '@shared/data/types/model'
@@ -193,6 +193,7 @@ const createSkillQuickPanelItems = (
 }
 
 type AgentComposerSessionSnapshot = {
+  runtimeType?: AgentType
   workspace?: AgentConversationWorkspace | null
   workspaceId?: string | null
 }
@@ -288,6 +289,7 @@ const AgentComposerRoot = ({
 }: AgentComposerRootProps) => {
   const session = sessionOverride
   const agent = resolvedAgent
+  const effectiveRuntimeType = session?.runtimeType ?? agent?.type
   const sessionModel = resolvedModel
   const actionsRef = useRef<ProviderActionHandlers>({ ...emptyActions })
   // The seed sticks to its session so clearing `launchOptions` on send does not re-key the
@@ -402,8 +404,8 @@ const AgentComposerRoot = ({
   const { t } = useTranslation()
   const sessionSlashCommands = useMemo(() => {
     const builtins =
-      agent &&
-      AGENT_RUNTIME_CAPABILITIES[agent.type].slashCommands.map((command) => ({
+      effectiveRuntimeType &&
+      AGENT_RUNTIME_CAPABILITIES[effectiveRuntimeType].slashCommands.map((command) => ({
         ...command,
         builtin: true
       }))
@@ -439,19 +441,19 @@ const AgentComposerRoot = ({
         builtin: true
       }
     ]
-  }, [agent, commands, compact, t])
+  }, [commands, compact, effectiveRuntimeType, t])
   const sessionData = useMemo(() => {
-    if (!session || !agent) return undefined
+    if (!session || !agent || !effectiveRuntimeType) return undefined
     const accessiblePaths = toAccessiblePaths(session.workspace?.type === 'user' ? session.workspace.path : undefined)
     return {
       agentId,
       sessionId,
-      agentType: agent.type,
+      agentType: effectiveRuntimeType,
       accessiblePaths,
       slashCommands: sessionSlashCommands,
       knowledgeBaseIds: agent.knowledgeBaseIds ?? []
     }
-  }, [session, agent, agentId, sessionId, sessionSlashCommands])
+  }, [session, agent, effectiveRuntimeType, agentId, sessionId, sessionSlashCommands])
 
   const initialState = useMemo(
     () => ({
@@ -478,6 +480,7 @@ const AgentComposerRoot = ({
       <AgentComposerInner
         key={scopedComposerInstanceKey}
         agent={agent}
+        runtimeType={effectiveRuntimeType}
         model={sessionModel}
         modelPending={!resolvedModel && sendDisabled}
         agentId={agentId}
@@ -532,6 +535,7 @@ interface QueuedEditOwnership {
 
 interface InnerProps {
   agent?: AgentEntity
+  runtimeType?: AgentType
   model?: Model
   modelPending?: boolean
   agentId: string
@@ -626,6 +630,7 @@ type ComposerSurfaceProps = React.ComponentProps<typeof ComposerSurface>
 
 const AgentComposerInner = ({
   agent,
+  runtimeType,
   model,
   modelPending,
   agentId,
@@ -700,10 +705,11 @@ const AgentComposerInner = ({
   } = useComposerToolbarPinnedTools('agent.input.toolbar.pinned_tools')
   const { t } = useTranslation()
   const knowledgeBaseRetrievalLabel = t('chat.input.knowledge_base_retrieval_label')
-  const agentModelFilter = useAgentModelFilter(agent?.type)
-  const isModelUnavailable = Boolean(agent) && agent?.type !== 'local' && !model && !modelPending
+  const effectiveRuntimeType = runtimeType ?? agent?.type
+  const agentModelFilter = useAgentModelFilter(effectiveRuntimeType)
+  const isModelUnavailable = Boolean(agent) && effectiveRuntimeType !== 'local' && !model && !modelPending
   const missingModelMessage =
-    agent?.type === 'local' && !agent.localRuntime?.enabled
+    effectiveRuntimeType === 'local' && !agent?.localRuntime?.enabled
       ? t('local_agents.disabled')
       : isModelUnavailable
         ? t('code.model_required')
@@ -715,8 +721,11 @@ const AgentComposerInner = ({
   )
   const currentTabId = useCurrentTabId()
   const isActiveTab = useIsActiveTab()
-  const localRuntime = agent?.type === 'local' ? agent.localRuntime : undefined
-  const localView = useLocalAgentSessionInfo(sessionId, agent?.type === 'local' && (!currentTabId || isActiveTab))
+  const localRuntime = effectiveRuntimeType === 'local' ? agent?.localRuntime : undefined
+  const localView = useLocalAgentSessionInfo(
+    sessionId,
+    effectiveRuntimeType === 'local' && (!currentTabId || isActiveTab)
+  )
   const localInfo = localView?.info ?? null
   const localPresetId = localView?.providerId ? localView.presetId : localRuntime?.presetId
   const configuredReasoningEffort = agent?.configuration?.reasoning_effort ?? 'default'
@@ -765,7 +774,7 @@ const AgentComposerInner = ({
   const activeServiceTierOverride = serviceTierOverride?.agentId === agent?.id ? serviceTierOverride : null
   const serviceTier = activeServiceTierOverride?.value ?? canonicalServiceTier
   const [fastMode, setFastMode] = useState(false)
-  const capabilities = agent ? AGENT_RUNTIME_CAPABILITIES[agent.type] : undefined
+  const capabilities = effectiveRuntimeType ? AGENT_RUNTIME_CAPABILITIES[effectiveRuntimeType] : undefined
   const supportsCherrySkills = capabilities?.skills !== false
   const supportsCherryMcp = capabilities?.mcp !== false
   const supportsKnowledgeBases = capabilities?.knowledgeBases !== false

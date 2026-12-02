@@ -14,6 +14,21 @@ const agentComposerPropsMock = vi.hoisted(() => ({
 }))
 const rightPanelPresentationMock = vi.hoisted(() => ({ maximized: false }))
 const previewInputFileInRightPaneMock = vi.hoisted(() => vi.fn())
+const claudeBinaryMock = vi.hoisted(() =>
+  vi.fn((needed: boolean) => ({
+    blocked: needed,
+    status: { state: 'downloading' as const, progress: 0 },
+    retry: vi.fn()
+  }))
+)
+
+vi.mock('../useClaudeCodeBinary', () => ({
+  useClaudeCodeBinary: (needed: boolean) => claudeBinaryMock(needed)
+}))
+
+vi.mock('../ClaudeCodeDownloadStatus', () => ({
+  ClaudeCodeDownloadStatus: () => <div data-testid="claude-code-download-status" />
+}))
 
 vi.mock('@renderer/components/chat/panes/Shell', () => ({
   useRightPanelPresentationMaximized: () => rightPanelPresentationMock.maximized
@@ -69,6 +84,7 @@ describe('AgentComposerSlot', () => {
   beforeEach(() => {
     agentComposerPropsMock.last = undefined
     rightPanelPresentationMock.maximized = false
+    claudeBinaryMock.mockClear()
   })
 
   it('lets an unlinked session select an active agent', async () => {
@@ -114,5 +130,47 @@ describe('AgentComposerSlot', () => {
       await agentComposerPropsMock.last.launchOptions.editing.onCancel()
     })
     expect(agentComposerPropsMock.last.launchOptions).toEqual(original)
+  })
+
+  it('uses session.runtimeType over activeAgent.type for the Claude Code binary gate', () => {
+    const durableBranchSession = {
+      id: 'session-durable',
+      agentId: 'agent-claude',
+      runtimeType: 'pi-durable'
+    } as AgentSessionEntity
+    const claudeAgent = { id: 'agent-claude', type: 'claude-code' } as any
+    const { rerender } = render(
+      <AgentComposerSlot
+        {...baseProps}
+        agentId={claudeAgent.id}
+        activeAgent={claudeAgent}
+        session={durableBranchSession}
+        sessionId={durableBranchSession.id}
+        sendDisabled={false}
+      />
+    )
+
+    expect(screen.queryByTestId('claude-code-download-status')).toBeNull()
+    expect(agentComposerPropsMock.last.sendDisabled).toBe(false)
+
+    const claudeBranchSession = {
+      id: 'session-claude',
+      agentId: 'agent-durable',
+      runtimeType: 'claude-code'
+    } as AgentSessionEntity
+    const durableAgent = { id: 'agent-durable', type: 'pi-durable' } as any
+    rerender(
+      <AgentComposerSlot
+        {...baseProps}
+        agentId={durableAgent.id}
+        activeAgent={durableAgent}
+        session={claudeBranchSession}
+        sessionId={claudeBranchSession.id}
+        sendDisabled={false}
+      />
+    )
+
+    expect(screen.getByTestId('claude-code-download-status')).toBeTruthy()
+    expect(agentComposerPropsMock.last.sendDisabled).toBe(true)
   })
 })

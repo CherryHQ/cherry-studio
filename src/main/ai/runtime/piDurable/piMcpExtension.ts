@@ -9,6 +9,7 @@ import { CHERRY_MCP_SERVER, toCherryBuiltinRuntimeName } from '@main/ai/toolAppr
 import { KB_LIST_TOOL_NAME, KB_READ_TOOL_NAME, KB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import { buildFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 
+import { legacyDisabledToolId } from './legacyToolPolicy'
 import type { loadPiSdk } from './piSdk'
 
 /** Match Pi's native MCP identifiers for policy and stored disabled-tool lookups. */
@@ -30,6 +31,8 @@ export function isPiToolDisabled(
   return (
     disabledTools.has(buildFunctionCallToolName(tool.serverName, tool.name)) ||
     disabledTools.has(`mcp__${serverId}__${tool.name}`) ||
+    disabledTools.has(legacyDisabledToolId(serverId, tool.name)) ||
+    disabledTools.has(legacyDisabledToolId(tool.serverName, tool.name)) ||
     (serverId === CHERRY_MCP_SERVER.CHERRY_TOOLS &&
       (tool.name === KB_LIST_TOOL_NAME || tool.name === KB_READ_TOOL_NAME) &&
       disabledTools.has(toCherryBuiltinRuntimeName(KB_SEARCH_TOOL_NAME)))

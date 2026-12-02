@@ -337,7 +337,7 @@ export class AgentSessionDeliveryService extends BaseService {
             id: validated.agentId,
             updatedAt: validated.agentUpdatedAt,
             model: validated.agentDefaultModel,
-            type: validated.agentType
+            type: validated.agentRecordType
           })
           const claimed = agentSessionMessageService.claimSessionDeliveryTx(
             tx,

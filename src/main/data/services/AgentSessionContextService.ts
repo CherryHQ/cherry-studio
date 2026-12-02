@@ -21,7 +21,7 @@ import {
 import type { DbOrTx } from '@data/db/types'
 import type { AgentType } from '@shared/data/types/agent'
 
-import { ensureAgentSessionRootTx, getAgentSessionHead } from './agentSessionMessageTree'
+import { ensureAgentSessionRootTx, getAgentSessionHead, readLiveBranchRuntimeTx } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
 
 const locatorSchema = z.discriminatedUnion('kind', [
@@ -362,9 +362,7 @@ class AgentSessionContextService {
 
   /** Prefer a live branch context's backend kind; fall back to the Agent's type when absent or retired. */
   resolveRuntimeTypeTx(tx: DbOrTx, sessionId: string, fallbackType: AgentType, messageId?: string | null): AgentType {
-    const target = messageId ?? getAgentSessionHead(tx, sessionId)
-    const kind = target ? this.branchKindTx(tx, sessionId, target) : undefined
-    return kind && kind !== 'pi' ? kind : fallbackType
+    return readLiveBranchRuntimeTx(tx, sessionId, messageId ?? undefined) ?? fallbackType
   }
 
   resolveRuntimeType(sessionId: string, fallbackType: AgentType, messageId?: string | null): AgentType {

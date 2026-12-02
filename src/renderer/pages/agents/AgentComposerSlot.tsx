@@ -72,7 +72,8 @@ function AgentComposerSlot({
   steerWhileBusy,
   providerQuotaExhausted
 }: AgentComposerSlotProps) {
-  const binary = useClaudeCodeBinary(activeAgent?.type === 'claude-code')
+  const effectiveRuntimeType = session.runtimeType ?? activeAgent?.type
+  const binary = useClaudeCodeBinary(effectiveRuntimeType === 'claude-code')
   const compactWhenSingleLine = useRightPanelPresentationMaximized()
   const rightPaneActions = useOptionalAgentRightPaneActions()
   const { t } = useTranslation()

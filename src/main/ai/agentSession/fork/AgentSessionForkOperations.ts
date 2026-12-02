@@ -495,6 +495,12 @@ function groupNativeHistory(
   for (const row of rows) {
     const anchor = RuntimeForkAnchorSchema.safeParse(row.data.runtimeAnchor)
     if (!anchor.success) continue
+    // Retired Pi/DSH checkpoints precede Durable continuation via referenceHistory; keep as product history only.
+    if (
+      driver?.type === 'pi-durable' &&
+      (anchor.data.checkpoint.runtime === 'pi' || anchor.data.checkpoint.runtime === 'dsh')
+    )
+      continue
     const matches = contexts.filter(
       (context) =>
         context.nativeThreadId &&
@@ -558,19 +564,25 @@ function cloneMessages(
   remapNativeHistory(messages, prepared)
   const nativeIds = new Map(prepared.map(({ group, result }) => [group.context.nativeThreadId, result.resumeToken]))
   const copiedIds = new Set(nativeIds.values())
+  const preparedRowIds = new Set(prepared.flatMap(({ group }) => group.rows.map((row) => row.id)))
   return messages.map((row) => {
     const data = row.data
     const nativeId = data.nativeSessionId && nativeIds.get(data.nativeSessionId)
     if (nativeId) data.nativeSessionId = nativeId
     else delete data.nativeSessionId
-    if (row.runtimeResumeToken && !copiedIds.has(row.runtimeResumeToken)) row.runtimeResumeToken = null
     const anchor = RuntimeForkAnchorSchema.safeParse(data.runtimeAnchor)
     if (anchor.success) {
-      data.runtimeAnchor = {
-        ...anchor.data,
-        excludedMessageIds: anchor.data.excludedMessageIds?.flatMap((id) => (ids.has(id) ? [ids.get(id)!] : []))
+      if (preparedRowIds.has(row.id)) {
+        data.runtimeAnchor = {
+          ...anchor.data,
+          excludedMessageIds: anchor.data.excludedMessageIds?.flatMap((id) => (ids.has(id) ? [ids.get(id)!] : []))
+        }
+      } else {
+        delete data.runtimeAnchor
+        row.runtimeResumeToken = null
       }
     }
+    if (row.runtimeResumeToken && !copiedIds.has(row.runtimeResumeToken)) row.runtimeResumeToken = null
     // Task events are live execution registries, not conversation content.
     const retained = (data.parts ?? []).flatMap((part, index) =>
       part.type === 'data-agent-task-event' || part.type === 'data-agent-session-fork' ? [] : [index]

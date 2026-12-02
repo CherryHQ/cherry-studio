@@ -45,6 +45,11 @@ vi.mock('@main/ai/messages/readConversation', () => ({
 vi.mock('@data/services/AgentSessionService', () => ({
   agentSessionService: { getById: (id: string) => ({ id, agentId: 'agent-1', workspace: { type: 'system' } }) }
 }))
+vi.mock('@data/services/AgentSessionContextService', () => ({
+  agentSessionContextService: {
+    resolveRuntimeType: (_sessionId: string, fallbackType: string) => fallbackType
+  }
+}))
 vi.mock('@data/services/AgentService', () => ({
   agentService: { getAgent: (id: string) => ({ id, type: mocks.agentType }) }
 }))

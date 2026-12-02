@@ -21,7 +21,7 @@ Status: proposed
 - 若所选分支存在已挂载的存活上下文（`pi-durable`、`claude-code` 或 `local`），按该后端的 `kind` 路由。
 - 若分支无挂载上下文（或仅残留已退场的 `pi` 后端），回退到所属 Agent 的 `type`。
 
-在发送（`AgentChatContextProvider`）、运行时连接/命令/目标/斜杠命令（`AgentSessionRuntimeService`）、fork 与编辑重发（`AgentSessionForkOperations`）、技能命令展开（`skillCommands`）以及诊断日志读取（`doctorIncident`）中统一采用该规则。乐观并发校验仍独立比对 Agent 记录自身的 `type`，不与执行路由混用。
+在发送（`AgentChatContextProvider`）、运行时连接/命令/目标/斜杠命令（`AgentSessionRuntimeService`）、fork 与编辑重发（`AgentSessionForkOperations`）、技能命令展开（`skillCommands`）以及诊断日志读取（`doctorIncident`）中统一采用该规则。同时在 `AgentSessionService` 的读模型中派生可选字段 `AgentSessionEntity.runtimeType`（不新增数据库列），使渲染层的运行时判断（Claude Code 二进制门控、模型过滤、默认斜杠命令）优先遵循分支运行时而非 `agent.type`。乐观并发校验仍独立比对 Agent 记录自身的 `type`，不与执行路由混用。
 
 ### 2. 将旧版 `pi`（及退场 `dsh`）迁移至 `pi-durable`
 
@@ -37,7 +37,7 @@ Status: proposed
 
 ### 3. 移除 `packages/agent-runtime-pi`、`src/main/ai/runtime/pi` 与死 UI
 
-- 将 `pi-durable` 复用的共享 Pi 辅助模块（`PiChildTasks`、`PiMessageMetadata`、`PiTurnUsage`、`gatewayModelBinding`、`piBehaviorHost`、`piConnectionSignature`、`piCommandCatalog`、`piMcpExtension`、`piPrompt`、`piSdk`、`piShell`、`piShellTimeout`、`piApprovalFacts`、`piSubagentModelMatch`、`piToolCallForm`、`replayHistory`、`childTaskStatus`）迁入 `src/main/ai/runtime/piDurable/`。
+- 将 `pi-durable` 复用的共享 Pi 辅助模块（`PiChildTasks`、`PiMessageMetadata`、`PiTurnUsage`、`gatewayModelBinding`、`legacyToolPolicy`、`piBehaviorHost`、`piConnectionSignature`、`piCommandCatalog`、`piMcpExtension`、`piPrompt`、`piSdk`、`piShell`、`piShellTimeout`、`piApprovalFacts`、`piSubagentModelMatch`、`piToolCallForm`、`replayHistory`、`childTaskStatus`）迁入 `src/main/ai/runtime/piDurable/`，保留对 `legacy-dsh:` 禁用 MCP 工具的失败关闭校验。
 - 将 `piBuiltinCommands` 与 `piCommandCatalog` 迁入 `@cherrystudio/agent-runtime-pi-durable`（导出 `./commands`）。
 - 删除 `packages/agent-runtime-pi`、旧版非 Durable 的 `pi` driver/connection/fork/import/migration 模块、移除 `AGENT_TYPES` 中的 `'pi'`，并删除已无生产引用方的 `AgentRuntimeOption.tsx`。
 - 保留 `claude-code`（供 `cherry-doctor` 及现有 Claude Code / Claude 订阅链路使用）与 `local` CLI 运行时。

@@ -69,7 +69,7 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
   const runtime = useAgentChatRuntimeState({
     sessionId,
     modelId: model?.id,
-    agentType: agent?.type,
+    agentType: session?.runtimeType ?? agent?.type,
     sessionMessagesEnabled: Boolean(session),
     sessionHistoryFetchOnMount: true,
     reservedMessages: NO_RESERVED_MESSAGES

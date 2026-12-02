@@ -15,6 +15,7 @@ import { jobTable } from '@data/db/schemas/job'
 import { pinTable } from '@data/db/schemas/pin'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
@@ -1368,7 +1369,7 @@ describe('AgentSessionService', () => {
     // the override atomically so the new agent's default applies.
     await dbh.db.insert(agentTable).values({
       id: 'agent-pi-reassigned',
-      type: 'pi',
+      type: 'pi-durable',
       name: 'Pi Reassigned Agent',
       instructions: '',
       orderKey: 'z1'
@@ -1398,87 +1399,116 @@ describe('AgentSessionService', () => {
     expect(updated.model).toBeNull()
   })
 
-  it.each(['pi', 'pi-durable'] as const)(
-    'clears an orphan session override that the new %s agent cannot serve',
-    async (runtimeType) => {
-      // The previous agent was permanently deleted: SQLite nulled the session's
-      // agentId, so the cross-runtime comparison has no previous type to read.
-      // Reassigning the orphan to a Pi agent must still clear an override Pi
-      // cannot serve — a non-chat (embedding) model is not gateway-routable.
-      await dbh.db.insert(agentTable).values({
-        id: 'agent-pi-orphan-target',
-        type: runtimeType,
-        name: 'Pi Orphan Target',
-        instructions: '',
-        orderKey: 'z3'
+  it('clears an orphan session override that the new pi-durable agent cannot serve', async () => {
+    // The previous agent was permanently deleted: SQLite nulled the session's
+    // agentId, so the cross-runtime comparison has no previous type to read.
+    // Reassigning the orphan to a Pi agent must still clear an override Pi
+    // cannot serve — a non-chat (embedding) model is not gateway-routable.
+    await dbh.db.insert(agentTable).values({
+      id: 'agent-pi-orphan-target',
+      type: 'pi-durable',
+      name: 'Pi Orphan Target',
+      instructions: '',
+      orderKey: 'z3'
+    })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'anthropic', name: 'anthropic', orderKey: 'p0' })
+      .onConflictDoNothing()
+    await dbh.db
+      .insert(userModelTable)
+      .values({
+        id: 'anthropic::claude-embed-1',
+        providerId: 'anthropic',
+        modelId: 'claude-embed-1',
+        name: 'claude-embed-1',
+        capabilities: ['embedding'],
+        supportsStreaming: false,
+        orderKey: 'm1'
       })
-      await dbh.db
-        .insert(userProviderTable)
-        .values({ providerId: 'anthropic', name: 'anthropic', orderKey: 'p0' })
-        .onConflictDoNothing()
-      await dbh.db
-        .insert(userModelTable)
-        .values({
-          id: 'anthropic::claude-embed-1',
-          providerId: 'anthropic',
-          modelId: 'claude-embed-1',
-          name: 'claude-embed-1',
-          capabilities: ['embedding'],
-          supportsStreaming: false,
-          orderKey: 'm1'
-        })
-        .onConflictDoNothing()
-      const session = await createSession('Orphaned unservable override')
-      agentSessionService.update(session.id, { model: 'anthropic::claude-embed-1' })
-      await dbh.db.delete(agentTable).where(eq(agentTable.id, 'agent-session-test'))
-      await dbh.db.update(agentSessionTable).set({ agentId: null }).where(eq(agentSessionTable.id, session.id))
+      .onConflictDoNothing()
+    const session = await createSession('Orphaned unservable override')
+    agentSessionService.update(session.id, { model: 'anthropic::claude-embed-1' })
+    await dbh.db.delete(agentTable).where(eq(agentTable.id, 'agent-session-test'))
+    await dbh.db.update(agentSessionTable).set({ agentId: null }).where(eq(agentSessionTable.id, session.id))
 
-      const updated = agentSessionService.update(session.id, { agentId: 'agent-pi-orphan-target' })
+    const updated = agentSessionService.update(session.id, { agentId: 'agent-pi-orphan-target' })
 
-      expect(updated.agentId).toBe('agent-pi-orphan-target')
-      expect(updated.model).toBeNull()
-    }
-  )
+    expect(updated.agentId).toBe('agent-pi-orphan-target')
+    expect(updated.model).toBeNull()
+  })
 
-  it.each(['pi', 'pi-durable'] as const)(
-    'keeps an orphan session override that the new %s agent can serve',
-    async (runtimeType) => {
-      // Same orphan recovery, but the inherited override is an ordinary
-      // gateway-routable model: validation clears only what Pi cannot serve.
-      await dbh.db.insert(agentTable).values({
-        id: 'agent-pi-orphan-serve',
-        type: runtimeType,
-        name: 'Pi Orphan Serve',
-        instructions: '',
-        orderKey: 'z4'
+  it('keeps an orphan session override that the new pi-durable agent can serve', async () => {
+    // Same orphan recovery, but the inherited override is an ordinary
+    // gateway-routable model: validation clears only what Pi cannot serve.
+    await dbh.db.insert(agentTable).values({
+      id: 'agent-pi-orphan-serve',
+      type: 'pi-durable',
+      name: 'Pi Orphan Serve',
+      instructions: '',
+      orderKey: 'z4'
+    })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'anthropic', name: 'anthropic', orderKey: 'p0' })
+      .onConflictDoNothing()
+    await dbh.db
+      .insert(userModelTable)
+      .values({
+        id: 'anthropic::claude-sonnet-4-5',
+        providerId: 'anthropic',
+        modelId: 'claude-sonnet-4-5',
+        name: 'claude-sonnet-4-5',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'm0'
       })
-      await dbh.db
-        .insert(userProviderTable)
-        .values({ providerId: 'anthropic', name: 'anthropic', orderKey: 'p0' })
-        .onConflictDoNothing()
-      await dbh.db
-        .insert(userModelTable)
-        .values({
-          id: 'anthropic::claude-sonnet-4-5',
-          providerId: 'anthropic',
-          modelId: 'claude-sonnet-4-5',
-          name: 'claude-sonnet-4-5',
-          capabilities: [],
-          supportsStreaming: true,
-          orderKey: 'm0'
-        })
-        .onConflictDoNothing()
-      const session = await createSession('Orphaned servable override')
-      agentSessionService.update(session.id, { model: 'anthropic::claude-sonnet-4-5' })
-      await dbh.db.delete(agentTable).where(eq(agentTable.id, 'agent-session-test'))
-      await dbh.db.update(agentSessionTable).set({ agentId: null }).where(eq(agentSessionTable.id, session.id))
+      .onConflictDoNothing()
+    const session = await createSession('Orphaned servable override')
+    agentSessionService.update(session.id, { model: 'anthropic::claude-sonnet-4-5' })
+    await dbh.db.delete(agentTable).where(eq(agentTable.id, 'agent-session-test'))
+    await dbh.db.update(agentSessionTable).set({ agentId: null }).where(eq(agentSessionTable.id, session.id))
 
-      const updated = agentSessionService.update(session.id, { agentId: 'agent-pi-orphan-serve' })
+    const updated = agentSessionService.update(session.id, { agentId: 'agent-pi-orphan-serve' })
 
-      expect(updated.agentId).toBe('agent-pi-orphan-serve')
-      expect(updated.model).toBe('anthropic::claude-sonnet-4-5')
-    }
-  )
+    expect(updated.agentId).toBe('agent-pi-orphan-serve')
+    expect(updated.model).toBe('anthropic::claude-sonnet-4-5')
+  })
+
+  it('exposes the live branch runtime on getById even after reassigning to another agent type', async () => {
+    const session = await createSession('Live branch runtime')
+    expect(agentSessionService.getById(session.id).runtimeType).toBeUndefined()
+
+    const rootId = seedSessionRoot(dbh.db, session.id)
+    const durableBackend = agentSessionContextService.ensureBackendTx(
+      dbh.db,
+      { version: 1, kind: 'pi-durable', fileName: 'durable.sqlite' },
+      'bound'
+    )
+    agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: session.id,
+      backendId: durableBackend.id,
+      anchorMessageId: rootId,
+      nativeThreadId: 'durable-thread-1',
+      bindingState: 'bound'
+    })
+
+    // Assigned Agent is claude-code, but the live branch context is pi-durable.
+    expect(agentSessionService.getById(session.id).runtimeType).toBe('pi-durable')
+
+    // Retired pi contexts must be ignored so callers fall back to the Agent's runtime.
+    const retiredSession = await createSession('Retired pi branch')
+    const retiredRootId = seedSessionRoot(dbh.db, retiredSession.id)
+    const retiredBackend = agentSessionContextService.ensureBackendTx(dbh.db, { version: 1, kind: 'pi' }, 'bound')
+    agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: retiredSession.id,
+      backendId: retiredBackend.id,
+      anchorMessageId: retiredRootId,
+      nativeThreadId: 'legacy-pi-thread',
+      bindingState: 'bound'
+    })
+    expect(agentSessionService.getById(retiredSession.id).runtimeType).toBeUndefined()
+  })
 
   it('keeps an orphan session override when the new agent is not Pi (inv_d8d804d915e34926)', async () => {
     // Claude Code serves the runtimes' full model surface: an inherited

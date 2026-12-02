@@ -1,8 +1,13 @@
 import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import { createSession } from '@earendil-works/pi-durable'
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
@@ -16,8 +21,13 @@ import { SeedRunner } from '@data/db/seeding/SeedRunner'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
+import { prepareDurableRoot } from '@main/ai/agentSession/durableNativeContext'
+import { AgentSessionForkOperations } from '@main/ai/agentSession/fork/AgentSessionForkOperations'
+import { readHistoryActions } from '@main/ai/agentSession/fork/readHistoryActions'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
-import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
+import { prepareDurableBranch, reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
+import { PiDurableRuntimeDriver } from '@main/ai/runtime/piDurable/PiDurableRuntimeDriver'
+import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 
 import { RetiredAgentRuntimeSeeder } from '../RetiredAgentRuntimeSeeder'
 
@@ -246,5 +256,146 @@ describe('RetiredAgentRuntimeSeeder (v2: dsh/pi -> pi-durable)', () => {
       message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Follow up' }] } }
     })
     expect(await readSessionHistory(sessionId, secondUser.id, durableBranch.id)).toBeUndefined()
+  })
+
+  it('allows native fork and edit on post-migration Durable turns while keeping retired Pi messages as product history', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'retired-pi-fork-'))
+    const stores = path.join(dir, 'stores')
+    await mkdir(stores)
+    const originalPath = application.getPath.bind(application)
+    const pathSpy = vi.spyOn(application, 'getPath').mockImplementation((key, filename) => {
+      if (key === 'feature.agents.durable.stores') return filename ? path.join(stores, filename) : stores
+      if (key === 'feature.agents.forks') return path.join(dir, 'forks', filename ?? '')
+      return originalPath(key, filename)
+    })
+    const previousDriver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')
+    runtimeDriverRegistry.register(new PiDurableRuntimeDriver())
+    try {
+      const workspaceId = randomUUID()
+      dbh.db
+        .insert(agentWorkspaceTable)
+        .values({ id: workspaceId, name: 'Work', path: dir, type: 'user', orderKey: 'a0' })
+        .run()
+      dbh.db
+        .insert(agentTable)
+        .values({ id: 'agent-pi-fork', type: 'pi', name: 'Pi', instructions: '', orderKey: 'a0' })
+        .run()
+      const { sessionId, assistant: legacyAssistant } = seedSessionWithPiContext('agent-pi-fork', workspaceId)
+
+      new SeedRunner(dbh.db).runAll([new RetiredAgentRuntimeSeeder()])
+
+      // Continue on a real Pi Durable conversation.
+      const durableBranch = prepareDurableBranch(sessionId)
+      const root = await prepareDurableRoot(durableBranch.id)
+      if ('status' in root) throw new Error(root.reason)
+      const durableSession = createSession(root.storage)
+      const conversation = await durableSession.commit(
+        (tx) => tx.createConversation({ ownership: { kind: 'ownerless' } }),
+        BACKGROUND_CONTEXT
+      )
+      const entry = await durableSession.commit(
+        (tx) =>
+          tx.appendEntry(conversation.id, {
+            kind: 'pi.assistant',
+            model: [
+              {
+                role: 'assistant',
+                content: [{ type: 'text', text: 'Durable reply' }],
+                api: 'openai-completions',
+                provider: 'fixture',
+                model: 'fixture',
+                stopReason: 'stop',
+                timestamp: Date.now(),
+                usage: {
+                  input: 1,
+                  output: 1,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                  totalTokens: 2,
+                  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
+                }
+              }
+            ]
+          }),
+        BACKGROUND_CONTEXT
+      )
+      await durableSession.close(BACKGROUND_CONTEXT)
+      const conversationId = String(conversation.id)
+      contexts.bindContext(durableBranch.id, conversationId)
+
+      const durableUser = messages.saveMessage({
+        sessionId,
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Continue in Durable' }] } }
+      })
+      const durableReply = messages.saveMessage({
+        sessionId,
+        runtimeResumeToken: conversationId,
+        nativeContextId: durableBranch.id,
+        runtimeAnchor: {
+          checkpoint: {
+            runtime: 'pi-durable',
+            backendId: durableBranch.backendId,
+            conversationId,
+            entryId: String(entry.id)
+          }
+        },
+        message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Durable reply' }] } }
+      })
+      const editableUser = messages.saveMessage({
+        sessionId,
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Later Durable turn' }] } }
+      })
+
+      // Pre-migration Pi reply remains non-forkable; new Durable reply is forkable and subsequent user turn is editable.
+      const actions = readHistoryActions(sessionId, [
+        legacyAssistant.id,
+        durableUser.id,
+        durableReply.id,
+        editableUser.id
+      ])
+      expect(actions.get(legacyAssistant.id)?.fork).toBe('unsupported_checkpoint')
+      expect(actions.get(durableUser.id)?.edit).toBe('checkpoint_unsupported')
+      expect(actions.get(durableReply.id)?.fork).toBeNull()
+      expect(actions.get(editableUser.id)?.edit).toBeNull()
+
+      // Forking at the new Durable reply succeeds and preserves pre-migration Pi messages as product history.
+      const forkedSessionId = await new AgentSessionForkOperations().fork(sessionId, durableReply.id)
+      const forkedRows = messages.listSessionMessages(forkedSessionId).items.toReversed()
+      expect(forkedRows.map((row) => row.data.parts?.[0])).toEqual([
+        { type: 'text', text: 'Remember alpha-42' },
+        { type: 'text', text: 'Stored alpha-42' },
+        { type: 'text', text: 'Continue in Durable' },
+        { type: 'text', text: 'Durable reply' }
+      ])
+      // Retired Pi row in the child carries no stale Pi anchor or resume token.
+      const childPrefix = messages.readForkPrefixTx(dbh.db, forkedSessionId, forkedRows.at(-1)!.id)!
+      expect(childPrefix[1].runtimeResumeToken).toBeNull()
+      expect(childPrefix[1].data.runtimeAnchor).toBeUndefined()
+      expect(childPrefix.at(-1)!.runtimeResumeToken).not.toBe(conversationId)
+
+      // Editing a later Durable user message also succeeds over the retired Pi prefix.
+      const snapshot = messages.readEditSnapshotTx(dbh.db, sessionId, editableUser.id)
+      const edited = await new AgentSessionForkOperations().edit(
+        sessionId,
+        { messageId: editableUser.id, version: snapshot.version },
+        async () => {},
+        (tx, nativeId, contextId) => {
+          const [row] = messages.saveMessagesTx(tx, {
+            sessionId,
+            messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Edited turn' }] } }]
+          })
+          reserveDurableBranchTx(tx, sessionId, row.id, nativeId, contextId)
+          messages.setEditRuntimeTx(tx, sessionId, row.id, nativeId)
+          return { row, nativeId }
+        }
+      )
+      expect(edited.nativeId).not.toBe(conversationId)
+      expect(messages.listSessionMessages(sessionId).items[0].id).toBe(edited.row.id)
+    } finally {
+      pathSpy.mockRestore()
+      runtimeDriverRegistry.clearForTest()
+      if (previousDriver) runtimeDriverRegistry.register(previousDriver)
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

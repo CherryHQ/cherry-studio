@@ -1504,7 +1504,8 @@ export class AgentSessionMessageService {
     })
     this.branchSelected.fire({ sessionId, head })
     notifyDataApiDataChange([
-      { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', routeParams: { sessionId } }
+      { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', routeParams: { sessionId } },
+      { endpoint: '/agent-sessions/:sessionId', entityIds: [sessionId] }
     ])
   }
 

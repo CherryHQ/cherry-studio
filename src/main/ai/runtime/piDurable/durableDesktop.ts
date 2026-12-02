@@ -6,7 +6,6 @@ import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCa
 import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
-import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { isUniqueModelId } from '@shared/data/types/model'
 
 import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '../agentMcpServers'
@@ -15,6 +14,7 @@ import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { createDurableMcp } from './durableMcp'
 import { buildDurablePrompt } from './durablePrompt'
 import { withDurableShellTimeout } from './durableShellTimeout'
+import { resolvePiDisabledTools } from './legacyToolPolicy'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { buildPiMcpToolName, isPiToolDisabled } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
@@ -44,7 +44,7 @@ export async function prepareDurableDesktop(
   const cwd = session.workspace.path
   await prepareAgentSessionWorkspaceDirectory(session)
   let permissionMode = input.permissionModeOverride ?? agent.configuration?.permission_mode ?? 'default'
-  let disabled = new Set((agent.disabledTools ?? []).map(normalizePiDisabledToolId))
+  let disabled = resolvePiDisabledTools(agent.disabledTools, snapshot)
   const agentDataPath = await ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id)
   const mountedServers = resolveMountedMcpServers(agent, {
     browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
@@ -183,8 +183,8 @@ export async function prepareDurableDesktop(
         // The approval gate reads the mode per tool call, so a change applies mid-turn from the next call.
         const permissionChanged = mode !== permissionMode
         permissionMode = mode
-        const names = (current.agent.disabledTools ?? []).map(normalizePiDisabledToolId)
-        disabled = active ? new Set([...disabled, ...names]) : new Set(names)
+        const nextDisabled = resolvePiDisabledTools(current.agent.disabledTools, current)
+        disabled = active ? new Set([...disabled, ...nextDisabled]) : nextDisabled
         return { signature: current.signature, permissionChanged }
       },
       async close() {

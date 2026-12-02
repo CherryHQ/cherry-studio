@@ -255,16 +255,17 @@ const AgentChat = ({
   const visibleWorkspaceId = sessionSnapshot?.workspaceId ?? null
   const visibleWorkspace = sessionSnapshot?.workspace ?? null
   const activeAgent = conversationBootstrap.resources.agent
+  const effectiveRuntimeType = sessionSnapshot?.runtimeType ?? activeAgent?.type
   const localRuntime = activeAgent?.localRuntime
   const localView = useLocalAgentSessionInfo(
     sessionSnapshot?.id ?? '',
-    activeAgent?.type === 'local' && activeAgent.id === visibleAgentId && !!sessionSnapshot,
+    effectiveRuntimeType === 'local' && activeAgent?.id === visibleAgentId && !!sessionSnapshot,
     activeAgent && JSON.stringify([activeAgent.id, activeAgent.updatedAt])
   )
   const localPresetId = localView?.providerId ? localView.presetId : localRuntime?.presetId
   const subscriptionUsageRevision =
-    activeAgent?.type === 'local' &&
-    activeAgent.id === visibleAgentId &&
+    effectiveRuntimeType === 'local' &&
+    activeAgent?.id === visibleAgentId &&
     localRuntime?.enabled &&
     localView?.subscriptionUsage &&
     (localPresetId !== 'minimax' || !!localView.info?.activeModel?.id)
@@ -279,7 +280,7 @@ const AgentChat = ({
   const isActiveModelLoading = conversationBootstrap.resources.modelLoading
   const { updateSession } = useUpdateSession()
   const { updateAgent } = useUpdateAgent()
-  const agentModelFilter = useAgentModelFilter(activeAgent?.type)
+  const agentModelFilter = useAgentModelFilter(effectiveRuntimeType)
   const workspacePath = visibleWorkspace?.type === 'user' ? visibleWorkspace.path : undefined
   const workspaceWarning = useAgentWorkspaceWarning(workspacePath)
   const citationPanelCitations =
@@ -320,7 +321,7 @@ const AgentChat = ({
   const runtime = useAgentChatRuntimeState({
     sessionId: sessionSnapshot?.id ?? '',
     modelId: activeModel?.id,
-    agentType: activeAgent?.type,
+    agentType: effectiveRuntimeType,
     agentName: activeAgent?.name,
     permissionRequestComponent: AgentPermissionRequestComposer,
     sessionMessagesEnabled,
@@ -915,7 +916,7 @@ function AgentChatLayout({
       traceId={sessionSnapshot?.traceId ?? undefined}
       agentId={sessionSnapshot?.agentId ?? undefined}
       agentName={activeAgent?.name}
-      runtimeType={activeAgent?.type}
+      runtimeType={sessionSnapshot?.runtimeType ?? activeAgent?.type}
       subscriptionUsageRevision={subscriptionUsageRevision}
       agentAvatar={
         activeAgent ? getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc) : undefined
