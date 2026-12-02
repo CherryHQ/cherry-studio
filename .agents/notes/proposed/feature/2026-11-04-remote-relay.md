@@ -12,7 +12,7 @@ Paired phones cannot reach a desktop without a reachable direct address. The exi
 
 The user approved implementation of the reviewed Relay integration plan in the current task. This note records that scope; it does not claim a GitHub Spec review or completed device acceptance.
 
-Add an outbound Relay connection under the existing remote-access lifecycle. Both direct and Relay streams use the same Noise identity, pairing approval and grants. Keep the LAN switch independent. Store one host key per Relay origin in Main, never in the invitation or phone. Extend invitations with QR v4 and an optional Relay address; retain v2/v3 decoding and connection endpoint capability version 1.
+Add an outbound Relay connection under the existing remote-access lifecycle. Both direct and Relay streams use the same Noise identity, pairing approval and grants. Keep the LAN switch independent. Main derives one stable host key per canonical Relay origin from the existing desktop identity. Invitations and the phone use the public Relay origin and targetId. Extend invitations with QR v4 and an optional Relay address; retain v2/v3 decoding and connection endpoint capability version 1.
 
 The Relay runtime owns temporary rendezvous and encrypted byte forwarding. Account credentials, a device registry, WebRTC, push and billing are outside this change. The mobile connection manager remains the single owner of direct/Relay selection and reconnection.
 

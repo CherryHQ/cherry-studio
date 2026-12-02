@@ -12,7 +12,7 @@ Status: proposed
 
 用户在当前任务中批准实施已核对的 Relay 接入方案。本文记录该范围，不表示已经取得 GitHub Spec 审批或完成真机验收。
 
-在现有远程访问生命周期内增加出站 Relay 连接。直连和 Relay 流使用同一套 Noise 身份、配对批准和 grants，LAN 开关独立。Main 为每个 Relay origin 保存一个 host key，邀请和手机均不持有它。邀请增加 QR v4 和可选 Relay 地址，保留 v2/v3 读取及连接地址能力版本 1。
+在现有远程访问生命周期内增加出站 Relay 连接。直连和 Relay 流使用同一套 Noise 身份、配对批准和 grants，LAN 开关独立。Main 从现有桌面身份为每个规范化的 Relay origin 派生稳定的 host key。邀请和手机使用公开的 Relay origin 与 targetId。邀请增加 QR v4 和可选 Relay 地址，保留 v2/v3 读取及连接地址能力版本 1。
 
 Relay runtime 负责临时会合和密文字节转发。账号凭据、设备登记库、WebRTC、推送和计费不在本次范围内。移动端现有连接管理器继续独占直连/Relay 选择和重连职责。
 

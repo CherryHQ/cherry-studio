@@ -25,7 +25,7 @@ sources:
 
 - 桌面 `RemoteAccessService` 同时接收 direct 和 Relay `MessageStream`，共用 Noise、配对与 grants。
   LAN 开关只管理 direct 和 Bonjour；Relay 使用独立的默认关闭设置与出站 WSS listener。
-- 每个 canonical HTTPS origin 保留一个 Main 私有 host key；仅公开 origin 与 targetId。
+- Main 用现有桌面身份和规范化的 HTTPS origin 派生 Relay 注册凭据。配对时公开 origin 与 targetId。
   listener 断线退避重连；已 ready 的 data stream 独立存活；停用或更换 origin 取消相关流。
 - QR v4 可表达纯 Relay 或直连加 Relay；QR v2/v3 继续可读。`connection.endpoints` 的 capability
   版本仍为 1，新增可选 relay；缺字段保留既有地址，显式 null 表示移除。

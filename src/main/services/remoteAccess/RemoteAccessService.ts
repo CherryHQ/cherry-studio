@@ -30,7 +30,7 @@ import { RemoteAgentHub } from './agentJournal'
 import { loadDesktopIdentity } from './deviceIdentity'
 import { answerP2p } from './p2pConnection'
 import { maintainRelayConnection } from './relayConnection'
-import { loadRelayHostKey } from './relayHostKey'
+import { deriveRelayHostKey } from './relayHostKey'
 import { RemoteAdvertisement } from './RemoteAdvertisement'
 import { RemoteConnection } from './RemoteConnection'
 import { RemotePairing } from './RemotePairing'
@@ -214,12 +214,12 @@ export class RemoteAccessService extends BaseService {
       return
     }
     publish('connecting')
-    void loadRelayHostKey(origin.data)
-      .then(async (hostKey) => {
+    void this.getIdentity()
+      .then(async (identity) => {
         if (controller.signal.aborted) return
         await maintainRelayConnection({
           origin: origin.data,
-          hostKey,
+          hostKey: deriveRelayHostKey(identity, origin.data),
           signal: controller.signal,
           log: transportLog.forComponent('relay'),
           onStatus: (status, endpoint) => {
@@ -235,7 +235,7 @@ export class RemoteAccessService extends BaseService {
       })
       .catch(() => {
         publish('unavailable')
-        logger.warn('Relay key or connection unavailable')
+        logger.warn('Relay identity or connection unavailable')
       })
   }
 
