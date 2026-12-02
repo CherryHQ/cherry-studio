@@ -6,7 +6,7 @@ English | [中文](2026-11-30-cherry-cloud-default-model.zh.md)
 
 ## Problem
 
-After Cherry AI sign-in, chat, assistants and the Agent creation wizard keep the seeded default `cherryai::qwen`. The Agent runtimes exclude that model, so the Agent wizard opens with an empty model field. The product wants every model picker to start on the free DeepSeek model that Cherry Cloud offers.
+After Cherry AI sign-in, chat, assistants and the Agent creation wizard keep the seeded default `cherryai::qwen`. The Agent runtimes exclude that model, so the Agent wizard opens with an empty model field. The product wants every model picker to start on the DeepSeek model that Cherry Cloud recommends.
 
 Returning to the desktop after web sign-in is a separate decision: [Return to the desktop after Cherry AI sign-in](../../implemented/feature/2026-12-01-cherry-cloud-login-return-deeplink.md).
 
@@ -14,7 +14,7 @@ Returning to the desktop after web sign-in is a separate decision: [Return to th
 
 - **Gateway catalog default.** `GET /v1/gateway/models` lists the models the gateway may serve, uses the existing request signing, and marks the default with `is_default`. The default may be empty, and the client hardcodes no model ID.
   - Both the China and global Cloud serve this catalog. The China layer reads it for China accounts; the global layer then reads it for every account. A failed read or an empty default changes nothing.
-  - Adoption takes the marked model only when the account's model sync shows it usable, free, not quota-exhausted, and offered to chat or agents.
+  - The server decides the default. Adoption takes the marked model only when the account's model sync shows it usable, not quota-exhausted, and offered to chat or agents; the client adds no free-only rule.
 - **Adoption after sign-in.** After the post-sign-in model sync, `adoptCloudDefaultModel` runs once per install and replaces only seeded values, meaning empty values or `cherryai::qwen`:
   - When the default is in the `general` list, it replaces a seeded `chat.default_model_id`, quick or translate models still on `cherryai::qwen`, and the only assistant if it is still on `cherryai::qwen`.
   - When the default is in the `agent` list, it replaces the model of built-in agents (the assistant and support roles) whose model is empty or `cherryai::qwen`.
@@ -26,6 +26,7 @@ Returning to the desktop after web sign-in is a separate decision: [Return to th
 ## Alternatives considered
 
 - **Choose the model in the client by name, such as the first free model whose ID contains `deepseek`.** Rejected: it is brittle, and changing the default would require a client release.
+- **Require the default to be free for the account.** Rejected: a plan model the server marks as default would never apply to subscribers. An account that cannot use the marked model already skips it.
 - **Ship both regions in one layer.** Not chosen: the China endpoint shipped first, so the China layer could merge without waiting for the global server; the global layer drops the region check.
 - **Force the Cloud default on every sign-in.** Rejected: it overwrites models the user chose deliberately.
 - **Record the marker as a Preference.** Rejected: it is not a user setting, and adding one needs the generated preference schema. Losing the cache marker only risks one repeat adoption.
@@ -33,10 +34,10 @@ Returning to the desktop after web sign-in is a separate decision: [Return to th
 
 ## Acceptance criteria
 
-- AC1 — At sign-in a China account reads `GET /v1/gateway/models`, and only a usable, free, not quota-exhausted model it marks `is_default` and offers to chat or agents is adopted; a failed read changes nothing (verification: unit)
+- AC1 — At sign-in a China account reads `GET /v1/gateway/models`, and only a usable, not quota-exhausted model it marks `is_default` and offers to chat or agents is adopted, whether or not it is free; a failed read changes nothing (verification: unit)
 - AC2 — After sign-in, the seeded default, quick and translate models, the single seeded assistant, and seeded built-in agents move onto the Cloud default, within its `general`/`agent` availability (verification: unit)
 - AC3 — After the first adoption, models the user picked, extra assistants, and user-created agents stay unchanged, including `cherryai::qwen` reselected and followed by another sign-in (verification: unit)
-- AC4 — In a dev build signed in to a China account whose gateway catalog marks the DeepSeek free model, new chats, Settings → Models and the Agent creation wizard start on that model (verification: Electron)
+- AC4 — In a dev build signed in to a China account whose gateway catalog marks a DeepSeek model as default, new chats, Settings → Models and the Agent creation wizard start on that model (verification: Electron)
 - AC5 — A global account reads the gateway catalog and adopts its default the same way (verification: unit)
 
 ## Risks
