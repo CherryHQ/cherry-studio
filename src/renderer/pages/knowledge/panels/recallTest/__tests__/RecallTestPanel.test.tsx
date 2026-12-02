@@ -1,5 +1,6 @@
 import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -210,6 +211,32 @@ describe('RecallTestPanel', () => {
     expect(screen.queryByText('其他知识库查询')).not.toBeInTheDocument()
   })
 
+  it.each(['{Enter}', '[Space]'])(
+    'returns keyboard focus to the query after selecting history with %s',
+    async (key) => {
+      mockCache.initial = { 'base-1': ['saved query'] }
+      const user = userEvent.setup()
+      render(<RecallTestPanel baseId="base-1" />)
+
+      const input = screen.getByPlaceholderText('输入测试 Query...')
+      await user.type(input, 'draft')
+      await user.tab()
+      await user.tab()
+      expect(screen.getByRole('button', { name: 'saved query' })).toHaveFocus()
+      await user.keyboard(key)
+
+      expect(input).toHaveValue('saved query')
+      expect(input).toHaveFocus()
+      expect(screen.queryByRole('button', { name: 'saved query' })).not.toBeInTheDocument()
+      expect(mockIpcRequest).not.toHaveBeenCalled()
+      await user.keyboard(' updated{Enter}')
+      expect(mockIpcRequest).toHaveBeenCalledExactlyOnceWith('knowledge.search', {
+        baseId: 'base-1',
+        query: 'saved query updated'
+      })
+    }
+  )
+
   it('keeps search history open when clicking the focused input again', () => {
     render(<RecallTestPanel baseId="base-1" />)
 
@@ -249,6 +276,24 @@ describe('RecallTestPanel', () => {
       expect(screen.queryByText('搜索历史')).not.toBeInTheDocument()
     })
     expect(screen.queryByText('5 个结果')).not.toBeInTheDocument()
+  })
+
+  it('keeps history open while tabbing through its actions and dismisses it on reaching Search', async () => {
+    mockCache.initial = { 'base-1': ['已有查询'] }
+    const user = userEvent.setup()
+    render(<RecallTestPanel baseId="base-1" />)
+
+    await user.type(screen.getByPlaceholderText('输入测试 Query...'), 'query')
+    await user.tab()
+    expect(screen.getByRole('button', { name: '清空' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: '已有查询' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: '删除历史' })).toHaveFocus()
+    await user.tab()
+
+    expect(screen.getByRole('button', { name: '检索' })).toHaveFocus()
+    await waitFor(() => expect(screen.queryByRole('button', { name: '清空' })).not.toBeInTheDocument())
   })
 
   it.each([{ isComposing: true }, { keyCode: 229 }])(

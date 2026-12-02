@@ -31,6 +31,7 @@ import { validateNotesDirectory as validateNotesDirectoryPath } from '@main/serv
 import { getFileType } from '@main/utils/file'
 import { extractLegacyDocText } from '@main/utils/legacyDoc'
 import { checkName, getName, readTextFileWithAutoEncoding, sanitizeFilename } from '@main/utils/legacyFile'
+import { tryExtractLegacyXlsText } from '@main/utils/legacyXls'
 import type { FileMetadata } from '@shared/data/types/legacyFile'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import { parseDataUrl } from '@shared/utils/dataUrl'
@@ -321,6 +322,10 @@ class FileStorage {
           // Awaited, so a failure reaches the catch below like every other
           // document read here; returning the promise would settle it outside.
           return await extractLegacyDocText(filePath)
+        }
+        if (fileExtension === '.xls') {
+          const text = await tryExtractLegacyXlsText(await readFile(filePath))
+          if (text !== null) return text
         }
 
         // Delayed loading: officeparser (and the pdf stack it drags in) stays out of the boot path.
