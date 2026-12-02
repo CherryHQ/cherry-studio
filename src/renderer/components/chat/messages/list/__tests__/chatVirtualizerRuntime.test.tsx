@@ -1,5 +1,5 @@
 import { act, render } from '@testing-library/react'
-import { type ReactNode, type Ref } from 'react'
+import type { ReactNode, Ref } from 'react'
 import type { VListHandle } from 'virtua'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -2378,9 +2378,16 @@ describe('useChatVirtualizerRuntime', () => {
 
     try {
       let runtime: ChatVirtualizerRuntime<string> | undefined
+      const handleRef: { current: MessageVirtualListHandle | null } = { current: null }
       let scrollTop = 800
       let naturalScrollHeight = 1200
-      render(<RuntimeDomProbe items={['message-a']} onRuntime={(nextRuntime) => (runtime = nextRuntime)} />)
+      render(
+        <RuntimeDomProbe
+          handleRef={handleRef}
+          items={['message-a']}
+          onRuntime={(nextRuntime) => (runtime = nextRuntime)}
+        />
+      )
       const scroller = runtime!.scrollerRef.current!
       Object.defineProperty(scroller, 'scrollTop', {
         configurable: true,
@@ -2404,6 +2411,7 @@ describe('useChatVirtualizerRuntime', () => {
 
       expect(runtime!.freezeSpacerRef.current).toHaveStyle({ height: '500px' })
       expect(scrollTop).toBe(800)
+      expect(handleRef.current?.getDistanceToBottom()).toBe(-500)
     } finally {
       restoreResizeObserver()
     }

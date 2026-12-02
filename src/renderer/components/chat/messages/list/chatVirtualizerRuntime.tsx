@@ -53,6 +53,7 @@ export interface MessageVirtualListHandle {
   scrollToRange(range: Range): void
   isFollowing(): boolean
   getScrollElement(): HTMLElement | null
+  getDistanceToBottom(): number
 }
 
 export interface ChatVirtualizerRuntimeOptions<T> {
@@ -1181,7 +1182,11 @@ export function useChatVirtualizerRuntime<T>({
       scrollToElement,
       scrollToRange,
       isFollowing: viewportFollow.isFollowing,
-      getScrollElement: () => scrollerRef.current
+      getScrollElement: () => scrollerRef.current,
+      getDistanceToBottom: () => {
+        const scroller = scrollerRef.current
+        return scroller ? getDistanceToBottom(scroller, bottomFollowInsetRef.current) : Infinity
+      }
     }),
     [
       clampToReachable,
