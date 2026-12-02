@@ -1,12 +1,14 @@
 import { preferenceService } from '@data/PreferenceService'
 import { DataApiDevtools } from '@data/utils/dataApiDevtools'
 import { initI18n } from '@renderer/i18n/resolver'
+import { appEditionService } from '@renderer/services/AppEditionService'
 import { initSentry } from '@renderer/services/sentry'
 import type { UnifiedPreferenceKeyType } from '@shared/data/preference/preferenceTypes'
 
 interface PrepareWindowOptions {
   /** Preference keys the first frame reads — 'all' warms the entire cache. */
   preference: 'all' | UnifiedPreferenceKeyType[]
+  appEdition?: true
 }
 
 /**
@@ -28,5 +30,5 @@ export async function prepareWindow(options: PrepareWindowOptions): Promise<void
   const preferencesWarm =
     options.preference === 'all' ? preferenceService.preloadAll() : preferenceService.preload(options.preference)
 
-  await Promise.all([initI18n(), preferencesWarm])
+  await Promise.all([initI18n(), preferencesWarm, options.appEdition ? appEditionService.initialize() : undefined])
 }

@@ -11,6 +11,7 @@ import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRu
 import { AgentImportService } from '@main/ai/agentSession/import/AgentImportService'
 import { AiService } from '@main/ai/AiService'
 import { ChannelManager } from '@main/ai/channels'
+import { ComposerFollowupQueueService } from '@main/ai/ComposerFollowupQueueService'
 import { TtsInferenceService } from '@main/ai/localModel'
 import { AsrInferenceService } from '@main/ai/localModel'
 import { EmbeddingInferenceService } from '@main/ai/localModel'
@@ -64,6 +65,7 @@ import { ConversationImportService } from '@main/services/conversationImport/Con
 import { ConversationNavigationService } from '@main/services/ConversationNavigationService'
 import { ConversationNotificationService } from '@main/services/ConversationNotificationService'
 import { DeepSeekHarnessService } from '@main/services/deepSeekHarness'
+import { DesktopRegionService } from '@main/services/DesktopRegionService'
 import { DoctorAgentService, DoctorService } from '@main/services/diagnostics'
 import { ErrorReportingService } from '@main/services/errorReporting'
 import {
@@ -157,6 +159,7 @@ export const services = {
   CommandService,
   ConversationNavigationService,
   CitationPreviewService,
+  DesktopRegionService,
   CherryCloudService,
   CherryCloudNotificationService,
   DeepSeekHarnessService,
@@ -229,6 +232,7 @@ export const services = {
   ClaudeCodeWarmQueryManager,
   ClaudeCodeSessionStateService,
   AiStreamManager,
+  ComposerFollowupQueueService,
   AsrInferenceService,
   TtsInferenceService,
   EmbeddingInferenceService,

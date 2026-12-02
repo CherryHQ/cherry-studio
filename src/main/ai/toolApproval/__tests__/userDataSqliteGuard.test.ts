@@ -157,6 +157,7 @@ describe('evaluateUserDataSqliteGuard', () => {
     ).resolves.toBeUndefined()
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates file symlinks without special permissions.
   it.runIf(process.platform !== 'win32')('denies symlink escapes and aliases to the main database', async () => {
     const protectedDirectory = path.join(userDataPath, 'Data', 'KnowledgeBase')
     const directoryLink = path.join(workspacePath, 'knowledge-link')
@@ -179,6 +180,7 @@ describe('evaluateUserDataSqliteGuard', () => {
     await expect(evaluate({ toolName: 'Bash', args: { command: `cat > "${databaseLink}"` } })).resolves.toEqual(DENIAL)
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates file symlinks without special permissions.
   it.runIf(process.platform !== 'win32')('fails closed for dangling and cyclic symlinks', async () => {
     const dangling = path.join(workspacePath, 'dangling.sqlite')
     const cyclic = path.join(workspacePath, 'cyclic.sqlite')

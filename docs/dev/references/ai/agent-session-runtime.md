@@ -333,6 +333,7 @@ original context and input ID. Connection generations fence stale callbacks.
 
 Standalone compaction holds the connected thread idle for the duration of the native operation.
 Matching completion refreshes the context reading. No new chat input or reply is created.
+Pi Durable reports whether `/compact` wrote a summary through a notification in the composer.
 
 The session command catalog supplies command-name completion in the Agent composer.
 Runtimes can declare `subcommands` for first-argument completion. Pi and Pi Durable
@@ -1137,7 +1138,7 @@ disabled. Disabling recall does not disable compaction.
 
 The previous pi-vcc dependency, patch, ESM bundle and configuration override are
 removed. There is no `/pi-vcc` command or separate compaction toggle. Tests in
-`PiRuntimeConnection.test.ts` cover instruction forwarding and product input
+`PiRuntimeConnection.native.test.ts` cover instruction forwarding and product input
 boundaries, while the package behavior tests cover summary failures and
 reopening native compaction history. Electron acceptance is checked separately.
 
@@ -1180,6 +1181,21 @@ package also owns permission denial, native archives and SDK invocation aggregat
 decorator retains only display metadata. Main still freezes pricing and owns usage attribution.
 Local `/goal` answers publish complete host message projections. They remain visible
 outside native model history, including when no model turn starts.
+
+A harness that marks its native `/goal` command with `goalStatus` and publishes goal snapshots
+gets a composer bar with the objective and phase for the selected native context. Pause,
+resume and clear run the native command and preserve the message draft when the harness
+advertises the subcommands and they apply to the goal. The harness reports whether the
+goal can resume, including when it has exhausted a round or budget limit. Use `/goal` to
+read native details or invoke other subcommands the harness advertises.
+
+Pi and Pi Durable read committed goal facts from native history and restore without
+activating continuation. Pi Durable can read older stores that lack usage documents.
+Codex discovers Goal support on the opened or resumed thread, then reads the goal and
+observes native goal updates and clears. The selected branch keeps its last goal snapshot
+and controls when the connection closes after idling. Codex pause, resume and clear use
+App Server goal requests during a turn. The original turn retains its native lifecycle
+and the harness owns whether more work follows.
 
 Child reply composition belongs to Main: only observed user-message placement starts
 a new reply boundary. Queued inputs do not split the current reply. Existing split
@@ -1574,7 +1590,7 @@ Focused tests:
 - `src/main/ai/runtime/claudeCode/__tests__/ClaudeRuntimeState.test.ts`
 - `src/main/ai/runtime/claudeCode/__tests__/transcriptReplay.test.ts`
 - `src/main/ai/runtime/claudeCode/__tests__/ClaudeCodeWarmQueryManager.test.ts`
-- `src/main/ai/runtime/pi/PiRuntimeConnection.test.ts`
+- `src/main/ai/runtime/pi/PiRuntimeConnection.native.test.ts`
 
 Cross-Session delivery acceptance tests additionally pin these crash and security boundaries:
 

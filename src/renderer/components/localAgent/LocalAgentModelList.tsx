@@ -230,7 +230,7 @@ export function LocalAgentModelList({
 
             const { label, model } = row
             const source = model?.source ?? 'native'
-            const restriction = sourceRestrictions?.[source]
+            const restriction = model?.restriction ?? sourceRestrictions?.[source]
             const details = [model?.description, restriction].filter(Boolean).join(' · ') || undefined
             const rowTags = model?.tags ?? (model && /free/i.test(`${model.id} ${label}`) ? (['free'] as const) : [])
             const checked = value === model?.id

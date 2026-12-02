@@ -1,4 +1,5 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
+import i18next from 'i18next'
 import { Activity } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -84,10 +85,10 @@ describe('PlantUmlPreview', () => {
     const onImageReadyChange = vi.fn()
     const { container } = render(<PlantUmlPreview onImageReadyChange={onImageReadyChange}>{source}</PlantUmlPreview>)
     await advance()
-    await reply({ svgs: [missingSvg ?? ''] })
+    await reply({ svgs: missingSvg === undefined ? [] : [missingSvg] })
     expect(getHost(container).shadowRoot?.querySelector('svg')).toBeFalsy()
     expect(onImageReadyChange).not.toHaveBeenCalledWith(true)
-    expect(screen.getByText('此内容块渲染失败')).toBeInTheDocument()
+    expect(screen.getByText(i18next.t('error.render.block'))).toBeInTheDocument()
   })
 
   it('keeps the attached diagram and render job stable across preview layout switches', async () => {

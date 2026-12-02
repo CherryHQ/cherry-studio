@@ -12,7 +12,8 @@ import {
   getAcpHostPermissionModeSelection,
   getAcpLaunchBypassArgs,
   getAcpLaunchPermission,
-  getLocalAgentLaunchMode
+  getLocalAgentLaunchMode,
+  getLocalAgentPreset
 } from '../localAgent'
 
 describe('runtime permission declarations', () => {
@@ -106,5 +107,24 @@ describe('runtime permission declarations', () => {
     expect(requiresPermissionConfirmation(acpPermissionChoice({ value: 'true', name: 'Sandbox' }, sandbox))).toBe(false)
     expect(requiresPermissionConfirmation(acpPermissionChoice({ value: 'on', name: 'On' }, allowAll))).toBe(true)
     expect(requiresPermissionConfirmation(acpPermissionChoice({ value: 'off', name: 'Off' }, allowAll))).toBe(false)
+  })
+
+  it('maps AtomCode ACP modes to host permissions and gates bypass confirmation', () => {
+    const preset = getLocalAgentPreset('atomcode')
+    expect(preset?.protocol).toBe('acp')
+    if (!preset || preset.protocol !== 'acp') throw new Error('Expected AtomCode ACP preset')
+    const options = ['build', 'accept_edits', 'bypass', 'plan'].map((value) =>
+      acpPermissionChoice({ value, name: value }, 'mode', preset.permissionMode)
+    )
+    expect(options.map((option) => option.permissionMode)).toEqual([
+      'default',
+      'acceptEdits',
+      'bypassPermissions',
+      'plan'
+    ])
+    expect(options.map((option) => requiresPermissionConfirmation(option))).toEqual([false, false, true, false])
+    expect(
+      getAcpHostPermissionModeSelection({ id: 'mode', currentValue: 'build', options }, 'bypassPermissions')
+    ).toBeUndefined()
   })
 })

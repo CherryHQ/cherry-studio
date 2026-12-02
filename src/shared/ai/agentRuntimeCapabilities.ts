@@ -65,10 +65,11 @@ export const AGENT_RUNTIME_BUILTIN_COMMANDS = {
 } satisfies Record<AgentType, readonly RuntimeCommand[]>
 
 function toSlashCommands(commands: readonly RuntimeCommand[]): SlashCommand[] {
-  return commands.map(({ name, description, subcommands }) => ({
+  return commands.map(({ name, description, subcommands, goalStatus }) => ({
     command: `/${name}`,
     description,
-    ...(subcommands && { subcommands })
+    ...(subcommands && { subcommands }),
+    ...(goalStatus && { goalStatus })
   }))
 }
 

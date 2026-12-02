@@ -3,11 +3,7 @@ import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
-import {
-  ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX,
-  type ArchivedSystemWorkspacesHook,
-  agentSessionService
-} from '@data/services/AgentSessionService'
+import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
@@ -21,9 +17,12 @@ import type {
   ReusableAgentSessionPlaceholdersResponse,
   ReuseOrCreateAgentSessionDto
 } from '@shared/data/api/schemas/agentSessions'
-import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
 import { KeyedMutex } from '@shared/utils/async'
 
+import {
+  AGENT_WORKSPACE_ARCHIVE_QUEUE,
+  ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX
+} from './agentArchiveWorkspaceJobHandler'
 import { reclaimPurgedRuntimeSessions, sweepAgentOrphans } from './agentOrphanSweep'
 import { agentWorkspaceStorageService } from './AgentWorkspaceStorageService'
 import { reclaimHeartbeatWorkspacesTx } from './heartbeatSchedule'
@@ -150,18 +149,27 @@ export class AgentLifecycleService extends BaseService {
               .listTaskSessionIds(taskId)
               .map((id) => application.get('AgentSessionRuntimeService').closeSessionForArchive(id))
           )
-          const result = application.get('DbService').withWriteTx((tx) => {
-            const ids = agentSessionService.listTaskSessionIds(taskId)
-            const trashed = agentSessionService.trashByIdsTx(tx, ids, {
-              onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx
+          const hasSystemWorkspaces =
+            agentSessionService.listSystemWorkspaceSessions(agentSessionService.listTaskSessionIds(taskId)).length > 0
+          const archiveHold = hasSystemWorkspaces
+            ? application.get('JobManager').suspendQueue(AGENT_WORKSPACE_ARCHIVE_QUEUE)
+            : undefined
+          try {
+            const result = application.get('DbService').withWriteTx((tx) => {
+              const ids = agentSessionService.listTaskSessionIds(taskId)
+              const trashed = agentSessionService.trashByIdsTx(tx, ids, {
+                onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx
+              })
+              const deleted = agentTaskService.deleteScheduleTx(tx, taskId)
+              return { ...trashed, deleted }
             })
-            const deleted = agentTaskService.deleteScheduleTx(tx, taskId)
-            return { ...trashed, deleted }
-          })
-          this.syncSchedules([taskId])
-          agentSessionService.notifyReadModelChange(result.trashedIds, 'membership')
-          await this.finishDeletion(result.trashedIds, result.deliveryResults)
-          return result.deleted
+            this.syncSchedules([taskId])
+            agentSessionService.notifyReadModelChange(result.trashedIds, 'membership')
+            await this.finishDeletion(result.trashedIds, result.deliveryResults)
+            return result.deleted
+          } finally {
+            archiveHold?.dispose()
+          }
         },
         true
       )
@@ -232,16 +240,14 @@ export class AgentLifecycleService extends BaseService {
     return this.runOperation('purge-expired-agents', async () => {
       const ids = agentService.listExpiredTrashIds(cutoffMs, limit)
       const purgedIds: string[] = []
-      const deferredWorkspacePaths: string[] = []
       for (const id of ids) {
         await this.agentLocks.runExclusive(id, async () => {
           if (!agentService.isExpiredTrash(id, cutoffMs)) return
           const result = await this.deleteAgentInternal(id, false, true)
           if (result.deleted) purgedIds.push(id)
-          deferredWorkspacePaths.push(...result.deferredWorkspacePaths)
         })
       }
-      return { purgedIds, hasMore: ids.length === limit, deferredWorkspacePaths }
+      return { purgedIds, hasMore: ids.length === limit }
     })
   }
 
@@ -456,26 +462,34 @@ export class AgentLifecycleService extends BaseService {
     ids: string[],
     permanent: boolean,
     targetState: 'active' | 'trashed' = 'trashed'
-  ): Promise<{ deletedIds: string[]; deferredWorkspacePaths: string[] }> {
+  ): Promise<{ deletedIds: string[] }> {
     const deleteSessions = async () => {
       await application.get('AgentDelegationService').cancelOwnedBy(ids)
       const workspaces = agentSessionService.listSystemWorkspaceSessions(ids)
       const tokensBySession = permanent
         ? agentSessionMessageService.listRuntimeResumeTokensBySession(ids)
         : new Map<string, Set<string>>()
-      const result = agentSessionService.deleteByIdsWithImpact(ids, {
-        permanent,
-        onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx,
-        ...(targetState === 'active' ? { targetState } : {})
-      })
-      await this.finishDeletion(result.deletedIds, result.deliveryResults, [], !permanent)
-      const deferredWorkspacePaths = await this.removePurgedSystemWorkspaces(
-        workspaces.filter(({ path }) => result.purgedSystemWorkspacePaths.includes(path))
-      )
-      if (permanent) {
-        await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(result.deletedIds, tokensBySession))
+      const archiveHold =
+        !permanent && workspaces.length > 0
+          ? application.get('JobManager').suspendQueue(AGENT_WORKSPACE_ARCHIVE_QUEUE)
+          : undefined
+      try {
+        const result = agentSessionService.deleteByIdsWithImpact(ids, {
+          permanent,
+          onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx,
+          ...(targetState === 'active' ? { targetState } : {})
+        })
+        await this.finishDeletion(result.deletedIds, result.deliveryResults, [], !permanent)
+        await this.removePurgedSystemWorkspaces(
+          workspaces.filter(({ path }) => result.purgedSystemWorkspacePaths.includes(path))
+        )
+        if (permanent) {
+          await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(result.deletedIds, tokensBySession))
+        }
+        return { deletedIds: result.deletedIds }
+      } finally {
+        archiveHold?.dispose()
       }
-      return { deletedIds: result.deletedIds, deferredWorkspacePaths }
     }
     if (permanent && targetState === 'trashed')
       return this.withOperationLocks(ids, async () => {
@@ -508,9 +522,8 @@ export class AgentLifecycleService extends BaseService {
     deleteSessions: boolean,
     permanent: boolean,
     targetState: 'active' | 'trashed' = 'trashed'
-  ): Promise<{ deleted: boolean; deletedSessionIds?: string[]; deferredWorkspacePaths: string[] }> {
-    if (permanent && agentService.getLifecycleState(agentId) !== targetState)
-      return { deleted: false, deferredWorkspacePaths: [] }
+  ): Promise<{ deleted: boolean; deletedSessionIds?: string[] }> {
+    if (permanent && agentService.getLifecycleState(agentId) !== targetState) return { deleted: false }
     const deleteAgent = async () => {
       await application.get('AgentDelegationService').cancelOwnedBy(agentSessionService.listIdsByAgent(agentId))
       const workspaces = agentSessionService.listSystemWorkspaceSessions(agentSessionService.listIdsByAgent(agentId))
@@ -518,46 +531,53 @@ export class AgentLifecycleService extends BaseService {
         permanent && targetState === 'active' && deleteSessions
           ? agentSessionMessageService.listRuntimeResumeTokensBySession(agentSessionService.listIdsByAgent(agentId))
           : new Map<string, Set<string>>()
-      const { result, scheduleIds } = application.get('DbService').withWriteTx((tx) => {
-        const result = agentService.deleteAgentStateTx(tx, agentId, {
-          deleteSessions,
-          permanent,
-          targetState,
-          onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx
+      const archiveHold =
+        !permanent && deleteSessions && workspaces.length > 0
+          ? application.get('JobManager').suspendQueue(AGENT_WORKSPACE_ARCHIVE_QUEUE)
+          : undefined
+      try {
+        const { result, scheduleIds } = application.get('DbService').withWriteTx((tx) => {
+          const result = agentService.deleteAgentStateTx(tx, agentId, {
+            deleteSessions,
+            permanent,
+            targetState,
+            onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx
+          })
+          const { scheduleIds, deletedSchedules } = result.deleted
+            ? agentTaskService.setOwnerStateTx(tx, agentId, permanent ? 'missing' : 'trashed', Date.now())
+            : { scheduleIds: [], deletedSchedules: [] }
+          reclaimHeartbeatWorkspacesTx(tx, deletedSchedules)
+          return { result, scheduleIds }
         })
-        const { scheduleIds, deletedSchedules } = result.deleted
-          ? agentTaskService.setOwnerStateTx(tx, agentId, permanent ? 'missing' : 'trashed', Date.now())
-          : { scheduleIds: [], deletedSchedules: [] }
-        reclaimHeartbeatWorkspacesTx(tx, deletedSchedules)
-        return { result, scheduleIds }
-      })
-      agentService.notifyDeleted(agentId, result)
-      this.syncSchedules(scheduleIds)
-      application.get('ChannelManager').reconcileAgent(agentId, true)
-      const manager = application.get('AiStreamManager')
-      result.affectedSessionIds.forEach((sessionId) =>
-        manager.pauseRuntimeTurn(buildAgentSessionTopicId(sessionId), 'target-agent-deleted')
-      )
-      // Sessions that outlive the agent (trashed or permanently deleted) keep
-      // their queue — kick it so pending deliveries re-evaluate against the gone agent.
-      await this.finishDeletion(
-        result.affectedSessionIds,
-        result.deliveryResults,
-        deleteSessions ? [] : result.affectedSessionIds,
-        !permanent && deleteSessions
-      )
-      const deferredWorkspacePaths = await this.removePurgedSystemWorkspaces(
-        workspaces.filter(({ path }) => result.purgedSystemWorkspacePaths.includes(path))
-      )
-      if (permanent && targetState === 'active' && deleteSessions) {
-        await reclaimPurgedRuntimeSessions(
-          resumeTokensForDeletedSessions(result.deletedSessionIds ?? [], tokensBySession)
+        agentService.notifyDeleted(agentId, result)
+        this.syncSchedules(scheduleIds)
+        application.get('ChannelManager').reconcileAgent(agentId, true)
+        const manager = application.get('AiStreamManager')
+        result.affectedSessionIds.forEach((sessionId) =>
+          manager.pauseRuntimeTurn(buildAgentSessionTopicId(sessionId), 'target-agent-deleted')
         )
-      }
-      return {
-        deleted: result.deleted,
-        ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {}),
-        deferredWorkspacePaths
+        // Sessions that outlive the agent (trashed or permanently deleted) keep
+        // their queue — kick it so pending deliveries re-evaluate against the gone agent.
+        await this.finishDeletion(
+          result.affectedSessionIds,
+          result.deliveryResults,
+          deleteSessions ? [] : result.affectedSessionIds,
+          !permanent && deleteSessions
+        )
+        await this.removePurgedSystemWorkspaces(
+          workspaces.filter(({ path }) => result.purgedSystemWorkspacePaths.includes(path))
+        )
+        if (permanent && targetState === 'active' && deleteSessions) {
+          await reclaimPurgedRuntimeSessions(
+            resumeTokensForDeletedSessions(result.deletedSessionIds ?? [], tokensBySession)
+          )
+        }
+        return {
+          deleted: result.deleted,
+          ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})
+        }
+      } finally {
+        archiveHold?.dispose()
       }
     }
 
@@ -568,14 +588,6 @@ export class AgentLifecycleService extends BaseService {
     )
   }
 
-  /**
-   * Enqueue one background archive task per archived system workspace inside
-   * the caller's trash transaction (issue #21645): the trash commit and the job
-   * commit or roll back together, and the request resolves without waiting for
-   * the compression. The handler re-reads the business state before packing, so
-   * a restored workspace is never re-archived by a stale task. Orchestration
-   * lives here, not in the data services, which only report the sessions.
-   */
   /** Non-transactional twin used by the orphan sweep. */
   private enqueueWorkspaceArchive(sessionId: string): void {
     application
@@ -587,6 +599,14 @@ export class AgentLifecycleService extends BaseService {
       )
   }
 
+  /**
+   * Enqueue one background archive task per archived system workspace inside
+   * the caller's trash transaction (issue #21645): the trash commit and the job
+   * commit or roll back together, and the request resolves without waiting for
+   * the compression. The handler re-reads the business state before packing, so
+   * a restored workspace is never re-archived by a stale task. Orchestration
+   * lives here, not in the data services, which only report the sessions.
+   */
   private readonly enqueueWorkspaceArchivesTx: ArchivedSystemWorkspacesHook = (tx, sessionIds) => {
     const jobManager = application.get('JobManager')
     for (const sessionId of sessionIds) {
@@ -617,29 +637,17 @@ export class AgentLifecycleService extends BaseService {
   private async settlePendingWorkspaceArchives(workspaces: Array<{ id: string; path: string }>): Promise<void> {
     const deadline = Date.now() + AgentLifecycleService.ARCHIVE_RESTORE_WAIT_TIMEOUT_MS
     for (const workspace of workspaces) {
-      let active = jobService.findActiveByIdempotencyKey(ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX + workspace.id)
-      if (!active) continue
-      // Resolved lazily: a restore with no queued archive never touches the job runtime.
-      const jobManager = application.get('JobManager')
-      for (;;) {
-        // Wait only for a pack running in this process: it holds the
-        // per-workspace storage reservation. A 'running' row from a prior
-        // process has no live pack here (the reservation died with it) and
-        // startup recovery re-queues it shortly, so waiting behind it would
-        // stall the restore on the recovery poll instead. Queued/delayed rows
-        // hold no storage operation and stay held (never cancelled) until the
-        // restore commits.
-        if (active.status !== 'running' || !jobManager.isExecutingLocally(active.id)) break
-        if (Date.now() >= deadline) {
-          throw DataApiErrorFactory.conflict(
-            'Workspace archive is still in progress; retry the restore shortly',
-            'Workspace'
-          )
-        }
-        await new Promise((resolve) => setTimeout(resolve, 100))
-        const current = jobService.getById(active.id)
-        if (!current || !['running', 'pending', 'delayed'].includes(current.status)) break
-        active = current
+      const active = jobService.findActiveByIdempotencyKey(ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX + workspace.id)
+      if (!active || active.status !== 'running') continue
+      const remainingMs = Math.max(0, deadline - Date.now())
+      // Wait only for a pack running in this process: prior-process zombie rows
+      // return true immediately without stalling on startup recovery.
+      const settled = await application.get('JobManager').waitForLocalExecution(active.id, remainingMs)
+      if (!settled) {
+        throw DataApiErrorFactory.conflict(
+          'Workspace archive is still in progress; retry the restore shortly',
+          'Workspace'
+        )
       }
     }
   }
@@ -657,7 +665,7 @@ export class AgentLifecycleService extends BaseService {
     const hasActiveArchive = workspaces.some((workspace) =>
       jobService.findActiveByIdempotencyKey(ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX + workspace.id)
     )
-    return hasActiveArchive ? application.get('JobManager').suspendQueue('agent.workspace-archive') : undefined
+    return hasActiveArchive ? application.get('JobManager').suspendQueue(AGENT_WORKSPACE_ARCHIVE_QUEUE) : undefined
   }
 
   /**
@@ -671,24 +679,15 @@ export class AgentLifecycleService extends BaseService {
     workspaces: Array<{ id: string; path: string }>,
     cancelReason: string
   ): Promise<void> {
-    const jobManager = application.get('JobManager')
     for (const workspace of workspaces) {
       const active = jobService.findActiveByIdempotencyKey(ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX + workspace.id)
-      if (!active || jobManager.isExecutingLocally(active.id)) continue
+      if (!active) continue
+      const jobManager = application.get('JobManager')
       if (active.status === 'running') {
-        // Prior-process zombie: the pack died with its process, and cancel()
-        // could only set cancelRequested — the row would stay non-terminal, an
-        // idempotent re-archive would reuse it, and startup recovery would
-        // settle the REUSED row cancelled, losing the new compression task.
-        // Settle it terminal here instead, freeing the idempotency key.
-        jobService.setTerminalTx(application.get('DbService').getDb(), active.id, 'cancelled', undefined, {
-          code: JOB_ERROR_CODES.CANCELLED,
-          message: cancelReason,
-          retryable: false
-        })
-      } else {
-        await jobManager.cancel(active.id, cancelReason)
+        const notLocal = await jobManager.waitForLocalExecution(active.id, 0)
+        if (!notLocal) continue
       }
+      await jobManager.cancel(active.id, cancelReason)
     }
   }
 
@@ -699,6 +698,7 @@ export class AgentLifecycleService extends BaseService {
    * outstanding.
    */
   private async removePurgedSystemWorkspaces(workspaces: Array<{ id: string; path: string }>): Promise<string[]> {
+    if (!workspaces.length) return []
     // A purge racing the background archive pack loses the workspace's storage
     // reservation to it: purgeWorkspace then silently skips filesystem cleanup
     // while the deleted session's archive publishes unclaimed. Settle first,
@@ -721,7 +721,10 @@ export class AgentLifecycleService extends BaseService {
     const deferred: string[] = []
     for (const workspace of workspaces) {
       try {
-        if (!(await agentWorkspaceStorageService.purgeWorkspace(workspace))) deferred.push(workspace.path)
+        if (!(await agentWorkspaceStorageService.purgeWorkspace(workspace))) {
+          deferred.push(workspace.path)
+          logger.warn('Workspace cleanup deferred to the orphan sweep', { workspacePath: workspace.path })
+        }
       } catch (error) {
         deferred.push(workspace.path)
         logger.warn('Failed to remove purged Agent Session workspace', { workspacePath: workspace.path, error })
@@ -737,16 +740,23 @@ export class AgentLifecycleService extends BaseService {
       () => agentSessionService.listActiveIdsByAgent(agentId, { sessionTypes: ['conversation'] }),
       async () => {
         // Recycle Bin moves: the only caller is the "clear this agent's sessions" command, which is undoable.
-        await application
-          .get('AgentDelegationService')
-          .cancelOwnedBy(agentSessionService.listActiveIdsByAgent(agentId, { sessionTypes: ['conversation'] }))
-        const result = agentSessionService.deleteByAgentIdWithImpact(agentId, {
-          permanent: false,
-          sessionTypes: ['conversation'],
-          onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx
-        })
-        await this.finishDeletion(result.deletedIds, result.deliveryResults, [], true)
-        return { deletedIds: result.deletedIds }
+        const targetIds = agentSessionService.listActiveIdsByAgent(agentId, { sessionTypes: ['conversation'] })
+        await application.get('AgentDelegationService').cancelOwnedBy(targetIds)
+        const hasSystemWorkspaces = agentSessionService.listSystemWorkspaceSessions(targetIds).length > 0
+        const archiveHold = hasSystemWorkspaces
+          ? application.get('JobManager').suspendQueue(AGENT_WORKSPACE_ARCHIVE_QUEUE)
+          : undefined
+        try {
+          const result = agentSessionService.deleteByAgentIdWithImpact(agentId, {
+            permanent: false,
+            sessionTypes: ['conversation'],
+            onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx
+          })
+          await this.finishDeletion(result.deletedIds, result.deliveryResults, [], true)
+          return { deletedIds: result.deletedIds }
+        } finally {
+          archiveHold?.dispose()
+        }
       },
       false
     )

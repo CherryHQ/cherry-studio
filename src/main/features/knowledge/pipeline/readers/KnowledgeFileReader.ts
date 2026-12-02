@@ -77,7 +77,7 @@ export function createSupportedFileReader(filePath: AbsoluteFilePath): VectorSto
     case '.md':
     case '.mdx':
       return new LazyTextFileReader(async () =>
-        import('@vectorstores/readers/markdown').then(({ MarkdownReader }) => new MarkdownReader())
+        import('./files/KnowledgeMarkdownReader').then(({ KnowledgeMarkdownReader }) => new KnowledgeMarkdownReader())
       )
     case '.draftsexport':
       return new LazyTextFileReader(async () =>
