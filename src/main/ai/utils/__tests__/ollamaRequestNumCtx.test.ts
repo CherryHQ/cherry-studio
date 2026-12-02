@@ -18,10 +18,20 @@ describe('isLocalOllamaApiHost', () => {
     expect(isLocalOllamaApiHost('http://localhost:11434')).toBe(true)
   })
 
+  it('normalizes alternate loopback spellings', () => {
+    expect(isLocalOllamaApiHost('http://localhost.:11434')).toBe(true)
+    expect(isLocalOllamaApiHost('http://[::1]:11434')).toBe(true)
+    expect(isLocalOllamaApiHost('http://[::ffff:127.0.0.1]:11434')).toBe(true)
+    expect(isLocalOllamaApiHost('http://[::ffff:7f00:1]:11434')).toBe(true)
+    expect(isLocalOllamaApiHost('http://ollama.localhost:11434')).toBe(true)
+  })
+
   it('treats remote hosts as non-local', () => {
     expect(isLocalOllamaApiHost('http://ollama.lan:11434')).toBe(false)
     expect(isLocalOllamaApiHost('https://192.168.1.10:11434')).toBe(false)
     expect(isLocalOllamaApiHost('http://127.evil.example:11434')).toBe(false)
+    expect(isLocalOllamaApiHost('http://[::ffff:c0a8:10a]:11434')).toBe(false)
+    expect(isLocalOllamaApiHost('http://localhost.evil.example:11434')).toBe(false)
   })
 })
 

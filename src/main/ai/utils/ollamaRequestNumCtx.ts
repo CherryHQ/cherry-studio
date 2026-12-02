@@ -39,9 +39,19 @@ export function isLocalOllamaApiHost(apiHost: string): boolean {
 
   try {
     const url = new URL(trimmed.includes('://') ? trimmed : `http://${trimmed}`)
-    const hostname = url.hostname.toLowerCase()
-    if (hostname === 'localhost' || hostname === '::1' || hostname === '[::1]') return true
+    // Node keeps a trailing root dot (`localhost.`) and brackets IPv6 literals.
+    const hostname = url.hostname
+      .toLowerCase()
+      .replace(/\.$/, '')
+      .replace(/^\[|\]$/g, '')
+    if (hostname === 'localhost' || hostname.endsWith('.localhost') || hostname === '::1') return true
     if (isIPv4(hostname) && Number(hostname.split('.')[0]) === 127) return true
+    // IPv4-mapped loopback: URL normalizes `::ffff:127.0.0.1` to `::ffff:7f00:1`.
+    const mapped = /^::ffff:([0-9a-f]{1,4}):[0-9a-f]{1,4}$/.exec(hostname)
+    if (mapped) {
+      const [, high = ''] = mapped
+      return Number.parseInt(high, 16) >> 8 === 127
+    }
     return false
   } catch {
     return true
