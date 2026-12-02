@@ -483,6 +483,29 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntri
     ).resolves.toEqual([])
   })
 
+  it('rejects fatal errors even when the path contains a recoverable phrase', async () => {
+    // A directory named `file system loop` must not turn
+    // `File name too long (os error 63)` into a recoverable link error.
+    // Only the diagnostic after the final `: ` is matched; the path prefix
+    // is ignored. Same-length `file system tree` control restores the same
+    // rejection, proving the pathname is not consulted.
+    for (const dirname of ['file system loop', 'file system tree']) {
+      mockRipgrepResultOnce({
+        exitCode: 2,
+        stdoutChunks: [],
+        stderr: `rg: ./${dirname}/overlong-child: File name too long (os error 63)\n`
+      })
+
+      await expect(
+        listDirectory(tmp as AbsoluteFilePath, {
+          includeFiles: true,
+          includeDirectories: false,
+          searchPattern: 'query'
+        })
+      ).rejects.toThrow(/Ripgrep failed with exit code 2/)
+    }
+  })
+
   it('does not fuzzy-match candidates through the absolute search-root prefix', async () => {
     const searchRoot = path.join(tmp, 'target-root')
     await mkdir(path.join(searchRoot, 'unrelated-dir'), { recursive: true })
