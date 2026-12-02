@@ -3557,6 +3557,7 @@
   "notes.print_failed": "打印笔记失败",
   "notes.rename": "重命名",
   "notes.rename_failed": "重命名笔记失败",
+  "notes.rename_hidden_name": "请使用其他字符开头的名称。笔记列表会隐藏以点号开头的文件和文件夹。",
   "notes.save": "保存到笔记",
   "notes.save_blocked_load_failed": "笔记加载失败，已阻止保存",
   "notes.save_failed": "保存笔记失败",

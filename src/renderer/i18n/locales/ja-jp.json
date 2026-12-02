@@ -3557,6 +3557,7 @@
   "notes.print_failed": "ノートの印刷に失敗しました",
   "notes.rename": "名前の変更",
   "notes.rename_failed": "ノートの名前を変更できませんでした",
+  "notes.rename_hidden_name": "ドット以外の文字で始まる名前を入力してください。ドットで始まるファイルやフォルダーはノート一覧に表示されません。",
   "notes.save": "メモに保存する",
   "notes.save_blocked_load_failed": "保存がブロックされました。ノートの読み込みに失敗しました。",
   "notes.save_failed": "メモの保存に失敗しました",

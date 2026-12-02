@@ -3557,6 +3557,7 @@
   "notes.print_failed": "Falha ao imprimir nota",
   "notes.rename": "renomear",
   "notes.rename_failed": "Falha ao renomear a nota",
+  "notes.rename_hidden_name": "Escolha um nome que não comece por um ponto. As notas ocultam ficheiros e pastas com esses nomes.",
   "notes.save": "guardar em notas",
   "notes.save_blocked_load_failed": "Gravação bloqueado porque a nota falhou ao carregar",
   "notes.save_failed": "Falha ao guardar nota",
