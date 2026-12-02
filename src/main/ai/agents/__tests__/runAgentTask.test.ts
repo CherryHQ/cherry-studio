@@ -330,6 +330,25 @@ describe('runAgentTask', () => {
       expect(mockStartRun).not.toHaveBeenCalled()
     })
 
+    it('tells the user to recreate a one-time task that fired before approval', async () => {
+      vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
+      vi.mocked(jobScheduleService.getById).mockReturnValueOnce({
+        ...makeSchedule('task', {}, taskTemplate),
+        trigger: { kind: 'once', at: 1_000 }
+      } as ReturnType<typeof makeSchedule>)
+      vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent({}))
+      const out = await runAgentTask(
+        makeCtx({ input: { prompt: 'do work', guard: { type: 'command', command: passingCommand } } })
+      )
+
+      expect(out.skipped).toBe(true)
+      expect(out.result).toContain('one-time task')
+      expect(out.result).toContain('create the task again')
+      expect(out.result).not.toContain('run the task manually')
+      expect(out.result).not.toContain('next scheduled fire')
+      expect(agentSessionService.create).not.toHaveBeenCalled()
+    })
+
     it('skips when the approval covers a different command', async () => {
       arrange(approvedMetadata(`${passingCommand} --extra`))
       const out = await runAgentTask(

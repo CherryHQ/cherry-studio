@@ -271,10 +271,14 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
       const approval = readTaskGuardApproval(scheduleSnapshot?.metadata)
       if (approval?.command !== ctx.input.guard.command) {
         logger.debug('Task skipped: command guard pending user approval', { agentId, scheduleId })
+        // A one-time task is completed by this skip: there is no later fire and the menu cannot
+        // run it again, so pointing the user at either would send them to a dead end.
+        const isOneTime = scheduleSnapshot?.trigger.kind === 'once'
         return {
           kind: 'skipped',
-          result:
-            'Skipped (guard: command pending user approval). After approving the exact command from the scheduled task menu, run the task manually or wait for the next scheduled fire.',
+          result: isOneTime
+            ? 'Skipped (guard: command pending user approval). This one-time task fired before the command was approved and will not run again. After approving the command, create the task again.'
+            : 'Skipped (guard: command pending user approval). After approving the exact command from the scheduled task menu, run the task manually or wait for the next scheduled fire.',
           skipped: true
         }
       }
