@@ -209,12 +209,10 @@ async function prepareDoctorResources(platform, arch) {
   if (process.env.CHERRY_DOCTOR_SKIP === '1') return
   const repoRoot = path.join(__dirname, '../..')
   const destination = path.join(repoRoot, 'out', 'doctor')
-  const dist = path.join(repoRoot, 'packages/doctor/dist/doctor.mjs')
-  if (!fs.existsSync(dist)) {
-    execSync('pnpm --filter @cherrystudio/doctor build', { cwd: repoRoot, stdio: 'inherit' })
-  }
-  const { stagePayload } = require('../../packages/doctor/scripts/assemble.cjs')
-  stagePayload({ platform, arch, destination })
+  // Doctor is released from CherryHQ/cherry-studio-doctor; the launcher resolves
+  // the staged binary from resources/doctor (electron-builder maps out/doctor there).
+  const { fetchDoctorBinary } = require('../../packages/doctor/scripts/fetch-doctor.cjs')
+  await fetchDoctorBinary({ platform, arch, outDir: destination })
 }
 exports.prepareDoctorResources = prepareDoctorResources
 

@@ -105,7 +105,6 @@
     "test:e2e:regression": "pnpm playwright test --config playwright.regression.config.ts",
     "test:lint": "pnpm lint",
     "test:main": "vitest run --project main",
-    "test:pkg:doctor": "vitest run --project doctor",
     "test:pkg:file-preview": "vitest run --project file-preview",
     "test:pkg:ui": "vitest run --project ui",
     "test:preload": "vitest run --project preload",

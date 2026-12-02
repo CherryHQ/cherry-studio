@@ -1,4 +1,4 @@
-# Agent Note: Out-of-app Doctor repair tooling for a Cherry Studio that cannot boot
+# Agent Note: Out-of-app Doctor service with a local repair UI
 
 Status: proposed
 
@@ -6,116 +6,153 @@ English | [中文](2026-12-02-doctor-repair-tooling.zh.md)
 
 ## Problem
 
-Cherry Studio's existing recovery paths all assume the process starts. `DoctorService` runs in the `WhenReady` phase and is reachable only from a running window. The boot-config failure dialog only covers an unreadable boot config. The backup-restore gate requires the app, the UI, and a synchronously opening database. When `DbService` fails, the fatal-service dialog offers Exit and Restart, and the top-level catch logs and exits. A user whose database is corrupted, whose SQLite file was truncated, or whose migrations no longer apply has no path inside the product: they see a quit dialog or a crash loop, and their only recourse is manual file surgery or reinstalling, which discards their data.
+Cherry Studio's existing recovery paths all assume the process starts. When `DbService` fails, the fatal-service dialog offers Exit and Restart, and in-app recovery is unreachable. A user whose database is corrupted, whose SQLite file was truncated, or whose migrations no longer apply sees a quit dialog or a crash loop; their only recourse is manual file surgery or reinstalling, which discards their data.
 
-Supporting these users also requires an agent. Choosing a fix for a damaged schema, a stale lock, a partial restore journal, or a bad preference blob is a judgment task, and pinning every fix in code would ship speculative repairs. The tool must therefore be able to run a model without the app, while guaranteeing that user data is recoverable and that the model cannot silently destroy it.
+The first implementation of this tooling is a TypeScript CLI run by Bun in a Terminal, driving the external Crush agent. It repairs correctly, but its interface is the raw agent reasoning stream: English prose, no step structure, no progress, and no way to stop or understand what is happening. Supporting these users requires a judgment-capable agent, but presenting that agent's private reasoning as the product surface is the wrong interface.
 
 ## Proposal
 
-Ship an independent `packages/doctor/` package that runs outside Electron: a verified bootstrap script, a TypeScript CLI executed by the Bun runtime, and a Crush agent that performs the repair. The CLI is a state machine around three invariants: nothing is modified before a verified backup exists, no model validation means no repair, and every destructive step is recorded in a ledger that gates rollback. The package is published as per-platform archives for a hosted one-line entrypoint and is also copied into app resources so a running app can hand it to the user.
+Replace the CLI with a single self-contained Go service, released from the standalone `CherryHQ/cherry-studio-doctor` repository, that owns the whole repair: preflight, backup, model validation, an in-process repair agent, verification, rollback, and a local web UI served from embedded assets. It runs without Electron and without a runtime: one statically linked binary per target, no Bun, no Node, no downloaded agent.
 
-### Delivery and bootstrap
+The service lives in its own repository so it can be versioned, tested, and released independently. The Electron app adds only a launcher that spawns the detached service and exits; packaging downloads the pinned release asset; no Doctor logic lives in `src/main/`.
 
-`packages/doctor/` is a private ESM package built with tsdown to a single `dist/doctor.mjs`. A repository script assembles one archive per supported target: `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`, `win32-arm64`. Each archive contains `doctor.mjs`, the `crush/` prompt assets, the platform's Bun binary from `resources/binaries/<platform>-<arch>/`, and the shell entrypoints. The assembler writes `checksums.txt` and `manifest.json` next to the archives. Uploading to a host is a release step, not part of this PR; the base URL is a build-time input and every entrypoint accepts `CHERRY_DOCTOR_BASE_URL` and version overrides for testing.
+### Package boundary
 
-The hosted entrypoints are `doctor.sh` (macOS, Linux, `curl -fsSL <base>/doctor.sh | sh`), `doctor.ps1`, and a `doctor.cmd` wrapper that runs the PowerShell script without an execution-policy change for double-click users. Each entrypoint detects OS and arch, resolves a scratch directory, downloads `manifest.json` and the matching archive, verifies every SHA-256 before extraction, extracts into the scratch directory, and execs `bun doctor.mjs`. Downloads require HTTPS; plain HTTP is accepted only for loopback during tests. No Node, Python, `sqlite3`, or WSL is required, because Bun is bundled and provides `bun:sqlite`.
+```
+cherry-studio-doctor/         # standalone repository
+  main.go                     # serve (default) | run
+  internal/
+    preflight/                # user data discovery, diagnosis, fingerprints
+    backup/ archive/          # tar.gz snapshot, verify, restore
+    ledger/                   # state machine, atomic persistence
+    providers/                # DB discovery, registry, ranking, validation
+    agent/                    # in-process tool-calling repair loop
+    verify/                   # relaunch, liveness, log scan
+    report/ redact/           # markdown report, redaction
+    server/                   # 127.0.0.1 HTTP, token, SSE, actions
+      ui/                     # embedded HTML/CSS/JS, zh/en
+  .github/workflows/          # CI (gofmt/vet/test/build) and tag releases
+  docs/                       # bilingual repair guide
+packages/doctor/              # monorepo glue
+  scripts/fetch-doctor.cjs    # download and verify the release asset
+  bin/<platform>-<arch>/      # development binary (gitignored)
+```
 
-Crush itself is not shipped. When a repair starts, the doctor downloads the pinned release asset for the current target from the official `charmbracelet/crush` GitHub release, verifies it against a SHA-256 allowlist, extracts it into the session's `downloads/` directory, and reuses that verified binary for any later attempt in the same session. This keeps the archives and the bundled app resources small and leaves the binary's redistribution to the upstream release host. A failed download or checksum check stops the run before the ledger leaves `backup`, so nothing is modified and no rollback is needed.
+The standalone repository is the only implementation; the TypeScript engine, Bun payload, Crush assets, shell entrypoints, and tsdown config are deleted from the monorepo.
+
+### Delivery
+
+`go build -trimpath -ldflags="-s -w"` with `CGO_ENABLED=0` produces one binary per target: `darwin-arm64`, `darwin-amd64`, `linux-amd64`, `linux-arm64`, `windows-amd64`. SQLite comes from the pure-Go `modernc.org/sqlite` driver, so cross-compilation needs no C toolchain. The UI bundle, agent prompt, and provider registry are embedded with `go:embed`; the payload is a single executable. CI in the Doctor repository runs `gofmt`, `go vet`, `go test`, and the build matrix; a version tag publishes raw assets named `cherry-studio-doctor-<goos>-<goarch>[.exe]` plus `checksums.txt`.
+
+The app is the primary entry: the startup-failure dialog spawns the bundled binary detached, and the binary opens the local UI in the default browser. A user who cannot start the app can run the same binary standalone with `--user-data`, `--executable`, and `--locale`. No runtime dependency is installed.
 
 ### Phase 1 — read-only preflight
 
-The doctor opens the terminal in interactive mode and refuses to run when stdin is not a TTY. Before any write:
+1. **Locate user data.** An explicit `--user-data` wins. Otherwise reproduce `bootConfigService`: `PORTABLE_EXECUTABLE_DIR/data`, then `~/.cherrystudio/boot-config.json` key `app.user_data_path[normalizedExecutablePath]`, then the platform default. Multiple database candidates are listed with size and mtime and chosen by the user in the UI.
+2. **Wait for the failing process.** The launcher passes `--parent-pid`; the service polls until that PID exits (bounded) before opening the database, because the app holds the single-instance lock and leaves SQLite WAL behind on `app.exit`. Standalone runs have no parent to wait for, so the user must close Cherry Studio before starting a repair.
+3. **Diagnose.** `quick_check` and, on failure, `integrity_check`; zero-byte database; orphaned `-wal`/`-shm`; missing or ahead-of-code migrations in `__drizzle_migrations`; unreadable `Data/restore-journal.json`; fatal `app-error.*.log` entries; data directory writability and free space. Findings carry a stable category and evidence path; preflight never writes.
+4. **Verify startup first.** A working installation needs no repair. After preflight, a running app is accepted immediately; a closed app is launched once through `--executable` (or the platform install) and must stay alive for the probe window without new fatal log entries. Either way the session ends `healthy` before any model call, backup, or repair, and the UI offers an explicit check-and-repair-anyway action. A launch from the startup-failure dialog passes `--skip-boot-check`, because replaying the same failure cannot prove health.
 
-1. **Locate user data.** Portable builds use `<exe dir>/data` when `PORTABLE_EXECUTABLE_DIR` is set. Otherwise `bootConfigService`'s contract is reproduced by reading `~/.cherrystudio/boot-config.json` key `app.user_data_path[normalizedExecutablePath]`. Otherwise the platform default: `~/Library/Application Support/Cherry Studio` on macOS, `%APPDATA%\Cherry Studio` on Windows, `~/.config/Cherry Studio` on Linux. If several database candidates exist, the doctor reports each with size and mtime, prefers the one matching the resolved user data, and lets the user choose rather than guessing silently. The database is `<userData>/Data/cherrystudio.sqlite`; logs are `~/Library/Logs/Cherry Studio` on macOS and `<userData>/logs` elsewhere.
-2. **Detect a running instance.** The app holds a single-instance lock; the doctor detects it and offers Quit and continue or Abort, because repair on a live SQLite file is unsafe.
-3. **Diagnose.** `PRAGMA quick_check` and, when it fails, `PRAGMA integrity_check`; zero-byte database; orphaned `-wal`/`-shm`; missing or ahead-of-code migrations in `__drizzle_migrations` versus the packaged migration list; unreadable `Data/restore-journal.json` or a staging directory left by an interrupted restore; `app-error.*.log` fatal entries and the last crash timestamps; unavailable or read-only data directory and free-space check.
-4. **Report.** Each finding gets a stable category, the evidence path, and the repair strategy the agent will be asked to follow. Preflight never writes to user data.
+### Phase 2 — provider, model, and agent readiness
 
-### Phase 2 — provider and model discovery
+Read-only queries against `user_provider`, `user_model`, `preference`, and `endpoint_configs`:
 
-Read-only queries against `user_provider` and `user_model`:
+- enabled providers with a usable key; effective base URL from the user endpoint override, then the embedded provider registry;
+- enabled chat models with capabilities, context window, price, and whether user-added;
+- the user's default model.
 
-- enabled providers with at least one enabled API key; key values stay in memory;
-- the effective base URL per provider: a user endpoint override from `endpoint_configs['openai-chat-completions']` first, then the bundled `packages/provider-registry/data/providers.json` entry matched by `providerId` or `presetProviderId` for the active edition;
-- enabled chat models joined to their provider, with capabilities, context window, pricing, and whether the row is user-added;
-- the user's current default model, when the preference source is readable.
+Ranking keeps the existing order: default → function-calling capability → price → non-user-added → provider order. Validation proves the endpoint can run the agent, not just chat: one `POST /chat/completions` with a forced `report_ready` tool and `tool_choice` naming it. Success requires a matching tool call; 401/403 marks the provider dead and skips its remaining models; any other failure is reported verbatim (redacted) and the bounded chain continues. A model that cannot call tools is unusable for repair and is skipped. Prompt, model, and notice are shown in the UI; repair proceeds only after an explicit model choice.
 
-The doctor ranks only candidates it can validate in v1: an OpenAI-compatible `chat/completions` endpoint with a usable API key. The ordering is: the user's current default, then function-call plus reasoning plus long-context capability, then cheaper input-plus-output price, then non-user-added, then provider order. The doctor prints the chosen model, its provider, and a notice that repairing with it may incur provider charges. In manual mode the same list is offered for selection. If no candidate can be validated, the doctor stops before backup and prints what is missing; it never falls back to an unvalidated model, because an invalid model would burn the single repair attempt.
+### Phase 3 — backup, risk gate, and the repair agent
 
-Validation sends `GET /models` (best effort) and then one `POST /chat/completions` with temperature 0, `max_tokens: 8`, and a prompt requiring the exact reply `OK_CHECK`; whitespace is trimmed, and any other content is a failure. The candidate chain is bounded by a per-request timeout and a total attempt limit, and each failure is reported with its HTTP status or transport error. Providers that need Anthropic, Gemini, OAuth, IAM, or Cherry-managed auth are excluded in v1; the report says so instead of pretending to validate them.
+Backup runs before the agent and is produced by the engine: `VACUUM INTO` for the database snapshot, then `Data`, `Runtime`, `Local Storage`, the newest logs, and `boot-config.json` according to `full`/`db`/`minimal`. The archive is written outside the data directory, its SHA-256 is recorded, and it is reopened and integrity-checked before the ledger leaves `backup`.
 
-### Phase 3 — backup, risk gate, and Crush repair
+The UI then shows the exact repaired scope, that the agent can modify the database and files inside the user data directory, that the backup is the recovery path, and that the risk is the user's. Repair starts only after the user types the confirmation; reduced backup modes require a second confirmation.
 
-Backup runs before the agent starts and is produced by the doctor, not by the model. Default mode `full` archives `Data`, `Runtime`, and `Local Storage` minus restore staging and restore sessions, plus the newest log files and `boot-config.json`; `db` mode archives only the database, `boot-config.json`, and the newest logs; `minimal` archives only the database. The archived database is a `VACUUM INTO` snapshot, so it is a consistent image including committed WAL content without touching the live database. The archive is written outside the data directory, its SHA-256 is recorded, and the ledger moves to `backup` only after reopening the archive and checking the database inside it.
+The agent is an in-process Go tool-calling loop against the selected provider, not an external binary. Its tools are engine methods with fixed schemas:
 
-The doctor then prints the exact changes the repair may make, the file-level scope, and that Crush will run with both yolo levels (`-yy`), which permits any command the user account can run, and that the risk is the user's ("风险自担"). The run proceeds only after an explicit typed confirmation; a second confirmation is required when `full` backup was declined in favor of `db` or `minimal`.
+| Tool | Scope |
+|---|---|
+| `list_files`, `read_file` | user data dir and session dir only; size and truncation caps; secret redaction |
+| `search_logs` | Cherry Studio log files; bounded matches |
+| `sqlite_read` | one `SELECT`/`PRAGMA`/`WITH` statement on a read-only snapshot; row cap; credential columns redacted |
+| `sqlite_exec` | sandbox database copy only; every statement journaled |
+| `write_sandbox_file` | sandbox directory only |
+| `commit_fix` | engine applies the tested sandbox database and file set to the live data dir after the user confirms in the UI; `quick_check` gates the swap |
+| `finish` | summary and evidence list |
 
-Only after that confirmation does the doctor download and verify Crush into the session's `downloads/` directory. The ledger stays in `backup` until the binary is ready, then moves to `running` immediately before the process starts.
+There is no shell tool. A repair that needs commands the tool set does not express stops and reports what is missing. Paths are canonicalized and confined, SQL is single-statement, tool results are truncated, tool calls are capped (30) with an iteration limit, and provider rows never expose key values to the model. Every call, result summary, and engine decision is appended to `agent-trace.jsonl` in the session directory with secrets redacted.
 
-Crush runs as:
-
-```
-crush run --cwd <userData> -D <sandbox data dir> -y -y \
-  --prompt <crush/AGENTS.md> --prompt <crush/skills/cherry-doctor/SKILL.md> --prompt <generated context>
-```
-
-with `CRUSH_GLOBAL_CONFIG` pointing at a `0700` temporary directory containing a generated `crush.json` (provider and model entries, permissions), `CRUSH_SKILLS_DIR` at the packaged skills, `CRUSH_DISABLE_PROVIDER_AUTO_UPDATE=1`, and `CRUSH_DISABLE_METRICS=1`. The user's global Crush configuration and skills are never read or written; the temporary directory is deleted after the run.
-
-The prompts define the contract: diagnose from evidence, make the smallest change that restores boot, never delete user rows or conversation data, never print or persist API keys, never modify the backup, append each action and its result to `PROGRESS.md` and `COMMANDS.md`, record findings in `FINDINGS.md`, and stop and report when the evidence is insufficient instead of guessing. The doctor watches the ledger transition from `running` to `succeeded`/`failed`; if Crush exits or the terminal dies while the state is `running`, the outcome is `failed`, which is the rollback trigger.
+Auto-switch survives the port: a failed model before any database change retries the next validated candidate (3 attempts); once the database changed, the run enters rollback instead of switching.
 
 ### Phase 4 — verification, rollback, cleanup
 
-The ledger has `preflight`, `backup`, `running`, `succeeded`, `failed`, and `rolled_back` states, plus the preflight install fingerprint (resolved data path, SQLite file identity and size) and the backup digest. After Crush exits, the doctor verifies boot: quit any running instance, relaunch the app, wait a bounded interval, require the process to stay alive and no new fatal entry to appear.
+The ledger keeps `preflight → backup → running → succeeded/failed → rolled_back` with strict transitions, the preflight fingerprint, and the backup digest. After `commit_fix` and agent exit, the engine relaunches the app through the supplied executable, waits a bounded interval, and requires the process to stay alive with no new fatal log entry.
 
-- Success: print a report of what changed and where the backup is, then offer to delete the sandbox data directory, the temporary Crush config, and the scratch download; the backup is retained by default and only deleted on an explicit second answer.
-- Failure: roll back, but only when the ledger says `running` or `failed`. If the current database identity differs from the preflight fingerprint (the user reinstalled and a fresh database exists), the doctor does not overwrite it; it restores the backup into a quarantine directory and explains both paths. Otherwise it copies the backup database into place behind a single `ATTACH` transaction (`INSERT OR REPLACE` over the snapshot's account range followed by removing that range's new rows), which auto-rolls back on any statement failure, or file-swaps when the live database is too corrupt to open. The boot config is restored from the backup, the app is relaunched, and the ledger becomes `rolled_back`.
-- The backup remains the recoverable artifact in every outcome.
+- Success: the report lists changes, model, backup path, and log evidence; cleanup of sandbox and session files requires the UI action, and the backup is retained by default.
+- Failure: rollback only from `running`/`failed`; a changed database fingerprint restores into `quarantine-<ts>/` instead of overwriting; otherwise the backup database replaces the live one (with boot config restored), the app is relaunched, and the ledger becomes `rolled_back`.
 
-API key values never enter the ledger, report, `FINDINGS.md`, Crush configuration on disk beyond the generated provider entry, or terminal output; they are redacted in all printed and persisted text by construction, and a unit test scans the report and ledger for key material.
+### Local UI and server security
 
-### App packaging
+The service binds `127.0.0.1` on an ephemeral port and opens the default browser. Every `/api` request requires a 32-byte random token delivered in the URL fragment (removed from history by the page, kept in memory, sent as `Authorization: Bearer`). The server validates `Host` exactly, allows only the served origin (no CORS headers), rejects unknown methods, never logs the token, and serves static assets read-only. Events stream over SSE authenticated by the same header; the page uses `fetch` streaming rather than `EventSource`.
 
-`scripts/packaging/before-pack.js` copies the built package (bundle, prompts, skills, provider registry, shell entrypoints) to `resources/doctor/`, and `electron-builder.yml` adds `resources/doctor → doctor` to `extraResources`. A packaged app can therefore run the same doctor without a separate install. When startup fails fatally — a `ServiceInitError` handled by the Application dialog, or an unexpected error that reaches the top-level catch — the error dialog offers **Run Doctor** next to Exit and Restart. Choosing it launches the bundled `bun doctor.mjs --user-data <current user data> --executable <app executable> --locale <en|zh>` in a new interactive terminal (Terminal on macOS, a new console on Windows, a detected terminal emulator on Linux) and exits the app, because Doctor requires a TTY and must run without a live SQLite handle. The button is hidden when the payload is missing (for example an unbootstrapped development checkout), and the top-level catch shows an Exit/Run Doctor dialog only after Electron is ready.
+The UI is a hand-written HTML/CSS/JS page embedded with `go:embed`, following DESIGN.md tokens and localized in Chinese and English:
+
+- step rail: diagnose → model → backup → repair → verify;
+- findings with category and evidence, not raw dumps;
+- model list with per-candidate validation result and cost notice;
+- live activity as tool-call cards with one-line results, model prose collapsed by default (no chain-of-thought);
+- risk gate with typed confirmation, blocked until the scope is acknowledged;
+- result page with report, backup path, relaunch status, rollback and cleanup actions.
+
+The server stops with the UI's Quit action, when the page has been disconnected past an idle timeout, or when the agent finishes and no action is pending. It never outlives its session silently.
+
+### App integration and packaging
+
+`doctorLauncher.ts` resolves the binary (`resources/doctor/cherry-studio-doctor[.exe]` packaged, `packages/doctor/bin/<platform>-<arch>/cherry-studio-doctor` in development), spawns it detached with `--parent-pid <pid> --skip-boot-check --user-data … --executable … --locale … --open`, and then the app exits as it does today. The button is hidden when the binary is missing. The Go process survives the exit, opens the browser, and waits for the parent PID before touching the database.
+
+`before-pack.js` downloads the pinned release asset for the target (`packages/doctor/scripts/fetch-doctor.cjs`), verifies it against the release `checksums.txt`, and stages it under `out/doctor`; `electron-builder.yml` keeps `out/doctor → doctor` in `extraResources`. `@electron/osx-sign` signs the nested Mach-O binary under `Resources` with the rest of the bundle; the Windows nested `.exe` follows the same handling as other bundled tools. Packaging workflows no longer install Go; they need network access to GitHub Releases. Release macOS binaries are also signed with Developer ID and notarized when Apple secrets are configured, which covers standalone downloads.
+
+No build downloads Crush, and no repair path downloads anything: the binary is self-contained.
 
 ## Alternatives considered
 
-- Extend the in-app `DoctorService`: it cannot run when the process cannot bootstrap, which is the entire target population.
-- A second Electron binary or a minimal Node runtime: hundreds of megabytes, still needs native SQLite, and does not solve hosting.
-- Plain Node plus `node:sqlite`: requires a user-installed runtime, and the module is experimental and version-gated.
-- Shell plus `sqlite3` CLI: `sqlite3` is not present on stock Windows, and JSON extraction from provider rows in shell is brittle.
-- Reuse the app's bundled `better-sqlite3` under `ELECTRON_RUN_AS_NODE`: the native module is bound to Electron's ABI and is the first thing a reinstall removes, so it cannot be the recovery path.
-- Download and run Claude Code instead of Crush: a larger binary for the same single-purpose repair, and no reason to prefer it.
-- Ask the model to print SQL that the doctor applies: safer, but it removes the agent's ability to inspect logs, schemas, and file state, which is where most non-database failures live.
-- Write provider credentials into the user's global Crush config: persists a copy of API keys in another location and collides with an existing configuration.
-- Roll back by re-running migrations or repair logic: the previous state is unknown; only the snapshot is authoritative.
-- A local web UI: more code, more security surface, and more user steps than a terminal session.
+- Keep the TypeScript/Bun CLI and add a web UI: fastest path to a friendlier interface, but keeps Bun, the terminal launch, and a second runtime in the shipped payload; rejected because the service is being rebuilt anyway.
+- Ship Crush inside the app and keep it as the agent: no runtime download, but a ~105 MB third-party binary, FSL license review, TUI-oriented output, and no structured events; rejected in favor of an in-process agent whose tools we control.
+- Embed a Go agent framework (ADK-Go, Eino, cagent): provides loops and tool schemas, but adds a framework dependency and abstraction we do not need for a fixed, narrow tool set. Revisit if the tool surface grows.
+- Import Crush as a Go library: its internals are not a supported embedding API and still bring the license and size costs.
+- Run the UI in an Electron window instead of the browser: makes the failing app responsible for its own recovery UI and keeps it alive while the database must be released; browser keeps the service independent of Electron.
+- Speak stdio/JSON-RPC between Electron and the service instead of HTTP: safer than a port, but loses the standalone browser mode and the ability to continue verification after the app exits.
+- Give the agent a shell tool behind confirmation: reproduces Crush's capability and its blast radius; deferred until a real repair class requires it.
 
 ## Acceptance criteria
 
-- AC1 — On every supported target, the hosted entrypoint downloads the manifest and archive over HTTPS, rejects an archive whose SHA-256 differs from the manifest, and starts the doctor with the bundled Bun without any preinstalled Node, Python, `sqlite3`, or WSL. (verification: packaged artifact, owner: release/tooling implementer)
-- AC2 — The doctor resolves portable, boot-config-relocated, and default user data locations, reports multiple database candidates with size and mtime instead of choosing silently, and exits without writing when the user data or database cannot be found. (verification: unit, owner: preflight implementer)
-- AC3 — Preflight reports a corrupt database, a zero-byte database, orphaned WAL/SHM files, migration drift, an interrupted restore journal, read-only or space-exhausted data directories, and fatal log entries, each with a category and evidence path, without modifying user data. (verification: unit + Electron fixture, owner: diagnosis implementer)
-- AC4 — Provider and model discovery reports enabled providers with usable keys and enabled chat models with resolved base URLs from user overrides or the bundled registry, and neither terminal output, the report, nor any persisted artifact contains a key value. (verification: unit, owner: discovery implementer)
-- AC5 — Auto mode selects the deterministic recommended model and prints the cost notice; manual mode lists the same candidates; when no OpenAI-compatible candidate exists the doctor exits before backup and names the missing capability. (verification: unit, owner: selection implementer)
-- AC6 — Validation accepts only an exact `OK_CHECK` completion, iterates a bounded candidate chain on failure with per-attempt reasons, and stops without repair when no candidate passes. (verification: unit + packaged artifact with a local mock server, owner: validation implementer)
-- AC7 — Before Crush starts, the selected backup mode produces an archive containing a consistent SQLite snapshot, its SHA-256 is recorded in the ledger, and the doctor reopens the archive and database to verify them; a failed backup blocks the repair. (verification: unit, owner: backup implementer)
-- AC8 — The risk gate prints the repair scope, the `-yy` semantics, and the user-carries-the-risk notice, requires a typed confirmation, requires a second confirmation for a reduced backup mode, and refuses to run without a TTY. (verification: unit, owner: run-gate implementer)
-- AC9 — Crush starts with the packaged prompts and skills, a temporary `0700` global config containing only the selected provider and model, the sandbox data directory, and `-yy`; the user's global Crush configuration is unchanged and the temporary config is removed after the run. (verification: unit, owner: agent integration implementer)
-- AC10 — A failed or interrupted Crush run, or a relaunch that stays dead or logs a new fatal error, restores the backup database and boot config, verifies integrity, relaunches the app, and marks the ledger `rolled_back`. (verification: unit + Electron, owner: rollback implementer)
-- AC11 — Rollback refuses to overwrite a database whose identity differs from the preflight fingerprint, restores into a quarantine directory instead, and reports both locations. (verification: unit, owner: rollback implementer)
-- AC12 — A successful repair relaunches the app, confirms it stays alive without new fatal entries, prints a report with the backup location, and deletes sandbox and temporary files only after the user answers the cleanup prompt while retaining the backup by default. (verification: Electron, owner: verification implementer)
-- AC13 — `pnpm --filter @cherrystudio/doctor build` produces one archive per supported target with `checksums.txt` and `manifest.json`, and a packaged Cherry Studio contains `resources/doctor` that runs with its bundled Bun and needs no preinstalled Node, Python, or `sqlite3`. (verification: packaged artifact, owner: release/tooling implementer)
-- AC14 — The package has a bilingual user-facing repair guide and the Agent Note triplet passes the documentation gates. (verification: docs gate, owner: documentation implementer)
-- AC15 — A fatal startup failure shows a dialog with **Run Doctor** beside Exit and Restart (Exit only in the top-level catch), launching the packaged Doctor in an interactive terminal against the current user data directory with the app executable and locale, then exiting; the action is absent when the payload cannot be resolved. (verification: unit + packaged artifact, owner: startup launcher implementer)
-- AC16 — Crush is not shipped in the archives or app resources; after backup and the risk acknowledgment, the doctor downloads the pinned release asset for the current target, rejects a checksum mismatch, extracts the binary into the session's `downloads/` directory, reuses a verified copy within the session, and stops before `running` with a clear error when the download fails. (verification: unit, owner: agent integration implementer)
+- AC1 — The Doctor release builds one statically linked binary per supported target with `CGO_ENABLED=0`, embedding UI, prompt, and provider registry; running it requires no Node, Bun, `sqlite3`, or network download; the app downloads the matching asset and verifies its SHA-256 before staging. (verification: release workflow + packaging artifact, owner: build implementer)
+- AC2 — User data resolution matches the existing contract (override, portable, boot-config relocation, platform default) and multiple database candidates are presented, never chosen silently. (verification: unit, owner: preflight implementer)
+- AC3 — Preflight reports corrupt, zero-byte, WAL-orphan, migration-drift, restore-journal, fatal-log, read-only, and low-space findings with evidence paths, without writing. (verification: unit + fixture, owner: preflight implementer)
+- AC4 — Provider and model discovery resolves base URLs and ranks candidates as before; no key value appears in the UI, trace, ledger, or report. (verification: unit, owner: discovery implementer)
+- AC5 — Validation requires a forced `report_ready` tool call, skips a provider after 401/403, iterates a bounded chain, and reports each failure with a redacted reason. (verification: unit with mock server, owner: validation implementer)
+- AC6 — Each backup mode produces a consistent snapshot, records its digest, reopens and integrity-checks the archive, and blocks repair on failure. (verification: unit, owner: backup implementer)
+- AC7 — Repair starts only after the typed risk confirmation (and a second for reduced backups), with the app process gone; the service waits for `--parent-pid` before opening the database read-write. (verification: integration, owner: run-gate implementer)
+- AC8 — The agent uses only the documented tools, confined to allowed paths and databases, with secret redaction, call caps, and every action journaled; the model never receives credential values or arbitrary shell execution. (verification: unit + adversarial mock, owner: agent implementer)
+- AC9 — `commit_fix` applies the tested sandbox database and files to live data only through the engine after confirmation, gated by `quick_check`, and is reversible from the verified backup. (verification: integration, owner: agent implementer)
+- AC10 — A failed or interrupted repair, or a relaunch that stays dead or logs a new fatal entry, restores the backup and boot config, relaunches, and marks the ledger `rolled_back`; a changed fingerprint restores into quarantine instead of overwriting. (verification: unit + Electron fixture, owner: rollback implementer)
+- AC11 — The HTTP server binds loopback only, requires the token on every API request, validates Host and Origin, sends no CORS headers, never logs the token, and stops on quit, idle disconnect, or session end. (verification: Go httptest + manual, owner: server implementer)
+- AC12 — The UI presents steps, findings, model choice, live tool activity, the risk gate, and the result with rollback/cleanup in Chinese and English, without a terminal and without exposing model chain-of-thought. (verification: browser E2E, owner: UI implementer)
+- AC13 — macOS packaging signs the staged binary with the app, Linux and Windows packages include it, and a packaged app completes an offline repair end to end. (verification: packaged artifact, owner: packaging implementer)
+- AC14 — A fatal startup failure launches the detached service with parent/user-data/executable/locale, hides the action when the binary is absent, and the service works standalone when Electron cannot start. (verification: Electron fixture + standalone, owner: launcher implementer)
+- AC15 — The TypeScript engine, Bun payload, Crush download, and Crush assets are removed; the package has one implementation, bilingual docs, and the Agent Note triplet passes the documentation gates. (verification: repo gates, owner: documentation implementer)
+- AC16 — A working installation is recognized before any model, backup, or repair work: an app that is already running, or a closed app that stays alive through the probe window without new fatal log entries, ends the session `healthy`; continuing requires an explicit UI action that bypasses the probe, and a launch from the startup-failure dialog skips the probe. (verification: Go unit + browser E2E + standalone binary, owner: startup-check implementer)
 
 ## Risks
 
-- `-yy` gives the model arbitrary command execution with the user's privileges. The backup, the ledger-gated rollback, the scratch working data, and the explicit risk notice reduce but do not eliminate this; the Spec does not claim a sandbox. A model that damages files outside the backup scope cannot be fully recovered, which is why `full` is the default and reduced modes require a second confirmation.
-- The repair model reads provider credentials and may read conversation content from the database. Keys never leave the machine except to the selected provider's endpoint, and the prompts forbid printing them, but the model provider's data handling applies to what is sent.
-- Backups of a large `Data` directory can be gigabytes. Preflight reports the estimated size and free space, and `db` mode exists for space-constrained machines at the cost of a narrower restore.
-- Rollback restores the pre-repair state and therefore discards any legitimate writes made between the backup and the rollback, including user actions in a briefly running app; the fingerprint guard prevents overwriting a fresh install.
-- Crush is downloaded at repair time from the official release host and pinned by version and a SHA-256 allowlist; a failed download or checksum mismatch blocks the repair before anything changes. The binary is not redistributed with the doctor, so the repair now depends on that host being reachable.
-- Provider coverage in v1 is limited to OpenAI-compatible key auth. Users of Anthropic-only, Gemini-only, OAuth, IAM, or Cherry-managed providers cannot run the repair until a later adapter validates their endpoint; the doctor reports this instead of performing an unvalidated repair.
-- A hosted bootstrap script is itself a supply-chain surface. It is limited to HTTPS, manifest checksums, and a fixed base URL, but compromise of the host would still serve a malicious doctor; signing the manifest is a possible follow-up.
-- Linux support targets glibc; musl distributions and unsupported architectures are not covered by v1.
+- The in-process agent is less capable than Crush for open-ended repair. Mitigation: deterministic diagnostics, a fixed tool set, sandbox rehearsal, engine-applied commits, and rollback; the tool surface can grow with evidence.
+- Removing shell access makes some repairs impossible in v1. Mitigation: explicit "unsupported repair" reporting and session export for manual repair, rather than silently weakening the gate.
+- Provider coverage is limited to OpenAI-compatible tool calling. Anthropic, Gemini, OAuth, IAM, and Cherry-managed providers cannot run the repair until an adapter exists; the UI says so instead of attempting an unvalidated repair.
+- A local HTTP service that can modify user data is an attack surface. Loopback binding, a per-launch token, Host/Origin checks, no CORS, and no token logging reduce it, but local malware with the user's privileges is out of scope.
+- The browser surface outlives the app, so a stale tab can act on a later session only if it still holds that session's token; tokens never persist and the server exits on idle.
+- The Doctor repository adds a second project and release cadence: its Go toolchain, cross-compilation matrix, checksums, signing verification, and `modernc.org/sqlite` behavior (WAL, `VACUUM INTO`) must be proven on all supported targets, and packaging now depends on network access to the release. Docker-free cross-compilation is a build feature, not a tested runtime guarantee, until packaging ACs pass.
+- The custom archive writer is replaced by Go's tar/gzip. Existing backups from the TypeScript tool must remain readable; a compatibility fixture is required.
+- Verification relaunches the user's app and therefore writes to the live data directory after repair; a fatal regression is caught only after that boot. The backup and fingerprint guard bound the damage.
+- The startup probe launches the real app when it is closed; a healthy instance then stays running and the user sees it open. Proceeding from `healthy` bypasses this probe deliberately.
+- A queued model retry after the agent has changed the database is unsafe; the existing rule (switch only before changes, otherwise roll back) must be preserved under the new agent loop.

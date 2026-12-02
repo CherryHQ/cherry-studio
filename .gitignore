@@ -39,6 +39,7 @@ node_modules
 .pnpm-store/
 dist
 out
+packages/doctor/bin
 mcp_server
 stats.html
 .eslintcache

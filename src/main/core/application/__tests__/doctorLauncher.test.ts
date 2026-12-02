@@ -13,11 +13,17 @@ vi.mock('node:child_process', () => ({
 }))
 
 const roots: string[] = []
+const binary = process.platform === 'win32' ? 'cherry-studio-doctor.exe' : 'cherry-studio-doctor'
 
 function fixture(): string {
   const root = mkdtempSync(join(tmpdir(), 'doctor-plan-'))
   roots.push(root)
   return root
+}
+
+function writeBinary(path: string): void {
+  mkdirSync(join(path, '..'), { recursive: true })
+  writeFileSync(path, '')
 }
 
 afterEach(() => {
@@ -27,36 +33,38 @@ afterEach(() => {
 const base = {
   userDataPath: '/data/cherry',
   executablePath: '/Applications/Cherry Studio.app/Contents/MacOS/Cherry Studio',
-  locale: 'zh-CN'
+  locale: 'zh-CN',
+  parentPID: 4242
 }
 
 describe('resolveDoctorPlan', () => {
-  it('runs the development payload with a bundled Bun when one exists', () => {
+  it('prefers the platform-specific development binary', () => {
     const root = fixture()
-    mkdirSync(join(root, 'packages', 'doctor', 'dist'), { recursive: true })
-    writeFileSync(join(root, 'packages', 'doctor', 'dist', 'doctor.mjs'), '')
-    const bun = join(root, 'resources', 'binaries', `${process.platform}-${process.arch}`, 'bun')
-    mkdirSync(join(bun, '..'), { recursive: true })
-    writeFileSync(bun, '')
+    const target = join(root, 'packages', 'doctor', 'bin', `${process.platform}-${process.arch}`, binary)
+    writeBinary(target)
+    writeBinary(join(root, 'packages', 'doctor', 'bin', binary))
 
     expect(resolveDoctorPlan({ ...base, isPackaged: false, appPath: root, resourcesPath: undefined })).toEqual({
-      command: bun,
+      command: target,
       args: [
-        join(root, 'packages', 'doctor', 'dist', 'doctor.mjs'),
         '--user-data',
         '/data/cherry',
         '--executable',
         base.executablePath,
         '--locale',
-        'zh'
+        'zh',
+        '--parent-pid',
+        '4242',
+        '--skip-boot-check',
+        '--open'
       ]
     })
   })
 
-  it('falls back to Bun from PATH when development has no bundled binary', () => {
+  it('falls back to the plain development binary', () => {
     const root = fixture()
-    mkdirSync(join(root, 'packages', 'doctor', 'dist'), { recursive: true })
-    writeFileSync(join(root, 'packages', 'doctor', 'dist', 'doctor.mjs'), '')
+    const fallback = join(root, 'packages', 'doctor', 'bin', binary)
+    writeBinary(fallback)
 
     const plan = resolveDoctorPlan({
       ...base,
@@ -65,25 +73,22 @@ describe('resolveDoctorPlan', () => {
       resourcesPath: undefined,
       locale: 'en-US'
     })
-    expect(plan?.command).toBe('bun')
-    expect(plan?.args.at(-2)).toBe('--locale')
-    expect(plan?.args.at(-1)).toBe('en')
+    expect(plan?.command).toBe(fallback)
+    expect(plan?.args.slice(-4)).toEqual(['--parent-pid', '4242', '--skip-boot-check', '--open'])
+    expect(plan?.args.at(-5)).toBe('en')
   })
 
-  it('uses the staged resources payload and its Bun in packaged builds', () => {
+  it('uses the staged resources binary in packaged builds', () => {
     const root = fixture()
     const payload = join(root, 'doctor')
-    mkdirSync(payload, { recursive: true })
-    writeFileSync(join(payload, 'doctor.mjs'), '')
-    const bun = join(payload, process.platform === 'win32' ? 'bun.exe' : 'bun')
-    writeFileSync(bun, '')
+    const command = join(payload, binary)
+    writeBinary(command)
 
     const plan = resolveDoctorPlan({ ...base, isPackaged: true, appPath: '/app.asar', resourcesPath: root })
-    expect(plan?.command).toBe(bun)
-    expect(plan?.args[0]).toBe(join(payload, 'doctor.mjs'))
+    expect(plan?.command).toBe(command)
   })
 
-  it('reports no plan when the payload is missing', () => {
+  it('reports no plan when the binary is missing', () => {
     const root = fixture()
     expect(resolveDoctorPlan({ ...base, isPackaged: true, appPath: '/app.asar', resourcesPath: root })).toBeNull()
     expect(resolveDoctorPlan({ ...base, isPackaged: false, appPath: root, resourcesPath: undefined })).toBeNull()
@@ -93,8 +98,7 @@ describe('resolveDoctorPlan', () => {
 describe('showStartupFailureDialog', () => {
   it('offers Doctor and launches it when chosen', async () => {
     const root = fixture()
-    mkdirSync(join(root, 'packages', 'doctor', 'dist'), { recursive: true })
-    writeFileSync(join(root, 'packages', 'doctor', 'dist', 'doctor.mjs'), '')
+    writeBinary(join(root, 'packages', 'doctor', 'bin', `${process.platform}-${process.arch}`, binary))
 
     const originalGetAppPath = app.getAppPath
     Object.assign(app, { getAppPath: () => root, isPackaged: false })

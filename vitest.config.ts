@@ -89,14 +89,6 @@ export default defineConfig({
           include: ['packages/file-preview/src/**/*.test.{ts,tsx}']
         }
       },
-      {
-        extends: true,
-        test: {
-          name: 'doctor',
-          environment: 'node',
-          include: ['packages/doctor/**/*.{test,spec}.{ts,tsx}']
-        }
-      },
       // 脚本单元测试配置
       {
         extends: true,

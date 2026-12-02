@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-02-doctor-repair-tooling.md
-2026-12-02-doctor-repair-tooling.md: 1855c3a38ff5116e6d030acdc3b74dcb2e5a9294
-2026-12-02-doctor-repair-tooling.zh.md: 573d9b6025a6966fed4eb2f036d2e67159603790
+2026-12-02-doctor-repair-tooling.md: e3b576df6a6fa9bb90ddb2a7ee88d66fec5ead49
+2026-12-02-doctor-repair-tooling.zh.md: 92ffcab593256820eb9547878d7e18a10db4cdec

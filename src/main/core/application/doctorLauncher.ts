@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 
 import { app, dialog } from 'electron'
 
@@ -25,37 +24,42 @@ export interface DoctorPlanOptions {
   userDataPath: string
   executablePath: string
   locale: string
+  parentPID?: number
 }
 
-function bunName(): string {
-  return process.platform === 'win32' ? 'bun.exe' : 'bun'
-}
-
-function bundledDevBun(appPath: string): string | null {
-  const target = `${process.platform}-${process.arch}`
-  const candidate = join(appPath, 'resources', 'binaries', target, bunName())
-  return existsSync(candidate) ? candidate : null
+function binaryName(): string {
+  return process.platform === 'win32' ? 'cherry-studio-doctor.exe' : 'cherry-studio-doctor'
 }
 
 /**
- * Resolve the bundled Doctor payload. Packaged builds ship `bun` + `doctor.mjs`
- * under `resources/doctor`; development falls back to `packages/doctor/dist`
- * and a repo-provided or PATH-provided Bun.
+ * Resolve the self-contained Go Doctor binary: staged under `resources/doctor`
+ * in packaged builds, downloaded into `packages/doctor/bin` during development.
  */
 export function resolveDoctorPlan(options: DoctorPlanOptions): DoctorCommandPlan | null {
   const root = options.isPackaged
     ? join(options.resourcesPath ?? '', 'doctor')
-    : join(options.appPath, 'packages', 'doctor', 'dist')
-  const script = join(root, 'doctor.mjs')
-  if (!existsSync(script)) return null
-
-  const command = options.isPackaged ? join(root, bunName()) : (bundledDevBun(options.appPath) ?? 'bun')
-  if (command !== 'bun' && !existsSync(command)) return null
+    : join(options.appPath, 'packages', 'doctor', 'bin')
+  const candidates = options.isPackaged
+    ? [join(root, binaryName())]
+    : [join(root, `${process.platform}-${process.arch}`, binaryName()), join(root, binaryName())]
+  const command = candidates.find((path) => existsSync(path))
+  if (!command) return null
 
   const locale = options.locale.toLowerCase().startsWith('zh') ? 'zh' : 'en'
   return {
     command,
-    args: [script, '--user-data', options.userDataPath, '--executable', options.executablePath, '--locale', locale]
+    args: [
+      '--user-data',
+      options.userDataPath,
+      '--executable',
+      options.executablePath,
+      '--locale',
+      locale,
+      '--parent-pid',
+      String(options.parentPID ?? process.pid),
+      '--skip-boot-check',
+      '--open'
+    ]
   }
 }
 
@@ -74,75 +78,22 @@ export function isDoctorAvailable(): boolean {
   return resolveCurrentDoctorPlan() !== null
 }
 
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`
-}
-
-function spawnDetached(command: string, args: string[], cwd?: string): void {
-  const child = spawn(command, args, { cwd, detached: true, stdio: 'ignore', windowsHide: false })
-  child.on('error', (error) => logger.error(`Failed to launch Doctor via ${command}`, error))
-  child.unref()
-}
-
-function openInMacTerminal(plan: DoctorCommandPlan): boolean {
-  const dir = mkdtempSync(join(tmpdir(), 'cherry-doctor-'))
-  const script = join(dir, 'run-doctor.command')
-  const command = [plan.command, ...plan.args].map(shellQuote).join(' ')
-  writeFileSync(script, `#!/bin/sh\n${command}\nstatus=$?\nrm -f "$0"\nexit $status\n`, { mode: 0o700 })
-  spawnDetached('open', ['-a', 'Terminal', script])
-  return true
-}
-
-function findOnPath(binary: string): string | null {
-  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
-    if (!dir) continue
-    const candidate = join(dir, binary)
-    try {
-      if (statSync(candidate).isFile()) return candidate
-    } catch {
-      // Not in this PATH entry.
-    }
-  }
-  return null
-}
-
-function openInLinuxTerminal(plan: DoctorCommandPlan): boolean {
-  const terminals: Array<[string, string[]]> = [
-    ['x-terminal-emulator', ['-e']],
-    ['gnome-terminal', ['--']],
-    ['konsole', ['-e']],
-    ['xfce4-terminal', ['-x']],
-    ['alacritty', ['-e']],
-    ['xterm', ['-e']]
-  ]
-  for (const [terminal, prefix] of terminals) {
-    if (!findOnPath(terminal)) continue
-    spawnDetached(terminal, [...prefix, plan.command, ...plan.args])
-    return true
-  }
-  logger.warn('No terminal emulator found to run Doctor')
-  return false
-}
-
-function openInWindowsTerminal(plan: DoctorCommandPlan): boolean {
-  spawnDetached('cmd.exe', ['/c', 'start', '', plan.command, ...plan.args], app.getPath('userData'))
-  return true
-}
-
 /**
- * Open Doctor in a fresh terminal. Doctor needs an interactive TTY, so handing
- * the process to a terminal emulator is required on GUI launches.
+ * Launch Doctor detached so it survives the crashing app; it opens its repair UI
+ * in the default browser and waits for the app process to exit before touching
+ * the database.
  */
 export function launchDoctor(): boolean {
   const plan = resolveCurrentDoctorPlan()
   if (!plan) {
-    logger.warn('Doctor payload is not available in this build')
+    logger.warn('Doctor binary is not available in this build')
     return false
   }
   try {
-    if (process.platform === 'darwin') return openInMacTerminal(plan)
-    if (process.platform === 'win32') return openInWindowsTerminal(plan)
-    return openInLinuxTerminal(plan)
+    const child = spawn(plan.command, plan.args, { detached: true, stdio: 'ignore', windowsHide: true })
+    child.on('error', (error) => logger.error(`Failed to launch Doctor via ${plan.command}`, error))
+    child.unref()
+    return true
   } catch (error) {
     logger.error('Failed to launch Doctor', error instanceof Error ? error : new Error(String(error)))
     return false

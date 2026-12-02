@@ -2,21 +2,8 @@
   "name": "@cherrystudio/doctor",
   "version": "0.1.0",
   "private": true,
-  "description": "Out-of-app repair tooling for a Cherry Studio installation that cannot boot",
-  "bin": {
-    "cherry-doctor": "dist/doctor.mjs"
-  },
-  "type": "module",
+  "description": "Packaging glue that stages the released Cherry Studio Doctor binary",
   "scripts": {
-    "build": "tsdown",
-    "clean": "rm -rf dist",
-    "test": "vitest run",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/doctor/tsconfig.json"
-  },
-  "devDependencies": {
-    "@types/node": "^24.10.2",
-    "tsdown": "^0.22.14",
-    "typescript": "npm:@typescript/typescript6@6.0.2",
-    "vitest": "^5.1.2"
+    "fetch": "node scripts/fetch-doctor.cjs --dev"
   }
 }
