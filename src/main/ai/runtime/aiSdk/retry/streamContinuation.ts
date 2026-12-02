@@ -314,8 +314,7 @@ export function withStreamContinuation(model: LanguageModelV3, options: StreamCo
             // The joined part keeps the original part's identity: the replacement's provider item id
             // would otherwise point a stored Responses replay at only the resumed suffix.
             if (mapped !== undefined) {
-              const { providerMetadata: _replacementMetadata, ...rest } = chunk
-              chunk = { ...rest, id: mapped } as typeof chunk
+              chunk = { ...chunk, id: mapped, providerMetadata: undefined }
             }
             if (chunk.type === 'text-delta') text += chunk.delta
             else if (chunk.id === openTextId) openTextId = undefined

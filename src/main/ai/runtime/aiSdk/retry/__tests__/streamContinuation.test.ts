@@ -622,6 +622,7 @@ it('retries a transient failure to open the resumed request with the remaining a
 })
 
 describe('withStreamContinuation review follow-ups', () => {
+  const withCap = (maxOutputTokens: number) => ({ ...(callOptions as object), maxOutputTokens }) as never
   const interrupted = (extra: LanguageModelV3StreamPart[] = []): Script => ({
     parts: [{ type: 'text-start', id: 'a' }, { type: 'text-delta', id: 'a', delta: 'Hello ' }, ...extra],
     readError: new Error('socket hang up')
@@ -669,14 +670,14 @@ describe('withStreamContinuation review follow-ups', () => {
         ]
       }
     ])
-    await collect((await withStreamContinuation(model, opts).doStream({ ...callOptions, maxOutputTokens: 100 })).stream)
+    await collect((await withStreamContinuation(model, opts).doStream(withCap(100))).stream)
     const resumed = (doStream.mock.calls[1] as unknown as [{ maxOutputTokens: number }])[0].maxOutputTokens
     expect(resumed).toBeGreaterThan(0)
     expect(resumed).toBeLessThan(100)
 
     const spent = scripted([interrupted()])
     await expect(
-      collect((await withStreamContinuation(spent.model, opts).doStream({ ...callOptions, maxOutputTokens: 1 })).stream)
+      collect((await withStreamContinuation(spent.model, opts).doStream(withCap(1))).stream)
     ).rejects.toThrow('socket hang up')
     expect(spent.doStream).toHaveBeenCalledTimes(1)
   })
@@ -700,9 +701,13 @@ describe('withStreamContinuation review follow-ups', () => {
   it('aborts the replacement call signal when the reader cancels', async () => {
     const signals: AbortSignal[] = []
     const { model, doStream } = scripted([interrupted(), { parts: [] }])
-    doStream.mockImplementationOnce(doStream.getMockImplementation()!).mockImplementationOnce(async (o: never) => {
-      signals.push((o as { abortSignal: AbortSignal }).abortSignal)
-      return new Promise(() => {}) as never
+    const mock = doStream as unknown as {
+      mockImplementationOnce: (fn: (options: { abortSignal: AbortSignal }) => unknown) => typeof mock
+      getMockImplementation: () => (options: { abortSignal: AbortSignal }) => unknown
+    }
+    mock.mockImplementationOnce(mock.getMockImplementation()).mockImplementationOnce((options) => {
+      signals.push(options.abortSignal)
+      return new Promise(() => {})
     })
     const result = await withStreamContinuation(model, { ...opts, baseDelayMs: 0 }).doStream(callOptions)
     const reader = result.stream.getReader()
