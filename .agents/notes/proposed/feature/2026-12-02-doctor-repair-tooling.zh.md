@@ -16,11 +16,11 @@ Cherry Studio 现有的恢复路径都假设进程能启动。`DoctorService` �
 
 ### 交付与引导
 
-`packages/doctor/` 是私有 ESM 包，用 tsdown 构建为单个 `dist/doctor.mjs`。仓库脚本为每个受支持的目标组装一个归档：`darwin-arm64`、`darwin-x64`、`linux-x64`、`linux-arm64`、`win32-x64`、`win32-arm64`。每个归档包含 `doctor.mjs`、固定版本的 `crush` 二进制及其许可证、`crush/` 提示词资产、取自 `resources/binaries/<platform>-<arch>/` 的该平台 Bun，以及各平台入口脚本。组装器在归档旁写出 `checksums.txt` 与 `manifest.json`。上传到托管主机属于发布步骤，不在本 PR 内；基础 URL 是构建期输入，每个入口都接受 `CHERRY_DOCTOR_BASE_URL` 和版本覆盖以便测试。
+`packages/doctor/` 是私有 ESM 包，用 tsdown 构建为单个 `dist/doctor.mjs`。仓库脚本为每个受支持的目标组装一个归档：`darwin-arm64`、`darwin-x64`、`linux-x64`、`linux-arm64`、`win32-x64`、`win32-arm64`。每个归档包含 `doctor.mjs`、`crush/` 提示词资产、取自 `resources/binaries/<platform>-<arch>/` 的该平台 Bun，以及各平台入口脚本。组装器在归档旁写出 `checksums.txt` 与 `manifest.json`。上传到托管主机属于发布步骤，不在本 PR 内；基础 URL 是构建期输入，每个入口都接受 `CHERRY_DOCTOR_BASE_URL` 和版本覆盖以便测试。
 
 在线入口为 `doctor.sh`（macOS、Linux，`curl -fsSL <base>/doctor.sh | sh`）、`doctor.ps1`，以及一个双击即可运行且无需修改执行策略的 `doctor.cmd` 包装。入口检测操作系统与架构，建立临时目录，下载 `manifest.json` 与对应归档，解压前逐个校验 SHA-256，解压后执行 `bun doctor.mjs`。下载只允许 HTTPS，仅测试时接受回环地址的明文 HTTP。不需要预装 Node、Python、`sqlite3` 或 WSL，因为 Bun 随包提供并内置 `bun:sqlite`。
 
-归档自带 Crush 而不复用用户安装，使修复针对固定版本运行，用户也无需安装任何东西。Crush 的 FSL-1.1-MIT 许可证文本随二进制一起分发。
+Crush 本身不随包分发。修复开始时，Doctor 从 `charmbracelet/crush` 官方 GitHub Release 下载当前目标的固定版本资产，按 SHA-256 白名单校验，解压到会话的 `downloads/` 目录，并在同一会话的后续尝试中复用这份已校验的二进制。这样归档与应用内置资源都保持很小，二进制的再分发交由上游发布主机。下载失败或校验不通过会在账本离开 `backup` 之前停止，此时没有做任何修改，也无需回滚。
 
 ### 阶段一 —— 只读预检
 
@@ -50,6 +50,8 @@ Doctor 只对 v1 可验证的候选排序：具备可用密钥的 OpenAI 兼容 
 
 随后 Doctor 打印修复可能做出的具体改动、文件级范围，以及 Crush 将以两级 yolo（`-yy`）运行——即允许执行该用户账户能运行的任何命令——并声明风险由用户自担（“风险自担”）。用户键入明确确认后才继续；若用户放弃 `full` 而选择 `db` 或 `minimal`，需要第二次确认。
 
+只有在该确认之后，Doctor 才下载并校验 Crush 到会话的 `downloads/` 目录。二进制就绪前账本停留在 `backup`，随后在进程启动前立即转入 `running`。
+
 Crush 的运行方式：
 
 ```
@@ -73,7 +75,7 @@ API 密钥值绝不进入账本、报告、`FINDINGS.md`、生成的 Crush 配�
 
 ### 应用打包
 
-`scripts/packaging/before-pack.js` 把构建产物与 Crush 资产复制到 `resources/doctor/`，`electron-builder.yml` 在 `extraResources` 中加入 `resources/doctor → doctor`。因此已打包的应用可以离线运行同一个 Doctor。启动发生致命失败时——由 Application 对话框处理的 `ServiceInitError`，或进入顶层 catch 的意外错误——错误对话框在退出与重启之外提供 **运行 Doctor**。选择后会在新的交互式终端中启动随包的 `bun doctor.mjs --user-data <当前用户数据> --executable <应用可执行文件> --locale <en|zh>`（macOS 使用 Terminal、Windows 新开控制台、Linux 探测终端模拟器），随后退出应用，因为 Doctor 需要 TTY 且必须在没有活动 SQLite 句柄的情况下运行。产物缺失时（例如未完成引导的开发检出）隐藏该按钮，顶层 catch 仅在 Electron 就绪后显示“退出/运行 Doctor”对话框。
+`scripts/packaging/before-pack.js` 把构建产物（Bundle、提示词、技能、服务商注册表、入口脚本）复制到 `resources/doctor/`，`electron-builder.yml` 在 `extraResources` 中加入 `resources/doctor → doctor`。因此已打包的应用无需额外安装即可运行同一个 Doctor。启动发生致命失败时——由 Application 对话框处理的 `ServiceInitError`，或进入顶层 catch 的意外错误——错误对话框在退出与重启之外提供 **运行 Doctor**。选择后会在新的交互式终端中启动随包的 `bun doctor.mjs --user-data <当前用户数据> --executable <应用可执行文件> --locale <en|zh>`（macOS 使用 Terminal、Windows 新开控制台、Linux 探测终端模拟器），随后退出应用，因为 Doctor 需要 TTY 且必须在没有活动 SQLite 句柄的情况下运行。产物缺失时（例如未完成引导的开发检出）隐藏该按钮，顶层 catch 仅在 Electron 就绪后显示“退出/运行 Doctor”对话框。
 
 ## 备选方案
 
@@ -102,9 +104,10 @@ API 密钥值绝不进入账本、报告、`FINDINGS.md`、生成的 Crush 配�
 - AC10 — Crush 失败或中断，或重启后仍无法存活或出现新的致命日志时，还原备份数据库与启动配置，校验完整性，重启应用，并将账本标记为 `rolled_back`。(verification: unit + Electron, owner: rollback implementer)
 - AC11 — 数据库标识与预检指纹不同时，回滚拒绝覆盖，改为还原到隔离目录并报告两个位置。(verification: unit, owner: rollback implementer)
 - AC12 — 成功修复后重启应用，确认其存活且无新的致命记录，打印含备份位置的报告，并且仅在用户回答清理提示后删除沙箱与临时文件，默认保留备份。(verification: Electron, owner: verification implementer)
-- AC13 — `pnpm --filter @cherrystudio/doctor build` 为每个受支持目标产出一个归档及 `checksums.txt`、`manifest.json`，且打包后的 Cherry Studio 含可离线运行的 `resources/doctor`。(verification: packaged artifact, owner: release/tooling implementer)
+- AC13 — `pnpm --filter @cherrystudio/doctor build` 为每个受支持目标产出一个归档及 `checksums.txt`、`manifest.json`，且打包后的 Cherry Studio 含的 `resources/doctor` 使用自带 Bun 运行，无需预装 Node、Python 或 `sqlite3`。(verification: packaged artifact, owner: release/tooling implementer)
 - AC14 — 该包具备双语用户修复指南，且本 Agent Note 三件套通过文档门禁。(verification: docs gate, owner: documentation implementer)
 - AC15 — 致命启动失败时显示含 **运行 Doctor**（顶层 catch 仅退出）的对话框，在交互式终端中针对当前用户数据目录、携带应用可执行文件与语言启动随包 Doctor，随后退出应用；无法解析产物时不显示该操作。(verification: unit + packaged artifact, owner: startup launcher implementer)
+- AC16 — Crush 不随归档或应用资源分发；备份与风险确认之后，Doctor 下载当前目标的固定版本资产，拒绝校验和不匹配，把二进制解压到会话的 `downloads/` 目录，在同一会话内复用已校验副本，并在下载失败时于进入 `running` 前明确报错停止。(verification: unit, owner: agent integration implementer)
 
 ## 风险
 
@@ -112,7 +115,7 @@ API 密钥值绝不进入账本、报告、`FINDINGS.md`、生成的 Crush 配�
 - 修复模型会读取服务商凭据，也可能读取数据库中的会话内容。除发往所选服务商端点外，密钥不离开本机，提示词也禁止打印；但发送出去的内容适用模型服务商的数据处理规则。
 - 大型 `Data` 目录的备份可能达数 GB。预检报告预估大小与可用空间；空间紧张的机器可选 `db` 模式，代价是还原范围更窄。
 - 回滚恢复的是修复前状态，因而会丢弃备份与回滚之间的合法写入，包括应用短暂运行期间的用户操作；指纹守卫可防止覆盖全新安装。
-- Crush 以 FSL-1.1-MIT 再分发，按版本与 SHA-256 固定；发布组装器随附其许可证文本，并拒绝打包校验和不匹配的二进制。
+- Crush 在修复时从官方发布主机下载，按版本与 SHA-256 白名单固定；下载失败或校验不匹配会在任何修改之前阻断修复。二进制不再随 Doctor 分发，因此修复依赖该主机可达。
 - v1 的服务商覆盖仅限 OpenAI 兼容的密钥认证。仅支持 Anthropic、仅支持 Gemini、OAuth、IAM 或 Cherry 托管服务商的用户，在后续适配器验证其端点之前无法运行修复；Doctor 会报告这一点，而不是执行未经验证的修复。
 - 在线引导脚本本身是供应链面。它限制为 HTTPS、清单校验和与固定基础 URL，但主机被攻破仍会下发恶意 Doctor；对清单签名可作为后续改进。
 - Linux 支持面向 glibc；musl 发行版与不受支持的架构不在 v1 覆盖范围内。

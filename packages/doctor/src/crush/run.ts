@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { crushAssetsDir, packageRoot } from '../assets'
+import { crushAssetsDir } from '../assets'
 import type { Candidate } from '../types'
 
 export interface CrushRunOptions {
@@ -12,22 +12,6 @@ export interface CrushRunOptions {
   configDir: string
   promptFiles: string[]
   contextFile: string
-}
-
-export function resolveCrushBinary(override?: string): string {
-  const names = process.platform === 'win32' ? ['crush.exe'] : ['crush-bin', 'crush']
-  const candidates = [
-    override,
-    process.env.CHERRY_DOCTOR_CRUSH_BIN,
-    ...names.map((name) => join(packageRoot(), name))
-  ].filter((value): value is string => Boolean(value))
-  const found = candidates.find((path) => existsSync(path))
-  if (!found) {
-    throw new Error(
-      'Crush binary not found. Re-download the doctor with the official entrypoint, or set CHERRY_DOCTOR_CRUSH_BIN.'
-    )
-  }
-  return found
 }
 
 export function readPromptFiles(): string[] {

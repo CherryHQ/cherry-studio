@@ -16,11 +16,11 @@ Ship an independent `packages/doctor/` package that runs outside Electron: a ver
 
 ### Delivery and bootstrap
 
-`packages/doctor/` is a private ESM package built with tsdown to a single `dist/doctor.mjs`. A repository script assembles one archive per supported target: `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`, `win32-arm64`. Each archive contains `doctor.mjs`, the pinned `crush` binary plus its license, the `crush/` prompt assets, the platform's Bun binary from `resources/binaries/<platform>-<arch>/`, and the shell entrypoints. The assembler writes `checksums.txt` and `manifest.json` next to the archives. Uploading to a host is a release step, not part of this PR; the base URL is a build-time input and every entrypoint accepts `CHERRY_DOCTOR_BASE_URL` and version overrides for testing.
+`packages/doctor/` is a private ESM package built with tsdown to a single `dist/doctor.mjs`. A repository script assembles one archive per supported target: `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`, `win32-arm64`. Each archive contains `doctor.mjs`, the `crush/` prompt assets, the platform's Bun binary from `resources/binaries/<platform>-<arch>/`, and the shell entrypoints. The assembler writes `checksums.txt` and `manifest.json` next to the archives. Uploading to a host is a release step, not part of this PR; the base URL is a build-time input and every entrypoint accepts `CHERRY_DOCTOR_BASE_URL` and version overrides for testing.
 
 The hosted entrypoints are `doctor.sh` (macOS, Linux, `curl -fsSL <base>/doctor.sh | sh`), `doctor.ps1`, and a `doctor.cmd` wrapper that runs the PowerShell script without an execution-policy change for double-click users. Each entrypoint detects OS and arch, resolves a scratch directory, downloads `manifest.json` and the matching archive, verifies every SHA-256 before extraction, extracts into the scratch directory, and execs `bun doctor.mjs`. Downloads require HTTPS; plain HTTP is accepted only for loopback during tests. No Node, Python, `sqlite3`, or WSL is required, because Bun is bundled and provides `bun:sqlite`.
 
-The archive ships Crush rather than reusing a user's installation, so the repair runs against a pinned Crush version and the user does not install anything. Crush's FSL-1.1-MIT license text ships with the binary.
+Crush itself is not shipped. When a repair starts, the doctor downloads the pinned release asset for the current target from the official `charmbracelet/crush` GitHub release, verifies it against a SHA-256 allowlist, extracts it into the session's `downloads/` directory, and reuses that verified binary for any later attempt in the same session. This keeps the archives and the bundled app resources small and leaves the binary's redistribution to the upstream release host. A failed download or checksum check stops the run before the ledger leaves `backup`, so nothing is modified and no rollback is needed.
 
 ### Phase 1 — read-only preflight
 
@@ -50,6 +50,8 @@ Backup runs before the agent starts and is produced by the doctor, not by the mo
 
 The doctor then prints the exact changes the repair may make, the file-level scope, and that Crush will run with both yolo levels (`-yy`), which permits any command the user account can run, and that the risk is the user's ("风险自担"). The run proceeds only after an explicit typed confirmation; a second confirmation is required when `full` backup was declined in favor of `db` or `minimal`.
 
+Only after that confirmation does the doctor download and verify Crush into the session's `downloads/` directory. The ledger stays in `backup` until the binary is ready, then moves to `running` immediately before the process starts.
+
 Crush runs as:
 
 ```
@@ -73,7 +75,7 @@ API key values never enter the ledger, report, `FINDINGS.md`, Crush configuratio
 
 ### App packaging
 
-`scripts/packaging/before-pack.js` copies the built package and Crush assets to `resources/doctor/`, and `electron-builder.yml` adds `resources/doctor → doctor` to `extraResources`. A packaged app can therefore run the same doctor offline. When startup fails fatally — a `ServiceInitError` handled by the Application dialog, or an unexpected error that reaches the top-level catch — the error dialog offers **Run Doctor** next to Exit and Restart. Choosing it launches the bundled `bun doctor.mjs --user-data <current user data> --executable <app executable> --locale <en|zh>` in a new interactive terminal (Terminal on macOS, a new console on Windows, a detected terminal emulator on Linux) and exits the app, because Doctor requires a TTY and must run without a live SQLite handle. The button is hidden when the payload is missing (for example an unbootstrapped development checkout), and the top-level catch shows an Exit/Run Doctor dialog only after Electron is ready.
+`scripts/packaging/before-pack.js` copies the built package (bundle, prompts, skills, provider registry, shell entrypoints) to `resources/doctor/`, and `electron-builder.yml` adds `resources/doctor → doctor` to `extraResources`. A packaged app can therefore run the same doctor without a separate install. When startup fails fatally — a `ServiceInitError` handled by the Application dialog, or an unexpected error that reaches the top-level catch — the error dialog offers **Run Doctor** next to Exit and Restart. Choosing it launches the bundled `bun doctor.mjs --user-data <current user data> --executable <app executable> --locale <en|zh>` in a new interactive terminal (Terminal on macOS, a new console on Windows, a detected terminal emulator on Linux) and exits the app, because Doctor requires a TTY and must run without a live SQLite handle. The button is hidden when the payload is missing (for example an unbootstrapped development checkout), and the top-level catch shows an Exit/Run Doctor dialog only after Electron is ready.
 
 ## Alternatives considered
 
@@ -102,9 +104,10 @@ API key values never enter the ledger, report, `FINDINGS.md`, Crush configuratio
 - AC10 — A failed or interrupted Crush run, or a relaunch that stays dead or logs a new fatal error, restores the backup database and boot config, verifies integrity, relaunches the app, and marks the ledger `rolled_back`. (verification: unit + Electron, owner: rollback implementer)
 - AC11 — Rollback refuses to overwrite a database whose identity differs from the preflight fingerprint, restores into a quarantine directory instead, and reports both locations. (verification: unit, owner: rollback implementer)
 - AC12 — A successful repair relaunches the app, confirms it stays alive without new fatal entries, prints a report with the backup location, and deletes sandbox and temporary files only after the user answers the cleanup prompt while retaining the backup by default. (verification: Electron, owner: verification implementer)
-- AC13 — `pnpm --filter @cherrystudio/doctor build` produces one archive per supported target with `checksums.txt` and `manifest.json`, and a packaged Cherry Studio contains `resources/doctor` that runs offline. (verification: packaged artifact, owner: release/tooling implementer)
+- AC13 — `pnpm --filter @cherrystudio/doctor build` produces one archive per supported target with `checksums.txt` and `manifest.json`, and a packaged Cherry Studio contains `resources/doctor` that runs with its bundled Bun and needs no preinstalled Node, Python, or `sqlite3`. (verification: packaged artifact, owner: release/tooling implementer)
 - AC14 — The package has a bilingual user-facing repair guide and the Agent Note triplet passes the documentation gates. (verification: docs gate, owner: documentation implementer)
 - AC15 — A fatal startup failure shows a dialog with **Run Doctor** beside Exit and Restart (Exit only in the top-level catch), launching the packaged Doctor in an interactive terminal against the current user data directory with the app executable and locale, then exiting; the action is absent when the payload cannot be resolved. (verification: unit + packaged artifact, owner: startup launcher implementer)
+- AC16 — Crush is not shipped in the archives or app resources; after backup and the risk acknowledgment, the doctor downloads the pinned release asset for the current target, rejects a checksum mismatch, extracts the binary into the session's `downloads/` directory, reuses a verified copy within the session, and stops before `running` with a clear error when the download fails. (verification: unit, owner: agent integration implementer)
 
 ## Risks
 
@@ -112,7 +115,7 @@ API key values never enter the ledger, report, `FINDINGS.md`, Crush configuratio
 - The repair model reads provider credentials and may read conversation content from the database. Keys never leave the machine except to the selected provider's endpoint, and the prompts forbid printing them, but the model provider's data handling applies to what is sent.
 - Backups of a large `Data` directory can be gigabytes. Preflight reports the estimated size and free space, and `db` mode exists for space-constrained machines at the cost of a narrower restore.
 - Rollback restores the pre-repair state and therefore discards any legitimate writes made between the backup and the rollback, including user actions in a briefly running app; the fingerprint guard prevents overwriting a fresh install.
-- Crush is redistributed under FSL-1.1-MIT and pinned by version and SHA-256; the release assembler ships its license text and refuses to bundle a binary whose checksum is not the pinned value.
+- Crush is downloaded at repair time from the official release host and pinned by version and a SHA-256 allowlist; a failed download or checksum mismatch blocks the repair before anything changes. The binary is not redistributed with the doctor, so the repair now depends on that host being reachable.
 - Provider coverage in v1 is limited to OpenAI-compatible key auth. Users of Anthropic-only, Gemini-only, OAuth, IAM, or Cherry-managed providers cannot run the repair until a later adapter validates their endpoint; the doctor reports this instead of performing an unvalidated repair.
 - A hosted bootstrap script is itself a supply-chain surface. It is limited to HTTPS, manifest checksums, and a fixed base URL, but compromise of the host would still serve a malicious doctor; signing the manifest is a possible follow-up.
 - Linux support targets glibc; musl distributions and unsupported architectures are not covered by v1.

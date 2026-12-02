@@ -7,7 +7,8 @@ import { registryPath } from './assets'
 import { createBackup } from './backup/backup'
 import { cleanupSession } from './cleanup'
 import { writeCrushConfig } from './crush/config'
-import { readPromptFiles, resolveCrushBinary, runCrush, writeAgentContext } from './crush/run'
+import { downloadCrush } from './crush/download'
+import { readPromptFiles, runCrush, writeAgentContext } from './crush/run'
 import { readDefaultModelId, readModels, readProviders, openReadonly } from './db/sqlite'
 import { messages } from './i18n'
 import { canRollback, createLedger, loadLedger, saveLedger, transition, type Ledger } from './ledger'
@@ -51,6 +52,16 @@ function describeBackupMode(locale: 'en' | 'zh', mode: BackupMode): string {
     : mode === 'db'
       ? 'database, boot config, recent logs'
       : 'database snapshot only'
+}
+
+async function prepareCrushBinary(session: Session, ui: ConsoleUi, text: ReturnType<typeof messages>): Promise<string> {
+  const override = process.env.CHERRY_DOCTOR_CRUSH_BIN
+  if (override && existsSync(override)) return override
+  ui.write(text.downloadingCrush)
+  return downloadCrush({
+    targetDir: join(session.sessionDir, 'downloads'),
+    log: (message) => ui.write(`  ${message}`)
+  })
 }
 
 async function chooseFrom(ui: ConsoleUi, question: string, options: string[]): Promise<number> {
@@ -340,7 +351,13 @@ async function runRepair(input: {
     findings
   })
 
-  const crushBinary = resolveCrushBinary()
+  let crushBinary: string
+  try {
+    crushBinary = await prepareCrushBinary(session, ui, text)
+  } catch (error) {
+    ui.error(`${text.crushDownloadFailed}: ${error instanceof Error ? error.message : String(error)}`)
+    return 1
+  }
   ledger = transition(ledger, 'running', {
     appliedAt: new Date().toISOString(),
     model: { providerId: candidate.providerId, modelId: candidate.modelId }

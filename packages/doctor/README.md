@@ -11,7 +11,7 @@ The user-facing guide is [docs/repair-guide.md](docs/repair-guide.md) (English) 
 3. Reads enabled providers, API keys, models, and endpoint overrides from the database; resolves missing base URLs from the bundled provider registry and ranks candidates.
 4. Validates the selected model with a one-token `OK_CHECK` chat completion, trying a bounded candidate chain.
 5. Creates a verified archive before anything is changed (`full`, `db`, or `minimal`), records its SHA-256 in a ledger, then asks for an explicit risk acknowledgment.
-6. Runs Crush with `-yy`, packaged prompts and skills, and a temporary provider config, with the user data directory as the working directory.
+6. Downloads the pinned Crush release, verifies its checksum, and runs it with `-yy`, packaged prompts and skills, and a temporary provider config, with the user data directory as the working directory.
 7. Relaunches Cherry Studio and requires it to stay alive without new fatal log entries. On failure, restores the backup and relaunches; it refuses to overwrite a database whose identity changed since preflight.
 
 ## Usage
@@ -53,13 +53,13 @@ pnpm test:pkg:doctor
 
 ## Release archives
 
-`scripts/assemble.cjs` produces one archive per target (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, `win32-arm64`, `win32-x64`) containing `doctor.mjs`, `crush-bin` (`crush.exe` on Windows), `bun`, the prompts and skills, the provider registry, and the shell entrypoints, plus `manifest.json` and `checksums.txt`:
+`scripts/assemble.cjs` produces one archive per target (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, `win32-arm64`, `win32-x64`) containing `doctor.mjs`, `bun`, the prompts and skills, the provider registry, and the shell entrypoints, plus `manifest.json` and `checksums.txt`:
 
 ```sh
 node scripts/assemble.cjs --platform darwin --arch arm64 --out dist-release
 ```
 
-Crush is pinned to 0.104.0 and verified against release checksums; Bun comes from `resources/binaries/<target>/`. Publish the directory to the configured base URL. The entrypoints read `manifest.json`, verify the archive SHA-256, extract, and exec the bundled Bun.
+Bun comes from `resources/binaries/<target>/`. Crush is not bundled: at repair time the doctor downloads the pinned 0.104.0 release asset from `charmbracelet/crush`, verifies it against the SHA-256 allowlist in `src/crush/download.ts`, extracts it under the session's `downloads/` directory, and reuses it for later attempts in that session. Publish the directory to the configured base URL. The entrypoints read `manifest.json`, verify the archive SHA-256, extract, and exec the bundled Bun.
 
 App packaging stages the same payload into `out/doctor`, which `electron-builder` copies to `resources/doctor`. Set `CHERRY_DOCTOR_SKIP=1` to omit it from a one-off build.
 

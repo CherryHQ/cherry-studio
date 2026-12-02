@@ -213,10 +213,8 @@ async function prepareDoctorResources(platform, arch) {
   if (!fs.existsSync(dist)) {
     execSync('pnpm --filter @cherrystudio/doctor build', { cwd: repoRoot, stdio: 'inherit' })
   }
-  const { downloadCrush, stagePayload } = require('../../packages/doctor/scripts/assemble.cjs')
-  const target = `${platform}-${arch}`
-  const crush = await downloadCrush(target, path.join(repoRoot, 'out', '.crush-cache'))
-  stagePayload({ platform, arch, destination, crushPath: crush })
+  const { stagePayload } = require('../../packages/doctor/scripts/assemble.cjs')
+  stagePayload({ platform, arch, destination })
 }
 exports.prepareDoctorResources = prepareDoctorResources
 
