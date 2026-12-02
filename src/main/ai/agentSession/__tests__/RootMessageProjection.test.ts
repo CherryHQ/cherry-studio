@@ -12,6 +12,7 @@ import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { asMessagePartId, MessagePartBody } from '@data/services/MessagePartBody'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode'
 import type { RuntimeMessageProjection } from '@main/ai/runtime/types'
 import { PersistenceListener } from '@main/ai/streamManager/listeners/PersistenceListener'
@@ -50,14 +51,11 @@ function fixture() {
   return { sessionId, context, projection, reply, update, save, reopen }
 }
 function saveProjection(sessionId: string, messageId: string, projection: RootMessageProjection) {
-  const placement = projection.partPlacement(messageId)
   return messages.replaceMessageParts(
     sessionId,
     messageId,
-    projection.parts(messageId),
-    projection.checkpoint(),
-    placement?.partIds,
-    placement?.positions
+    projection.partBody(messageId) ?? projection.parts(messageId),
+    projection.checkpoint()
   )
 }
 const text = (id: string, value: string): CherryUIMessage => ({
@@ -77,10 +75,10 @@ it('opens a fresh reply without reading settled parts and restores only the repl
   messages.replaceMessageParts(
     f.sessionId,
     old,
-    f.projection.parts(old),
-    f.projection.checkpoint(),
-    original.map(({ partId }) => partId),
-    new Map(original.map(({ partId }, i) => [partId, i + 1]))
+    MessagePartBody.fromEntries(
+      original.map(({ partId, payload }, i) => [asMessagePartId(partId), { payload, pos: i + 1 }])
+    ),
+    f.projection.checkpoint()
   )
   f.save(other)
   using reads = vi.spyOn(messages, 'getStoredMessagePartFacts')
@@ -136,10 +134,8 @@ it('restores the stable part address without loading the archived tool result in
   messages.replaceMessageParts(
     f.sessionId,
     replyId,
-    f.projection.parts(replyId),
-    f.projection.checkpoint(),
-    [partId],
-    new Map([[partId, 7]])
+    MessagePartBody.fromEntries([[asMessagePartId(partId), { payload: f.projection.parts(replyId)![0], pos: 7 }]]),
+    f.projection.checkpoint()
   )
 
   const reopened = f.reopen()
@@ -278,7 +274,7 @@ it.each(['success', 'paused'] as const)(
         sessionId: f.sessionId,
         assistantMessageId: id,
         projection: () => f.projection.checkpoint(),
-        partPlacement: (messageId) => f.projection.partPlacement(messageId)
+        partBody: (messageId) => f.projection.partBody(messageId)
       }),
       onPersistFailed: () => {}
     })
@@ -295,14 +291,7 @@ it.each(['success', 'paused'] as const)(
     else await listener.onPaused({ status, finalMessage })
     const restored = f.reopen()
     restored.accept(f.update([text('a', 'Refreshed A')], { live: [], refresh: ['a'] }))
-    messages.replaceMessageParts(
-      f.sessionId,
-      id,
-      restored.parts(id),
-      restored.checkpoint(),
-      restored.partPlacement(id)?.partIds,
-      restored.partPlacement(id)?.positions
-    )
+    messages.replaceMessageParts(f.sessionId, id, restored.partBody(id) ?? restored.parts(id), restored.checkpoint())
     expect(f.reopen().parts(id)).toEqual([
       ...text('', 'Answer from B').parts,
       { type: 'data-compaction-anchor', data: { phase: 'agent-session', status: 'done' } },
@@ -339,15 +328,7 @@ it('keeps a compaction boundary between an existing block and a newly admitted b
   expect(entries.map(({ partId }) => partId)).toEqual([a.partId, c.partId, b.patch.partId])
   expect(b.patch).toMatchObject({ type: 'part-open', messageId: reply, pos: entries[2].pos })
   expect(entries.map(({ pos }) => pos)).toEqual([1, 2, 3])
-  const placement = f.projection.partPlacement(reply)!
-  messages.replaceMessageParts(
-    f.sessionId,
-    reply,
-    f.projection.parts(reply),
-    f.projection.checkpoint(),
-    placement.partIds,
-    placement.positions
-  )
+  messages.replaceMessageParts(f.sessionId, reply, f.projection.partBody(reply), f.projection.checkpoint())
   const reopened = f.reopen()
   expect(reopened.replyEntries(reply)).toEqual(entries)
   reopened.changePart({
@@ -532,7 +513,7 @@ it('updates a settled parent task and keeps the status after replay and reopen',
     sessionId: f.sessionId,
     assistantMessageId: id,
     projection: () => f.projection.checkpoint(),
-    partPlacement: (messageId) => f.projection.partPlacement(messageId)
+    partBody: (messageId) => f.projection.partBody(messageId)
   }).persistAssistant({
     finalMessage: f.projection.prepare(stale, 'success'),
     status: 'success'
@@ -613,10 +594,8 @@ it.each([
     messages.replaceMessageParts(
       f.sessionId,
       id,
-      prepared.parts,
-      f.projection.checkpoint(),
-      f.projection.partPlacement(id)?.partIds,
-      f.projection.partPlacement(id)?.positions
+      f.projection.partBody(id) ?? prepared.parts,
+      f.projection.checkpoint()
     )
     const restored = f.reopen()
     check(restored)
@@ -675,14 +654,7 @@ it('retires a persisted synthetic approval without a native tool and accepts its
   f.projection.control(id, { type: 'tool-input-available', toolCallId: 'A', toolName: 'Bash', input: {} })
   f.projection.control(id, { type: 'tool-approval-request', toolCallId: 'A', approvalId: 'approval' })
   const prepared = f.projection.prepare({ id, role: 'assistant', parts: f.projection.parts(id)! }, 'success')
-  messages.replaceMessageParts(
-    f.sessionId,
-    id,
-    prepared.parts,
-    f.projection.checkpoint(),
-    f.projection.partPlacement(id)?.partIds,
-    f.projection.partPlacement(id)?.positions
-  )
+  messages.replaceMessageParts(f.sessionId, id, f.projection.partBody(id) ?? prepared.parts, f.projection.checkpoint())
   const restored = f.reopen()
   expect(restored.toolCallMessageId('A')).toBe(id)
   restored.retireToolApproval('A')
@@ -691,13 +663,7 @@ it('retires a persisted synthetic approval without a native tool and accepts its
   expect(tools).toHaveLength(1)
   expect(tools[0]).toMatchObject({ state: 'input-available' })
   expect((tools[0] as any).approval).toBeUndefined()
-  messages.replaceMessageParts(
-    f.sessionId,
-    id,
-    restored.parts(id),
-    restored.checkpoint(),
-    restored.partPlacement(id)?.partIds
-  )
+  messages.replaceMessageParts(f.sessionId, id, restored.partBody(id) ?? restored.parts(id), restored.checkpoint())
   const reopened = f.reopen()
   expect(reopened.parts(id)).toEqual(restored.parts(id))
   reopened.accept(
@@ -800,14 +766,7 @@ it('retires an approval when the task finishes after the parent was persisted', 
   f.projection.accept(f.update([source]), id)
   f.projection.control(id, { type: 'tool-approval-request', toolCallId: 'A', approvalId: 'approval' })
   const prepared = f.projection.prepare({ id, role: 'assistant', parts: f.projection.parts(id)! }, 'success')
-  messages.replaceMessageParts(
-    f.sessionId,
-    id,
-    prepared.parts,
-    f.projection.checkpoint(),
-    f.projection.partPlacement(id)?.partIds,
-    f.projection.partPlacement(id)?.positions
-  )
+  messages.replaceMessageParts(f.sessionId, id, f.projection.partBody(id) ?? prepared.parts, f.projection.checkpoint())
   const restored = f.reopen()
   restored.taskEvent({ event: 'notification', taskId: 'bg', toolUseId: 'A', status: 'completed' })
   restored.retireToolApproval('A')
@@ -827,14 +786,7 @@ it('finalizes a retired input on interruption without an approval decision', () 
   f.projection.taskEvent({ event: 'notification', taskId: 'bg', toolUseId: 'A', status: 'stopped' })
   expect(f.projection.retireToolApproval('A')).toBe(true)
   const prepared = f.projection.prepare({ id, role: 'assistant', parts: f.projection.parts(id)! }, 'paused')
-  messages.replaceMessageParts(
-    f.sessionId,
-    id,
-    prepared.parts,
-    f.projection.checkpoint(),
-    f.projection.partPlacement(id)?.partIds,
-    f.projection.partPlacement(id)?.positions
-  )
+  messages.replaceMessageParts(f.sessionId, id, f.projection.partBody(id) ?? prepared.parts, f.projection.checkpoint())
   const parts = f.reopen().parts(id)!
   expect(parts).toContainEqual(expect.objectContaining({ toolCallId: 'A', state: 'output-error', input: {} }))
   const tool = parts.find((part) => 'toolCallId' in part && part.toolCallId === 'A')!
@@ -930,7 +882,7 @@ it('persists the latest replacement and checkpoint atomically at turn completion
     sessionId: f.sessionId,
     assistantMessageId: id,
     projection: () => f.projection.checkpoint(),
-    partPlacement: (messageId) => f.projection.partPlacement(messageId)
+    partBody: (messageId) => f.projection.partBody(messageId)
   })
   f.projection.accept(f.update([text('native:1', 'Old')]), id)
   f.projection.accept(f.update([text('native:2', 'New')], { removed: ['native:1'] }), id)
@@ -1071,4 +1023,239 @@ it('updates a live compaction marker in place and saves its stable identity only
   expect(f.projection.replyEntries(id)).toHaveLength(1)
   f.save(id)
   expect(messages.getStoredMessagePartFacts(f.sessionId, id).map((part) => part.partId)).toEqual([initial.partId])
+})
+
+it('keeps part IDs unique when a retried or multi-step turn reuses toolCallId values', () => {
+  const f = fixture()
+  const firstReply = f.reply()
+  const tool = (toolCallId: string, output: string): CherryUIMessage['parts'][number] => ({
+    type: 'dynamic-tool',
+    toolName: 'read',
+    toolCallId,
+    state: 'output-available',
+    input: {},
+    output
+  })
+
+  // Multi-step / retried turn: two native sources in the same reply reuse the same toolCallId,
+  // and a single native source also contains two parts with the same toolCallId.
+  f.projection.accept(
+    f.update([
+      { id: 'step-1', role: 'assistant', parts: [tool('call_0', 'attempt-1'), tool('call_0', 'attempt-1b')] },
+      { id: 'step-2', role: 'assistant', parts: [tool('call_0', 'attempt-2')] }
+    ]),
+    firstReply
+  )
+
+  // Live streaming step on a new source reusing the same toolCallId in the same reply.
+  f.projection.accept(f.update([{ id: 'step-3', role: 'assistant', parts: [] }]), firstReply)
+  f.projection.changePart({
+    type: 'message.tool-output',
+    part: 0,
+    ref: { session: { backendId: runtimeId('test'), id: runtimeId('thread') }, id: runtimeId('step-3') },
+    tool: {
+      type: 'dynamic-tool',
+      toolName: 'read',
+      toolCallId: 'call_0',
+      state: 'output-available',
+      input: {},
+      output: 'attempt-3'
+    }
+  })
+
+  const firstPlacement = f.projection.partPlacement(firstReply)!
+  expect(new Set(firstPlacement.partIds).size).toBe(firstPlacement.partIds.length)
+  expect(firstPlacement.partIds).toHaveLength(4)
+  f.save(firstReply)
+
+  // A subsequent turn reusing the same provider-generated toolCallId must not reuse the previous turn's partId.
+  const secondReply = f.reply()
+  f.projection.accept(f.update([{ id: 'turn-2', role: 'assistant', parts: [tool('call_0', 'turn-2')] }]), secondReply)
+  const secondPlacement = f.projection.partPlacement(secondReply)!
+  expect(secondPlacement.partIds).toHaveLength(1)
+  expect(firstPlacement.partIds).not.toContain(secondPlacement.partIds[0])
+  f.save(secondReply)
+})
+
+it('keeps part IDs unique when a native source contains duplicate identified data parts', () => {
+  const f = fixture()
+  const replyId = f.reply()
+  const errorPart = (message: string): CherryUIMessage['parts'][number] => ({
+    type: 'data-error',
+    id: 'same-id',
+    data: { name: 'Error', message, stack: null }
+  })
+
+  f.projection.accept(
+    f.update([{ id: 'native', role: 'assistant', parts: [errorPart('first'), errorPart('second')] }]),
+    replyId
+  )
+
+  const placement = f.projection.partPlacement(replyId)!
+  expect(placement.partIds).toHaveLength(2)
+  expect(new Set(placement.partIds).size).toBe(2)
+  f.save(replyId)
+
+  // Re-accepting the same duplicate-id pair preserves unique part IDs.
+  f.projection.accept(
+    f.update([{ id: 'native', role: 'assistant', parts: [errorPart('first-updated'), errorPart('second-updated')] }]),
+    replyId
+  )
+  const updated = f.projection.partPlacement(replyId)!
+  expect(updated.partIds).toHaveLength(2)
+  expect(new Set(updated.partIds).size).toBe(2)
+  f.save(replyId)
+})
+
+it('repairs overlapping or duplicate part IDs when restoring a checkpointed session', () => {
+  const f = fixture()
+  const replyId = f.reply()
+  f.projection.accept(f.update([text('src-1', 'First'), text('src-2', 'Second')]), replyId)
+  f.save(replyId)
+  const [firstPartId, secondPartId] = f.projection.partPlacement(replyId)!.partIds
+  const saved = f.projection.checkpoint()
+
+  // Simulate a corrupted checkpoint where two sources claim the same partId and one lists a duplicate.
+  contexts.saveRootProjectionTx(dbh.db, f.sessionId, {
+    ...saved,
+    root: {
+      version: 3,
+      removed: [],
+      sources: {
+        'src-1': { messageId: replyId, partIds: [firstPartId, firstPartId] },
+        'src-2': { messageId: replyId, partIds: [firstPartId, secondPartId] }
+      }
+    }
+  })
+
+  const restored = f.reopen()
+  const restoredPlacement = restored.partPlacement(replyId)!
+  expect(restoredPlacement.partIds).toEqual([firstPartId, secondPartId])
+  expect(new Set(restoredPlacement.partIds).size).toBe(2)
+  saveProjection(f.sessionId, replyId, restored)
+})
+
+it('hands off a persisted extra approval tool part to a live changePart without duplicating its partId', () => {
+  const f = fixture()
+  const replyId = f.reply()
+  f.projection.accept(f.update([text('native', 'Running')]), replyId)
+  f.projection.control(replyId, { type: 'tool-input-available', toolCallId: 'A', toolName: 'Bash', input: {} })
+  f.projection.control(replyId, { type: 'tool-approval-request', toolCallId: 'A', approvalId: 'approval' })
+  const prepared = f.projection.prepare(
+    { id: replyId, role: 'assistant', parts: f.projection.parts(replyId)! },
+    'paused'
+  )
+  messages.replaceMessageParts(
+    f.sessionId,
+    replyId,
+    f.projection.partBody(replyId) ?? prepared.parts,
+    f.projection.checkpoint()
+  )
+
+  const restored = f.reopen()
+  restored.changePart({
+    type: 'message.tool-output',
+    part: 1,
+    ref: { session: { backendId: runtimeId('test'), id: runtimeId('thread') }, id: runtimeId('native') },
+    tool: {
+      type: 'dynamic-tool',
+      toolName: 'Bash',
+      toolCallId: 'A',
+      state: 'output-available',
+      input: {},
+      output: 'ok'
+    }
+  })
+
+  const placement = restored.partPlacement(replyId)!
+  expect(new Set(placement.partIds).size).toBe(placement.partIds.length)
+  saveProjection(f.sessionId, replyId, restored)
+})
+
+it('keeps part IDs unique across multiple legacy source merges sharing toolCallId in the same reply', () => {
+  const f = fixture()
+  const replyId = f.reply()
+  const tool = (output: string): CherryUIMessage['parts'][number] => ({
+    type: 'dynamic-tool',
+    toolName: 'read',
+    toolCallId: 'call_0',
+    state: 'output-available',
+    input: {},
+    output
+  })
+  f.projection.accept(
+    f.update([
+      { id: 'old-1a', role: 'assistant', parts: [tool('one')] },
+      { id: 'old-1b', role: 'assistant', parts: [text('x', 'x').parts[0]] },
+      { id: 'old-2a', role: 'assistant', parts: [tool('two')] },
+      { id: 'old-2b', role: 'assistant', parts: [text('y', 'y').parts[0]] }
+    ]),
+    replyId
+  )
+  f.save(replyId)
+
+  const restored = f.reopen()
+  const changed = restored.accept(
+    f.update(
+      [
+        { id: 'merged-1', role: 'assistant', parts: [tool('one'), text('x', 'x').parts[0]] },
+        { id: 'merged-2', role: 'assistant', parts: [tool('two'), text('y', 'y').parts[0]] }
+      ],
+      {
+        live: [],
+        legacy: {
+          'old-1a': { messageId: 'merged-1' },
+          'old-1b': { messageId: 'merged-1' },
+          'old-2a': { messageId: 'merged-2' },
+          'old-2b': { messageId: 'merged-2' }
+        }
+      }
+    )
+  )
+
+  const entries = changed.get(replyId)!
+  expect(entries).toHaveLength(4)
+  expect(new Set(entries.map((entry) => entry.partId)).size).toBe(4)
+  saveProjection(f.sessionId, replyId, restored)
+})
+
+it('isolates pending tool identity and approval decisions when later turns reuse toolCallId', () => {
+  const f = fixture()
+  const firstReply = f.reply()
+  f.projection.accept(f.update([text('turn-1', 'Turn 1')]), firstReply)
+  f.projection.control(firstReply, { type: 'tool-input-available', toolCallId: 'call_0', toolName: 'Bash', input: {} })
+  f.projection.control(firstReply, { type: 'tool-approval-request', toolCallId: 'call_0', approvalId: 'approval-1' })
+  f.projection.resolveToolApproval('call_0', 'approval-1', false)
+  const firstPartIds = f.projection.partPlacement(firstReply)!.partIds
+  expect(firstPartIds).toHaveLength(2)
+
+  // Second reply reuses the exact same short toolCallId `call_0`.
+  const secondReply = f.reply()
+  f.projection.accept(
+    f.update([
+      {
+        id: 'turn-2',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolName: 'Bash',
+            toolCallId: 'call_0',
+            state: 'output-available',
+            input: {},
+            output: 'ok'
+          }
+        ]
+      }
+    ]),
+    secondReply
+  )
+
+  // First reply must still own its distinct partIds without borrowing secondReply's partId,
+  // and secondReply's tool output must not be falsely marked output-denied by firstReply's rejection.
+  const firstAfter = f.projection.partPlacement(firstReply)!.partIds
+  const secondAfter = f.projection.partPlacement(secondReply)!.partIds
+  expect(firstAfter).toEqual(firstPartIds)
+  expect(firstAfter).not.toContain(secondAfter[0])
+  expect(f.projection.parts(secondReply)).toMatchObject([{ state: 'output-available', output: 'ok' }])
 })

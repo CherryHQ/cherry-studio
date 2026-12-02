@@ -10,6 +10,7 @@
 import type { RootProjectionCheckpoint } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import type { MessagePartBody } from '@data/services/MessagePartBody'
 import { loggerService } from '@logger'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
@@ -36,10 +37,8 @@ export interface AgentSessionMessageBackendOptions {
   localSessionCost?: () => AgentSessionCostSnapshot | undefined
   forkAnchor?: () => RuntimeForkAnchor | undefined
   projection?: () => RootProjectionCheckpoint | undefined
-  /** Identities parallel to the saved reply's parts, with their assigned timeline positions. */
-  partPlacement?: (
-    messageId: string
-  ) => { partIds: readonly string[]; positions?: ReadonlyMap<string, number> } | undefined
+  /** Identities aligned with the saved reply's parts, with their assigned timeline positions. */
+  partBody?: (messageId: string) => MessagePartBody | undefined
   /** Runs at the synchronous commit boundary, before any terminal observer or post-save work. */
   onPersisted?: () => void
   /** Post-success hook — typically session auto-rename. */
@@ -71,7 +70,7 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
     const projection = this.opts.projection?.()
     const parts = finalMessage?.parts ?? []
     const messageId = finalMessage?.id ?? this.opts.assistantMessageId
-    const placement = this.opts.partPlacement?.(messageId)
+    const partBody = this.opts.partBody?.(messageId)
     const save = (runtimeAnchor?: RuntimeForkAnchor) => {
       const nativeContext =
         runtimeResumeToken && runtimeAnchor?.checkpoint.runtime === 'pi'
@@ -86,7 +85,7 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
           ...(runtimeAnchor && nativeContext ? { nativeContextId: nativeContext.id } : {}),
           ...(runtimeResumeToken ? { runtimeResumeToken } : {}),
           ...(runtimeStats ? { runtimeStats } : {}),
-          ...placement,
+          ...(partBody ? { partBody } : {}),
           message: {
             id: messageId,
             role: 'assistant',

@@ -1,6 +1,5 @@
 import { isToolUIPart } from 'ai'
 import { and, asc, eq, getTableColumns, inArray, lt, sql } from 'drizzle-orm'
-import { v7 as uuidv7 } from 'uuid'
 import * as z from 'zod'
 
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
@@ -18,6 +17,8 @@ import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { messageProvenanceSql } from './importedSessionHistory'
+import { LocalInvariantError } from './LocalInvariantError'
+import { MessagePartBody } from './MessagePartBody'
 
 const SQLITE_INARRAY_CHUNK = 500
 
@@ -150,8 +151,13 @@ export function writeAgentSessionMessagePartsTx(
     }
     ids = stored
   } else ids = order
-  const seqById = new Map(ids.map((id, seq) => [id, seq]))
-  if (seqById.size !== ids.length) throw new Error('Agent session message part IDs must be unique')
+  const seqById = new Map<string, number>()
+  for (const [seq, id] of ids.entries()) {
+    if (seqById.has(id)) {
+      throw new LocalInvariantError('duplicate-part-id', { sessionId, messageId, partId: id })
+    }
+    seqById.set(id, seq)
+  }
   let textChanged = [...parts.values()].some((part) => part.type === 'text')
   const removed = existing.filter((row) => !seqById.has(row.id))
   const moved = existing.filter((row) => seqById.has(row.id) && seqById.get(row.id) !== row.seq)
@@ -183,7 +189,9 @@ export function writeAgentSessionMessagePartsTx(
   let lastPos = 0
   for (const [id, part] of parts) {
     const seq = seqById.get(id)
-    if (seq === undefined) throw new Error('Agent session message part is outside the message order')
+    if (seq === undefined) {
+      throw new LocalInvariantError('part-outside-order', { sessionId, messageId, partId: id })
+    }
     const stored = existingById.get(id)
     const pos = stored?.pos ?? positions?.get(id)
     if (stored?.pos == null && pos !== undefined) lastPos = Math.max(lastPos, pos)
@@ -210,7 +218,9 @@ export function writeAgentSessionMessagePartsTx(
         )
       })
       .run()
-    if (!result.changes && !stored) throw new Error('Agent session message part ID belongs to a different message')
+    if (!result.changes && !stored) {
+      throw new LocalInvariantError('part-wrong-message', { sessionId, messageId, partId: id })
+    }
   }
   if (lastPos > 0) advanceAgentSessionPositionTx(db, sessionId, lastPos)
   if (!textChanged) return
@@ -230,28 +240,29 @@ export function writeAgentSessionMessagePartsTx(
     .run()
 }
 
+export type ReplaceAgentSessionMessagePartsInput = {
+  sessionId: string
+  messageId: string
+  timestampMs: number
+} & (
+  | { body: MessagePartBody; parts?: never; partIds?: never; positions?: never }
+  | { parts: readonly CherryMessagePart[]; body?: never; partIds?: never; positions?: never }
+)
+
 /**
  * Replaces a message's ordered body and its searchable text; the message row must already exist.
- * `partIds` keep stored identities, so unchanged parts are not rewritten; without them every part
- * gets a new ID.
+ * `body` keeps stored identities, so unchanged parts are not rewritten; passing `parts` without
+ * `body` assigns fresh IDs.
  */
-export function replaceAgentSessionMessagePartsTx(
-  db: DbOrTx,
-  input: {
-    sessionId: string
-    messageId: string
-    parts: readonly CherryMessagePart[]
-    partIds?: readonly string[]
-    positions?: ReadonlyMap<string, number>
-    timestampMs: number
-  }
-): void {
-  const { parts, partIds = parts.map(() => uuidv7()) } = input
-  if (partIds.length !== parts.length) throw new Error('Agent session message part IDs must parallel its parts')
+export function replaceAgentSessionMessagePartsTx(db: DbOrTx, input: ReplaceAgentSessionMessagePartsInput): void {
+  const body = input.body ?? MessagePartBody.fromFreshParts(input.parts)
   writeAgentSessionMessagePartsTx(db, {
-    ...input,
-    order: partIds,
-    parts: new Map(partIds.map((id, index) => [id, parts[index]]))
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    order: body.partIds(),
+    parts: body.toPartsMap(),
+    positions: body.positions(),
+    timestampMs: input.timestampMs
   })
 }
 

@@ -141,6 +141,8 @@ import {
   deleteMessageProvenanceTx,
   refreshImportedHistoryMessageCountTx
 } from './importedSessionHistory'
+import { LocalInvariantError } from './LocalInvariantError'
+import { asMessagePartId, MessagePartBody, newMessagePartId } from './MessagePartBody'
 import { isAssistantActivityTransition, isConversationActivityRole } from './utils/activityTime'
 import { type SearchFetchContext, searchWithCursor } from './utils/ftsSearch'
 import { asNumericKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
@@ -319,6 +321,8 @@ type SaveAgentSessionMessageParams = {
   localSessionCost?: AgentSessionCostSnapshot
   localTurnUsage?: LocalAgentTurnUsage
   nativeContextId?: string
+  /** Stored part identities aligned with `message.data.parts`; takes precedence over loose `partIds`/`positions`. */
+  partBody?: MessagePartBody
   /** Stored part identities parallel to `message.data.parts`; unchanged parts are not rewritten. */
   partIds?: readonly string[]
   positions?: ReadonlyMap<string, number>
@@ -1810,17 +1814,21 @@ export class AgentSessionMessageService {
           updatedAt: row.updatedAt
         })
         .run()
-      replaceAgentSessionMessagePartsTx(tx, {
-        sessionId,
-        messageId: row.id,
+      const partBody = MessagePartBody.fromParallel(
         parts,
-        partIds: row.partIds,
-        positions: new Map(
+        row.partIds,
+        new Map(
           (row.partIds ?? []).flatMap((id, index) => {
             const pos = row.partPositions?.[index]
             return pos == null ? [] : [[id, pos] as const]
           })
         ),
+        { sessionId, messageId: row.id }
+      )
+      replaceAgentSessionMessagePartsTx(tx, {
+        sessionId,
+        messageId: row.id,
+        body: partBody,
         timestampMs: row.updatedAt
       })
       if (row.pos != null) advanceAgentSessionPositionTx(tx, sessionId, row.pos)
@@ -2856,7 +2864,8 @@ export class AgentSessionMessageService {
       const updatedAt = Date.now()
       this.invalidateForkPrefixTx(tx, sessionId, messageId)
       tx.update(sessionMessagesTable).set({ updatedAt }).where(eq(sessionMessagesTable.id, messageId)).run()
-      replaceAgentSessionMessagePartsTx(tx, { sessionId, messageId, parts, partIds, timestampMs: updatedAt })
+      const body = MessagePartBody.fromParallel(parts, partIds, undefined, { sessionId, messageId })
+      replaceAgentSessionMessagePartsTx(tx, { sessionId, messageId, body, timestampMs: updatedAt })
       replaceAgentSessionMessageFileRefsTx(tx, messageId, { parts })
       return true
     })
@@ -3078,6 +3087,21 @@ export class AgentSessionMessageService {
     return attachAgentSessionMessagePartsTx(db, [row])[0]
   }
 
+  private resolveMessagePartBody(
+    parts: readonly CherryMessagePart[],
+    params: Pick<SaveAgentSessionMessageParams, 'partBody' | 'partIds' | 'positions'>,
+    sessionId: string,
+    messageId: string
+  ): MessagePartBody {
+    if (params.partBody) {
+      if (params.partBody.size !== parts.length) {
+        throw new LocalInvariantError('part-length-mismatch', { sessionId, messageId })
+      }
+      return params.partBody.mapParts((_, _id, index) => parts[index])
+    }
+    return MessagePartBody.fromParallel(parts, params.partIds, params.positions, { sessionId, messageId })
+  }
+
   private upsertMessage(
     db: DbOrTx,
     params: SaveAgentSessionMessageParams,
@@ -3176,9 +3200,7 @@ export class AgentSessionMessageService {
       replaceAgentSessionMessagePartsTx(db, {
         sessionId,
         messageId: existingRow.id,
-        parts: stored.parts,
-        partIds: params.partIds,
-        positions: params.positions,
+        body: this.resolveMessagePartBody(stored.parts, params, sessionId, existingRow.id),
         timestampMs: updatedAtMs
       })
       syncMessageToolOutputsTx(
@@ -3247,9 +3269,7 @@ export class AgentSessionMessageService {
     replaceAgentSessionMessagePartsTx(db, {
       sessionId,
       messageId: saved.id,
-      parts: stored.parts,
-      partIds: params.partIds,
-      positions: params.positions,
+      body: this.resolveMessagePartBody(stored.parts, params, sessionId, saved.id),
       timestampMs
     })
     syncMessageToolOutputsTx(db, sessionId, saved.id, offloaded, retainedToolCallIds, undefined, timestampMs)
@@ -4262,36 +4282,42 @@ export class AgentSessionMessageService {
   replaceMessageParts(
     sessionId: string,
     messageId: string,
-    parts: AgentSessionMessageEntity['data']['parts'],
-    projection?: RootProjectionCheckpoint,
-    partIds?: readonly string[],
-    positions?: ReadonlyMap<string, number>
+    parts: MessagePartBody | AgentSessionMessageEntity['data']['parts'],
+    projection?: RootProjectionCheckpoint
   ): AgentSessionMessageEntity {
     const saved = application.get('DbService').withWriteTx((tx) => {
       const existingRow = this.findExistingMessageRow(tx, sessionId, messageId)
       if (!existingRow) throw DataApiErrorFactory.notFound('Message', messageId)
 
       const updatedAt = Date.now()
-      const storedIds = partIds && readAgentSessionMessagePartIdsTx(tx, messageId)
+      const incomingBody = MessagePartBody.isInstance(parts) ? parts : MessagePartBody.fromFreshParts(parts ?? [])
+      const incomingParts = incomingBody.parts()
+      const storedIds = projection ? readAgentSessionMessagePartIdsTx(tx, messageId) : undefined
       const retained = projection
-        ? (existingRow.data.parts ?? []).flatMap((part, index) =>
-            isDataUIPart(part) &&
-            !parts?.some((native) => isDataUIPart(native) && native.type === part.type && native.id === part.id)
-              ? [{ part, id: storedIds?.[index] }]
+        ? (existingRow.data.parts ?? []).flatMap((part, index) => {
+            const storedId = storedIds?.[index]
+            const partId = storedId ? asMessagePartId(storedId) : newMessagePartId()
+            return isDataUIPart(part) &&
+              (!storedId || !incomingBody.has(asMessagePartId(storedId))) &&
+              !incomingParts.some(
+                (native) => isDataUIPart(native) && native.type === part.type && native.id === part.id
+              )
+              ? ([[partId, { payload: part, pos: null }]] as const)
               : []
-          )
+          })
         : []
+      const mergedBody = projection ? incomingBody.appendIfAbsent(retained) : incomingBody
       const data = {
         ...existingRow.data,
-        parts: projection ? [...(parts ?? []), ...retained.map((item) => item.part)] : parts
+        parts: projection || parts !== undefined ? [...mergedBody.parts()] : parts
       }
-      const nextPartIds = partIds && [...partIds, ...retained.map((item) => item.id!)]
       const { storedData, offloaded, retainedToolCallIds, hasDeferredInput } = this.extractMessageToolOutputs(
         sessionId,
         messageId,
         data
       )
       const stored = splitAgentSessionMessageData(storedData)
+      const storedBody = mergedBody.mapParts((_, _id, index) => stored.parts[index])
       const [updated] = tx
         .update(sessionMessagesTable)
         .set({ data: stored.data, updatedAt })
@@ -4301,9 +4327,7 @@ export class AgentSessionMessageService {
       replaceAgentSessionMessagePartsTx(tx, {
         sessionId,
         messageId,
-        parts: stored.parts,
-        partIds: nextPartIds,
-        positions,
+        body: storedBody,
         timestampMs: updatedAt
       })
       syncMessageToolOutputsTx(tx, sessionId, messageId, offloaded, retainedToolCallIds, existingRow.data, updatedAt)
@@ -4432,8 +4456,10 @@ export class AgentSessionMessageService {
       replaceAgentSessionMessagePartsTx(tx, {
         sessionId,
         messageId,
-        parts: nextParts,
-        partIds: readAgentSessionMessagePartIdsTx(tx, messageId),
+        body: MessagePartBody.fromParallel(nextParts, readAgentSessionMessagePartIdsTx(tx, messageId), undefined, {
+          sessionId,
+          messageId
+        }),
         timestampMs: updatedAt
       })
       agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
@@ -4495,8 +4521,10 @@ export class AgentSessionMessageService {
       replaceAgentSessionMessagePartsTx(tx, {
         sessionId,
         messageId: parked.id,
-        parts,
-        partIds: readAgentSessionMessagePartIdsTx(tx, parked.id),
+        body: MessagePartBody.fromParallel(parts, readAgentSessionMessagePartIdsTx(tx, parked.id), undefined, {
+          sessionId,
+          messageId: parked.id
+        }),
         timestampMs: updatedAt
       })
       agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
