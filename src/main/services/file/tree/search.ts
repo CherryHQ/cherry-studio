@@ -86,10 +86,13 @@ const EXCLUDED_DIRS = new Set([
 // walk still skips dangling links and preserves cycle entries. Anything
 // else must still throw so fatal scans stay visible.
 //
-// The trailing `(os error N)` code is authoritative: a path may itself
-// contain a recoverable phrase (e.g. a directory named
-// `logs from os error 2`), so matching the whole line would misclassify a
-// permission error (`os error 13`) as recoverable. When no trailing code is
+// The trailing `(os error N)` code is authoritative and is read from the
+// diagnostic message only: a path may itself contain a recoverable phrase
+// (e.g. a directory named `logs from os error 2` or `file system loop`), so
+// matching the whole stderr line would misclassify a permission error
+// (`os error 13`) or a fatal error (`File name too long (os error 63)`) as
+// recoverable. `extractDiagnostic()` isolates the message after the final
+// `: ` separator before any code/phrase check. When no trailing code is
 // present, fall back to link-specific phrases and explicitly reject
 // permission diagnostics. Unknown trailing codes also fall back to the phrase
 // check (after rejecting permission diagnostics) so platform ELOOP variants
@@ -113,6 +116,17 @@ function extractTrailingOsErrorCode(line: string): number | null {
   return match ? Number(match[1]) : null
 }
 
+// Ripgrep stderr lines embed the offending path (`rg: <path>: <diagnostic>`),
+// so a directory name may itself contain a recoverable phrase (e.g.
+// `./file system loop/...`). Phrase matching must only inspect the trailing
+// diagnostic message, never the path prefix.
+function extractDiagnostic(line: string): string {
+  const separator = line.lastIndexOf(': ')
+  if (separator === -1) return line.trim()
+  const diagnostic = line.slice(separator + 2).trim()
+  return diagnostic || line.trim()
+}
+
 function isRecoverableLinkError(stderr: string): boolean {
   const lines = stderr
     .split(/\r?\n/)
@@ -120,12 +134,13 @@ function isRecoverableLinkError(stderr: string): boolean {
     .filter(Boolean)
   if (lines.length === 0) return false
   return lines.every((line) => {
-    const code = extractTrailingOsErrorCode(line)
+    const diagnostic = extractDiagnostic(line)
+    const code = extractTrailingOsErrorCode(diagnostic)
     if (code !== null && RECOVERABLE_OS_ERROR_CODES.has(code)) {
       return true
     }
-    if (/permission denied|access is denied/i.test(line)) return false
-    return RECOVERABLE_LINK_ERROR_PATTERNS.some((pattern) => pattern.test(line))
+    if (/permission denied|access is denied/i.test(diagnostic)) return false
+    return RECOVERABLE_LINK_ERROR_PATTERNS.some((pattern) => pattern.test(diagnostic))
   })
 }
 
