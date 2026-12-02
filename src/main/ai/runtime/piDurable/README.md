@@ -45,7 +45,7 @@ transaction, without opening native storage. `durableNativeContext.ts` resolves
 backend files through the central path registry. Its strict loader verifies native
 identity without changing Cherry's binding state; explicit recovery confirms the
 corresponding database binding.
-`agent_runtime_backend` and `agent_session_context` bind product sessions to native
+`agent_durable_store` and `agent_session_context` bind product sessions to native
 SQLite storage and conversations. Native backend and conversation markers repair an
 interrupted association write without guessing by history or replacing a missing store.
 Creation initializes and closes a private staging store before exclusively publishing
