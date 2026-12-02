@@ -706,6 +706,9 @@ export class AgentJobsService extends BaseService {
     application.get('DbService').withWriteTx((tx) => {
       const snapshot = jobScheduleService.getByIdTx(tx, params.scheduleId)
       if (!snapshot || snapshot.type !== AGENT_TASK_TYPE) return
+      // A job that never joined the admitted set (a skipped fire) changes nothing; writing anyway
+      // would refresh the schedule timestamp and expire prompt revisions clients still hold.
+      if (!readAdmittedRunJobIds(snapshot.metadata).includes(params.jobId)) return
       application.get('JobManager').updateJobScheduleTx(tx, params.scheduleId, {
         metadata: clearTaskAdmission(snapshot.metadata, params.jobId)
       })

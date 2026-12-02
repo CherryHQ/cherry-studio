@@ -475,6 +475,15 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
               jobId: ctx.jobId
             })
           } catch (admissionError) {
+            if (!(!isHeartbeat && ctx.input.guard && ctx.input.guard.type !== 'always')) {
+              // Heartbeats and unguarded (`always`) tasks never face the guard on replay, so a
+              // missed watermark cannot cause a duplicate run. Keep the activated run going.
+              logger.warn('Failed to record the task admission; continuing an unguarded run', {
+                scheduleId,
+                error: admissionError instanceof Error ? admissionError.message : String(admissionError)
+              })
+              break
+            }
             // The stream is live but the admission bookkeeping failed and the
             // job is about to fail: nothing else would cancel this run, and
             // because the write transaction rolled back (SQLite is atomic) the

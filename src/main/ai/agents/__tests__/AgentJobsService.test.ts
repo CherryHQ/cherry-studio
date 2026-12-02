@@ -587,6 +587,15 @@ describe('AgentJobsService', () => {
       expect(metadata?.lastExecutedRunStartedAt).toBe(2000)
     })
 
+    it('does not rewrite the schedule when a never-admitted job settles', () => {
+      const task = service.createTask(AGENT_ID, form)
+      const before = jobScheduleService.getById(task.id)
+      service.clearTaskAdmission({ scheduleId: task.id, jobId: 'skipped-job' })
+      const after = jobScheduleService.getById(task.id)
+      expect(after?.updatedAt).toBe(before?.updatedAt)
+      expect(after?.metadata).toEqual(before?.metadata)
+    })
+
     it('reconciles recovered terminal and pruned admissions while preserving replayable jobs', () => {
       const task = service.createTask(AGENT_ID, form)
       const now = Date.now()

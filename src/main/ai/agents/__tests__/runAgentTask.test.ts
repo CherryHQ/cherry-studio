@@ -514,7 +514,7 @@ describe('runAgentTask', () => {
       // admission write throws. The job must cancel the orphaned stream and
       // await its durable teardown before settling, or a recovery replay (the
       // rolled-back write never advanced the watermark) could overlap it.
-      arrange()
+      arrange(approvedMetadata(passingCommand))
       const session = makeSession()
       vi.mocked(agentSessionService.create).mockReturnValueOnce(session)
       mockRecordTaskExecutionStart.mockImplementationOnce(() => {
@@ -526,7 +526,9 @@ describe('runAgentTask', () => {
       })
       mockAbortAndDrain.mockReturnValueOnce(drainGate)
 
-      const promise = runAgentTask(makeCtx({ input: { prompt: 'do work', guard: { type: 'always' } } }))
+      const promise = runAgentTask(
+        makeCtx({ input: { prompt: 'do work', guard: { type: 'command', command: passingCommand } } })
+      )
       const assertion = expect(promise).rejects.toThrow('admission store down')
 
       const topicId = buildAgentSessionTopicId(session.id)
@@ -547,16 +549,32 @@ describe('runAgentTask', () => {
     })
 
     it('still surfaces the admission failure when the drain itself fails', async () => {
-      arrange()
+      arrange(approvedMetadata(passingCommand))
       vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession())
       mockRecordTaskExecutionStart.mockImplementationOnce(() => {
         throw new Error('admission store down')
       })
       mockAbortAndDrain.mockRejectedValueOnce(new Error('drain failed'))
 
-      await expect(runAgentTask(makeCtx({ input: { prompt: 'do work', guard: { type: 'always' } } }))).rejects.toThrow(
-        'admission store down'
-      )
+      await expect(
+        runAgentTask(makeCtx({ input: { prompt: 'do work', guard: { type: 'command', command: passingCommand } } }))
+      ).rejects.toThrow('admission store down')
+    })
+
+    it('keeps an unguarded run going when only the admission bookkeeping fails', async () => {
+      // `always` tasks never face the guard on replay, so the missed watermark cannot duplicate work.
+      arrange()
+      vi.mocked(agentSessionService.create).mockReturnValueOnce(makeSession())
+      mockRecordTaskExecutionStart.mockImplementationOnce(() => {
+        throw new Error('admission store down')
+      })
+
+      const promise = runAgentTask(makeCtx({ input: { prompt: 'do work', guard: { type: 'always' } } }))
+      await vi.waitFor(() => expect(mockStartRun).toHaveBeenCalled())
+      captured.listeners[0].onDone({ status: 'completed' })
+
+      expect(await promise).toEqual({ kind: 'executed', result: 'Completed' })
+      expect(mockAbortAndDrain).not.toHaveBeenCalled()
     })
 
     it('derives the history fallback from positive execution evidence only', async () => {
