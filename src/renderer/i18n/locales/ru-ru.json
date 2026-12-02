@@ -4894,6 +4894,7 @@
   "settings.data.markdown_export.path": "Путь экспорта по умолчанию",
   "settings.data.markdown_export.path_placeholder": "Путь экспорта",
   "settings.data.markdown_export.select": "Выбрать",
+  "settings.data.markdown_export.show_message_timestamp": "Добавлять дату и время сообщений в файлы Markdown",
   "settings.data.markdown_export.show_model_name.help": "Если включено, при экспорте в Markdown будет отображаться имя модели. Примечание: Эта опция также влияет на все методы экспорта через Markdown, такие как Notion, Yuque и т.д.",
   "settings.data.markdown_export.show_model_name.title": "Использовать имя модели при экспорте",
   "settings.data.markdown_export.show_model_provider.help": "Показывать провайдера модели (например, OpenAI, Gemini) при экспорте в Markdown",

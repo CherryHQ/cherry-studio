@@ -4842,6 +4842,7 @@
   "settings.data.markdown_export.path": "Default Export Path",
   "settings.data.markdown_export.path_placeholder": "Export Path",
   "settings.data.markdown_export.select": "Select",
+  "settings.data.markdown_export.show_message_timestamp": "Include message timestamps in Markdown files",
   "settings.data.markdown_export.show_model_name.help": "When enabled, the model name will be displayed when exporting to Markdown. Note: This option also affects all export methods through Markdown, such as Notion, Yuque, etc.",
   "settings.data.markdown_export.show_model_name.title": "Use Model Name on Export",
   "settings.data.markdown_export.show_model_provider.help": "Display the model provider (e.g., OpenAI, Gemini) when exporting to Markdown",

@@ -4842,6 +4842,7 @@
   "settings.data.markdown_export.path": "Προεπιλογή διαδρομής εξαγωγής",
   "settings.data.markdown_export.path_placeholder": "Διαδρομή εξαγωγής",
   "settings.data.markdown_export.select": "Επιλογή",
+  "settings.data.markdown_export.show_message_timestamp": "Συμπερίληψη χρονικών σημάνσεων μηνυμάτων σε αρχεία Markdown",
   "settings.data.markdown_export.show_model_name.help": "Όταν ενεργοποιηθεί, το όνομα του μοντέλου θα εμφανίζεται κατά την εξαγωγή σε Markdown. Σημείωση: Αυτό επηρεάζει επίσης όλους τους τρόπους εξαγωγής μέσω Markdown, όπως Notion, Yuque κ.λπ.",
   "settings.data.markdown_export.show_model_name.title": "Χρήση ονόματος μοντέλου κατά την εξαγωγή",
   "settings.data.markdown_export.show_model_provider.help": "Εμφάνιση του παρόχου μοντέλου κατά την εξαγωγή σε Markdown, π.χ. OpenAI, Gemini κ.λπ.",

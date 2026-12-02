@@ -4842,6 +4842,7 @@
   "settings.data.markdown_export.path": "Percorso di esportazione predefinito",
   "settings.data.markdown_export.path_placeholder": "Percorso di esportazione",
   "settings.data.markdown_export.select": "Seleziona",
+  "settings.data.markdown_export.show_message_timestamp": "Includi data e ora dei messaggi nei file Markdown",
   "settings.data.markdown_export.show_model_name.help": "Se attivo, il nome del modello verrà mostrato nell'esportazione in Markdown. Nota: questa opzione si applica anche a tutti i metodi di esportazione tramite Markdown, come Notion, Yuque, ecc.",
   "settings.data.markdown_export.show_model_name.title": "Usa il nome del modello nell'esportazione",
   "settings.data.markdown_export.show_model_provider.help": "Mostra il fornitore del modello (ad es. OpenAI, Gemini) nell'esportazione in Markdown",
