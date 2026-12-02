@@ -115,22 +115,18 @@ describe('MessageHeader', () => {
     expect(screen.queryByText('User')).not.toBeInTheDocument()
   })
 
-  it.each(['standard', 'simplified'] as const)(
-    'keeps the body DOM and focus when the Run identity slot becomes visible in %s presentation',
-    (presentation) => {
-      providerState.presentation = presentation
-      const message = createMessage('assistant', { messageSnapshot: { id: 'agent', name: 'Run author' } })
-      const body = <button type="button">Tool approval</button>
-      const view = render(<MessageHeader message={message} showHeader={false} showModelIdentity contentSlot={body} />)
-      const tool = screen.getByRole('button', { name: 'Tool approval' })
-      tool.focus()
-      expect(screen.queryByText('Run author')).not.toBeInTheDocument()
-      view.rerender(<MessageHeader message={message} showHeader showModelIdentity contentSlot={body} />)
-      expect(screen.getByText('Run author')).toBeVisible()
-      expect(screen.getByRole('button', { name: 'Tool approval' })).toBe(tool)
-      expect(tool).toHaveFocus()
-    }
-  )
+  it('keeps focus in the body when the standard Run identity becomes visible', () => {
+    const message = createMessage('assistant', { messageSnapshot: { id: 'agent', name: 'Run author' } })
+    const body = <button type="button">Tool approval</button>
+    const view = render(<MessageHeader message={message} showHeader={false} showModelIdentity contentSlot={body} />)
+    screen.getByRole('button', { name: 'Tool approval' }).focus()
+    expect(screen.queryByText('Run author')).not.toBeInTheDocument()
+
+    view.rerender(<MessageHeader message={message} showHeader showModelIdentity contentSlot={body} />)
+
+    expect(screen.getByText('Run author')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Tool approval' })).toHaveFocus()
+  })
 
   it('updates historical author avatars and restores the snapshot after deletion', () => {
     const message = createMessage('assistant', {
@@ -240,30 +236,23 @@ describe('MessageHeader', () => {
     expect(screen.queryByRole('button', { name: 'chat.profile_pane.open' })).toBeNull()
   })
 
-  it('opens the current agent profile from its name in simplified message lists', async () => {
+  it('keeps the goal-round badge in simplified replies while hiding the author and model', () => {
     providerState.meta = { assistantProfile: { id: 'writer', name: 'Writer', avatar: '✍️' } }
-    let opened = false
-    providerState.actions = {
-      toggleAuthorProfile: () => {
-        opened = true
-      }
-    }
     providerState.presentation = 'simplified'
 
-    const { rerender } = render(<MessageHeader message={createMessage()} showModelIdentity />)
-    const name = screen.getByRole('button', { name: 'chat.profile_pane.open' })
-    expect(name).toHaveTextContent('Writer')
-    await userEvent.click(name)
-    expect(opened).toBe(true)
-
-    rerender(
+    render(
       <MessageHeader
-        message={createMessage('assistant', { messageSnapshot: { id: 'other', name: 'Previous agent' } })}
+        message={createMessage('assistant', {
+          model: { id: 'recorded-model', name: 'Recorded model', provider: 'provider' },
+          turnOrigin: { kind: 'goal-round', round: 2 }
+        })}
         showModelIdentity
       />
     )
-    expect(screen.getByText('Previous agent')).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'chat.profile_pane.open' })).not.toBeInTheDocument()
+
+    expect(screen.queryByText('Writer')).not.toBeInTheDocument()
+    expect(screen.queryByText('Recorded model')).not.toBeInTheDocument()
+    expect(screen.getByText('Goal round 2')).toBeVisible()
   })
 
   it('explains a runtime-started assistant turn with its origin', () => {

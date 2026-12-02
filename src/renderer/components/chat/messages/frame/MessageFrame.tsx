@@ -127,7 +127,8 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
     !isApprovalAnchor &&
     (!isAssistantMessage || message.isRunBoundary !== false)
   const isUserBubbleMessage = messageStyle === 'bubble' && isUserMessage && !isMultiSelectMode
-  const showContextMenu = simplified && showMenuBar && !isMultiSelectMode
+  const showContextMenu =
+    simplified && !isMultiSelectMode && !hideMenuBar && !isEditing && (showMenuBar || isAssistantMessage)
   const showAssistantFooterActions = showMenuBar && isAssistantMessage && !simplified
   const showUserFooterActions =
     showMenuBar && !isAssistantMessage && !isMultiSelectMode && !isUserBubbleMessage && !simplified
@@ -369,6 +370,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           onStartEditing={canStartEditing ? handleStartEditing : undefined}
           onSelectContext={onSelectContext}
           variant="context"
+          contextDetailsOnly={!showMenuBar}
         />
       )}
     </div>
@@ -472,7 +474,7 @@ const UserBubbleMessage = ({
 
           className={cn(
             'message-content-container mt-0 max-w-full rounded-[10px] bg-muted px-4 py-2.5 empty:hidden has-[.code-block]:w-full [&_.block-wrapper:last-child>*:last-child]:mb-0! [&_.markdown>p:last-child]:mb-0!',
-            simplified && 'rounded-3xl text-foreground'
+            simplified && 'message-user-bubble-emphasized rounded-3xl text-foreground dark:bg-(--chat-user)'
           )}
           style={{
             fontFamily: messageFont === 'serif' ? 'var(--font-family-serif)' : 'var(--font-family)',

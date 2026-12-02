@@ -1,8 +1,11 @@
+import dayjs from 'dayjs'
+import { Info } from 'lucide-react'
 import type { FC } from 'react'
 import { memo, useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
+import type { CommandContextMenuExtraItem } from '@renderer/components/command'
 import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
 import { bindSelectionContextMenuItems } from '@renderer/components/selection/selectionContextMenuItems'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
@@ -21,7 +24,7 @@ import {
   useMessageRenderConfig
 } from '../MessageListProvider'
 import { defaultMessageMenuConfig, type MessageListItem } from '../types'
-import { createMessageExportView } from '../utils/messageListItem'
+import { createMessageExportView, getMessageListItemModel } from '../utils/messageListItem'
 import {
   executeMessageMenuBarAction,
   hasMessageMenuBarMenuActions,
@@ -47,6 +50,7 @@ interface Props {
   onMenuOpenChange?: (open: boolean) => void
   onSelectContext?: (msgId: string) => void
   variant?: 'footer' | 'header' | 'context'
+  contextDetailsOnly?: boolean
 }
 
 const MessageMenuBar: FC<Props> = (props) => {
@@ -61,7 +65,8 @@ const MessageMenuBar: FC<Props> = (props) => {
     onStartEditing,
     onMenuOpenChange,
     onSelectContext,
-    variant = 'footer'
+    variant = 'footer',
+    contextDetailsOnly = false
   } = props
   const { t } = useTranslation()
   const actions = useMessageListActions()
@@ -178,6 +183,36 @@ const MessageMenuBar: FC<Props> = (props) => {
     if (variant !== 'context' || !frame) return
 
     return bindSelectionContextMenuItems(frame, () => {
+      let details: CommandContextMenuExtraItem | undefined
+      if (isAssistantMessage && renderConfig.presentation === 'simplified') {
+        const model = getMessageListItemModel(message)
+        const time = dayjs(message.updatedAt ?? message.createdAt)
+        const unknown = t('common.unknown')
+        details = {
+          type: 'submenu',
+          id: 'message.details',
+          label: t('common.detail'),
+          icon: <Info size={15} />,
+          children: [
+            {
+              type: 'item',
+              id: 'message.time',
+              label: `${t('chat.topics.display.time')} · ${time.isValid() ? time.format('YYYY-MM-DD HH:mm') : unknown}`,
+              enabled: false,
+              onSelect: () => undefined
+            },
+            {
+              type: 'item',
+              id: 'message.model',
+              label: `${t('common.model')} · ${model?.name || model?.id || unknown}`,
+              enabled: false,
+              onSelect: () => undefined
+            }
+          ]
+        }
+      }
+      if (contextDetailsOnly) return details ? [details] : []
+
       const run = (action: MessageMenuBarResolvedAction) => {
         if (!action.availability.enabled) return
         if (action.confirm) {
@@ -238,6 +273,10 @@ const MessageMenuBar: FC<Props> = (props) => {
         })
       }
 
+      if (details) {
+        const saveIndex = items.findIndex((item) => item.type === 'submenu' && item.id === 'save')
+        items.splice(saveIndex < 0 ? items.length : saveIndex, 0, details)
+      }
       const remove = toolbarActions.find((action) => action.id === 'delete')
       if (remove)
         items.push({ type: 'separator' }, ...actionsToCommandMenuExtraItems([{ ...remove, danger: true }], run))
@@ -245,13 +284,16 @@ const MessageMenuBar: FC<Props> = (props) => {
     })
   }, [
     actions,
+    contextDetailsOnly,
     executeAction,
     getMenuActions,
     getMessageSiblings,
     getTranslationItems,
+    isAssistantMessage,
     isTranslating,
-    message.id,
+    message,
     messageContainerRef,
+    renderConfig.presentation,
     t,
     toolbarActions,
     variant

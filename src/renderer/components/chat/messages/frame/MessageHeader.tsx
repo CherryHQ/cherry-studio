@@ -4,7 +4,7 @@ import type { FC, ReactNode } from 'react'
 import { memo, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Button, Checkbox, Tooltip } from '@cherrystudio/ui'
+import { Badge, Checkbox, Tooltip } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -162,6 +162,14 @@ const MessageHeader: FC<Props> = memo(
 
     const isAssistantMessage = message.role === 'assistant'
     const delivery = message.delivery
+    const goalRound = isAssistantMessage && message.turnOrigin?.kind === 'goal-round' ? message.turnOrigin.round : null
+    const headerVisible =
+      showHeader &&
+      (!simplified ||
+        goalRound !== null ||
+        (!isAssistantMessage && !!delivery) ||
+        isGroupContextMessage ||
+        !!actionsSlot)
     const hiddenContentHoverClass = isAssistantMessage
       ? 'group-hover/header:opacity-100'
       : 'group-hover/message:opacity-100'
@@ -204,7 +212,7 @@ const MessageHeader: FC<Props> = memo(
 
     return (
       <div
-        className={`${showHeader ? 'message-header' : 'message-continuation'} group/header relative flex gap-2.5 ${hasBodySlot ? 'mb-0 items-start' : 'mb-2 items-center'}`}>
+        className={`${headerVisible ? 'message-header' : 'message-continuation'} group/header relative flex gap-2.5 ${hasBodySlot ? 'mb-0 items-start' : 'mb-2 items-center'}`}>
         {!simplified &&
           (!showHeader ? (
             <span aria-hidden className="w-8 shrink-0" />
@@ -227,33 +235,18 @@ const MessageHeader: FC<Props> = memo(
           ))}
         <div
           className={hasBodySlot ? 'message-body-column flex min-h-0 min-w-0 flex-1 flex-col' : 'flex min-w-0 flex-1'}>
-          {showHeader && (
+          {headerVisible && (
             <div key="identity" className="flex w-full min-w-0 items-center gap-1.5">
-              {simplified && showModelIdentity && toggleAuthorProfile && authorName && isCurrentAuthor ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  aria-label={t('chat.profile_pane.open', { name: username })}
-                  onClick={toggleAuthorProfile}
-                  className="block min-h-0 shrink cursor-pointer truncate px-0 text-sm leading-5 font-medium hover:bg-transparent focus-visible:bg-transparent focus-visible:inset-ring-1 focus-visible:inset-ring-ring">
-                  {username}
-                </Button>
-              ) : !simplified || showModelIdentity ? (
+              {!simplified && (
                 <span
-                  className={`truncate text-sm leading-5 ${simplified ? 'font-medium text-foreground' : 'font-semibold'}`}
-                  style={
-                    simplified
-                      ? undefined
-                      : { color: isBubbleStyle && theme === 'dark' ? 'white' : 'var(--foreground)' }
-                  }>
+                  className="truncate text-sm leading-5 font-semibold"
+                  style={{ color: isBubbleStyle && theme === 'dark' ? 'white' : 'var(--foreground)' }}>
                   {username}
                 </span>
-              ) : null}
-              {!isAssistantMessage && delivery && <AgentSessionDeliveryBadge delivery={delivery} />}
-              {isAssistantMessage && message.turnOrigin?.kind === 'goal-round' && (
-                <GoalRoundBadge round={message.turnOrigin.round} />
               )}
-              {isAssistantMessage && showModelIdentity && displayModelName && (
+              {!isAssistantMessage && delivery && <AgentSessionDeliveryBadge delivery={delivery} />}
+              {goalRound !== null && <GoalRoundBadge round={goalRound} />}
+              {!simplified && isAssistantMessage && showModelIdentity && displayModelName && (
                 <span className="text-foreground-tertiary flex min-w-0 shrink items-center gap-1 text-xs leading-5">
                   <span aria-hidden="true" className="shrink-0">
                     <ModelAvatar className="rounded-full" model={displayModel} size={16} />
@@ -266,19 +259,21 @@ const MessageHeader: FC<Props> = memo(
                   <Sparkle className="shrink-0" fill="var(--primary)" strokeWidth={0} size={16} />
                 </Tooltip>
               )}
-              <div
-                className={`message-header-info-wrap text-foreground-tertiary flex shrink-0 items-center gap-1 text-[10px] leading-none opacity-0 transition-opacity duration-150 focus-within:opacity-100 no-hover:opacity-100 ${hiddenContentHoverClass}`}>
-                <span>{dayjs(message?.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}</span>
-                {renderConfig.showEstimatedTokens &&
-                  isBubbleStyle &&
-                  !isAssistantMessage &&
-                  message.stats !== undefined && (
-                    <>
-                      |
-                      <MessageTokens message={message} />
-                    </>
-                  )}
-              </div>
+              {!simplified && (
+                <div
+                  className={`message-header-info-wrap text-foreground-tertiary flex shrink-0 items-center gap-1 text-[10px] leading-none opacity-0 transition-opacity duration-150 focus-within:opacity-100 no-hover:opacity-100 ${hiddenContentHoverClass}`}>
+                  <span>{dayjs(message?.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}</span>
+                  {renderConfig.showEstimatedTokens &&
+                    isBubbleStyle &&
+                    !isAssistantMessage &&
+                    message.stats !== undefined && (
+                      <>
+                        |
+                        <MessageTokens message={message} />
+                      </>
+                    )}
+                </div>
+              )}
               {actionsSlot && (
                 <div
                   className={`message-header-actions pointer-events-none ml-auto flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 focus-within:pointer-events-auto focus-within:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100 ${hiddenActionsHoverClass}`}>
@@ -290,7 +285,7 @@ const MessageHeader: FC<Props> = memo(
           {contentSlot && (
             <div
               key="body"
-              className={`message-body-content min-h-0 max-w-full min-w-0 flex-1 ${showHeader ? 'mt-2' : ''}`}>
+              className={`message-body-content min-h-0 max-w-full min-w-0 flex-1 ${headerVisible ? 'mt-2' : ''}`}>
               {contentSlot}
             </div>
           )}

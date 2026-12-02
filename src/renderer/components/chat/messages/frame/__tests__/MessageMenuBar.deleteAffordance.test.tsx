@@ -48,18 +48,26 @@ function renderToolbar(
   role: MessageListItem['role'],
   policy?: MessageListActions['canDeleteMessage'],
   confirm = false,
-  variant?: 'context'
+  variant?: 'context',
+  reply?: 'full' | 'details-only'
 ) {
   const message: MessageListItem = {
     id: `${role}-1`,
     role,
     topicId: 'topic-1',
     parentId: null,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    status: 'success'
+    createdAt: '2026-01-01T12:34:00',
+    status: 'success',
+    model: reply ? { id: 'model', name: 'Recorded model', provider: 'test' } : undefined,
+    messageSnapshot: reply ? { id: 'agent-1', name: 'Recorded author' } : undefined
   }
   const deleteMessage = vi.fn().mockResolvedValue(undefined)
-  const actions: MessageListActions = { deleteMessage, canDeleteMessage: policy, copyText: vi.fn() }
+  const actions: MessageListActions = {
+    deleteMessage,
+    canDeleteMessage: policy,
+    copyText: vi.fn(),
+    saveTextFile: reply ? vi.fn().mockResolvedValue(true) : undefined
+  }
   const value: MessageListProviderValue = {
     state: {
       topic: { id: 'topic-1', name: 'Topic', messages: [] } as unknown as Topic,
@@ -71,7 +79,10 @@ function renderToolbar(
       overscan: 0,
       loadOlderDelayMs: 0,
       loadingResetDelayMs: 0,
-      renderConfig: defaultMessageRenderConfig,
+      renderConfig:
+        variant === 'context'
+          ? { ...defaultMessageRenderConfig, presentation: 'simplified' }
+          : defaultMessageRenderConfig,
       selection: { enabled: false, isMultiSelectMode: false, selectedMessageIds: [] },
       menuConfig: { ...defaultMessageMenuConfig, confirmDeleteMessage: confirm },
       getMessageUiState: () => ({}),
@@ -90,6 +101,7 @@ function renderToolbar(
       isProcessing={false}
       messageContainerRef={messageContainerRef as RefObject<HTMLDivElement>}
       variant={variant}
+      contextDetailsOnly={reply === 'details-only'}
     />
   )
   render(
@@ -114,6 +126,33 @@ function renderToolbar(
 }
 
 describe('MessageMenuBar delete affordance', () => {
+  it('places Detail before Save and shows only the reply time and recorded model', async () => {
+    renderToolbar('assistant', canDeleteMessage, false, 'context', 'full')
+    fireEvent.contextMenu(screen.getByText('Message content'))
+    const details = screen.getByRole('menuitem', { name: 'Detail' })
+    const items = screen.getAllByRole('menuitem')
+    expect(items[items.indexOf(details) + 1]).toBe(screen.getByRole('menuitem', { name: 'Save' }))
+    fireEvent.keyDown(details, { key: 'ArrowRight' })
+
+    const model = await screen.findByRole('menuitem', { name: 'Model · Recorded model' })
+    const submenu = model.closest('[role="menu"]')!
+    const detailItems = within(submenu as HTMLElement).getAllByRole('menuitem')
+    expect(detailItems).toHaveLength(2)
+    const [time, recordedModel] = detailItems
+    expect(time).toHaveAccessibleName('Time · 2026-01-01 12:34')
+    expect(recordedModel).toHaveAccessibleName('Model · Recorded model')
+    expect(recordedModel).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('keeps the reply details available on a segment without message actions', async () => {
+    renderToolbar('assistant', canDeleteMessage, false, 'context', 'details-only')
+    fireEvent.contextMenu(screen.getByText('Message content'))
+    expect(screen.queryByRole('menuitem', { name: 'Copy' })).not.toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Detail' }), { key: 'ArrowRight' })
+
+    expect(await screen.findByRole('menuitem', { name: 'Model · Recorded model' })).toBeInTheDocument()
+  })
+
   it('copies a protected assistant reply from its context menu without showing a footer or Delete action', async () => {
     const { actions } = renderToolbar('assistant', canDeleteMessage, false, 'context')
     expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
