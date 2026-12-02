@@ -38,6 +38,7 @@ import {
 import { t } from '@main/i18n'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { getFullChromeWindowInfos } from '@main/utils/fullChromeWindows'
+import { asMessagePartId, MessagePartBody } from '@main/utils/MessagePartBody'
 import { AGENT_RUNTIME_BUILTIN_COMMANDS } from '@shared/ai/agentRuntimeCapabilities'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY, type AgentSessionApiRetryInfo } from '@shared/ai/agentSessionApiRetry'
 import {
@@ -477,27 +478,6 @@ export class AgentSessionRuntimeService extends BaseService {
   private readonly failedClosures = new Map<string, Set<AgentRuntimeConnection>>()
   private readonly localPermissionUpdates = new WeakMap<AgentRuntimeConnection, Promise<AgentRuntimeReconcileResult>>()
   private readonly failedClosureResumeTokens = new WeakMap<AgentRuntimeConnection, string>()
-  private readonly pendingEditInputs = new Map<
-    Electron.WebContents,
-    { counts: Map<string, number>; dispose: () => void }
-  >()
-
-  setPendingInputCount(sender: Electron.WebContents, sessionId: string, count: number): void {
-    let record = this.pendingEditInputs.get(sender)
-    if (!record) {
-      if (!count) return
-      const onDestroyed = () => this.pendingEditInputs.delete(sender)
-      sender.once('destroyed', onDestroyed)
-      record = { counts: new Map(), dispose: () => sender.removeListener('destroyed', onDestroyed) }
-      this.pendingEditInputs.set(sender, record)
-    }
-    if (count) record.counts.set(sessionId, count)
-    else record.counts.delete(sessionId)
-    if (!record.counts.size) {
-      record.dispose()
-      this.pendingEditInputs.delete(sender)
-    }
-  }
 
   assertSessionWritable(sessionId: string): void {
     if (this.forks.edits.has(sessionId) || this.entries.get(sessionId)?.closing) throw new AgentSessionEditError('busy')
@@ -514,7 +494,7 @@ export class AgentSessionRuntimeService extends BaseService {
       (entry && this.connectionAttempts.has(entry)) ||
       [...this.forks.pending.values()].some((operation) => operation.sourceSessionId === sessionId) ||
       toolApprovalRegistry.hasSession(sessionId) ||
-      [...this.pendingEditInputs.values()].some(({ counts }) => counts.has(sessionId)) ||
+      application.get('ComposerFollowupQueueService').hasQueuedItemsForSession(buildAgentSessionTopicId(sessionId)) ||
       (entry &&
         (entry.slashCommandRequestId ||
           isAgentSessionRuntimeBusy(entry.runtimeState) ||
@@ -919,9 +899,8 @@ export class AgentSessionRuntimeService extends BaseService {
         break
       case 'report-delivery-failure': {
         const manager = application.get('AiStreamManager')
-        const error = serializeError(effect.error)
         if (getAgentSessionRuntimeReply(entry.runtimeState, effect.turn)) {
-          manager.broadcastTopicError(entry.topicId, effect.turn.modelId, error)
+          manager.broadcastTopicError(entry.topicId, effect.turn.modelId, effect.error)
         } else {
           try {
             agentSessionMessageService.markAssistantMessageTerminalError(entry.sessionId, effect.turn.runId)
@@ -931,7 +910,7 @@ export class AgentSessionRuntimeService extends BaseService {
               error: persistenceError
             })
           }
-          manager.terminateHeldTopicStream(entry.topicId, effect.turn.modelId, error)
+          manager.terminateHeldTopicStream(entry.topicId, effect.turn.modelId, effect.error)
         }
         break
       }
@@ -2001,11 +1980,6 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
-  private disposeEditInputs(): void {
-    for (const record of this.pendingEditInputs.values()) record.dispose()
-    this.pendingEditInputs.clear()
-  }
-
   /**
    * Whether the session has a turn in flight or about to start: a non-terminal current turn,
    * a scheduled/running launch, or queued follow-ups. The dispatcher
@@ -2460,7 +2434,6 @@ export class AgentSessionRuntimeService extends BaseService {
     this.startupRecovery.resolve()
     await Promise.allSettled([...this.replyRecoveries, this.recovery])
     await this.forks.cancel()
-    this.disposeEditInputs()
     const streamManager = application.get('AiStreamManager')
     for (const entry of this.allEntries()) {
       if (this.liveTurn(entry)) streamManager.abort(entry.topicId, 'agent-session-runtime-stop')
@@ -2479,7 +2452,6 @@ export class AgentSessionRuntimeService extends BaseService {
     childTimelines.subscriptions.dispose()
     await this.forks.cancel()
     this._onApprovalRequested.dispose()
-    this.disposeEditInputs()
     await this.closeAll()
     try {
       toolApprovalRegistry.clear('agent-session-runtime-destroy')
@@ -4389,14 +4361,15 @@ export class AgentSessionRuntimeService extends BaseService {
       this.publishTurnMessage(entry, turn, entries)
       return
     }
-    const positions = new Map(entries.flatMap(({ partId, pos }) => (pos === null ? [] : [[partId, pos]])))
+    const body = MessagePartBody.fromEntries(
+      entries.map(({ partId, pos, payload }) => [asMessagePartId(partId), { payload, pos }]),
+      { sessionId: entry.sessionId, messageId }
+    )
     agentSessionMessageService.replaceMessageParts(
       entry.sessionId,
       messageId,
-      entries.map(({ payload }) => payload),
-      this.rootCheckpoint(entry, projection, messageId),
-      entries.map(({ partId }) => partId),
-      positions.size ? positions : undefined
+      body,
+      this.rootCheckpoint(entry, projection, messageId)
     )
     projection.committedReply(messageId)
   }
@@ -4437,7 +4410,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!completed.parts.size) return
     try {
       if (agentSessionMessageService.saveCompletedMessageParts(entry.sessionId, turn.runId, completed))
-        projection.committed(completed.parts)
+        projection.committed(turn.runId, completed.parts)
     } catch (error) {
       // Reply completion saves the same parts again; a failed early save only narrows crash recovery.
       logger.warn('Failed to save completed agent reply parts', {
@@ -4579,7 +4552,7 @@ export class AgentSessionRuntimeService extends BaseService {
       modelId: row.modelId ? UniqueModelIdSchema.parse(row.modelId) : undefined,
       runtimeResumeToken: () => entry.lastResumeToken,
       projection: () => this.rootCheckpoint(entry, projection, replyId),
-      partPlacement: (messageId) => projection.partPlacement(messageId),
+      partBody: (messageId) => projection.partBody(messageId),
       onPersisted: () => {
         projection.committedReply(replyId)
         ;(entry.persistedMessageIds ??= new Set()).add(replyId)
@@ -4734,7 +4707,7 @@ export class AgentSessionRuntimeService extends BaseService {
       this.applyRuntimeStateEvent(entry, {
         type: 'reply-delivery-failed',
         turn,
-        error: new Error(`Agent ${entry.agentId} has no model configured`)
+        error: serializeError(new Error(`Agent ${entry.agentId} has no model configured`))
       })
       return
     }
@@ -4752,10 +4725,11 @@ export class AgentSessionRuntimeService extends BaseService {
   private saveReply(entry: AgentSessionRuntimeEntry, turn: AgentSessionRun): void {
     const background = turn.origin?.kind === 'background-work'
     if (background) entry.persistedMessageIds?.delete(turn.runId)
+    const partBody = turn.projection?.partBody(turn.runId) ?? MessagePartBody.fromFreshParts([])
     agentSessionMessageService.saveMessage(
       {
         sessionId: entry.sessionId,
-        ...turn.projection?.partPlacement(turn.runId),
+        partBody,
         parentId: turn.parentId
           ? agentSessionMessageService.branchTip(
               entry.sessionId,
@@ -4768,7 +4742,7 @@ export class AgentSessionRuntimeService extends BaseService {
           id: turn.runId,
           role: 'assistant',
           status: 'pending',
-          data: { parts: turn.projection?.parts(turn.runId) ?? [] },
+          data: {},
           modelId: getProviderModelId(turn.modelId),
           messageSnapshot: turn.messageSnapshot
         }
@@ -4838,7 +4812,7 @@ export class AgentSessionRuntimeService extends BaseService {
     } catch (error) {
       rootSpan?.setStatus({ code: SpanStatusCode.ERROR, message: 'Reply preparation failed' })
       rootSpan?.end()
-      this.applyRuntimeStateEvent(entry, { type: 'reply-delivery-failed', turn, error })
+      this.applyRuntimeStateEvent(entry, { type: 'reply-delivery-failed', turn, error: serializeError(error) })
     }
   }
 
@@ -4941,7 +4915,7 @@ export class AgentSessionRuntimeService extends BaseService {
         forkAnchor: () => currentTurn.forkAnchor,
         projection: () =>
           currentTurn.projection ? this.rootCheckpoint(entry, currentTurn.projection, currentTurn.runId) : undefined,
-        partPlacement: (messageId) => currentTurn.projection?.partPlacement(messageId),
+        partBody: (messageId) => currentTurn.projection?.partBody(messageId),
         onPersisted: () => {
           currentTurn.projection?.committedReply(assistantMessageId)
           ;(entry.persistedMessageIds ??= new Set()).add(assistantMessageId)
@@ -5349,7 +5323,7 @@ export class AgentSessionRuntimeService extends BaseService {
         runtimeResumeToken: () => entry.lastResumeToken,
         forkAnchor: () => turn.forkAnchor,
         projection: () => (turn.projection ? this.rootCheckpoint(entry, turn.projection, turn.runId) : undefined),
-        partPlacement: (messageId) => turn.projection?.partPlacement(messageId),
+        partBody: (messageId) => turn.projection?.partBody(messageId),
         onPersisted: () => {
           turn.projection?.committedReply(turn.runId)
           ;(entry.persistedMessageIds ??= new Set()).add(turn.runId)
