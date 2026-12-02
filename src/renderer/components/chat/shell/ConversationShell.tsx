@@ -70,8 +70,8 @@ export default function ConversationShell({
   const isWindow = mode === 'window'
   const isMacTransparentWindow = useMacTransparentWindow()
   const mainRegionClassName = isMacTransparentWindow
-    ? 'bg-[oklch(from_var(--background)_l_c_h_/_0.55)]'
-    : 'bg-[oklch(from_var(--background)_l_c_h_/_1)]'
+    ? 'bg-[oklch(from_var(--background)_l_c_h_/_0.3)]'
+    : 'bg-[color-mix(in_oklab,oklch(from_var(--background)_l_c_h_/_1),var(--sidebar)_40%)]'
 
   const resolvedTopBar = topRightTool ? (
     <ConversationShellTopBar topRightTool={topRightTool} showTopRightToolWhenPaneOpen={showTopRightToolWhenPaneOpen}>

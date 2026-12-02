@@ -64,8 +64,7 @@ export function MainWindowShell() {
       className={cn(
         'flex shrink-0 items-center gap-2 px-2 [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]',
         isHome ? (isMac && !fullscreen ? 'h-11.5' : 'h-14') : 'h-11 border-b-[0.5px] border-border',
-        isHome &&
-          'gap-0 transition-[padding-left] duration-300 ease-in-out [--muted-foreground:var(--foreground)] motion-reduce:transition-none',
+        isHome && 'gap-0 transition-[padding-left] duration-300 ease-in-out motion-reduce:transition-none',
         isMac && !fullscreen && !sidebarOpen && 'pl-[max(80px,env(titlebar-area-x))]'
       )}>
       {!isHome && (

@@ -55,7 +55,7 @@ const AgentSidePanel = ({
   const minimalContext = useMinimalMode()
   const minimalMode = minimalContext?.enabled && minimalContext.isHome ? minimalContext : null
   return (
-    <ConversationNavigationPane className={minimalMode?.enabled ? 'border-r-[0.5px] border-border' : undefined}>
+    <ConversationNavigationPane className={minimalMode?.enabled ? 'border-r-[0.5px] border-border-subtle' : undefined}>
       {minimalMode?.renderSidebarHeader?.(onAddAgent)}
       {minimalMode ? (
         <MinimalAgentList

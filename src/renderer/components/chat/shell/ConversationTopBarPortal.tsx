@@ -31,7 +31,7 @@ export function ConversationTopBarPortalProvider({ children }: { children: React
 
 export function ConversationTopBarPortalHost({ children, className }: { children?: ReactNode; className?: string }) {
   const context = use(ConversationTopBarPortalContext)
-  const minimal = useMinimalMode()
+  const minimalHome = useMinimalMode()?.isHome
 
   return (
     <div
@@ -39,10 +39,13 @@ export function ConversationTopBarPortalHost({ children, className }: { children
       data-conversation-topbar-controls
       className={cn(
         'ml-2 flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden [-webkit-app-region:no-drag] [&_button]:h-7 [&_button]:px-1.5',
-        '[&_button]:font-normal [&_button:not(.text-warning)]:text-muted-foreground',
+        '[&_button]:font-normal',
+        minimalHome
+          ? '[&_button:not(.text-warning)]:text-foreground'
+          : '[&_button:not(.text-warning)]:text-muted-foreground',
         '[&_button:not(.text-warning):hover]:text-foreground [&_button:not(.text-warning):focus-visible]:text-foreground [&_button:not(.text-warning)[data-state=open]]:text-foreground',
         '[&_button_.truncate]:text-inherit [&_button_.lucide]:text-current',
-        minimal?.enabled && minimal.isHome && 'ml-0 gap-1 [&_button]:rounded-full',
+        minimalHome && 'ml-0 gap-1 [&_button]:rounded-full',
         className
       )}>
       {children}
