@@ -205,6 +205,21 @@ function prepareSystemSpeechHelper(
 }
 exports.prepareSystemSpeechHelper = prepareSystemSpeechHelper
 
+async function prepareDoctorResources(platform, arch) {
+  if (process.env.CHERRY_DOCTOR_SKIP === '1') return
+  const repoRoot = path.join(__dirname, '../..')
+  const destination = path.join(repoRoot, 'out', 'doctor')
+  const dist = path.join(repoRoot, 'packages/doctor/dist/doctor.mjs')
+  if (!fs.existsSync(dist)) {
+    execSync('pnpm --filter @cherrystudio/doctor build', { cwd: repoRoot, stdio: 'inherit' })
+  }
+  const { downloadCrush, stagePayload } = require('../../packages/doctor/scripts/assemble.cjs')
+  const target = `${platform}-${arch}`
+  const crush = await downloadCrush(target, path.join(repoRoot, 'out', '.crush-cache'))
+  stagePayload({ platform, arch, destination, crushPath: crush })
+}
+exports.prepareDoctorResources = prepareDoctorResources
+
 const getNativeModuleFilters = (platform, arch) => {
   const keptPackages = keepPackages(platform, arch)
   return [
@@ -233,6 +248,8 @@ exports.default = async function (context) {
   })
   // Fail the build rather than ship a half-empty resources/binaries/<platform>.
   require('../download-binaries').verifyBundledBinaries(platform, arch)
+
+  await prepareDoctorResources(platform, arch)
 
   const excludePackages = async (packagesToExclude) => {
     // 从项目根目录的 electron-builder.yml 读取 files 配置，避免多次覆盖配置导致出错
