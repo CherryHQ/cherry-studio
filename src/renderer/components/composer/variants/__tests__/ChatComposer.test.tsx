@@ -5649,6 +5649,47 @@ describe('ChatComposer', () => {
     await waitFor(() => expect(mocks.selectedKnowledgeBases).toEqual([base]))
   })
 
+  it('saves the first edit after switching to a saved draft with a knowledge base chip', async () => {
+    const base = { id: 'base-1', name: 'Base 1' } as KnowledgeBase
+    mocks.knowledgeBases = [base]
+    mocks.knowledgeBasesOnlyWhenEnabled = true
+    const drafts = new Map<string, unknown>([
+      [
+        'chat.composer_draft.topic-2',
+        {
+          text: 'topic 2 kb draft',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: ['base-1'],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.selectedKnowledgeBases).toEqual([base]))
+
+    act(() => mocks.surfaceProps?.onTextChange('topic 2 kb draft, edited'))
+
+    await waitFor(() =>
+      expect(drafts.get('chat.composer_draft.topic-2')).toMatchObject({
+        text: 'topic 2 kb draft, edited',
+        knowledgeBaseIds: ['base-1']
+      })
+    )
+  })
+
   it('does not let an in-place switch erase a newer shared draft with stale memory content', async () => {
     const drafts = new Map<string, unknown>()
     vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
