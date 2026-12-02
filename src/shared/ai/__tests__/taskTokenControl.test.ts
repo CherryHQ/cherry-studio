@@ -45,6 +45,30 @@ describe('taskTokenControl', () => {
     expect(shouldRequireTaskConfirm(lowRisk, { confirmEnabled: true, autoMultiStepEnabled: false })).toBe(true)
   })
 
+  it('lets the master switch win over opt-outs for non-web tools', () => {
+    // No web signals at all: a single MCP tool on a multi-step task.
+    const nonWeb = signals({ mcpToolCount: 1, maxToolCalls: 3 })
+    expect(describeTaskConsumptionRisk(nonWeb).level).toBe('high')
+    // Either opt-out suppresses confirm while the switch is on...
+    expect(shouldRequireTaskConfirm(nonWeb, { confirmEnabled: false, autoMultiStepEnabled: true })).toBe(false)
+    expect(
+      shouldRequireTaskConfirm(nonWeb, {
+        confirmEnabled: true,
+        autoMultiStepEnabled: true,
+        assistantConfirmEnabled: false
+      })
+    ).toBe(false)
+    // ...but the master switch forces confirm regardless of opt-outs.
+    expect(shouldRequireTaskConfirm(nonWeb, { confirmEnabled: false, autoMultiStepEnabled: false })).toBe(true)
+    expect(
+      shouldRequireTaskConfirm(nonWeb, {
+        confirmEnabled: true,
+        autoMultiStepEnabled: false,
+        assistantConfirmEnabled: false
+      })
+    ).toBe(true)
+  })
+
   it('estimates tokens for the confirm dialog without NaN', () => {
     const { estimatedCalls, estimatedTokens } = resolveTaskTokenEstimate(
       signals({ webSearchRoute: 'client', maxToolCalls: 10 })

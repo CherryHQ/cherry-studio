@@ -2,6 +2,8 @@ import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
+import type { AiUsageRecordEntry } from '@shared/data/types/aiUsageRecord'
+
 import type { MessageListItem } from '../../types'
 import MessageTokenDetailsCard from '../MessageTokenDetailsCard'
 
@@ -11,6 +13,12 @@ vi.mock('@renderer/components/Avatar/ModelAvatar', () => ({
 
 vi.mock('@renderer/hooks/useProvider', () => ({
   useProviderDisplayName: () => 'Anthropic'
+}))
+
+const preferenceMocks = vi.hoisted(() => ({ showCallDetails: true as boolean | undefined }))
+
+vi.mock('@data/hooks/usePreference', () => ({
+  usePreference: () => [preferenceMocks.showCallDetails, vi.fn()]
 }))
 
 const translations: Record<string, string> = {
@@ -168,5 +176,67 @@ describe('native-only message details', () => {
     expect(screen.getByTestId('message-metric-output')).toHaveTextContent('100 Tokens')
     expect(screen.getByTestId('message-metric-speed')).toBeInTheDocument()
     expect(screen.queryByTestId('message-metric-total')).not.toBeInTheDocument()
+  })
+})
+
+describe('call breakdown visibility', () => {
+  const records: AiUsageRecordEntry[] = [
+    {
+      id: '01970000-0000-7000-8000-000000000001',
+      requestId: 'req-1',
+      recordKind: 'invocation',
+      requestCount: 1,
+      messageKind: 'chat',
+      messageId: 'assistant-message-1',
+      providerId: 'anthropic',
+      providerName: 'Anthropic',
+      sourceType: 'assistant',
+      sourceId: null,
+      sourceName: null,
+      sourceIcon: null,
+      modelId: 'claude-sonnet-4-6',
+      modelName: 'test-model',
+      modality: 'language',
+      apiKeyId: null,
+      apiKeyLabel: null,
+      apiKeyMasked: null,
+      apiKeyAttribution: 'unknown',
+      authMethod: null,
+      inputTokens: 10,
+      outputTokens: 5,
+      totalTokens: 15,
+      reasoningTokens: null,
+      noCacheTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      imageCount: null,
+      cost: null,
+      costCurrency: null,
+      costSource: null,
+      costBreakdown: null,
+      pricingSnapshot: null,
+      timeFirstTokenMs: null,
+      timeCompletionMs: null,
+      timeThinkingMs: null,
+      createdAt: '2026-01-01T00:00:00.000Z'
+    }
+  ]
+
+  it('renders the per-call breakdown by default', () => {
+    preferenceMocks.showCallDetails = true
+    render(<MessageTokenDetailsCard message={createMessage(usage)} records={records} />)
+    expect(screen.getByTestId('message-call-breakdown')).toBeInTheDocument()
+  })
+
+  it('hides the per-call breakdown when the preference is disabled', () => {
+    preferenceMocks.showCallDetails = false
+    try {
+      render(<MessageTokenDetailsCard message={createMessage(usage)} records={records} />)
+      expect(screen.queryByTestId('message-call-breakdown')).not.toBeInTheDocument()
+      // The summary metrics stay visible; only the breakdown is gated.
+      expect(screen.getByTestId('message-primary-metrics')).toBeInTheDocument()
+    } finally {
+      preferenceMocks.showCallDetails = true
+    }
   })
 })
