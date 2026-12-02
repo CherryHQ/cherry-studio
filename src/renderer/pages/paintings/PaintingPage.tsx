@@ -111,14 +111,15 @@ const PaintingPage: FC = () => {
 
   const list = usePaintingList({
     painting: currentPainting,
+    isGenerating: generating,
     setCurrentPainting,
     draftDefaults,
     historyItems: history.items,
     cancelGeneration
   })
 
-  // Preparation may still replace/write the record. Once generation is running,
-  // it only persists output files and New can save editable fields independently.
+  // Preparation may still replace/write the record. Once generation is running, the
+  // receipt is locked against edits so New/select navigate without mutating it.
   const busy = list.saving || preparing
 
   const onCancel = useCallback(() => cancelGeneration(currentPainting.id), [cancelGeneration, currentPainting.id])

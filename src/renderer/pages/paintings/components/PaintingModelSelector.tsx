@@ -23,12 +23,19 @@ const paintingModelFilter: ModelSelectorFilter = supportsImageGenerationEndpoint
 interface PaintingModelSelectorProps {
   className?: string
   painting: PaintingData
+  disabled?: boolean
   onSelect: (selection: { providerId: string; modelId: string }) => void
   /** Drop the "Model" section title — used by the composer's bottom toolbar. */
   hideTitle?: boolean
 }
 
-const PaintingModelSelector: FC<PaintingModelSelectorProps> = ({ className, painting, onSelect, hideTitle }) => {
+const PaintingModelSelector: FC<PaintingModelSelectorProps> = ({
+  className,
+  painting,
+  disabled,
+  onSelect,
+  hideTitle
+}) => {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const { models } = useModels()
@@ -77,13 +84,15 @@ const PaintingModelSelector: FC<PaintingModelSelectorProps> = ({ className, pain
       <ModelSelector
         allowPresentationSwitch
         showSubscriptionOffers={false}
-        open={open}
-        onOpenChange={setOpen}
+        open={disabled ? false : open}
+        onOpenChange={(nextOpen) => {
+          if (!disabled) setOpen(nextOpen)
+        }}
         multiple={false}
         selectionType="id"
         value={selectedModelId}
         onSelect={(uniqueModelId) => {
-          if (!uniqueModelId) return
+          if (disabled || !uniqueModelId) return
           const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
           onSelect({ providerId, modelId })
         }}
@@ -96,6 +105,7 @@ const PaintingModelSelector: FC<PaintingModelSelectorProps> = ({ className, pain
           <Button
             variant="secondary"
             size="sm"
+            disabled={disabled}
             className={cn(
               'h-auto w-full max-w-none justify-between gap-2 rounded-[8px] border border-border-subtle px-2.5 py-1.5 text-xs text-muted-foreground shadow-none hover:text-foreground',
               className

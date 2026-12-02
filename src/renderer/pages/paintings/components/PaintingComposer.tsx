@@ -160,10 +160,12 @@ export interface PaintingComposerProps {
 /** Bottom-toolbar popover hosting the image-generation parameter list. */
 const PaintingParamsButton: FC<{
   painting: PaintingData
+  disabled?: boolean
   onConfigChange: (updates: Partial<PaintingData>) => void
   onGenerateRandomSeed?: (key: string) => void
-}> = ({ painting, onConfigChange, onGenerateRandomSeed }) => {
+}> = ({ painting, disabled, onConfigChange, onGenerateRandomSeed }) => {
   const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
   const { files } = useComposerToolState()
   const imageCount = files.filter((file) => file.type === FILE_TYPE.IMAGE).length
   const registrySupport = useImageGenerationSupport(painting.providerId, painting.model)
@@ -178,12 +180,17 @@ const PaintingParamsButton: FC<{
   if (configItems.length === 0 && !supportsImageRequestTimeout(painting.providerId)) return null
 
   return (
-    <Popover>
+    <Popover
+      open={disabled ? false : open}
+      onOpenChange={(nextOpen) => {
+        if (!disabled) setOpen(nextOpen)
+      }}>
       <PopoverTrigger asChild>
         <Button
           type="button"
           variant="ghost"
           size="sm"
+          disabled={disabled}
           className={cn(COMPOSER_SELECTOR_BUTTON_CLASS, 'text-muted-foreground')}
           aria-label={summary ? `${t('common.settings')}: ${summary}` : t('common.settings')}>
           <Settings2 className="size-4" />
@@ -302,7 +309,13 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   )
   const handleTokensChange = useComposerTokenReconcile({ scope: PAINTING_SCOPE, model })
 
-  const handleTextChange = useCallback((value: string) => onPromptChange(value), [onPromptChange])
+  const locked = Boolean(disabled || generating)
+  const handleTextChange = useCallback(
+    (value: string) => {
+      if (!locked) onPromptChange(value)
+    },
+    [locked, onPromptChange]
+  )
 
   // The request is orchestrated by its owner (usePaintingGenerationSubmit), which
   // holds the re-entrancy guard and runs materialization only after the preconditions
@@ -314,7 +327,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
     <ComposerToolDerivedStateProvider couldAddImageFile={couldAddImageFile} extensions={PAINTING_IMAGE_EXTS}>
       <ComposerToolRuntimeHost scope={PAINTING_SCOPE} model={model} />
       <ComposerSurface
-        editable={!disabled}
+        editable={!locked}
         onFocusTargetChange={onFocusTargetChange}
         onActionsChange={(actions) => {
           surfaceActions.current = actions
@@ -326,7 +339,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
         managedTokenKinds={couldAddImageFile ? PAINTING_NO_MANAGED_TOKEN_KINDS : PAINTING_MANAGED_TOKEN_KINDS}
         onTokensChange={handleTokensChange}
         topContent={couldAddImageFile ? <PaintingImageGallery /> : undefined}
-        leadingContent={couldAddImageFile ? <PaintingImageAddButton /> : undefined}
+        leadingContent={couldAddImageFile && !locked ? <PaintingImageAddButton /> : undefined}
         placeholder={placeholder}
         sendDisabled={
           generating || submitting || !model || (text.trim().length === 0 && files.length === 0) || missingRequiredImage
@@ -341,7 +354,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
         isExpanded={isExpanded}
         onExpandedChange={setIsExpanded}
         quickPanelEnabled={config.enableQuickPanel ?? false}
-        enableDragDrop={config.enableDragDrop ?? true}
+        enableDragDrop={(config.enableDragDrop ?? true) && !locked}
         enableSpellCheck={enableSpellCheck}
         fontSize={fontSize}
         narrowMode
@@ -358,13 +371,21 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
                 <PaintingModelSelector
                   hideTitle
                   painting={painting}
-                  onSelect={onModelSelect}
+                  disabled={locked}
+                  onSelect={(selection) => {
+                    if (!locked) onModelSelect(selection)
+                  }}
                   className={cn(COMPOSER_SELECTOR_BUTTON_CLASS, 'w-auto max-w-[200px] border border-border-subtle')}
                 />
                 <PaintingParamsButton
                   painting={painting}
-                  onConfigChange={onConfigChange}
-                  onGenerateRandomSeed={onGenerateRandomSeed}
+                  disabled={locked}
+                  onConfigChange={(updates) => {
+                    if (!locked) onConfigChange(updates)
+                  }}
+                  onGenerateRandomSeed={(key) => {
+                    if (!locked) onGenerateRandomSeed?.(key)
+                  }}
                 />
                 <Tooltip content={t('settings.prompts.title')}>
                   <Button
@@ -375,11 +396,13 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
                     type="button"
                     variant="ghost"
                     size="sm"
+                    disabled={locked}
                     className={cn(COMPOSER_SELECTOR_BUTTON_CLASS, iconOnly && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS)}
                     aria-label={t('settings.prompts.title')}
                     aria-haspopup="dialog"
-                    aria-expanded={presetsOpen}
+                    aria-expanded={locked ? false : presetsOpen}
                     onClick={() => {
+                      if (locked) return
                       restorePresetFocus.current = false
                       setPresetsOpen(true)
                     }}>
@@ -397,9 +420,12 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
         )}
       />
       <PaintingPromptPresetsDialog
-        open={presetsOpen}
-        onOpenChange={setPresetsOpen}
+        open={locked ? false : presetsOpen}
+        onOpenChange={(nextOpen) => {
+          if (!locked) setPresetsOpen(nextOpen)
+        }}
         onApply={(content) => {
+          if (locked) return
           restorePresetFocus.current = true
           const adapter = presetInputAdapter.current
           if (adapter) {

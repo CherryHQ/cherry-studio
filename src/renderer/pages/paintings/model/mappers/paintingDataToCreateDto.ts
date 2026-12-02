@@ -1,4 +1,5 @@
 import type { CreatePaintingDto } from '@shared/data/api/schemas/paintings'
+import { createUniqueModelId } from '@shared/data/types/model'
 
 import type { PaintingData } from '../types/paintingData'
 
@@ -22,10 +23,11 @@ export function paintingFileIdsForPersistence(files: unknown): string[] {
 }
 
 export function paintingDataToCreateDto(painting: CreatePaintingData): CreatePaintingDto {
+  const rawModel = typeof painting.model === 'string' ? painting.model.trim() : ''
   return {
     id: painting.id,
     providerId: painting.providerId,
-    modelId: typeof painting.model === 'string' && painting.model.trim() ? painting.model : undefined,
+    modelId: rawModel ? createUniqueModelId(painting.providerId, rawModel) : undefined,
     prompt: painting.prompt,
     files: {
       output: getTopLevelFileIds(painting.files),

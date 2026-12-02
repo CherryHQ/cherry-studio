@@ -13,6 +13,7 @@ import type { PaintingData } from '../model/types/paintingData'
 const mocks = vi.hoisted(() => ({
   cancel: vi.fn(),
   activeTab: false,
+  cachedGeneration: undefined as unknown,
   files: [] as PaintingData['files'],
   generate: vi.fn(),
   generating: false,
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   historyIsLoading: false,
   draftModelId: undefined as string | undefined,
   draftProviderId: 'provider-1',
+  listCalls: [] as Array<{ isGenerating?: boolean; painting: PaintingData }>,
   modelOptions: [{ value: 'model-1', isEnabled: true }] as { value: string; isEnabled?: boolean }[],
   persistedAt: undefined as string | undefined,
   saveCurrent: vi.fn(),
@@ -37,7 +39,7 @@ vi.mock('react-i18next', () => ({
 }))
 
 vi.mock('@data/hooks/useCache', () => ({
-  useCache: () => [undefined]
+  useCache: () => [mocks.cachedGeneration]
 }))
 
 vi.mock('@renderer/components/QuickPanel', () => ({
@@ -180,12 +182,15 @@ vi.mock('../hooks/usePaintingInitialDraft', () => ({
 }))
 
 vi.mock('../hooks/usePaintingList', () => ({
-  usePaintingList: () => ({
-    add: vi.fn(),
-    remove: vi.fn(),
-    saveCurrent: mocks.saveCurrent,
-    select: vi.fn()
-  })
+  usePaintingList: (input: { isGenerating?: boolean; painting: PaintingData }) => {
+    mocks.listCalls.push(input)
+    return {
+      add: vi.fn(),
+      remove: vi.fn(),
+      saveCurrent: mocks.saveCurrent,
+      select: vi.fn()
+    }
+  }
 }))
 
 vi.mock('../hooks/usePaintingModelCatalog', () => ({
@@ -254,6 +259,7 @@ function loadDisplayedImage(width: number, height: number) {
 describe('PaintingPage showcase', () => {
   beforeEach(() => {
     mocks.activeTab = false
+    mocks.cachedGeneration = undefined
     mocks.cancel.mockReset()
     mocks.files = []
     mocks.generate.mockReset()
@@ -262,6 +268,7 @@ describe('PaintingPage showcase', () => {
     mocks.historyIsLoading = false
     mocks.draftModelId = undefined
     mocks.draftProviderId = 'provider-1'
+    mocks.listCalls.length = 0
     mocks.modelOptions = [{ value: 'model-1', isEnabled: true }]
     mocks.persistedAt = undefined
     mocks.saveCurrent.mockReset()
@@ -413,5 +420,14 @@ describe('PaintingPage showcase', () => {
     expect(templateButton).toHaveAttribute('aria-pressed', 'true')
 
     expect(mocks.generate).not.toHaveBeenCalled()
+  })
+
+  it('forwards isGenerating to usePaintingList even when the raw painting lacks generationStatus', () => {
+    mocks.cachedGeneration = { generationStatus: 'running', prompt: 'in flight', model: 'model-1' }
+    mocks.generating = true
+    render(<PaintingPage />)
+
+    expect(mocks.listCalls.at(-1)?.isGenerating).toBe(true)
+    expect(mocks.listCalls.at(-1)?.painting.generationStatus).toBeUndefined()
   })
 })

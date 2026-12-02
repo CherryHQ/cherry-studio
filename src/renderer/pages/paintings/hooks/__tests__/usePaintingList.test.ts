@@ -175,7 +175,7 @@ describe('usePaintingList', () => {
     expect(updatePainting).toHaveBeenCalledWith('saved-draft', {
       prompt: 'Draft prompt',
       providerId: 'openai',
-      modelId: 'dall-e-3'
+      modelId: 'openai::dall-e-3'
     })
   })
 
@@ -378,5 +378,31 @@ describe('usePaintingList', () => {
     })
     expect(updatePainting).not.toHaveBeenCalled()
     expect(setCurrentPainting).toHaveBeenLastCalledWith(other)
+  })
+
+  it('skips saving across history reselection when isGenerating is true even if the unmerged record omits generationStatus', async () => {
+    const reselectedRunning = makePainting({
+      id: 'running-history-id',
+      prompt: 'stale edit',
+      persistedAt: '2026-01-01T00:00:00.000Z'
+    })
+    const other = makePainting({ id: 'other-id', persistedAt: '2026-01-02T00:00:00.000Z' })
+    const { result, setCurrentPainting } = renderList({
+      painting: reselectedRunning,
+      isGenerating: true,
+      historyItems: [reselectedRunning, other]
+    })
+
+    await act(async () => {
+      await result.current.select(other)
+    })
+    expect(updatePainting).not.toHaveBeenCalled()
+    expect(setCurrentPainting).toHaveBeenLastCalledWith(other)
+
+    await act(async () => {
+      await result.current.add()
+    })
+    expect(updatePainting).not.toHaveBeenCalled()
+    expect(setCurrentPainting).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: '' }))
   })
 })

@@ -18,6 +18,8 @@ const logger = loggerService.withContext('paintings/usePaintingList')
 
 interface UsePaintingListInput {
   painting: PaintingData
+  /** Effective running status keyed by painting ID (survives history reselection). */
+  isGenerating?: boolean
   setCurrentPainting: (painting: PaintingData) => void
   draftDefaults: PaintingDraftDefaults
   historyItems: PaintingData[]
@@ -39,6 +41,7 @@ interface UsePaintingListInput {
  */
 export function usePaintingList({
   painting,
+  isGenerating,
   setCurrentPainting,
   draftDefaults,
   historyItems,
@@ -48,15 +51,17 @@ export function usePaintingList({
   const { updatePainting, deletePainting, restorePainting, refresh } = usePaintings()
   const historyItemsRef = useRef<PaintingData[]>([])
   const paintingRef = useRef(painting)
+  const isGeneratingRef = useRef(Boolean(isGenerating))
   const savingRef = useRef(false)
   const [saving, setSaving] = useState(false)
   historyItemsRef.current = historyItems
   paintingRef.current = painting
+  isGeneratingRef.current = Boolean(isGenerating)
 
   const saveCurrent = useCallback(async () => {
     const current = paintingRef.current
     // Never mutate the running receipt's prompt or model while completion is pending.
-    if (!current.persistedAt || current.generationStatus === 'running') {
+    if (!current.persistedAt || isGeneratingRef.current || current.generationStatus === 'running') {
       return true
     }
 

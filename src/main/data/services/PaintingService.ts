@@ -35,7 +35,7 @@ import type {
 } from '@shared/data/api/schemas/paintings'
 import { PAINTINGS_DEFAULT_LIMIT, PAINTINGS_MAX_LIMIT } from '@shared/data/api/schemas/paintings'
 import type { FileEntryId } from '@shared/data/types/file'
-import { createUniqueModelId } from '@shared/data/types/model'
+import { parseUniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 import type { Painting, PaintingFiles } from '@shared/data/types/painting'
 
 import { asStringKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
@@ -77,7 +77,16 @@ function rowToPainting(row: PaintingRow, files: PaintingFiles, fileDataFingerpri
 
 function normalizeModelId(providerId: string, modelId: string | null | undefined): string | null {
   if (!modelId) return null
-  return modelId.startsWith(`${providerId}::`) ? modelId : createUniqueModelId(providerId, modelId)
+  const parsed = UniqueModelIdSchema.safeParse(modelId)
+  if (!parsed.success) {
+    throw DataApiErrorFactory.validation({ modelId: ['Model ID must be a valid UniqueModelId'] })
+  }
+  if (parseUniqueModelId(parsed.data).providerId !== providerId) {
+    throw DataApiErrorFactory.validation({
+      modelId: [`Model '${modelId}' does not belong to provider '${providerId}'`]
+    })
+  }
+  return parsed.data
 }
 
 /**

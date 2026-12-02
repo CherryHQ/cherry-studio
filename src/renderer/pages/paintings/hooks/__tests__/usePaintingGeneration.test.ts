@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { FileMetadata } from '@renderer/types/file'
+import { createUniqueModelId } from '@shared/data/types/model'
 
 import { paintingGenerate } from '../../model/paintingPipeline'
 import type { PaintingData } from '../../model/types/paintingData'
@@ -29,7 +30,7 @@ describe('usePaintingGeneration', () => {
     MockUseDataApiUtils.mockMutationSuccess('PATCH', '/paintings/:id', {
       id: initial.id,
       providerId: initial.providerId,
-      modelId: initial.model,
+      modelId: createUniqueModelId(initial.providerId, initial.model!),
       prompt: initial.prompt,
       files: { input: [], output: [] },
       orderKey: 'a0',

@@ -125,7 +125,9 @@ vi.mock('../../hooks/useImageGenerationSupport', () => ({
 }))
 
 vi.mock('../PaintingModelSelector', () => ({
-  default: () => <div data-testid="painting-model-selector" />
+  default: ({ disabled }: { disabled?: boolean }) => (
+    <div data-testid="painting-model-selector" data-disabled={String(Boolean(disabled))} />
+  )
 }))
 
 vi.mock('../PaintingSettings', () => ({
@@ -314,6 +316,27 @@ describe('PaintingComposer', () => {
   it('disables send while generating', () => {
     renderComposer({ generating: true, painting: makePainting({ prompt: 'a cat' }) })
     expect(screen.getByLabelText('send')).toBeDisabled()
+  })
+
+  it('locks prompt, model selector, params, attachments, and prompt presets while generating while keeping pause wired', () => {
+    mockIsEditImageModel.mockReturnValue(true)
+    const onCancel = vi.fn()
+    const { onPromptChange } = renderComposer({
+      generating: true,
+      onCancel,
+      painting: makePainting({ prompt: 'a cat' })
+    })
+
+    expect(captured.surfaceProps?.editable).toBe(false)
+    expect(captured.surfaceProps?.enableDragDrop).toBe(false)
+    expect(captured.surfaceProps?.leadingContent).toBeUndefined()
+    expect(captured.surfaceProps?.onPause).toBe(onCancel)
+    expect(screen.getByTestId('painting-model-selector')).toHaveAttribute('data-disabled', 'true')
+    expect(screen.getByRole('button', { name: /common\.settings/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'settings.prompts.title' })).toBeDisabled()
+
+    captured.surfaceProps?.onTextChange('edited while generating')
+    expect(onPromptChange).not.toHaveBeenCalled()
   })
 
   it('disables send while a request is in flight without showing the generation spinner', () => {

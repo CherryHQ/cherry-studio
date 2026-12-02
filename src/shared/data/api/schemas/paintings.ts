@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import { UniqueModelIdSchema } from '@shared/data/types/model'
 import type { Painting } from '@shared/data/types/painting'
 import { PaintingFilesSchema } from '@shared/data/types/painting'
 
@@ -10,7 +11,6 @@ export const PAINTINGS_DEFAULT_LIMIT = 20
 export const PAINTINGS_MAX_LIMIT = 100
 
 const TrimmedStringSchema = z.string().trim().min(1)
-const OptionalNullableTrimmedStringSchema = TrimmedStringSchema.nullable()
 
 export const ListPaintingsQuerySchema = z
   .object({
@@ -28,7 +28,7 @@ export const CreatePaintingSchema = z
   .object({
     id: TrimmedStringSchema.optional(),
     providerId: TrimmedStringSchema,
-    modelId: OptionalNullableTrimmedStringSchema.optional(),
+    modelId: UniqueModelIdSchema.nullable().optional(),
     prompt: z.string(),
     files: PaintingFilesSchema
   })
@@ -38,7 +38,7 @@ export type CreatePaintingDto = z.infer<typeof CreatePaintingSchema>
 export const UpdatePaintingSchema = z
   .object({
     providerId: TrimmedStringSchema.optional(),
-    modelId: OptionalNullableTrimmedStringSchema.optional(),
+    modelId: UniqueModelIdSchema.nullable().optional(),
     prompt: z.string().optional(),
     files: PaintingFilesSchema.optional()
   })

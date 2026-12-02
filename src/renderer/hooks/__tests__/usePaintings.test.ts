@@ -69,7 +69,7 @@ describe('usePaintings', () => {
     const createDto: CreatePaintingDto = {
       id: 'painting-1',
       providerId: 'silicon',
-      modelId: 'model-1',
+      modelId: 'silicon::model-1',
       prompt: 'draw a cat',
       files: { output: [], input: [] }
     }

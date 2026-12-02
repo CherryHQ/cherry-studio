@@ -163,7 +163,7 @@ describe('paintingMappers', () => {
     ).toEqual({
       id: 'painting-1',
       providerId: 'silicon',
-      modelId: 'model-1',
+      modelId: 'silicon::model-1',
       prompt: 'draw a cat',
       files: {
         output: ['file-1'],
@@ -195,12 +195,26 @@ describe('paintingMappers', () => {
 
     expect(paintingDataToUpdateDto(paintingData)).toEqual({
       providerId: 'silicon',
-      modelId: 'model-1',
+      modelId: 'silicon::model-1',
       prompt: 'draw a cat',
       files: {
         output: ['file-1'],
         input: ['input-file-1']
       }
     })
+  })
+
+  it('round-trips a custom API model ID prefixed with its own provider ID (P::image) canonically', async () => {
+    const prefixedRecord: PaintingRecord = {
+      ...record,
+      id: 'painting-prefixed-model',
+      providerId: 'P',
+      modelId: 'P::P::image'
+    }
+
+    const paintingData = await recordToPaintingData(prefixedRecord)
+    expect(paintingData.model).toBe('P::image')
+    expect(paintingDataToCreateDto({ ...paintingData, providerId: 'P' }).modelId).toBe('P::P::image')
+    expect(paintingDataToUpdateDto(paintingData).modelId).toBe('P::P::image')
   })
 })

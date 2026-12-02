@@ -8,6 +8,7 @@ import { paintingService } from '@data/services/PaintingService'
 import { danglingCache } from '@main/services/file/danglingCache'
 import { discardUnreferencedEntry, retainEntries } from '@main/services/file/internal/entry/lifecycle'
 import { createVersionCacheImpl } from '@main/services/file/versionCache'
+import { CreatePaintingSchema } from '@shared/data/api/schemas/paintings'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { KeyedMutex } from '@shared/utils/async/KeyedMutex'
 
@@ -95,21 +96,40 @@ describe('painting delivery and output ownership', () => {
     expect(fileEntryService.getById(output.id).cleanupPolicy).toBe('manual')
   })
 
-  it('preserves double-colon custom model IDs under the provider prefix during receipt creation and completion', () => {
-    const customExpected = {
-      providerId: 'custom',
-      modelId: createUniqueModelId('custom', 'tenant::image'),
-      prompt: 'a fox'
-    }
-    const painting = paintingService.create({
-      providerId: 'custom',
-      modelId: 'tenant::image',
+  it('persists canonical provider::model ids containing double colons (P + P::image) and rejects non-canonical or mismatched ids', () => {
+    const canonicalModelId = createUniqueModelId('P', 'P::image')
+    expect(canonicalModelId).toBe('P::P::image')
+
+    const parsedDto = CreatePaintingSchema.parse({
+      providerId: 'P',
+      modelId: canonicalModelId,
       prompt: 'a fox',
       files: { input: [], output: [] }
     })
-    expect(painting.modelId).toBe('custom::tenant::image')
+    const painting = paintingService.create(parsedDto)
+    expect(painting.modelId).toBe('P::P::image')
+
     const output = file()
-    paintingService.completeGeneration(painting.id, customExpected, [output.id])
+    paintingService.completeGeneration(painting.id, { providerId: 'P', modelId: canonicalModelId, prompt: 'a fox' }, [
+      output.id
+    ])
     expect(paintingService.getById(painting.id).files.output).toEqual([output.id])
+
+    expect(() =>
+      CreatePaintingSchema.parse({
+        providerId: 'P',
+        modelId: 'plain-model',
+        prompt: 'a fox',
+        files: { input: [], output: [] }
+      })
+    ).toThrow()
+    expect(() =>
+      paintingService.create({
+        providerId: 'P',
+        modelId: createUniqueModelId('other', 'P::image'),
+        prompt: 'a fox',
+        files: { input: [], output: [] }
+      })
+    ).toThrow()
   })
 })
