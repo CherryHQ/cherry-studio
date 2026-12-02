@@ -182,8 +182,7 @@ async function extractNonNativeText(
     if (extracted === null) {
       return `Cannot read the attached file "${handle}" as text (unsupported file type).`
     }
-    const text = extracted.trim()
-    return text || noExtractableTextNote(handle)
+    return extracted.trim() ? extracted : noExtractableTextNote(handle)
   }
   // Unknown extensions decode only when the conservative decoder accepts text;
   // rejected decodes keep the unsupported note.
