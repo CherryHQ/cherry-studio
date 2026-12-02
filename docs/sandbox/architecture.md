@@ -101,7 +101,7 @@ RPC 使用 `vscode-jsonrpc@9.0.3`，通过 MXC 暴露的标准流传输。图中
 | network deny | ingress 与 egress 默认拒绝；可写目录内 Unix socket 是已接受的例外 |
 | network proxy | macOS egress 仅可连接实例专属回环代理；代理按 host/port 精确白名单转发 HTTP/CONNECT；Windows 拒绝 |
 
-代理复用 `proxy-chain`，由 lease 持有和关闭。域名解析到私网或特殊用途地址时通过显式 `BlockList` 拒绝（豁免 Clash/Surge TUN fake-IP 使用的 `198.18.0.0/15`），私网目标需显式 IP 授权；支持可选 `upstreamProxyUrl` 链式转发并在 `effectivePolicy` 中脱敏凭据；CONNECT 授权的是 TCP 端点，不校验隧道内 TLS 身份、路径或方法。MXC 注入代理环境变量，客户端需实际使用代理；原始直连仍被拒绝。停止时撤销代理连接，代理服务异常触发目标停止，失败清理保留重试责任。
+代理复用 `proxy-chain`，由 lease 持有和关闭。直连模式下，域名解析到非单播地址时通过 `ipaddr.js` 拒绝（仅豁免 Clash/Surge TUN fake-IP 使用的 `198.18.0.0/15`），私网目标需显式 IP 授权；支持可选 `upstreamProxyUrl` 链式转发（回环 IP 字面量绕过上游代理，并在 `effectivePolicy` 中脱敏凭据）。由于 `proxy-chain` 会将原始主机名转发给上游代理执行最终 DNS 解析，链式模式下的本地 DNS 校验仅作为尽力而为的纵深防御，私网地址拦截最终依赖对所配置上游代理的信任（已在 `effectivePolicy.limitations` 中明示）。CONNECT 授权的是 TCP 端点，不校验隧道内 TLS 身份、路径或方法。MXC 注入代理环境变量，客户端需实际使用代理；原始直连仍被拒绝。停止时撤销代理连接，代理服务异常触发目标停止，失败清理保留重试责任。
 
 MXC 还提供运行所需的系统资源基线。`effectivePolicy.runtimeAccess` 当前概括报告该基线，并未逐文件列举所有额外访问。`limitations` 明示路径硬链接、Unix socket、进程组回收差异；2026-10-12 决策接受这些差异，不把它们作为启动阻断条件。
 
@@ -157,7 +157,7 @@ sequenceDiagram
 | cleanup | 当前适配器和 SDK 资源是否完成处理，独立于整棵进程树的保证 |
 | issues | 启动失败、预算超限、未消费输出被丢弃等诊断 |
 
-`tree: unverified` 与 `cleanup: complete` 可以正常完成当前实例。已执行的预算包括启动期限、运行时长、停止等待、I/O 队列、累计输出和输出排空期限。`stopGraceMs` 尚未对应独立的优雅退出阶段；`cleanupTimeoutMs` 限制输出排空等待，但不能中断同步的 SDK `dispose()`。
+`tree: unverified` 与 `cleanup: complete` 可以正常完成当前实例。已执行的预算包括启动期限、运行时长、停止优雅等待（`stopGraceMs`）与强杀总期限（`stopTimeoutMs`）、I/O 队列、累计输出和输出排空期限。`cleanupTimeoutMs` 限制输出排空等待，但不能中断同步的 SDK `dispose()`。
 
 ## 6. 支持范围与验证入口
 

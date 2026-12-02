@@ -89,10 +89,13 @@ it('blocks private/special DNS addresses while exempting Clash/Surge 198.18.0.0/
     '127.0.0.1',
     '169.254.169.254',
     '172.16.0.1',
+    '192.88.99.1',
     '192.168.1.1',
     '224.0.0.1',
     '::1',
     '::ffff:127.0.0.1',
+    '::ffff:192.88.99.1',
+    '2001:2::1',
     '64:ff9b::7f00:1',
     'fc00::1',
     'fe80::1',
@@ -181,5 +184,18 @@ it('validates upstreamProxyUrl and redacts credentials in effectivePolicy', () =
       targets: [{ host: 'api.example.com', port: 443 }],
       upstreamProxyUrl: 'http://proxy.internal:8080'
     })
+    expect((compiled.effectivePolicy.limitations ?? []).some((line) => line.includes('Upstream proxy chaining'))).toBe(
+      true
+    )
+
+    const directCompiled = compilePolicy(
+      validateSpec({
+        ...spec(),
+        network: { mode: 'proxy', targets: [{ host: 'api.example.com', port: 443 }] }
+      })
+    )
+    expect(
+      (directCompiled.effectivePolicy.limitations ?? []).some((line) => line.includes('Upstream proxy chaining'))
+    ).toBe(false)
   }
 })

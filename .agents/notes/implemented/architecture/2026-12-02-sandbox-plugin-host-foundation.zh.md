@@ -44,7 +44,7 @@ Status: implemented
 | 模式 | 平台 | 机制 | 安全与代理特性 |
 | --- | --- | --- | --- |
 | 默认：`network: 'deny'` + 宿主代办 HTTP/流式 RPC | macOS、Windows、Linux | guest 在 OS 层 `network: 'deny'` 下运行，通过 `RpcPeer` 调用宿主注册的 `net.fetch` / `net.fetchStream` | 通过 Electron `net.fetch`（`credentials: 'omit'`、`redirect: 'error'`）自动遵循 Cherry `ProxyService`；复用 `miniApp/capabilities/network.ts` 的 SSRF `BlockList`（豁免 `198.18.0.0/15`）、manifest 精确域名白名单、禁止请求头列表与宿主侧凭据注入，避免向 guest 内存暴露密钥 |
-| 可选：`packages/sandbox` 中的 `network: 'proxy'` | macOS（Seatbelt）；Windows 与 Linux 保持默认拒绝（`POLICY_UNSUPPORTED`） | 每实例独立回环 `proxy-chain` 白名单代理 | `packages/sandbox/src/backends/mxc/proxy.ts` 使用显式 SSRF `BlockList` 豁免 Clash/Surge `198.18.0.0/15`，支持可选 `upstreamProxyUrl` 链式代理、回环直连绕过、尽力而为的 DNS SSRF 检查、`validateSpec` 校验及 `effectivePolicy` 凭据脱敏 |
+| 可选：`packages/sandbox` 中的 `network: 'proxy'` | macOS（Seatbelt）；Windows 与 Linux 保持默认拒绝（`POLICY_UNSUPPORTED`） | 每实例独立回环 `proxy-chain` 白名单代理 | `packages/sandbox/src/backends/mxc/proxy.ts` 通过 `ipaddr.js` 拦截全部非单播 DNS 响应并仅豁免 Clash/Surge `198.18.0.0/15`，支持可选 `upstreamProxyUrl` 链式代理、回环直连绕过、尽力而为的本地 DNS 检查、`validateSpec` 校验、`effectivePolicy` 凭据脱敏，并在 `effectivePolicy.limitations` 中明示 `proxy-chain` 会将主机名交由受信任的上游解析跳处理 |
 
 MXC 1.1.0 `network: 'proxy'` 的平台约束：
 

@@ -1,47 +1,15 @@
 import { lookup, promises as dnsPromises, type LookupAddress } from 'node:dns'
 import { BlockList, isIP } from 'node:net'
 
+import ipaddr from 'ipaddr.js'
 import { RequestError, Server } from 'proxy-chain'
 
 /**
- * Private/special IP ranges refused for DNS-resolved targets to prevent SSRF.
- * Deliberately omits 198.18.0.0/15 (RFC 2544 benchmarking) because Clash, Surge,
- * and Mihomo TUN fake-IP proxies answer intercepted lookups from that subnet.
+ * 198.18.0.0/15 (RFC 2544 benchmarking) is the only non-unicast DNS exemption because
+ * Clash, Surge, and Mihomo TUN fake-IP proxies answer intercepted lookups from that subnet.
  */
-const BLOCKED_DNS_RANGES = new BlockList()
-for (const [address, prefix] of [
-  ['0.0.0.0', 8],
-  ['10.0.0.0', 8],
-  ['100.64.0.0', 10],
-  ['127.0.0.0', 8],
-  ['169.254.0.0', 16],
-  ['172.16.0.0', 12],
-  ['192.0.0.0', 24],
-  ['192.0.2.0', 24],
-  ['192.168.0.0', 16],
-  ['198.51.100.0', 24],
-  ['203.0.113.0', 24],
-  ['224.0.0.0', 4],
-  ['240.0.0.0', 4]
-] as const) {
-  BLOCKED_DNS_RANGES.addSubnet(address, prefix, 'ipv4')
-}
-for (const [address, prefix] of [
-  ['::', 128],
-  ['::1', 128],
-  ['64:ff9b::', 96],
-  ['64:ff9b:1::', 48],
-  ['100::', 64],
-  ['2001::', 32],
-  ['2001:db8::', 32],
-  ['2002::', 16],
-  ['fc00::', 7],
-  ['fe80::', 10],
-  ['fec0::', 10],
-  ['ff00::', 8]
-] as const) {
-  BLOCKED_DNS_RANGES.addSubnet(address, prefix, 'ipv6')
-}
+const FAKE_IP_EXEMPTION = new BlockList()
+FAKE_IP_EXEMPTION.addSubnet('198.18.0.0', 15, 'ipv4')
 
 const LOOPBACK_BYPASS = new BlockList()
 LOOPBACK_BYPASS.addSubnet('127.0.0.0', 8, 'ipv4')
@@ -55,9 +23,14 @@ export function normalizeHost(host: string): string {
 }
 
 export function isBlockedDnsAddress(address: string): boolean {
-  const family = isIP(address)
-  if (family === 0) return true
-  return BLOCKED_DNS_RANGES.check(address, family === 6 ? 'ipv6' : 'ipv4')
+  try {
+    const parsed = ipaddr.process(address)
+    if (parsed.range() === 'unicast') return false
+    if (parsed.kind() === 'ipv4' && FAKE_IP_EXEMPTION.check(parsed.toString(), 'ipv4')) return false
+    return true
+  } catch {
+    return true
+  }
 }
 
 function isLoopbackLiteral(host: string): boolean {
@@ -94,6 +67,7 @@ export async function createProxy(
       const host = normalizeHost(hostname)
       if (!allowed.has(`${host}:${port}`)) throw new RequestError('Sandbox destination denied', 403)
       if (upstreamProxyUrl && !isLoopbackLiteral(host)) {
+        // proxy-chain forwards the hostname to upstreamProxyUrl; local DNS is defense-in-depth and the upstream hop is trusted.
         if (!isIP(host)) {
           try {
             const resolved = await dnsPromises.lookup(host, { all: true })

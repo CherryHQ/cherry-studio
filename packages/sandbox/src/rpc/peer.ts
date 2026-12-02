@@ -1,6 +1,6 @@
 import type { Readable, Writable } from 'node:stream'
 
-import { CancellationTokenSource, createMessageConnection, ResponseError } from 'vscode-jsonrpc/node'
+import { CancellationTokenSource, createMessageConnection, type Message, ResponseError } from 'vscode-jsonrpc/node'
 
 import { deferred } from '../host/deferred.js'
 import type { JsonObject, JsonValue, RpcLimits, RpcPeer, RpcStream, RpcStreamOptions, RpcStreamSink } from '../types.js'
@@ -27,6 +27,21 @@ function isJsonObject(value: unknown): value is JsonObject {
 
 function isReservedMethod(method: string): boolean {
   return RESERVED_METHOD_PREFIXES.some((prefix) => method.startsWith(prefix))
+}
+
+function isOutboundRequestMessage(msg: Message): msg is Message & { id: string | number; method: string } {
+  return (
+    'method' in msg &&
+    typeof msg.method === 'string' &&
+    'id' in msg &&
+    (typeof msg.id === 'string' || typeof msg.id === 'number')
+  )
+}
+
+interface RequestDispatchState {
+  dispatched: boolean
+  cancelledBeforeDispatch: boolean
+  writeError?: RpcError
 }
 
 function validateTimeout(timeout: number): void {
@@ -99,7 +114,7 @@ export function createRpcPeer(input: Readable, output: Writable, options: RpcPee
   let streamSeq = 0
   let captureNextRequestId: ((id: string | number) => void) | undefined
 
-  const requestDispatchState = new Map<string | number, { dispatched: boolean; cancelledBeforeDispatch: boolean }>()
+  const requestDispatchState = new Map<string | number, RequestDispatchState>()
   const handlers = new Map<string, (params: JsonObject, signal: AbortSignal) => Promise<JsonValue>>()
   const streamHandlers = new Map<
     string,
@@ -112,25 +127,30 @@ export function createRpcPeer(input: Readable, output: Writable, options: RpcPee
   const inboundHandlerAborts = new Set<() => void>()
   const notifTimestamps: number[] = []
 
-  const reader = new BoundedMessageReader(input, limits)
+  const reader = new BoundedMessageReader(input, limits, {
+    isLiveRequestId: (id) => requestDispatchState.has(id)
+  })
   const writer = new BoundedMessageWriter(output, limits, {
     isCancelled(msg) {
-      if ('id' in msg && (typeof msg.id === 'string' || typeof msg.id === 'number')) {
-        return requestDispatchState.get(msg.id)?.cancelledBeforeDispatch === true
-      }
-      return false
+      return isOutboundRequestMessage(msg) && requestDispatchState.get(msg.id)?.cancelledBeforeDispatch === true
     },
     onDispatch(msg) {
-      if ('id' in msg && (typeof msg.id === 'string' || typeof msg.id === 'number')) {
+      if (isOutboundRequestMessage(msg)) {
         const state = requestDispatchState.get(msg.id)
         if (state) state.dispatched = true
+      }
+    },
+    onWriteRejected(msg, error) {
+      if (isOutboundRequestMessage(msg)) {
+        const state = requestDispatchState.get(msg.id)
+        if (state && !state.writeError) state.writeError = error
       }
     }
   })
 
   const origWrite = writer.write.bind(writer)
   writer.write = (msg) => {
-    if (captureNextRequestId && 'id' in msg && (typeof msg.id === 'string' || typeof msg.id === 'number')) {
+    if (captureNextRequestId && isOutboundRequestMessage(msg)) {
       const cb = captureNextRequestId
       captureNextRequestId = undefined
       cb(msg.id)
@@ -138,7 +158,21 @@ export function createRpcPeer(input: Readable, output: Writable, options: RpcPee
     return origWrite(msg)
   }
 
-  const connection = createMessageConnection(reader, writer)
+  const connection = createMessageConnection(reader, writer, undefined, {
+    connectionStrategy: {
+      cancelUndispatched(msg, next) {
+        reader.releaseDispatched(msg)
+        reader.releaseCurrentMessage()
+        return next(msg)
+      }
+    },
+    messageStrategy: {
+      handleMessage(msg, next) {
+        reader.releaseDispatched(msg)
+        return next(msg)
+      }
+    }
+  })
 
   const failAllStreams = (error: RpcError) => {
     for (const stream of activeConsumerStreams.values()) {
@@ -262,7 +296,10 @@ export function createRpcPeer(input: Readable, output: Writable, options: RpcPee
       abort.abort()
       producer.wakeCredit?.()
     }
-    const cancelled = token.onCancellationRequested(cancel)
+    const cancelled = token.onCancellationRequested(() => {
+      reader.releaseCurrentMessage()
+      cancel()
+    })
     inboundHandlerAborts.add(cancel)
     const timer = setTimeout(cancel, limits.defaultHandlerTimeoutMs)
     const sink: RpcStreamSink = {
@@ -356,7 +393,10 @@ export function createRpcPeer(input: Readable, output: Writable, options: RpcPee
     activeHandlers++
     const abort = new AbortController()
     const cancel = () => abort.abort()
-    const cancelled = token.onCancellationRequested(cancel)
+    const cancelled = token.onCancellationRequested(() => {
+      reader.releaseCurrentMessage()
+      cancel()
+    })
     inboundHandlerAborts.add(cancel)
     const timer = setTimeout(cancel, limits.defaultHandlerTimeoutMs)
     try {
@@ -572,7 +612,7 @@ export function createRpcPeer(input: Readable, output: Writable, options: RpcPee
 
     let serializedLength: number
     try {
-      const json = JSON.stringify(params)
+      const json = JSON.stringify({ jsonrpc: '2.0', id: 0, method, params })
       if (typeof json !== 'string') throw new Error('Params are not JSON serializable')
       serializedLength = Buffer.byteLength(json, 'utf8')
     } catch {
@@ -583,7 +623,7 @@ export function createRpcPeer(input: Readable, output: Writable, options: RpcPee
       })
     }
     if (serializedLength > limits.maxFrameBytes) {
-      throw new RpcError(`RPC params exceed maxFrameBytes (${limits.maxFrameBytes})`, {
+      throw new RpcError(`RPC frame exceeds maxFrameBytes (${limits.maxFrameBytes})`, {
         source: 'local',
         code: 'INVALID_INPUT',
         outcome: 'not-dispatched'
@@ -591,7 +631,7 @@ export function createRpcPeer(input: Readable, output: Writable, options: RpcPee
     }
 
     const cancellation = new CancellationTokenSource()
-    const dispatchState = { dispatched: false, cancelledBeforeDispatch: false }
+    const dispatchState: RequestDispatchState = { dispatched: false, cancelledBeforeDispatch: false }
     let requestId: string | number | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     let settled = false
@@ -662,6 +702,7 @@ export function createRpcPeer(input: Readable, output: Writable, options: RpcPee
         })
         .catch((error: unknown) => {
           settled = true
+          if (dispatchState.writeError) throw dispatchState.writeError
           if (isRpcError(error)) throw error
           if (requestId !== undefined && reader.consumeRemoteErrorId(requestId) && error instanceof ResponseError) {
             throw new RpcError(error.message, {
@@ -679,7 +720,10 @@ export function createRpcPeer(input: Readable, output: Writable, options: RpcPee
         })
         .finally(() => {
           if (countPending) pendingRequests--
-          if (requestId !== undefined) requestDispatchState.delete(requestId)
+          if (requestId !== undefined) {
+            requestDispatchState.delete(requestId)
+            reader.deleteRemoteErrorId(requestId)
+          }
         })
 
       // Suppress unhandled rejection if interrupted wins the race.
@@ -924,20 +968,24 @@ export function createRpcPeer(input: Readable, output: Writable, options: RpcPee
       activeConsumerStreams.set(id, state)
 
       const combinedSignal = streamOptions.signal ? AbortSignal.any([streamOptions.signal, abort.signal]) : abort.signal
-      const cancel = () => {
+      const failStream = (err: RpcError) => {
         if (state.ended) return
         state.ended = true
-        const err = new RpcError('RPC stream cancelled', {
-          source: 'local',
-          code: 'CANCELLED',
-          outcome: 'unknown'
-        })
         state.error = err
         abort.abort(err)
         sendStreamControl('$/stream.cancel', { streamId: id })
         activeConsumerStreams.delete(id)
         done.reject(err)
         state.wake?.()
+      }
+      const cancel = () => {
+        failStream(
+          new RpcError('RPC stream cancelled', {
+            source: 'local',
+            code: 'CANCELLED',
+            outcome: 'unknown'
+          })
+        )
       }
 
       if (streamOptions.signal) {
@@ -1000,7 +1048,25 @@ export function createRpcPeer(input: Readable, output: Writable, options: RpcPee
                     const grant = state.consumedSinceRefill
                     state.consumedSinceRefill = 0
                     state.remainingCredits += grant
-                    sendStreamControl('$/stream.credit', { streamId: id, credits: grant })
+                    try {
+                      await connection.sendNotification('$/stream.credit', { streamId: id, credits: grant })
+                    } catch (error) {
+                      state.remainingCredits = Math.max(0, state.remainingCredits - grant)
+                      if (!state.ended) {
+                        const err = isRpcError(error)
+                          ? error
+                          : new RpcError(
+                              error instanceof Error ? error.message : 'Failed to replenish stream credits',
+                              {
+                                source: 'local',
+                                code: 'DISCONNECTED',
+                                outcome: 'unknown'
+                              }
+                            )
+                        failStream(err)
+                        throw err
+                      }
+                    }
                   }
                 }
                 yield next

@@ -100,27 +100,34 @@ export function compilePolicy(spec: SandboxSpec): { request: ContainerRequest; e
           reason: 'System paths and services required by the MXC backend'
         }
       ],
-      limitations: windows
-        ? [
-            'MXC selects the Windows isolation tier; AppContainer/DACL temporarily changes ACLs on granted paths.',
-            'Windows system resources accessible to AppContainers remain available; grants do not describe every runtime access.',
-            'Win32k calls are enabled for DLL initialization; clipboard and input injection are requested denied, but UI isolation has not been independently verified.',
-            'Explicit denyRead/denyWrite overrides are rejected on Windows because MXC 1.0.0 did not enforce them in native tests.',
-            'MXC owns the Windows Job and policy cleanup; detached process-tree cleanup has not been independently certified.'
-          ]
-        : process.platform === 'linux'
+      limitations: [
+        ...(windows
           ? [
-              'MXC Bubblewrap requires unprivileged user namespaces and bubblewrap 0.5.0+.',
-              'Explicit denied regular files are masked with /dev/null; reads may succeed with empty content.',
-              'Only deny networking is supported by this Linux adapter; proxy networking is not enabled.',
-              'Mount namespaces expose granted original paths; filesystem aliases and local IPC have not been independently certified.',
-              'MXC owns namespace and process cleanup; detached process-tree cleanup has not been independently certified.'
+              'MXC selects the Windows isolation tier; AppContainer/DACL temporarily changes ACLs on granted paths.',
+              'Windows system resources accessible to AppContainers remain available; grants do not describe every runtime access.',
+              'Win32k calls are enabled for DLL initialization; clipboard and input injection are requested denied, but UI isolation has not been independently verified.',
+              'Explicit denyRead/denyWrite overrides are rejected on Windows because MXC 1.0.0 did not enforce them in native tests.',
+              'MXC owns the Windows Job and policy cleanup; detached process-tree cleanup has not been independently certified.'
             ]
-          : [
-              'Filesystem grants are path-based; existing hard-link aliases may access objects outside grants.',
-              'Writable directories allow Unix sockets; network deny does not mean all local IPC is denied.',
-              'MXC terminates the process group; detached descendants are not guaranteed to be reaped.'
+          : process.platform === 'linux'
+            ? [
+                'MXC Bubblewrap requires unprivileged user namespaces and bubblewrap 0.5.0+.',
+                'Explicit denied regular files are masked with /dev/null; reads may succeed with empty content.',
+                'Only deny networking is supported by this Linux adapter; proxy networking is not enabled.',
+                'Mount namespaces expose granted original paths; filesystem aliases and local IPC have not been independently certified.',
+                'MXC owns namespace and process cleanup; detached process-tree cleanup has not been independently certified.'
+              ]
+            : [
+                'Filesystem grants are path-based; existing hard-link aliases may access objects outside grants.',
+                'Writable directories allow Unix sockets; network deny does not mean all local IPC is denied.',
+                'MXC terminates the process group; detached descendants are not guaranteed to be reaped.'
+              ]),
+        ...(spec.network.mode === 'proxy' && spec.network.upstreamProxyUrl !== undefined
+          ? [
+              'Upstream proxy chaining forwards allowlisted non-loopback hostnames to the configured upstream proxy, which performs the final DNS resolution; local DNS checks are best-effort, so private-destination enforcement depends on trusting that upstream proxy.'
             ]
+          : [])
+      ]
     }
   }
 }

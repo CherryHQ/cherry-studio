@@ -1,6 +1,6 @@
 import type { BackendLease } from '../backends/types.js'
 import type { RawSandboxInstance, SandboxCompletion, SandboxInstance, SandboxSpec } from '../types.js'
-import { deferred } from './deferred.js'
+import { deferred, within } from './deferred.js'
 import { SandboxError } from './SandboxError.js'
 
 export interface InstanceLifecycleHooks {
@@ -39,20 +39,27 @@ export function createInstance(
     signal?.removeEventListener('abort', onAbort)
     ready.reject(new SandboxError('CANCELLED', 'Instance stopped before ready'))
     stopping = (async () => {
+      const terminateStartedAt = Date.now()
       let gracefulRequested = false
       if (requestedReason !== 'exited' && target.status !== 'exited' && hooks?.onBeforeTerminate) {
-        try {
-          gracefulRequested = await hooks.onBeforeTerminate()
-        } catch {
-          gracefulRequested = false
-        }
+        const graceBudget = Math.min(spec.limits.stopGraceMs, spec.limits.stopTimeoutMs)
+        gracefulRequested = await within(
+          Promise.resolve()
+            .then(() => hooks.onBeforeTerminate!())
+            .catch(() => false),
+          graceBudget,
+          false
+        )
       }
+      const elapsed = Date.now() - terminateStartedAt
+      const remainingGraceMs = gracefulRequested ? Math.max(0, spec.limits.stopGraceMs - elapsed) : 0
+      const remainingTimeoutMs = Math.max(1, spec.limits.stopTimeoutMs - elapsed)
       let tree: SandboxCompletion['tree'] = 'unknown'
       let cleanup: Awaited<ReturnType<BackendLease['cleanup']>> = { status: 'incomplete', issues: [] }
       try {
         tree = await lease.terminate({
-          graceMs: gracefulRequested ? spec.limits.stopGraceMs : 0,
-          timeoutMs: spec.limits.stopTimeoutMs
+          graceMs: remainingGraceMs,
+          timeoutMs: remainingTimeoutMs
         })
       } catch {
         issues.push({ code: 'CLEANUP_FAILED', message: 'Backend termination failed' })
