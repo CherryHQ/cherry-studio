@@ -9,7 +9,8 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import {
   asProductMessageId,
   resolveBranchOwnershipTx,
-  resolveExecutionTransition
+  resolveExecutionTransition,
+  resolvePreTurnBranchHeadTx
 } from '@main/ai/agentSession/threadOwnership'
 
 export function prepareClaudeBranch(
@@ -23,7 +24,7 @@ export function prepareClaudeBranch(
   agentSessionService.assertIndependentSession(sessionId)
   const reserve = (tx: DbOrTx) => {
     const root = ensureAgentSessionRootTx(tx, sessionId)
-    const anchor = messageId ?? getAgentSessionHead(tx, sessionId) ?? root
+    const anchor = resolvePreTurnBranchHeadTx(tx, sessionId, messageId ?? getAgentSessionHead(tx, sessionId) ?? root)
     const resolution = resolveBranchOwnershipTx(tx, sessionId, anchor, 'claude-code')
     const existing = resolution.branchContext?.row ?? contexts.branchTx(tx, sessionId, anchor)
     const backend = contexts.ensureBackendTx(tx, { version: 1, kind: 'claude-code', configDir }, 'bound')

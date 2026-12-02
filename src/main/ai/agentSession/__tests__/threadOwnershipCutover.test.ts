@@ -7,6 +7,7 @@ import { resolveMigrationsPath } from '@test-helpers/db/internal/migrationsPath'
 import Database from 'better-sqlite3'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { v7 as uuidv7 } from 'uuid'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -19,6 +20,8 @@ import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionContextCheckpointTable } from '@data/db/schemas/agentSessionContextCheckpoint'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
@@ -26,6 +29,8 @@ import { agentSessionService as sessions } from '@data/services/AgentSessionServ
 import { runScopedAutoGc, sweepAgentOrphans } from '@main/ai/agents/agentOrphanSweep'
 import { readHistoryActions } from '@main/ai/agentSession/fork/readHistoryActions'
 import { applyNativeSubmissionResult, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
+import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/AgentSessionMessageBackend'
+import { RootMessageProjection } from '@main/ai/agentSession/RootMessageProjection'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import {
   asProductMessageId,
@@ -37,6 +42,11 @@ import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { PiDurableRuntimeDriver } from '@main/ai/runtime/piDurable/PiDurableRuntimeDriver'
 import { registerRuntimeDrivers } from '@main/ai/runtime/registerDrivers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import {
+  agentChatContextProvider,
+  type ValidatedAgentDispatch
+} from '@main/ai/streamManager/context/AgentChatContextProvider'
+import type { UniqueModelId } from '@shared/data/types/model'
 
 function releaseBaselineFolder(into: string, baselineTag: string): string {
   const source = resolveMigrationsPath()
@@ -87,6 +97,19 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     registerRuntimeDrivers()
     runtimeDriverRegistry.register(new PiDurableRuntimeDriver())
 
+    dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: 'a0' }).run()
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: 'openai::gpt-4o',
+        providerId: 'openai',
+        modelId: 'gpt-4o',
+        name: 'GPT-4o',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'a0'
+      })
+      .run()
     dbh.db
       .insert(agentWorkspaceTable)
       .values({ id: 'ws-1', name: 'Workspace', path: tempRoot, type: 'user', orderKey: 'a0' })
@@ -494,5 +517,247 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     // Sanity check sweepAgentOrphans runs cleanly on current DB without errors
     const report = await sweepAgentOrphans()
     expect(report.failedDrivers).toEqual([])
+  })
+
+  it('keeps cold first dispatch free of self-handoff history and clamps pending handoff slices', async () => {
+    const modelId: UniqueModelId = 'openai::gpt-4o'
+    const makeDispatch = (
+      sessionId: string,
+      agentId: string,
+      agentType: string,
+      parentMessageId: string,
+      userMessageId: string,
+      text: string
+    ): ValidatedAgentDispatch => ({
+      sessionId,
+      topicId: `agent-session:${sessionId}`,
+      agentId,
+      parentMessageId,
+      agentUpdatedAt: '1',
+      agentType,
+      agentName: agentId,
+      agentDefaultModel: modelId,
+      uniqueModelId: modelId,
+      reasoningEffort: 'default',
+      serviceTier: 'standard',
+      headless: false,
+      messageSnapshot: { id: agentId, name: agentId, emoji: '🤖' },
+      userMessageId,
+      userMessageParts: [{ type: 'text', text }],
+      shouldAutoNameInitialTurn: true
+    })
+
+    // Cold Pi Durable first send: persistDispatchTx saves u1 + pending a1 before prepareDurableBranch(a1).
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 's-cold-dur', agentId: 'ag-dur', workspaceId: 'ws-1', name: 'Cold Dur', orderKey: 'a0' })
+      .run()
+    const durRoot = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 's-cold-dur'))
+    const durDispatched = application
+      .get('DbService')
+      .withWriteTx((tx) =>
+        agentChatContextProvider.persistDispatchTx(
+          tx,
+          makeDispatch('s-cold-dur', 'ag-dur', 'pi-durable', durRoot, uuidv7(), 'First durable prompt')
+        )
+      )
+    const durContext = prepareDurableBranch('s-cold-dur', durDispatched.assistantMessageId)
+    expect(durContext.anchorMessageId).toBe(durRoot)
+    expect(durContext.handoffCutoffMessageId).toBeNull()
+    expect(durContext.handoffStatus).toBe('none')
+    expect(await readSessionHistory('s-cold-dur', durDispatched.userMessage.id, durContext.id)).toBeUndefined()
+
+    // Cold Claude Code first send: prepareClaudeBranch(a1) also inspects pre-turn root and skips handoff.
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 's-cold-cc', agentId: 'ag-cc', workspaceId: 'ws-1', name: 'Cold CC', orderKey: 'a1' })
+      .run()
+    const ccRoot = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 's-cold-cc'))
+    const ccDispatched = application
+      .get('DbService')
+      .withWriteTx((tx) =>
+        agentChatContextProvider.persistDispatchTx(
+          tx,
+          makeDispatch('s-cold-cc', 'ag-cc', 'claude-code', ccRoot, uuidv7(), 'First Claude prompt')
+        )
+      )
+    const ccContext = prepareClaudeBranch('s-cold-cc', tempRoot, undefined, ccDispatched.assistantMessageId)
+    expect(ccContext.handoffCutoffMessageId).toBeNull()
+    expect(ccContext.handoffStatus).toBe('none')
+    expect(await readSessionHistory('s-cold-cc', ccDispatched.userMessage.id, ccContext.id)).toBeUndefined()
+
+    // Even with a pending handoffCutoffMessageId >= beforeMessageId, readSessionHistory strictly clamps to beforeMessageId.
+    const nextUser = messages.saveMessage({
+      sessionId: 's-cold-dur',
+      parentId: durDispatched.assistantMessageId,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Second durable prompt' }] } }
+    })
+    const staleHandoffCtx = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 's-cold-dur',
+      backendId: durContext.backendId,
+      nativeThreadId: 'stale-handoff-thread',
+      anchorMessageId: null,
+      status: 'pending',
+      handoffCutoffMessageId: nextUser.id,
+      handoffStatus: 'pending',
+      checkpointMapping: { referenceHistory: true }
+    })
+    const clampedHistory = await readSessionHistory('s-cold-dur', nextUser.id, staleHandoffCtx.id)
+    expect(
+      clampedHistory?.some((part) => part.type === 'text' && part.text.includes('Second durable prompt')) ?? false
+    ).toBe(false)
+  })
+
+  it('defers dispatch context_id when switching away from an archived agent so cutover reply lands on replacement context', () => {
+    const modelId: UniqueModelId = 'openai::gpt-4o'
+    const sessionId = 's-archived-cutover'
+    const messageContextId = (messageId: string) =>
+      dbh.db
+        .select({ contextId: agentSessionMessageTable.contextId })
+        .from(agentSessionMessageTable)
+        .where(eq(agentSessionMessageTable.id, messageId))
+        .get()?.contextId
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: sessionId, agentId: 'ag-cc', workspaceId: 'ws-1', name: 'Archived Switch', orderKey: 'a0' })
+      .run()
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
+    const u1 = messages.saveMessage({
+      sessionId,
+      parentId: rootId,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'claude turn 1' }] } }
+    })
+    const h1 = contexts.bindContext(prepareClaudeBranch(sessionId, tempRoot, 'cc-old', rootId).id, 'cc-old')
+    contexts.activateContextTx(dbh.db, h1.id, 'cc-old')
+    application.get('DbService').withWriteTx((tx) => messages.bindInputContextTx(tx, sessionId, u1.id, h1.id))
+    const a1 = messages.saveMessage({
+      sessionId,
+      parentId: u1.id,
+      contextId: h1.id,
+      runtimeAnchor: {
+        checkpoint: { runtime: 'claude-code', runtimeSessionId: 'cc-old', messageUuid: u1.id, configDir: tempRoot }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'claude reply 1' }] } }
+    })
+
+    // Archive old Claude agent while keeping session and re-targeting session to pi-durable replacement.
+    dbh.db.update(agentTable).set({ deletedAt: Date.now() }).where(eq(agentTable.id, 'ag-cc')).run()
+    dbh.db.update(agentSessionTable).set({ agentId: 'ag-dur' }).where(eq(agentSessionTable.id, sessionId)).run()
+
+    const dispatched = application.get('DbService').withWriteTx((tx) =>
+      agentChatContextProvider.persistDispatchTx(tx, {
+        sessionId,
+        topicId: `agent-session:${sessionId}`,
+        agentId: 'ag-dur',
+        parentMessageId: a1.id,
+        agentUpdatedAt: '1',
+        agentType: 'pi-durable',
+        agentName: 'Durable Agent',
+        agentDefaultModel: modelId,
+        uniqueModelId: modelId,
+        reasoningEffort: 'default',
+        serviceTier: 'standard',
+        headless: false,
+        messageSnapshot: { id: 'ag-dur', name: 'Durable Agent', emoji: '🤖' },
+        userMessageId: uuidv7(),
+        userMessageParts: [{ type: 'text', text: 'durable turn 2' }],
+        shouldAutoNameInitialTurn: false
+      })
+    )
+    expect(messageContextId(dispatched.userMessage.id)).toBeNull()
+    expect(messageContextId(dispatched.assistantMessageId)).toBeNull()
+
+    const h2 = contexts.bindContext(prepareDurableBranch(sessionId, dispatched.assistantMessageId).id, '1')
+    prepareNativeSubmission(sessionId, dispatched.userMessage.id, h2.id)
+    const projection = new RootMessageProjection(h2.id, { lastPos: 0 })
+    new AgentSessionMessageBackend({
+      sessionId,
+      assistantMessageId: dispatched.assistantMessageId,
+      modelId,
+      runtimeResumeToken: () => '1',
+      contextId: () => h2.id,
+      forkAnchor: () => ({
+        checkpoint: { runtime: 'pi-durable', backendId: h2.backendId, conversationId: '1', entryId: '2' }
+      }),
+      projection: () => projection.checkpoint(new Set())
+    }).persistAssistant({
+      finalMessage: {
+        id: dispatched.assistantMessageId,
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'durable reply 2' }]
+      },
+      status: 'success'
+    })
+    const settled = application.get('DbService').withWriteTx((tx) => contexts.activateContextTx(tx, h2.id, '1'))
+
+    expect(settled.superseded.some((row) => row.id === h1.id)).toBe(true)
+    expect(messageContextId(dispatched.userMessage.id)).toBe(h2.id)
+    expect(messageContextId(dispatched.assistantMessageId)).toBe(h2.id)
+    const checkpoints = dbh.db
+      .select()
+      .from(agentSessionContextCheckpointTable)
+      .where(eq(agentSessionContextCheckpointTable.messageId, dispatched.assistantMessageId))
+      .all()
+    expect(checkpoints).toHaveLength(1)
+    expect(checkpoints[0]?.contextId).toBe(h2.id)
+    expect(
+      readHistoryActions(sessionId, [dispatched.assistantMessageId]).get(dispatched.assistantMessageId)?.fork
+    ).toBeNull()
+  })
+
+  it('protects Claude parent transcripts while any subagent child context remains claimed', async () => {
+    const sessionId = 's-subagent-gc'
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: sessionId, agentId: 'ag-cc', workspaceId: 'ws-1', name: 'Subagent GC', orderKey: 'a0' })
+      .run()
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
+    const parentCtx = contexts.bindContext(
+      prepareClaudeBranch(sessionId, tempRoot, 'cc-parent-1', rootId).id,
+      'cc-parent-1'
+    )
+    contexts.activateContextTx(dbh.db, parentCtx.id, 'cc-parent-1')
+    const childCtx = contexts.child(parentCtx.id, 'cc-child-1', 'call-sub-1', 'explorer')
+
+    const projSlug = join(claudeProjectsDir, 'proj-subagent')
+    const parentJsonl = join(projSlug, 'cc-parent-1.jsonl')
+    const childJsonl = join(projSlug, 'cc-parent-1', 'subagents', 'agent-cc-child-1.jsonl')
+    mkdirSync(join(projSlug, 'cc-parent-1', 'subagents'), { recursive: true })
+    writeFileSync(parentJsonl, '{"type":"user"}\n')
+    writeFileSync(childJsonl, '{"type":"user"}\n')
+
+    const parentReclaimable = application
+      .get('DbService')
+      .withWriteTx((tx) => contexts.markReclaimableTx(tx, parentCtx.id))
+    expect(contexts.listActiveNativeThreadIds('claude-code').has('cc-parent-1')).toBe(true)
+    expect(contexts.isNativeThreadClaimed('claude-code', 'cc-parent-1')).toBe(true)
+
+    expect(await runScopedAutoGc([parentReclaimable])).toEqual([])
+    expect(existsSync(parentJsonl)).toBe(true)
+    expect(existsSync(childJsonl)).toBe(true)
+
+    await sweepAgentOrphans()
+    expect(existsSync(parentJsonl)).toBe(true)
+    expect(existsSync(childJsonl)).toBe(true)
+
+    application.get('DbService').withWriteTx((tx) => contexts.markReclaimableTx(tx, childCtx.id))
+    expect(contexts.isNativeThreadClaimed('claude-code', 'cc-parent-1')).toBe(false)
+    const removed = await runScopedAutoGc([parentReclaimable])
+    expect(removed).toEqual(expect.arrayContaining([parentJsonl, join(projSlug, 'cc-parent-1')]))
+    expect(existsSync(parentJsonl)).toBe(false)
+    expect(existsSync(childJsonl)).toBe(false)
+  })
+
+  it('rejects malformed nativeThreadId traversal segments in LazyClaudeCodeRuntimeDriver.reclaimTranscript', async () => {
+    const driver = runtimeDriverRegistry.getAgentSessionDriver('claude-code')
+    const projSlug = join(claudeProjectsDir, 'proj-traversal')
+    mkdirSync(projSlug, { recursive: true })
+    const escapedJsonl = join(claudeProjectsDir, 'escape-victim.jsonl')
+    writeFileSync(escapedJsonl, '{"type":"user"}\n')
+
+    expect(await driver?.reclaimTranscript?.('missing-backend', '../escape-victim')).toEqual([])
+    expect(await driver?.reclaimTranscript?.('missing-backend', 'sub/escape-victim')).toEqual([])
+    expect(await driver?.reclaimTranscript?.('missing-backend', '..')).toEqual([])
+    expect(existsSync(escapedJsonl)).toBe(true)
   })
 })

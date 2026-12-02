@@ -1,6 +1,9 @@
+import { and, eq } from 'drizzle-orm'
+
 import { application } from '@application'
 import type { AgentRuntimeBackendRow } from '@data/db/schemas/agentRuntimeBackend'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@data/services/agentSessionForkContract'
@@ -190,6 +193,47 @@ export interface ResolvedBranchContext {
 export interface BranchOwnershipResolution {
   readonly branchContext: ResolvedBranchContext | undefined
   readonly hasVisibleHistory: boolean
+}
+
+/**
+ * Step back past a newly dispatched unsubmitted turn (pending assistant reply over an unbound user
+ * input) so branch ownership and handoff cutoff inspect pre-turn settled history only.
+ */
+export function resolvePreTurnBranchHeadTx(tx: DbOrTx, sessionId: string, branchHeadId: string): string {
+  const head = tx
+    .select({
+      role: agentSessionMessageTable.role,
+      status: agentSessionMessageTable.status,
+      parentId: agentSessionMessageTable.parentId
+    })
+    .from(agentSessionMessageTable)
+    .where(and(eq(agentSessionMessageTable.sessionId, sessionId), eq(agentSessionMessageTable.id, branchHeadId)))
+    .limit(1)
+    .get()
+  if (head?.role !== 'assistant' || head.status !== 'pending' || head.parentId === null) {
+    return branchHeadId
+  }
+  const parent = tx
+    .select({
+      role: agentSessionMessageTable.role,
+      parentId: agentSessionMessageTable.parentId,
+      inputContextId: agentSessionMessageTable.inputContextId,
+      nativeInputId: agentSessionMessageTable.nativeInputId,
+      pos: agentSessionMessageTable.pos
+    })
+    .from(agentSessionMessageTable)
+    .where(and(eq(agentSessionMessageTable.sessionId, sessionId), eq(agentSessionMessageTable.id, head.parentId)))
+    .limit(1)
+    .get()
+  if (
+    parent?.role !== 'user' ||
+    parent.inputContextId !== null ||
+    parent.nativeInputId !== null ||
+    parent.pos !== null
+  ) {
+    return branchHeadId
+  }
+  return parent.parentId ?? branchHeadId
 }
 
 /** Resolve and narrow a branch's persisted harness context into an AI-domain lifecycle state. */

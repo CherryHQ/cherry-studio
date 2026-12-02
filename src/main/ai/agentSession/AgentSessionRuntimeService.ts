@@ -4537,6 +4537,7 @@ export class AgentSessionRuntimeService extends BaseService {
       assistantMessageId: replyId,
       modelId: row.modelId ? UniqueModelIdSchema.parse(row.modelId) : undefined,
       runtimeResumeToken: () => entry.lastResumeToken,
+      contextId: () => projection.contextId ?? this.currentConnection(entry)?.contextId,
       projection: () => this.rootCheckpoint(entry, projection, replyId),
       partBody: (messageId) => projection.partBody(messageId),
       onPersisted: () => {
@@ -4898,6 +4899,7 @@ export class AgentSessionRuntimeService extends BaseService {
         modelId: getProviderModelId(modelId),
         localTurnUsage: () => currentTurn.localTurnUsage,
         runtimeResumeToken: () => entry.lastResumeToken,
+        contextId: () => currentTurn.projection?.contextId ?? this.currentConnection(entry)?.contextId,
         forkAnchor: () => currentTurn.forkAnchor,
         projection: () =>
           currentTurn.projection ? this.rootCheckpoint(entry, currentTurn.projection, currentTurn.runId) : undefined,
@@ -5307,6 +5309,7 @@ export class AgentSessionRuntimeService extends BaseService {
         modelId: getProviderModelId(turn.modelId),
         localTurnUsage: () => turn.localTurnUsage,
         runtimeResumeToken: () => entry.lastResumeToken,
+        contextId: () => turn.projection?.contextId ?? this.currentConnection(entry)?.contextId,
         forkAnchor: () => turn.forkAnchor,
         projection: () => (turn.projection ? this.rootCheckpoint(entry, turn.projection, turn.runId) : undefined),
         partBody: (messageId) => turn.projection?.partBody(messageId),

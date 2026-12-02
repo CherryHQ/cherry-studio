@@ -39,15 +39,17 @@ export async function readSessionHistory(
   const contextRow = contextId ? contexts.context(contextId) : undefined
   if (contextRow?.handoffStatus === 'delivered') return
   const hasPendingHandoff = contextRow?.handoffStatus === 'pending' && contextRow.handoffCutoffMessageId !== null
-  const targetMessageId = hasPendingHandoff ? contextRow.handoffCutoffMessageId! : beforeMessageId
-  const path = readAgentSessionPath(application.get('DbService').getDb(), sessionId, targetMessageId)
-  const before = path.findIndex((row) => row.id === targetMessageId)
+  const path = readAgentSessionPath(application.get('DbService').getDb(), sessionId, beforeMessageId)
+  const before = path.findIndex((row) => row.id === beforeMessageId)
   if (before < 0) return
+  const maxEnd = before + Number(includeBoundary)
+  const cutoffIndex = hasPendingHandoff ? path.findIndex((row) => row.id === contextRow.handoffCutoffMessageId!) : -1
+  const sliceEnd = cutoffIndex >= 0 ? Math.min(cutoffIndex + 1, maxEnd) : maxEnd
   let locallyHandled = false
   const boundary = path.findLastIndex(
-    (row, index) => index <= before && row.data.parts?.some((part) => part.type === 'data-clear')
+    (row, index) => index < sliceEnd && row.data.parts?.some((part) => part.type === 'data-clear')
   )
-  const prefix = path.slice(boundary + 1, before + Number(hasPendingHandoff || includeBoundary)).filter((row) => {
+  const prefix = path.slice(boundary + 1, sliceEnd).filter((row) => {
     if (row.role === 'user') locallyHandled = row.data.locallyHandled === true
     return !locallyHandled
   })

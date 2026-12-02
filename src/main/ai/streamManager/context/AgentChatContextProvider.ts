@@ -271,16 +271,18 @@ export class AgentChatContextProvider implements ChatContextProvider {
   ): PersistedAgentDispatch {
     if (intent === 'append') this.assertAppendable(validated, tx)
     const assistantMessageId = uuidv7()
-    const resolvedContextId =
-      contextId ??
-      (intent === 'append' && typeof (tx as { all?: unknown }).all === 'function'
-        ? agentSessionContextService.resolveBranchContextTx(
-            tx,
-            validated.sessionId,
-            validated.parentMessageId,
-            isLiveRuntimeKind(validated.agentType) ? validated.agentType : undefined
-          ).branchContext?.row.id
-        : undefined)
+    let resolvedContextId = contextId
+    if (!resolvedContextId && intent === 'append' && typeof (tx as { all?: unknown }).all === 'function') {
+      const resolvedBranch = agentSessionContextService.resolveBranchContextTx(
+        tx,
+        validated.sessionId,
+        validated.parentMessageId,
+        isLiveRuntimeKind(validated.agentType) ? validated.agentType : undefined
+      ).branchContext
+      if (resolvedBranch?.row.status === 'active' && resolvedBranch.backend.locator.kind === validated.agentType) {
+        resolvedContextId = resolvedBranch.row.id
+      }
+    }
     const savedMessages = agentSessionMessageService.saveMessagesTx(
       tx,
       {

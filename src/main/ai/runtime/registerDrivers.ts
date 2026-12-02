@@ -31,6 +31,22 @@ import { mintVerifiedStorageReclaim, unlinkVerifiedStorage } from './verifiedSto
 
 const logger = loggerService.withContext('LazyClaudeCodeRuntimeDriver')
 
+function isSafeSinglePathSegment(segment: string): boolean {
+  return (
+    Boolean(segment.trim()) &&
+    segment === segment.trim() &&
+    segment !== '.' &&
+    segment !== '..' &&
+    !segment.includes('/') &&
+    !segment.includes('\\') &&
+    !segment.includes('\0')
+  )
+}
+
+function isDirectChildPath(parentDir: string, targetPath: string): boolean {
+  return path.dirname(targetPath) === parentDir && targetPath !== parentDir
+}
+
 class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
   readonly workspaceRelocation = claudeWorkspaceRelocation
   readonly type = 'claude-code'
@@ -148,7 +164,7 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
 
   /** Scoped autoGC for an explicitly reclaimable Claude transcript outside the send hot path. */
   async reclaimTranscript(backendId: string, nativeThreadId: string): Promise<string[]> {
-    if (hasPendingRestore() || !nativeThreadId.trim()) return []
+    if (hasPendingRestore() || !isSafeSinglePathSegment(nativeThreadId)) return []
     const runtimeService = application.isReady() ? application.get('AgentSessionRuntimeService') : undefined
     if (
       contexts.isNativeThreadClaimed('claude-code', nativeThreadId) ||
@@ -171,42 +187,45 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
         if (!projectEntry.isDirectory()) continue
         const projectDir = path.resolve(projectsRoot, projectEntry.name)
         const jsonlTarget = path.resolve(projectDir, `${nativeThreadId}.jsonl`)
-        try {
-          const stat = await fs.lstat(jsonlTarget)
-          if (stat.isFile() && !stat.isSymbolicLink()) {
-            if (
-              hasPendingRestore() ||
-              contexts.isNativeThreadClaimed('claude-code', nativeThreadId) ||
-              runtimeService?.listClaimedResumeTokens?.().has(nativeThreadId)
-            ) {
-              return removed
+        if (isDirectChildPath(projectDir, jsonlTarget)) {
+          try {
+            const stat = await fs.lstat(jsonlTarget)
+            if (stat.isFile() && !stat.isSymbolicLink()) {
+              if (
+                hasPendingRestore() ||
+                contexts.isNativeThreadClaimed('claude-code', nativeThreadId) ||
+                runtimeService?.listClaimedResumeTokens?.().has(nativeThreadId)
+              ) {
+                return removed
+              }
+              const proof = mintVerifiedStorageReclaim(asHarnessBackendId(backendId), 'claude-code', jsonlTarget)
+              if (await unlinkVerifiedStorage(proof)) removed.push(jsonlTarget)
             }
-            const proof = mintVerifiedStorageReclaim(asHarnessBackendId(backendId), 'claude-code', jsonlTarget)
-            await unlinkVerifiedStorage(proof)
-            removed.push(jsonlTarget)
-          }
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-            logger.warn('Failed to reclaim Claude transcript file — retained for sweep', { jsonlTarget, error })
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+              logger.warn('Failed to reclaim Claude transcript file — retained for sweep', { jsonlTarget, error })
+            }
           }
         }
         const subagentDir = path.resolve(projectDir, nativeThreadId)
-        try {
-          const dirStat = await fs.lstat(subagentDir)
-          if (dirStat.isDirectory() && !dirStat.isSymbolicLink()) {
-            if (
-              hasPendingRestore() ||
-              contexts.isNativeThreadClaimed('claude-code', nativeThreadId) ||
-              runtimeService?.listClaimedResumeTokens?.().has(nativeThreadId)
-            ) {
-              return removed
+        if (isDirectChildPath(projectDir, subagentDir)) {
+          try {
+            const dirStat = await fs.lstat(subagentDir)
+            if (dirStat.isDirectory() && !dirStat.isSymbolicLink()) {
+              if (
+                hasPendingRestore() ||
+                contexts.isNativeThreadClaimed('claude-code', nativeThreadId) ||
+                runtimeService?.listClaimedResumeTokens?.().has(nativeThreadId)
+              ) {
+                return removed
+              }
+              const proof = mintVerifiedStorageReclaim(asHarnessBackendId(backendId), 'claude-code', subagentDir)
+              if (await unlinkVerifiedStorage(proof)) removed.push(subagentDir)
             }
-            await fs.rm(subagentDir, { recursive: true, force: true })
-            removed.push(subagentDir)
-          }
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-            logger.warn('Failed to reclaim Claude subagent dir — retained for sweep', { subagentDir, error })
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+              logger.warn('Failed to reclaim Claude subagent dir — retained for sweep', { subagentDir, error })
+            }
           }
         }
       }

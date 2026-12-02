@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
-import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { v4 as uuid } from 'uuid'
 import * as z from 'zod'
 
@@ -397,43 +397,45 @@ class AgentSessionContextService {
 
   listActiveNativeThreadIds(kind?: AgentRuntimeLocator['kind']): Set<string> {
     const db = application.get('DbService').getDb()
-    const rows = kind
-      ? db
-          .select({ nativeThreadId: contexts.nativeThreadId })
-          .from(contexts)
-          .innerJoin(backends, eq(backends.id, contexts.backendId))
-          .where(
-            and(
-              inArray(contexts.status, ['pending', 'active']),
-              isNotNull(contexts.nativeThreadId),
-              sql`json_extract(${backends.locator}, '$.kind') = ${kind}`
-            )
-          )
-          .all()
-      : db
-          .select({ nativeThreadId: contexts.nativeThreadId })
-          .from(contexts)
-          .where(and(inArray(contexts.status, ['pending', 'active']), isNotNull(contexts.nativeThreadId)))
-          .all()
-    return new Set(rows.flatMap((row) => (row.nativeThreadId ? [row.nativeThreadId] : [])))
+    const kindFilter = kind ? sql`AND json_extract(b.locator, '$.kind') = ${kind}` : sql``
+    const rows = db.all<{ nativeThreadId: string }>(sql`
+      WITH RECURSIVE claimed(id, parent_context_id, backend_id, native_thread_id) AS (
+        SELECT id, parent_context_id, backend_id, native_thread_id
+        FROM agent_session_context
+        WHERE status IN ('pending', 'active')
+        UNION
+        SELECT parent.id, parent.parent_context_id, parent.backend_id, parent.native_thread_id
+        FROM claimed
+        JOIN agent_session_context parent ON parent.id = claimed.parent_context_id
+      )
+      SELECT DISTINCT claimed.native_thread_id AS nativeThreadId
+      FROM claimed
+      JOIN agent_runtime_backend b ON b.id = claimed.backend_id
+      WHERE claimed.native_thread_id IS NOT NULL
+        ${kindFilter}
+    `)
+    return new Set(rows.map((row) => row.nativeThreadId))
   }
 
   isNativeThreadClaimed(kind: AgentRuntimeLocator['kind'], nativeThreadId: string): boolean {
-    const found = application
-      .get('DbService')
-      .getDb()
-      .select({ id: contexts.id })
-      .from(contexts)
-      .innerJoin(backends, eq(backends.id, contexts.backendId))
-      .where(
-        and(
-          eq(contexts.nativeThreadId, nativeThreadId),
-          inArray(contexts.status, ['pending', 'active']),
-          sql`json_extract(${backends.locator}, '$.kind') = ${kind}`
+    const found = application.get('DbService').getDb().get<{ id: string }>(sql`
+        WITH RECURSIVE subtree(id) AS (
+          SELECT c.id
+          FROM agent_session_context c
+          JOIN agent_runtime_backend b ON b.id = c.backend_id
+          WHERE c.native_thread_id = ${nativeThreadId}
+            AND json_extract(b.locator, '$.kind') = ${kind}
+          UNION
+          SELECT child.id
+          FROM subtree
+          JOIN agent_session_context child ON child.parent_context_id = subtree.id
         )
-      )
-      .limit(1)
-      .get()
+        SELECT s.id AS id
+        FROM subtree s
+        JOIN agent_session_context c ON c.id = s.id
+        WHERE c.status IN ('pending', 'active')
+        LIMIT 1
+      `)
     return found !== undefined
   }
 

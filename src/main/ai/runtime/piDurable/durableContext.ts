@@ -9,7 +9,8 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import {
   asProductMessageId,
   resolveBranchOwnershipTx,
-  resolveExecutionTransition
+  resolveExecutionTransition,
+  resolvePreTurnBranchHeadTx
 } from '@main/ai/agentSession/threadOwnership'
 
 export function allocateDurableBackendTx(tx: DbOrTx) {
@@ -47,7 +48,7 @@ export function prepareDurableBranch(sessionId: string, messageId?: string, miss
   let detached: AgentSessionContextRow | undefined
   const reserved = application.get('DbService').withWriteTx((tx) => {
     const root = ensureAgentSessionRootTx(tx, sessionId)
-    const branchHead = messageId ?? root
+    const branchHead = resolvePreTurnBranchHeadTx(tx, sessionId, messageId ?? root)
     const resolution = resolveBranchOwnershipTx(tx, sessionId, branchHead, 'pi-durable')
     const existing = resolution.branchContext?.row ?? contexts.branchTx(tx, sessionId, branchHead)
     if (existing) {
@@ -70,9 +71,13 @@ export function prepareDurableBranch(sessionId: string, messageId?: string, miss
         : resolution.hasVisibleHistory
           ? branchHead
           : null
-    const effectiveHead = getAgentSessionHead(tx, sessionId) ?? branchHead
+    const effectiveHead = resolvePreTurnBranchHeadTx(tx, sessionId, getAgentSessionHead(tx, sessionId) ?? branchHead)
     const anchorTarget =
-      messageId ?? (contexts.hasSessionAnchorTx(tx, sessionId, branchHead) ? effectiveHead : branchHead)
+      messageId !== undefined
+        ? branchHead
+        : contexts.hasSessionAnchorTx(tx, sessionId, branchHead)
+          ? effectiveHead
+          : branchHead
     const anchorMessageId = contexts.hasSessionAnchorTx(tx, sessionId, anchorTarget) ? null : anchorTarget
     const backend = allocateDurableBackendTx(tx)
     return contexts.reserveBranchTx(tx, {
