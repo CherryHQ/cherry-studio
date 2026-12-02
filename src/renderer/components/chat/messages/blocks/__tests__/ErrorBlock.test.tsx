@@ -261,8 +261,11 @@ required service tier.`
     expect(container).not.toHaveTextContent(/quota exhausted/i)
     await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=groq')
-    await user.click(screen.getByText(enUS['common.detail'], { exact: true }))
-    expect(openErrorDetail).toHaveBeenCalledWith(
+    await user.tab()
+    const detailButton = screen.getByRole('button', { name: enUS['common.detail'] })
+    expect(detailButton).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(openErrorDetail).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ error: expect.objectContaining({ message: groqBody }) })
     )
   })
