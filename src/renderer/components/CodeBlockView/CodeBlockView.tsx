@@ -11,10 +11,9 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { ErrorBoundary } from 'react-error-boundary'
 import { useTranslation } from 'react-i18next'
 
-import { type CodeEditorHandles } from '@cherrystudio/ui'
+import { type CodeEditorHandles, ErrorBoundary } from '@cherrystudio/ui'
 import { codeBlockHighlightStyle } from '@cherrystudio/ui/code-block'
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'

@@ -931,6 +931,22 @@ const AgentPage = () => {
     if (!launch) return undefined
     return {
       initialDraft: launch.initialDraft,
+      queuedItemId: launch.queuedItemId,
+      onQueued: (itemId) => {
+        if (visibleSkillComposerLaunch) {
+          setSkillComposerLaunch((current) =>
+            current?.sessionId === launch.sessionId ? { ...current, queuedItemId: itemId } : current
+          )
+        } else if (visibleFeedbackComposerLaunch) {
+          setFeedbackComposerLaunch((current) =>
+            current?.sessionId === launch.sessionId ? { ...current, queuedItemId: itemId } : current
+          )
+        } else {
+          setTaskComposerLaunch((current) =>
+            current?.sessionId === launch.sessionId ? { ...current, queuedItemId: itemId } : current
+          )
+        }
+      },
       onSent: () => {
         if (visibleSkillComposerLaunch) {
           setSkillComposerLaunch((current) => (current?.sessionId === launch.sessionId ? null : current))

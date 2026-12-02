@@ -315,6 +315,14 @@ const ChatContentInner: FC<InnerProps> = ({
   // the reply's model because its context window matches the token count.
   const { model: handoffModel } = useModelById(composerModelId)
   const { model: handoffUsageModel } = useModelById(contextUsage?.modelId ?? composerModelId)
+  const lastUsedModelId = useMemo<UniqueModelId | null>(() => {
+    for (let index = uiMessages.length - 1; index >= 0; index--) {
+      const message = uiMessages[index]
+      const modelId = message.metadata?.modelId
+      if (message.role === 'assistant' && message.parts.length > 0 && isUniqueModelId(modelId)) return modelId
+    }
+    return null
+  }, [uiMessages])
 
   useEffect(() => {
     if (!locateMessageId && !locateToEnd) {
@@ -449,6 +457,8 @@ const ChatContentInner: FC<InnerProps> = ({
       placement="home"
       topic={topic}
       contextUsage={contextUsage}
+      lastUsedModelId={lastUsedModelId}
+      lastUsedModelPending={isHistoryLoading || isHistoryStale}
       providerQuotaExhausted={providerQuotaExhausted}
       onSend={runtime.sendMessage}
       chatTarget={runtime.composerChatTarget}
@@ -463,6 +473,8 @@ const ChatContentInner: FC<InnerProps> = ({
       placement="docked"
       topic={topic}
       contextUsage={contextUsage}
+      lastUsedModelId={lastUsedModelId}
+      lastUsedModelPending={isHistoryLoading || isHistoryStale}
       providerQuotaExhausted={providerQuotaExhausted}
       onSend={runtime.sendMessage}
       chatTarget={runtime.composerChatTarget}

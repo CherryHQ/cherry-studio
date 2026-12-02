@@ -177,6 +177,9 @@ vi.mock('@cherrystudio/ui', async () => {
     await import('@cherrystudio/ui/components/composites/sortable/drag-drop-root')
   const { withManagerProbe } = await import('./__mocks__/dndDriver')
   const { SelectDropdown } = await import('@cherrystudio/ui/components/composites/select-dropdown')
+  const { ErrorBoundary, ErrorDetails, ErrorFallback } =
+    await import('@cherrystudio/ui/components/primitives/error-boundary')
+  const { formatErrorDetails } = await import('@cherrystudio/ui/utils/error-details')
   const SelectContext = React.createContext({ value: undefined, onValueChange: undefined })
   const PopoverContext = React.createContext({ open: false, onOpenChange: undefined })
   const ContextMenuContext = React.createContext({ open: false, onOpenChange: undefined })
@@ -202,6 +205,10 @@ vi.mock('@cherrystudio/ui', async () => {
   }
   return {
     KeyboardLayerProvider,
+    ErrorBoundary,
+    ErrorDetails,
+    ErrorFallback,
+    formatErrorDetails,
     BarVisualizer,
     SelectDropdown,
     createCodeHighlightPlugin,

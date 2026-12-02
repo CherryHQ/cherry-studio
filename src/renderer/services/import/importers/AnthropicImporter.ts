@@ -263,8 +263,8 @@ export class AnthropicImporter implements ConversationImporter {
     for (const contentBlock of contentBlocks) {
       switch (contentBlock.type) {
         case 'text': {
-          const content = (contentBlock.text ?? '').trim()
-          if (!content) break
+          const content = contentBlock.text
+          if (!content?.trim()) break
 
           parts.push({ type: 'text', text: content })
           hasTextBlock = true
@@ -315,8 +315,8 @@ export class AnthropicImporter implements ConversationImporter {
       }
     }
 
-    const messageText = (anthropicMessage.text ?? '').trim()
-    if (!hasTextBlock && messageText) {
+    const messageText = anthropicMessage.text
+    if (!hasTextBlock && messageText?.trim()) {
       parts.push({ type: 'text', text: messageText })
     }
 
