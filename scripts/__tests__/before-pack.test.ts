@@ -32,6 +32,7 @@ import {
   resolveElectronHeaderUrl,
   WIN7_PREBUILT_ADDONS
 } from '../packaging/before-pack'
+import { restoreLegacyNativeAddons } from '../packaging/legacy-overrides'
 
 const require = createRequire(import.meta.url)
 
@@ -405,6 +406,12 @@ describe('legacy electron-builder configs and header resolution', () => {
       expect(readFileSync(path.join(targetPkgDir, 'lib/libvips-42.dll'), 'utf8')).toBe('win7-libvips-42')
       expect(readFileSync(path.join(targetPkgDir, 'lib/libvips-cpp.dll'), 'utf8')).toBe('win7-libvips-cpp')
       expect(readFileSync(path.join(targetPkgDir, 'lib/sharp-win32-x64.node'), 'utf8')).toBe('win7-sharp-node')
+
+      expect(restoreLegacyNativeAddons(root)).toBe(true)
+      expect(readFileSync(path.join(targetPkgDir, 'index.cjs'), 'utf8')).toBe('old-0.35.5-entry')
+      expect(readFileSync(path.join(targetPkgDir, 'lib/libvips-cpp-8.18.7.dll'), 'utf8')).toBe('old-dll')
+      expect(readFileSync(path.join(targetPkgDir, 'lib/sharp-win32-x64-0.35.5.node'), 'utf8')).toBe('old-node')
+      expect(existsSync(path.join(targetPkgDir, 'lib/libvips-cpp.dll'))).toBe(false)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

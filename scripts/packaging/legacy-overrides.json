@@ -1,0 +1,67 @@
+{
+  "targets": {
+    "win7-x64": {
+      "replace": [
+        {
+          "packageName": "@node-rs/xxhash-win32-x64-msvc",
+          "version": "1.7.0",
+          "tarballUrl": "https://registry.npmjs.org/@node-rs/xxhash-win32-x64-msvc/-/xxhash-win32-x64-msvc-1.7.0.tgz",
+          "sha256": "bb5717d829acc7fa5e4613b682687ddf6df082ddcd4c4291fba0f03391d4e773",
+          "binaryFile": "xxhash.win32-x64-msvc.node"
+        },
+        {
+          "packageName": "node-screenshots-win32-x64-msvc",
+          "version": "0.2.0",
+          "tarballUrl": "https://registry.npmjs.org/node-screenshots-win32-x64-msvc/-/node-screenshots-win32-x64-msvc-0.2.0.tgz",
+          "sha256": "66897ec18ae540307405f144bc482289bbecb8bec94611f671461d3630e84164",
+          "binaryFile": "node-screenshots.win32-x64-msvc.node"
+        },
+        {
+          "packageName": "@napi-rs/canvas-win32-x64-msvc",
+          "version": "0.1.52",
+          "tarballUrl": "https://registry.npmjs.org/@napi-rs/canvas-win32-x64-msvc/-/canvas-win32-x64-msvc-0.1.52.tgz",
+          "sha256": "1b7b8f099ced2887c640edf00d16cbf2e3d9928c7336741ceda71e066ad744dc",
+          "binaryFile": "skia.win32-x64-msvc.node"
+        },
+        {
+          "packageName": "@img/sharp-win32-x64",
+          "version": "0.33.0",
+          "tarballUrl": "https://registry.npmjs.org/@img/sharp-win32-x64/-/sharp-win32-x64-0.33.0.tgz",
+          "sha256": "bfcbdfb3945e226f2c8692cb0e3562e86bd87bc5c4c98eb577212e41305ff376",
+          "binaryFile": "lib/sharp-win32-x64.node",
+          "replacePackage": true
+        }
+      ],
+      "strip": [
+        "!**/node_modules/@cursor/sdk-win32-x64/**",
+        "!**/node_modules/@firecrawl/anydoc-win32-x64-msvc/**",
+        "!**/node_modules/@napi-rs/system-ocr-win32-x64-msvc/**",
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/**",
+        "!**/node_modules/@microsoft/mxc-sdk/**"
+      ]
+    },
+    "mac12-x64": {
+      "replace": [
+        {
+          "packageName": "sqlite-vec-darwin-x64",
+          "targetPackageName": "@aiany/sqlite-vec-darwin-x64",
+          "version": "0.1.6",
+          "tarballUrl": "https://registry.npmjs.org/sqlite-vec-darwin-x64/-/sqlite-vec-darwin-x64-0.1.6.tgz",
+          "sha256": "ee709fdb5309d2fd593deb851989c672a55c4b87a3542900f3665f0eca44365f",
+          "binaryFile": "vec0.dylib"
+        }
+      ],
+      "strip": [
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-x64/**",
+        "!**/node_modules/@microsoft/mxc-sdk/**"
+      ]
+    },
+    "mac12-arm64": {
+      "replace": [],
+      "strip": [
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**",
+        "!**/node_modules/@microsoft/mxc-sdk/bin/x64/**"
+      ]
+    }
+  }
+}

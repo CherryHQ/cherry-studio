@@ -10,6 +10,12 @@ const { parse } = require('yaml')
 const { ensureLinuxNativeArtifact } = require('../linux-native/download')
 const { buildSelectionPanel } = require('../../native/selection-panel/build')
 const { buildExternalApp } = require('../../native/external-app/build.cjs')
+const {
+  backupAddonBeforeReplace,
+  clearPackageContents,
+  getLegacyOverrideSpec,
+  restoreLegacyNativeAddons
+} = require('./legacy-overrides')
 
 // if you want to add new prebuild binaries packages with different architectures, you can add them here
 // please add to allX64 and allArm64 from pnpm-lock.yaml
@@ -139,53 +145,12 @@ function resolveBuildTargetContext(context) {
 exports.resolveBuildTargetContext = resolveBuildTargetContext
 
 /**
- * Pre-Rust-1.78 Windows x64 prebuilt `.node` binaries that do not import Win8+
- * `api-ms-win-core-synch-l1-2-0.dll!WaitOnAddress` or `bcryptprimitives.dll!ProcessPrng`.
+ * Declarative per-target native package overrides loaded from `legacy-overrides.json`.
  */
-const WIN7_PREBUILT_ADDONS = [
-  {
-    packageName: '@node-rs/xxhash-win32-x64-msvc',
-    version: '1.7.0',
-    tarballUrl: 'https://registry.npmjs.org/@node-rs/xxhash-win32-x64-msvc/-/xxhash-win32-x64-msvc-1.7.0.tgz',
-    sha256: 'bb5717d829acc7fa5e4613b682687ddf6df082ddcd4c4291fba0f03391d4e773',
-    binaryFile: 'xxhash.win32-x64-msvc.node'
-  },
-  {
-    packageName: 'node-screenshots-win32-x64-msvc',
-    version: '0.2.0',
-    tarballUrl:
-      'https://registry.npmjs.org/node-screenshots-win32-x64-msvc/-/node-screenshots-win32-x64-msvc-0.2.0.tgz',
-    sha256: '66897ec18ae540307405f144bc482289bbecb8bec94611f671461d3630e84164',
-    binaryFile: 'node-screenshots.win32-x64-msvc.node'
-  },
-  {
-    packageName: '@napi-rs/canvas-win32-x64-msvc',
-    version: '0.1.52',
-    tarballUrl: 'https://registry.npmjs.org/@napi-rs/canvas-win32-x64-msvc/-/canvas-win32-x64-msvc-0.1.52.tgz',
-    sha256: '1b7b8f099ced2887c640edf00d16cbf2e3d9928c7336741ceda71e066ad744dc',
-    binaryFile: 'skia.win32-x64-msvc.node'
-  },
-  {
-    packageName: '@img/sharp-win32-x64',
-    version: '0.33.0',
-    tarballUrl: 'https://registry.npmjs.org/@img/sharp-win32-x64/-/sharp-win32-x64-0.33.0.tgz',
-    sha256: 'bfcbdfb3945e226f2c8692cb0e3562e86bd87bc5c4c98eb577212e41305ff376',
-    binaryFile: 'lib/sharp-win32-x64.node',
-    replacePackage: true
-  }
-]
+const WIN7_PREBUILT_ADDONS = getLegacyOverrideSpec('win7', 'x64').replace
 exports.WIN7_PREBUILT_ADDONS = WIN7_PREBUILT_ADDONS
 
-const MAC12_PREBUILT_ADDONS = [
-  {
-    packageName: 'sqlite-vec-darwin-x64',
-    targetPackageName: '@aiany/sqlite-vec-darwin-x64',
-    version: '0.1.6',
-    tarballUrl: 'https://registry.npmjs.org/sqlite-vec-darwin-x64/-/sqlite-vec-darwin-x64-0.1.6.tgz',
-    sha256: 'ee709fdb5309d2fd593deb851989c672a55c4b87a3542900f3665f0eca44365f',
-    binaryFile: 'vec0.dylib'
-  }
-]
+const MAC12_PREBUILT_ADDONS = getLegacyOverrideSpec('mac12', 'x64').replace
 exports.MAC12_PREBUILT_ADDONS = MAC12_PREBUILT_ADDONS
 
 async function defaultInstallWin7Addon(
@@ -219,12 +184,8 @@ async function defaultInstallWin7Addon(
       if (!fs.existsSync(path.join(extractedDir, addon.binaryFile))) {
         throw new Error(`Tarball ${addon.packageName}@${addon.version} did not contain package/${addon.binaryFile}`)
       }
-      // Drop incompatible 0.35.5 DLLs and bindings so afterPack ABI verification sees only 0.33.0.
-      for (const entry of fs.readdirSync(moduleDir)) {
-        if (entry !== 'node_modules') {
-          fs.rmSync(path.join(moduleDir, entry), { recursive: true, force: true })
-        }
-      }
+      backupAddonBeforeReplace(projectRoot, addon, moduleDir)
+      clearPackageContents(moduleDir)
       fs.cpSync(extractedDir, moduleDir, { recursive: true })
       return
     }
@@ -238,6 +199,7 @@ async function defaultInstallWin7Addon(
     if (!fs.existsSync(extracted)) {
       throw new Error(`Tarball ${addon.packageName}@${addon.version} did not contain package/${addon.binaryFile}`)
     }
+    backupAddonBeforeReplace(projectRoot, addon, moduleDir)
     fs.copyFileSync(extracted, targetBinary)
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
@@ -248,14 +210,16 @@ exports.defaultInstallWin7Addon = defaultInstallWin7Addon
 async function prepareLegacyNativeAddons(context, installAddonFn = defaultInstallWin7Addon) {
   const { arch, legacyTarget } = resolveBuildTargetContext(context)
   const projectRoot = context.packager.projectDir
-  if (legacyTarget === 'win7' && arch === 'x64') {
-    for (const addon of WIN7_PREBUILT_ADDONS) {
+  // Heal any leftover legacy replacements from an aborted run before modern or legacy packing.
+  restoreLegacyNativeAddons(projectRoot)
+  const { replace } = getLegacyOverrideSpec(legacyTarget, arch)
+  try {
+    for (const addon of replace) {
       await installAddonFn(addon, projectRoot)
     }
-  } else if (legacyTarget === 'mac12' && arch === 'x64') {
-    for (const addon of MAC12_PREBUILT_ADDONS) {
-      await installAddonFn(addon, projectRoot)
-    }
+  } catch (error) {
+    restoreLegacyNativeAddons(projectRoot)
+    throw error
   }
 }
 exports.prepareLegacyNativeAddons = prepareLegacyNativeAddons
@@ -384,22 +348,9 @@ const getNativeModuleFilters = (platform, arch, options = {}) => {
   const filters = [
     ...packages.filter((name) => !keptPackages.includes(name)).map((name) => `!**/node_modules/${name}/**`),
     `!**/node_modules/better-sqlite3/prebuilds/!(${platform}-${arch}.node)`,
-    `!**/node_modules/selection-hook/prebuilds/!(${platform}-${arch})/**`
+    `!**/node_modules/selection-hook/prebuilds/!(${platform}-${arch})/**`,
+    ...getLegacyOverrideSpec(options.legacyTarget, arch).strip
   ]
-  if (options.legacyTarget === 'win7') {
-    filters.push(
-      '!**/node_modules/@cursor/sdk-win32-x64/**',
-      '!**/node_modules/@firecrawl/anydoc-win32-x64-msvc/**',
-      '!**/node_modules/@napi-rs/system-ocr-win32-x64-msvc/**',
-      '!**/node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/**',
-      '!**/node_modules/@microsoft/mxc-sdk/**'
-    )
-  } else if (options.legacyTarget === 'mac12') {
-    filters.push(
-      `!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-${arch}/**`,
-      arch === 'x64' ? '!**/node_modules/@microsoft/mxc-sdk/**' : '!**/node_modules/@microsoft/mxc-sdk/bin/x64/**'
-    )
-  }
   return filters
 }
 exports.getNativeModuleFilters = getNativeModuleFilters
