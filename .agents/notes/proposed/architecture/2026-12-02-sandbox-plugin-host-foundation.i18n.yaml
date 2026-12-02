@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-02-sandbox-plugin-host-foundation.md
-2026-12-02-sandbox-plugin-host-foundation.md: 65617857bdb24c836c5e312c5ba3f507b2378da3
-2026-12-02-sandbox-plugin-host-foundation.zh.md: d2ab2c5c8db853a8a3854e6a552a422ed23ac011
