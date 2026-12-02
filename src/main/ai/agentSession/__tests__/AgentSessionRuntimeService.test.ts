@@ -26,6 +26,7 @@ import type { StreamDoneResult, StreamErrorResult, StreamPausedResult } from '@m
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { MessageRuntimeTimingCollector } from '@main/ai/streamManager/MessageRuntimeTimingCollector'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { MessagePartBody } from '@main/utils/MessagePartBody'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY } from '@shared/ai/agentSessionApiRetry'
 import {
   ACP_HOST_PERMISSION_MODE_ID,
@@ -4756,20 +4757,24 @@ describe('AgentSessionRuntimeService', () => {
     })
 
     expect(mocks.saveMessage).toHaveBeenCalledWith(
-      {
+      expect.objectContaining({
         runtimeAnchor: undefined,
         sessionId: 'session-1',
         runtimeResumeToken: 'resume-1',
-        message: {
+        partBody: expect.any(MessagePartBody),
+        message: expect.objectContaining({
           id: 'assistant-1',
           role: 'assistant',
           status: 'success',
-          data: { parts: [{ type: 'text', text: 'hi' }] },
+          data: {},
           modelId: 'claude-code::claude-sonnet-4-5'
-        }
-      },
+        })
+      }),
       { publishDataChange: true }
     )
+    expect([...(mocks.saveMessage.mock.lastCall![0].partBody as MessagePartBody).parts()]).toEqual([
+      { type: 'text', text: 'hi' }
+    ])
   })
 
   it('records the saved message revision when an assistant turn completes', async () => {
@@ -4815,20 +4820,22 @@ describe('AgentSessionRuntimeService', () => {
     })
 
     expect(mocks.saveMessage).toHaveBeenCalledWith(
-      {
+      expect.objectContaining({
         runtimeAnchor: undefined,
         sessionId: 'session-1',
         runtimeResumeToken: 'resume-1',
-        message: {
+        partBody: expect.any(MessagePartBody),
+        message: expect.objectContaining({
           id: 'assistant-1',
           role: 'assistant',
           status: 'paused',
-          data: { parts: [] },
+          data: {},
           modelId: 'claude-code::claude-sonnet-4-5'
-        }
-      },
+        })
+      }),
       { publishDataChange: true }
     )
+    expect([...(mocks.saveMessage.mock.lastCall![0].partBody as MessagePartBody).parts()]).toEqual([])
   })
 
   it('routes runtime events from the selected driver into the active turn', async () => {
@@ -7677,27 +7684,27 @@ describe('AgentSessionRuntimeService', () => {
       failure: { version: 1, reasonCode: 'unknown', source: { layer: 'runtime' }, context: {} }
     })
     expect(mocks.saveMessage).toHaveBeenCalledWith(
-      {
+      expect.objectContaining({
         runtimeAnchor: undefined,
         sessionId: 'session-1',
         runtimeResumeToken: 'resume-init',
-        message: {
+        partBody: expect.any(MessagePartBody),
+        message: expect.objectContaining({
           id: 'assistant-1',
           role: 'assistant',
           status: 'error',
-          data: {
-            parts: [
-              {
-                type: 'data-error',
-                data: { name: 'Error', message: 'boom', stack: 'Error: boom', executionFailure: result.failure }
-              }
-            ]
-          },
+          data: {},
           modelId: 'claude-code::claude-sonnet-4-5'
-        }
-      },
+        })
+      }),
       { publishDataChange: true }
     )
+    expect([...(mocks.saveMessage.mock.lastCall![0].partBody as MessagePartBody).parts()]).toEqual([
+      {
+        type: 'data-error',
+        data: { name: 'Error', message: 'boom', stack: 'Error: boom', executionFailure: result.failure }
+      }
+    ])
   })
 
   it('persists an active turn with the model captured when that turn began', async () => {
@@ -7727,19 +7734,21 @@ describe('AgentSessionRuntimeService', () => {
     })
 
     expect(mocks.saveMessage).toHaveBeenCalledWith(
-      {
+      expect.objectContaining({
         runtimeAnchor: undefined,
         sessionId: 'session-1',
-        message: {
+        partBody: expect.any(MessagePartBody),
+        message: expect.objectContaining({
           id: 'assistant-1',
           role: 'assistant',
           status: 'success',
-          data: { parts: [] },
+          data: {},
           modelId: 'claude-code::claude-sonnet-4-5'
-        }
-      },
+        })
+      }),
       { publishDataChange: true }
     )
+    expect([...(mocks.saveMessage.mock.lastCall![0].partBody as MessagePartBody).parts()]).toEqual([])
   })
 
   it('starts queued turns with runtime request metadata and assistant seed', async () => {
@@ -7754,18 +7763,19 @@ describe('AgentSessionRuntimeService', () => {
     await (service as any).startNextTurn(entry)
 
     expect(mocks.saveMessage).toHaveBeenCalledWith(
-      {
+      expect.objectContaining({
         sessionId: 'session-1',
         parentId: 'user-2',
+        partBody: expect.any(MessagePartBody),
         message: {
           id: expect.any(String),
           messageSnapshot: undefined,
           role: 'assistant',
           status: 'pending',
-          data: { parts: [] },
+          data: {},
           modelId: 'claude-code::claude-sonnet-4-5'
         }
-      },
+      }),
       { publishDataChange: true }
     )
     expect(mocks.startRuntimeTurn).toHaveBeenCalledWith({
@@ -7831,18 +7841,19 @@ describe('AgentSessionRuntimeService', () => {
     await (service as any).startNextTurn(entry)
 
     expect(mocks.saveMessage).toHaveBeenCalledWith(
-      {
+      expect.objectContaining({
         sessionId: 'session-1',
         parentId: 'user-2',
+        partBody: expect.any(MessagePartBody),
         message: {
           id: expect.any(String),
           messageSnapshot: undefined,
           role: 'assistant',
           status: 'pending',
-          data: { parts: [] },
+          data: {},
           modelId: switchedModelId
         }
-      },
+      }),
       { publishDataChange: true }
     )
     expect(mocks.startRuntimeTurn).toHaveBeenCalledWith(
