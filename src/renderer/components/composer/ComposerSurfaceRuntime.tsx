@@ -1,8 +1,11 @@
 import type { JSONContent, TiptapEditorHTMLElement } from '@tiptap/core'
+import { redoDepth, undoDepth } from '@tiptap/pm/history'
+import { EditorState } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import type { Editor } from '@tiptap/react'
 import { EditorContent, type NodeViewProps } from '@tiptap/react'
-import { Check, ChevronRight, CirclePause, LocateFixed, Maximize2, Minimize2, Pencil, X } from 'lucide-react'
+import type { TFunction } from 'i18next'
+import { Check, ChevronRight, CirclePause, LocateFixed, Maximize2, Minimize2, Pencil, Terminal, X } from 'lucide-react'
 import React, {
   startTransition,
   use,
@@ -48,6 +51,8 @@ import {
   readComposerClipboardFragmentFromSessionCache,
   writeComposerClipboardData
 } from '@renderer/utils/message/composerClipboard'
+import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
+import type { SlashCommand } from '@shared/ai/slashCommands'
 import type { ComposerShortcut } from '@shared/data/preference/preferenceTypes'
 
 import { useComposerLayerActive } from './ComposerContext'
@@ -57,7 +62,9 @@ import {
   appendComposerText,
   buildInsertedInlineContent,
   createComposerInputAdapter,
+  insertKnowledgeBaseTokenAtStart,
   insertComposerTokenAtCursor,
+  refreshComposerTokenLabel,
   updateComposerToken
 } from './composerInputAdapter'
 import {
@@ -117,6 +124,49 @@ const ROOT_QUICK_PANEL_TRIGGER_SOURCES = [
   { char: '、', pluginKey: 'composer-root-ideographic-comma-suggestion' }
 ] as const
 const EMPTY_SUGGESTION_SOURCES: readonly ComposerSuggestionSource[] = []
+const COMMAND_COMPLETION_PANEL = 'agent-command-completion'
+const SLASH_SUBCOMMAND_DESCRIPTION_KEYS: Record<string, string> = {
+  '/goal budget': 'chat.input.slash_commands.subcommands.goal_budget',
+  '/goal clear': 'chat.input.slash_commands.subcommands.goal_clear',
+  '/goal edit': 'chat.input.slash_commands.subcommands.goal_edit',
+  '/goal pause': 'chat.input.slash_commands.subcommands.goal_pause',
+  '/goal resume': 'chat.input.slash_commands.subcommands.goal_resume',
+  '/goal rounds': 'chat.input.slash_commands.subcommands.goal_rounds',
+  '/plan off': 'chat.input.slash_commands.subcommands.plan_off'
+}
+type SlashCompletionCommand = SlashCommand & Pick<AgentSessionSlashCommand, 'aliases' | 'builtin'>
+
+function getSlashCompletion(commands: readonly SlashCompletionCommand[], query: string, t: TFunction) {
+  const [name, partial] = query.split(/\s+/, 2)
+  const commandName = `/${name}`
+  const exact = commands.find(({ command, aliases }) => command === commandName || aliases?.includes(name))
+
+  if (partial !== undefined) {
+    const argument = /^\S+\s+(\S*)$/.exec(query)
+    const subcommands = argument && exact?.subcommands
+    return {
+      offset: query.length + 1 - partial.length,
+      items:
+        exact && subcommands && !subcommands.includes(partial)
+          ? subcommands
+              .filter((value) => value.startsWith(partial))
+              .map((label) => {
+                const key = exact.builtin === true && SLASH_SUBCOMMAND_DESCRIPTION_KEYS[`${exact.command} ${label}`]
+                return { label, description: key ? t(key) : undefined }
+              })
+          : []
+    }
+  }
+
+  if (exact) return { offset: 0, items: [] }
+  const items = commands
+    .filter(
+      ({ command, aliases }) => command.startsWith(commandName) || aliases?.some((alias) => alias.startsWith(name))
+    )
+    .map(({ command: label, description }) => ({ label, description }))
+  return items.length ? { offset: 0, items } : undefined
+}
+
 interface ComposerClipboardCopyView {
   state: {
     selection: {
@@ -138,7 +188,7 @@ interface ComposerFocusRestoreSnapshot {
 export interface ComposerSurfaceActions {
   focus: (position?: 'start' | 'end' | 'all' | number | boolean | null) => void
   onTextChange: (updater: string | ((prev: string) => string)) => void
-  replaceDraft: (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean }) => boolean
+  replaceDraft: (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean; resetHistory?: boolean }) => boolean
   appendText: (text: string) => boolean
   toggleExpanded: (nextState?: boolean) => void
   removeToken: (tokenId: string) => void
@@ -278,6 +328,7 @@ export interface ComposerSurfaceProps {
   resolveSkillMarker?: (marker: string) => ComposerDraftToken | null | undefined
   resolveKnowledgeBaseMarker?: (marker: string) => ComposerDraftToken | null | undefined
   suggestionSources?: readonly ComposerSuggestionSource[]
+  agentSlashCommands?: readonly SlashCompletionCommand[]
   resourceProvider?: ComposerUnifiedPanelResourceProvider
   queueContent?: React.ReactNode
   rootPanelLeadingItems?: readonly QuickPanelListItem[]
@@ -372,9 +423,19 @@ function addMissingToken(
   editor: Editor,
   token: ComposerDraftToken,
   existingTokens: readonly ComposerSerializedToken[]
-) {
-  if (existingTokens.some((existing) => existing.id === token.id)) return
+): boolean {
+  const existing = existingTokens.find((existingToken) => existingToken.id === token.id)
+  if (existing) {
+    // A restored draft can carry an older serialized label for the same token: refresh the display
+    // label in place so the chip picks up wording changes, preserving its stored prompt and position.
+    if (existing.label !== token.label) refreshComposerTokenLabel(editor, token)
+    return true
+  }
+  if (token.kind === 'knowledge') {
+    return insertKnowledgeBaseTokenAtStart(editor, token)
+  }
   insertComposerTokenAtCursor(editor, token)
+  return true
 }
 
 /** Keeps the cached draft current even when replacing content without an update event. */
@@ -621,6 +682,7 @@ export default function ComposerSurfaceRuntime({
   resolveSkillMarker,
   resolveKnowledgeBaseMarker,
   suggestionSources = EMPTY_SUGGESTION_SOURCES,
+  agentSlashCommands,
   resourceProvider,
   queueContent,
   rootPanelLeadingItems,
@@ -846,6 +908,7 @@ export default function ComposerSurfaceRuntime({
     maxHeight: editorMaxHeight,
     minHeight: editorMinHeight,
     resizeHandleValue,
+    resetManualHeight,
     restoreDefaultHeight,
     startResize: startEditorResize,
     toggleExpanded: toggleEditorExpanded
@@ -1015,22 +1078,52 @@ export default function ComposerSurfaceRuntime({
   }, [])
 
   const replaceDraft = useCallback(
-    (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean }) => {
+    (draft: ComposerSerializedDraft, options?: { emitUpdate?: boolean; resetHistory?: boolean }) => {
       const editor = editorRef.current
       if (!editor || editor.isDestroyed) return false
 
       textRef.current = draft.text
       pendingLocalTextEchoRef.current = null
-      setComposerEditorContent(
-        editor,
-        lastSerializedDraftRef,
-        createComposerDraftContent(draft, { literalFencedCode: markdownLivePreview }),
-        options?.emitUpdate
-      )
+
+      if (options?.resetHistory) {
+        resetManualHeight()
+        if (quickPanelRef.current.isVisible) {
+          quickPanelRef.current.close('external')
+        }
+        const currentDraft = serializeComposerDocument(editor)
+        const bothEmpty =
+          currentDraft.text === '' && currentDraft.tokens.length === 0 && draft.text === '' && draft.tokens.length === 0
+        if (!bothEmpty) {
+          setComposerEditorContent(
+            editor,
+            lastSerializedDraftRef,
+            createComposerDraftContent(draft, { literalFencedCode: markdownLivePreview }),
+            options?.emitUpdate
+          )
+        }
+        if (!bothEmpty || undoDepth(editor.state) > 0 || redoDepth(editor.state) > 0) {
+          editor.view.updateState(
+            EditorState.create({
+              doc: editor.state.doc,
+              plugins: editor.state.plugins,
+              selection: editor.state.selection
+            })
+          )
+          lastSerializedDraftRef.current = serializeComposerDocument(editor)
+        }
+      } else {
+        setComposerEditorContent(
+          editor,
+          lastSerializedDraftRef,
+          createComposerDraftContent(draft, { literalFencedCode: markdownLivePreview }),
+          options?.emitUpdate
+        )
+      }
+
       trackedTokenSignatureRef.current = getTrackedTokenSignature(draft.tokens)
       return true
     },
-    [markdownLivePreview]
+    [markdownLivePreview, resetManualHeight]
   )
 
   useEffect(() => {
@@ -1073,7 +1166,10 @@ export default function ComposerSurfaceRuntime({
   const lastActiveRootSuggestionSessionGenByPluginKeyRef = useRef<Record<string, number>>({})
   const activeRootSuggestionSessionRef = useRef<{ pluginKey: string; generation: number } | null>(null)
   const pendingRootSuggestionExitRef = useRef<{ pluginKey: string; generation: number } | null>(null)
+  const refreshSlashCompletionRef = useRef<(() => void) | undefined>(undefined)
+  const hasAgentSlashCompletion = agentSlashCommands !== undefined
   const rootSuggestionStateRef = useRef({
+    agentSlashCommands,
     getToolLaunchers,
     onRootPanelOpen,
     onToolLauncherSelect,
@@ -1087,6 +1183,7 @@ export default function ComposerSurfaceRuntime({
 
   useLayoutEffect(() => {
     rootSuggestionStateRef.current = {
+      agentSlashCommands,
       getToolLaunchers,
       onRootPanelOpen,
       onToolLauncherSelect,
@@ -1098,6 +1195,7 @@ export default function ComposerSurfaceRuntime({
       unifiedResourceItems
     }
   }, [
+    agentSlashCommands,
     getToolLaunchers,
     onRootPanelOpen,
     onToolLauncherSelect,
@@ -1108,6 +1206,10 @@ export default function ComposerSurfaceRuntime({
     rootPanelLeadingItems,
     unifiedResourceItems
   ])
+
+  useLayoutEffect(() => {
+    refreshSlashCompletionRef.current?.()
+  }, [agentSlashCommands])
 
   const createUnifiedPanelOptions = useCallback(
     ({
@@ -1309,10 +1411,12 @@ export default function ComposerSurfaceRuntime({
         title: t('settings.quickPanel.title'),
         renderMode: 'headless',
         allowedPrefixes: ROOT_QUICK_PANEL_ALLOWED_PREFIXES,
+        allowSpaces: hasAgentSlashCompletion && char === ComposerPanelSymbol.Root,
         items: () => [],
-        onActiveChange: ({ editor, query, range, text }) => {
+        onActiveChange: function updateSuggestion({ editor, query, range, text, exit }) {
           if (!suggestionPanelActiveRef.current) return
-          const { onRootPanelOpen, quickPanel } = rootSuggestionStateRef.current
+          refreshSlashCompletionRef.current = undefined
+          const { agentSlashCommands, onRootPanelOpen, quickPanel } = rootSuggestionStateRef.current
           const { cursorOffset, queryAnchor, textBeforeTrigger, triggerText } = getComposerSuggestionTriggerContext(
             editor,
             {
@@ -1336,7 +1440,10 @@ export default function ComposerSurfaceRuntime({
               pendingRootSuggestionExitRef.current = null
               rootPanelOpenRefreshRequestedRef.current = false
 
-              if (quickPanel.isVisible && quickPanel.symbol === ComposerPanelSymbol.Root) {
+              if (
+                quickPanel.isVisible &&
+                (quickPanel.symbol === ComposerPanelSymbol.Root || quickPanel.symbol === COMMAND_COMPLETION_PANEL)
+              ) {
                 quickPanel.close('input_prefix_invalid')
               }
             }
@@ -1374,6 +1481,67 @@ export default function ComposerSurfaceRuntime({
             onRootPanelOpen?.()
           }
 
+          const isCommandQuery = agentSlashCommands && char === ComposerPanelSymbol.Root && !textBeforeTrigger.trim()
+          if (isCommandQuery && query) {
+            refreshSlashCompletionRef.current = () => {
+              const panel = rootSuggestionStateRef.current.quickPanel
+              if (
+                editor.isDestroyed ||
+                editor.state.selection.from !== range.to ||
+                editor.state.doc.textBetween(range.from, range.to) !== triggerText ||
+                (panel.isVisible &&
+                  (panel.triggerInfo?.type !== 'input' ||
+                    (panel.symbol !== ComposerPanelSymbol.Root && panel.symbol !== COMMAND_COMPLETION_PANEL)))
+              ) {
+                return
+              }
+              updateSuggestion({ editor, query, range, text, items: [], exit })
+            }
+          }
+          const completion = isCommandQuery && query ? getSlashCompletion(agentSlashCommands, query, t) : undefined
+          if (completion || /\s/.test(query)) {
+            if (!completion?.items.length) {
+              if (
+                quickPanel.isVisible &&
+                quickPanel.triggerInfo?.type === 'input' &&
+                (quickPanel.symbol === ComposerPanelSymbol.Root || quickPanel.symbol === COMMAND_COMPLETION_PANEL)
+              ) {
+                quickPanel.close('input_prefix_invalid')
+              }
+              return
+            }
+
+            const nextNode = editor.state.doc.resolve(range.to).nodeAfter
+            const suffix = nextNode?.isText ? (nextNode.text?.match(/^\S+/)?.[0] ?? '') : ''
+            quickPanel.open({
+              title: t('chat.input.slash_commands.title'),
+              list: completion.items.map(({ label, description }) => ({
+                id: label,
+                label,
+                description,
+                icon: <Terminal size={16} />,
+                action: () => {
+                  if (!editor.state.selection.empty || editor.state.selection.from !== range.to) return
+                  editor
+                    .chain()
+                    .focus()
+                    .setMeta(COMPOSER_SUPPRESS_SUGGESTION_META, true)
+                    .insertContentAt({ from: range.from + completion.offset, to: range.to + suffix.length }, [
+                      { type: 'text', text: label }
+                    ])
+                    .run()
+                }
+              })),
+              symbol: COMMAND_COMPLETION_PANEL,
+              triggerInfo,
+              manageListExternally: true,
+              onClose: ({ action }) => {
+                if (action === 'esc' || action === 'outsideclick') exit()
+              }
+            })
+            return
+          }
+
           openUnifiedComposerPanel({
             inputAdapter: createComposerInputAdapter(editor),
             queryAnchor,
@@ -1386,6 +1554,7 @@ export default function ComposerSurfaceRuntime({
           return rootSuggestionStateRef.current.quickPanel.dispatchKeyDown(event) ?? false
         },
         onExit: () => {
+          if (char === ComposerPanelSymbol.Root) refreshSlashCompletionRef.current = undefined
           const panelGeneration = quickPanelRef.current.getPanelGeneration()
           // Read this pluginKey's own last-active generation. @tiptap/suggestion
           // only fires onExit when prev.active was true, so this should be at
@@ -1426,14 +1595,14 @@ export default function ComposerSurfaceRuntime({
               suggestionPanelActiveRef.current &&
               quickPanel.getPanelGeneration() === panelGeneration &&
               quickPanel.isVisible &&
-              quickPanel.symbol === ComposerPanelSymbol.Root
+              (quickPanel.symbol === ComposerPanelSymbol.Root || quickPanel.symbol === COMMAND_COMPLETION_PANEL)
             ) {
               quickPanel.close()
             }
           }, 0)
         }
       })),
-    [openUnifiedComposerPanel, t]
+    [hasAgentSlashCompletion, openUnifiedComposerPanel, t]
   )
 
   const suggestionPanelStateRef = useRef({ quickPanel })
@@ -1881,6 +2050,7 @@ export default function ComposerSurfaceRuntime({
 
       const pasteOptions = {
         inlineLongText: !shouldDelegateLongTextPaste,
+        longTextThreshold: pasteLongTextThreshold,
         literalFencedCode: editor ? hasMarkdownLivePreview(editor.state) : false,
         insertionState: editor?.state,
         promptVariableStartIndex: editor ? getNextPromptVariableIndex(editor) : 0,
@@ -2067,9 +2237,11 @@ export default function ComposerSurfaceRuntime({
     const desiredTokenIds = getTokenIds(tokens)
     isSyncingTokensRef.current = true
 
+    let rejectedManagedToken = false
+
     try {
       for (const token of tokens) {
-        addMissingToken(editor, token, draft.tokens)
+        if (!addMissingToken(editor, token, draft.tokens)) rejectedManagedToken = true
       }
 
       removeComposerTokens(editor, (token) => managedTokenKindSet.has(token.kind) && !desiredTokenIds.has(token.id))
@@ -2078,7 +2250,15 @@ export default function ComposerSurfaceRuntime({
     }
 
     trackedTokenSignatureRef.current = getTrackedTokenSignature(serializeComposerDocument(editor).tokens)
-  }, [editor, managedTokenKindSet, tokens])
+
+    // A rejected insertion (a knowledge token that would exceed the input limit) leaves no document
+    // change, so no update event ever reconciles the desynced selection. Feed the actual tokens
+    // through the editor-to-state path so the tools unapply it (the picker unchecks) instead of the
+    // send paths silently dropping that base's retrieval instruction and scope.
+    if (rejectedManagedToken) {
+      onTokensChange(serializeComposerDocument(editor).tokens)
+    }
+  }, [editor, managedTokenKindSet, onTokensChange, tokens])
 
   const inputAdapter = useMemo<QuickPanelInputAdapter | undefined>(() => {
     if (!editor) return undefined

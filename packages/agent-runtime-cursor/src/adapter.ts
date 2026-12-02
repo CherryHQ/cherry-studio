@@ -23,6 +23,7 @@ import { readCursorSdkLoginKey, readCursorSubscriptionUsage } from './accountUsa
 import { cursorApiKeyMethod, cursorLoginMethod, type CursorPermissionMode } from './cli'
 
 export type { Run, SDKAgent, SDKUserMessage } from '@cursor/sdk'
+export { cursorCommandCatalog } from './commands'
 
 export async function listCursorModels(
   env: CursorEnvironment,

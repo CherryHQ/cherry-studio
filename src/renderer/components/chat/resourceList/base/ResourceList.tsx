@@ -550,8 +550,14 @@ function RenameField<T extends ResourceListItemBase>({
       onKeyDown={(event) => {
         // IME candidate confirmation still emits keydown; committing there would save the raw pinyin
         // buffer instead of the composed text. `keyCode === 229` is the legacy fallback.
+        // Stop propagation even while composing: a composing Space/Enter would otherwise
+        // bubble to the sortable keyboard sensor and start a keyboard drag, leaving a
+        // stuck DragOverlay that blocks the list (#18700). Never commit/cancel mid-composition.
         // oxlint-disable-next-line no-deprecated
-        if (event.nativeEvent.isComposing || event.keyCode === 229) return
+        if (event.nativeEvent.isComposing || event.keyCode === 229) {
+          event.stopPropagation()
+          return
+        }
         if (event.key === 'Enter') {
           event.preventDefault()
           event.stopPropagation()

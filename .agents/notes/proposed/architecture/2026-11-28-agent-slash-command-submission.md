@@ -28,13 +28,13 @@ Opening or reactivating an ordinary interactive ACP, Claude Agent, local Claude 
 
 Pi and Pi Durable also offer `/skill:<name>` from the managed and workspace Skill sources available to the session. Their existing Skill selection rules determine eligibility. Cursor offers the same syntax for user and project Skill folders that Cursor documents. Cherry reads the Skill descriptor for the candidate name and description, and asks the Cursor agent to read the selected descriptor using its existing tool permissions. The Cursor SDK does not expose native Skill discovery or invocation. Native ACP catalogs continue to come from the harness.
 
-Submitting a Skill command revalidates the candidate against the selected session. The runtime starts a model turn with the Skill reference and optional arguments through the existing slash-command dispatch. Cherry preserves the assistant reply and keeps the invocation out of conversation history and input recall.
+Submitting `/skill:<name>` creates an ordinary user message and records its text in input recall. At model submission, Pi, Pi Durable and Cursor resolve the Skill against the current session and pass the descriptor reference and arguments to the model. An unavailable Skill is sent as the original user text.
 
 Runtime packages declare how to discover and execute their commands through the common runtime contract. The packages supply native command metadata and declare offline lookup, live push, or live query as applicable. Pi and Pi Durable share metadata with the goal parser, and generic ACP adapters share the protocol's command push. Main resolves the active connection, branch, and authorized Skill sources. Offline readers receive explicit workspace and Skill inputs. Native pushes and query results update the current connection's catalog. The Composer and Channel help can read the published snapshot without opening a runtime.
 
 The Composer retains the identity of a selected or recognized command in its draft. An outdated catalog or a removed command leaves that draft available. Main verifies command identity, session and current branch or connection before dispatch.
 
-Main coordinates one execution entry point. A runtime receipt confirms that the command was handled locally or that the runtime accepted it. Actual model replies and run completion continue through runtime events. Cursor releases the Composer once its SDK has accepted a turn, while the runtime continues to observe that turn. Skill source resolution is shared between the Pi connections and their catalog. Cursor owns its compatibility discovery.
+Main coordinates one execution entry point. A runtime receipt confirms that the command was handled locally or that the runtime accepted it. Actual model replies and run completion continue through runtime events. Skill source resolution is shared between the Pi connections and their catalog. Cursor owns its compatibility discovery.
 
 ## Alternatives considered
 
@@ -55,11 +55,11 @@ Main coordinates one execution entry point. A runtime receipt confirms that the 
 
 - AC9 — Activating or returning to an ordinary Claude or Codex conversation updates the displayed command descriptions from the current connection. Codex sees updated Skill metadata on return. Browsing read-only history or an inactive view opens no connection for this purpose. (verification: renderer, Main and native catalog — implementation owner)
 
-- AC10 — Pi and Pi Durable complete available Skill names and descriptions. Cursor completes user and project Skills from its supported folders. Selection changes the draft only. Sending a recognized Skill command passes the selected descriptor and arguments to the runtime, preserves its real reply, and leaves no Cherry command row or ArrowUp entry. A Skill removed after completion is rejected with the draft intact. (verification: catalog, runtime, and renderer — implementation owner)
+- AC10 — Pi and Pi Durable complete available Skill names and descriptions. Cursor completes user and project Skills from its supported folders. Selection changes the draft only. Sending a Skill invocation saves a user message and an ArrowUp entry. The model receives the current descriptor reference and arguments. If the Skill is unavailable at submission, the model receives the original user text. (verification: catalog, runtime, and renderer — implementation owner)
 
 - AC11 — Reading a command snapshot, including from Channel help, leaves an idle or disconnected runtime closed. Explicit activation of a live-capable driver refreshes the catalog, and a late result from a retired connection is discarded. (verification: Main and renderer — implementation owner)
 - AC12 — A selected or recognized command remains a command after a catalog update. If it becomes unavailable, sending it leaves the draft and writes no ordinary chat input. A never-recognized slash path still sends as text. (verification: renderer and Main — implementation owner)
-- AC13 — A Cursor Skill releases the Composer after the SDK accepts the turn. Its later model output and completion still follow the existing runtime events. (verification: runtime and renderer — implementation owner)
+- AC13 — A Skill reply uses ordinary message settlement. If it is truncated while a follow-up is queued, the first reply retains its output-limit error and the follow-up receives a separate reply. (verification: runtime and renderer — implementation owner)
 
 - AC14 — Runtime command discovery and local command dispatch are available from package exports with host-supplied inputs. The packages work independently of Cherry session entities, and Main consumes package declarations for the existing harnesses. (verification: package contract, Main integration, and renderer — implementation owner)
 

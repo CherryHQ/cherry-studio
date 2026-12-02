@@ -191,7 +191,11 @@ describe('createRetryableWrap', () => {
         return okResult
       })
     )
-    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy({ enabled: false }), outputTokenRetries: 3 })!
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
     await expect(wrap(model).doGenerate({ prompt: [], maxOutputTokens: 8192 })).resolves.toMatchObject({
       content: [{ type: 'text', text: 'ok' }]
     })
@@ -215,7 +219,11 @@ describe('createRetryableWrap', () => {
         )
       })
     )
-    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy({ enabled: false }), outputTokenRetries: 3 })!
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
     await expect(wrap(model).doGenerate({ prompt: [], maxOutputTokens: 8192 })).rejects.toMatchObject({
       lastError: { statusCode: 422, responseBody: expect.stringContaining('"request_id":"1024"') }
     })
@@ -233,7 +241,11 @@ describe('createRetryableWrap', () => {
     const failure = budgetError(message, body)
     const generate = vi.fn().mockRejectedValue(failure)
     const model = makeFakeLanguageModel('primary', generate)
-    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy({ enabled: false }), outputTokenRetries: 3 })!
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
     // The reasoning case reports a lower ceiling than its thinking allocation.
     await expect(wrap(model).doGenerate({ prompt: [], maxOutputTokens: 8192 })).rejects.toBe(failure)
     expect(generate).toHaveBeenCalledTimes(1)
@@ -258,7 +270,7 @@ describe('createRetryableWrap', () => {
         return okResult
       })
     )
-    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), outputTokenRetries: 2 })!
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 2 })!
     await expect(wrap(model).doGenerate({ prompt: [], maxOutputTokens: 8192 })).resolves.toMatchObject({
       content: [{ type: 'text', text: 'ok' }]
     })
@@ -294,7 +306,7 @@ describe('createRetryableWrap', () => {
       const wrap = createRetryableWrap({
         fallbacks: [],
         retryPolicy: { ...policy(), maxAttempts: 3 },
-        outputTokenRetries: 3
+        requestRepairRetries: 3
       })!
       const result = await wrap(makeFakeLanguageModel('primary', vi.fn(), doStream)).doStream({
         prompt: [],
@@ -316,7 +328,11 @@ describe('createRetryableWrap', () => {
       ? createCustomParamsFetch(providerFetch, { max_completion_tokens: 8192 }, true)
       : providerFetch
     const model = createOpenAI({ apiKey: 'fixture', fetch: modelFetch }).chat(passthrough ? 'gpt-4o' : 'o3')
-    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy({ enabled: false }), outputTokenRetries: 3 })!
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
     await expect(
       wrap(model).doGenerate({
         prompt: [],
@@ -346,7 +362,11 @@ describe('createRetryableWrap', () => {
     const model = await resolveLanguageModel('openai-chat', { apiKey: 'fixture', fetch: providerFetch }, 'gpt-4o', [
       observeChatBudgetPlugin
     ])
-    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy({ enabled: false }), outputTokenRetries: 3 })!
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
     const result = wrap(model).doGenerate({
       prompt: [],
       maxOutputTokens: 4096,
@@ -372,7 +392,11 @@ describe('createRetryableWrap', () => {
       abort.abort()
       throw failure
     })
-    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy({ enabled: false }), outputTokenRetries: 3 })!
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
     const model = wrap(makeFakeLanguageModel('primary', generate))
     await expect(model.doGenerate({ prompt: [], maxOutputTokens: 8192, abortSignal: abort.signal })).rejects.toBe(
       failure
@@ -434,6 +458,104 @@ describe('createRetryableWrap', () => {
 
   it('returns undefined when retry is disabled', () => {
     expect(createRetryableWrap({ fallbacks: [], retryPolicy: policy({ enabled: false }) })).toBeUndefined()
+  })
+
+  it('switches a plain-reasoning tool continuation only to fallbacks not requiring plain reasoning and keeps opaque blocking lazy', async () => {
+    const primary = vi.fn().mockRejectedValue(
+      new APICallError({
+        message: 'Quota exhausted',
+        url: 'https://primary.invalid',
+        requestBodyValues: {},
+        statusCode: 429,
+        responseHeaders: {},
+        isRetryable: true
+      })
+    )
+    const plainFallback = vi.fn().mockResolvedValue(okResult)
+    const anthropicFallback = vi.fn().mockResolvedValue(okResult)
+    const wrap = createRetryableWrap({
+      primaryReplayRouteId: 'primary-ds',
+      primaryRequiresPlainReasoning: true,
+      retryPolicy: policy({ maxAttempts: 1 }),
+      fallbacks: [
+        async () => ({
+          model: makeFakeLanguageModel('peer-ds', plainFallback),
+          replayRouteId: 'peer-ds',
+          requiresPlainReasoning: true
+        }),
+        async () => ({
+          model: makeFakeLanguageModel('anth-fallback', anthropicFallback),
+          replayRouteId: 'anth-fallback',
+          requiresPlainReasoning: false
+        })
+      ]
+    })!
+
+    const plainParams: LanguageModelV3CallOptions = {
+      prompt: [
+        { role: 'user', content: [{ type: 'text', text: 'Run echo' }] },
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool-call',
+              toolCallId: 'call-plain',
+              toolName: 'echo',
+              input: {},
+              providerOptions: { cherry: { replayRouteId: 'primary-ds', replayBinding: 'plain-reasoning' } }
+            }
+          ]
+        },
+        {
+          role: 'tool',
+          content: [
+            { type: 'tool-result', toolCallId: 'call-plain', toolName: 'echo', output: { type: 'text', value: 'ok' } }
+          ]
+        }
+      ]
+    }
+
+    await expect(wrap(makeFakeLanguageModel('primary-ds', primary)).doGenerate(plainParams)).resolves.toBe(okResult)
+    expect(plainFallback).not.toHaveBeenCalled()
+    expect(anthropicFallback).toHaveBeenCalledTimes(1)
+
+    const lazyResolver = vi.fn(async () => ({
+      model: makeFakeLanguageModel('anth-fallback', anthropicFallback),
+      replayRouteId: 'anth-fallback',
+      requiresPlainReasoning: false
+    }))
+    const opaqueWrap = createRetryableWrap({
+      primaryReplayRouteId: 'primary-gemini',
+      retryPolicy: policy({ maxAttempts: 1 }),
+      fallbacks: [lazyResolver]
+    })!
+    const opaqueParams: LanguageModelV3CallOptions = {
+      prompt: [
+        { role: 'user', content: [{ type: 'text', text: 'Run echo' }] },
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool-call',
+              toolCallId: 'call-opaque',
+              toolName: 'echo',
+              input: {},
+              providerOptions: { cherry: { replayRouteId: 'primary-gemini', replayBinding: 'opaque-state' } }
+            }
+          ]
+        },
+        {
+          role: 'tool',
+          content: [
+            { type: 'tool-result', toolCallId: 'call-opaque', toolName: 'echo', output: { type: 'text', value: 'ok' } }
+          ]
+        }
+      ]
+    }
+    await expect(opaqueWrap(makeFakeLanguageModel('primary-gemini', primary)).doGenerate(opaqueParams)).rejects.toThrow(
+      'Quota exhausted'
+    )
+    expect(lazyResolver).not.toHaveBeenCalled()
   })
 
   it('keeps a signed tool continuation on its fallback after relocating the tool image', async () => {
@@ -816,7 +938,7 @@ describe('createRetryableWrap', () => {
       const wrap = createRetryableWrap({
         fallbacks: [],
         retryPolicy: policy({ maxAttempts: 2 }),
-        outputTokenRetries: 2
+        requestRepairRetries: 2
       })
       const wrapped = wrap!(makeFakeLanguageModel('primary', vi.fn(), doStream))
 

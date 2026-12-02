@@ -196,11 +196,18 @@ const MessageErrorInfo: React.FC<{
     if (hasAppOwnedI18nKey && (!providerId || isClaudeRuntimeKey)) return t(appOwnedErrorKey)
     if (localModelFailure) {
       const { providerId: failedProviderId, modelId } = localModelFailure
-      if (!modelId && failedProviderId) return t('error.diagnosis.provider_unavailable', { provider: failedProviderId })
-      if (!modelId) return t('code.select_provider_model')
-      return t('error.diagnosis.model_unavailable', {
-        model: failedProviderId ? `${failedProviderId}/${modelId}` : modelId
-      })
+      if (modelId) {
+        return t('error.diagnosis.model_unavailable', {
+          model: failedProviderId ? `${failedProviderId}/${modelId}` : modelId
+        })
+      }
+      if (failedProviderId) {
+        const labelKey = getProviderLabelKey(failedProviderId, '')
+        return t('error.diagnosis.provider_unavailable', {
+          provider: labelKey ? t(labelKey) : failedProviderId
+        })
+      }
+      return t('code.select_provider_model')
     }
     if (isUnattributedClaudeCodeExit(error)) return getClaudeCodeExitMessage(error, t)
     return t(classification.i18nKey, providerId ? { provider: t(getProviderLabelKey(providerId)) } : undefined)
@@ -293,7 +300,7 @@ const MessageErrorInfo: React.FC<{
       {canRemoveErrorPart && (
         <button
           type="button"
-          className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-all duration-150"
+          className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-error/12 hover:text-error"
           onClick={onRemoveErrorPart}
           aria-label="close"
           title={t('common.close')}>

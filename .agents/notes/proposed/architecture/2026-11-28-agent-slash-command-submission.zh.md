@@ -28,13 +28,13 @@ Agent 输入框目前把大多数斜杠命令作为普通聊天输入发送。ru
 
 Pi 和 Pi Durable 也从会话可用的托管与工作区 Skill 中提供 `/skill:<name>` 补全，沿用现有 Skill 生效规则。Cursor 为其文档列出的用户和项目 Skill 目录提供相同语法。Cherry 从 Skill 描述文件读取候选名称和说明，再请 Cursor agent 按现有工具权限读取选中的描述文件。Cursor SDK 没有公开原生 Skill 发现和调用能力。ACP 命令目录仍由各 harness 提供。
 
-提交 Skill 命令时会根据所选会话重新验证候选。Runtime 通过现有斜杠命令分发，以 Skill 引用和可选参数启动模型回合。Cherry 保留助理回复，调用原文不进入会话历史和输入召回。
+提交 `/skill:<name>` 会创建一条普通用户消息，输入历史保留原文。Pi、Pi Durable 和 Cursor 在提交给模型时按当前会话解析 Skill，并传入描述文件引用和参数。Skill 不可用时，模型收到原始用户文本。
 
 Runtime 包通过统一契约声明如何发现和执行命令。各包提供原生命令元数据，并声明自身支持的离线查询、实时推送或实时查询方式。Pi 和 Pi Durable 与 goal 解析器共用元数据，通用 ACP adapter 共用协议中的命令推送。Main 解析当前连接、分支和允许使用的 Skill 来源。离线目录接收显式的工作区和 Skill 输入。原生推送和查询结果更新当前连接的目录，Composer 和 Channel 帮助读取已发布的快照时无需启动 runtime。
 
 Composer 在草稿中保留已选中或已识别命令的标识。目录变化或命令被移除时，草稿仍可保留。Main 在分发前校验命令标识、会话以及当前分支或连接。
 
-Main 统一协调命令执行。Runtime 回执确认本地命令已处理，或确认 runtime 已接收提交。实际模型回复和回合结束继续通过 runtime 事件传递。Cursor SDK 接收回合后 Composer 即可继续编辑，runtime 继续观察该回合。Pi 的连接和目录共用 Skill 来源解析，Cursor 自己负责兼容发现。
+Main 统一协调命令执行。Runtime 回执确认本地命令已处理，或确认 runtime 已接收提交。实际模型回复和回合结束继续通过 runtime 事件传递。Pi 的连接和目录共用 Skill 来源解析，Cursor 自己负责兼容发现。
 
 ## 备选方案
 
@@ -55,11 +55,11 @@ Main 统一协调命令执行。Runtime 回执确认本地命令已处理，或�
 
 - AC9 — 打开或切回普通 Claude 或 Codex 会话时，界面从当前连接更新命令说明。切回 Codex 后可以看到更新后的 Skill 元数据。浏览只读历史或非活跃标签时不会为此打开连接。（verification: renderer, Main and native catalog — implementation owner）
 
-- AC10 — Pi 和 Pi Durable 补全会话可用的 Skill 名称和说明。Cursor 补全受支持目录里的用户和项目 Skill。选择候选只修改草稿。提交已知 Skill 命令时，runtime 收到选中的描述文件和参数，Cherry 保留真实回复且没有命令消息或 ↑ 召回记录。补全后被移除的 Skill 提交时会被拒绝，草稿保留。（verification: catalog, runtime, and renderer — implementation owner）
+- AC10 — Pi 和 Pi Durable 补全会话可用的 Skill 名称和说明。Cursor 补全受支持目录里的用户和项目 Skill。选择候选只修改草稿。提交 Skill 会保存用户消息和 ↑ 召回记录。模型收到当前描述文件引用和参数。提交时如果 Skill 不可用，模型收到原始用户文本。（verification: catalog, runtime, and renderer — implementation owner）
 
 - AC11 — 读取命令快照时，包括 Channel 帮助，空闲或断开的 runtime 保持关闭。显式激活支持实时目录的 driver 时更新目录，已退役连接的延迟结果会被丢弃。（verification: Main and renderer — implementation owner）
 - AC12 — 目录更新后，已选中或已识别的命令仍按命令处理。发送已失效命令会保留草稿，不写入普通聊天输入。从未识别为命令的斜杠路径仍可作为文本发送。（verification: renderer and Main — implementation owner）
-- AC13 — Cursor SDK 接收 Skill 回合后，Composer 可继续编辑。后续模型输出和结束状态仍走现有 runtime 事件。（verification: runtime and renderer — implementation owner）
+- AC13 — Skill 回复走普通消息结算。若追问已排队且首条回复被截断，首条回复保留输出超限错误，追问收到独立回复。（verification: runtime and renderer — implementation owner）
 
 - AC14 — 通过 runtime 包的导出即可发现命令和分发本地命令，所需参数由宿主提供。Runtime 包可脱离 Cherry 会话实体使用，Main 消费现有 harness 包中的能力声明。（verification: package contract, Main integration, and renderer — implementation owner）
 
