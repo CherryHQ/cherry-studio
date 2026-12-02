@@ -5,6 +5,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import * as z from 'zod'
 
+import { failResponse } from './responseError'
+
 export async function startMcpImportServer() {
   const calls: string[] = []
   const chats: { tools?: { function: { name: string } }[]; messages: { role: string; content: unknown }[] }[] = []
@@ -57,8 +59,7 @@ export async function startMcpImportServer() {
       res.end(`data: ${JSON.stringify(chunk({}, call ? 'tool_calls' : 'stop'))}\n\ndata: [DONE]\n\n`)
     }
     void handle().catch(() => {
-      res.writeHead(500)
-      res.end()
+      failResponse(res, '')
     })
   })
   http.listen(0, '127.0.0.1')
