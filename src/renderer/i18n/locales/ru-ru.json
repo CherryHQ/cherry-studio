@@ -5592,6 +5592,7 @@
   "settings.general.image_upload": "Загрузка изображений",
   "settings.general.interface_language": "Язык интерфейса",
   "settings.general.label": "Общие настройки",
+  "settings.general.remember_settings_page": "Запоминать последнюю открытую страницу настроек",
   "settings.general.restore.button": "Восстановление",
   "settings.general.retry.enabled": "Включить повторные попытки",
   "settings.general.sections.agent": "Поведение агента",

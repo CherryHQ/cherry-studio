@@ -5520,6 +5520,7 @@
   "settings.general.image_upload": "Görsel Yükleme",
   "settings.general.interface_language": "Arayüz dili",
   "settings.general.label": "Genel Ayarlar",
+  "settings.general.remember_settings_page": "Son açılan ayarlar sayfasını hatırla",
   "settings.general.restore.button": "Geri Yükle",
   "settings.general.retry.enabled": "Yeniden denemeyi etkinleştir",
   "settings.general.sections.agent": "Ajan davranışı",

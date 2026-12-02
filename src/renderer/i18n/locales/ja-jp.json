@@ -5520,6 +5520,7 @@
   "settings.general.image_upload": "画像アップロード",
   "settings.general.interface_language": "表示言語",
   "settings.general.label": "一般設定",
+  "settings.general.remember_settings_page": "最後に開いた設定ページを記憶する",
   "settings.general.restore.button": "復元",
   "settings.general.retry.enabled": "再試行を有効にする",
   "settings.general.sections.agent": "エージェントの動作",

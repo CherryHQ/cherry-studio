@@ -5520,6 +5520,7 @@
   "settings.general.image_upload": "이미지 업로드",
   "settings.general.interface_language": "인터페이스 언어",
   "settings.general.label": "일반 설정",
+  "settings.general.remember_settings_page": "마지막으로 연 설정 페이지 기억",
   "settings.general.restore.button": "복원",
   "settings.general.retry.enabled": "재시도 활성화",
   "settings.general.sections.agent": "에이전트 동작",

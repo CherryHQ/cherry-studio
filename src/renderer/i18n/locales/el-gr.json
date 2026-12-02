@@ -5520,6 +5520,7 @@
   "settings.general.image_upload": "Φόρτωση εικόνων",
   "settings.general.interface_language": "Γλώσσα περιβάλλοντος",
   "settings.general.label": "Γενικές ρυθμίσεις",
+  "settings.general.remember_settings_page": "Απομνημόνευση της τελευταίας ανοιχτής σελίδας ρυθμίσεων",
   "settings.general.restore.button": "Αποκατάσταση",
   "settings.general.retry.enabled": "Ενεργοποίηση επανάληψης",
   "settings.general.sections.agent": "Συμπεριφορά πράκτορα",

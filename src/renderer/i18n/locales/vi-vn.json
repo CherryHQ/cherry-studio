@@ -5520,6 +5520,7 @@
   "settings.general.image_upload": "Tải lên hình ảnh",
   "settings.general.interface_language": "Ngôn ngữ giao diện",
   "settings.general.label": "Cài đặt chung",
+  "settings.general.remember_settings_page": "Ghi nhớ trang cài đặt mở gần nhất",
   "settings.general.restore.button": "Khôi phục",
   "settings.general.retry.enabled": "Bật thử lại",
   "settings.general.sections.agent": "Hành vi của tác nhân",

@@ -66,10 +66,10 @@ describe('openRoute', () => {
 })
 
 describe('openSettingsTab', () => {
-  it('opens personal information by default', () => {
+  it('opens the settings index when no section is specified', () => {
     openSettingsTab()
 
-    expect(ipcRequestMock).toHaveBeenCalledWith('navigation.open_route_in_main', { path: '/settings/profile' })
+    expect(ipcRequestMock).toHaveBeenCalledWith('navigation.open_route_in_main', { path: '/settings' })
   })
 
   it('delegates the normalized settings path to the main-route event with query preserved', () => {

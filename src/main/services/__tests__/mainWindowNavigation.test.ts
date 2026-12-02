@@ -144,6 +144,16 @@ describe('mainWindowNavigation', () => {
   })
 
   describe('openSettingsInMainWindow', () => {
+    it('opens the settings index for a request without a section', () => {
+      openSettingsInMainWindow()
+
+      expect(mainWindowServiceMock.showMainWindow).toHaveBeenCalledWith({
+        kind: 'navigation',
+        to: '/settings',
+        requestId: expect.any(Number)
+      })
+    })
+
     it('normalizes and delegates a valid settings path', () => {
       openSettingsInMainWindow('/settings/provider?id=openai')
 

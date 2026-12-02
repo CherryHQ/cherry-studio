@@ -5520,6 +5520,7 @@
   "settings.general.image_upload": "Carregar imagem",
   "settings.general.interface_language": "Idioma da interface",
   "settings.general.label": "Configurações gerais",
+  "settings.general.remember_settings_page": "Memorizar a última página de definições aberta",
   "settings.general.restore.button": "Restaurar",
   "settings.general.retry.enabled": "Ativar novas tentativas",
   "settings.general.sections.agent": "Comportamento do agente",
