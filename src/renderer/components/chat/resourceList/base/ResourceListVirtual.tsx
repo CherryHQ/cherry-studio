@@ -14,7 +14,6 @@ import {
 import { cn } from '@renderer/utils/style'
 
 import {
-  getResourceListOptionDomId,
   type ResourceListContextValue,
   type ResourceListGroup,
   type ResourceListItemBase,
@@ -22,6 +21,7 @@ import {
   useResourceList,
   useResourceListActions,
   useResourceListControlsState,
+  useResourceListItemAccessors,
   useResourceListMeta,
   useResourceListSourceItems,
   useResourceListUiStore,
@@ -262,6 +262,7 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
   virtualRows: ResourceListVirtualRow<T>[]
 }) {
   const actions = useResourceListActions()
+  const { getOptionDomId } = useResourceListItemAccessors<T>()
   const store = useResourceListUiStore()
   const virtualItems = useMemo(() => getVirtualItems(groups), [groups])
 
@@ -282,7 +283,7 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
     const activeId = getActiveItemId()
     const scrollElement = listboxRef.current
     if (activeId) {
-      scrollElement?.setAttribute('aria-activedescendant', getResourceListOptionDomId(activeId))
+      scrollElement?.setAttribute('aria-activedescendant', getOptionDomId(activeId))
     } else {
       scrollElement?.removeAttribute('aria-activedescendant')
     }
@@ -290,7 +291,7 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
     if (store.getListboxSnapshot().activeId !== activeId) {
       actions.setActiveItem(activeId)
     }
-  }, [actions, getActiveItemId, listboxRef, store])
+  }, [actions, getActiveItemId, getOptionDomId, listboxRef, store])
 
   useLayoutEffect(() => {
     syncActiveDescendant()
