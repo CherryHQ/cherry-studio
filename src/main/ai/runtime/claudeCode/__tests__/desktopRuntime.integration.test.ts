@@ -1259,6 +1259,8 @@ it.each(['unmappable child', 'root compaction'] as const)(
       usage: {
         input_tokens: 1,
         output_tokens: 1,
+        output_tokens_details: { thinking_tokens: 0 },
+        fallback_credit: null,
         cache_creation_input_tokens: 0,
         cache_read_input_tokens: 0,
         cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
@@ -1332,6 +1334,8 @@ it.each(['current-answer', 'history-only', 'user-only'])(
         usage: {
           input_tokens: 1,
           output_tokens: 1,
+          output_tokens_details: { thinking_tokens: 0 },
+          fallback_credit: null,
           cache_creation_input_tokens: 0,
           cache_read_input_tokens: 0,
           cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
@@ -1487,6 +1491,8 @@ it.each([
       usage: {
         input_tokens: 1,
         output_tokens: 0,
+        output_tokens_details: { thinking_tokens: 0 },
+        fallback_credit: null,
         cache_creation_input_tokens: 0,
         cache_read_input_tokens: 0,
         cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
