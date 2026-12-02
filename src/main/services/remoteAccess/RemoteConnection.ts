@@ -68,6 +68,7 @@ export class RemoteConnection {
         protocolVersion: channel.protocolVersion,
         agentFailureVersion: 1,
         agentMessageSummariesVersion: 1,
+        agentInteractionFormsVersion: 1,
         agentUploadsVersion: 1,
         agentUploadChecksum: 'sha256' as const,
         agentSessionModelSelection: true,

@@ -79,17 +79,6 @@ const loadNotionDependencies = () => {
   return notionDependenciesPromise
 }
 
-/** Block conversion runs before executeNotionExport's own catch, so it needs the same failure face. */
-const runNotionExport = async (build: () => Promise<boolean>): Promise<boolean> => {
-  try {
-    return await build()
-  } catch (error) {
-    logger.error('Notion export failed:', error as Error)
-    toast.error(i18n.t('message.error.notion.export'))
-    return false
-  }
-}
-
 // Single export-in-progress mutex shared by every exporter below
 // (markdown / Notion / Yuque / Obsidian / Joplin / Siyuan): a second export
 // started while one is still running is rejected with a warning toast. This
@@ -258,21 +247,23 @@ const getRoleText = async (
   }
 }
 
+const CITATION_LINE_RE = /^\[(\d+)\]\s*(.+)/
+
 /**
  * 标准化引用内容为Markdown脚注格式
  * @param citations 引用列表
  * @returns Markdown脚注格式的引用内容
  */
-const formatCitationsAsFootnotes = (citations: string): string => {
+const formatCitationsAsFootnotes = (citations: string, formatLabel: (num: string) => string = (num) => num): string => {
   if (!citations.trim()) return ''
 
   // 将引用列表转换为脚注格式
   const lines = citations.split('\n\n')
   const footnotes = lines.map((line) => {
-    const match = line.match(/^\[(\d+)\]\s*(.+)/)
+    const match = line.match(CITATION_LINE_RE)
     if (match) {
       const [, num, content] = match
-      return `[^${num}]: ${content}`
+      return `[^${formatLabel(num)}]: ${content}`
     }
     return line
   })
@@ -286,7 +277,8 @@ const createBaseMarkdown = async (
   excludeCitations: boolean = false,
   normalizeCitations: boolean = true,
   rawContentOverride?: string,
-  attributeModel: boolean = false
+  attributeModel: boolean = false,
+  footnotePrefix?: string
 ): Promise<{ titleSection: string; reasoningSection: string; contentSection: string; citation: string }> => {
   const forceDollarMathInMarkdown = await preferenceService.get('data.export.markdown.force_dollar_math')
   const author = 'messageSnapshot' in message ? message.messageSnapshot : undefined
@@ -347,8 +339,17 @@ const createBaseMarkdown = async (
   if (excludeCitations) {
     processedContent = processCitations(processedContent, 'remove')
   } else if (normalizeCitations) {
-    processedContent = processCitations(processedContent, 'normalize')
-    citation = formatCitationsAsFootnotes(citation)
+    let formatLabel: ((num: string) => string) | undefined
+    if (footnotePrefix && citation.trim()) {
+      const defined = new Set<string>()
+      for (const line of citation.split('\n\n')) {
+        const match = line.match(CITATION_LINE_RE)
+        if (match) defined.add(match[1])
+      }
+      formatLabel = (num) => (defined.has(num) ? `${footnotePrefix}-${num}` : num)
+    }
+    processedContent = processCitations(processedContent, 'normalize', formatLabel)
+    citation = formatCitationsAsFootnotes(citation, formatLabel)
   }
 
   return { titleSection, reasoningSection, contentSection: processedContent, citation }
@@ -386,49 +387,45 @@ export async function getMessageTitle(message: ExportableMessage, length = 30): 
   return title
 }
 
-export const messageToMarkdown = async (
+const convertMessageToMarkdown = async (
   message: ExportableMessage,
+  exportReasoning?: boolean,
   excludeCitations?: boolean,
   rawContentOverride?: string,
-  attributeModel?: boolean
+  attributeModel?: boolean,
+  footnotePrefix?: string
 ): Promise<string> => {
   const { excludeCitationsInExport, standardizeCitationsInExport } = await preferenceService.getMultiple({
     excludeCitationsInExport: 'data.export.markdown.exclude_citations',
     standardizeCitationsInExport: 'data.export.markdown.standardize_citations'
   })
-  const shouldExcludeCitations = excludeCitations ?? excludeCitationsInExport
-  const { titleSection, contentSection, citation } = await createBaseMarkdown(
+  const { titleSection, reasoningSection, contentSection, citation } = await createBaseMarkdown(
     message,
-    false,
-    shouldExcludeCitations,
+    exportReasoning,
+    excludeCitations ?? excludeCitationsInExport,
     standardizeCitationsInExport,
     rawContentOverride,
-    attributeModel
+    attributeModel,
+    footnotePrefix
   )
-  return [titleSection, '', contentSection, citation].join('\n')
+  return exportReasoning
+    ? [titleSection, '', reasoningSection, contentSection, citation].join('\n')
+    : [titleSection, '', contentSection, citation].join('\n')
 }
+
+export const messageToMarkdown = async (
+  message: ExportableMessage,
+  excludeCitations?: boolean,
+  rawContentOverride?: string,
+  attributeModel?: boolean
+): Promise<string> => convertMessageToMarkdown(message, false, excludeCitations, rawContentOverride, attributeModel)
 
 export const messageToMarkdownWithReasoning = async (
   message: ExportableMessage,
   excludeCitations?: boolean,
   rawContentOverride?: string,
   attributeModel?: boolean
-): Promise<string> => {
-  const { excludeCitationsInExport, standardizeCitationsInExport } = await preferenceService.getMultiple({
-    excludeCitationsInExport: 'data.export.markdown.exclude_citations',
-    standardizeCitationsInExport: 'data.export.markdown.standardize_citations'
-  })
-  const shouldExcludeCitations = excludeCitations ?? excludeCitationsInExport
-  const { titleSection, reasoningSection, contentSection, citation } = await createBaseMarkdown(
-    message,
-    true,
-    shouldExcludeCitations,
-    standardizeCitationsInExport,
-    rawContentOverride,
-    attributeModel
-  )
-  return [titleSection, '', reasoningSection, contentSection, citation].join('\n')
-}
+): Promise<string> => convertMessageToMarkdown(message, true, excludeCitations, rawContentOverride, attributeModel)
 
 export const messagesToMarkdown = async (
   messages: ExportableMessage[],
@@ -437,10 +434,16 @@ export const messagesToMarkdown = async (
   rawContentOverrides?: Map<string, string>,
   attributeModel?: boolean
 ): Promise<string> => {
-  const converter = exportReasoning ? messageToMarkdownWithReasoning : messageToMarkdown
   const markdowns = await Promise.all(
-    messages.map((message) =>
-      converter(message, excludeCitations, rawContentOverrides?.get(message.id), attributeModel)
+    messages.map((message, index) =>
+      convertMessageToMarkdown(
+        message,
+        exportReasoning,
+        excludeCitations,
+        rawContentOverrides?.get(message.id),
+        attributeModel,
+        messages.length > 1 ? String(index + 1) : undefined
+      )
     )
   )
   return markdowns.join('\n---\n')
@@ -991,35 +994,35 @@ const convertThinkingBlocksFor = async (message: ExportableMessage, reasoningEna
   return convertThinkingToNotionBlocks(thinkingContent)
 }
 
-const executeNotionExport = async (title: string, allBlocks: any[]): Promise<boolean> => {
+const executeNotionExport = async (title: string, buildBlocks: () => Promise<any[]>): Promise<boolean> => {
   if (getExportState()) {
     toast.warning(i18n.t('message.warn.export.exporting'))
     return false
   }
 
-  const { notionDatabaseID, notionApiKey, notionPageNameKey } = await preferenceService.getMultiple({
-    notionDatabaseID: 'data.integration.notion.database_id',
-    notionPageNameKey: 'data.integration.notion.page_name_key',
-    notionApiKey: 'data.integration.notion.api_key'
-  })
-  if (!notionApiKey || !notionDatabaseID) {
-    toast.error(i18n.t('message.error.notion.no_api_key'))
-    return false
-  }
-
-  if (allBlocks.length === 0) {
-    toast.error(i18n.t('message.error.notion.export'))
-    return false
-  }
-
   setExportingState(true)
-
-  // 限制标题长度
-  if (title.length > 32) {
-    title = title.slice(0, 29) + '...'
-  }
-
   try {
+    const allBlocks = await buildBlocks()
+    const { notionDatabaseID, notionApiKey, notionPageNameKey } = await preferenceService.getMultiple({
+      notionDatabaseID: 'data.integration.notion.database_id',
+      notionPageNameKey: 'data.integration.notion.page_name_key',
+      notionApiKey: 'data.integration.notion.api_key'
+    })
+    if (!notionApiKey || !notionDatabaseID) {
+      toast.error(i18n.t('message.error.notion.no_api_key'))
+      return false
+    }
+
+    if (allBlocks.length === 0) {
+      toast.error(i18n.t('message.error.notion.export'))
+      return false
+    }
+
+    // 限制标题长度
+    if (title.length > 32) {
+      title = title.slice(0, 29) + '...'
+    }
+
     const { Client, appendBlocks } = await loadNotionDependencies()
     const notion = new Client({ auth: notionApiKey })
 
@@ -1061,10 +1064,8 @@ const executeNotionExport = async (title: string, allBlocks: any[]): Promise<boo
 
     toast.success(i18n.t('message.success.notion.export'))
     return true
-  } catch (error: any) {
-    // 清理可能存在的loading消息
-
-    logger.error('Notion export failed:', error)
+  } catch (error) {
+    logger.error('Notion export failed:', error as Error)
     toast.error(i18n.t('message.error.notion.export'))
     return false
   } finally {
@@ -1077,7 +1078,7 @@ export const exportMessageToNotion = async (
   content: string,
   message?: ExportableMessage
 ): Promise<boolean> =>
-  runNotionExport(async () => {
+  executeNotionExport(title, async () => {
     const notionExportReasoning = await preferenceService.get('data.integration.notion.export_reasoning')
 
     const notionBlocks = await convertMarkdownToNotionBlocks(content)
@@ -1096,11 +1097,11 @@ export const exportMessageToNotion = async (
       }
     }
 
-    return executeNotionExport(title, notionBlocks)
+    return notionBlocks
   })
 
 export const exportMessagesToNotion = async (title: string, messages: ExportableMessage[]): Promise<boolean> =>
-  runNotionExport(async () => {
+  executeNotionExport(title, async () => {
     const { notionExportReasoning, excludeCitationsInExport } = await preferenceService.getMultiple({
       notionExportReasoning: 'data.integration.notion.export_reasoning',
       excludeCitationsInExport: 'data.export.markdown.exclude_citations'
@@ -1126,9 +1127,7 @@ export const exportMessagesToNotion = async (title: string, messages: Exportable
     }
 
     const messageBlocksList = await Promise.all(messages.map(convertMessage))
-    const allBlocks: any[] = [...titleBlocks, ...messageBlocksList.flat()]
-
-    return executeNotionExport(title, allBlocks)
+    return [...titleBlocks, ...messageBlocksList.flat()]
   })
 
 export const exportTopicToNotion = async (topic: Topic): Promise<boolean> => {

@@ -52,21 +52,62 @@ with write access, politely ask the contributor to use one of the public templat
 offer to help them file it there — their report is welcome, just not under this template. Do not
 quietly switch templates while keeping the Engineering Task labels or issue type.
 
-### Step 2: Read the Selected Template
+### Step 2: Search for Existing Reports
+
+The public templates ask the reporter to confirm they searched pinned, open, and closed issues and discussions. That checkbox is a claim made in the user's name, so search before collecting information, for every template:
+
+```bash
+repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
+gh api graphql -F owner="${repo%/*}" -F name="${repo#*/}" -f query='
+  query($owner: String!, $name: String!) {
+    repository(owner: $owner, name: $name) {
+      pinnedIssues(first: 10) { nodes { issue { number title url } } }
+    }
+  }'
+gh issue list --state all --search "<keywords>" --limit 10 --json number,title,state,stateReason,url
+gh discussion list --state all --search "<keywords>" --limit 10 --json number,title,closed,url
+```
+
+The search is done once 3–5 keyword sets, drawn from the symptom or the request and the affected feature, have each been run and their results read. All words in one query must match, so split a query that finds nothing into single terms before concluding there is no match.
+
+When a result covers the same thing:
+- **Open issue or discussion**: show it to the user and recommend a comment there that adds only what it lacks. File only if the user decides the new report is distinct, and link the existing one in the body.
+- **Closed issue**: its `stateReason` decides how the new issue reads. `COMPLETED` means it was fixed, so a recurrence is a regression: reference it and give the version where the problem returned. `NOT_PLANNED` means the direction was declined: tell the user, and file only if they have a new argument, which the body must address.
+
+Tick each template checklist item only after doing what it states. Leave any you could not verify unticked and name them in the Step 5 preview.
+
+### Step 3: Read the Selected Template
 
 1. Read the corresponding template file from `.github/ISSUE_TEMPLATE/` directory.
 2. Identify required fields (`validations.required: true`), title prefix (`title`), labels (`labels`, if present), and issue type (`type`, if present).
 
 For Engineering Task, read [references/engineering-task.md](references/engineering-task.md) instead — it lives outside `.github/ISSUE_TEMPLATE/` on purpose and carries its own title prefix, labels, issue type, and body structure.
 
-### Step 3: Collect Information
+### Step 4: Collect Information
 
 Based on the selected template, ask the user for required information only. Follow the template's required fields and option constraints (for example, Platform and Priority choices).
 
-### Step 4: Build and Preview Issue Content
+A bug or request visible in the UI needs evidence a reader believes at a glance. Decide on it yourself rather than asking the user: use screenshots or recordings the user supplied; otherwise reproduce it in a dev instance and follow [UI capture](../verification/references/ui-capture.md). When it cannot be reproduced locally (it needs credentials, another platform, or the user's data), describe it in text instead. For a capture:
+- Reach the problem in the fewest steps, in the scene where it stands out most: a gap missing under a button with a strong border reads at once, under a pale card it barely does. Adjust the scene (window size, data) rather than open more UI.
+- Frame the region where the problem shows, plus whatever it is measured against (both edges of a missing gap), not the whole window.
+- Record only a problem seen in motion: an animation, flicker, timing, or the order in which things happen. A state that steps end in is a still, however many steps reach it: capture that end state with what proves it in frame, such as the scrollbar thumb at the end of its track.
+- When the problem is not visible on screen (keyboard focus without a focus ring, the keys pressed), mark it with an annotation and say in the body that it was added for the capture.
+- Look at each capture at about 900 px wide, the width an issue body shows it, and recapture when the problem does not show at a glance.
 
-Create a temp file and write the issue content:
-- Use `issue_body_file="$(mktemp /tmp/gh-issue-body-XXXXXX).md"`
+With files to attach, follow the `gh-attach` skill from Step 5 on.
+
+### Step 5: Build and Preview Issue Content
+
+Write the issue body to a unique temp file. Keep the `X`s at the end of the template: macOS `mktemp` leaves them unfilled when a suffix such as `.md` follows.
+
+```bash
+issue_body_file="$(mktemp /tmp/gh-issue-body-XXXXXX)"
+cat > "$issue_body_file" <<'EOF'
+...issue body built from selected template...
+EOF
+```
+
+Build it from the selected template:
 - Use the exact title prefix from the selected template.
 - Fill content following the template body structure and section order.
 - Apply labels exactly as defined by the template.
@@ -74,22 +115,11 @@ Create a temp file and write the issue content:
 - If template has no labels, do not add custom labels.
 - Apply the issue type exactly as defined by the template's `type` field.
 
-Preview the temp file content. **Show the file path** (e.g., `/tmp/gh-issue-body-XXXXXX.md`) and ask for confirmation before creating. **Skip this step if the user explicitly indicates no preview/confirmation is needed** (for example, automation workflows).
+Preview the temp file content. **Show the file path** (e.g., `/tmp/gh-issue-body-XXXXXX`) and ask for confirmation before creating. **Skip this step if the user explicitly indicates no preview/confirmation is needed** (for example, automation workflows).
 
-### Step 5: Create Issue
+### Step 6: Create Issue
 
-Use `gh issue create` command to create the issue.
-
-Use a unique temp file for the body:
-
-```bash
-issue_body_file="$(mktemp /tmp/gh-issue-body-XXXXXX).md"
-cat > "$issue_body_file" <<'EOF'
-...issue body built from selected template...
-EOF
-```
-
-Create the issue using values from the selected template:
+Create the issue with `gh issue create`, using values from the selected template:
 
 ```bash
 gh issue create --title "<title_with_template_prefix>" --body-file "$issue_body_file"
@@ -135,4 +165,3 @@ rm -f "$issue_body_file"
 - Treat template files as the only source of truth. Do not hardcode title prefixes, labels, or issue types in this skill.
 - Title must be clear and concise, avoid vague terms like "a suggestion" or "stuck".
 - Provide as much detail as possible to help developers understand and resolve the issue.
-- If user doesn't specify a template type, ask them to choose one first.

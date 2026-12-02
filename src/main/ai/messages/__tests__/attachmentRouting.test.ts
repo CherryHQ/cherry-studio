@@ -11,7 +11,7 @@ vi.mock('../attachmentWorkerClient', async () => {
 import type { UIMessage } from 'ai'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { NativeFileSupport } from '@main/ai/messages/nativeFileSupport'
+import type { NativeFileSupport } from '@main/ai/runtime/aiSdk/params/nativeFileSupport'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 vi.mock('@logger', () => ({
@@ -37,7 +37,7 @@ vi.mock('../attachmentTextExtraction', () => ({
   noExtractableTextNote: (name: string) => `No text in ${name}`
 }))
 
-import { collectFileAttachments, prepareChatMessages, prepareChatMessagesForEstimate } from '../attachmentRouting'
+import { collectFileAttachments, prepareChatMessages } from '../attachmentRouting'
 
 const NONE: NativeFileSupport = { image: false, pdf: false, audio: false, video: false }
 const ALL: NativeFileSupport = { image: true, pdf: true, audio: true, video: true }
@@ -97,37 +97,6 @@ const textOf = (parts: UIMessage['parts']) =>
   parts.filter((p): p is { type: 'text'; text: string } => p.type === 'text').map((p) => p.text)
 
 afterEach(() => vi.clearAllMocks())
-
-describe('prepareChatMessagesForEstimate', () => {
-  it('returns the same capped text as dispatch for stored text attachments', async () => {
-    const messages = [userMessage([fileWithEntry('e1', 'notes.txt', 'text/plain')])]
-    getByIdMock.mockResolvedValue({ ext: 'txt' })
-    extractMock.mockResolvedValue('long attachment body '.repeat(800))
-    const context = {
-      attachments: collectFileAttachments(messages),
-      nativeSupport: NONE,
-      isToolCapable: true,
-      budget: { tokens: 2_000 }
-    }
-
-    const preview = await prepareChatMessagesForEstimate(messages, context)
-    expect(preview).toEqual(await prepareChatMessages(messages, context))
-    expect(textOf(preview![0].parts).join('')).toContain('long attachment body '.repeat(30))
-  })
-
-  it('returns an unknown estimate for an attachment that needs OCR', async () => {
-    const messages = [userMessage([fileWithEntry('e1', 'image.png', 'image/png')])]
-    getByIdMock.mockResolvedValue({ ext: 'png' })
-    expect(
-      await prepareChatMessagesForEstimate(messages, {
-        attachments: collectFileAttachments(messages),
-        nativeSupport: NONE,
-        isToolCapable: false
-      })
-    ).toBeNull()
-    expect(ocrMock).not.toHaveBeenCalled()
-  })
-})
 
 describe('prepareChatMessages — routing', () => {
   it('keeps a native image inline (no extraction)', async () => {
@@ -240,7 +209,7 @@ describe('prepareChatMessages — routing', () => {
 
   it('inlines XML text with an unrecognized extension', async () => {
     getByIdMock.mockResolvedValueOnce({ ext: 'lrmx' })
-    const text = '<XingMing>张三</XingMing>'
+    const text = '  <XingMing>张三</XingMing>\r\n'
     extractMock.mockResolvedValueOnce(text)
     const [out] = await run([fileWithEntry('e1', 'a.lrmx', 'application/octet-stream')], NONE)
     expect(textOf(out.parts)).toEqual([`Attached file "a.lrmx":\n${text}`])
@@ -251,6 +220,13 @@ describe('prepareChatMessages — routing', () => {
     extractMock.mockResolvedValueOnce('license body')
     const [out] = await run([fileWithEntry('e1', 'LICENSE', 'application/octet-stream')], NONE)
     expect(textOf(out.parts)[0]).toContain('license body')
+  })
+
+  it('uses the empty-text note for an attachment containing only whitespace', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: 'txt' })
+    extractMock.mockResolvedValueOnce(' \t\r\n')
+    const [out] = await run([fileWithEntry('e1', 'blank.txt', 'text/plain')], NONE)
+    expect(textOf(out.parts)).toEqual(['Attached file "blank.txt":\nNo text in blank.txt'])
   })
 
   it('keeps a native PDF inline, extracts text for a non-native one', async () => {
