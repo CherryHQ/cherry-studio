@@ -6,13 +6,8 @@ import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import {
-  callKeyOf,
-  createFakeHarness,
-  createScriptedHost,
-  install,
-  type GateHandlers
-} from '@cherrystudio/agent-behavior'
+import { callKeyOf, install, type GateHandlers } from '@cherrystudio/agent-behavior'
+import { createFakeHarness, createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import type { JsonValue } from '@cherrystudio/agent-runtime'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
