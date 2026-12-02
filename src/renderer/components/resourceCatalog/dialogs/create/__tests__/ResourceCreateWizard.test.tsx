@@ -33,6 +33,7 @@ const autoConfigure = vi.hoisted(() => ({
 
 const modelHook = vi.hoisted(() => ({
   defaultModel: undefined as Model | undefined,
+  extraModels: [] as Model[],
   defaultProvider: { id: 'provider', name: 'Provider', isEnabled: true } as Provider | undefined,
   agentModelFilter: vi.fn<(agentType: AgentType | undefined, model: Model, provider?: Provider) => boolean>(() => true),
   unavailableModelIds: new Set<string>()
@@ -61,7 +62,9 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@renderer/hooks/useModel', () => ({
   useDefaultModel: () => ({ defaultModel: modelHook.defaultModel, isDefaultModelLoading: false }),
-  useModels: () => ({ models: modelHook.defaultModel?.isEnabled ? [modelHook.defaultModel] : [] }),
+  useModels: () => ({
+    models: [...modelHook.extraModels, ...(modelHook.defaultModel?.isEnabled ? [modelHook.defaultModel] : [])]
+  }),
   useModelById: (id: string | null) => ({ model: id === 'provider::model' ? { name: 'Picked model' } : undefined })
 }))
 
@@ -441,6 +444,7 @@ function expectDefaults(kind: ResourceCreateWizardKind, name = '') {
 
 afterEach(() => {
   cleanup()
+  modelHook.extraModels = []
   onSubmitSpy.mockReset()
   modelHook.defaultModel = undefined
   modelHook.defaultProvider = { id: 'provider', name: 'Provider', isEnabled: true } as Provider
@@ -637,6 +641,19 @@ describe('ResourceCreateWizard', () => {
     )
 
     expect(await screen.findByTestId('model-id')).toHaveTextContent('provider::default')
+  })
+
+  it('waits for the requested model to become selectable instead of substituting the global default', async () => {
+    modelHook.defaultModel = makeModel()
+    const local = makeModel('provider::local')
+    const wizard = () => (
+      <ResourceCreateWizard kind="agent" open initialModelId={local.id} onOpenChange={vi.fn()} onSubmit={vi.fn()} />
+    )
+    const view = render(wizard())
+    expect(await screen.findByTestId('model-id')).toHaveTextContent('empty')
+    modelHook.extraModels = [local]
+    view.rerender(wizard())
+    await waitFor(() => expect(screen.getByTestId('model-id')).toHaveTextContent(local.id))
   })
 
   it('does not prefill a disabled default model', async () => {

@@ -1,16 +1,20 @@
+import { useNavigate } from '@tanstack/react-router'
 import { Boxes, Download, MessageSquareText, RefreshCw, ScanText, Mic, Volume2, Trash2, X } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, HelpTooltip, Label, Switch } from '@cherrystudio/ui'
+import { dataApiService } from '@data/DataApiService'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/AgentCreateDialog'
 import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { cn } from '@renderer/utils/style'
+import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import {
   LOCAL_MODEL_CAPABILITIES,
   type LocalChatModelFit,
@@ -18,6 +22,7 @@ import {
   type LocalModelCapability,
   type LocalModelStatus
 } from '@shared/data/presets/localModel'
+import type { UniqueModelId } from '@shared/data/types/model'
 import type { OutputFor } from '@shared/ipc/types'
 
 const logger = loggerService.withContext('LocalModelsSection')
@@ -46,6 +51,7 @@ const FIT_BADGES = {
 } as const satisfies Record<LocalChatModelFit, { labelKey: string; className: string }>
 
 const CARD_NOTICE_KEYS = {
+  modelUnavailable: 'settings.dependencies.localModels.notice.modelUnavailable',
   downloadFailed: 'settings.dependencies.localModels.notice.downloadFailed',
   incompleteCache: 'settings.dependencies.localModels.notice.incompleteCache',
   missingRuntime: 'settings.dependencies.localModels.notice.missingRuntime',
@@ -102,10 +108,11 @@ const MODEL_CARDS = {
 /**
  * Settings-specific notice state layered over the shared local-model lifecycle.
  */
-function useLocalModelCard(id: LocalModelBundleId) {
+function useLocalModelCard(id: LocalModelBundleId, onCreateAgent?: (modelId: UniqueModelId) => void) {
   const localModel = useLocalModel(id)
   const [notice, setNotice] = useState<CardNotice | null>(null)
   const mountedRef = useRef(true)
+  const deploying = useRef(false)
 
   useEffect(() => {
     mountedRef.current = true
@@ -115,11 +122,30 @@ function useLocalModelCard(id: LocalModelBundleId) {
   }, [])
 
   const download = async () => {
+    if (deploying.current) return
+    deploying.current = true
     setNotice(null)
+    let checkingModel = false
     try {
-      await localModel.download()
+      const installed =
+        onCreateAgent &&
+        localModel.status === 'ready' &&
+        (await ipcApi.request('local_model.get_status', { id })).status === 'ready'
+      if (!installed && !(await localModel.download())) return
+      if (!onCreateAgent || !mountedRef.current) return
+      checkingModel = true
+      const modelId = localLlmUniqueModelId(id)
+      const [model, provider] = await Promise.all([
+        dataApiService.get(`/models/${modelId}`),
+        dataApiService.get(`/providers/${LOCAL_LLM_PROVIDER_ID}`)
+      ])
+      if (!mountedRef.current) return
+      if (model?.isEnabled && provider?.isEnabled) onCreateAgent(modelId)
+      else setNotice('modelUnavailable')
     } catch {
-      if (mountedRef.current) setNotice('downloadFailed')
+      if (mountedRef.current) setNotice(checkingModel ? 'modelUnavailable' : 'downloadFailed')
+    } finally {
+      deploying.current = false
     }
   }
 
@@ -153,15 +179,18 @@ function useLocalModelCard(id: LocalModelBundleId) {
 type ListedModel = OutputFor<'local_model.list'>['models'][number]
 
 interface ModelCardProps extends ListedModel {
+  onCreateAgent: (modelId: UniqueModelId) => void
   /** Lifted so the section can hide every card at once when the platform is unsupported. */
   onStatusChange: (id: LocalModelBundleId, status: LocalModelStatus) => void
 }
 
-const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange }) => {
+const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange, onCreateAgent }) => {
   const { t } = useTranslation()
-  const { status, percent, notice, download, cancel, remove } = useLocalModelCard(id)
+  const { status, percent, notice, download, cancel, remove } = useLocalModelCard(
+    id,
+    capability === 'llm' ? onCreateAgent : undefined
+  )
   const { icon, nameKey, sources } = MODEL_CARDS[id]
-
   useEffect(() => {
     onStatusChange(id, status)
   }, [id, status, onStatusChange])
@@ -266,7 +295,7 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange 
         </div>
       )}
 
-      {!ready && (
+      {(!ready || capability === 'llm') && (
         <div className="mt-auto pt-3">
           <div className="pt-3">
             {downloading ? (
@@ -276,8 +305,22 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange 
               </Button>
             ) : (
               <Button variant="outline" size="sm" className="h-7 w-full gap-1 text-xs" onClick={() => void download()}>
-                {retrying ? <RefreshCw className="size-3.5" /> : <Download className="size-3.5" />}
-                {t(retrying ? 'common.retry' : 'settings.dependencies.localModels.download')}
+                {ready ? (
+                  <MessageSquareText className="size-3.5" />
+                ) : retrying ? (
+                  <RefreshCw className="size-3.5" />
+                ) : (
+                  <Download className="size-3.5" />
+                )}
+                {t(
+                  capability === 'llm'
+                    ? ready
+                      ? 'settings.dependencies.localModels.use'
+                      : 'settings.dependencies.localModels.deployAgent'
+                    : retrying
+                      ? 'common.retry'
+                      : 'settings.dependencies.localModels.download'
+                )}
               </Button>
             )}
           </div>
@@ -294,6 +337,8 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange 
 const LocalModelsSection: FC = () => {
   const accelerationId = useId()
   const { t } = useTranslation()
+  const navigate = useNavigate()
+  const [agentModel, setAgentModel] = useState<UniqueModelId | null>(null)
   const [hardwareAccelerationEnabled, setHardwareAccelerationEnabled] = usePreference(
     'feature.local_model.hardware_acceleration.enabled'
   )
@@ -372,12 +417,29 @@ const LocalModelsSection: FC = () => {
               </h3>
               <div role="list" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {groupModels.map((model) => (
-                  <ModelCard key={model.id} {...model} onStatusChange={handleStatusChange} />
+                  <ModelCard
+                    key={model.id}
+                    {...model}
+                    onStatusChange={handleStatusChange}
+                    onCreateAgent={setAgentModel}
+                  />
                 ))}
               </div>
             </section>
           ))}
         </div>
+      )}
+      {agentModel && (
+        <AgentCreateDialog
+          open
+          initialModelId={agentModel}
+          onOpenChange={(open) => {
+            if (!open) setAgentModel(null)
+          }}
+          onStartConversation={async (agentId) => {
+            await navigate({ to: '/app/agents', search: { agentId } })
+          }}
+        />
       )}
     </div>
   )

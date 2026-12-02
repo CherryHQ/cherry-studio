@@ -1,3 +1,4 @@
+import type * as RouterModule from '@tanstack/react-router'
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
@@ -8,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
+import type * as DataApiModule from '@data/DataApiService'
 import {
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalModelBundleId,
@@ -17,6 +19,18 @@ import {
 import LocalModelsSection from '../LocalModelsSection'
 
 const mockRequest = vi.fn()
+const getModelOrProvider = vi.hoisted(() => vi.fn())
+vi.mock('@data/DataApiService', async (original) => ({
+  ...(await original<typeof DataApiModule>()),
+  dataApiService: { get: getModelOrProvider }
+}))
+vi.mock('@tanstack/react-router', async (original) => ({
+  ...(await original<typeof RouterModule>()),
+  useNavigate: () => vi.fn()
+}))
+vi.mock('@renderer/components/resourceCatalog/dialogs/AgentCreateDialog', () => ({
+  AgentCreateDialog: ({ initialModelId }: { initialModelId: string }) => <div role="dialog">{initialModelId}</div>
+}))
 
 vi.unmock('@data/hooks/useCache')
 
@@ -350,6 +364,26 @@ describe('LocalModelsSection', () => {
         screen.queryByRole('heading', { name: 'settings.dependencies.localModels.group.llm' })
       ).not.toBeInTheDocument()
     )
+  })
+
+  it.each([true, false])('opens the wizard for the selected model (already installed: %s)', async (installed) => {
+    const chat = 'qwen3.5-4b-q4_k_m'
+    const status = installed ? 'ready' : 'not_downloaded'
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { models: [{ id: chat, capability: 'llm' }] }
+      if (route === 'local_model.download') return { result: 'ready' }
+      return { status }
+    })
+    getModelOrProvider.mockResolvedValue({ isEnabled: true })
+    publishLocalModelStatus(chat, { status, percent: installed ? 100 : 0 })
+    render(<LocalModelsSection />)
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: installed ? 'settings.dependencies.localModels.use' : 'settings.dependencies.localModels.deployAgent'
+      })
+    )
+    expect(await screen.findByRole('dialog')).toHaveTextContent('local-llm::' + chat)
+    expect(mockRequest.mock.calls.filter(([route]) => route === 'local_model.download')).toHaveLength(installed ? 0 : 1)
   })
 
   it('labels a chat model with how its memory need fits this machine', async () => {

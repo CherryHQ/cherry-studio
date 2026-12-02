@@ -7,17 +7,19 @@ import {
 } from '@renderer/components/resourceCatalog/dialogs/create'
 import { useAgentMutations } from '@renderer/hooks/resourceCatalog'
 import { buildCreateAgentCommand } from '@shared/ai/agentCreateCommand'
+import type { UniqueModelId } from '@shared/data/types/model'
 
 const logger = loggerService.withContext('AgentCreateDialog')
 
 type AgentCreateDialogProps = {
   open: boolean
+  initialModelId?: UniqueModelId
   onOpenChange: (open: boolean) => void
   /** The result page's "Start conversation"; the Agent already exists when it runs. */
   onStartConversation: (agentId: string) => void | Promise<void>
 }
 
-export function AgentCreateDialog({ open, onOpenChange, onStartConversation }: AgentCreateDialogProps) {
+export function AgentCreateDialog({ open, onOpenChange, onStartConversation, initialModelId }: AgentCreateDialogProps) {
   const { createAgent, isCreatingAgent } = useAgentMutations()
 
   const handleSubmitCreate = useCallback(
@@ -36,6 +38,7 @@ export function AgentCreateDialog({ open, onOpenChange, onStartConversation }: A
   return (
     <ResourceCreateWizard
       kind="agent"
+      initialModelId={initialModelId}
       open={open}
       isSubmitting={isCreatingAgent}
       onOpenChange={onOpenChange}
