@@ -4,7 +4,6 @@ import { loggerService } from '@logger'
 import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/adapters/claudeCode/toolConditions'
 import { claudeRegistrySdkDescriptors } from '@shared/ai/claudecode/toolRegistry'
 import {
-  buildClaudeMcpToolName,
   type ClaudeToolDecision,
   type ClaudeToolDescriptor,
   type ClaudeToolPolicy,
@@ -30,6 +29,13 @@ function sanitizeDescription(value: string): string {
 }
 
 const logger = loggerService.withContext('ClaudeCodeAgentTools')
+
+// Claude Code keys an SDK MCP tool by its `mcpServers` record key (the `agent.mcps` entry, not the
+// display name) and replaces every character outside [A-Za-z0-9_-] with `_`.
+function buildClaudeMcpRuntimeToolName(serverKey: string, toolName: string): string {
+  const normalize = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, '_')
+  return `mcp__${normalize(serverKey)}__${normalize(toolName)}`
+}
 
 export function descriptorToTool(descriptor: ClaudeToolDescriptor, policy: ClaudeToolPolicy): Tool {
   const access = resolveClaudeToolAccess(descriptor, policy)
@@ -76,7 +82,7 @@ async function listMcpDescriptors(mcpIds: readonly string[]): Promise<{
         const sourceAccess = resolveMcpSourceToolAccess(server, tool)
         if (!sourceAccess.enabled) continue
         descriptors.push({
-          id: buildClaudeMcpToolName(server.name, tool.name),
+          id: buildClaudeMcpRuntimeToolName(id, tool.name),
           name: tool.name,
           description: sanitizeDescription(tool.description || ''),
           origin: 'mcp',
