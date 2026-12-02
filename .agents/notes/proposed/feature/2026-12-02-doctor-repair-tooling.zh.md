@@ -73,7 +73,7 @@ API 密钥值绝不进入账本、报告、`FINDINGS.md`、生成的 Crush 配�
 
 ### 应用打包
 
-`scripts/packaging/before-pack.js` 把构建产物与 Crush 资产复制到 `resources/doctor/`，`electron-builder.yml` 在 `extraResources` 中加入 `resources/doctor → doctor`。因此已打包的应用可以离线运行同一个 Doctor。在启动失败对话框或菜单中接入修复入口是后续工作；本 Spec 交付工具、在线入口与随包副本。
+`scripts/packaging/before-pack.js` 把构建产物与 Crush 资产复制到 `resources/doctor/`，`electron-builder.yml` 在 `extraResources` 中加入 `resources/doctor → doctor`。因此已打包的应用可以离线运行同一个 Doctor。启动发生致命失败时——由 Application 对话框处理的 `ServiceInitError`，或进入顶层 catch 的意外错误——错误对话框在退出与重启之外提供 **运行 Doctor**。选择后会在新的交互式终端中启动随包的 `bun doctor.mjs --user-data <当前用户数据> --executable <应用可执行文件> --locale <en|zh>`（macOS 使用 Terminal、Windows 新开控制台、Linux 探测终端模拟器），随后退出应用，因为 Doctor 需要 TTY 且必须在没有活动 SQLite 句柄的情况下运行。产物缺失时（例如未完成引导的开发检出）隐藏该按钮，顶层 catch 仅在 Electron 就绪后显示“退出/运行 Doctor”对话框。
 
 ## 备选方案
 
@@ -104,6 +104,7 @@ API 密钥值绝不进入账本、报告、`FINDINGS.md`、生成的 Crush 配�
 - AC12 — 成功修复后重启应用，确认其存活且无新的致命记录，打印含备份位置的报告，并且仅在用户回答清理提示后删除沙箱与临时文件，默认保留备份。(verification: Electron, owner: verification implementer)
 - AC13 — `pnpm --filter @cherrystudio/doctor build` 为每个受支持目标产出一个归档及 `checksums.txt`、`manifest.json`，且打包后的 Cherry Studio 含可离线运行的 `resources/doctor`。(verification: packaged artifact, owner: release/tooling implementer)
 - AC14 — 该包具备双语用户修复指南，且本 Agent Note 三件套通过文档门禁。(verification: docs gate, owner: documentation implementer)
+- AC15 — 致命启动失败时显示含 **运行 Doctor**（顶层 catch 仅退出）的对话框，在交互式终端中针对当前用户数据目录、携带应用可执行文件与语言启动随包 Doctor，随后退出应用；无法解析产物时不显示该操作。(verification: unit + packaged artifact, owner: startup launcher implementer)
 
 ## 风险
 

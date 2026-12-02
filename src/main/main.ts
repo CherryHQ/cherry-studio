@@ -17,6 +17,7 @@ import { app, protocol } from 'electron'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { MCP_APP_SCHEME_DECLARATION } from '@main/ai/mcp/mcpAppResource'
+import { showStartupFailureDialog } from '@main/core/application/doctorLauncher'
 import { serviceList } from '@main/core/application/serviceRegistry'
 // Preboot phase — order matters. See core/preboot/README.md.
 import { prepareBackupRestoreSession, runBackupRestoreGate } from '@main/core/preboot/backupRestoreGate'
@@ -101,7 +102,8 @@ const startApp = async () => {
 // Top-level safety net: bootstrap() handles known fatal errors internally
 // (ServiceInitError → dialog → exit/relaunch), so this catch only fires
 // for unexpected errors that escape the normal handling path.
-startApp().catch((error) => {
+startApp().catch(async (error) => {
   logger.error('Fatal startup error:', error)
+  await showStartupFailureDialog()
   application.forceExit(1)
 })

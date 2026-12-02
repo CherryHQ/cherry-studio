@@ -73,7 +73,7 @@ API key values never enter the ledger, report, `FINDINGS.md`, Crush configuratio
 
 ### App packaging
 
-`scripts/packaging/before-pack.js` copies the built package and Crush assets to `resources/doctor/`, and `electron-builder.yml` adds `resources/doctor → doctor` to `extraResources`. A packaged app can therefore run the same doctor offline. Wiring a repair entry into the boot-failure dialog or menu is a follow-up; this Spec delivers the tooling, its hosted entrypoints, and the packaged copy.
+`scripts/packaging/before-pack.js` copies the built package and Crush assets to `resources/doctor/`, and `electron-builder.yml` adds `resources/doctor → doctor` to `extraResources`. A packaged app can therefore run the same doctor offline. When startup fails fatally — a `ServiceInitError` handled by the Application dialog, or an unexpected error that reaches the top-level catch — the error dialog offers **Run Doctor** next to Exit and Restart. Choosing it launches the bundled `bun doctor.mjs --user-data <current user data> --executable <app executable> --locale <en|zh>` in a new interactive terminal (Terminal on macOS, a new console on Windows, a detected terminal emulator on Linux) and exits the app, because Doctor requires a TTY and must run without a live SQLite handle. The button is hidden when the payload is missing (for example an unbootstrapped development checkout), and the top-level catch shows an Exit/Run Doctor dialog only after Electron is ready.
 
 ## Alternatives considered
 
@@ -104,6 +104,7 @@ API key values never enter the ledger, report, `FINDINGS.md`, Crush configuratio
 - AC12 — A successful repair relaunches the app, confirms it stays alive without new fatal entries, prints a report with the backup location, and deletes sandbox and temporary files only after the user answers the cleanup prompt while retaining the backup by default. (verification: Electron, owner: verification implementer)
 - AC13 — `pnpm --filter @cherrystudio/doctor build` produces one archive per supported target with `checksums.txt` and `manifest.json`, and a packaged Cherry Studio contains `resources/doctor` that runs offline. (verification: packaged artifact, owner: release/tooling implementer)
 - AC14 — The package has a bilingual user-facing repair guide and the Agent Note triplet passes the documentation gates. (verification: docs gate, owner: documentation implementer)
+- AC15 — A fatal startup failure shows a dialog with **Run Doctor** beside Exit and Restart (Exit only in the top-level catch), launching the packaged Doctor in an interactive terminal against the current user data directory with the app executable and locale, then exiting; the action is absent when the payload cannot be resolved. (verification: unit + packaged artifact, owner: startup launcher implementer)
 
 ## Risks
 
