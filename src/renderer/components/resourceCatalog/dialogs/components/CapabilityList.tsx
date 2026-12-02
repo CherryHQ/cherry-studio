@@ -22,7 +22,7 @@ export type CapabilityItem = {
   description?: string | null
   icon?: ReactNode
   badge?: string
-  /** Always on and not switchable (builtin skills). */
+  /** Always on and not switchable. */
   locked?: boolean
   /** `false` when the item cannot be switched on (a globally inactive server); it can still be switched off. */
   pickable?: boolean

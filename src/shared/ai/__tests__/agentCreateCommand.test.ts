@@ -62,6 +62,13 @@ describe('buildCreateAgentCommand', () => {
     })
   })
 
+  it('forwards explicit skill opt-outs alongside the selected skills', () => {
+    expect(buildCreateAgentCommand({ ...values, disabledSkillIds: ['builtin-review'] })).toMatchObject({
+      skillIds: values.skillIds,
+      disabledSkillIds: ['builtin-review']
+    })
+  })
+
   it('sends switched-off tools and the advanced settings under the configuration keys the edit dialog saves', () => {
     const command = buildCreateAgentCommand({
       ...values,

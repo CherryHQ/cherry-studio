@@ -69,9 +69,9 @@ vi.mock('@renderer/hooks/useModel', () => ({
 vi.mock('@renderer/hooks/useSkills', () => ({
   useInstalledSkills: () => ({
     skills: [
-      { id: 'skill-builtin', name: 'Builtin skill', source: 'builtin' },
-      { id: 'skill-review', name: 'Review skill', source: 'local' },
-      { id: 'skill-unused', name: 'Unused skill', source: 'local' }
+      { id: 'skill-builtin', name: 'Builtin skill', source: 'builtin', isGlobalEnabled: true },
+      { id: 'skill-review', name: 'Review skill', source: 'local', isGlobalEnabled: true },
+      { id: 'skill-unused', name: 'Unused skill', source: 'local', isGlobalEnabled: true }
     ]
   }),
   useReconcileSkillsOnOpen: vi.fn()
@@ -177,6 +177,9 @@ vi.mock('../steps/CapabilityStep', () => ({
     <div data-testid="capability-step">
       <button type="button" onClick={() => form.setValue('skillIds', ['skill-review'])}>
         select skill
+      </button>
+      <button type="button" onClick={() => form.setValue('disabledSkillIds', ['skill-builtin'])}>
+        turn off builtin skill
       </button>
     </div>
   )
@@ -1730,6 +1733,28 @@ describe('ResourceCreateWizard result page', () => {
     await walkToLastStep(user)
     await user.click(screen.getByRole('button', { name: CREATE }))
   }
+
+  it('submits a builtin opt-out and shows only the selected skills on the result page', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn().mockResolvedValue('agent-1')
+    render(<ResultHost kind="agent" onSubmit={onSubmit} />)
+    await user.type(screen.getByRole('textbox', { name: 'draft description' }), 'Review my GitHub PRs')
+    await user.click(screen.getByRole('button', { name: 'fill basic' }))
+    await user.click(screen.getByRole('button', { name: MANUAL }))
+    await user.click(screen.getByRole('button', { name: NEXT }))
+    await user.click(screen.getByRole('button', { name: NEXT }))
+    await user.click(screen.getByRole('button', { name: 'turn off builtin skill' }))
+    await user.click(screen.getByRole('button', { name: 'select skill' }))
+    await walkToLastStep(user)
+    await user.click(screen.getByRole('button', { name: CREATE }))
+    expect(
+      await screen.findByRole('heading', { name: 'library.config.dialogs.create.result.agent_title' })
+    ).toBeVisible()
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ skillIds: ['skill-review'], disabledSkillIds: ['skill-builtin'] })
+    )
+    expect(summaryValue(SKILLS_ROW)).toHaveTextContent(/^Review skill$/)
+  })
 
   it('ends a manual create on the result page with what was configured', async () => {
     const user = userEvent.setup()

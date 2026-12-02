@@ -123,6 +123,8 @@ export const CreateAgentCommandSchema = AgentBaseSchema.extend({
    * Agent. Join rows are written in the same DB transaction as the Agent.
    */
   skillIds: AgentSkillIdSetSchema.optional(),
+  /** Explicit per-Agent opt-outs. Omitted skills continue to use their defaults. */
+  disabledSkillIds: AgentSkillIdSetSchema.optional(),
   /**
    * Create-only: channels owned by the new Agent, created in the same DB transaction.
    * QR-login channels are always created inactive.

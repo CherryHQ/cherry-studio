@@ -2,7 +2,7 @@ import { type AgentCreateSettings, buildAgentSettingsConfiguration } from '@shar
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentChannelDraft } from '@shared/data/api/schemas/agentChannels'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
-import type { AgentType } from '@shared/data/types/agent'
+import type { AgentType, InstalledSkill } from '@shared/data/types/agent'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { CreateAgentCommand } from '@shared/ipc/schemas/ai'
 
@@ -22,12 +22,26 @@ export type AgentCreateValues = {
   prompt: string
   knowledgeBaseIds: string[]
   skillIds: string[]
+  disabledSkillIds?: string[]
   mcpServerIds?: string[]
   /** Opt-out list of built-in tools (empty = all enabled). */
   disabledTools?: string[]
   agentSettings?: AgentCreateSettings
   /** Channels created with the Agent. */
   channels?: AgentChannelDraft[]
+}
+
+/** Resolve a new Agent's default-on builtin skills and its explicit selections. */
+export function getCreateAgentSkillIds(
+  skills: readonly InstalledSkill[],
+  { skillIds, disabledSkillIds }: Pick<AgentCreateValues, 'skillIds' | 'disabledSkillIds'>
+): string[] {
+  const ids = new Set(
+    skills.filter((skill) => skill.source === 'builtin' && skill.isGlobalEnabled).map((skill) => skill.id)
+  )
+  for (const id of skillIds) ids.add(id)
+  for (const id of disabledSkillIds ?? []) ids.delete(id)
+  return [...ids]
 }
 
 /** Map the shared create values to the Agent create command. */
@@ -46,6 +60,7 @@ export function buildCreateAgentCommand(values: AgentCreateValues): CreateAgentC
     instructions: values.prompt,
     ...(caps.knowledgeBases ? { knowledgeBaseIds: values.knowledgeBaseIds } : {}),
     ...(caps.skills ? { skillIds: values.skillIds } : {}),
+    ...(caps.skills && values.disabledSkillIds?.length ? { disabledSkillIds: values.disabledSkillIds } : {}),
     ...(caps.mcp && values.mcpServerIds?.length ? { mcps: values.mcpServerIds } : {}),
     ...(values.disabledTools?.length ? { disabledTools: values.disabledTools } : {}),
     ...(values.channels?.length ? { channels: values.channels } : {}),
