@@ -2,7 +2,8 @@ import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
 import { ProviderDoc, type Tx } from '@earendil-works/pi-durable'
 import { describe, expect, it } from 'vitest'
 
-import type { ChildSpec, ContractHarness, Key, Step } from '@cherrystudio/agent-behavior'
+import type { ChildSpec, Key, Step } from '@cherrystudio/agent-behavior'
+import type { ContractHarness } from '@cherrystudio/agent-behavior/testing'
 import type { ThreadId } from '@cherrystudio/agent-runtime'
 
 import { conversationId, threadId } from '../src/behavior/history'
