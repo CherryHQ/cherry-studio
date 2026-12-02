@@ -69,7 +69,7 @@ describe('useMessageLeafCapabilities', () => {
 
     await result.current.previewFile?.(pathTarget)
 
-    expect(mockPreview).toHaveBeenCalledWith('/tmp/a.txt', 'a.txt', FILE_TYPE.TEXT, '.txt')
+    expect(mockPreview).toHaveBeenCalledWith('/tmp/a.txt', 'a.txt', FILE_TYPE.TEXT, '.txt', undefined)
     expect(mockSafeOpen).not.toHaveBeenCalled()
   })
 
@@ -77,11 +77,18 @@ describe('useMessageLeafCapabilities', () => {
   it('asks Main to resolve an entry handle before previewing text', async () => {
     mockGetPhysicalPath.mockResolvedValue('/data/Application Support/notes.txt')
     const { result } = renderHook(() => useMessageLeafCapabilities({ partsByMessageId: {} }))
+    const opener = document.createElement('button')
 
-    await result.current.previewFile?.(entryTarget)
+    await result.current.previewFile?.(entryTarget, opener)
 
     expect(mockGetPhysicalPath).toHaveBeenCalledWith({ id: '019606a0-0000-7000-8000-000000000001' })
-    expect(mockPreview).toHaveBeenCalledWith('/data/Application Support/notes.txt', 'notes.txt', FILE_TYPE.TEXT, '.txt')
+    expect(mockPreview).toHaveBeenCalledWith(
+      '/data/Application Support/notes.txt',
+      'notes.txt',
+      FILE_TYPE.TEXT,
+      '.txt',
+      opener
+    )
   })
 
   it('falls back to opening the file when the entry has no resolvable path', async () => {

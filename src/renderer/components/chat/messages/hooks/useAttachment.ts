@@ -16,7 +16,7 @@ const logger = loggerService.withContext('FileAction')
 export function useAttachment() {
   const { t } = useTranslation()
   const preview = useCallback(
-    async (path: string, title: string, fileType: FileType, extension?: string) => {
+    async (path: string, title: string, fileType: FileType, extension?: string, opener?: HTMLElement) => {
       try {
         if (fileType === FILE_TYPE.TEXT) {
           const content = await window.api.fs.readText(path)
@@ -25,7 +25,7 @@ export function useAttachment() {
             ext = ext.replace('.', '')
           }
           const { default: TextFilePreviewPopup } = await import('@renderer/components/TextFilePreviewPopup')
-          void TextFilePreviewPopup.show(content, title, ext)
+          void TextFilePreviewPopup.show(content, title, ext, opener)
         } else {
           void ipcApi.request('system.shell.open_path', path)
         }

@@ -125,12 +125,12 @@ export function useMessageLeafCapabilities({
   const mcpServers = useMemo(() => mcpServersData?.items ?? [], [mcpServersData])
 
   const previewFile = useCallback<NonNullable<MessageListActions['previewFile']>>(
-    async (target) => {
+    async (target, opener) => {
       if (getFileTypeByExt(target.ext) === FILE_TYPE.TEXT) {
         // Main owns path resolution; the inline text preview reads the path it hands back.
         const path = await resolveHandlePath(target.handle)
         if (path) {
-          await preview(path, target.name, FILE_TYPE.TEXT, target.ext)
+          await preview(path, target.name, FILE_TYPE.TEXT, target.ext, opener)
           return
         }
       }
