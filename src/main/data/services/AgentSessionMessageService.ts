@@ -447,6 +447,35 @@ function replaceAgentSessionMessageFileRefsTx(
         toolOutputIds.push(blob.fileEntryId)
     }
   }
+  // Preserve pins for retained sidecar envelopes: a trimmed result whose
+  // provider metadata triggers sidecar archival stores its blob refs inside
+  // `agent_session_tool_output` while `data.parts` shows only a deferred ref.
+  // Rewrites from stored parts (e.g. late task updates) must keep those blobs
+  // pinned in the same tx, or cleanup could reap the only full copy.
+  try {
+    const sidecarRows = tx
+      .select({ output: sessionToolOutputsTable.output })
+      .from(sessionToolOutputsTable)
+      .where(eq(sessionToolOutputsTable.messageId, messageId))
+      .all()
+    for (const row of sidecarRows) {
+      const candidates: unknown[] = []
+      if (row.output && typeof row.output === 'object') {
+        candidates.push(row.output)
+        const wrapped = (row.output as { output?: unknown }).output
+        if (wrapped !== undefined) candidates.push(wrapped)
+      }
+      for (const candidate of candidates) {
+        if (!isPersistedToolOutput(candidate)) continue
+        for (const blob of blobRefsOf(candidate.$persistedToolOutput)) {
+          if (blob.fileEntryId && !attachmentIds.has(blob.fileEntryId) && !toolOutputIds.includes(blob.fileEntryId))
+            toolOutputIds.push(blob.fileEntryId)
+        }
+      }
+    }
+  } catch {
+    // Pinning is best-effort; a failed sidecar scan must not block the message write.
+  }
   const allIds = [...ids, ...toolOutputIds]
   if (snapshot?.avatarFileId && !allIds.includes(snapshot.avatarFileId)) allIds.push(snapshot.avatarFileId)
   if (allIds.length === 0) return
@@ -2643,7 +2672,13 @@ export class AgentSessionMessageService {
     const row = database
       .select({
         bytes: sql<Buffer>`substr(cast(${body} as blob), ${cursor + 1}, ${limit + 4})`,
-        total: sql<number>`length(cast(${body} as blob))`
+        total: sql<number>`length(cast(${body} as blob))`,
+        // Identify persisted envelopes without parsing the full body: trimmed
+        // outputs archived with provider metadata keep a `$persistedToolOutput`
+        // envelope in the sidecar. Ranging over its JSON would page the envelope
+        // instead of streaming the blob — return undefined so the caller falls
+        // through to the blob range path (`readPersistedRange`).
+        prefix: sql<Buffer | string | null>`substr(cast(${body} as blob), 1, 200)`
       })
       .from(sessionToolOutputsTable)
       .where(
@@ -2658,6 +2693,13 @@ export class AgentSessionMessageService {
       .limit(1)
       .get()
     if (!row) return undefined
+    const prefixText =
+      typeof row.prefix === 'string'
+        ? row.prefix
+        : Buffer.isBuffer(row.prefix)
+          ? row.prefix.subarray(0, 200).toString('utf8')
+          : null
+    if (prefixText && prefixText.includes('$persistedToolOutput')) return undefined
     if (cursor > row.total || (row.bytes.length && (row.bytes[0] & 0xc0) === 0x80)) return null
     return { bytes: row.bytes, hasMore: cursor + row.bytes.length < row.total }
   }
