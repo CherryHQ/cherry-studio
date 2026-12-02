@@ -1,5 +1,6 @@
 import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY, type LocalModelBundleId } from '@shared/data/presets/localModel'
 
+import chatCandidateReleases from './chatCandidateReleases.json'
 import kokoroRelease from './kokoro-v1.1.json'
 import mlxNodeRelease from './mlxNodeRelease.json'
 import nodeLlamaDesktopRelease from './nodeLlamaDesktopRelease.json'
@@ -237,7 +238,42 @@ export const SHARED_ARTIFACTS = {
   }
 } as const satisfies Record<SharedArtifactId, SharedArtifact>
 
+function chatCandidate(
+  id: keyof typeof chatCandidateReleases,
+  installDirKey: ModelBundle['installDirKey']
+): ModelBundle {
+  const release = chatCandidateReleases[id]
+  return {
+    id,
+    capability: 'llm',
+    installDirKey,
+    chatValidationPending: true,
+    requires: ['node-llama-cpp'],
+    provenance: {
+      license: release.license,
+      upstream: { url: 'https://huggingface.co/' + release.upstream, revision: release.upRevision }
+    },
+    files: release.files.map((file, index) => ({
+      key: index === 0 ? 'weights' : 'weights-' + (index + 1),
+      relPath: file.remoteFile,
+      sha256: file.sha256,
+      minBytes: file.sizeBytes,
+      sizeBytes: file.sizeBytes,
+      weight: file.sizeBytes,
+      sources: [
+        { source: 'huggingface', repo: release.repo, revision: release.revision, remoteFile: file.remoteFile },
+        { source: 'hf-mirror', repo: release.repo, revision: release.revision, remoteFile: file.remoteFile },
+        { source: 'modelscope', repo: release.repo, revision: file.revisionModelscope, remoteFile: file.remoteFile }
+      ]
+    }))
+  }
+}
+
 export const LOCAL_MODEL_BUNDLES = {
+  'lfm2.5-1.2b-q4_k_m': chatCandidate('lfm2.5-1.2b-q4_k_m', 'feature.llm.lfm2_5_1_2b'),
+  'gemma-4-e4b-it-q4_0': chatCandidate('gemma-4-e4b-it-q4_0', 'feature.llm.gemma4_e4b'),
+  'gpt-oss-20b-mxfp4': chatCandidate('gpt-oss-20b-mxfp4', 'feature.llm.gpt_oss_20b'),
+  'qwen3.8-flash-next-iq4_nl': chatCandidate('qwen3.8-flash-next-iq4_nl', 'feature.llm.qwen3_8_flash_next'),
   'kokoro-multi-lang-v1.1': {
     id: 'kokoro-multi-lang-v1.1',
     capability: 'tts',

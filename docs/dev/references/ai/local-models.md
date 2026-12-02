@@ -401,6 +401,8 @@ The catalog estimates the Qwen3.5 4B and 9B Metal memory requirements at 64k and
 
 The 4B trial reported in [#21882](https://github.com/CherryHQ/cherry-studio/pull/21882) covers an Apple M5 with 24 GiB. Its reported agent prompt was about 35k tokens. The 8k estimate provides a lower bound on memory consumption. Suitability for shorter agent tasks requires a separate trial.
 
+The catalog also lists four candidates awaiting an end-to-end agent tool round trip: LFM2.5-1.2B-Instruct Q4_K_M, Gemma 4 E4B IT Q4_0, gpt-oss-20b MXFP4, and Qwen3.8-Flash-Next IQ4_NL. Each file has a pinned Hugging Face and ModelScope revision, its expected byte count, and a common SHA-256 digest. The two Qwen3.8 files form one model. Candidate cards remain visible with installation disabled, and the agent model selector only exposes installable, ready models.
+
 Settings shows one localized use case per model and the rating as an icon and text. The remaining download size includes missing weights and the missing shared runtime when their sizes are known. Choosing a ready chat model opens the agent creation wizard with the local model selected.
 
 The AI SDK side is the `local-llm` provider (`provider/custom/localLlm`), separate from

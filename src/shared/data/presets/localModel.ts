@@ -62,7 +62,11 @@ export const LOCAL_MODEL_BUNDLE_IDS = [
   'qwen3-tts-0.6b-customvoice-8bit',
   'kokoro-multi-lang-v1.1',
   'qwen3.5-4b-q4_k_m',
-  'qwen3.5-9b-q4_k_m'
+  'qwen3.5-9b-q4_k_m',
+  'lfm2.5-1.2b-q4_k_m',
+  'gemma-4-e4b-it-q4_0',
+  'gpt-oss-20b-mxfp4',
+  'qwen3.8-flash-next-iq4_nl'
 ] as const
 export type LocalModelBundleId = (typeof LOCAL_MODEL_BUNDLE_IDS)[number]
 

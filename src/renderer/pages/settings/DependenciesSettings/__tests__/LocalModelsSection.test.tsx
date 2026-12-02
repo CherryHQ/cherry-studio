@@ -54,13 +54,15 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   Button: ({
     children,
     onClick,
+    disabled,
     'aria-label': ariaLabel
   }: {
     children?: ReactNode
     onClick?: () => void
+    disabled?: boolean
     'aria-label'?: string
   }) => (
-    <button type="button" onClick={onClick} aria-label={ariaLabel}>
+    <button type="button" disabled={disabled} onClick={onClick} aria-label={ariaLabel}>
       {children}
     </button>
   ),
@@ -380,6 +382,19 @@ describe('LocalModelsSection', () => {
     )
     expect(await screen.findByRole('dialog')).toHaveTextContent('local-llm::' + chat)
     expect(mockRequest.mock.calls.filter(([route]) => route === 'local_model.download')).toHaveLength(installed ? 0 : 1)
+  })
+
+  it('shows an unvalidated candidate without offering an installation', async () => {
+    const id = 'lfm2.5-1.2b-q4_k_m'
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list' ? { models: [{ id, capability: 'llm', chatValidationPending: true }] } : undefined
+    )
+    publishLocalModelStatus(id, { status: 'unsupported', percent: 0 })
+    render(<LocalModelsSection />)
+    const card = await screen.findByRole('listitem')
+    expect(within(card).getByText('LFM2.5-1.2B-Instruct')).toBeInTheDocument()
+    expect(within(card).getByText('settings.dependencies.localModels.fit.unverified')).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: 'settings.dependencies.localModels.deployAgent' })).toBeDisabled()
   })
 
   it('labels a chat model with how its memory need fits this machine', async () => {

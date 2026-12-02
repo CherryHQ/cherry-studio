@@ -92,6 +92,30 @@ const MODEL_CARDS = {
     nameKey: 'settings.voice.model.qwen3_asr',
     sources: ['Qwen/Qwen3-ASR-1.7B-hf']
   },
+  'lfm2.5-1.2b-q4_k_m': {
+    icon: <MessageSquareText className="size-5" />,
+    name: 'LFM2.5-1.2B-Instruct',
+    summaryKey: 'settings.dependencies.localModels.summary.lfm2.5-1.2b-q4_k_m',
+    sources: ['LiquidAI/LFM2.5-1.2B-Instruct-GGUF']
+  },
+  'gemma-4-e4b-it-q4_0': {
+    icon: <MessageSquareText className="size-5" />,
+    name: 'Gemma 4 E4B IT',
+    summaryKey: 'settings.dependencies.localModels.summary.gemma-4-e4b-it-q4_0',
+    sources: ['ggml-org/gemma-4-E4B-it-GGUF']
+  },
+  'gpt-oss-20b-mxfp4': {
+    icon: <MessageSquareText className="size-5" />,
+    name: 'gpt-oss-20b',
+    summaryKey: 'settings.dependencies.localModels.summary.gpt-oss-20b-mxfp4',
+    sources: ['ggml-org/gpt-oss-20b-GGUF']
+  },
+  'qwen3.8-flash-next-iq4_nl': {
+    icon: <MessageSquareText className="size-5" />,
+    name: 'Qwen3.8-Flash-Next',
+    summaryKey: 'settings.dependencies.localModels.summary.qwen3.8-flash-next-iq4_nl',
+    sources: ['ggml-org/Qwen3.8-Flash-Next-GGUF']
+  },
   'kokoro-multi-lang-v1.1': {
     icon: <Volume2 className="size-5" />,
     nameKey: 'settings.voice.model.kokoro_tts',
@@ -131,7 +155,7 @@ const MODEL_CARDS = {
   }
 } as const satisfies Record<
   LocalModelBundleId,
-  { icon: ReactNode; nameKey: string; summaryKey?: string; sources: readonly string[] }
+  { icon: ReactNode; nameKey?: string; name?: string; summaryKey?: string; sources: readonly string[] }
 >
 
 /**
@@ -213,14 +237,21 @@ interface ModelCardProps extends ListedModel {
   onStatusChange: (id: LocalModelBundleId, status: LocalModelStatus) => void
 }
 
-const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange, onCreateAgent }) => {
+const ModelCard: FC<ModelCardProps> = ({
+  id,
+  capability,
+  memory,
+  chatValidationPending,
+  onStatusChange,
+  onCreateAgent
+}) => {
   const { t } = useTranslation()
   const { status, percent, remainingDownloadBytes, notice, download, cancel, remove } = useLocalModelCard(
     id,
     capability === 'llm' ? onCreateAgent : undefined
   )
   const card = MODEL_CARDS[id]
-  const { icon, nameKey, sources } = card
+  const { icon, sources } = card
   useEffect(() => {
     onStatusChange(id, status)
   }, [id, status, onStatusChange])
@@ -230,7 +261,9 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange,
   const retrying = status === 'error'
   const rating =
     capability === 'llm'
-      ? FIT_BADGES[status === 'unsupported' ? 'not_recommended' : (memory?.fit ?? 'unverified')]
+      ? FIT_BADGES[
+          status === 'unsupported' && !chatValidationPending ? 'not_recommended' : (memory?.fit ?? 'unverified')
+        ]
       : null
   const description = 'summaryKey' in card ? card.summaryKey : null
 
@@ -250,7 +283,9 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange,
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="truncate text-foreground text-sm font-medium">{t(nameKey)}</span>
+            <span className="truncate text-foreground text-sm font-medium">
+              {'name' in card ? card.name : t(card.nameKey)}
+            </span>
             {ready && (
               <Badge variant="secondary" className="px-1.5 py-0 text-[11px] leading-4">
                 {t('settings.dependencies.localModels.status.ready')}
@@ -339,7 +374,9 @@ const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange,
                 variant="outline"
                 size="sm"
                 className="h-7 w-full gap-1 text-xs"
-                disabled={status === 'unsupported' || (!ready && memory?.fit === 'not_recommended')}
+                disabled={
+                  chatValidationPending || status === 'unsupported' || (!ready && memory?.fit === 'not_recommended')
+                }
                 onClick={() => void download()}>
                 {ready ? (
                   <MessageSquareText className="size-3.5" />

@@ -13,7 +13,11 @@ export interface ChatModelHost {
 }
 
 /** Metal estimates cover a single unified memory pool. Other backends need their own measurements. */
-export function chatModelMemoryFit(runtime: ChatModelRuntime, host: ChatModelHost, weightBytes = 0): LocalChatModelFit {
+export function chatModelMemoryFit(
+  runtime: ChatModelRuntime | undefined,
+  host: ChatModelHost,
+  weightBytes = 0
+): LocalChatModelFit {
   if (!(host.availableBytes > 0)) return 'unverified'
   const sharedPool = host.backend === 'cpu' || host.backend === 'metal' || host.gpuMemory?.kind === 'shared'
   const residentBudget = sharedPool
@@ -22,7 +26,7 @@ export function chatModelMemoryFit(runtime: ChatModelRuntime, host: ChatModelHos
       ? host.availableBytes + host.gpuMemory.freeBytes
       : undefined
   if (residentBudget !== undefined && weightBytes >= residentBudget) return 'not_recommended'
-  const memory = runtime.memoryBytes
+  const memory = runtime?.memoryBytes
   if (host.backend !== 'metal' || !memory) return 'unverified'
   if (memory.minContext >= host.availableBytes) return 'not_recommended'
   const trial = runtime.agentTrial

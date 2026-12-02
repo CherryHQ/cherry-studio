@@ -97,15 +97,16 @@ export class LocalModelService extends BaseService {
       engineVersion: getSharedArtifact('node-llama-cpp').version
     }
     return ALL_MODEL_BUNDLE_IDS.map((id) => {
-      const { capability, runtime, files } = getModelBundle(id)
+      const { capability, runtime, files, chatValidationPending } = getModelBundle(id)
       const chat = runtime?.chat
-      if (!chat) return { id, capability }
+      if (!chat && !chatValidationPending) return { id, capability }
       return {
         id,
         capability,
+        chatValidationPending,
         memory: {
-          bytes: chat.memoryBytes?.maxContext,
-          contextSize: chat.maxContextSize,
+          bytes: chat?.memoryBytes?.maxContext,
+          contextSize: chat?.maxContextSize,
           fit: chatModelMemoryFit(
             chat,
             host,
@@ -198,7 +199,11 @@ export class LocalModelService extends BaseService {
     const cacheService = application.get('CacheService')
     const snapshots = cacheService.getShared(LOCAL_MODEL_STATUS_CACHE_KEY) ?? {}
     const bundle = getModelBundle(id)
-    if (bundle.runtime?.chat && snapshot.status !== 'downloading' && snapshot.status !== 'unsupported') {
+    if (
+      (bundle.runtime?.chat || bundle.chatValidationPending) &&
+      snapshot.status !== 'downloading' &&
+      (snapshot.status !== 'unsupported' || bundle.chatValidationPending)
+    ) {
       const pending = localModelStorageService.pendingBundleFiles(bundle)
       const runtimeSizes = bundle.requires
         .filter((item) => !localModelStorageService.isArtifactReady(item))
