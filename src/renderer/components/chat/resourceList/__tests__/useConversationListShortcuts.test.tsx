@@ -119,6 +119,21 @@ afterEach(() => {
 })
 
 describe('conversation number shortcuts', () => {
+  it('leaves keypad End available to the composer and navigates when the same key produces a digit', () => {
+    render(
+      <Root>
+        <Page />
+      </Root>
+    )
+    const composer = screen.getByRole('textbox', { name: 'chat composer' })
+    composer.focus()
+    const allowDefault = fireEvent.keyDown(composer, { ...modifier, key: 'End', code: 'Numpad1' })
+    expect(screen.getByLabelText('chat')).toHaveTextContent('none')
+    expect(allowDefault).toBe(true)
+    expect(fireEvent.keyDown(composer, { ...modifier, key: '1', code: 'Numpad1' })).toBe(false)
+    expect(screen.getByLabelText('chat')).toHaveTextContent('pinned')
+  })
+
   it('does not navigate or prevent digit events when number shortcuts are off', () => {
     for (const [key, value] of Object.entries(getNumberShortcutUpdates('off', isMac ? 'darwin' : 'win32'))) {
       mockPreferenceState.set(key, value)

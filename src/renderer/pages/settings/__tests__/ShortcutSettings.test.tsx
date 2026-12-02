@@ -304,6 +304,7 @@ describe('ShortcutSettings shortcut recorder', () => {
   })
 
   it.each([
+    [{ key: 'End', code: 'Numpad1' }, ['CommandOrControl', 'Shift', 'End']],
     [{ key: 'Enter', code: 'NumpadEnter' }, ['CommandOrControl', 'Shift', 'numenter']],
     [{ key: '-', code: 'NumpadSubtract' }, ['CommandOrControl', 'Shift', 'numsub']],
     [{ key: '+', code: 'NumpadAdd' }, ['CommandOrControl', 'Shift', 'numadd']]

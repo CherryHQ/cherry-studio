@@ -59,6 +59,7 @@ import {
   convertKeyToAccelerator,
   formatKeyDisplay,
   formatShortcutDisplay,
+  getShortcutKeyFromKeyboardEvent,
   isShortcutCharacterToken,
   isValidShortcut,
   normalizeShortcutToken,
@@ -79,9 +80,6 @@ const isBindingEqual = (a: ShortcutBinding, b: ShortcutBinding): boolean =>
 const keyCodeToAccelerator: Record<string, ShortcutToken> = {
   Backquote: '`',
   Period: '.',
-  NumpadEnter: 'numenter',
-  NumpadAdd: 'numadd',
-  NumpadSubtract: 'numsub',
   Space: 'Space',
   Enter: 'Enter',
   Backspace: 'Backspace',
@@ -94,6 +92,7 @@ const passthrough =
 
 const usableEndKeys = (event: Pick<ReactKeyboardEvent, 'key' | 'code'>): ShortcutToken | null => {
   const { code } = event
+  if (code.startsWith('Numpad')) return getShortcutKeyFromKeyboardEvent(event) ?? null
   const fromKey = convertKeyToAccelerator(event.key)
   const fromCode = convertKeyToAccelerator(code)
 
@@ -101,7 +100,7 @@ const usableEndKeys = (event: Pick<ReactKeyboardEvent, 'key' | 'code'>): Shortcu
     return fromKey
   }
 
-  if (/^Key[A-Z]$/.test(code) || /^(Digit|Numpad)\d$/.test(code)) return normalizeShortcutToken(code) ?? null
+  if (/^Key[A-Z]$/.test(code) || /^Digit\d$/.test(code)) return normalizeShortcutToken(code) ?? null
   if (keyCodeToAccelerator[code]) return keyCodeToAccelerator[code]
   if (passthrough.test(code)) return convertKeyToAccelerator(code) ?? null
   return null

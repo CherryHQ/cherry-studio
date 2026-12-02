@@ -288,9 +288,15 @@ const acceleratorKeyMap: Record<string, ShortcutToken> = {
 export const convertKeyToAccelerator = (key: string): ShortcutToken | undefined =>
   acceleratorKeyMap[key] ?? normalizeShortcutToken(key)
 
-const getEventKeyToken = (event: KeyboardEventLike) => {
+export const getShortcutKeyFromKeyboardEvent = (event: KeyboardEventLike) => {
   const fromKey = convertKeyToAccelerator(event.key)
   const fromCode = event.code ? convertKeyToAccelerator(event.code) : undefined
+  // With Num Lock off, keypad digits produce navigation keys; keypad 5 produces the unbindable Clear.
+  if (event.code?.startsWith('Numpad') && isShortcutCharacterToken(fromCode)) {
+    if (event.key === 'Clear') return undefined
+    if (fromKey && !isShortcutModifier(fromKey)) return fromKey
+  }
+
   // Layouts move characters between physical keys, so a character follows the produced character;
   // named and keypad keys keep their physical identity (numenter / numadd / numsub).
   const token =
@@ -316,7 +322,7 @@ export const getShortcutBindingFromKeyboardEvent = (
   if (event.altKey) binding.push('Alt')
   if (event.shiftKey) binding.push('Shift')
 
-  const keyToken = getEventKeyToken(event)
+  const keyToken = getShortcutKeyFromKeyboardEvent(event)
   if (keyToken) binding.push(keyToken)
 
   return normalizeShortcutBinding(binding)
