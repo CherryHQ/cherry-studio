@@ -1,5 +1,3 @@
-import { AgentToolsType } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
-
 export type PermissionRiskEffect = 'destructive' | 'network' | 'irreversible'
 
 // Analyze only the executable command text; the human-readable description
@@ -22,24 +20,19 @@ export function getPermissionRiskEffects(toolName: string, args: unknown): Permi
   const gitText = text.replace(GIT_GLOBAL_OPTIONS, 'git ')
   const lowerText = text.toLowerCase()
 
-  if (
-    toolName === AgentToolsType.Write ||
-    toolName === AgentToolsType.Edit ||
-    toolName === AgentToolsType.MultiEdit ||
-    toolName === AgentToolsType.NotebookEdit
-  ) {
+  if (toolName === 'Write' || toolName === 'Edit' || toolName === 'MultiEdit' || toolName === 'NotebookEdit') {
     effects.add('destructive')
     effects.add('irreversible')
     return [...effects]
   }
 
-  if (toolName === AgentToolsType.WebFetch || toolName === AgentToolsType.WebSearch) {
+  if (toolName === 'WebFetch' || toolName === 'WebSearch') {
     effects.add('network')
     return [...effects]
   }
 
   // BashOutput only reads output from an already-running command, so it never carries risk.
-  if (toolName !== AgentToolsType.Bash) return []
+  if (toolName !== 'Bash') return []
 
   // The `(`, backtick, and `/` separators also catch commands inside $(...),
   // backticks, and invocations by absolute path such as /usr/bin/rm.
