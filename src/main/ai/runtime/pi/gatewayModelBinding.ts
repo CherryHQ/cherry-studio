@@ -17,8 +17,8 @@ import { getRawModelId } from '@shared/utils/model'
 import { resolveEndpointDialect } from '@shared/utils/provider'
 
 import { resolveEffectiveEndpoint } from '../../provider/endpoint'
-import { needsPlainToolReasoning, ToolContinuationRouteError } from '../../provider/replayRoute'
 import { resolveReplayRouteId } from '../../provider/sdkConfig'
+import { needsPlainToolReasoning, ToolContinuationRouteError } from '../../replay/routePolicy'
 import { resolveAgentContextWindow } from '../agentContextWindow'
 import type { AgentRuntimeConnectInput } from '../types'
 import { loadPiAi, loadPiApiStreamSimple, loadPiSdk } from './piSdk'
@@ -121,10 +121,10 @@ export async function createPiGatewayModelBinding(
               endpoint: resolveEffectiveEndpoint(current.provider, current.model, preferredEndpoint)
             }))
             .catch(() => undefined)
-          const requirePlainReasoning = target
+          const targetRequiresPlainReasoning = target
             ? needsPlainToolReasoning(target.endpoint.endpointType, target.current.model)
             : true
-          const pending = getPendingPiReplay(context, { requirePlainReasoning })
+          const pending = getPendingPiReplay(context, { targetRequiresPlainReasoning })
           if (pending && pending.model !== model.id) {
             const origin = await resolveGatewayModelAddress(pending.model, true).catch(() => {
               throw new ToolContinuationRouteError()

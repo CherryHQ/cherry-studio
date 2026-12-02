@@ -11,10 +11,12 @@ import { topicService } from '@data/services/TopicService'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
+import { makeModel } from '../../../../../__tests__/fixtures'
 import { toModelMessages } from '../../../../../messages/messageRules'
 import { PersistenceListener } from '../../../../../streamManager/listeners/PersistenceListener'
 import { MessageServiceBackend } from '../../../../../streamManager/persistence/backends/MessageServiceBackend'
 import type { RequestScope } from '../../scope'
+import { conversationStateReplayFeature } from '../conversationStateReplay'
 import { openrouterReasoningFeature } from '../openrouterReasoning'
 
 setupTestDatabase()
@@ -49,12 +51,21 @@ it.each(['generate', 'stream'])(
       const scope = {
         replayRouteId: baseURL,
         provider: { id: 'openrouter' },
+        model: makeModel({ id: `openrouter::${modelId}`, apiModelId: modelId, providerId: 'openrouter' }),
         request: { contextOwner },
         endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-        sdkConfig: { providerId: 'openrouter', modelId, providerSettings: { baseURL } }
+        sdkConfig: {
+          providerId: 'openrouter',
+          providerOptionsKey: 'openrouter',
+          modelId,
+          providerSettings: { baseURL }
+        }
       } as RequestScope
-      for (const plugin of openrouterReasoningFeature.contributeModelAdapters?.(scope) ?? []) {
-        await plugin.configureContext?.(context)
+      for (const feature of [conversationStateReplayFeature, openrouterReasoningFeature]) {
+        if (!feature.applies?.(scope)) continue
+        for (const plugin of feature.contributeModelAdapters?.(scope) ?? []) {
+          await plugin.configureContext?.(context)
+        }
       }
       return wrapLanguageModel({
         model: createOpenRouter({ apiKey: 'fixture', baseURL, fetch })(modelId),

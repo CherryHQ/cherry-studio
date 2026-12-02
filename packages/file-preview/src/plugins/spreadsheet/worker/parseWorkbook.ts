@@ -95,7 +95,6 @@ function isHyperlinkValue(value: unknown): value is HyperlinkCellValue {
 interface FormulaCellValue {
   formula?: string
   sharedFormula?: string
-  result?: number | string | boolean | Date | { error: string }
 }
 
 function isFormulaValue(value: unknown): value is FormulaCellValue {
@@ -678,21 +677,22 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
         }
 
         if (isFormulaValue(value)) {
-          const errorStr = errorResultToString(value.result)
-          const hasResult = value.result !== undefined
+          // ExcelJS omits zero and false from the cell.value copy but preserves them in cell.result.
+          const result = cell.result
           // ExcelJS value.formula exists only on regular formulas and shared-formula masters. Shared-formula
           // dependents only have sharedFormula (the master address). cell.formula returns the formula shifted to
           // the current position.
           const formulaText = cell.formula || value.formula
 
-          if (hasResult) {
-            const dateResult = value.result instanceof Date ? value.result : null
+          if (result !== undefined) {
+            const errorStr = errorResultToString(result)
+            const dateResult = result instanceof Date ? result : null
             const rawResult: string | number | boolean | null =
               errorStr !== undefined
                 ? errorStr
                 : dateResult
                   ? dateResult.toISOString()
-                  : (value.result as string | number | boolean)
+                  : (result as string | number | boolean)
             cellModel.raw = rawResult
             cellModel.formula = formulaText || undefined
             cellModel.formulaState = 'cached'
