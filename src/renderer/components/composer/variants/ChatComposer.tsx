@@ -390,7 +390,7 @@ interface ChatComposerInnerProps extends Omit<ChatComposerProps, 'scopeKey'>, Ch
  */
 const toRestoredDraftSnapshot = (draft: {
   text: string
-  tokens: ReadonlyArray<{ payload?: unknown } & Record<string, unknown>>
+  tokens: ReadonlyArray<{ payload?: unknown }>
   files: unknown
   mentionedModelIds: ReadonlyArray<string>
   modelMultiSelectMode: boolean
@@ -398,9 +398,11 @@ const toRestoredDraftSnapshot = (draft: {
   JSON.stringify({
     text: draft.text,
     tokens: draft.tokens.map((token) => {
-      const { textOffset: _textOffset, payload, ...rest } = token as Record<string, unknown>
+      const { payload, ...rest } = { ...(token as Record<string, unknown>) }
+      delete rest.textOffset
       if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return { ...rest, payload }
-      const { restoredTextSuffix: _suffix, ...payloadRest } = payload as Record<string, unknown>
+      const payloadRest = { ...(payload as Record<string, unknown>) }
+      delete payloadRest.restoredTextSuffix
       return { ...rest, payload: payloadRest }
     }),
     files: draft.files,
