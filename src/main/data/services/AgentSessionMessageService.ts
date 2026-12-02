@@ -3153,7 +3153,7 @@ export class AgentSessionMessageService {
     const incomingBody =
       params.partBody ??
       MessagePartBody.fromParallel(data.parts ?? [], params.partIds, params.positions, { sessionId, messageId })
-    const assembledData: AgentSessionMessageData = { ...data, parts: [...incomingBody.parts()] }
+    data.parts = [...incomingBody.parts()]
 
     if (existingRow) {
       if (existingRow.data.deliveryReplyAnchor) data.deliveryReplyAnchor = existingRow.data.deliveryReplyAnchor
@@ -3198,7 +3198,7 @@ export class AgentSessionMessageService {
         ? timestampMs
         : null
 
-      const stored = splitAgentSessionMessageData({ ...assembledData, parts: storedParts })
+      const stored = splitAgentSessionMessageData({ ...data, parts: storedParts })
       withSqliteErrors(
         () =>
           db
@@ -3229,7 +3229,7 @@ export class AgentSessionMessageService {
         timestampMs: updatedAtMs
       })
       syncMessageToolOutputsTx(db, sessionId, existingRow.id, offloaded, retainedArchiveKeys, true, updatedAtMs)
-      replaceAgentSessionMessageFileRefsTx(db, existingRow.id, assembledData)
+      replaceAgentSessionMessageFileRefsTx(db, existingRow.id, data)
 
       return {
         entity: this.rowToEntity({
@@ -3237,8 +3237,8 @@ export class AgentSessionMessageService {
           role: message.role,
           status,
           data: hasDeferredInput
-            ? hydrateAgentSessionMessageDataTx(db, existingRow.id, assembledData, incomingBody.partIds())
-            : assembledData,
+            ? hydrateAgentSessionMessageDataTx(db, existingRow.id, data, incomingBody.partIds())
+            : data,
           searchableText: existingRow.searchableText,
           modelId,
           messageSnapshot,
@@ -3263,7 +3263,7 @@ export class AgentSessionMessageService {
       messageId,
       incomingBody
     )
-    const stored = splitAgentSessionMessageData({ ...assembledData, parts: [...storedBody.parts()] })
+    const stored = splitAgentSessionMessageData({ ...data, parts: [...storedBody.parts()] })
     const insertData: InsertSessionMessageRow = {
       parentId,
       id: messageId,
@@ -3292,14 +3292,12 @@ export class AgentSessionMessageService {
       timestampMs
     })
     syncMessageToolOutputsTx(db, sessionId, saved.id, offloaded, retainedArchiveKeys, false, timestampMs)
-    replaceAgentSessionMessageFileRefsTx(db, saved.id, assembledData)
+    replaceAgentSessionMessageFileRefsTx(db, saved.id, data)
     if (!params.stageFollowup) advanceAgentSessionHeadTx(db, sessionId, parentId, saved.id)
     return {
       entity: this.rowToEntity({
         ...saved,
-        data: hasDeferredInput
-          ? hydrateAgentSessionMessageDataTx(db, saved.id, assembledData, incomingBody.partIds())
-          : assembledData
+        data: hasDeferredInput ? hydrateAgentSessionMessageDataTx(db, saved.id, data, incomingBody.partIds()) : data
       }),
       dataChange: 'membership',
       activityTimestamp: !params.stageFollowup && isConversationActivityRole(message.role) ? timestampMs : null
