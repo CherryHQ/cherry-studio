@@ -6,17 +6,20 @@ import {
   type RootProjectionCheckpoint
 } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import type { AgentControlChunk, AgentRuntimeEvent, RuntimeMessageProjection } from '@main/ai/runtime/types'
+import { type ExecutionPart } from '@main/ai/streamManager'
 import {
+  type AgentReplyId,
   asAgentReplyId,
   asMessagePartId,
   asNativeSourceId,
   asToolCallId,
-  type MessagePartBody
-} from '@data/services/MessagePartBody'
-import type { AgentControlChunk, AgentRuntimeEvent, RuntimeMessageProjection } from '@main/ai/runtime/types'
-import { type ExecutionPart } from '@main/ai/streamManager'
+  type MessagePartBody,
+  type MessagePartId,
+  type NativeSourceId,
+  type ToolCallId
+} from '@main/utils/MessagePartBody'
 import type { CherryUIMessage } from '@shared/data/types/message'
-import type { AgentReplyId, MessagePartId, NativeSourceId, ToolCallId } from '@shared/data/types/messagePartBody'
 import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
 
 import {

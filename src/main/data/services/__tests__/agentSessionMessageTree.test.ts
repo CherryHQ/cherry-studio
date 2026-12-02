@@ -11,9 +11,9 @@ import {
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { AgentSessionMessageTreeSeeder } from '@data/db/seeding/seeders/AgentSessionMessageTreeSeeder'
 import { agentSessionMessageService as service } from '@data/services/AgentSessionMessageService'
-import { LocalInvariantError } from '@data/services/LocalInvariantError'
-import { asMessagePartId, MessagePartBody } from '@data/services/MessagePartBody'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode'
+import { LocalInvariantError } from '@main/utils/LocalInvariantError'
+import { asMessagePartId, MessagePartBody } from '@main/utils/MessagePartBody'
 
 // Catch lost branches, orphaned descendants, and output retargeted by a later UI selection.
 describe('Agent message tree', () => {

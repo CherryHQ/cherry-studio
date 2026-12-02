@@ -49,7 +49,9 @@ import { timestampToISO } from '@data/services/utils/rowMappers'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
+import { LocalInvariantError } from '@main/utils/LocalInvariantError'
 import { projectMessagePartForRenderer, projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
+import { asMessagePartId, MessagePartBody, newMessagePartId } from '@main/utils/MessagePartBody'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import {
   extractFtsTokens,
@@ -141,8 +143,6 @@ import {
   deleteMessageProvenanceTx,
   refreshImportedHistoryMessageCountTx
 } from './importedSessionHistory'
-import { LocalInvariantError } from './LocalInvariantError'
-import { asMessagePartId, MessagePartBody, newMessagePartId } from './MessagePartBody'
 import { isAssistantActivityTransition, isConversationActivityRole } from './utils/activityTime'
 import { type SearchFetchContext, searchWithCursor } from './utils/ftsSearch'
 import { asNumericKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'

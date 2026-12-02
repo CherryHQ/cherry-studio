@@ -12,13 +12,13 @@ import {
   agentSessionToolOutputTable as toolOutputs
 } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
+import { LocalInvariantError } from '@main/utils/LocalInvariantError'
+import { MessagePartBody } from '@main/utils/MessagePartBody'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { messageProvenanceSql } from './importedSessionHistory'
-import { LocalInvariantError } from './LocalInvariantError'
-import { MessagePartBody } from './MessagePartBody'
 
 const SQLITE_INARRAY_CHUNK = 500
 

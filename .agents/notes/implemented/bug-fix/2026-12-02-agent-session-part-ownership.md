@@ -16,9 +16,9 @@ English | [中文](2026-12-02-agent-session-part-ownership.zh.md)
 
 Enforce single-owner part identity and persistence error classification across four boundaries:
 
-1. **Shared contract types + opaque `MessagePartBody`**: Define branded identity types (`MessagePartId`, `AgentReplyId`, `NativeSourceId`, `ToolCallId`) and the structural `ReadonlyMessagePartBody` interface in [messagePartBody.ts](../../../../src/shared/data/types/messagePartBody.ts), backed at runtime by the opaque [MessagePartBody](../../../../src/main/data/services/MessagePartBody.ts) class (`ReadonlyMap<MessagePartId, PositionedMessagePart>`). Narrow `replaceAgentSessionMessagePartsTx` and `AgentSessionMessageService.replaceMessageParts` to accept a discriminated union (`{ body: MessagePartBody }` or `{ parts, partIds?: never; positions?: never }`), eliminating loose parallel arrays at compile time.
+1. **Branded contract types + opaque `MessagePartBody`**: Define branded identity types (`MessagePartId`, `AgentReplyId`, `NativeSourceId`, `ToolCallId`), `ReadonlyMessagePartBody`, and the opaque [MessagePartBody](../../../../src/main/utils/MessagePartBody.ts) class (`ReadonlyMap<MessagePartId, PositionedMessagePart>`) in `src/main/utils/` (following `utils/` placement for shared main-process helpers). Narrow `replaceAgentSessionMessagePartsTx` and `AgentSessionMessageService.replaceMessageParts` to accept a discriminated union (`{ body: MessagePartBody }` or `{ parts, partIds?: never; positions?: never }`), eliminating loose parallel arrays at compile time.
 2. **Per-reply `ReplyLedger`**: Refactor [RootMessageProjection](../../../../src/main/ai/agentSession/RootMessageProjection.ts) into a thin session router over per-reply [ReplyLedger](../../../../src/main/ai/agentSession/ReplyLedger.ts) instances. Each ledger owns one authoritative `slots: Map<MessagePartId, PartSlot>` with mutually exclusive `PartOwner` (`source | pending-tool | extra`) and `MessagePartId`-scoped approval tracking.
-3. **`LocalInvariantError`**: Introduce [LocalInvariantError](../../../../src/main/data/services/LocalInvariantError.ts) with `errorSource = 'local' as const` and redaction-safe formatting (`in session "...", message "...", part "..."`) so session IDs remain inspectable after log redaction.
+3. **`LocalInvariantError`**: Introduce [LocalInvariantError](../../../../src/main/utils/LocalInvariantError.ts) with `errorSource = 'local' as const` and redaction-safe formatting (`in session "...", message "...", part "..."`) so session IDs remain inspectable after log redaction.
 4. **Local persistence error boundary**: Tag serialized persistence errors in [PersistenceListener](../../../../src/main/ai/streamManager/listeners/PersistenceListener.ts) with `errorSource: 'local' as const` before passing them to `toExecutionFailure` and `onPersistFailed`.
 
 ## Alternatives considered
@@ -27,7 +27,7 @@ Keeping loose parallel `parts[]` / `partIds[]` / `positions[]` arrays with point
 
 ## Consequences
 
-- Callers supplying explicit part IDs or positions to persistence must construct a `MessagePartBody`; duplicate keys during recovery or reconciliation must explicitly choose a `DuplicatePartIdPolicy` (`'error' | 'keep-first' | 'keep-last'`).
+- Callers supplying explicit part IDs or positions to persistence must construct a `MessagePartBody`; duplicate keys during recovery or reconciliation must explicitly choose a `DuplicatePartIdPolicy` (`'reject' | 'keep-first'`).
 - Existing `RootMessageProjection` consumers read `partBody(messageId)` instead of `partPlacement`.
 
 ## Verification

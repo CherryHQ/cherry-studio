@@ -2,9 +2,16 @@ import { describe, expect, it } from 'vitest'
 
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
-import { LocalInvariantError } from '@data/services/LocalInvariantError'
-import { asAgentReplyId, asMessagePartId, asToolCallId, MessagePartBody } from '@data/services/MessagePartBody'
-import type { MessagePartId, ReadonlyMessagePartBody } from '@shared/data/types/messagePartBody'
+
+import { LocalInvariantError } from '../LocalInvariantError'
+import {
+  asAgentReplyId,
+  asMessagePartId,
+  asToolCallId,
+  MessagePartBody,
+  type MessagePartId,
+  type ReadonlyMessagePartBody
+} from '../MessagePartBody'
 
 describe('MessagePartBody', () => {
   it('rejects duplicate part IDs by default with LocalInvariantError', () => {

@@ -16,9 +16,9 @@ Status: implemented
 
 在四个边界强制约束单所有权片段标识与持久化错误分类：
 
-1. **共享契约类型 + 不透明 `MessagePartBody`**：在 [messagePartBody.ts](../../../../src/shared/data/types/messagePartBody.ts) 中定义品牌标识类型（`MessagePartId`、`AgentReplyId`、`NativeSourceId`、`ToolCallId`）与结构接口 `ReadonlyMessagePartBody`，并在运行时由不透明类 [MessagePartBody](../../../../src/main/data/services/MessagePartBody.ts)（基于 `ReadonlyMap<MessagePartId, PositionedMessagePart>`）实现。收窄 `replaceAgentSessionMessagePartsTx` 与 `AgentSessionMessageService.replaceMessageParts` 的参数签名为可辨识联合类型（`{ body: MessagePartBody }` 或 `{ parts, partIds?: never; positions?: never }`），在编译期消除松散平行数组。
+1. **品牌契约类型 + 不透明 `MessagePartBody`**：在 [MessagePartBody.ts](../../../../src/main/utils/MessagePartBody.ts) 中定义品牌标识类型（`MessagePartId`、`AgentReplyId`、`NativeSourceId`、`ToolCallId`）、`ReadonlyMessagePartBody` 接口以及运行时不透明类 `MessagePartBody`（基于 `ReadonlyMap<MessagePartId, PositionedMessagePart>`），遵循主进程跨模块无状态辅助件归入 `src/main/utils/` 的约定。收窄 `replaceAgentSessionMessagePartsTx` 与 `AgentSessionMessageService.replaceMessageParts` 的参数签名为可辨识联合类型（`{ body: MessagePartBody }` 或 `{ parts, partIds?: never; positions?: never }`），在编译期消除松散平行数组。
 2. **按回复隔离的 `ReplyLedger`**：将 [RootMessageProjection](../../../../src/main/ai/agentSession/RootMessageProjection.ts) 重构为按 `AgentReplyId` 路由的轻量路由器，由每个 [ReplyLedger](../../../../src/main/ai/agentSession/ReplyLedger.ts) 独占维护一张权威槽位表 `slots: Map<MessagePartId, PartSlot>`，槽位所有权 `PartOwner`（`source | pending-tool | extra`）互斥，且审批记录按 `MessagePartId` 隔离。
-3. **`LocalInvariantError`**：引入 [LocalInvariantError](../../../../src/main/data/services/LocalInvariantError.ts)，固定携带 `errorSource = 'local' as const` 与防脱敏抹除的诊断格式（`in session "...", message "...", part "..."`），确保日志脱敏后仍可定位会话与消息 ID。
+3. **`LocalInvariantError`**：引入 [LocalInvariantError](../../../../src/main/utils/LocalInvariantError.ts)，固定携带 `errorSource = 'local' as const` 与防脱敏抹除的诊断格式（`in session "...", message "...", part "..."`），确保日志脱敏后仍可定位会话与消息 ID。
 4. **本地持久化错误边界**：在 [PersistenceListener](../../../../src/main/ai/streamManager/listeners/PersistenceListener.ts) 序列化持久化失败错误时统一附加 `errorSource: 'local' as const`，再传入 `toExecutionFailure` 与 `onPersistFailed`。
 
 ## 考虑过的替代方案
@@ -27,7 +27,7 @@ Status: implemented
 
 ## 影响
 
-- 向持久化层传入显式片段 ID 或位置的调用方必须构造 `MessagePartBody`；恢复或对账遇到重复键时必须显式声明 `DuplicatePartIdPolicy`（`'error' | 'keep-first' | 'keep-last'`）。
+- 向持久化层传入显式片段 ID 或位置的调用方必须构造 `MessagePartBody`；恢复或对账遇到重复键时必须显式声明 `DuplicatePartIdPolicy`（`'reject' | 'keep-first'`）。
 - 现有 `RootMessageProjection` 调用方改为读取 `partBody(messageId)`，不再使用 `partPlacement`。
 
 ## 验证

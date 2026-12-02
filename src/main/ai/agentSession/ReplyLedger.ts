@@ -5,7 +5,6 @@ import { omit } from 'es-toolkit'
 
 import { applyRuntimePartEdit, partEdits, type LivePartInput, type RuntimePartEdit } from '@cherrystudio/agent-runtime'
 import type { RootProjectionCheckpoint } from '@data/services/AgentSessionContextService'
-import { asMessagePartId, asToolCallId, MessagePartBody, newMessagePartId } from '@data/services/MessagePartBody'
 import type { AgentControlChunk, AgentRuntimeEvent } from '@main/ai/runtime/types'
 import {
   type AgentPartChange,
@@ -15,9 +14,18 @@ import {
   stripTransientStatusParts
 } from '@main/ai/streamManager'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
+import {
+  type AgentReplyId,
+  asMessagePartId,
+  asToolCallId,
+  MessagePartBody,
+  type MessagePartId,
+  type NativeSourceId,
+  newMessagePartId,
+  type ToolCallId
+} from '@main/utils/MessagePartBody'
 import { updatedPartValue } from '@shared/ai/messageProjection'
 import type { CherryUIMessage } from '@shared/data/types/message'
-import type { AgentReplyId, MessagePartId, NativeSourceId, ToolCallId } from '@shared/data/types/messagePartBody'
 import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
 
 export type Part = CherryUIMessage['parts'][number]
