@@ -1,4 +1,7 @@
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import { convertToModelMessages, generateText } from 'ai'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { type ExtendedChatCompletionCreateParams, OpenAiMessageConverter } from '../converters/OpenAiMessageConverter'
@@ -43,8 +46,8 @@ describe('OpenAiMessageConverter', () => {
     ])
   })
 
-  it('preserves mixed-case data URLs in inline file attachments', () => {
-    const fileData = 'DATA:Application/PDF;base64,JVBERg=='
+  it('normalizes the PDF data URL prefix and preserves the parameters and payload', () => {
+    const fileData = 'DATA:Application/PDF;charset=UTF-8;BASE64,JVBERg=='
     const request = params({
       messages: [
         {
@@ -59,9 +62,74 @@ describe('OpenAiMessageConverter', () => {
         type: 'file',
         filename: 'report.pdf',
         mediaType: 'application/pdf',
-        url: fileData
+        url: 'data:application/pdf;charset=UTF-8;BASE64,JVBERg=='
       }
     ])
+  })
+
+  it.each(['data:application/pdf', 'DATA:application/pdf', 'DATA:Application/PDF'])(
+    'sends a single PDF attachment to the OpenAI-compatible provider for %s',
+    async (prefix) => {
+      const request = params({
+        messages: [
+          {
+            role: 'user',
+            content: [{ type: 'file', file: { filename: 'report.pdf', file_data: `${prefix};base64,JVBERg==` } }]
+          }
+        ]
+      })
+      let sent: unknown
+      const model = createOpenAICompatible({
+        name: 'fixture',
+        baseURL: 'https://example.test/v1',
+        fetch: async (_url, init) => {
+          sent = JSON.parse(String(init?.body))
+          return Response.json({
+            choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }]
+          })
+        }
+      }).chatModel('fixture')
+
+      const result = await generateText({
+        model,
+        messages: await convertToModelMessages(converter.toUIMessages(request)),
+        maxRetries: 0
+      })
+
+      expect(result.text).toBe('OK')
+      expect(sent).toMatchObject({
+        messages: [
+          {
+            role: 'user',
+            content: [{ type: 'file', file: { file_data: 'data:application/pdf;base64,JVBERg==' } }]
+          }
+        ]
+      })
+    }
+  )
+
+  it('retains the original media type when the OpenAI-compatible provider rejects a PNG file attachment', async () => {
+    const fileData =
+      'DATA:IMAGE/PNG;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
+    const request = params({
+      messages: [{ role: 'user', content: [{ type: 'file', file: { filename: 'image.png', file_data: fileData } }] }]
+    })
+    const model = createOpenAICompatible({
+      name: 'fixture',
+      baseURL: 'https://example.test/v1',
+      fetch: async () => {
+        throw new Error('Unexpected upstream request for a PNG file attachment')
+      }
+    }).chatModel('fixture')
+
+    const generation = generateText({
+      model,
+      messages: await convertToModelMessages(converter.toUIMessages(request)),
+      maxRetries: 0
+    })
+
+    await expect(generation).rejects.toThrow(UnsupportedFunctionalityError)
+    await expect(generation).rejects.toThrow('file part media type IMAGE/PNG')
   })
 
   it('maps a developer message to a system UIMessage instead of dropping it', () => {
