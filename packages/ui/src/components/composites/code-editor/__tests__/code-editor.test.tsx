@@ -1,12 +1,36 @@
 // @vitest-environment jsdom
 import { EditorView } from '@codemirror/view'
-import { act, render, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../../primitives/dialog'
 import CodeEditor from '../code-editor'
 import type { CodeEditorHandles } from '../types'
 
 describe('CodeEditor public interaction', () => {
+  it('includes the editable content when tabbing in a modal dialog', async () => {
+    const user = userEvent.setup()
+    render(
+      <Dialog open>
+        <DialogContent showCloseButton={false}>
+          <DialogTitle>Import JSON</DialogTitle>
+          <DialogDescription>Enter the server configuration.</DialogDescription>
+          <CodeEditor value="{}" language="json" />
+          <button type="button">Import</button>
+        </DialogContent>
+      </Dialog>
+    )
+    const content = screen.getByRole('textbox')
+    const submit = screen.getByRole('button', { name: 'Import' })
+    act(() => submit.focus())
+
+    await user.tab()
+    expect(document.activeElement).toBe(content)
+    await user.tab({ shift: true })
+    expect(document.activeElement).toBe(submit)
+  })
+
   it('inserts literal text at the current selection and focuses the editor', async () => {
     const handle: { current: CodeEditorHandles | null } = { current: null }
     const { container } = render(<CodeEditor ref={handle} value="alpha beta" language="text" />)

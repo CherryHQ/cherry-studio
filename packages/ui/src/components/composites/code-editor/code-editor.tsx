@@ -223,6 +223,7 @@ const CodeEditor = ({
   const customExtensions = useMemo(() => {
     return [
       ...(extensions ?? []),
+      ...(editable ? [EditorView.contentAttributes.of({ tabindex: '0' })] : []),
       EditorState.lineSeparator.of(lineBreak),
       codeEditorLineBreakFilter,
       // Line numbers scroll with the code, matching the message viewer; a sticky gutter overlaps it.
@@ -238,6 +239,7 @@ const CodeEditor = ({
     ].flat()
   }, [
     extensions,
+    editable,
     langExtensions,
     wrapped,
     saveKeymapExtension,
