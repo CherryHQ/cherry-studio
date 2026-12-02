@@ -67,6 +67,8 @@ Both captures use `CpuProfiler` with a 1000µs sampling interval (V8 default). D
 
 - **Per-service `_doInit` timing is contaminated in parallel layers.** Services in one layer run via `Promise.allSettled`; `await this.onReady()` yields a microtask during which a sibling's synchronous body runs to completion and is billed to whichever service is being measured. Trust the CPU profile's self-time for real attribution, not the per-service numbers.
 - **The 300,000 ms post-boot capture window is a scheduled observation budget, not a preemptive deadline.** Its stop timer and orderly shutdown both run on the main-process event loop and cannot interrupt a synchronously blocked main thread, so a non-yielding freeze (or `SIGKILL`/`forceExit`) may prevent `post-boot.cpuprofile` from being written.
+- At capture start, an existing regular `post-boot.cpuprofile` rotates to `post-boot.cpuprofile.prev`, keeping one previous profile. Confirm the current launch's successful write in the log. An absent profile provides no evidence of a write, and a present profile may be stale if the app exits before capture starts, rotation fails, or the target is a non-regular file.
+- Orderly shutdown waits up to 5 seconds (`SERVICE_STOP_TIMEOUT_MS`) for post-boot capture startup and writing, then logs a warning and continues service teardown if the budget expires.
 - **The slow-query probe wraps better-sqlite3, not drizzle.** drizzle's own `logger` option logs every statement (including transaction interiors) but carries no timing, so it cannot flag *slow* queries. The probe instead wraps the better-sqlite3 connection's `prepare` and `exec` — every path drizzle issues queries through.
 
 ## Adding a new diagnostic

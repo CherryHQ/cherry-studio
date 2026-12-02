@@ -17,6 +17,7 @@ interface FakeInspectorState {
   connectedSessions: Set<Session>
   startedSessions: Set<Session>
   failOn?: (sessionId: number, method: string) => boolean
+  blockOn?: (sessionId: number, method: string) => Promise<void> | undefined
 }
 
 const SAMPLE_PROFILE = {
@@ -72,7 +73,12 @@ function installStatefulInspectorFake(SessionClass: typeof Session, state: FakeI
       | undefined
 
     const finish = (err: Error | null, result?: unknown) => {
-      callback?.(err, result)
+      const blocker = state.blockOn?.(state.sessionIds.get(this) ?? 0, method)
+      if (blocker) {
+        void blocker.then(() => callback?.(err, result))
+      } else {
+        callback?.(err, result)
+      }
     }
 
     if (!state.connectedSessions.has(this)) {
@@ -158,7 +164,8 @@ describe('Application post-boot diagnostics', () => {
     const electron = await import('electron')
     const { Session } = await import('node:inspector')
     const { Application } = await import('@application')
-    const { BaseService, Injectable, LifecycleManager, ServiceContainer } = await import('@main/core/lifecycle')
+    const { BaseService, Injectable, LifecycleManager, ServiceContainer, SERVICE_STOP_TIMEOUT_MS } =
+      await import('@main/core/lifecycle')
     const { bootConfigService } = await import('@main/data/bootConfig')
     const { loggerService } = await import('@logger')
     const { POST_BOOT_DIAGNOSTICS_DURATION_MS, POST_BOOT_DIAGNOSTICS_FILENAME } = await import('@main/core/diagnostics')
@@ -168,8 +175,9 @@ describe('Application post-boot diagnostics', () => {
     BaseService.resetInstances()
     ;(Application as unknown as { instance: ApplicationInstance | null }).instance = null
 
+    const appOn = vi.fn<(event: string, listener: (event: { preventDefault: () => void }) => void) => void>()
     Object.assign(electron.app, {
-      on: vi.fn(),
+      on: appOn,
       exit: vi.fn(),
       quit: vi.fn(),
       whenReady: vi.fn().mockResolvedValue(undefined)
@@ -193,13 +201,16 @@ describe('Application post-boot diagnostics', () => {
     application.__setPathMapForTesting({ 'app.logs': logsDir } as PathMap)
 
     return {
+      app: electron.app,
+      appOn,
       application,
       BaseService,
       Injectable,
       Session,
       logger,
       POST_BOOT_DIAGNOSTICS_DURATION_MS,
-      POST_BOOT_DIAGNOSTICS_FILENAME
+      POST_BOOT_DIAGNOSTICS_FILENAME,
+      SERVICE_STOP_TIMEOUT_MS
     }
   }
 
@@ -494,4 +505,169 @@ describe('Application post-boot diagnostics', () => {
     expect(postBootProfile.nodes.some((node) => node.callFrame.functionName === 'postBootSentinelWorkload')).toBe(true)
     expect(typeof sentinelSink).toBe('number')
   })
+
+  async function startCaptureWithDeferredInspector() {
+    vi.useFakeTimers()
+    const { app, appOn, application, BaseService, Injectable, Session, logger, SERVICE_STOP_TIMEOUT_MS } =
+      await loadHarness(true)
+    const start = Promise.withResolvers<void>()
+    const stop = Promise.withResolvers<void>()
+    const startReached = Promise.withResolvers<void>()
+    const stopReached = Promise.withResolvers<void>()
+    const inspectorState: FakeInspectorState = {
+      sessionCount: 0,
+      sessionIds: new WeakMap(),
+      connectedSessions: new Set(),
+      startedSessions: new Set(),
+      blockOn: (sessionId, method) => {
+        if (sessionId !== 2) return
+        if (method === 'Profiler.start') {
+          startReached.resolve()
+          return start.promise
+        }
+        if (method === 'Profiler.stop') {
+          stopReached.resolve()
+          return stop.promise
+        }
+        return undefined
+      }
+    }
+    installStatefulInspectorFake(Session, inspectorState)
+
+    const lifecycleEvents: string[] = []
+    @Injectable('ShutdownObservationService')
+    class ShutdownObservationService extends BaseService {
+      protected override onStop() {
+        lifecycleEvents.push('onStop')
+      }
+      protected override onDestroy() {
+        lifecycleEvents.push('onDestroy')
+      }
+    }
+    application.register(ShutdownObservationService)
+
+    const profilePath = join(logsDir, 'post-boot.cpuprofile')
+    const captureExit = vi.fn((code?: number) => ({
+      code,
+      profile: existsSync(profilePath) ? (JSON.parse(readFileSync(profilePath, 'utf8')) as CpuProfileData) : null,
+      connectedSessions: inspectorState.connectedSessions.size,
+      lifecycleEvents: [...lifecycleEvents],
+      timers: vi.getTimerCount()
+    }))
+    vi.mocked(app.exit).mockImplementation(captureExit)
+
+    const emitQuit = (eventName: 'before-quit' | 'will-quit') => {
+      const listener = appOn.mock.calls.find(([event]) => event === eventName)?.[1]
+      expect(listener).toBeTypeOf('function')
+      const preventDefault = vi.fn()
+      listener?.({ preventDefault })
+      if (eventName === 'will-quit') expect(preventDefault).toHaveBeenCalled()
+    }
+
+    const bootstrapPromise = application.bootstrap()
+    await startReached.promise
+    return {
+      bootstrapPromise,
+      budget: SERVICE_STOP_TIMEOUT_MS,
+      captureExit,
+      emitQuit,
+      inspectorState,
+      lifecycleEvents,
+      logger,
+      profilePath,
+      start,
+      stop,
+      stopReached
+    }
+  }
+
+  it.each([
+    { label: '1A: will-quit during start', quitDuringStart: true },
+    { label: '1B: will-quit during before-quit cleanup', quitDuringStart: false }
+  ])(
+    'joins pending post-boot capture startup and cleanup before will-quit exits ($label)',
+    async ({ quitDuringStart }) => {
+      const { bootstrapPromise, captureExit, emitQuit, lifecycleEvents, start, stop, stopReached } =
+        await startCaptureWithDeferredInspector()
+
+      if (quitDuringStart) {
+        emitQuit('will-quit')
+        await vi.advanceTimersByTimeAsync(0)
+        expect(captureExit).not.toHaveBeenCalled()
+      } else {
+        emitQuit('before-quit')
+      }
+
+      start.resolve()
+      await stopReached.promise
+      if (!quitDuringStart) emitQuit('will-quit')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(captureExit).not.toHaveBeenCalled()
+      expect(lifecycleEvents).toEqual([])
+
+      stop.resolve()
+      await bootstrapPromise
+      await vi.advanceTimersByTimeAsync(0)
+      expect(captureExit.mock.results[0]?.value).toEqual({
+        code: 0,
+        profile: SAMPLE_PROFILE,
+        connectedSessions: 0,
+        lifecycleEvents: ['onStop', 'onDestroy'],
+        timers: 0
+      })
+    }
+  )
+
+  it.each([
+    { label: 'startup stays pending', startDelay: null },
+    { label: 'startup spends part of the budget before stop hangs', startDelay: 2_000 }
+  ])(
+    'bounds waiting on a stuck post-boot diagnostics startup so will-quit still runs teardown and exits cleanly ($label)',
+    async ({ startDelay }) => {
+      const {
+        bootstrapPromise,
+        budget,
+        captureExit,
+        emitQuit,
+        inspectorState,
+        logger,
+        profilePath,
+        start,
+        stop,
+        stopReached
+      } = await startCaptureWithDeferredInspector()
+      const forceExit = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never)
+      emitQuit('will-quit')
+
+      if (startDelay !== null) {
+        await vi.advanceTimersByTimeAsync(startDelay)
+        start.resolve()
+        await stopReached.promise
+      }
+      await vi.advanceTimersByTimeAsync(budget - (startDelay ?? 0) - 1)
+      expect(captureExit).not.toHaveBeenCalled()
+      expect(forceExit).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(logMessages(logger.warn)).toContainEqual(expect.stringMatching(/\[Diagnostics\/post-boot\].*timed out/i))
+      expect(captureExit.mock.results[0]?.value).toEqual({
+        code: 0,
+        profile: null,
+        connectedSessions: 1,
+        lifecycleEvents: ['onStop', 'onDestroy'],
+        timers: 0
+      })
+      expect(forceExit).not.toHaveBeenCalled()
+
+      start.resolve()
+      await stopReached.promise
+      stop.resolve()
+      await bootstrapPromise
+      await vi.advanceTimersByTimeAsync(0)
+      expect(JSON.parse(readFileSync(profilePath, 'utf8'))).toEqual(SAMPLE_PROFILE)
+      expect(inspectorState.startedSessions.size).toBe(0)
+      expect(inspectorState.connectedSessions.size).toBe(0)
+      expect(vi.getTimerCount()).toBe(0)
+    }
+  )
 })

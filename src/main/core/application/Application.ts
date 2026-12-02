@@ -18,6 +18,7 @@ import {
   type ServiceConstructor,
   ServiceContainer,
   ServiceInitError,
+  SERVICE_STOP_TIMEOUT_MS,
   SHUTDOWN_TIMEOUT_MS
 } from '@main/core/lifecycle'
 import { buildPathRegistry, type PathKey, type PathMap, shouldAutoEnsure } from '@main/core/paths/pathRegistry'
@@ -51,7 +52,7 @@ export class Application {
   private quitGuardsPassed = false
   private readonly quitGuards = new Set<QuitGuard>()
   private quitPreventionHolds = new Map<string, string>()
-  private postBootDiagnostics: PostBootDiagnosticsHandle | null = null
+  private postBootDiagnostics: Promise<PostBootDiagnosticsHandle> | null = null
 
   /**
    * Frozen path registry. `null` until `bootstrap()` is invoked, after
@@ -308,25 +309,36 @@ export class Application {
     if (this.isShuttingDown || this._isQuitting) return
     try {
       const profilePath = this.getPath('app.logs', POST_BOOT_DIAGNOSTICS_FILENAME)
-      const handle = await startPostBootDiagnostics(profilePath)
+      this.postBootDiagnostics = startPostBootDiagnostics(profilePath)
+      const handle = await this.postBootDiagnostics
       if (this.isShuttingDown || this._isQuitting) {
         await handle.stop()
-        return
       }
-      this.postBootDiagnostics = handle
     } catch (error) {
       logger.warn('[Diagnostics/post-boot] Failed to start CPU profile capture', error as Error)
     }
   }
 
   private async stopPostBootDiagnostics(): Promise<void> {
-    const handle = this.postBootDiagnostics
+    const pendingCapture = this.postBootDiagnostics
     this.postBootDiagnostics = null
-    if (!handle) return
+    if (!pendingCapture) return
+
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<'timed_out'>((resolve) => {
+      timer = setTimeout(() => resolve('timed_out'), SERVICE_STOP_TIMEOUT_MS)
+    })
     try {
-      await handle.stop()
+      const outcome = await Promise.race([pendingCapture.then((handle) => handle.stop()), timeout])
+      if (outcome === 'timed_out') {
+        logger.warn(
+          `[Diagnostics/post-boot] Timed out waiting for CPU profile capture after ${SERVICE_STOP_TIMEOUT_MS}ms`
+        )
+      }
     } catch (error) {
       logger.warn('[Diagnostics/post-boot] Failed to stop CPU profile capture', error as Error)
+    } finally {
+      clearTimeout(timer)
     }
   }
 

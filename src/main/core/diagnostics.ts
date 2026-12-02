@@ -17,7 +17,7 @@
  * `CS_DIAGNOSTICS=1 pnpm dev`.
  */
 
-import { writeFileSync } from 'node:fs'
+import { lstatSync, renameSync, writeFileSync } from 'node:fs'
 import { Session } from 'node:inspector'
 
 export const DIAGNOSTICS_ENABLED = !!process.env.CS_DIAGNOSTICS
@@ -113,6 +113,16 @@ async function getPostBootLogger() {
  */
 export async function startPostBootDiagnostics(filePath: string): Promise<PostBootDiagnosticsHandle> {
   const logger = await getPostBootLogger()
+  try {
+    if (lstatSync(filePath).isFile()) {
+      renameSync(filePath, `${filePath}.prev`)
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      logger.warn(`[Diagnostics/post-boot] Failed to rotate CPU profile at ${filePath}`, error as Error)
+    }
+  }
+
   const profiler = new CpuProfiler()
 
   try {

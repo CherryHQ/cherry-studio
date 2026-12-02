@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { Session } from 'node:inspector'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -240,5 +240,27 @@ describe('startPostBootDiagnostics', () => {
     expect(existsSync(profilePath)).toBe(false)
     expect(logMessages('warn')).toContainEqual(expect.stringContaining('[Diagnostics/post-boot]'))
     expect(logMessages('warn')).toContainEqual(expect.stringContaining(profilePath))
+  })
+
+  it('rotates an existing profile to .prev at capture start so an unwritten capture leaves the canonical path absent', async () => {
+    const filename = 'post-boot.cpuprofile'
+    const profilePath = join(tempDir, filename)
+    const previousPath = `${profilePath}.prev`
+    const launch1 = Buffer.from(JSON.stringify({ nodes: [{ id: 1, callFrame: { functionName: 'launch1' } }] }))
+    writeFileSync(profilePath, launch1)
+
+    const secondCapture = await startPostBootDiagnostics(profilePath)
+    expect(existsSync(profilePath)).toBe(false)
+    expect(readFileSync(previousPath)).toEqual(launch1)
+
+    await secondCapture.stop()
+    expect(JSON.parse(readFileSync(profilePath, 'utf8'))).toEqual(SAMPLE_PROFILE)
+    expect(readFileSync(previousPath)).toEqual(launch1)
+
+    const thirdCapture = await startPostBootDiagnostics(profilePath)
+    expect(existsSync(profilePath)).toBe(false)
+    expect(JSON.parse(readFileSync(previousPath, 'utf8'))).toEqual(SAMPLE_PROFILE)
+    expect(readdirSync(tempDir)).toEqual([`${filename}.prev`])
+    await thirdCapture.stop()
   })
 })
