@@ -388,9 +388,11 @@ are long:
 
 - Cancelling an active request stops generation and leaves resident weights available to the next request.
   Enter the idle timeout for each chat model in whole minutes, up to 35,791. The default is 10, and 0 disables
-  automatic unloading. Changing the timeout while the model is idle starts a new countdown.
+  idle unloading. Changing the timeout while the model is idle starts a new countdown.
   New requests cancel the countdown and start a fresh one when inference finishes.
   Unloading frees the inference process and leaves the downloaded files available for the next request.
+  Quitting Cherry Studio unloads all resident local models even when the idle timeout is disabled.
+  Closing the window to the tray keeps the configured idle timeout in effect.
 - Each request carries its full history and reuses the shared context sequence; there is no
   per-conversation state in the process, so independent conversations can alternate.
 - Text and reasoning deltas stream back as events. Thinking follows the model's reasoning toggle

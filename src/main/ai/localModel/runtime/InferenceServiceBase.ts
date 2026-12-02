@@ -30,6 +30,7 @@ import { localModelStorageService } from '../installation/LocalModelStorageServi
 @DependsOn(['UtilityProcessManager'])
 export abstract class InferenceServiceBase<Contract extends UtilityProcessContract> extends BaseService {
   private readonly queue = new PQueue({ concurrency: 1 })
+  private shutdown = new AbortController()
   protected residentModelId: LocalModelBundleId | null = null
   private readonly removingModels = new Set<LocalModelBundleId>()
   private readonly modelGenerations = new Map<LocalModelBundleId, number>()
@@ -48,6 +49,17 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
 
   protected onInit(): void {
     application.get('UtilityProcessManager').register(this.definition)
+    if (this.shutdown.signal.aborted) this.shutdown = new AbortController()
+  }
+
+  protected async onStop(): Promise<void> {
+    this.shutdown.abort(
+      new UtilityProcessError('PROCESS_BLOCKED', 'Local inference service is stopping', {
+        processId: this.definition.id
+      })
+    )
+    this.residentModelId = null
+    await this.client.stop()
   }
 
   protected get client(): UtilityProcessClient<Contract> {
@@ -103,17 +115,19 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     }
     this.assertModelAvailable(modelId)
     const generation = this.modelGenerations.get(modelId) ?? 0
-    signal?.throwIfAborted()
+    // Queued work must not relaunch a worker after shutdown, even if the service restarts.
+    const dispatchSignal = signal ? AbortSignal.any([signal, this.shutdown.signal]) : this.shutdown.signal
+    dispatchSignal.throwIfAborted()
     // PQueue adds void only for its own signal cancellation; this queue handles cancellation inside the task.
     return (await this.queue.add(async () => {
-      signal?.throwIfAborted()
+      dispatchSignal.throwIfAborted()
       this.assertModelAvailable(modelId, generation)
       if (this.residentModelId !== null && this.residentModelId !== modelId) {
         await this.client.stop()
         this.residentModelId = null
       }
       await this.restartIfRuntimeChanged()
-      signal?.throwIfAborted()
+      dispatchSignal.throwIfAborted()
       this.assertModelAvailable(modelId, generation)
       this.residentModelId = modelId
       return operation()
