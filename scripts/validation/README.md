@@ -52,10 +52,15 @@ cancelled, missing, or unexpectedly skipped jobs selected by the plan.
 ## CI
 
 PRs compare the checked-out merge commit with its first parent, so earlier commits
-remain covered. Pushes to `main` compare the event's before/after range. PRs and
-`main` pushes run the planned static checks and repository guards. Every push to
-`release/v*` runs the full plan as part of the exact-commit release gate. Nightly CI
-runs the full plan at 02:17 Beijing time. Manual dispatch also runs the full plan.
+remain covered. When the plan selects lint, affected Vitest tests run alongside the
+static checks. The PR diff's inserted and deleted lines determine the matrix size.
+Changes below 500 lines use one shard, changes from 500 through 1,999 lines use two,
+and changes of 2,000 lines or more use three. `general-test` requires the matrix to
+succeed when selected. Pushes to `main`
+compare the event's before/after range and run the planned static checks and
+repository guards. Release pushes, Nightly CI (02:17 Beijing time), and manual
+dispatch run the complete Linux plan. The release gate checks the exact branch
+and commit. The CI plan uses Linux runners for every event.
 Concurrency groups are isolated by event and PR number or full ref. New PR runs
 replace earlier runs for that PR. New manual runs replace earlier manual runs for
 the same ref. Pushes run independently so each pushed range is checked.
@@ -90,18 +95,16 @@ with their lifecycle scripts and skip the root workspace export builds.
 Main/preload uses two Vitest shards; selected package tests use a separate unsharded
 Linux job. Neither group waits for the other. Renderer uses three Vitest shards.
 Both matrices disable fail-fast so sibling shards still finish after a failure.
-Together with basic checks and one macOS job, one Linux sandbox job and two Windows jobs, a full plan uses
-eleven heavy runners and three lightweight classification/aggregation jobs. This targets
-about ten minutes of execution; shared-runner queue time is measured separately.
-macOS and Windows Server retain the platform-gated test inventory (including system speech).
-Portable TypeScript source changes under `packages/aiCore/src`,
-`packages/ai-sdk-provider/src`, and `packages/web-search/src` retain their Linux
-project and consumer tests without selecting native platform jobs. Any mixed input
-that otherwise selects main tests, including main/shared source, native adapters,
-package configuration, dependency locks, and unknown inputs, retains both native
-platforms. Scheduled/manual full validation always retains both platforms. The plan
-records platform selection separately from its Linux projects; the scope hash and
-required gates use that selection.
+Together with basic checks, full CI uses seven Linux runners for the general validation
+work and three lightweight classification/aggregation jobs. The sandbox matrix adds a
+Linux host and two Windows hosts to full CI and remains part of the required general gate.
+
+On macOS or Windows, run `pnpm check --all --group platform` for local native
+verification. It selects `.native.test` and `.native.spec` files by host tag and
+requires passing cases for the expected native contracts. It also builds and
+probes the real system speech helper. The Windows probe needs no installed SAPI
+voice or recognizer. The local platform command also runs sandbox tests. On Windows
+it selects the sandbox contract directory.
 
 The Linux platform leg installs Bubblewrap and checks that unprivileged user/PID/network
 namespaces can be created. It enables `SANDBOX_LINUX_TESTS=1` for native CLI/RPC
@@ -121,7 +124,7 @@ initializes or falls back to Tier 3. This leg remains part of the required
 See the [Windows CI decision](../../.agents/notes/implemented/testing/2026-10-19-sandbox-windows-ci.md).
 
 The required `basic-checks`, `general-test`, and `render-test` names remain stable.
-On PRs and `main` pushes, the latter two verify planning even when every test job is skipped.
+On PRs and `main` pushes, the full-suite jobs are skipped and both test gates still verify planning.
 Their verifier requires classification to succeed, checks every planned job, and
 accepts a skipped dependency only when the plan explicitly excludes it. The basic
 gate also checks all four group outcomes in the same job, rejecting missing or

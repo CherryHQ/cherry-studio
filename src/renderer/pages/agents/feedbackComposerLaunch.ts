@@ -6,7 +6,7 @@ const FEEDBACK_SKILL = { name: 'cherry-studio-feedback', filename: 'cherry-studi
 const FEEDBACK_DRAFT_TEXT = 'Use the cherry-studio-feedback skill.'
 export const FEEDBACK_INTENT_GUARD_TTL_MS = 5 * 60 * 1000
 
-export type FeedbackComposerLaunch = Omit<AgentComposerLaunchOptions, 'onSent'> & { sessionId: string }
+export type FeedbackComposerLaunch = Omit<AgentComposerLaunchOptions, 'onQueued' | 'onSent'> & { sessionId: string }
 
 export function getFeedbackIntentGuardCacheKey(tabId: string): string {
   return `agent-feedback-intent-${tabId}`

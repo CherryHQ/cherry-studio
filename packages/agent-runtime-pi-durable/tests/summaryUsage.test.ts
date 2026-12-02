@@ -3,13 +3,8 @@ import { CompactionTask, defineExtension, defineTool, hook } from '@earendil-wor
 import { obj } from '@earendil-works/pi-schema'
 import { expect, it } from 'vitest'
 
-import {
-  encodeEntry,
-  type Key,
-  type ConversationFacts,
-  type UsageFact,
-  type ContractHarness
-} from '@cherrystudio/agent-behavior'
+import { encodeEntry, type Key, type ConversationFacts, type UsageFact } from '@cherrystudio/agent-behavior'
+import { type ContractHarness } from '@cherrystudio/agent-behavior/testing'
 
 import { conversationId, pages } from '../src/behavior/history'
 import { openDurableHarness } from './behaviorHarness'

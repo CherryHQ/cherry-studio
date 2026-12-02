@@ -604,6 +604,14 @@ describe('listModels — Ollama capabilities', () => {
 })
 
 describe('listModels — geminiFetcher API key transport', () => {
+  it('rejects a repeated page token instead of treating a partial catalog as complete', async () => {
+    const page = { value: { models: [], nextPageToken: 'same-page' } }
+    aiSdkGetFromApiMock.mockResolvedValueOnce(page).mockResolvedValueOnce(page)
+    await expect(listModels(makeGeminiProvider(), undefined, { throwOnError: true })).rejects.toThrow(
+      'repeated page token'
+    )
+  })
+
   it('passes the API key via the x-goog-api-key header, never the ?key= query (REGRESSION)', async () => {
     const provider = makeGeminiProvider()
 

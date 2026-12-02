@@ -682,7 +682,12 @@ export function LocalAgentDetails({
       : undefined
   const modelSavingClass =
     busyAction === 'model' ? '[&_button:disabled]:pointer-events-auto [&_button:disabled]:opacity-100' : undefined
-  const [result, setResult] = useState<{ message?: string; ok: boolean; modelRefreshFailed?: boolean }>({ ok: false })
+  const [result, setResult] = useState<{
+    message?: string
+    ok: boolean
+    modelRefreshFailed?: boolean
+    installRetry?: { targetVersion?: string; systemOnly?: boolean }
+  }>({ ok: false })
   const clearResult = () => setResult(({ ok }) => ({ ok }))
   const showError = (error: unknown) => setResult({ ok: false, message: String(error) })
   const [connection, setConnection] = useState<{ status: LocalAgentCheckResult['status']; peerVersion?: string }>()
@@ -869,6 +874,7 @@ export function LocalAgentDetails({
       if (response.ok) setConnection(undefined)
       setResult({
         ok: response.ok,
+        installRetry: response.ok ? undefined : { targetVersion, systemOnly },
         message: response.ok
           ? `${t(targetVersion ? 'code.upgrade_success' : 'local_agents.install_success')}\n${response.path}`
           : [t(installErrorKeys[response.reason], { manager: response.manager ?? '' }), response.detail]
@@ -916,6 +922,7 @@ export function LocalAgentDetails({
       })
       setResult({
         ok: response.ok,
+        installRetry: response.ok ? undefined : result.installRetry,
         message: response.ok
           ? t('local_agents.uninstall_success')
           : [
@@ -930,7 +937,7 @@ export function LocalAgentDetails({
               .join('\n')
       })
     } catch (error) {
-      showError(error)
+      setResult({ ok: false, message: String(error), installRetry: result.installRetry })
     } finally {
       setBusyAction(undefined)
     }
@@ -1054,6 +1061,7 @@ export function LocalAgentDetails({
   const pathCharacters = Array.from(executablePath)
   const pathMiddle = Math.ceil(pathCharacters.length / 2)
   const needsAuthentication = !result.ok && classifiedError?.kind === 'authentication'
+  const installRetry = result.installRetry
   const feedback = feedbackMessage && (
     <div
       role="status"
@@ -1076,7 +1084,24 @@ export function LocalAgentDetails({
             ? t('local_agents.auth_region_unavailable')
             : classifiedError?.message}
       </p>
+      {(available || incompatiblePath) && installRetry && (
+        <div className="flex shrink-0 flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => void install(installRetry.targetVersion, installRetry.systemOnly)}>
+            {t('common.retry')}
+          </Button>
+          {detection?.path && detection.source !== 'bundled' && !initial.executableOverride && (
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => void uninstall()}>
+              {t('local_agents.uninstall')}
+            </Button>
+          )}
+        </div>
+      )}
       {!result.ok &&
+        !installRetry &&
         !initial.executableOverride &&
         detection?.source === 'mise' &&
         (connection?.status === 'incompatible' ||
@@ -1353,6 +1378,22 @@ export function LocalAgentDetails({
                 ) : null}
               </div>
             </div>
+            <div
+              role="note"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
+              <div className="flex min-w-0 items-center gap-2">
+                <Info className="lucide-custom size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0">{t('local_agents.beta_banner')}</span>
+              </div>
+              <a
+                href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 font-normal text-link underline-offset-2 hover:underline focus-visible:underline">
+                {t('local_agents.beta_banner_link')}
+                <ExternalLink className="lucide-custom size-3" aria-hidden />
+              </a>
+            </div>
             {!editing && feedback}
             {modelList ? (
               <LocalAgentModelList
@@ -1380,24 +1421,6 @@ export function LocalAgentDetails({
               )
             )}
           </div>
-          <footer
-            className={cn(
-              modelSettingsDetailClasses.contentMaxWidth,
-              'mt-auto flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-muted/30 px-3.5 py-2 text-xs text-muted-foreground'
-            )}>
-            <div className="flex min-w-0 items-center gap-2">
-              <Info className="lucide-custom size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="min-w-0">{t('local_agents.beta_banner')}</span>
-            </div>
-            <a
-              href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex shrink-0 items-center gap-1 font-normal text-link underline-offset-2 hover:underline focus-visible:underline">
-              {t('local_agents.beta_banner_link')}
-              <ExternalLink className="lucide-custom size-3" aria-hidden />
-            </a>
-          </footer>
         </ScrollArea>
       </div>
       {children}

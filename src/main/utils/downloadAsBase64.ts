@@ -51,6 +51,36 @@ export type FileAttachment = {
 /** Maximum file size we'll download (100 MB). */
 export const MAX_FILE_SIZE_BYTES = 100 * MB
 
+/**
+ * Read a response body without buffering more than `maxBytes`.
+ * Returns null, and cancels the transfer, once the declared or received size exceeds the limit.
+ */
+export async function readResponseBytes(response: Response, maxBytes: number): Promise<Buffer | null> {
+  if (Number(response.headers.get('content-length')) > maxBytes) {
+    await response.body?.cancel()
+    return null
+  }
+  if (!response.body) return Buffer.alloc(0)
+
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return Buffer.concat(chunks, size)
+      size += value.byteLength
+      if (size > maxBytes) {
+        await reader.cancel()
+        return null
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
 function normalizeImageContentType(contentType: string | null): string | null {
   const mediaType = contentType?.split(';')[0]?.trim().toLowerCase()
   if (!mediaType || !/^image\/[a-z0-9.+-]+$/.test(mediaType)) return null
@@ -228,16 +258,9 @@ export async function downloadImageAsBase64(
       return null
     }
 
-    const contentLength = response.headers.get('content-length')
-    if (contentLength && parseInt(contentLength, 10) > MAX_FILE_SIZE_BYTES) {
-      logger.warn('Image too large, skipping download', { host, size: contentLength })
-      await response.body?.cancel()
-      return null
-    }
-
-    const buffer = Buffer.from(await response.arrayBuffer())
-    if (buffer.length > MAX_FILE_SIZE_BYTES) {
-      logger.warn('Image too large after download', { host, size: buffer.length })
+    const buffer = await readResponseBytes(response, MAX_FILE_SIZE_BYTES)
+    if (!buffer) {
+      logger.warn('Image too large, skipping download', { host })
       return null
     }
 
@@ -272,15 +295,9 @@ export async function downloadFileAsBase64(url: string, filename: string): Promi
       return null
     }
 
-    const contentLength = response.headers.get('content-length')
-    if (contentLength && parseInt(contentLength, 10) > MAX_FILE_SIZE_BYTES) {
-      logger.warn('File too large, skipping download', { filename, size: contentLength })
-      return null
-    }
-
-    const buffer = Buffer.from(await response.arrayBuffer())
-    if (buffer.length > MAX_FILE_SIZE_BYTES) {
-      logger.warn('File too large after download', { filename, size: buffer.length })
+    const buffer = await readResponseBytes(response, MAX_FILE_SIZE_BYTES)
+    if (!buffer) {
+      logger.warn('File too large, skipping download', { filename })
       return null
     }
 

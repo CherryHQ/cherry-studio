@@ -101,7 +101,7 @@ const ActiveProcessHeader = React.memo(function ActiveProcessHeader({
     }
     return createdAt
   }, [createdAt, startedAtMs])
-  const elapsedMs = usePlaceholderElapsedMs(true, effectiveCreatedAt, 1000)
+  const elapsedMs = usePlaceholderElapsedMs(effectiveCreatedAt)
   const elapsedText = formatPlaceholderElapsed(elapsedMs, t)
   const summary = t('message.processing').replace(/(?:\.{3}|…)\s*$/u, '')
 

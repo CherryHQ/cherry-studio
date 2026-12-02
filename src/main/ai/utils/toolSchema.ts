@@ -53,7 +53,7 @@ function hasObjectCompatibleType(type: unknown): boolean {
   return Array.isArray(type) && type.includes('object')
 }
 
-function resolveRefTarget(
+export function resolveRefTarget(
   node: Record<string, unknown>,
   root: Record<string, unknown>,
   visited: Set<string>

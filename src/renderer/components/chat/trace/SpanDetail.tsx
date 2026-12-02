@@ -1,3 +1,4 @@
+import { applyEdits, format } from 'jsonc-parser'
 import { Check, ChevronsLeft, Copy } from 'lucide-react'
 import type { FC } from 'react'
 import { useMemo, useState } from 'react'
@@ -272,7 +273,9 @@ export function formatTabData(node: TraceNode, tabs: SpanTab[], activeTab: strin
   }
   if (typeof data === 'string' && (data.startsWith('{') || data.startsWith('['))) {
     try {
-      formatted = JSON.stringify(JSON.parse(data), null, 2)
+      // Validate strictly, then format the source so provider IDs retain every digit.
+      JSON.parse(data)
+      formatted = applyEdits(data, format(data, undefined, { insertSpaces: true, tabSize: 2, eol: '\n' }))
       contentLanguage = 'json'
     } catch {
       // Not JSON; render the raw string as text.
