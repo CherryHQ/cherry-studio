@@ -11,6 +11,7 @@ import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRu
 import { AgentImportService } from '@main/ai/agentSession/import/AgentImportService'
 import { AiService } from '@main/ai/AiService'
 import { ChannelManager } from '@main/ai/channels'
+import { ComposerFollowupQueueService } from '@main/ai/ComposerFollowupQueueService'
 import { TtsInferenceService } from '@main/ai/localModel'
 import { AsrInferenceService } from '@main/ai/localModel'
 import { EmbeddingInferenceService } from '@main/ai/localModel'
@@ -97,6 +98,7 @@ import { PythonService } from '@main/services/PythonService'
 import { QuickAssistantService } from '@main/services/QuickAssistantService'
 import { AttachmentPresenceService, RemoteAccessService } from '@main/services/remoteAccess'
 import { RuntimeQuitConfirmationService } from '@main/services/RuntimeQuitConfirmationService'
+import { SandboxDiagnosticsService } from '@main/services/SandboxDiagnosticsService'
 import { SandboxService } from '@main/services/SandboxService'
 import { ScreenshotOverlayService } from '@main/services/screenshot'
 import { ScreenshotChatService } from '@main/services/ScreenshotChatService'
@@ -201,6 +203,7 @@ export const services = {
   LogRetentionService,
   PythonService,
   SandboxService,
+  SandboxDiagnosticsService,
   TrayService,
   WebSearchService,
   WebviewService,
@@ -235,6 +238,7 @@ export const services = {
   ClaudeCodeWarmQueryManager,
   ClaudeCodeSessionStateService,
   AiStreamManager,
+  ComposerFollowupQueueService,
   AsrInferenceService,
   TtsInferenceService,
   EmbeddingInferenceService,

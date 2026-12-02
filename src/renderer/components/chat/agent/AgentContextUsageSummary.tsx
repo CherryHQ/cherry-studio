@@ -15,6 +15,7 @@ import { ContextUsageSummary } from '@renderer/components/chat/contextUsage'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { cn } from '@renderer/utils/style'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
+import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 
 const CATEGORY_KEYS: Record<ContextCategoryKey | 'buffer' | 'free', string> = {
   'system-prompt': 'system_prompt',
@@ -85,6 +86,7 @@ interface AgentContextUsageSummaryProps {
   cost?: { amount: number; currency: string } | null
   /** The composer shows only the total; the status pane includes native details. */
   showCategories?: boolean
+  tokenFormat?: ContextUsageDisplayFormat
 }
 
 export function AgentContextUsageSummary({
@@ -95,7 +97,8 @@ export function AgentContextUsageSummary({
   isCompacting = false,
   modelName,
   cost,
-  showCategories = true
+  showCategories = true,
+  tokenFormat
 }: AgentContextUsageSummaryProps) {
   const { t, i18n } = useTranslation()
   const costFormatter = cost
@@ -157,6 +160,7 @@ export function AgentContextUsageSummary({
       className={className}
       summaryClassName={showCategories ? 'px-3' : undefined}
       collapsible={showCategories}
+      tokenFormat={tokenFormat}
       description={[
         usage?.breakdown?.coverage === 'partial' && t('agent.right_pane.info.context_details.partial'),
         usage?.basis === 'last-request' && t('agent.right_pane.info.context_details.last_request')
