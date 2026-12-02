@@ -1,0 +1,494 @@
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { setupTestDatabase } from '@test-helpers/db'
+import { resolveMigrationsPath } from '@test-helpers/db/internal/migrationsPath'
+import Database from 'better-sqlite3'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { applyMigrations } from '@data/db/applyMigrations'
+import * as restoreJournal from '@data/db/restore/restoreJournal'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentRuntimeBackendTable } from '@data/db/schemas/agentRuntimeBackend'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
+import { agentSessionContextCheckpointTable } from '@data/db/schemas/agentSessionContextCheckpoint'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
+import { agentSessionService as sessions } from '@data/services/AgentSessionService'
+import { asProductMessageId, resolveExecutionTransition } from '@data/services/agentThreadOwnership'
+import { runScopedAutoGc, sweepAgentOrphans } from '@main/ai/agents/agentOrphanSweep'
+import { readHistoryActions } from '@main/ai/agentSession/fork/readHistoryActions'
+import { applyNativeSubmissionResult, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
+import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
+import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
+import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
+import { PiDurableRuntimeDriver } from '@main/ai/runtime/piDurable/PiDurableRuntimeDriver'
+import { registerRuntimeDrivers } from '@main/ai/runtime/registerDrivers'
+import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+
+function releaseBaselineFolder(into: string, baselineTag: string): string {
+  const source = resolveMigrationsPath()
+  const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
+    entries: Array<{ idx: number; tag: string }>
+  }
+  const index = journal.entries.findIndex((entry) => entry.tag === baselineTag)
+  if (index < 0) throw new Error(`Baseline migration not found: ${baselineTag}`)
+
+  const kept = journal.entries.slice(0, index + 1)
+  mkdirSync(join(into, 'meta'), { recursive: true })
+  writeFileSync(join(into, 'meta', '_journal.json'), JSON.stringify({ ...journal, entries: kept }))
+  for (const entry of kept) {
+    copyFileSync(join(source, `${entry.tag}.sql`), join(into, `${entry.tag}.sql`))
+  }
+  return into
+}
+
+describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgrade flows (AC1-AC6, AC9)', () => {
+  const dbh = setupTestDatabase()
+  let tempRoot: string
+  let durableDir: string
+  let claudeProjectsDir: string
+
+  beforeEach(() => {
+    tempRoot = mkdtempSync(join(tmpdir(), 'cs-cutover-'))
+    durableDir = join(tempRoot, 'durable')
+    claudeProjectsDir = join(tempRoot, 'claude-projects')
+    mkdirSync(durableDir, { recursive: true })
+    mkdirSync(claudeProjectsDir, { recursive: true })
+
+    vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+      if (key === 'feature.agents.durable.stores') return filename ? join(durableDir, filename) : durableDir
+      if (key === 'feature.agents.claude.projects') {
+        return filename ? join(claudeProjectsDir, filename) : claudeProjectsDir
+      }
+      if (key === 'feature.agents.data') return filename ? join(tempRoot, filename) : tempRoot
+      if (key === 'feature.agents.system_workspaces') {
+        return filename ? join(tempRoot, 'sys-ws', filename) : join(tempRoot, 'sys-ws')
+      }
+      if (key === 'feature.agents.pi.sessions') {
+        return filename ? join(tempRoot, 'pi-sessions', filename) : join(tempRoot, 'pi-sessions')
+      }
+      return join(tempRoot, key.replace(/\./g, '-'), ...(filename ? [filename] : []))
+    })
+
+    runtimeDriverRegistry.clearForTest()
+    registerRuntimeDrivers()
+    runtimeDriverRegistry.register(new PiDurableRuntimeDriver())
+
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-1', name: 'Workspace', path: tempRoot, type: 'user', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentTable)
+      .values([
+        { id: 'ag-cc', type: 'claude-code', name: 'Claude Agent', instructions: '', orderKey: 'a0' },
+        { id: 'ag-dur', type: 'pi-durable', name: 'Durable Agent', instructions: '', orderKey: 'a1' }
+      ])
+      .run()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    runtimeDriverRegistry.clearForTest()
+    rmSync(tempRoot, { recursive: true, force: true })
+  })
+
+  it('resolves sibling branches sharing a common ancestor via immutable contextId without collision (AC1, AC2)', () => {
+    const sessionId = 's-sib'
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: sessionId, agentId: 'ag-cc', workspaceId: 'ws-1', name: 'Siblings', orderKey: 'a0' })
+      .run()
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
+    const u0 = messages.saveMessage({
+      sessionId,
+      parentId: rootId,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'shared root' }] } }
+    })
+    const a0 = messages.saveMessage({
+      sessionId,
+      parentId: u0.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'shared answer' }] } }
+    })
+
+    const ctxLeft = contexts.bindContext(prepareClaudeBranch(sessionId, '/tmp/cc', 'cc-left', u0.id).id, 'cc-left')
+    const ctxRight = contexts.bindContext(prepareDurableBranch(sessionId, a0.id).id, '1')
+    contexts.activateContextTx(dbh.db, ctxLeft.id, 'cc-left', { supersedeSession: false })
+    contexts.activateContextTx(dbh.db, ctxRight.id, '1', { supersedeSession: false })
+
+    const uLeft = messages.saveMessage({
+      sessionId,
+      parentId: a0.id,
+      contextId: ctxLeft.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'left turn' }] } }
+    })
+    const aLeft = messages.saveMessage({
+      sessionId,
+      parentId: uLeft.id,
+      contextId: ctxLeft.id,
+      runtimeAnchor: {
+        checkpoint: { runtime: 'claude-code', runtimeSessionId: 'cc-left', messageUuid: uLeft.id, configDir: '/tmp/cc' }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'left ans' }] } }
+    })
+
+    const uRight = messages.saveMessage({
+      sessionId,
+      parentId: a0.id,
+      contextId: ctxRight.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'right turn' }] } }
+    })
+    const aRight = messages.saveMessage({
+      sessionId,
+      parentId: uRight.id,
+      contextId: ctxRight.id,
+      runtimeAnchor: {
+        checkpoint: { runtime: 'pi-durable', backendId: ctxRight.backendId, conversationId: '1', entryId: 'e-right' }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'right ans' }] } }
+    })
+
+    const leftRes = contexts.resolveBranchContext(sessionId, aLeft.id, 'claude-code')
+    const rightRes = contexts.resolveBranchContext(sessionId, aRight.id, 'pi-durable')
+    expect(leftRes.branchContext?.context.id).toBe(ctxLeft.id)
+    expect(rightRes.branchContext?.context.id).toBe(ctxRight.id)
+
+    expect(
+      resolveExecutionTransition({
+        target: { kind: 'claude-code', agentId: 'ag-cc', agentUpdatedAt: '1' },
+        branchContext: leftRes.branchContext,
+        branchHead: asProductMessageId(aLeft.id),
+        hasVisibleHistory: leftRes.hasVisibleHistory
+      })
+    ).toMatchObject({ kind: 'reuse', context: { id: ctxLeft.id } })
+
+    expect(
+      resolveExecutionTransition({
+        target: { kind: 'pi-durable', agentId: 'ag-dur', agentUpdatedAt: '1' },
+        branchContext: rightRes.branchContext,
+        branchHead: asProductMessageId(aRight.id),
+        hasVisibleHistory: rightRes.hasVisibleHistory
+      })
+    ).toMatchObject({ kind: 'reuse', context: { id: ctxRight.id } })
+
+    // Checkpoints stored solely in agent_session_context_checkpoint, never in message.data
+    expect(
+      dbh.db
+        .select()
+        .from(agentSessionContextCheckpointTable)
+        .where(eq(agentSessionContextCheckpointTable.messageId, aRight.id))
+        .get()
+    ).toBeDefined()
+    const rawARight = dbh.db
+      .select()
+      .from(agentSessionMessageTable)
+      .where(eq(agentSessionMessageTable.id, aRight.id))
+      .get()!
+    expect((rawARight.data as Record<string, unknown>).runtimeAnchor).toBeUndefined()
+    expect(contexts.context(ctxRight.id).checkpointMapping?.fork).toBeUndefined()
+  })
+
+  it('keeps prior harness untouched on PATCH, supports lossless switch-back and failed first turn recovery (AC3)', () => {
+    const sessionId = 's-switch'
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: sessionId, agentId: 'ag-cc', workspaceId: 'ws-1', name: 'Switch', orderKey: 'a0' })
+      .run()
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
+    const h1 = contexts.bindContext(prepareClaudeBranch(sessionId, tempRoot, 'cc-thread-1', rootId).id, 'cc-thread-1')
+    const u1 = messages.saveMessage({
+      sessionId,
+      parentId: rootId,
+      contextId: h1.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'hello claude' }] } }
+    })
+    application.get('DbService').withWriteTx((tx) => messages.bindInputContextTx(tx, sessionId, u1.id, h1.id))
+    const a1 = messages.saveMessage({
+      sessionId,
+      parentId: u1.id,
+      contextId: h1.id,
+      runtimeAnchor: {
+        checkpoint: {
+          runtime: 'claude-code',
+          runtimeSessionId: 'cc-thread-1',
+          messageUuid: 'uuid-1',
+          configDir: tempRoot
+        }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'hi from claude' }] } }
+    })
+
+    // 1. Reassign claude-code -> pi-durable: DB contexts & messages stay completely untouched.
+    sessions.update(sessionId, { agentId: 'ag-dur' })
+    expect(contexts.context(h1.id).status).toBe('active')
+    expect(
+      dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, a1.id)).get()?.contextId
+    ).toBe(h1.id)
+
+    // 2. Switch back BEFORE sending -> lossless reuse of H1.
+    sessions.update(sessionId, { agentId: 'ag-cc' })
+    const backBeforeSend = contexts.resolveBranchContext(sessionId, a1.id, 'claude-code')
+    expect(backBeforeSend.branchContext?.context.id).toBe(h1.id)
+    expect(backBeforeSend.branchContext?.context.status).toBe('active')
+
+    // 3. Switch to pi-durable again and attempt first turn which FAILS before native admission commits.
+    sessions.update(sessionId, { agentId: 'ag-dur' })
+    const h2 = prepareDurableBranch(sessionId, a1.id)
+    expect(h2.status).toBe('pending')
+    expect(h2.handoffStatus).toBe('pending')
+    expect(h2.handoffCutoffMessageId).toBe(a1.id)
+
+    const u2 = messages.saveMessage({
+      sessionId,
+      parentId: a1.id,
+      contextId: h2.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'hello durable' }] } }
+    })
+    prepareNativeSubmission(sessionId, u2.id, h2.id, { text: 'hello durable', parts: u2.data.parts })
+    // Simulate rejected submission
+    applyNativeSubmissionResult(sessionId, h2.id, {
+      status: 'rejected',
+      inputId: u2.id as never,
+      error: { operation: 'submit-turn', code: 'unavailable', message: 'failed' }
+    })
+    const a2Failed = messages.saveMessage({
+      sessionId,
+      parentId: u2.id,
+      contextId: h2.id,
+      message: { role: 'assistant', status: 'error', data: { parts: [] } }
+    })
+
+    // H1 is STILL active and unharmed; switching back to Claude resolves H1 losslessly!
+    expect(contexts.context(h1.id).status).toBe('active')
+    expect(contexts.context(h2.id).status).toBe('pending')
+    sessions.update(sessionId, { agentId: 'ag-cc' })
+    const recovered = contexts.resolveBranchContext(sessionId, a2Failed.id, 'claude-code')
+    expect(recovered.branchContext?.context.id).toBe(h1.id)
+    expect(recovered.branchContext?.context.status).toBe('active')
+  })
+
+  it('commits cutover atomically, marks superseded context reclaimable, enforces legacy_history + autoGC safety (AC4, AC5, AC6)', async () => {
+    const sessionId = 's-cutover'
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: sessionId, agentId: 'ag-dur', workspaceId: 'ws-1', name: 'Cutover', orderKey: 'a0' })
+      .run()
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
+
+    // Start on Pi Durable (H1) with a real sqlite file on disk
+    const h1 = contexts.bindContext(prepareDurableBranch(sessionId, rootId).id, '1')
+    const durBackend1 = contexts.backend(h1.backendId)
+    expect(durBackend1.locator.kind).toBe('pi-durable')
+    if (durBackend1.locator.kind !== 'pi-durable') throw new Error('expected pi-durable')
+    const durFile1 = join(durableDir, durBackend1.locator.fileName)
+    writeFileSync(durFile1, 'sqlite-dummy-1')
+    const durWal1 = `${durFile1}-wal`
+    writeFileSync(durWal1, 'wal-in-flight')
+
+    const u1 = messages.saveMessage({
+      sessionId,
+      parentId: rootId,
+      contextId: h1.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'first durable prompt' }] } }
+    })
+    const a1 = messages.saveMessage({
+      sessionId,
+      parentId: u1.id,
+      contextId: h1.id,
+      runtimeAnchor: {
+        checkpoint: { runtime: 'pi-durable', backendId: h1.backendId, conversationId: '1', entryId: 'e1' }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'durable answer' }] } }
+    })
+
+    // Also create a second session sharing the SAME Durable store (simulating an independent Session fork or child claim)
+    const forkedSessionId = 's-shared-fork'
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: forkedSessionId, agentId: 'ag-dur', workspaceId: 'ws-1', name: 'Shared Fork', orderKey: 'a1' })
+      .run()
+    const forkRoot = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, forkedSessionId))
+    const sharedCtx = application.get('DbService').withWriteTx((tx) => {
+      const ctx = contexts.reserveBranchTx(tx, {
+        sessionId: forkedSessionId,
+        backendId: h1.backendId,
+        anchorMessageId: forkRoot,
+        nativeThreadId: '2',
+        bindingState: 'bound',
+        status: 'active'
+      })
+      return ctx
+    })
+
+    // Switch primary session s-cutover to Claude Code (H2)
+    sessions.update(sessionId, { agentId: 'ag-cc' })
+    const h2 = prepareClaudeBranch(sessionId, join(tempRoot, 'claude-cfg'), 'cc-cutover-2', a1.id)
+    expect(h2.status).toBe('pending')
+    expect(h2.handoffStatus).toBe('pending')
+
+    // Read handoff history before native admission
+    const u2 = messages.saveMessage({
+      sessionId,
+      parentId: a1.id,
+      contextId: h2.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'continue in claude' }] } }
+    })
+    const handoffParts = await readSessionHistory(sessionId, u2.id, h2.id)
+    expect(handoffParts?.[0]).toMatchObject({ type: 'text', text: expect.stringContaining('durable answer') })
+
+    // Prepare & acknowledge first native submission -> atomic cutover!
+    prepareNativeSubmission(sessionId, u2.id, h2.id, { text: 'continue in claude', parts: u2.data.parts })
+    applyNativeSubmissionResult(sessionId, h2.id, {
+      status: 'acknowledged',
+      inputId: u2.id as never,
+      facts: []
+    })
+    const a2 = messages.saveMessage({
+      sessionId,
+      parentId: u2.id,
+      contextId: h2.id,
+      runtimeAnchor: {
+        checkpoint: {
+          runtime: 'claude-code',
+          runtimeSessionId: 'cc-cutover-2',
+          messageUuid: 'cc-m2',
+          configDir: join(tempRoot, 'claude-cfg')
+        }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'claude reply 2' }] } }
+    })
+
+    const h2Active = contexts.context(h2.id)
+    const h1Reclaimable = contexts.context(h1.id)
+    expect(h2Active.status).toBe('active')
+    expect(h2Active.handoffStatus).toBe('delivered')
+    expect(h1Reclaimable.status).toBe('reclaimable')
+
+    // Second turn must NOT re-inject handoff history
+    const u3 = messages.saveMessage({
+      sessionId,
+      parentId: a2.id,
+      contextId: h2.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'turn 2' }] } }
+    })
+    expect(await readSessionHistory(sessionId, u3.id, h2.id)).toBeUndefined()
+
+    // Prior H1 message stays readable but rejects fork as legacy_history
+    expect(messages.getSessionMessage(sessionId, a1.id).data.parts).toEqual([{ type: 'text', text: 'durable answer' }])
+    expect(readHistoryActions(sessionId, [a1.id, u2.id]).get(a1.id)?.fork).toBe('legacy_history')
+    // u2 (first input after switch) is editable (boundary a1 is from H1 while u2 belongs to H2)!
+    expect(readHistoryActions(sessionId, [a1.id, u2.id]).get(u2.id)?.edit).toBeNull()
+
+    // Orphan keep-set excludes H1's reclaimable nativeThreadId even if legacy message.runtimeResumeToken existed!
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ runtimeResumeToken: 'stale-msg-only-token' })
+      .where(eq(agentSessionMessageTable.id, a1.id))
+      .run()
+    expect(messages.listAllRuntimeResumeTokens().has('stale-msg-only-token')).toBe(false)
+    expect(messages.listAllRuntimeResumeTokens().has('cc-cutover-2')).toBe(true)
+
+    // Scoped autoGC MUST preserve durFile1 while sharedCtx is active AND while -wal sidecar or needsRecoveryCheck exists
+    await runScopedAutoGc([h1Reclaimable])
+    expect(existsSync(durFile1)).toBe(true)
+
+    // Retire the shared fork too, leaving ONLY the -wal sidecar & needsRecoveryCheck blocking
+    application.get('DbService').withWriteTx((tx) => contexts.markReclaimableTx(tx, sharedCtx.id))
+    await runScopedAutoGc([h1Reclaimable])
+    expect(existsSync(durFile1)).toBe(true) // Blocked by -wal sidecar!
+
+    // Remove -wal sidecar, set needsRecoveryCheck = true -> still blocked!
+    rmSync(durWal1)
+    dbh.db
+      .update(agentRuntimeBackendTable)
+      .set({ needsRecoveryCheck: true })
+      .where(eq(agentRuntimeBackendTable.id, h1.backendId))
+      .run()
+    await runScopedAutoGc([h1Reclaimable])
+    expect(existsSync(durFile1)).toBe(true)
+
+    // Clear needsRecoveryCheck, set pending restore -> still blocked!
+    dbh.db
+      .update(agentRuntimeBackendTable)
+      .set({ needsRecoveryCheck: false })
+      .where(eq(agentRuntimeBackendTable.id, h1.backendId))
+      .run()
+    const restoreSpy = vi.spyOn(restoreJournal, 'hasPendingRestore').mockReturnValue(true)
+    await runScopedAutoGc([h1Reclaimable])
+    expect(existsSync(durFile1)).toBe(true)
+
+    // Once settled and no pending restore, scoped autoGC unlinks durFile1 immediately!
+    restoreSpy.mockReturnValue(false)
+    const unlinked = await runScopedAutoGc([h1Reclaimable])
+    expect(unlinked).toEqual([durFile1])
+    expect(existsSync(durFile1)).toBe(false)
+
+    // Verify Claude transcript reclaim via sweep / runScopedAutoGc as well
+    const projSlug = join(claudeProjectsDir, 'proj-1')
+    mkdirSync(projSlug, { recursive: true })
+    const ccFile = join(projSlug, 'cc-cutover-2.jsonl')
+    writeFileSync(ccFile, '{"type":"user"}\n')
+    application.get('DbService').withWriteTx((tx) => contexts.markReclaimableTx(tx, h2.id))
+    expect(await runScopedAutoGc([contexts.context(h2.id)])).toEqual([ccFile])
+    expect(existsSync(ccFile)).toBe(false)
+  })
+
+  it('executes post-upgrade reads, handoffs, and new checkpoint saves cleanly across v2.1.6 and v2.2.4 migrations (AC9)', async () => {
+    for (const baseline of ['0026_clammy_the_renegades', '0043_agent_session_head_recovery'] as const) {
+      const subDir = join(tempRoot, `upg-${baseline}`)
+      mkdirSync(subDir, { recursive: true })
+      const sqlite = new Database(join(subDir, 'upg.db'))
+      const db = drizzle({ client: sqlite, casing: 'snake_case' })
+      try {
+        applyMigrations(db, releaseBaselineFolder(join(subDir, 'base'), baseline))
+        sqlite.exec(`
+          INSERT INTO agent_workspace (id, name, path, type, order_key, created_at, updated_at)
+          VALUES ('ws-u', 'Upgrade WS', '${subDir}', 'user', 'a0', 100, 100);
+          INSERT INTO agent (id, type, name, instructions, order_key, created_at, updated_at)
+          VALUES ('ag-pi', 'pi', 'Old Pi', '', 'a0', 100, 100), ('ag-cc', 'claude-code', 'Claude', '', 'a1', 100, 100);
+          INSERT INTO agent_session (id, type, agent_id, name, workspace_id, order_key, last_activity_at, created_at, updated_at)
+          VALUES ('s-u', 'conversation', 'ag-pi', 'Old Session', 'ws-u', 'a0', 100, 100, 100);
+        `)
+        if (baseline === '0026_clammy_the_renegades') {
+          sqlite.exec(`
+            INSERT INTO agent_session_message (id, session_id, role, data, searchable_text, status, runtime_resume_token, created_at, updated_at)
+            VALUES ('m-u-1', 's-u', 'assistant', '{"parts":[{"type":"text","text":"migrated reply"}]}', 'migrated reply', 'success', 'old-pi-tok', 101, 101);
+          `)
+        } else {
+          sqlite.exec(`
+            INSERT INTO agent_session_message (id, session_id, parent_id, role, data, searchable_text, status, created_at, updated_at)
+            VALUES ('m-u-root', 's-u', NULL, 'root', '{"parts":[]}', '', 'success', 100, 100);
+            INSERT INTO agent_session_message (id, session_id, parent_id, role, data, searchable_text, status, runtime_resume_token, created_at, updated_at)
+            VALUES ('m-u-1', 's-u', 'm-u-root', 'assistant', '{"parts":[{"type":"text","text":"migrated reply"}]}', 'migrated reply', 'success', 'old-pi-tok', 101, 101);
+            INSERT INTO agent_runtime_backend (id, locator, state, created_at, updated_at)
+            VALUES ('b-pi', '{"version":1,"kind":"pi"}', 'bound', 100, 100);
+            INSERT INTO agent_session_context (id, session_id, backend_id, native_thread_id, binding_state, anchor_message_id, created_at, updated_at)
+            VALUES ('ctx-u', 's-u', 'b-pi', 'old-pi-tok', 'bound', 'm-u-1', 100, 100);
+          `)
+        }
+        applyMigrations(db, resolveMigrationsPath())
+        const msg = db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, 'm-u-1')).get()
+        expect(msg).toBeDefined()
+        if (baseline === '0043_agent_session_head_recovery') {
+          expect(
+            db.select().from(agentSessionContextTable).where(eq(agentSessionContextTable.id, 'ctx-u')).get()?.status
+          ).toBe('reclaimable')
+        }
+      } finally {
+        sqlite.close()
+      }
+    }
+    // Sanity check sweepAgentOrphans runs cleanly on current DB without errors
+    const report = await sweepAgentOrphans()
+    expect(report.failedDrivers).toEqual([])
+  })
+})

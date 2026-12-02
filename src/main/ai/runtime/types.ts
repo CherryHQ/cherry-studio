@@ -467,6 +467,10 @@ export interface AgentSessionRuntimeDriver {
    * Must be idempotent and no-op when the runtime root does not exist.
    */
   reclaimPurgedSessions?(purgedResumeTokens: ReadonlySet<string>): Promise<{ removed: string[] }>
+  /** Scoped autoGC for an explicitly reclaimable Pi Durable backend store. */
+  reclaimDurableBackend?(backendId: string): Promise<string[]>
+  /** Scoped autoGC for an explicitly reclaimable Claude Code transcript. */
+  reclaimTranscript?(backendId: string, nativeThreadId: string): Promise<string[]>
   /**
    * Diagnostic events (API errors, retries, failing tools, hook errors) from the tail of this runtime's
    * own transcript for a resume token, unredacted. Undefined when no readable transcript exists.

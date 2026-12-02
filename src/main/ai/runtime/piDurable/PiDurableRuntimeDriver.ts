@@ -1,15 +1,20 @@
+import fs from 'node:fs/promises'
+
 import type { Cursor, Storage } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import type { DurableRecoveryWork } from '@cherrystudio/agent-runtime-pi-durable'
+import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import type { AgentRuntimeBackendRow } from '@data/db/schemas/agentRuntimeBackend'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { asHarnessBackendId, mintVerifiedStorageReclaim } from '@data/services/agentThreadOwnership'
 import { loggerService } from '@logger'
 import { openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
+import { unlinkVerifiedStorage } from '@main/ai/runtime/verifiedStorageUnlink'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { SequencerByKey } from '@shared/utils/async'
 
@@ -321,6 +326,72 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     } finally {
       inPreparation = false
     }
+  }
+
+  async reclaimDurableBackend(backendId: string): Promise<string[]> {
+    return this.operations.queue(backendId, async () => {
+      if (hasPendingRestore()) return []
+      let backend: AgentRuntimeBackendRow
+      try {
+        backend = contexts.backend(backendId)
+      } catch {
+        return []
+      }
+      if (
+        backend.locator.kind !== 'pi-durable' ||
+        backend.needsRecoveryCheck ||
+        contexts.isDurableBackendClaimed(backendId) ||
+        this.backends.get(backendId)?.owner
+      ) {
+        return []
+      }
+      const filePath = application.getPath('feature.agents.durable.stores', backend.locator.fileName)
+      const hasSidecars = async () => {
+        for (const suffix of ['-wal', '-shm', '-journal']) {
+          try {
+            await fs.lstat(`${filePath}${suffix}`)
+            return true
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return true
+          }
+        }
+        return false
+      }
+      if (await hasSidecars()) return []
+      let initialStat
+      try {
+        initialStat = await fs.lstat(filePath)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+        throw error
+      }
+      if (initialStat.isSymbolicLink() || !initialStat.isFile()) return []
+
+      // Re-verify DB claims, sidecars, recovery state, and file identity right before unlinking.
+      if (
+        hasPendingRestore() ||
+        contexts.backend(backendId).needsRecoveryCheck ||
+        contexts.isDurableBackendClaimed(backendId) ||
+        this.backends.get(backendId)?.owner ||
+        (await hasSidecars())
+      ) {
+        return []
+      }
+      try {
+        const currentStat = await fs.lstat(filePath)
+        if (currentStat.ino !== initialStat.ino || currentStat.dev !== initialStat.dev) return []
+        const proof = mintVerifiedStorageReclaim(asHarnessBackendId(backendId), 'pi-durable', filePath)
+        await unlinkVerifiedStorage(proof)
+        return [filePath]
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code === 'ENOENT' || code === 'EBUSY' || code === 'EPERM') {
+          logger.debug('Skipped busy or missing durable store during autoGC', { backendId, filePath, code })
+          return []
+        }
+        throw error
+      }
+    })
   }
 
   private async clearIfSettled(backendId: string): Promise<void> {

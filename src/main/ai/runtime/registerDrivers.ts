@@ -3,6 +3,9 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { claudeCommandCatalog } from '@cherrystudio/agent-runtime-claude-code/commands'
+import { hasPendingRestore } from '@data/db/restore/restoreJournal'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
+import { asHarnessBackendId, mintVerifiedStorageReclaim } from '@data/services/agentThreadOwnership'
 import { loggerService } from '@logger'
 import { AgentSessionForkError, type RuntimeForkInput, type RuntimeForkResult } from '@main/ai/runtime/fork'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -24,6 +27,7 @@ import type {
   AgentSessionRuntimeDriver,
   OrphanSessionReclaimOptions
 } from './types'
+import { unlinkVerifiedStorage } from './verifiedStorageUnlink'
 
 const logger = loggerService.withContext('LazyClaudeCodeRuntimeDriver')
 
@@ -140,6 +144,74 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
     }
 
     return { removed }
+  }
+
+  /** Scoped autoGC for an explicitly reclaimable Claude transcript outside the send hot path. */
+  async reclaimTranscript(backendId: string, nativeThreadId: string): Promise<string[]> {
+    if (hasPendingRestore() || !nativeThreadId.trim()) return []
+    const runtimeService = application.isReady() ? application.get('AgentSessionRuntimeService') : undefined
+    if (
+      contexts.isNativeThreadClaimed('claude-code', nativeThreadId) ||
+      runtimeService?.listClaimedResumeTokens?.().has(nativeThreadId)
+    ) {
+      return []
+    }
+    const roots = new Set<string>([application.getPath('feature.agents.claude.projects')])
+    try {
+      const backend = contexts.backend(backendId)
+      if (backend.locator.kind === 'claude-code' && backend.locator.configDir) {
+        roots.add(path.join(backend.locator.configDir, 'projects'))
+      }
+    } catch {
+      // Backend row missing or unavailable; fall back to default Claude projects root.
+    }
+    const removed: string[] = []
+    for (const projectsRoot of roots) {
+      for (const projectEntry of await listEntries(projectsRoot)) {
+        if (!projectEntry.isDirectory()) continue
+        const projectDir = path.resolve(projectsRoot, projectEntry.name)
+        const jsonlTarget = path.resolve(projectDir, `${nativeThreadId}.jsonl`)
+        try {
+          const stat = await fs.lstat(jsonlTarget)
+          if (stat.isFile() && !stat.isSymbolicLink()) {
+            if (
+              hasPendingRestore() ||
+              contexts.isNativeThreadClaimed('claude-code', nativeThreadId) ||
+              runtimeService?.listClaimedResumeTokens?.().has(nativeThreadId)
+            ) {
+              return removed
+            }
+            const proof = mintVerifiedStorageReclaim(asHarnessBackendId(backendId), 'claude-code', jsonlTarget)
+            await unlinkVerifiedStorage(proof)
+            removed.push(jsonlTarget)
+          }
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            logger.warn('Failed to reclaim Claude transcript file — retained for sweep', { jsonlTarget, error })
+          }
+        }
+        const subagentDir = path.resolve(projectDir, nativeThreadId)
+        try {
+          const dirStat = await fs.lstat(subagentDir)
+          if (dirStat.isDirectory() && !dirStat.isSymbolicLink()) {
+            if (
+              hasPendingRestore() ||
+              contexts.isNativeThreadClaimed('claude-code', nativeThreadId) ||
+              runtimeService?.listClaimedResumeTokens?.().has(nativeThreadId)
+            ) {
+              return removed
+            }
+            await fs.rm(subagentDir, { recursive: true, force: true })
+            removed.push(subagentDir)
+          }
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            logger.warn('Failed to reclaim Claude subagent dir — retained for sweep', { subagentDir, error })
+          }
+        }
+      }
+    }
+    return removed
   }
 
   /** Pure filesystem work like the sweep above, so it never loads the implementation either. */

@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextCheckpointTable } from '@data/db/schemas/agentSessionContextCheckpoint'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { appStateTable } from '@data/db/schemas/appState'
@@ -483,12 +484,8 @@ describe('Agent fork publication', () => {
             agentSessionMessageService
               .readEditSnapshotTx(dbh.db, sessionId, newId)
               .prefix.filter((row) => row.role === 'assistant')
-              .map((row) => row.data)
-          ).toEqual([
-            expect.objectContaining({
-              runtimeAnchor: { checkpoint: expect.objectContaining({ runtimeSessionId: 'native-child' }) }
-            })
-          ])
+              .map((row) => row.forkAnchor)
+          ).toEqual([{ checkpoint: expect.objectContaining({ runtimeSessionId: 'native-child' }) }])
         } else expect(agentSessionMessageService.getNativeSessionId(sessionId)).toMatch(/^[\da-f-]{36}$/)
         expect(agentSessionMessageService.getNativeSessionId(sessionId)).not.toBe(sessionId)
         expect(agentSessionMessageService.getLastRuntimeResumeToken(sessionId)).toBe(
@@ -538,6 +535,10 @@ describe('Agent fork publication', () => {
 
   it('keeps later turns when the boundary before an edited message has no checkpoint', async () => {
     dbh.db.update(agentSessionMessageTable).set({ data: {} }).where(eq(agentSessionMessageTable.id, messageId)).run()
+    dbh.db
+      .delete(agentSessionContextCheckpointTable)
+      .where(eq(agentSessionContextCheckpointTable.messageId, messageId))
+      .run()
     const tail = dbh.db.transaction((tx) =>
       agentSessionMessageService.saveMessagesTx(tx, {
         sessionId,

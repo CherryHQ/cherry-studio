@@ -51,12 +51,21 @@ export const agentSessionContextTable = sqliteTable(
     bindingState: text({ enum: ['pending', 'bound'] })
       .notNull()
       .default('pending'),
+    status: text({ enum: ['pending', 'active', 'reclaimable'] })
+      .notNull()
+      .default('pending'),
+    handoffCutoffMessageId: text(),
+    handoffStatus: text({ enum: ['none', 'pending', 'delivered'] })
+      .notNull()
+      .default('none'),
     anchorMessageId: text(),
     checkpointMapping: text({ mode: 'json' }).$type<AgentSessionCheckpoints>(),
     ...createUpdateTimestamps
   },
   (t) => [
     index('agent_session_context_backend_idx').on(t.backendId),
+    index('agent_session_context_backend_status_idx').on(t.backendId, t.status),
+    index('agent_session_context_session_status_idx').on(t.sessionId, t.status),
     uniqueIndex('agent_session_context_child_uniq').on(t.parentContextId, t.nativeThreadId),
     uniqueIndex('agent_session_context_anchor_uniq').on(t.sessionId, t.anchorMessageId),
     uniqueIndex('agent_session_context_native_uniq').on(t.sessionId, t.backendId, t.nativeThreadId),
@@ -64,6 +73,16 @@ export const agentSessionContextTable = sqliteTable(
     check(
       'agent_session_context_bound_identity_check',
       sql`${t.bindingState} != 'bound' OR ${t.nativeThreadId} IS NOT NULL`
+    ),
+    check('agent_session_context_status_check', sql`${t.status} IN ('pending', 'active', 'reclaimable')`),
+    check(
+      'agent_session_context_active_identity_check',
+      sql`${t.status} != 'active' OR ${t.nativeThreadId} IS NOT NULL`
+    ),
+    check('agent_session_context_handoff_status_check', sql`${t.handoffStatus} IN ('none', 'pending', 'delivered')`),
+    check(
+      'agent_session_context_handoff_cutoff_check',
+      sql`${t.handoffStatus} != 'pending' OR ${t.handoffCutoffMessageId} IS NOT NULL`
     )
   ]
 )

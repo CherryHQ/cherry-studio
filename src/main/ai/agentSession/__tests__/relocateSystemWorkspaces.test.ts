@@ -194,7 +194,7 @@ describe('system workspace relocation', () => {
           data: {
             parts: [{ type: 'text', text: 'unchanged' }],
             runtimeAnchor: { checkpoint, excludedMessageIds: ['excluded'] }
-          }
+          } as unknown as Record<string, unknown>
         })
       }
       const replacement = { ...checkpoint, locator: { ...checkpoint.locator, volume: 'new' } }
@@ -961,7 +961,10 @@ describe('system workspace relocation', () => {
           id: userMessageId,
           role: 'user',
           status: 'success',
-          data: { nativeSessionId: randomUUID(), parts: [] },
+          data: { nativeSessionId: randomUUID(), parts: [] } as unknown as Record<string, unknown> as unknown as Record<
+            string,
+            unknown
+          >,
           createdAt: 1
         },
         {
@@ -970,7 +973,7 @@ describe('system workspace relocation', () => {
           id: assistantId,
           role: 'assistant',
           status: 'success',
-          data: { runtimeAnchor: { checkpoint }, parts: [] },
+          data: { runtimeAnchor: { checkpoint }, parts: [] } as unknown as Record<string, unknown>,
           runtimeResumeToken: actualId,
           createdAt: 2
         },
@@ -980,7 +983,7 @@ describe('system workspace relocation', () => {
           id: initializationMessageId,
           role: 'user',
           status: 'success',
-          data: { nativeSessionId: initializationId, parts: [] },
+          data: { nativeSessionId: initializationId, parts: [] } as unknown as Record<string, unknown>,
           createdAt: 3
         }
       ])
@@ -1019,7 +1022,7 @@ describe('system workspace relocation', () => {
       sessionId: workspace.sessionId,
       role: 'user',
       status: 'success',
-      data: { nativeSessionId: randomUUID(), parts: [] }
+      data: { nativeSessionId: randomUUID(), parts: [] } as unknown as Record<string, unknown>
     })
 
     expect(await relocateSystemWorkspaces()).toEqual(new Set())
@@ -1044,7 +1047,7 @@ describe('system workspace relocation', () => {
           ...(evidence === 'checkpoint'
             ? { runtimeAnchor: { checkpoint: { runtime: 'dsh', runtimeSessionId: oldToken, boundary: 1 } } }
             : {})
-        }
+        } as unknown as Record<string, unknown>
       })
       linkSessionMessageChain(dbh.db, workspace.sessionId, [messageId])
       queueRetiredAgentRuntimeMigration(dbh.db)
@@ -1182,7 +1185,7 @@ describe('system workspace relocation', () => {
       data: {
         parts: [],
         ...(evidence === 'checkpoint' ? { runtimeAnchor: { checkpoint: { runtime, runtimeSessionId: id } } } : {})
-      }
+      } as unknown as Record<string, unknown>
     })
 
     expect(await relocateSystemWorkspaces()).toEqual(new Set([workspace.sessionId]))

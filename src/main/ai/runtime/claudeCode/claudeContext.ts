@@ -6,6 +6,7 @@ import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { asProductMessageId, resolveExecutionTransition } from '@data/services/agentThreadOwnership'
 
 export function prepareClaudeBranch(
   sessionId: string,
@@ -19,19 +20,47 @@ export function prepareClaudeBranch(
   const reserve = (tx: DbOrTx) => {
     const root = ensureAgentSessionRootTx(tx, sessionId)
     const anchor = messageId ?? getAgentSessionHead(tx, sessionId) ?? root
-    const existing = contexts.branchTx(tx, sessionId, anchor)
+    const resolution = contexts.resolveBranchContextTx(tx, sessionId, anchor, 'claude-code')
+    const existing = resolution.branchContext?.row ?? contexts.branchTx(tx, sessionId, anchor)
     const backend = contexts.ensureBackendTx(tx, { version: 1, kind: 'claude-code', configDir }, 'bound')
-    if (existing && (opening || !nativeId || existing.nativeThreadId === nativeId)) {
-      if (existing.backendId !== backend.id) throw new Error('The selected branch belongs to another runtime backend')
-      return existing
+    if (existing && existing.status !== 'reclaimable') {
+      const existingKind = contexts.backendTx(tx, existing.backendId).locator.kind
+      if (existingKind === 'claude-code') {
+        if (existing.backendId !== backend.id) {
+          throw new Error('The selected branch belongs to another runtime backend')
+        }
+        if (opening || !nativeId || existing.nativeThreadId === nativeId) {
+          return existing
+        }
+      }
     }
+    const plan = resolveExecutionTransition({
+      target: { kind: 'claude-code', agentId: '', agentUpdatedAt: '' },
+      branchContext: resolution.branchContext,
+      branchHead: asProductMessageId(anchor),
+      hasVisibleHistory: resolution.hasVisibleHistory
+    })
+    const cutoff =
+      plan.kind === 'create_fresh' &&
+      plan.handoffCutoffMessageId &&
+      (Boolean(resolution.branchContext) || !nativeId || opening)
+        ? plan.handoffCutoffMessageId
+        : opening && !nativeId && resolution.hasVisibleHistory
+          ? anchor
+          : null
+    const boundImmediately = Boolean(db && nativeId)
+    const anchorMessageId = contexts.hasSessionAnchorTx(tx, sessionId, anchor) ? null : anchor
     return contexts.reserveBranchTx(tx, {
       sessionId,
       backendId: backend.id,
       nativeThreadId: nativeId ?? uuid(),
-      anchorMessageId: anchor,
-      ...(db && nativeId && { bindingState: 'bound' as const }),
-      checkpointMapping: opening && !nativeId ? { referenceHistory: true } : undefined
+      anchorMessageId,
+      ...(boundImmediately
+        ? { bindingState: 'bound' as const, status: 'active' as const }
+        : { status: 'pending' as const }),
+      handoffCutoffMessageId: cutoff,
+      handoffStatus: cutoff ? 'pending' : 'none',
+      checkpointMapping: cutoff || (opening && !nativeId) ? { referenceHistory: true } : undefined
     })
   }
   return db ? reserve(db) : application.get('DbService').withWriteTx(reserve)

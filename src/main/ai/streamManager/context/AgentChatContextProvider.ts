@@ -11,6 +11,7 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import {
   AgentSessionDeliveryRoutingError,
@@ -19,6 +20,7 @@ import {
 } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { isLiveRuntimeKind } from '@data/services/agentThreadOwnership'
 import { modelService } from '@data/services/ModelService'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
@@ -264,15 +266,27 @@ export class AgentChatContextProvider implements ChatContextProvider {
     tx: DbOrTx,
     validated: ValidatedAgentDispatch,
     expectedAgent?: ExpectedAgent,
-    intent: 'append' | 'edit' = 'append'
+    intent: 'append' | 'edit' = 'append',
+    contextId?: string
   ): PersistedAgentDispatch {
     if (intent === 'append') this.assertAppendable(validated, tx)
     const assistantMessageId = uuidv7()
+    const resolvedContextId =
+      contextId ??
+      (intent === 'append' && typeof (tx as { all?: unknown }).all === 'function'
+        ? agentSessionContextService.resolveBranchContextTx(
+            tx,
+            validated.sessionId,
+            validated.parentMessageId,
+            isLiveRuntimeKind(validated.agentType) ? validated.agentType : undefined
+          ).branchContext?.row.id
+        : undefined)
     const savedMessages = agentSessionMessageService.saveMessagesTx(
       tx,
       {
         sessionId: validated.sessionId,
         parentId: validated.parentMessageId,
+        ...(resolvedContextId ? { contextId: resolvedContextId } : {}),
         messages: [
           {
             id: validated.userMessageId,
@@ -436,12 +450,33 @@ export class AgentChatContextProvider implements ChatContextProvider {
             },
             'edit'
           )
+          let reserved: { id?: string } | undefined
           if (validated.agentType === 'pi')
-            reservePiBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId)
+            reserved = reservePiBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId)
           else if (validated.agentType === 'claude-code')
-            reserveClaudeBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId, sourceBackendId)
+            reserved = reserveClaudeBranchTx(
+              tx,
+              validated.sessionId,
+              validated.userMessageId,
+              nativeSessionId,
+              sourceBackendId
+            )
           else if (validated.agentType === 'pi-durable')
-            reserveDurableBranchTx(tx, validated.sessionId, validated.userMessageId, nativeSessionId, nativeContextId)
+            reserved = reserveDurableBranchTx(
+              tx,
+              validated.sessionId,
+              validated.userMessageId,
+              nativeSessionId,
+              nativeContextId
+            )
+          if (reserved?.id) {
+            agentSessionMessageService.stampMessageContextTx?.(
+              tx,
+              validated.sessionId,
+              [validated.userMessageId, result.assistantMessageId],
+              reserved.id
+            )
+          }
           if (validated.agentType !== 'pi-durable' || nativeContextId)
             agentSessionMessageService.setEditRuntimeTx(
               tx,

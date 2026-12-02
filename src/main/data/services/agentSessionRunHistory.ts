@@ -2,12 +2,19 @@ import type { AgentSessionMessageRow } from '@data/db/schemas/agentSessionMessag
 
 type HistoryRow = Pick<
   AgentSessionMessageRow,
-  'id' | 'role' | 'replyId' | 'pos' | 'inputContextId' | 'nativeInputId' | 'data' | 'parentId' | 'status'
+  'id' | 'role' | 'replyId' | 'pos' | 'contextId' | 'inputContextId' | 'nativeInputId' | 'data' | 'parentId' | 'status'
 >
 
-function unplacedAgentRunInputs(rows: readonly HistoryRow[]): Set<string> {
+function rowCheckpoint(row: Pick<HistoryRow, 'id' | 'data'>, checkpoints?: ReadonlyMap<string, unknown>): unknown {
+  if (checkpoints) return checkpoints.get(row.id)
+  return (row.data as Record<string, unknown>)['runtimeAnchor']
+}
+
+function unplacedAgentRunInputs(rows: readonly HistoryRow[], checkpoints?: ReadonlyMap<string, unknown>): Set<string> {
   const claimed = new Set(rows.flatMap((row) => (row.role === 'user' && row.replyId ? [row.replyId] : [])))
-  const completed = rows.filter((row) => row.role === 'assistant' && row.status === 'success' && row.data.runtimeAnchor)
+  const completed = rows.filter(
+    (row) => row.role === 'assistant' && row.status === 'success' && rowCheckpoint(row, checkpoints) != null
+  )
   const completedRuns = new Set(completed.map((row) => row.id))
   const legacyInputs = new Set(completed.filter((row) => !claimed.has(row.id)).map((row) => row.parentId))
   return new Set(
@@ -27,9 +34,12 @@ function unplacedAgentRunInputs(rows: readonly HistoryRow[]): Set<string> {
   )
 }
 
-function orderAgentSessionRuns<T extends HistoryRow>(rows: readonly T[]): T[] {
+function orderAgentSessionRuns<T extends HistoryRow>(
+  rows: readonly T[],
+  checkpoints?: ReadonlyMap<string, unknown>
+): T[] {
   const byId = new Map(rows.map((row) => [row.id, row]))
-  const unplaced = unplacedAgentRunInputs(rows)
+  const unplaced = unplacedAgentRunInputs(rows, checkpoints)
   const inputs = new Map<string, T[]>()
   for (const row of rows) {
     if (row.role !== 'user' || !row.replyId || unplaced.has(row.id) || byId.get(row.replyId)?.role !== 'assistant')
@@ -58,11 +68,18 @@ function orderAgentSessionRuns<T extends HistoryRow>(rows: readonly T[]): T[] {
 
 const planIdentity: unique symbol = Symbol('agent-session-history-plan')
 
-export type RunHistoryBoundary = Readonly<Pick<AgentSessionMessageRow, 'id' | 'role' | 'status'> & { anchor: unknown }>
+export type RunHistoryBoundary = Readonly<
+  Pick<AgentSessionMessageRow, 'id' | 'role' | 'status' | 'contextId'> & { anchor: unknown }
+>
 
 export type RunEditResolution =
   | { kind: 'invalid' | 'steer' | 'unplaced' }
-  | { readonly [planIdentity]: 'edit-target'; kind: 'ready'; readonly boundary: RunHistoryBoundary | null }
+  | {
+      readonly [planIdentity]: 'edit-target'
+      kind: 'ready'
+      readonly contextId?: string | null
+      readonly boundary: RunHistoryBoundary | null
+    }
 
 export interface RunEditPlan {
   readonly [planIdentity]: 'edit'
@@ -78,8 +95,14 @@ interface RunForkPlan {
   readonly messageIds: readonly string[]
 }
 
-function boundary(row: AgentSessionMessageRow): RunHistoryBoundary {
-  return { id: row.id, role: row.role, status: row.status, anchor: row.data.runtimeAnchor }
+function boundary(row: AgentSessionMessageRow, checkpoints?: ReadonlyMap<string, unknown>): RunHistoryBoundary {
+  return {
+    id: row.id,
+    role: row.role,
+    status: row.status,
+    contextId: row.contextId,
+    anchor: rowCheckpoint(row, checkpoints)
+  }
 }
 
 class AgentSessionRunHistory {
@@ -87,11 +110,13 @@ class AgentSessionRunHistory {
   private readonly byId: Map<string, AgentSessionMessageRow>
   private readonly unplaced: Set<string>
   private readonly edits = new Map<string, RunEditResolution>()
+  private readonly checkpoints?: ReadonlyMap<string, unknown>
 
-  constructor(rows: readonly AgentSessionMessageRow[]) {
-    this.rows = orderAgentSessionRuns(rows)
+  constructor(rows: readonly AgentSessionMessageRow[], checkpoints?: ReadonlyMap<string, unknown>) {
+    this.checkpoints = checkpoints
+    this.rows = orderAgentSessionRuns(rows, checkpoints)
     this.byId = new Map(rows.map((row) => [row.id, row]))
-    this.unplaced = unplacedAgentRunInputs(rows)
+    this.unplaced = unplacedAgentRunInputs(rows, checkpoints)
     const firstInputs = new Set<string>()
     let previous: AgentSessionMessageRow | undefined
     for (const row of this.rows) {
@@ -111,7 +136,8 @@ class AgentSessionRunHistory {
             ? {
                 [planIdentity]: 'edit-target',
                 kind,
-                boundary: predecessor ? boundary(predecessor) : null
+                contextId: row.contextId,
+                boundary: predecessor ? boundary(predecessor, checkpoints) : null
               }
             : { kind }
         )
@@ -123,7 +149,9 @@ class AgentSessionRunHistory {
 
   inspect(messageId: string) {
     const row = this.byId.get(messageId)
-    return row && { ...boundary(row), edit: this.edits.get(messageId) ?? { kind: 'invalid' as const } }
+    return (
+      row && { ...boundary(row, this.checkpoints), edit: this.edits.get(messageId) ?? { kind: 'invalid' as const } }
+    )
   }
 
   edit(messageId: string): Exclude<RunEditResolution, { kind: 'ready' }> | { kind: 'ready'; plan: RunEditPlan } {
@@ -166,6 +194,9 @@ class AgentSessionRunHistory {
   }
 }
 
-export function resolveAgentSessionRunHistory(rows: readonly AgentSessionMessageRow[]) {
-  return new AgentSessionRunHistory(rows)
+export function resolveAgentSessionRunHistory(
+  rows: readonly AgentSessionMessageRow[],
+  checkpoints?: ReadonlyMap<string, unknown>
+) {
+  return new AgentSessionRunHistory(rows, checkpoints)
 }

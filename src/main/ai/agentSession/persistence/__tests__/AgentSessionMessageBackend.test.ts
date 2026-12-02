@@ -77,7 +77,7 @@ describe('AgentSessionMessageBackend', () => {
       finalMessage: { id: assistantMessageId, role: 'assistant', parts: [{ type: 'text', text: 'Completed answer' }] }
     })
     const raw = agentSessionMessageService.readForkPrefixTx(dbh.db, sessionId, assistantMessageId)![0]
-    expect(raw.data.runtimeAnchor).toEqual(anchor)
+    expect(raw.forkAnchor).toEqual(anchor)
     expect(agentSessionMessageService.getSessionMessage(sessionId, assistantMessageId).data).not.toHaveProperty(
       'runtimeAnchor'
     )
@@ -107,7 +107,7 @@ describe('AgentSessionMessageBackend', () => {
       expect(saved).toMatchObject({ status: 'success', data: { parts } })
       expect(saved.data).not.toHaveProperty('runtimeAnchor')
       const raw = agentSessionMessageService.readForkPrefixTx(dbh.db, sessionId, assistantMessageId)![0]
-      expect(raw.data.runtimeAnchor).toEqual(scenario === 'valid' ? anchor : undefined)
+      expect(raw.forkAnchor).toEqual(scenario === 'valid' ? anchor : undefined)
     }
   )
 })

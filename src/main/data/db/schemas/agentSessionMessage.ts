@@ -4,6 +4,7 @@ import { check, foreignKey, index, integer, primaryKey, sqliteTable, text, uniqu
 import type { AgentSessionDeliveryEnvelope, AgentSessionDeliveryStatus } from '@shared/ai/agentSessionDelivery'
 import type { CherryMessagePart, MessageData, MessageSnapshot, MessageStats } from '@shared/data/types/message'
 
+import type { ForbiddenHarnessFields } from '../../services/agentThreadOwnership'
 import { createUpdateTimestamps, uuidPrimaryKeyOrdered } from './_columnHelpers'
 import { agentSessionTable } from './agentSession'
 import { agentSessionContextTable } from './agentSessionContext'
@@ -26,6 +27,7 @@ export const agentSessionMessageTable = sqliteTable(
     messageSnapshot: text({ mode: 'json' }).$type<MessageSnapshot>(),
     stats: text({ mode: 'json' }).$type<MessageStats>(),
     runtimeResumeToken: text(),
+    contextId: text().references(() => agentSessionContextTable.id),
     inputContextId: text().references(() => agentSessionContextTable.id),
     nativeInputId: text(),
     // On an input: the reply Main opened for it. Queued inputs are saved before their replies,
@@ -51,6 +53,7 @@ export const agentSessionMessageTable = sqliteTable(
     foreignKey({ columns: [t.sessionId, t.parentId], foreignColumns: [t.sessionId, t.id] }),
     check('agent_session_message_root_parent_check', sql`(${t.role} = 'root') = (${t.parentId} IS NULL)`),
     uniqueIndex('agent_session_message_native_input_uniq').on(t.inputContextId, t.nativeInputId),
+    index('agent_session_message_context_idx').on(t.contextId),
     index('agent_session_message_parent_idx').on(t.sessionId, t.parentId),
     uniqueIndex('agent_session_message_root_uniq')
       .on(t.sessionId)
@@ -89,13 +92,11 @@ export const agentSessionMessageTable = sqliteTable(
 )
 
 export type AgentSessionMessageStoredData = Omit<MessageData, 'parts'> & {
-  runtimeAnchor?: unknown
-  nativeSessionId?: string
   deliveryReplyAnchor?: string
   nativePlaced?: true
   locallyHandled?: boolean
   stagedFollowup?: true
-}
+} & ForbiddenHarnessFields
 
 export type AgentSessionMessageRow = typeof agentSessionMessageTable.$inferSelect
 export type InsertAgentSessionMessageRow = typeof agentSessionMessageTable.$inferInsert

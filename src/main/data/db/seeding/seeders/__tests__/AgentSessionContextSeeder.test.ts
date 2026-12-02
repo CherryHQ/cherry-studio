@@ -81,7 +81,10 @@ describe('AgentSessionContextSeeder', () => {
     new SeedRunner(dbh.db).runAll([new RetiredAgentRuntimeSeeder()])
     const id = session()
     message(id, { runtimeResumeToken: 'original-pi' })
-    message(id, { runtimeResumeToken: 'original-pi', data: { parts: [], nativeSessionId: 'edited-pi' } })
+    message(id, {
+      runtimeResumeToken: 'original-pi',
+      data: { parts: [], nativeSessionId: 'edited-pi' } as unknown as Record<string, unknown>
+    })
     message(id, { status: 'pending', deliveryStatus: 'accepted' })
     const before = dbh.db.select().from(agentSessionMessageTable).all()
     vi.spyOn(application.get('DbService'), 'getDb').mockImplementation(() => {
@@ -124,7 +127,10 @@ describe('AgentSessionContextSeeder', () => {
 
   it('rolls back the whole backfill on failure and leaves it retryable without a success journal', () => {
     const id = session()
-    message(id, { runtimeResumeToken: 'original-pi', data: { parts: [], nativeSessionId: 'edited-pi' } })
+    message(id, {
+      runtimeResumeToken: 'original-pi',
+      data: { parts: [], nativeSessionId: 'edited-pi' } as unknown as Record<string, unknown>
+    })
     const before = dbh.db.select().from(agentSessionMessageTable).all()
     dbh.sqlite.exec(`CREATE TRIGGER reject_context BEFORE INSERT ON agent_session_context
       WHEN NEW.native_thread_id = 'edited-pi' BEGIN SELECT RAISE(ABORT, 'context write failed'); END`)
@@ -145,7 +151,10 @@ describe('AgentSessionContextSeeder', () => {
 
   it('records the planned Pi identity for pending DSH conversion, never the old DSH tokens', () => {
     const id = session('dsh')
-    message(id, { runtimeResumeToken: 'old-dsh', data: { parts: [], nativeSessionId: 'edited-dsh' } })
+    message(id, {
+      runtimeResumeToken: 'old-dsh',
+      data: { parts: [], nativeSessionId: 'edited-dsh' } as unknown as Record<string, unknown>
+    })
     const before = dbh.db.select().from(agentSessionMessageTable).all()
 
     new SeedRunner(dbh.db).runAll(upgradeSeeders)
@@ -160,7 +169,10 @@ describe('AgentSessionContextSeeder', () => {
 
   it('does not assume other harnesses or orphaned histories have Pi identities', () => {
     for (const type of ['dsh', 'codex', null]) {
-      message(session(type), { runtimeResumeToken: 'unknown-native', data: { parts: [], nativeSessionId: 'edit' } })
+      message(session(type), {
+        runtimeResumeToken: 'unknown-native',
+        data: { parts: [], nativeSessionId: 'edit' } as unknown as Record<string, unknown>
+      })
     }
     const before = dbh.db.select().from(agentSessionMessageTable).all()
     seeder.run(dbh.db)

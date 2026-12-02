@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 
 import { agentTable } from '@data/db/schemas/agent'
 import { agentRuntimeBackendTable as backends } from '@data/db/schemas/agentRuntimeBackend'
@@ -36,11 +36,16 @@ export class AgentSessionContextSeeder implements ISeeder {
           const ids = migratedId
             ? [migratedId]
             : tx
-                .select({ token: agentSessionMessageTable.runtimeResumeToken, data: agentSessionMessageTable.data })
+                .select({
+                  token: agentSessionMessageTable.runtimeResumeToken,
+                  nativeSessionId: sql<
+                    string | null
+                  >`json_extract(${agentSessionMessageTable.data}, '$.nativeSessionId')`
+                })
                 .from(agentSessionMessageTable)
                 .where(eq(agentSessionMessageTable.sessionId, session.id))
                 .all()
-                .flatMap((row) => [row.token, row.data.nativeSessionId])
+                .flatMap((row) => [row.token, row.nativeSessionId])
 
           for (const id of new Set(ids)) {
             if (typeof id !== 'string' || !id.trim()) continue
@@ -57,7 +62,9 @@ export class AgentSessionContextSeeder implements ISeeder {
               )
               .get()
             if (!existing) {
-              tx.insert(contexts).values({ sessionId: session.id, backendId: backend.id, nativeThreadId: id }).run()
+              tx.insert(contexts)
+                .values({ sessionId: session.id, backendId: backend.id, nativeThreadId: id, status: 'reclaimable' })
+                .run()
             }
           }
         }

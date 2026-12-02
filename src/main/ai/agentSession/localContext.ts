@@ -113,10 +113,11 @@ export function localContext(
     const existing = contexts.branchTx(tx, sessionId, anchorMessageId)
     const backend = contexts.ensureLocalBackendTx(tx, target.providerId)
     const replaces = target.kind === 'new' ? target.replaces : undefined
+    let detached: ReturnType<typeof contexts.detachBranchTx> | undefined
     if (replaces) {
       if (existing?.id !== replaces.id || existing.backendId !== backend.id) return
-      contexts.detachBranchTx(tx, existing.id)
-    } else if (existing) {
+      detached = contexts.detachBranchTx(tx, existing.id)
+    } else if (existing && existing.status !== 'reclaimable') {
       if (existing.backendId !== backend.id) throw new Error('The selected branch belongs to another runtime backend')
       if (!nativeId || !existing.nativeThreadId || existing.nativeThreadId === nativeId) {
         return isDeepStrictEqual(existing.localModel, target.model)
@@ -124,16 +125,24 @@ export function localContext(
           : contexts.setLocalModelTx(tx, existing.id, target.model)
       }
     }
-    return contexts.reserveBranchTx(tx, {
+    const isBound = Boolean(nativeId && provisional?.nativeConfirmed !== false)
+    const cutoff = replaces?.anchorMessageId ?? (replaces ? anchorMessageId : null)
+    const reserved = contexts.reserveBranchTx(tx, {
       id: provisional?.id,
       sessionId,
       backendId: backend.id,
-      anchorMessageId: replaces?.anchorMessageId ?? anchorMessageId,
+      anchorMessageId: detached ? anchorMessageId : (replaces?.anchorMessageId ?? anchorMessageId),
       nativeThreadId: nativeId,
-      bindingState: nativeId && provisional?.nativeConfirmed !== false ? 'bound' : 'pending',
+      bindingState: isBound ? 'bound' : 'pending',
+      status: isBound && !replaces ? 'active' : 'pending',
       localModel: target.model,
-      ...(replaces && { checkpointMapping: { referenceHistory: true } })
+      ...(replaces && {
+        handoffCutoffMessageId: cutoff,
+        handoffStatus: cutoff ? 'pending' : 'none',
+        checkpointMapping: { referenceHistory: true }
+      })
     })
+    return reserved
   }
   return db ? reserve(db) : application.get('DbService').withWriteTx(reserve)
 }

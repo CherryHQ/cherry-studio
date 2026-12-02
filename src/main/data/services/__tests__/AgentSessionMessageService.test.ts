@@ -1063,9 +1063,9 @@ describe('AgentSessionMessageService', () => {
             expect(child.id).not.toBe(ASSISTANT_MESSAGE_ID)
             expect(child.runtimeResumeToken).toBe('native-child')
 
-            expect(
-              agentSessionMessageService.readForkPrefixTx(dbh.db, childId, child.id)![0].data.runtimeAnchor
-            ).toMatchObject({ checkpoint: { ...checkpoint, runtimeSessionId: 'native-child' } })
+            expect(agentSessionMessageService.readForkPrefixTx(dbh.db, childId, child.id)![0].forkAnchor).toMatchObject(
+              { checkpoint: { ...checkpoint, runtimeSessionId: 'native-child' } }
+            )
           }
           expect(connect).not.toHaveBeenCalled()
           expect(agentSessionMessageService.getLastRuntimeResumeToken('fork-source')).toBe('native-parent')
@@ -1251,7 +1251,7 @@ describe('AgentSessionMessageService', () => {
       notifyDataApiDataChangeMock.mockImplementationOnce(() => {
         expect(dbh.sqlite.inTransaction).toBe(false)
         expect(
-          agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, FILE_ENTRY_ID)!.at(-1)!.data.runtimeAnchor
+          agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, FILE_ENTRY_ID)!.at(-1)!.forkAnchor
         ).toBeUndefined()
       })
       if (operation === 'edit') {
@@ -1274,12 +1274,12 @@ describe('AgentSessionMessageService', () => {
       ])
       for (const row of rows.slice(0, 2)) {
         expect(
-          agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, row.id)!.at(-1)!.data.runtimeAnchor
+          agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, row.id)!.at(-1)!.forkAnchor
         ).toBeDefined()
       }
       for (const row of rows.slice(operation === 'edit' ? 2 : 3)) {
         expect(
-          agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, row.id)!.at(-1)!.data.runtimeAnchor
+          agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, row.id)!.at(-1)!.forkAnchor
         ).toBeUndefined()
       }
       if (operation === 'delete')
@@ -1346,7 +1346,7 @@ describe('AgentSessionMessageService', () => {
         })
         dbh.db
           .update(agentSessionMessageTable)
-          .set({ data: { runtimeAnchor } })
+          .set({ data: { runtimeAnchor } as unknown as typeof agentSessionMessageTable.$inferInsert.data })
           .where(eq(agentSessionMessageTable.id, ASSISTANT_MESSAGE_ID))
           .run()
         await expect(new AgentSessionForkOperations().fork('fork-source', ASSISTANT_MESSAGE_ID)).rejects.toMatchObject({
@@ -1398,8 +1398,7 @@ describe('AgentSessionMessageService', () => {
       }
       expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
       expect(
-        agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, ASSISTANT_MESSAGE_ID)!.at(-1)!.data
-          .runtimeAnchor
+        agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, ASSISTANT_MESSAGE_ID)!.at(-1)!.forkAnchor
       ).toBeDefined()
       expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID).data.parts).toEqual([
         { type: 'text', text: 'answer' }
@@ -1427,8 +1426,7 @@ describe('AgentSessionMessageService', () => {
       }
       agentSessionMessageService.updateSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID, { data: forgedData })
       expect(
-        agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, ASSISTANT_MESSAGE_ID)!.at(-1)!.data
-          .runtimeAnchor
+        agentSessionMessageService.readForkPrefixTx(dbh.db, SESSION_ID, ASSISTANT_MESSAGE_ID)!.at(-1)!.forkAnchor
       ).toBeUndefined()
     })
 
@@ -1499,9 +1497,9 @@ describe('AgentSessionMessageService', () => {
       expect(child.runtimeResumeToken).toBe('child-token')
       expect(child.data.parts).toEqual(source.messages[0].data.parts)
 
-      expect(
-        agentSessionMessageService.readForkPrefixTx(dbh.db, 'fork-child', FILE_ENTRY_ID)![0].data.runtimeAnchor
-      ).toEqual(source.messages[0].data.runtimeAnchor)
+      expect(agentSessionMessageService.readForkPrefixTx(dbh.db, 'fork-child', FILE_ENTRY_ID)![0].forkAnchor).toEqual(
+        source.messages[0].forkAnchor
+      )
       expect(child.stats).toBeNull()
       expect(child.delivery).toBeNull()
       if (sourceName === 'test(1)' && existingName === 'unrelated') {

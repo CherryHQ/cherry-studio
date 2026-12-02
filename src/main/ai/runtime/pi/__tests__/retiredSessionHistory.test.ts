@@ -158,7 +158,7 @@ describe('retired DSH session migration', () => {
               url: pathToFileURL(path.join(directory, 'cherry-notes.txt')).href
             }
           ]
-        },
+        } as unknown as Record<string, unknown>,
         runtimeResumeToken: 'old-dsh-token'
       },
       {
@@ -181,7 +181,7 @@ describe('retired DSH session migration', () => {
               output: 'finished previously'
             }
           ]
-        },
+        } as unknown as Record<string, unknown>,
         runtimeResumeToken: 'old-dsh-token'
       },
       {
@@ -323,11 +323,18 @@ describe('retired DSH session migration', () => {
     expect(row.runtimeResumeToken).toBe(migration.resumeToken)
     expect(getRetiredAgentSessionMigration(dbh.db, 'conversation')).toBeUndefined()
     expect(
-      dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, 'user-1')).get()?.data
-        .nativeSessionId
+      (
+        dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, 'user-1')).get()?.data as
+          | Record<string, unknown>
+          | undefined
+      )?.nativeSessionId
     ).toBeUndefined()
+    const checkpointRow = agentSessionContextService
+      .listCheckpointsBySessionTx(dbh.db, 'conversation')
+      .find((entry) => entry.messageId === 'assistant-1')
+    expect(checkpointRow).toBeDefined()
     const checkpoint = (
-      row.data.runtimeAnchor as { checkpoint: { runtime: string; runtimeSessionId: string; leafId: string } }
+      checkpointRow!.checkpoint as { checkpoint: { runtime: string; runtimeSessionId: string; leafId: string } }
     ).checkpoint
     expect(checkpoint).toMatchObject({ runtime: 'pi', runtimeSessionId: migration.resumeToken })
     const artifactDirectory = path.join(directory, 'fork-artifacts')
@@ -387,7 +394,7 @@ describe('retired DSH session migration', () => {
             checkpoint: { runtime: 'dsh', runtimeSessionId: 'old-dsh-token', boundary: 2 },
             excludedMessageIds: ['user-3']
           }
-        }
+        } as unknown as typeof agentSessionMessageTable.$inferInsert.data
       })
       .where(eq(agentSessionMessageTable.id, 'assistant-2'))
       .run()
@@ -426,7 +433,9 @@ describe('retired DSH session migration', () => {
       .from(agentSessionMessageTable)
       .where(eq(agentSessionMessageTable.id, 'assistant-2'))
       .get()!
-    const anchor = RuntimeForkAnchorSchema.parse(row.data.runtimeAnchor)
+    const anchor = RuntimeForkAnchorSchema.parse(
+      agentSessionContextService.readCheckpointTx(dbh.db, row.contextId!, row.id)
+    )
     expect(anchor.excludedMessageIds).toContain('user-3')
     const file = resolveResumeTokenSessionFile(row.runtimeResumeToken!, path.join(directory, 'sessions'))!
     const manager = SessionManager.open(file, path.dirname(file), directory)
@@ -556,7 +565,9 @@ describe('retired DSH session migration', () => {
     expect(
       JSON.stringify(SessionManager.open(file, path.dirname(file), directory).buildContextEntries())
     ).not.toContain('Must wait for dispatch')
-    expect(row.data.runtimeAnchor).toMatchObject({ excludedMessageIds: ['queued'] })
+    expect(agentSessionContextService.readCheckpointTx(dbh.db, row.contextId!, row.id)).toMatchObject({
+      excludedMessageIds: ['queued']
+    })
     expect(
       dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, 'queued')).get()?.status
     ).toBe('pending')

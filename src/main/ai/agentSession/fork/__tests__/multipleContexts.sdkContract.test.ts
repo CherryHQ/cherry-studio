@@ -132,7 +132,7 @@ function answer(text: string, native: SessionManager, target = sessionId) {
 
 function checkpoint(target: string, messageId: string) {
   const row = messages.readForkPrefixTx(dbh.db, target, messageId)!.at(-1)!
-  return PiForkCheckpointSchema.parse(RuntimeForkAnchorSchema.parse(row.data.runtimeAnchor).checkpoint)
+  return PiForkCheckpointSchema.parse(RuntimeForkAnchorSchema.parse(row.forkAnchor).checkpoint)
 }
 
 it('keeps both histories independent after source removal and can fork either copied segment', async () => {

@@ -36,20 +36,30 @@ export async function readSessionHistory(
   includeBoundary = false
 ): Promise<CherryMessagePart[] | undefined> {
   if (contextId && messages.hasContextModelInput(sessionId, contextId)) return
-  const path = readAgentSessionPath(application.get('DbService').getDb(), sessionId, beforeMessageId)
-  const before = path.findIndex((row) => row.id === beforeMessageId)
+  const contextRow = contextId ? contexts.context(contextId) : undefined
+  if (contextRow?.handoffStatus === 'delivered') return
+  const hasPendingHandoff = contextRow?.handoffStatus === 'pending' && contextRow.handoffCutoffMessageId !== null
+  const targetMessageId = hasPendingHandoff ? contextRow.handoffCutoffMessageId! : beforeMessageId
+  const path = readAgentSessionPath(application.get('DbService').getDb(), sessionId, targetMessageId)
+  const before = path.findIndex((row) => row.id === targetMessageId)
   if (before < 0) return
   let locallyHandled = false
   const boundary = path.findLastIndex(
     (row, index) => index <= before && row.data.parts?.some((part) => part.type === 'data-clear')
   )
-  const prefix = path.slice(boundary + 1, before + Number(includeBoundary)).filter((row) => {
+  const prefix = path.slice(boundary + 1, before + Number(hasPendingHandoff || includeBoundary)).filter((row) => {
     if (row.role === 'user') locallyHandled = row.data.locallyHandled === true
     return !locallyHandled
   })
   if (
-    prefix.some((row) => row.runtimeResumeToken || row.data.nativeSessionId || row.inputContextId) &&
-    !(contextId && contexts.context(contextId).checkpointMapping?.referenceHistory)
+    prefix.some(
+      (row) =>
+        row.runtimeResumeToken ||
+        Boolean((row.data as Record<string, unknown>)['nativeSessionId']) ||
+        row.contextId ||
+        row.inputContextId
+    ) &&
+    !(contextRow?.handoffStatus === 'pending' || contextRow?.checkpointMapping?.referenceHistory)
   )
     return
   const history: string[] = []

@@ -8,6 +8,7 @@ import {
   type InputState,
   type SubmitResult
 } from '@cherrystudio/agent-runtime'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import type { AgentSessionMessageData, AgentSessionMessageRecord } from '@data/services/agentSessionMessageTree'
 
@@ -96,6 +97,9 @@ export function applyNativeSubmissionResult(sessionId: string, contextId: string
     markLocalInput(sessionId, contextId, result.inputId)
   else if (result.status === 'rejected' || result.status === 'unsupported')
     releaseNativeInputBinding(sessionId, contextId, result.inputId)
+  else if (result.status === 'acknowledged') {
+    contexts.confirmNativeAdmission(contextId)
+  }
 }
 
 /** Read only the original native binding; absence is not proof of non-admission. */
