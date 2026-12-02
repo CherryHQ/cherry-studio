@@ -15,13 +15,13 @@ const isSeededModel = (modelId: string | null | undefined) => !modelId || modelI
  * Moves the seeded model defaults (empty or the managed CherryAI model) onto the gateway catalog's default Cloud
  * model, once per install. Models the user picked are never replaced; the seeded assistant and built-in agents
  * follow the onboarding rule.
- * @param defaultModelIds Model IDs the gateway catalog marks `is_default`; only a usable, free one with quota left counts.
+ * @param defaultModelIds Model IDs the gateway catalog marks `is_default`; only one the account can use with quota left counts.
  */
 export async function adoptCloudDefaultModel(
   models: CherryCloudModelSyncResult,
   defaultModelIds: ReadonlySet<string>
 ): Promise<void> {
-  const modelId = models.freeModelIds.find(
+  const modelId = models.entitledModelIds.find(
     (id) => defaultModelIds.has(parseUniqueModelId(id).modelId) && !models.quotaExhaustedModelIds.includes(id)
   )
   const forChat = !!modelId && models.availableModelIds.general.includes(modelId)
