@@ -6,7 +6,8 @@ import { resolveAihubmixChatRoute, resolveDmxapiChatRoute } from '@shared/data/p
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import { isDeepSeekModel } from '@shared/utils/model'
 
-import type { SdkConfig } from './sdkConfig'
+import type { SdkConfig } from '../provider/sdkConfig'
+import { type ActiveToolStep, type ContinuationDecision, readReplayBinding } from './types'
 
 export function getReplayEndpoint(
   endpoint: EndpointType | undefined,
@@ -70,19 +71,20 @@ export class ToolContinuationRouteError extends Error {
   }
 }
 
-export function selectToolContinuation<Source>(
-  steps: Iterable<{ source: Source; toolCallIds: readonly string[]; requiredRoutes: readonly string[] }>,
-  completedCalls: ReadonlySet<string>
-): { source: Source; routeId: string } | undefined {
-  let pending: { source: Source; routeId: string } | undefined
-  for (const { source, toolCallIds, requiredRoutes } of steps) {
-    if (!toolCallIds.some((id) => completedCalls.has(id))) continue
-    for (const routeId of requiredRoutes) {
-      if (pending && pending.routeId !== routeId) throw new ToolContinuationRouteError()
-      pending = { source, routeId }
-    }
+/** Decide whether an active tool continuation must pin its source route or can run on the target route. */
+export function decideContinuationRoute<Target>(input: {
+  steps: readonly ActiveToolStep<Target>[]
+  completedToolCallIds: ReadonlySet<string>
+  targetRequiresPlainReasoning: boolean
+}): ContinuationDecision<Target> {
+  let pinned: { routeId: string; target: Target } | undefined
+  for (const step of input.steps) {
+    if (step.binding === 'plain-reasoning' && !input.targetRequiresPlainReasoning) continue
+    if (!step.toolCallIds.some((id) => input.completedToolCallIds.has(id))) continue
+    if (pinned && pinned.routeId !== step.routeId) throw new ToolContinuationRouteError()
+    pinned = { routeId: step.routeId, target: step.target }
   }
-  return pending
+  return pinned ? { kind: 'pin-origin', ...pinned } : { kind: 'use-target' }
 }
 
 export function isReplayUserMessage(
@@ -91,26 +93,37 @@ export function isReplayUserMessage(
   return message.role === 'user' && message.providerOptions?.cherry?.toolResultMedia !== true
 }
 
-export function getPendingReplayRoute(prompt: LanguageModelV3Prompt): string | undefined {
+export function getPendingReplayRoute(
+  prompt: LanguageModelV3Prompt,
+  options?: { targetRequiresPlainReasoning?: boolean }
+): string | undefined {
   const active = prompt.slice(prompt.findLastIndex(isReplayUserMessage) + 1)
-  const completedCalls = new Set(
+  const completedToolCallIds = new Set(
     active.flatMap((message) =>
       message.role === 'tool'
         ? message.content.flatMap((part) => (part.type === 'tool-result' ? [part.toolCallId] : []))
         : []
     )
   )
-  const steps = active
+  const steps: ActiveToolStep<string>[] = active
     .filter((message) => message.role === 'assistant')
-    .map((message) => ({
-      source: message,
-      toolCallIds: message.content.flatMap((part) =>
+    .flatMap((message) => {
+      const toolCallIds = message.content.flatMap((part) =>
         part.type === 'tool-call' && !part.providerExecuted ? [part.toolCallId] : []
-      ),
-      requiredRoutes: message.content.flatMap((part) => {
-        const source = part.providerOptions?.cherry?.replayRouteId
-        return typeof source === 'string' && part.providerOptions?.cherry?.replayRequiresRoute !== false ? [source] : []
+      )
+      return message.content.flatMap((part) => {
+        const cherry = part.providerOptions?.cherry
+        const routeId = cherry?.replayRouteId
+        const binding = readReplayBinding(cherry)
+        return typeof routeId === 'string' && binding !== 'none'
+          ? [{ routeId, binding, toolCallIds, target: routeId }]
+          : []
       })
-    }))
-  return selectToolContinuation(steps, completedCalls)?.routeId
+    })
+  const decision = decideContinuationRoute({
+    steps,
+    completedToolCallIds,
+    targetRequiresPlainReasoning: options?.targetRequiresPlainReasoning ?? true
+  })
+  return decision.kind === 'pin-origin' ? decision.routeId : undefined
 }

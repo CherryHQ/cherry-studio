@@ -31,7 +31,8 @@ import {
   type AgentResult,
   agentMethods,
   applyAgentEvents,
-  installAgentCheckpoint
+  installAgentCheckpoint,
+  interactionFormSchema
 } from '@cherrystudio/remote-protocol/agent'
 import {
   type ChannelOptions,
@@ -80,7 +81,7 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import { COALESCE_WINDOW_MS, RemoteAgentHub } from '../agentJournal'
-import { sha256, sliceContent, toMessageModel } from '../agentQueries'
+import { inputDigest, sha256, sliceContent, toMessageModel } from '../agentQueries'
 import { AttachmentPresenceService } from '../AttachmentPresenceService'
 import { RemoteAccessService } from '../RemoteAccessService'
 import { RemoteConnection } from '../RemoteConnection'
@@ -254,6 +255,7 @@ describe('remote agent access', () => {
   const notifications: unknown[] = []
   let connection: RemoteConnection
   let sessionId: string
+  let hello: { agentInteractionFormsVersion?: number }
 
   const call = async (method: string, params: unknown): Promise<any> => {
     const response = (await connection.rpc.receive(
@@ -389,7 +391,7 @@ describe('remote agent access', () => {
       hub,
       async () => ({ desktopIdentity: 'desktop', endpoints: [] })
     )
-    await call('connection.hello', { protocolVersions: [1] })
+    hello = await call('connection.hello', { protocolVersions: [1] })
     await call('connection.authenticate', { deviceId: device.id })
   })
 
@@ -1843,6 +1845,11 @@ describe('remote agent access', () => {
       expect(interaction).toMatchObject({
         configPreview: { ok: true, summary: expect.arrayContaining([expect.stringContaining('New description')]) }
       })
+      expect(listed.hasForm).toBe(true)
+      expect(listed.form).toBeUndefined()
+      expect(listed).not.toHaveProperty('configPreview')
+      expect(listed.inputDigest).toBe(interaction.inputDigest)
+      expect(hub.journal(sessionId).projection.interactions['edit-approval'].inputDigest).toBe(interaction.inputDigest)
       const params = {
         sessionId,
         interactionId: interaction.interactionId,
@@ -1854,7 +1861,7 @@ describe('remote agent access', () => {
         await call('agent.interactions.respond', {
           ...params,
           commandId: randomUUID(),
-          inputDigest: listed.inputDigest
+          inputDigest: inputDigest(input)
         })
       ).toMatchObject({ status: 'rejected', error: { reason: 'CONFLICT' } })
       expect(fake.runtime.respondToolApproval).not.toHaveBeenCalled()
@@ -1898,10 +1905,184 @@ describe('remote agent access', () => {
     expect(receipt.status).toBe('applied')
     expect(fake.runtime.respondToolApproval).toHaveBeenCalledWith(
       'read-approval',
-      { approved: false, reason: '请勿读取' },
+      { approved: false, reason: '请勿读取', reasonSource: 'user' },
       anchor
     )
   })
+
+  it('advertises forms and submits a runtime-owned permission action with idempotent recovery', async () => {
+    expect(hello.agentInteractionFormsVersion).toBe(1)
+    const { session } = await call('agent.sessions.get', { sessionId })
+    await call('agent.messages.send', {
+      commandId: randomUUID(),
+      sessionId,
+      expectedIdleRevision: session.idleRevision,
+      text: 'list files'
+    })
+    const anchor = randomUUID()
+    const input = {
+      command: 'ls',
+      localPermissionOptions: [
+        { optionId: 'session-only', decision: 'acceptForSession', label: 'allow_session', name: 'Allow for session' },
+        { optionId: 'never-mind', decision: 'cancel', label: 'cancel', name: 'Cancel' }
+      ]
+    }
+    emit({ type: 'tool-input-available', toolCallId: 'cmd', toolName: 'Codex: Command', input }, anchor)
+    emit({ type: 'tool-approval-request', toolCallId: 'cmd', approvalId: 'permissions' }, anchor)
+    const listed = (await call('agent.interactions.list', { sessionId })).items.find(
+      (item) => item.interactionId === 'permissions'
+    )!
+    const { interaction } = await call('agent.interactions.get', { sessionId, interactionId: 'permissions' })
+    expect(listed).toMatchObject({
+      interactionId: 'permissions',
+      toolName: 'Codex: Command',
+      hasForm: true,
+      summary: 'Codex: Command',
+      inputDigest: interaction.inputDigest
+    })
+    expect(listed.form).toBeUndefined()
+    expect(interaction).toMatchObject({
+      toolName: 'Codex: Command',
+      hasForm: true,
+      summary: 'Codex: Command',
+      form: { actions: [{ id: 'session-only' }, { id: 'never-mind' }], blocks: [{ kind: 'code', text: 'ls' }] }
+    })
+    const subscription = await call('agent.sessions.subscribe', { sessionId })
+    const checkpoint = await installCheckpoint(subscription.subscriptionId, subscription.checkpoint)
+    expect(checkpoint.projection.interactions.permissions).toMatchObject({
+      toolName: 'Codex: Command',
+      hasForm: true,
+      inputDigest: interaction.inputDigest
+    })
+    const target = {
+      sessionId,
+      interactionId: 'permissions',
+      expectedRevision: interaction.revision,
+      expectedExecutionId: interaction.executionId,
+      inputDigest: interaction.inputDigest
+    }
+    const invalid = await call('agent.interactions.respond', {
+      ...target,
+      commandId: randomUUID(),
+      response: { kind: 'submit', actionId: 'allow' }
+    })
+    expect(invalid).toMatchObject({ status: 'rejected', error: { reason: 'CONFLICT' } })
+    expect(fake.runtime.respondToolApproval).not.toHaveBeenCalled()
+    const params = { ...target, commandId: randomUUID(), response: { kind: 'submit', actionId: 'session-only' } }
+    const result = await call('agent.interactions.respond', params)
+    expect(result).toMatchObject({ status: 'applied', result: { decision: 'approve' } })
+    expect(await call('agent.interactions.respond', params)).toEqual(result)
+    expect(fake.runtime.respondToolApproval).toHaveBeenCalledExactlyOnceWith(
+      'permissions',
+      { approved: true, updatedInput: { localPermissionOption: 'session-only' } },
+      anchor
+    )
+  })
+
+  it('delivers a native reply when a legacy client submits a flat answer', async () => {
+    const { session } = await call('agent.sessions.get', { sessionId })
+    await call('agent.messages.send', {
+      commandId: randomUUID(),
+      sessionId,
+      expectedIdleRevision: session.idleRevision,
+      text: 'ask'
+    })
+    const anchor = randomUUID()
+    const input = {
+      responseMode: 'native-request',
+      questions: [{ id: 'folder', question: 'Which folder?', options: [{ label: 'src' }] }]
+    }
+    emit({ type: 'tool-input-available', toolCallId: 'native', toolName: 'AskUserQuestion', input }, anchor)
+    emit({ type: 'tool-approval-request', toolCallId: 'native', approvalId: 'native-question' }, anchor)
+    const { interaction } = await call('agent.interactions.get', { sessionId, interactionId: 'native-question' })
+    const answers = { 'Which folder?': 'src' }
+    const receipt = await call('agent.interactions.respond', {
+      commandId: randomUUID(),
+      sessionId,
+      interactionId: interaction.interactionId,
+      expectedRevision: interaction.revision,
+      expectedExecutionId: interaction.executionId,
+      inputDigest: interaction.inputDigest,
+      response: { kind: 'answer', answers }
+    })
+    expect(receipt.status).toBe('applied')
+    expect(fake.runtime.respondToolApproval).toHaveBeenCalledExactlyOnceWith(
+      'native-question',
+      { approved: true, updatedInput: { ...input, answers, action: 'submit', selections: [{ selected: ['src'] }] } },
+      anchor
+    )
+  })
+
+  it.each(['live', 'persisted'])(
+    'reads and submits an oversized %s form through content references',
+    async (source) => {
+      const input = { command: 'echo ' + '世界🌍'.repeat(3200) }
+      const anchor = randomUUID()
+      const approval = { id: 'large-form' }
+      if (source === 'live') {
+        const { session } = await call('agent.sessions.get', { sessionId })
+        await call('agent.messages.send', {
+          commandId: randomUUID(),
+          sessionId,
+          expectedIdleRevision: session.idleRevision,
+          text: 'preview'
+        })
+        emit({ type: 'tool-input-available', toolCallId: 'large', toolName: 'Bash', input }, anchor)
+        emit({ type: 'tool-approval-request', toolCallId: 'large', approvalId: approval.id }, anchor)
+      } else {
+        agentSessionMessageService.saveMessage({
+          sessionId,
+          message: {
+            id: anchor,
+            role: 'assistant',
+            status: 'success',
+            data: {
+              parts: [{ type: 'tool-Bash', toolCallId: 'large', state: 'approval-requested', input, approval }]
+            }
+          }
+        })
+      }
+      const { interaction } = await call('agent.interactions.get', { sessionId, interactionId: approval.id })
+      const { ref } = interaction.form
+      expect(ref).toMatchObject({ mediaType: 'application/json', revision: interaction.revision })
+      const chunks: Buffer[] = []
+      for (let offset = '0'; ;) {
+        const chunk = await call('agent.content.read', {
+          sessionId,
+          contentId: ref.contentId,
+          revision: ref.revision,
+          offset,
+          maxBytes: 24_576
+        })
+        expect(chunk.sha256).toBe(ref.sha256)
+        chunks.push(Buffer.from(chunk.dataBase64, 'base64'))
+        if (chunk.eof) break
+        offset = chunk.nextOffset
+      }
+      const bytes = Buffer.concat(chunks)
+      expect(chunks.length).toBeGreaterThan(1)
+      expect(String(bytes.length)).toBe(ref.byteLength)
+      expect(sha256(bytes)).toBe(ref.sha256)
+      expect(interactionFormSchema.parse(JSON.parse(bytes.toString('utf8'))).blocks).toEqual([
+        { kind: 'code', language: 'sh', text: input.command }
+      ])
+      const receipt = await call('agent.interactions.respond', {
+        commandId: randomUUID(),
+        sessionId,
+        interactionId: approval.id,
+        expectedRevision: interaction.revision,
+        expectedExecutionId: interaction.executionId,
+        inputDigest: interaction.inputDigest,
+        response: { kind: 'submit', actionId: 'deny', values: { reason: 'Too much output' } }
+      })
+      expect(receipt.status).toBe('applied')
+      expect(fake.runtime.respondToolApproval).toHaveBeenCalledExactlyOnceWith(
+        approval.id,
+        { approved: false, reason: 'Too much output', reasonSource: 'user' },
+        anchor
+      )
+    }
+  )
 
   it('refuses agent methods to a device paired without the agent capability', async () => {
     const { device } = apiGatewayPairedDeviceService.approveRemote({
