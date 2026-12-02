@@ -244,6 +244,25 @@ describe('AppShellTabBar', () => {
     return closeTab
   }
 
+  it.each([
+    { left: 85, right: 145, expectedScroll: 25 },
+    { left: 160, right: 220, expectedScroll: 50 },
+    { left: 120, right: 180, expectedScroll: 40 }
+  ])('reveals the focused tab within the strip ($left to $right)', ({ left, right, expectedScroll }) => {
+    renderTabBar()
+    const strip = screen.getByTestId('app-shell-tab-strip')
+    const tab = strip.querySelector<HTMLButtonElement>('[data-tab-id="a"]')!
+    vi.spyOn(strip, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 110, 30))
+    vi.spyOn(strip, 'clientWidth', 'get').mockReturnValue(110)
+    vi.spyOn(tab, 'getBoundingClientRect').mockReturnValue(new DOMRect(left, 0, right - left, 30))
+    strip.scrollLeft = 40
+
+    act(() => tab.focus())
+
+    expect(tab).toHaveFocus()
+    expect(strip.scrollLeft).toBe(expectedScroll)
+  })
+
   it('keeps the macOS leading inset fixed through native resize and refreshes it for zoom and fullscreen', () => {
     mocks.platformState.isMac = true
     vi.stubGlobal('innerWidth', 1226)
