@@ -467,7 +467,6 @@ describe('PaintingComposer', () => {
   })
 
   it('locks prompt, model selector, params, attachments, and prompt presets while generating while keeping pause wired', () => {
-    mockIsEditImageModel.mockReturnValue(true)
     const onCancel = vi.fn()
     const { onPromptChange } = renderComposer({
       generating: true,
