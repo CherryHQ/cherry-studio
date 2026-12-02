@@ -1126,3 +1126,15 @@ describe('isUnattributedClaudeCodeExit', () => {
     expect(isUnattributedClaudeCodeExit()).toBe(false)
   })
 })
+
+it('does not classify local agent session message part invariant errors as stream interruptions', () => {
+  const result = classifyError(
+    makeError({
+      message: 'Agent session message part IDs must be unique in session "sess-1", message "msg-1", part "part-1"',
+      errorSource: 'local',
+      streamStage: 'response-stream'
+    })
+  )
+  expect(result.category).toBe('unknown')
+  expect(result.i18nKey).toBe('error.diagnosis.unknown')
+})

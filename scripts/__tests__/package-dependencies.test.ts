@@ -4,6 +4,8 @@ import path from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
+import { isMainExternalModule } from '../../electron.vite.config'
+
 const projectRoot = path.resolve(import.meta.dirname, '../..')
 const require = createRequire(import.meta.url)
 const builderRequire = createRequire(require.resolve('electron-builder'))
@@ -133,6 +135,16 @@ describe('packaged Smithy dependencies', () => {
       }
     }
   )
+})
+
+describe('packaged Anthropic SDK', () => {
+  // Main must load the copy pi-ai already ships; a version drift ships two full copies instead.
+  it('externalizes it from main and ships a single copy', async () => {
+    expect(isMainExternalModule('@anthropic-ai/sdk')).toBe(true)
+    const modules = await collectProductionModules()
+    const copies = modules.filter((node) => node.name === '@anthropic-ai/sdk').map((node) => node.version)
+    expect(copies).toHaveLength(1)
+  }, 60_000)
 })
 
 describe('packaged production dependency closure', () => {
