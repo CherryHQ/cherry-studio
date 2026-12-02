@@ -6,6 +6,12 @@
 
 - Declare the MIT license and include a package-local license file.
 
+## 0.12.0
+
+### Minor Changes
+
+- [#26139](https://github.com/CherryHQ/cherry-studio/pull/26139) [`7fe4093`](https://github.com/CherryHQ/cherry-studio/commit/7fe40937fbf12a3412975e19f9c7d58540129f5e) Thanks [@zhangjiadi225](https://github.com/zhangjiadi225)! - Advertise Desktop-driven interaction forms and support typed, action-based Agent submissions over remote access.
+
 ## 0.10.0
 
 ### Minor Changes
