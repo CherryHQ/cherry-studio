@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-11-12-session-runtime-binding.md
+2026-11-12-session-runtime-binding.md: 55e1e604fe0b6dae7c6d80bbd4958742cd01a224
+2026-11-12-session-runtime-binding.zh.md: ca275ebb8d842970f57c8e1d65c6e15c0fafeeb6
