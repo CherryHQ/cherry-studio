@@ -225,7 +225,7 @@ vi.mock('@renderer/hooks/useNotesSettings', () => ({
 }))
 
 vi.mock('@renderer/utils/aiGeneration', () => ({
-  fetchMessagesSummary: vi.fn().mockResolvedValue({ text: 'Auto title' })
+  generateTopicTitle: vi.fn().mockResolvedValue({ text: 'Auto title' })
 }))
 
 vi.mock('@renderer/services/EventService', () => ({

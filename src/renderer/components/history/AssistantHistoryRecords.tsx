@@ -40,7 +40,7 @@ import {
 } from '@renderer/services/recycleBinFeedback'
 import { toast } from '@renderer/services/toast'
 import type { Topic as RendererTopic } from '@renderer/types/topic'
-import { fetchMessagesSummary } from '@renderer/utils/aiGeneration'
+import { generateTopicTitle } from '@renderer/utils/aiGeneration'
 import { sortTopicsForDisplayGroups } from '@renderer/utils/chat/topicsHelpers'
 import { getErrorMessage } from '@renderer/utils/error'
 import { matchesSearchText } from '@renderer/utils/pinyin'
@@ -449,7 +449,7 @@ const AssistantHistoryRecords = ({
       startTopicRenaming(topic.id)
       let didPersistRename = false
       try {
-        const { text: summaryText, error: summaryError } = await fetchMessagesSummary({ messages })
+        const { text: summaryText, error: summaryError } = await generateTopicTitle({ messages })
         if (summaryText) {
           try {
             await updateTopic({ ...topic, name: summaryText, isNameManuallyEdited: false })

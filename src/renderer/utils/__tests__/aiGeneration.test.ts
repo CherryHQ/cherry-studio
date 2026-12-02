@@ -3,8 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { preferenceService } from '@data/PreferenceService'
 import i18n from '@renderer/i18n/resolver'
+import type { MessageExportView } from '@renderer/types/messageExport'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
-import { fetchGenerate, fetchMessagesSummary, fetchNoteSummary } from '../aiGeneration'
+import { fetchGenerate, fetchMessagesSummary, fetchNoteSummary, generateTopicTitle } from '../aiGeneration'
 
 // Stand-in Model — only `.id` reaches the request; nothing else is inspected.
 const TEST_MODEL = { id: 'quick-model', provider: 'test-provider' }
@@ -59,6 +62,59 @@ beforeEach(async () => {
   })
   readQuickModelMock.mockResolvedValue(TEST_MODEL)
   readDefaultModelMock.mockResolvedValue(TEST_MODEL)
+})
+
+describe('manual topic title generation', () => {
+  it('forwards the original template and last five messages, omitting image attachments and normalizing the result', async () => {
+    const system = 'Write a title using {{model_name}}'
+    await preferenceService.set('topic.naming_prompt', system)
+    readQuickModelMock.mockResolvedValue(null)
+    readDefaultModelMock.mockResolvedValue(null)
+    ipcRequestMock.mockResolvedValueOnce({ text: '"Trip planning"\r\n' })
+
+    const messages: MessageExportView[] = Array.from({ length: 6 }, (_, index) => ({
+      id: `message-${index}`,
+      role: index % 2 ? 'assistant' : 'user',
+      topicId: 'topic',
+      createdAt: '2026-01-01T00:00:00Z',
+      status: 'success',
+      parts: [{ type: 'text', text: `Message ${index}` }]
+    }))
+    messages[5].parts.push(
+      { type: 'text', text: '![Preview](data:image/png;base64,aGk=)' },
+      { type: 'file', filename: 'photo.png', mediaType: 'image/png', url: 'https://example.test/photo.png' },
+      {
+        type: 'file',
+        filename: 'itinerary.pdf',
+        mediaType: 'application/pdf',
+        url: 'https://example.test/itinerary.pdf'
+      }
+    )
+
+    await expect(generateTopicTitle({ messages })).resolves.toEqual({ text: 'Trip planning' })
+    expect(ipcRequestMock).toHaveBeenCalledExactlyOnceWith('ai.topic.generate_title', {
+      system,
+      prompt: expect.any(String)
+    })
+    expect(JSON.parse(ipcRequestMock.mock.calls[0][1].prompt)).toEqual([
+      { role: 'assistant', mainText: 'Message 1' },
+      { role: 'user', mainText: 'Message 2' },
+      { role: 'assistant', mainText: 'Message 3' },
+      { role: 'user', mainText: 'Message 4' },
+      { role: 'assistant', mainText: 'Message 5\n\n![Preview](image_url)', files: ['itinerary.pdf'] }
+    ])
+  })
+
+  it('returns the existing empty-response text and surfaces the main-process configuration error', async () => {
+    ipcRequestMock.mockResolvedValueOnce({ text: '  ' })
+    await expect(generateTopicTitle({ messages: [] })).resolves.toEqual({
+      text: null,
+      error: i18n.t('error.no_response')
+    })
+    const message = 'DeepSeek is disabled. Open Settings → Model Services.'
+    ipcRequestMock.mockRejectedValueOnce(new IpcError(aiErrorCodes.AI_REQUEST_FAILED, message))
+    await expect(generateTopicTitle({ messages: [] })).resolves.toEqual({ text: null, error: message })
+  })
 })
 
 describe('aiGeneration reasoning opt-out', () => {

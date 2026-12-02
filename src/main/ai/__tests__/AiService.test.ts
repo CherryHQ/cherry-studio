@@ -3692,3 +3692,92 @@ describe('AiService.listModels', () => {
     await expect(service.listModels({ providerId: 'ppio', throwOnError: true })).rejects.toThrow('Unauthorized')
   })
 })
+
+it('keeps the keyless chat retry provider off the transport when title generation fails', async () => {
+  vi.doUnmock('@cherrystudio/ai-core')
+  vi.doUnmock('@data/services/ProviderRegistryService')
+  vi.doUnmock('../runtime/aiSdk/retry/createRetryableWrap')
+  vi.doUnmock('../runtime/aiSdk/retry/buildFallbackModels')
+  vi.doUnmock('../runtime/aiSdk/retry/buildApiKeyFallbackModels')
+  vi.doUnmock('../runtime/aiSdk/retry/retryPolicy')
+  vi.resetModules()
+
+  try {
+    const { AiService: RealAiService } = await import('../AiService')
+    const { BaseService: RealBaseService } = await import('@main/core/lifecycle/BaseService')
+    const { TopicNamingService } = await import('@main/services/TopicNamingService')
+    const { customFetch } = await import('../utils/customFetch')
+    RealBaseService.resetInstances()
+    const service = new (RealAiService as any)() as InstanceType<typeof AiService>
+    const generate = vi.spyOn(service, 'generateText')
+
+    const primaryId = 'title-primary'
+    const keylessId = 'keyless-fallback'
+    const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const providers = [primaryId, keylessId].map((id) =>
+      makeProvider({
+        id,
+        apiKeys: id === primaryId ? [{ id: 'key-a', isEnabled: true }] : [],
+        defaultChatEndpoint: endpoint,
+        endpointConfigs: {
+          [endpoint]: { adapterFamily: 'openai-compatible', baseUrl: `https://${id}.example.test/v1` }
+        }
+      })
+    )
+    const primaryModel = createUniqueModelId(primaryId, 'chat')
+    const keylessModel = createUniqueModelId(keylessId, 'chat')
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'AiService' ? service : defaultServiceInstances[name as keyof typeof defaultServiceInstances]
+    )
+    mockProviderGetByProviderId.mockImplementation((id: string) => providers.find((provider) => provider.id === id))
+    mockModelGetByKey.mockImplementation((providerId: string, modelId: string) =>
+      makeModel({ id: createUniqueModelId(providerId, modelId), providerId, apiModelId: modelId })
+    )
+    mockProviderResolveApiKey.mockImplementation((id: string) => ({
+      value: id === primaryId ? 'primary-key' : '',
+      apiKeySelection: { attribution: 'unknown' }
+    }))
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', primaryModel)
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.retry.enabled', true)
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.retry.backoff_enabled', false)
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.retry.fallback_model_ids', [keylessModel])
+
+    const transport = vi
+      .mocked(customFetch)
+      .mockReset()
+      .mockImplementation(async (url) =>
+        Response.json(
+          {
+            error: {
+              message: new URL(String(url)).hostname.startsWith(primaryId)
+                ? 'Primary unauthorized'
+                : 'Fallback unauthorized'
+            }
+          },
+          { status: 401 }
+        )
+      )
+    const input = { system: 'Write a title', prompt: 'Conversation' }
+    await expect(new TopicNamingService().generateManualTitle(input)).rejects.toThrow('Primary unauthorized')
+    expect(generate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        uniqueModelId: primaryModel,
+        requestOptions: { maxRetries: 0 }
+      })
+    )
+    expect(transport.mock.calls.map(([url]) => new URL(String(url)).hostname)).toEqual([`${primaryId}.example.test`])
+
+    transport.mockClear()
+    // The same preference state and failure reach the keyless host through ordinary chat retry.
+    await expect(
+      service.generateText({ ...input, uniqueModelId: primaryModel, conversation: { id: 'chat-control' } })
+    ).rejects.toThrow()
+    const keylessCalls = transport.mock.calls.filter(
+      ([url]) => new URL(String(url)).hostname === `${keylessId}.example.test`
+    )
+    expect(keylessCalls).toHaveLength(1)
+    expect(new Headers(keylessCalls[0][1]?.headers).get('Authorization')).toBeNull()
+  } finally {
+    MockMainPreferenceServiceUtils.resetMocks()
+  }
+})

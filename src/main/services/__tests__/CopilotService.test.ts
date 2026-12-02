@@ -62,6 +62,21 @@ describe('CopilotService headers', () => {
     vi.restoreAllMocks()
   })
 
+  it('checks the local Copilot token without exchanging it over the network', async () => {
+    await expect(copilotService.hasStoredToken()).resolves.toBe(true)
+    readFileMock.mockRejectedValueOnce(new Error('ENOENT'))
+    await expect(copilotService.hasStoredToken()).resolves.toBe(false)
+    decryptStringMock.mockImplementationOnce(() => {
+      throw new Error('Cannot decrypt token')
+    })
+    await expect(copilotService.hasStoredToken()).resolves.toBe(false)
+    decryptStringMock.mockReturnValueOnce('')
+    await expect(copilotService.hasStoredToken()).resolves.toBe(false)
+    decryptStringMock.mockReturnValueOnce('   \n')
+    await expect(copilotService.hasStoredToken()).resolves.toBe(false)
+    expect(netFetchMock).not.toHaveBeenCalled()
+  })
+
   it('preserves the device-code JSON contract while merging custom headers without leaks', async () => {
     netFetchMock.mockResolvedValue(
       fetchResponse({

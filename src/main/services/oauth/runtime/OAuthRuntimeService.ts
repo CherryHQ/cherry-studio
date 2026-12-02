@@ -29,6 +29,10 @@ import type {
 const SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000
 const TOKEN_EXPIRY_BUFFER_MS = 60 * 1000
 
+export function isOAuthTokenExpired(expiresAt: number | undefined): boolean {
+  return expiresAt !== undefined && Date.now() >= expiresAt - TOKEN_EXPIRY_BUFFER_MS
+}
+
 /**
  * Outcome of a refresh attempt. `terminal` means the refresh token itself is
  * rejected (4xx) — the session is unrecoverable and must be cleared. `retriable`
@@ -133,7 +137,7 @@ export class OAuthRuntimeService extends BaseService {
   }
 
   private isExpired(expiresAt: number | undefined): boolean {
-    return expiresAt !== undefined && Date.now() >= expiresAt - TOKEN_EXPIRY_BUFFER_MS
+    return isOAuthTokenExpired(expiresAt)
   }
 
   private async persistTokens(

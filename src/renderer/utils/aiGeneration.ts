@@ -24,6 +24,24 @@ import type { Model } from '@shared/data/types/model'
 
 const logger = loggerService.withContext('aiGeneration')
 
+function buildTitleConversation(messages: ExportableMessage[]): string {
+  // 取最后5条消息，结构化为 JSON
+  const contextMessages = takeRight(messages, 5)
+  const structuredMessages = contextMessages.map((message) => {
+    const fileList = (message.parts ?? [])
+      .filter(isFileUIPart)
+      .filter((p) => !p.mediaType?.startsWith('image/'))
+      .map((p) => p.filename)
+      .filter((name): name is string => Boolean(name))
+    return {
+      role: message.role,
+      mainText: purifyMarkdownImages(getNamingTextContent(message)),
+      files: fileList.length > 0 ? fileList : undefined
+    }
+  })
+  return JSON.stringify(structuredMessages)
+}
+
 export async function fetchMessagesSummary({
   messages
 }: {
@@ -39,21 +57,7 @@ export async function fetchMessagesSummary({
     prompt = await replacePromptVariables(prompt, model.name)
   }
 
-  // 取最后5条消息，结构化为 JSON
-  const contextMessages = takeRight(messages, 5)
-  const structuredMessages = contextMessages.map((message) => {
-    const fileList = (message.parts ?? [])
-      .filter(isFileUIPart)
-      .filter((p) => !p.mediaType?.startsWith('image/'))
-      .map((p) => p.filename)
-      .filter((name): name is string => Boolean(name))
-    return {
-      role: message.role,
-      mainText: purifyMarkdownImages(getNamingTextContent(message)),
-      files: fileList.length > 0 ? fileList : undefined
-    }
-  })
-  const conversation = JSON.stringify(structuredMessages)
+  const conversation = buildTitleConversation(messages)
 
   try {
     const { text } = await ipcApi.request('ai.text.generate', {
@@ -64,6 +68,24 @@ export async function fetchMessagesSummary({
       prompt: conversation
     })
 
+    const result = removeSpecialCharactersForTopicName(text)
+    return result ? { text: result } : { text: null, error: i18n.t('error.no_response') }
+  } catch (error: unknown) {
+    return { text: null, error: getErrorMessage(error) }
+  }
+}
+
+export async function generateTopicTitle({
+  messages
+}: {
+  messages: ExportableMessage[]
+}): Promise<{ text: string | null; error?: string }> {
+  const system = (await preferenceService.get('topic.naming_prompt')) || i18n.t('prompts.title')
+  try {
+    const { text } = await ipcApi.request('ai.topic.generate_title', {
+      system,
+      prompt: buildTitleConversation(messages)
+    })
     const result = removeSpecialCharactersForTopicName(text)
     return result ? { text: result } : { text: null, error: i18n.t('error.no_response') }
   } catch (error: unknown) {

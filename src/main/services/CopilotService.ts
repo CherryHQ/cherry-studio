@@ -262,6 +262,14 @@ class CopilotService {
     }
   }
 
+  async hasStoredToken(): Promise<boolean> {
+    try {
+      return Boolean(safeStorage.decryptString(await fs.promises.readFile(this.tokenFilePath)).trim())
+    } catch {
+      return false
+    }
+  }
+
   /**
    * 从本地文件读取令牌并获取Copilot令牌
    */
