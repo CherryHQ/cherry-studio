@@ -200,6 +200,9 @@ const HeaderNavbar = ({
   }, [activeNode, titleValue, onRenameNode])
 
   const handleTitleKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+    // Some browsers only identify IME keydowns by key code 229.
+    // oxlint-disable-next-line no-deprecated
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (e.key !== 'Enter' && e.key !== 'Escape') return
 
     e.preventDefault()
