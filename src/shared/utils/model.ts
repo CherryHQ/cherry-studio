@@ -238,7 +238,7 @@ export const isGemini3Model = (model: Model): boolean => isGemini3ModelId(getRaw
 
 /** Gemini 4 uses level-based thinking and ignores sampling parameters. */
 export const isGemini4Model = (model: Model): boolean =>
-  /^gemini-4(?:[.-]|$)/.test(getLowerBaseModelName(getRawModelId(model)))
+  /(?:^|[^a-z0-9])gemini-4(?:[.-]|$)/.test(getLowerBaseModelName(getRawModelId(model)))
 
 /** Check if model is a Grok model */
 export const isGrokModel = (model: Model): boolean =>
