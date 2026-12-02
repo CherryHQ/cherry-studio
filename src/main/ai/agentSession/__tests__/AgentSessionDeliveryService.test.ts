@@ -7,6 +7,13 @@ import { BaseService } from '@main/core/lifecycle/BaseService'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { KeyedMutex } from '@shared/utils/async'
 
+import type { ValidatedAgentDispatch } from '../../streamManager/context/AgentChatContextProvider'
+
+type ValidatedDelivery = Pick<
+  ValidatedAgentDispatch,
+  'sessionId' | 'agentId' | 'agentUpdatedAt' | 'agentType' | 'agentRecordType' | 'agentDefaultModel' | 'uniqueModelId'
+>
+
 const mocks = vi.hoisted(() => ({
   accept: vi.fn(),
   acceptWithNewSession: vi.fn(),
@@ -32,7 +39,7 @@ const mocks = vi.hoisted(() => ({
   deleteByAgentId: vi.fn(),
   deleteAgent: vi.fn<typeof agentService.deleteAgentStateTx>(),
   deleteWorkspace: vi.fn(),
-  validateDispatch: vi.fn(),
+  validateDispatch: vi.fn<() => Promise<ValidatedDelivery>>(),
   persistDispatchTx: vi.fn(),
   activateDispatch: vi.fn(),
   send: vi.fn(),
@@ -224,6 +231,15 @@ const { AgentLifecycleService } = await import('../../agents/AgentLifecycleServi
 let deliveryOwner: InstanceType<typeof AgentSessionDeliveryService>
 
 const now = new Date().toISOString()
+const validatedDelivery: ValidatedDelivery = {
+  sessionId: 'target',
+  agentId: 'agent-1',
+  agentUpdatedAt: now,
+  agentType: 'claude-code',
+  agentRecordType: 'claude-code',
+  agentDefaultModel: 'provider::model',
+  uniqueModelId: 'provider::model'
+}
 const accepted = {
   id: 'delivery-1',
   sessionId: 'target',
@@ -280,14 +296,7 @@ describe('AgentSessionDeliveryService', () => {
     mocks.listSystemWorkspaceSessions.mockReturnValue([])
     mocks.getMessage.mockReturnValue(accepted)
     mocks.markTerminalError.mockReset()
-    mocks.validateDispatch.mockResolvedValue({
-      sessionId: 'target',
-      agentId: 'agent-1',
-      agentUpdatedAt: now,
-      agentType: 'claude-code',
-      agentDefaultModel: 'provider::model',
-      uniqueModelId: 'provider::model'
-    })
+    mocks.validateDispatch.mockResolvedValue(validatedDelivery)
     mocks.persistDispatchTx.mockReturnValue({
       assistantMessageId: assistant.id,
       savedMessages: [accepted, assistant]
@@ -410,7 +419,6 @@ describe('AgentSessionDeliveryService', () => {
     await flush()
     await service.drainInFlight({ timeoutMs: 100 })
 
-    expect(mocks.persistDispatchTx).toHaveBeenCalled()
     expect(mocks.persistDispatchTx).toHaveBeenCalledWith({}, expect.anything(), {
       id: 'agent-1',
       updatedAt: now,
@@ -426,11 +434,10 @@ describe('AgentSessionDeliveryService', () => {
     const service = new AgentSessionDeliveryService()
     await service._doInit()
     mocks.validateDispatch.mockResolvedValue({
-      sessionId: 'target',
-      agentId: 'agent-1',
-      agentUpdatedAt: now,
+      ...validatedDelivery,
       agentDefaultModel: null,
       agentType: 'local',
+      agentRecordType: 'local',
       uniqueModelId: 'runtime:agent-1'
     })
     mocks.persistDispatchTx.mockImplementation((_tx, _validated, expected) => {
@@ -631,13 +638,7 @@ describe('AgentSessionDeliveryService', () => {
   })
 
   it('rechecks write admission after asynchronous target validation', async () => {
-    let finishValidation!: (value: {
-      sessionId: string
-      agentId: string
-      agentUpdatedAt: string
-      agentType: string
-      uniqueModelId: string
-    }) => void
+    let finishValidation!: (value: ValidatedDelivery) => void
     mocks.validateDispatch.mockReturnValue(
       new Promise((resolve) => {
         finishValidation = resolve
@@ -650,13 +651,7 @@ describe('AgentSessionDeliveryService', () => {
     service.kick('target')
     await flush()
     const hold = service.pause('backup')
-    finishValidation({
-      sessionId: 'target',
-      agentId: 'agent-1',
-      agentUpdatedAt: now,
-      agentType: 'claude-code',
-      uniqueModelId: 'provider::model'
-    })
+    finishValidation(validatedDelivery)
     await service.drainInFlight({ timeoutMs: 100 })
 
     expect(mocks.persistDispatchTx).not.toHaveBeenCalled()
@@ -667,13 +662,7 @@ describe('AgentSessionDeliveryService', () => {
   })
 
   it('rechecks target ownership after asynchronous validation', async () => {
-    let finishValidation!: (value: {
-      sessionId: string
-      agentId: string
-      agentUpdatedAt: string
-      agentType: string
-      uniqueModelId: string
-    }) => void
+    let finishValidation!: (value: ValidatedDelivery) => void
     mocks.validateDispatch.mockReturnValue(
       new Promise((resolve) => {
         finishValidation = resolve
@@ -686,13 +675,7 @@ describe('AgentSessionDeliveryService', () => {
     service.kick('target')
     await flush()
     mocks.runtimeBusy.mockReturnValue(true)
-    finishValidation({
-      sessionId: 'target',
-      agentId: 'agent-1',
-      agentUpdatedAt: now,
-      agentType: 'claude-code',
-      uniqueModelId: 'provider::model'
-    })
+    finishValidation(validatedDelivery)
     await service.drainInFlight({ timeoutMs: 100 })
 
     expect(mocks.persistDispatchTx).not.toHaveBeenCalled()
@@ -779,13 +762,7 @@ describe('AgentSessionDeliveryService', () => {
       expect(mocks.persistDispatchTx).not.toHaveBeenCalled()
       expect(mocks.send).not.toHaveBeenCalled()
 
-      mocks.validateDispatch.mockResolvedValue({
-        sessionId: 'target',
-        agentId: 'agent-1',
-        agentUpdatedAt: now,
-        agentType: 'claude-code',
-        uniqueModelId: 'provider::model'
-      })
+      mocks.validateDispatch.mockResolvedValue(validatedDelivery)
       expect(vi.getTimerCount()).toBeGreaterThan(0)
       await vi.advanceTimersByTimeAsync(60_001)
       vi.runAllTicks()
@@ -1053,11 +1030,8 @@ describe('AgentSessionDeliveryService', () => {
     const validation = new Promise<Awaited<ReturnType<typeof mocks.validateDispatch>>>((resolve) => {
       releaseValidation = () =>
         resolve({
-          sessionId: 'expired-session',
-          agentId: 'agent-1',
-          agentUpdatedAt: now,
-          agentType: 'claude-code',
-          uniqueModelId: 'provider::model'
+          ...validatedDelivery,
+          sessionId: 'expired-session'
         })
     })
     const request = { ...accepted, sessionId: 'expired-session' }
