@@ -92,7 +92,10 @@ const EXCLUDED_DIRS = new Set([
 // matching the whole stderr line would misclassify a permission error
 // (`os error 13`) or a fatal error (`File name too long (os error 63)`) as
 // recoverable. `extractDiagnostic()` isolates the message after the final
-// `: ` separator before any code/phrase check. When no trailing code is
+// `: ` separator before any code/phrase check, except for ripgrep's anchored
+// `File system loop found:` cycle format whose embedded link paths may
+// contain `: ` (kept whole — the anchored prefix proves the phrase is a
+// diagnostic, not a pathname). When no trailing code is
 // present, fall back to link-specific phrases and explicitly reject
 // permission diagnostics. Unknown trailing codes also fall back to the phrase
 // check (after rejecting permission diagnostics) so platform ELOOP variants
@@ -119,12 +122,23 @@ function extractTrailingOsErrorCode(line: string): number | null {
 // Ripgrep stderr lines embed the offending path (`rg: <path>: <diagnostic>`),
 // so a directory name may itself contain a recoverable phrase (e.g.
 // `./file system loop/...`). Phrase matching must only inspect the trailing
-// diagnostic message, never the path prefix.
+// diagnostic message, never the path prefix. The one exception is ripgrep's
+// anchored cycle format (`rg: File system loop found: <link> points to an
+// ancestor <target>`): the embedded link/target paths may themselves contain
+// `: ` (e.g. `./sub: x/loop points to an ancestor ./sub: x`), so splitting
+// on the last `: ` would truncate the diagnostic to the ancestor's tail and
+// misclassify the cycle as fatal. Detect that anchored prefix first and keep
+// the whole cycle diagnostic for phrase matching.
 function extractDiagnostic(line: string): string {
-  const separator = line.lastIndexOf(': ')
-  if (separator === -1) return line.trim()
-  const diagnostic = line.slice(separator + 2).trim()
-  return diagnostic || line.trim()
+  const trimmed = line.trim()
+  const withoutRgPrefix = trimmed.replace(/^rg:\s*/i, '')
+  if (/^file system loop found\s*:/i.test(withoutRgPrefix)) {
+    return withoutRgPrefix
+  }
+  const separator = trimmed.lastIndexOf(': ')
+  if (separator === -1) return trimmed
+  const diagnostic = trimmed.slice(separator + 2).trim()
+  return diagnostic || trimmed
 }
 
 function isRecoverableLinkError(stderr: string): boolean {
@@ -380,7 +394,7 @@ async function searchByFilename(resolvedPath: string, options: ResolvedOptions):
   const directories: string[] = []
 
   if (options.includeFiles) {
-<    const args = buildRipgrepBaseArgs(options, options.searchPattern)
+    const args = buildRipgrepBaseArgs(options, options.searchPattern)
     const output = getUsableRipgrepOutput(await executeRipgrep(args, resolvedPath))
 
     files.push(...parseRipgrepPaths(output, resolvedPath))
