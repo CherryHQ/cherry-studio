@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
-import { agentAuthorizationSchema, agentMethods, encodeAgentCommand, messageSchema } from '../src/agent'
+import {
+  agentAuthorizationSchema,
+  agentEventSchema,
+  agentMethods,
+  encodeAgentCommand,
+  interactionFormSchema,
+  interactionResponseSchema,
+  messageSchema
+} from '../src/agent'
 import { checkpointItemSchema } from '../src/agent/checkpoints'
 import { connectionMethods, jsonRpcNotificationSchema, jsonRpcRequestSchema, negotiateProtocol } from '../src/index'
 
@@ -145,6 +153,118 @@ describe('question and workspace command contracts', () => {
     )
     expect(schema.parse({ ...target, decision: 'approve' })).toEqual({ ...target, decision: 'approve' })
   })
+
+  it('advertises forms additively and decodes inline or referenced details with lightweight summaries', () => {
+    const hello = connectionMethods(agentAuthorizationSchema)['connection.hello'].result
+    const base = { protocolVersion: 1, limits: {}, heartbeatMs: 20_000 }
+    expect(hello.parse(base).agentInteractionFormsVersion).toBeUndefined()
+    expect(hello.parse({ ...base, agentInteractionFormsVersion: 1 }).agentInteractionFormsVersion).toBe(1)
+    expect(hello.safeParse({ ...base, agentInteractionFormsVersion: '1' }).success).toBe(false)
+    expect(hello.safeParse({ ...base, agentInteractionFormsVersion: 0 }).success).toBe(false)
+
+    const summary = {
+      interactionId: 'i',
+      revision: '1',
+      executionId: 'e',
+      toolCallId: 't',
+      inputDigest: 'a'.repeat(64),
+      status: 'pending',
+      summary: 'AskUserQuestion',
+      toolName: 'AskUserQuestion',
+      hasForm: true
+    }
+    const form = interactionFormSchema.parse({
+      version: 1,
+      formType: 'question',
+      title: 'Questions',
+      presentation: 'stepper',
+      steps: [{ id: 'one', title: 'Details', fieldIds: ['email', 'items'] }],
+      notices: [{ tone: 'warning', text: 'Required for delivery' }],
+      blocks: [
+        { kind: 'text', text: 'Text' },
+        { kind: 'markdown', text: '## Notes' },
+        { kind: 'code', language: 'sh', text: 'pwd' },
+        { kind: 'json', value: { before: null, after: true } },
+        { kind: 'kv', entries: [{ label: 'from', value: 'Agent' }] }
+      ],
+      fields: [
+        { id: 'email', label: 'Email', kind: 'text', format: 'email', minLength: 2, maxLength: 64 },
+        { id: 'note', label: 'Note', kind: 'text', multiline: true, collapsible: true },
+        { id: 'count', label: 'Count', kind: 'integer', minimum: 1, maximum: 4, defaultValue: 2 },
+        { id: 'ratio', label: 'Ratio', kind: 'number', defaultValue: 0.5 },
+        { id: 'enabled', label: 'Enabled', kind: 'boolean', defaultValue: false },
+        {
+          id: 'items',
+          label: 'Items',
+          kind: 'select',
+          multiple: true,
+          options: [{ value: 'a', label: 'A' }],
+          customText: { mode: 'note' }
+        }
+      ],
+      actions: [
+        { id: 'cancel', label: 'Cancel', labelKey: 'cancel', tone: 'secondary', submitMode: 'always', isDismiss: true },
+        { id: 'submit', label: 'Submit', labelKey: 'submit', tone: 'primary', submitMode: 'validate-required' }
+      ],
+      dismissActionId: 'cancel'
+    })
+    const ref = {
+      contentId: 'm:approval:i:form',
+      revision: '1',
+      byteLength: '5000',
+      mediaType: 'application/json',
+      sha256: 'b'.repeat(64)
+    }
+    const get = agentMethods['agent.interactions.get'].result
+    const input = { text: '{}' }
+    expect(get.parse({ interaction: { ...summary, input, form } }).interaction.form).toEqual(form)
+    expect(get.parse({ interaction: { ...summary, input, form: { ref } } }).interaction.form).toEqual({ ref })
+    expect(get.parse({ interaction: { ...summary, input } }).interaction.form).toBeUndefined()
+    expect(get.safeParse({ interaction: { ...summary, input, form: { ...form, version: 2 } } }).success).toBe(false)
+    expect(get.safeParse({ interaction: { ...summary, input, form: { ...form, actions: [] } } }).success).toBe(false)
+    expect(
+      get.safeParse({ interaction: { ...summary, input, form: { ref: { ...ref, sha256: 'invalid' } } } }).success
+    ).toBe(false)
+    expect(agentEventSchema.parse({ seq: '1', kind: 'interaction.updated', payload: summary }).payload).toEqual(summary)
+    expect(checkpointItemSchema.parse({ kind: 'interaction', value: summary }).value).toEqual(summary)
+  })
+
+  it('validates submission values and binds both values and action to a durable command', () => {
+    const response = {
+      kind: 'submit' as const,
+      actionId: 'custom-option',
+      values: { note: 'more', ratio: 0.25, enabled: false, tags: ['one'], choice: { selected: ['a'], text: 'extra' } }
+    }
+    const schema = agentMethods['agent.interactions.respond'].params
+    expect(schema.parse({ ...target, response })).toEqual({ ...target, response })
+    expect(interactionResponseSchema.parse({ kind: 'submit', actionId: 'cancel' })).toEqual({
+      kind: 'submit',
+      actionId: 'cancel'
+    })
+    for (const invalid of [
+      { ...response, actionId: '' },
+      { ...response, values: { note: null } },
+      { ...response, values: { tags: ['one', 2] } },
+      { ...response, values: { choice: { selected: ['a'], text: 'extra', injected: true } } },
+      { ...response, values: { note: '\ud800' } },
+      { ...response, reason: 'legacy' }
+    ]) {
+      expect(interactionResponseSchema.safeParse(invalid).success).toBe(false)
+    }
+    const original = encodeAgentCommand('agent.interactions.respond', { ...target, response })
+    const encode = (next: typeof response) =>
+      encodeAgentCommand('agent.interactions.respond', { ...target, response: next })
+    expect(encode({ ...response, actionId: 'another-option' })).not.toEqual(original)
+    expect(encode({ ...response, values: { ...response.values, enabled: true } })).not.toEqual(original)
+  })
+  it('binds creation retries to the selected provider as well as the model', () => {
+    const create = { commandId: 'c', agentId: 'a', workspaceId: 'w' }
+    const encode = (providerId: string) =>
+      encodeAgentCommand('agent.sessions.create', { ...create, model: { providerId, modelId: 'same-name' } })
+    expect(encode('first')).not.toEqual(encode('second'))
+    expect(encode('first')).not.toEqual(encodeAgentCommand('agent.sessions.create', create))
+  })
+
   it('separates registered and system creation without accepting paths or ambiguous destinations', () => {
     const schema = agentMethods['agent.sessions.create'].params
     const base = { commandId: 'c', agentId: 'a' }

@@ -22,9 +22,12 @@ process.stderr.setMaxListeners(64)
 
 const mainConfig = (electronViteConfig as any).main
 const rendererConfig = (electronViteConfig as any).renderer
+// Cap workers so subprocess, worker-thread and timing tests have CPU headroom.
+const maxWorkers = process.env.CI ? '50%' : 2
 
 export default defineConfig({
   test: {
+    tags: [{ name: 'native/windows' }, { name: 'native/macos' }],
     projects: [
       // 主进程单元测试配置
       {
@@ -107,6 +110,8 @@ export default defineConfig({
         test: {
           name: 'aiCore',
           environment: 'node',
+          // Extending the package config bypasses root config inheritance.
+          maxWorkers,
           include: [
             'packages/aiCore/**/*.{test,spec}.{ts,tsx}',
             'packages/aiCore/**/__tests__/**/*.{test,spec}.{ts,tsx}'
@@ -190,6 +195,16 @@ export default defineConfig({
           include: ['native/system-speech/tests/**/*.test.ts']
         }
       },
+      {
+        extends: true,
+        test: {
+          name: 'sandbox',
+          environment: 'node',
+          include: ['packages/sandbox/tests/**/*.test.ts'],
+          exclude: ['packages/sandbox/tests/acceptance/**'],
+          testTimeout: 15000
+        }
+      },
       // packages/ui 单元测试配置
       {
         extends: true,
@@ -221,8 +236,11 @@ export default defineConfig({
         ['agent-behavior', 'tests'],
         ['agent-runtime', 'tests'],
         ['agent-runtime-pi', 'tests'],
+        ['agent-runtime-pi-acp', 'tests'],
         ['agent-runtime-pi-durable', 'tests'],
         ['agent-runtime-acp', 'tests'],
+        ['agent-runtime-codex', 'tests'],
+        ['agent-runtime-cursor', 'tests'],
         ['agent-runtime-claude-code', 'tests'],
         ['ai-sdk-provider', 'src'],
         ['remote-protocol', 'tests'],
@@ -264,8 +282,6 @@ export default defineConfig({
     },
     testTimeout: 20000,
     pool: 'threads',
-    // Vitest 4 uses all available parallelism by default. Cap workers so the
-    // full suite does not starve subprocess, worker-thread, and timing tests.
-    maxWorkers: process.env.CI ? '50%' : 2
+    maxWorkers
   }
 })

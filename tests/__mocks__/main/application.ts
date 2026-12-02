@@ -5,6 +5,7 @@ import { vi } from 'vitest'
 
 import type { NotificationRecord, TaskResultNotificationInput } from '@shared/data/types/notification'
 import type { NotificationSource } from '@shared/types/notification'
+import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
 import { mockAttachmentPresenceService } from './AttachmentPresenceService'
 import { MockMainCacheServiceExport } from './CacheService'
@@ -87,7 +88,15 @@ const mockIpcApiService = {
 /** Minimal JobManager mock for handler registration and startup enqueues. */
 export const mockJobManager = {
   registerHandler: vi.fn(),
-  enqueue: vi.fn(() => ({ id: 'mock-job-id', snapshot: {}, finished: Promise.resolve({}) }))
+  enqueue: vi.fn(() => ({ id: 'mock-job-id', snapshot: {}, finished: Promise.resolve({}) })),
+  enqueueTx: vi.fn((_tx: unknown, _type: string, _input: unknown) => ({
+    id: 'mock-job-id',
+    snapshot: {},
+    finished: Promise.resolve({})
+  })),
+  cancel: vi.fn(async (_jobId: string, _reason?: string) => ({ outcome: 'cancelled' as const })),
+  suspendQueue: vi.fn(() => ({ dispose: vi.fn() })),
+  waitForLocalExecution: vi.fn(async () => true)
 }
 
 export const mockNotificationService = {
@@ -118,11 +127,23 @@ export const defaultServiceInstances = {
   FileManager: MockMainFileManagerExport.fileManager,
   FileIntakeService: mockFileIntakeService,
   AttachmentPresenceService: mockAttachmentPresenceService,
+  DesktopRegionService: { getEdition: vi.fn(() => 'global' as const) },
   MainWindowService: mockMainWindowService,
   WindowManager: mockWindowManager,
   IpcApiService: mockIpcApiService,
   NotificationService: mockNotificationService,
   JobManager: mockJobManager,
+  CodeCliService: {
+    openTerminal: vi.fn(async () => ({ success: true })),
+    readConfigFiles: vi.fn(async (targets: readonly CliConfigTarget[]) =>
+      targets.map((target) => ({ target, path: resolve('/mock', 'cli-config', target), content: null }))
+    )
+  },
+  LocalAgentInstallService: { isUninstalling: vi.fn(() => false) },
+  AgentDelegationService: { cancelOwnedBy: vi.fn(async () => {}) },
+  AgentSessionRuntimeService: { closeIdleSessions: vi.fn(async () => true) },
+  ComposerFollowupQueueService: { hasQueuedItemsForSession: vi.fn(() => false) },
+  BinaryManager: { getToolSnapshots: vi.fn(async () => ({})) },
   AgentImportService: {
     pause: vi.fn(() => ({ dispose: vi.fn() })),
     drainInFlight: vi.fn(async () => ({ stragglerIds: [] })),

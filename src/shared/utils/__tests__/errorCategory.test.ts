@@ -53,7 +53,8 @@ describe('classifyErrorCategory HTTP 400', () => {
     "This model's maximum context length is 1,048,576 tokens",
     'The context window was exceeded',
     'input token count exceeds the maximum',
-    "The input is longer than the model's context length"
+    "The input is longer than the model's context length",
+    'Input length 17063468 exceeds the maximum length 1048566'
   ])('recognizes explicit context overflow: %s', (text) => {
     expect(classifyErrorCategory({ status: 400, text })).toBe('context_length')
   })
@@ -505,6 +506,18 @@ describe('classifyErrorCategory embedded runtime connection codes (#22210)', () 
   })
 
   it.each([
+    ['DeepSeek Harness startup timed out', 'dsh'],
+    ['DeepSeek Harness Web UI is unavailable', 'dsh'],
+    ['DeepSeek Harness exited before it was ready (code 1, signal null)', 'dsh']
+  ] as const)('classifies the DSH runtime failure %s as runtime-local instead of network', (text, category) => {
+    expect(classifyErrorCategory({ text })).toBe(category)
+  })
+
+  it('keeps a timeout without DSH markers classified as network', () => {
+    expect(classifyErrorCategory({ text: 'Request timed out after 10000ms' })).toBe('network')
+  })
+
+  it.each([
     [500, 'server'],
     [503, 'server'],
     [401, 'auth']
@@ -565,6 +578,25 @@ describe('credit-balance rejection classification', () => {
   })
 })
 
+describe('request payload size rejection', () => {
+  it.each([undefined, 400, 413])('recognizes the reported wording with status %s', (status) => {
+    expect(classifyErrorCategory({ text: 'Request payload is too large', status })).toBe('payload')
+  })
+
+  it.each([
+    'Response is too large',
+    'Response payload is too large',
+    'Response payload too large',
+    'Response body payload is too large',
+    'Response body payload too large',
+    'Response  payload is too large'
+  ])('does not treat a large response as an oversized request: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+    expect(classifyErrorCategory({ text, status: 413 })).toBe('payload')
+  })
+})
+
 describe('request body buffer limit', () => {
   it.each([undefined, 400, 413])('recognizes the proxy rejection with status %s', (status) => {
     expect(
@@ -578,4 +610,30 @@ describe('request body buffer limit', () => {
   ])('does not infer a request size rejection from %s', (text) => {
     expect(classifyErrorCategory({ text })).not.toBe('payload')
   })
+})
+
+describe('local provider resolution failures (#25414)', () => {
+  it.each([
+    "Provider with id 'custom-provider-1' not found",
+    "Provider with id 'my-network-provider' not found",
+    "Provider with id 'stream-proxy-1' not found",
+    "Provider with id 'billing-group' not found",
+    "Provider with id 'team's-relay' not found",
+    "Provider with id 'team\nrelay' not found"
+  ])('classifies %s as model when no HTTP status is present', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('model')
+  })
+
+  it.each([
+    [401, 'auth'],
+    [402, 'quota'],
+    [403, 'permission'],
+    [429, 'rate_limit'],
+    [503, 'server']
+  ] as const)(
+    'preserves HTTP %i diagnosis when an upstream gateway reports missing-provider text',
+    (status, expected) => {
+      expect(classifyErrorCategory({ text: "Provider with id 'custom-1' not found", status })).toBe(expected)
+    }
+  )
 })

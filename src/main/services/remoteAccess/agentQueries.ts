@@ -4,9 +4,10 @@ import { open } from 'node:fs/promises'
 import { getToolName, isToolUIPart } from 'ai'
 
 import { application } from '@application'
-import { modelSummarySchema } from '@cherrystudio/remote-protocol/agent'
+import { modelOptionSchema, modelSummarySchema } from '@cherrystudio/remote-protocol/agent'
 import type {
   AgentInteraction,
+  AgentInteractionSummary,
   AgentParams,
   AgentMessage,
   AgentMessageListItem,
@@ -21,18 +22,25 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { modelService } from '@data/services/ModelService'
+import { providerService } from '@data/services/ProviderService'
+import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { UniqueModelIdSchema, parseUniqueModelId } from '@shared/data/types/model'
+import { type UniqueModelId, UniqueModelIdSchema, parseUniqueModelId } from '@shared/data/types/model'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import type { SerializedError } from '@shared/types/error'
+import { createCherryCloudModelAccess } from '@shared/utils/cherryCloudModelAvailability'
 
 import { DEFAULT_PAGE, pageOf, queryPage } from './agentPagination'
 import { toMessageUsage } from './agentUsage'
+import { describeInteraction, interactionCommandPolicy } from './interactionProjection'
+
+export { inputDigest } from './interactionProjection'
 
 /** Text above this many UTF-16 units travels as a content reference so records stay under the wire budget. */
 export const INLINE_TEXT_LIMIT = 4096
@@ -40,15 +48,41 @@ export const INLINE_TEXT_LIMIT = 4096
 export const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
 export const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text)
 export const revisionOf = (iso: string): string => String(Date.parse(iso))
-export const inputDigest = (input: unknown): string => sha256(utf8(JSON.stringify(input ?? null)))
 
 export type PartContent = { text: string } | { ref: ContentRef }
 
-export function contentOf(contentId: string, revision: string, text: string): PartContent {
+export function contentOf(contentId: string, revision: string, text: string, mediaType = 'text/plain'): PartContent {
   if (text.length <= INLINE_TEXT_LIMIT) return { text }
   const bytes = utf8(text)
   return {
-    ref: { contentId, revision, byteLength: String(bytes.length), mediaType: 'text/plain', sha256: sha256(bytes) }
+    ref: { contentId, revision, byteLength: String(bytes.length), mediaType, sha256: sha256(bytes) }
+  }
+}
+
+export function projectInteractionContent(
+  messageId: string,
+  rawInput: unknown,
+  { summary, form, configPreview }: ReturnType<typeof describeInteraction>,
+  pins?: Map<string, Uint8Array>,
+  includeForm = true
+): AgentInteraction {
+  const contentId = `${messageId}:approval:${summary.interactionId}`
+  const inputText = JSON.stringify(rawInput ?? null)
+  const input = contentOf(contentId, summary.revision, inputText)
+  if (pins && 'ref' in input) pins.set(`${contentId}:${summary.revision}`, utf8(inputText))
+  if (!includeForm || !form) return { ...summary, input }
+
+  const formText = JSON.stringify(form)
+  const formContent = contentOf(`${contentId}:form`, summary.revision, formText, 'application/json')
+  if ('ref' in formContent) {
+    formContent.ref.contentId += `:${formContent.ref.sha256}`
+    pins?.set(`${formContent.ref.contentId}:${summary.revision}`, utf8(formText))
+  }
+  return {
+    ...summary,
+    input,
+    form: 'ref' in formContent ? formContent : form,
+    ...(configPreview && JSON.stringify(configPreview).length <= INLINE_TEXT_LIMIT && { configPreview })
   }
 }
 
@@ -294,50 +328,60 @@ export function readPersistedContent(sessionId: string, contentId: string, revis
   const message = notFound(() => agentSessionMessageService.getSessionMessage(sessionId, messageId))
   if (revisionOf(message.updatedAt) !== revision)
     throw new RemoteRpcError('REVISION_EXPIRED', 'Content revision expired')
-  const approval = (message.data.parts ?? []).find(
-    (part) =>
-      isToolUIPart(part) &&
-      'approval' in part &&
-      `${message.id}:approval:${(part.approval as { id?: string })?.id}` === contentId
-  )
-  if (approval && isToolUIPart(approval)) return utf8(JSON.stringify(approval.input ?? null))
+  for (const part of message.data.parts ?? []) {
+    if (!isToolUIPart(part) || !part.approval?.id) continue
+    const inputId = `${message.id}:approval:${part.approval.id}`
+    if (contentId === inputId) return utf8(JSON.stringify(part.input ?? null))
+    if (!contentId.startsWith(`${inputId}:form:`)) continue
+    const form = describePersistedInteraction(message.id, revision, part, part.approval.id).form
+    if (!form) return undefined
+    const bytes = utf8(JSON.stringify(form))
+    return contentId === `${inputId}:form:${sha256(bytes)}` ? bytes : undefined
+  }
   const projected = projectPersistedParts(message).find(({ part }) => part.partId === contentId)
   return projected ? utf8(projected.text) : undefined
 }
 
-export function interactionKind(toolName: string | undefined): 'decision' | 'question' {
-  return toolName === 'AskUserQuestion' || toolName === 'builtin_AskUserQuestion' ? 'question' : 'decision'
+function describePersistedInteraction(
+  messageId: string,
+  revision: string,
+  part: Extract<CherryMessagePart, { toolCallId: string }>,
+  approvalId: string
+) {
+  const status: AgentInteractionSummary['status'] =
+    part.approval?.approved === true
+      ? 'approved'
+      : part.approval?.approved === false
+        ? 'denied'
+        : part.state === 'approval-requested'
+          ? 'pending'
+          : 'expired'
+  return describeInteraction(
+    { interactionId: approvalId, revision, executionId: messageId, toolCallId: part.toolCallId, status },
+    getToolName(part),
+    part.input,
+    interactionCommandPolicy(part)
+  )
 }
 
 /** Approval cards persisted after a turn ended; their anchor message stands in as the execution. */
-export function listPersistedInteractions(sessionId: string): AgentInteraction[] {
+export function listPersistedInteractions(sessionId: string, includeForm = true): AgentInteraction[] {
   const messages = notFound(() => agentSessionMessageService.listApprovalMessages(sessionId))
   const interactions: AgentInteraction[] = []
   for (const message of messages) {
     for (const part of message.data.parts ?? []) {
       if (!isToolUIPart(part)) continue
-      const approval = (part as { approval?: { id?: string; approved?: boolean } }).approval
+      const approval = part.approval
       if (!approval?.id) continue
-      const input = JSON.stringify(part.input ?? null)
-      const partId = `${message.id}:approval:${approval.id}`
-      interactions.push({
-        interactionId: approval.id,
-        kind: interactionKind(getToolName(part)),
-        revision: revisionOf(message.updatedAt),
-        executionId: message.id,
-        toolCallId: part.toolCallId,
-        status:
-          approval.approved === true
-            ? 'approved'
-            : approval.approved === false
-              ? 'denied'
-              : part.state === 'approval-requested'
-                ? 'pending'
-                : 'expired',
-        summary: `${getToolName(part)} ${input}`.slice(0, 2048),
-        inputDigest: inputDigest(part.input),
-        input: contentOf(partId, revisionOf(message.updatedAt), input)
-      })
+      interactions.push(
+        projectInteractionContent(
+          message.id,
+          part.input,
+          describePersistedInteraction(message.id, revisionOf(message.updatedAt), part, approval.id),
+          undefined,
+          includeForm
+        )
+      )
     }
   }
   return interactions
@@ -357,6 +401,56 @@ export function listAgents(cursor?: string, limit?: number) {
     cursor,
     limit
   )
+}
+
+function wireLabel(raw: string, fallback: string, maxLength: number): string {
+  const sanitize = (value: string) =>
+    value
+      .slice(0, maxLength)
+      .replace(/[\uD800-\uDBFF]$/, '')
+      .toWellFormed()
+      .trim()
+  return sanitize(raw.trim()) || sanitize(fallback)
+}
+
+function selectableModels(
+  agentId: string,
+  selected?: { providerId: string; modelId: string }
+): Array<{
+  id: UniqueModelId
+  identity: ReturnType<typeof parseUniqueModelId>
+  name: string
+  providerName: string
+}> {
+  const agent = agentService.getAgent(agentId)
+  if (!agent) throw new RemoteRpcError('NOT_FOUND', 'Agent not found')
+  const providers = new Map(providerService.list({ enabled: true }).map((provider) => [provider.id, provider]))
+  const cloud = createCherryCloudModelAccess(application.get('CherryCloudService').getAccountReceipt().models)
+  return modelService.list({ enabled: true, providerId: selected?.providerId }).flatMap((model) => {
+    const provider = providers.get(model.providerId)
+    if (!provider || !isAgentModelSelectable(agent.type, model, provider) || !cloud.isSelectable(model, true)) return []
+    const identity = parseUniqueModelId(model.id)
+    if (selected && identity.modelId !== selected.modelId) return []
+    return [{ id: model.id, identity, name: model.name, providerName: provider.name }]
+  })
+}
+
+export function listModels({ agentId, cursor, limit, search }: AgentParams<'agent.models.list'>) {
+  const keywords = search?.toLowerCase().trim().split(/\s+/) ?? []
+  const items = selectableModels(agentId)
+    .flatMap(({ identity, name, providerName }) => {
+      const summary = modelOptionSchema.safeParse({
+        ...identity,
+        name: wireLabel(name, identity.modelId, 2048),
+        providerName: wireLabel(providerName, identity.providerId, 4096)
+      })
+      return summary.success ? [summary.data] : []
+    })
+    .filter((item) => {
+      const text = [item.providerId, item.providerName, item.modelId, item.name].join(' ').toLowerCase()
+      return keywords.every((keyword) => text.includes(keyword))
+    })
+  return pageOf(items, cursor, limit)
 }
 
 export function listWorkspaces(agentId: string, cursor?: string, limit?: number) {
@@ -392,11 +486,26 @@ export function listSessions(query: AgentParams<'agent.sessions.list'>): {
   }
 }
 
-export function createSessionTx(tx: DbOrTx, sessionId: string, input: AgentParams<'agent.sessions.create'>): void {
+export function createSessionTx(
+  tx: DbOrTx,
+  sessionId: string,
+  input: AgentParams<'agent.sessions.create'>,
+  options?: { cloudRefreshFailed?: boolean }
+): void {
+  let model: UniqueModelId | undefined
+  if (input.model) {
+    if (options?.cloudRefreshFailed) {
+      notFound(() => agentService.assertActiveTx(tx, input.agentId))
+      throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Cherry Cloud model availability could not be refreshed')
+    }
+    model = selectableModels(input.agentId, input.model)[0]?.id
+    if (!model) throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected session model is no longer available')
+  }
   notFound(() =>
     agentSessionService.createTx(tx, sessionId, {
       agentId: input.agentId,
       name: input.title ?? '',
+      model,
       workspace:
         'workspace' in input
           ? input.workspace.kind === 'system'

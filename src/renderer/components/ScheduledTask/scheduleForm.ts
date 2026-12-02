@@ -2,7 +2,7 @@ import { Cron } from 'croner'
 import type { TFunction } from 'i18next'
 
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
-import type { Trigger } from '@shared/data/api/schemas/jobs'
+import { IntervalTriggerSchema, type Trigger } from '@shared/data/api/schemas/jobs'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 
 export type ScheduleKind = 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'interval' | 'once' | 'cron'
@@ -128,7 +128,8 @@ export function formStateToTrigger(schedule: ScheduleFormState): Trigger | null 
   if (schedule.kind === 'interval') {
     const minutes = Number(schedule.value.trim())
     if (!Number.isInteger(minutes) || minutes <= 0) return null
-    return { kind: 'interval', ms: minutes * 60_000 }
+    const interval = IntervalTriggerSchema.safeParse({ kind: 'interval', ms: minutes * 60_000 })
+    return interval.success ? interval.data : null
   }
 
   if (schedule.kind === 'once') {

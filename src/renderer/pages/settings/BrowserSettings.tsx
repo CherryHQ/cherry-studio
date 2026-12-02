@@ -218,10 +218,9 @@ export function BrowserSettings() {
                 onChange={(event) => setCustomUrlDraft(event.target.value)}
                 onBlur={() => void saveCustomUrl()}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    void saveCustomUrl()
-                  }
+                  if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return
+                  event.preventDefault()
+                  void saveCustomUrl()
                 }}
               />
               <SettingDescription id="browser-start-page-custom-help">

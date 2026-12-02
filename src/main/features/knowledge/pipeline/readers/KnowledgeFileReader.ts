@@ -1,28 +1,31 @@
+import { isUtf8 } from 'node:buffer'
+
 import { Document, FileReader as VectorStoreFileReader } from '@vectorstores/core'
+import { PDFReader } from '@vectorstores/readers/pdf'
 
 import { getFileExt } from '@main/utils/legacyFile'
+import { decodeTextBufferIfText } from '@main/utils/textEncoding'
 import type { KnowledgeItemOf, KnowledgeSourceMetadata } from '@shared/data/types/knowledge'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
 import { toMaterialRelativePath } from '../../items'
 import { getKnowledgeBaseFilePath } from '../../pathStorage'
 import { AnydocReader } from './files/AnydocReader'
-import { DraftsExportReader } from './files/DraftsExportReader'
 
-class LazyFileReader extends VectorStoreFileReader<Document> {
+class LazyTextFileReader extends VectorStoreFileReader<Document> {
   private readerPromise: Promise<VectorStoreFileReader<Document>> | undefined
 
   constructor(private readonly loadReader: () => Promise<VectorStoreFileReader<Document>>) {
     super()
   }
 
-  override async loadData(filePath: string): Promise<Document[]> {
-    const reader = await (this.readerPromise ??= this.loadReader())
-    return reader.loadData(filePath)
-  }
-
   async loadDataAsContent(fileContent: Uint8Array, filename?: string): Promise<Document[]> {
     const reader = await (this.readerPromise ??= this.loadReader())
+    if (!isUtf8(fileContent) || fileContent.includes(0)) {
+      const bytes = Buffer.from(fileContent.buffer, fileContent.byteOffset, fileContent.byteLength)
+      const decoded = decodeTextBufferIfText(bytes)
+      if (decoded !== null) return reader.loadDataAsContent(Buffer.from(decoded), filename)
+    }
     return reader.loadDataAsContent(fileContent, filename)
   }
 }
@@ -32,11 +35,9 @@ export function createSupportedFileReader(filePath: AbsoluteFilePath): VectorSto
 
   switch (extension) {
     case '.pdf':
-      return new LazyFileReader(async () =>
-        import('@vectorstores/readers/pdf').then(({ PDFReader }) => new PDFReader())
-      )
+      return new PDFReader()
     case '.csv':
-      return new LazyFileReader(async () =>
+      return new LazyTextFileReader(async () =>
         import('@vectorstores/readers/csv').then(({ CSVReader }) => new CSVReader())
       )
     case '.doc':
@@ -65,23 +66,25 @@ export function createSupportedFileReader(filePath: AbsoluteFilePath): VectorSto
       return new AnydocReader()
     case '.html':
     case '.htm':
-      return new LazyFileReader(async () =>
+      return new LazyTextFileReader(async () =>
         import('@vectorstores/readers/html').then(({ HTMLReader }) => new HTMLReader())
       )
     case '.json':
-      return new LazyFileReader(async () =>
+      return new LazyTextFileReader(async () =>
         import('@vectorstores/readers/json').then(({ JSONReader }) => new JSONReader())
       )
     case '.markdown':
     case '.md':
     case '.mdx':
-      return new LazyFileReader(async () =>
-        import('@vectorstores/readers/markdown').then(({ MarkdownReader }) => new MarkdownReader())
+      return new LazyTextFileReader(async () =>
+        import('./files/KnowledgeMarkdownReader').then(({ KnowledgeMarkdownReader }) => new KnowledgeMarkdownReader())
       )
     case '.draftsexport':
-      return new DraftsExportReader()
+      return new LazyTextFileReader(async () =>
+        import('./files/DraftsExportReader').then(({ DraftsExportReader }) => new DraftsExportReader())
+      )
     default:
-      return new LazyFileReader(async () =>
+      return new LazyTextFileReader(async () =>
         import('@vectorstores/readers/text').then(({ TextFileReader }) => new TextFileReader())
       )
   }

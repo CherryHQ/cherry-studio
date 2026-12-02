@@ -1,5 +1,22 @@
 # Lint rules
 
+## Native platform tests
+
+`native-platform/explicit-tags` requires `native/macos` and `native/windows`
+tags to appear in `.native.test` or `.native.spec` TypeScript files. A Vitest
+`runIf` or `skipIf` on a direct `process.platform` or `os.platform()` predicate
+needs a tag on the case or an enclosing suite, including in ordinary test files.
+Use a single-registration suppression with a reason for fixture compatibility,
+Linux-only cases, or contracts selected by a dedicated workflow.
+Run native tests locally with `pnpm check --all --group platform` on the host under test.
+
+`native-platform/no-posix-path-mock` rejects hardcoded POSIX-rooted
+strings returned by direct Vitest overrides of `application.getPath()` in
+Application and file service tests. Use `mkdtemp(join(tmpdir(), prefix))`
+for filesystem fixtures, build paths with `node:path`, and remove the temporary
+directory after the test. Explicit `path.posix` and `path.win32` assertions
+can still describe platform-specific path strings.
+
 ## Structured cloning
 
 The built-in Oxlint rules `no-restricted-globals` and `no-restricted-properties`
