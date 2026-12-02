@@ -4,8 +4,10 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
+import { usePreference } from '@data/hooks/usePreference'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { useProviderDisplayName } from '@renderer/hooks/useProvider'
+import { shouldShowCallDetails } from '@renderer/utils/taskConfirm'
 import { createDurationFormatter } from '@renderer/utils/time'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import type { AiUsageRecordEntry } from '@shared/data/types/aiUsageRecord'
@@ -217,6 +219,8 @@ const MessageTokenDetailsCard = ({
 }) => {
   const { t, i18n } = useTranslation()
   const moreDetailsId = useId()
+  const [showCallDetailsPreference] = usePreference('chat.task.show_call_details')
+  const showCallDetails = shouldShowCallDetails(showCallDetailsPreference)
   const stats = message.stats ?? {}
   const model = getMessageListItemModel(message)
   const providerName = useProviderDisplayName(model?.provider)
@@ -441,7 +445,7 @@ const MessageTokenDetailsCard = ({
           </dl>
         ) : null}
 
-        {records.length > 0 ? (
+        {records.length > 0 && showCallDetails ? (
           <section className="space-y-1.5 border-border-subtle border-t pt-2" data-testid="message-call-breakdown">
             <h3 className="font-medium text-foreground text-xs leading-5">
               {t('chat.message.token_details.call_breakdown')}

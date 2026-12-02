@@ -39,14 +39,21 @@ import type { AgentOptions } from '../../loop/types'
 import { buildFallbackModels } from '../../retry/buildFallbackModels'
 import { createRetryableWrap } from '../../retry/createRetryableWrap'
 
-const { preferenceGetMock, resolveProviderAiSdkConfigMock, listMcpServers, listMcpTools, getMcpInstructions } =
-  vi.hoisted(() => ({
-    preferenceGetMock: vi.fn(),
-    resolveProviderAiSdkConfigMock: vi.fn(),
-    listMcpServers: vi.fn(),
-    listMcpTools: vi.fn(),
-    getMcpInstructions: vi.fn()
-  }))
+const {
+  preferenceGetMock,
+  resolveProviderAiSdkConfigMock,
+  listMcpServers,
+  listMcpTools,
+  getMcpInstructions,
+  tempTopics
+} = vi.hoisted(() => ({
+  preferenceGetMock: vi.fn(),
+  resolveProviderAiSdkConfigMock: vi.fn(),
+  listMcpServers: vi.fn(),
+  listMcpTools: vi.fn(),
+  getMcpInstructions: vi.fn(),
+  tempTopics: new Set<string>()
+}))
 
 vi.mock('../../../../provider/config', () => ({
   resolveProviderAiSdkConfig: resolveProviderAiSdkConfigMock
@@ -73,13 +80,26 @@ vi.mock('@main/data/services/McpServerService', () => ({
   mcpServerService: { list: listMcpServers }
 }))
 
-const { applyCallOverrides, applyResponsesInstructions, buildAgentParams, resolveToolCallLimit, resolveTools } =
-  await import('../buildAgentParams')
+// Temporary topics cannot resume approvals; default to no temp topics so only
+// the dedicated test opts in.
+vi.mock('@data/services/TemporaryChatService', () => ({
+  temporaryChatService: { hasTopic: (topicId: string) => tempTopics.has(topicId) }
+}))
+
+const {
+  applyCallOverrides,
+  applyResponsesInstructions,
+  buildAgentParams,
+  gateServerWebRoutesForTaskConfirm,
+  resolveToolCallLimit,
+  resolveTools
+} = await import('../buildAgentParams')
 
 beforeEach(() => {
   preferenceGetMock.mockReturnValue(null)
   listMcpServers.mockReturnValue({ items: [] })
   getMcpInstructions.mockReturnValue(undefined)
+  tempTopics.clear()
 })
 
 it('keeps custom wire parameters with the selected provider model on an A → B → A switch', async () => {
@@ -1895,6 +1915,129 @@ describe('buildAgentParams web-tool routing', () => {
     // Token budget composes alongside the step cap (array with at least two conditions).
     expect(Array.isArray(result.options.stopWhen)).toBe(true)
   })
+
+  it('downgrades provider-native web routes to approval-gated local tools when task confirm is enabled', async () => {
+    const preferences = new Map<string, unknown>([
+      ['app.developer_mode.enabled', false],
+      ['chat.web_search.model_tools_preferred', true],
+      ['chat.web_search.default_search_keywords_provider', 'tavily'],
+      ['chat.web_search.default_fetch_urls_provider', 'jina'],
+      ['chat.web_search.provider_overrides', {}],
+      ['chat.web_search.max_results', 5],
+      ['chat.web_search.exclude_domains', []],
+      ['chat.task.confirm_enabled', true],
+      ['chat.task.auto_multi_step_enabled', true],
+      ['chat.task.token_budget', 0]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model,
+      assistant
+    })
+
+    // The default routing prefers server tools here; task confirm must not let
+    // native capabilities reach the provider before an approval card fires.
+    expect(result.tools?.web_search).not.toBe(clientSearchEntry.tool)
+    expect(result.tools?.web_search).toMatchObject({ needsApproval: true })
+    expect(result.tools?.web_fetch).toMatchObject({ needsApproval: true })
+    expect(result.plugins.some((plugin) => plugin.name === 'webSearch')).toBe(false)
+    expect(result.plugins.some((plugin) => plugin.name === 'urlContext')).toBe(false)
+  })
+
+  it('skips forced task confirm on temporary topics that cannot resume approvals', async () => {
+    tempTopics.add('temp-topic-1')
+    const preferences = new Map<string, unknown>([
+      ['app.developer_mode.enabled', false],
+      ['chat.web_search.model_tools_preferred', false],
+      ['chat.web_search.default_search_keywords_provider', 'tavily'],
+      ['chat.web_search.default_fetch_urls_provider', 'jina'],
+      ['chat.web_search.provider_overrides', {}],
+      ['chat.web_search.max_results', 5],
+      ['chat.web_search.exclude_domains', []],
+      ['chat.task.confirm_enabled', true],
+      ['chat.task.auto_multi_step_enabled', true],
+      ['chat.task.token_budget', 0]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+
+    const result = await buildAgentParams({
+      request: { conversation: { id: 'temp-conversation', topicId: 'temp-topic-1' } },
+      signal: undefined,
+      provider,
+      model,
+      assistant
+    })
+
+    // Quick Assistant / temporary chat rejects `continue-conversation`, so the
+    // confirm gates stay off and the turn cannot stall on an approval card.
+    expect(result.tools?.web_search).toBe(clientSearchEntry.tool)
+    expect(result.tools?.web_fetch).toBe(clientFetchEntry.tool)
+  })
+
+  it('forces approval on media tools when task confirm requires it', async () => {
+    const mediaEntry: ToolEntry = {
+      name: 'generate_image',
+      namespace: 'media',
+      description: 'test image generation',
+      defer: 'auto',
+      tool: {} as Tool,
+      applies: () => true
+    }
+    registry.register(mediaEntry)
+    try {
+      const result = await resolveTools(
+        { conversation: CONVERSATION },
+        makeAssistant(),
+        model,
+        false,
+        [],
+        { webSearch: 'none', webFetch: 'none' },
+        { mcpToolIds: new Set(), mcpResourceServerIds: new Set(), hasAnyKnowledgeBase: false },
+        false,
+        false,
+        true
+      )
+      expect(result.tools?.generate_image).not.toBe(mediaEntry.tool)
+      expect(result.tools?.generate_image).toMatchObject({ needsApproval: true })
+    } finally {
+      registry.deregister(mediaEntry.name)
+    }
+  })
+
+  describe('gateServerWebRoutesForTaskConfirm', () => {
+    it('prefers the approval-gated local tool when a client backend exists', () => {
+      expect(
+        gateServerWebRoutesForTaskConfirm(
+          { webSearch: 'server', webFetch: 'server' },
+          { clientSearchAvailable: true, clientFetchAvailable: true }
+        )
+      ).toEqual({ webSearch: 'client', webFetch: 'client' })
+    })
+
+    it('fails closed to none without a client backend', () => {
+      expect(
+        gateServerWebRoutesForTaskConfirm(
+          { webSearch: 'server', webFetch: 'server' },
+          { clientSearchAvailable: false, clientFetchAvailable: false }
+        )
+      ).toEqual({ webSearch: 'none', webFetch: 'none' })
+    })
+
+    it('leaves client and none routes untouched', () => {
+      const routes = { webSearch: 'client', webFetch: 'none' } as const
+      expect(
+        gateServerWebRoutesForTaskConfirm(routes, { clientSearchAvailable: true, clientFetchAvailable: true })
+      ).toBe(routes)
+    })
+  })
   it('disables Responses storage for assistant-backed calls too', async () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: { providerId: 'openai', providerSettings: {} },
@@ -1951,6 +2094,11 @@ describe('buildAgentParams web-tool routing', () => {
         if (key === 'chat.web_search.model_tools_preferred') return true
         if (key === 'chat.web_search.max_results') return 5
         if (key === 'chat.web_search.exclude_domains') return []
+        // Native-search injection is orthogonal to task confirm; keep this
+        // route test on the ungated path.
+        if (key === 'chat.task.confirm_enabled') return false
+        if (key === 'chat.task.auto_multi_step_enabled') return true
+        if (key === 'chat.task.token_budget') return 0
         return null
       })
 

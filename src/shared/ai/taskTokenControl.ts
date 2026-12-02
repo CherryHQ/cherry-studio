@@ -91,17 +91,23 @@ export function describeTaskConsumptionRisk(signals: TaskToolSignals): TaskRisk 
 /**
  * Whether this task must ask the user before running tools.
  *
+ * - No tool signals, no confirm — a plain single-step message never prompts.
  * - Master switch off (`autoMultiStepEnabled === false`) forces confirm for
- *   any multi-step / tool task.
+ *   any tool task, even when the global or per-assistant opt-outs are set:
+ *   the switch is the explicit "always confirm" promise and wins over both.
  * - Otherwise confirm when enabled globally + per-assistant and the task
  *   carries a high-risk signal (web / MCP / delegation).
+ *
+ * Scope: Assistant chat turns only. Caller-owned requests (Pi Agent, API
+ * gateway) resolve their tools under the caller's own permission rules and
+ * never reach this policy (see `resolveTaskConfirmRequired`).
  */
 export function shouldRequireTaskConfirm(signals: TaskToolSignals, opts: TaskConfirmOptions): boolean {
-  const assistantEnabled = opts.assistantConfirmEnabled ?? true
-  if (!opts.confirmEnabled || !assistantEnabled) return false
   const risk = describeTaskConsumptionRisk(signals)
   if (risk.level === 'none') return false
   if (!opts.autoMultiStepEnabled) return true
+  const assistantEnabled = opts.assistantConfirmEnabled ?? true
+  if (!opts.confirmEnabled || !assistantEnabled) return false
   return risk.level === 'high'
 }
 
