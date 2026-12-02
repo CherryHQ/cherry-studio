@@ -1,5 +1,5 @@
 import { History, Search, Zap } from 'lucide-react'
-import { type FocusEvent, type MouseEvent, useRef } from 'react'
+import { type FocusEvent, type MouseEvent, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Input, ScrollArea } from '@cherrystudio/ui'
@@ -10,6 +10,7 @@ import { useRecallQuery, useRecallResult } from './RecallTestProvider'
 const RecallSearchBar = () => {
   const { t } = useTranslation()
   const queryInputRef = useRef<HTMLInputElement>(null)
+  const searchGroupRef = useRef<HTMLDivElement>(null)
   const {
     state: { query, historyItems, isHistoryOpen },
     actions: { setQuery, setHistoryOpen, runSearch, selectHistory }
@@ -19,6 +20,35 @@ const RecallSearchBar = () => {
   } = useRecallResult()
   const canSearch = query.trim().length > 0 && !isSearching
   const hasHistory = historyItems.length > 0
+  const isHistoryVisible = hasHistory && isHistoryOpen
+
+  useEffect(() => {
+    const group = searchGroupRef.current
+    if (!isHistoryVisible || !group) return
+    const { ownerDocument } = group
+    const ownerWindow = ownerDocument.defaultView
+    if (!ownerWindow) return
+
+    const dismissHistoryOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (!event.composedPath().includes(group)) return
+      // Keep the IME default action while preventing the drawer from closing.
+      // oxlint-disable-next-line no-deprecated
+      if (event.isComposing || event.keyCode === 229) {
+        event.stopPropagation()
+        return
+      }
+
+      event.preventDefault()
+      event.stopPropagation()
+      const input = queryInputRef.current
+      if (input && input !== ownerDocument.activeElement) input.focus()
+      setHistoryOpen(false)
+    }
+
+    ownerWindow.addEventListener('keydown', dismissHistoryOnEscape, { capture: true })
+    return () => ownerWindow.removeEventListener('keydown', dismissHistoryOnEscape, { capture: true })
+  }, [isHistoryVisible, setHistoryOpen])
 
   const closeHistoryOnFocusLeave = (event: FocusEvent<HTMLDivElement>) => {
     const group = event.currentTarget
@@ -41,6 +71,7 @@ const RecallSearchBar = () => {
           history dropdown), leaving the lower/right edge incomplete. Drawing it inset keeps
           the whole focus border within the wrapper, so it always renders fully. */}
       <div
+        ref={searchGroupRef}
         className="relative flex flex-1 items-center gap-1.5 rounded-lg border border-border-subtle bg-transparent px-2.5 py-1.25 transition-all focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/50 focus-within:ring-inset"
         onBlur={closeHistoryOnFocusLeave}>
         <Search className="size-3.5 shrink-0 text-foreground-tertiary" />
@@ -78,7 +109,7 @@ const RecallSearchBar = () => {
           </Button>
         ) : null}
 
-        {hasHistory && isHistoryOpen ? (
+        {isHistoryVisible ? (
           <div
             data-recall-history
             className="absolute top-full right-0 left-0 z-300 mt-1 rounded-lg border border-border bg-popover shadow-lg"
