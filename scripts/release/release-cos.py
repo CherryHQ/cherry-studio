@@ -120,6 +120,71 @@ def download_assets(client, files, directory):
         download_asset(client, entry, directory / filename)
 
 
+def stage_legacy_build(client, prefix, legacy_target, architecture):
+    sources = json.loads(Path("release-upload.json").read_text(encoding="utf-8"))
+    attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+    files = {}
+    for relative, source in sources.items():
+        key = f"{prefix}/attempt-{attempt}/{relative}"
+        size = Path(source).stat().st_size
+        print(f"Uploading {relative} to COS", flush=True)
+        client.upload_file(Bucket=BUCKET, Key=key, LocalFilePath=source, PartSize=16)
+        files[relative] = {"key": key, "size": size}
+    write_json(client, f"{prefix}/legacy/{legacy_target}/{architecture}.json", files)
+
+
+def merge_legacy_mac_manifests(client, prefix, files):
+    fragments = [
+        relative for relative in files
+        if relative.startswith("legacy/mac12/") and relative.endswith(("-mac12-x64.yml", "-mac12-arm64.yml"))
+    ]
+    if not fragments:
+        return
+    manifests = []
+    for relative in sorted(fragments, key=lambda name: "arm64" in name):
+        response = client.get_object(Bucket=BUCKET, Key=files[relative]["key"])
+        with response["Body"].get_raw_stream() as body:
+            manifests.append(body.read().decode("utf-8"))
+    merged = subprocess.run(
+        ["node", str(Path(__file__).with_name("legacy-artifacts.js")), "merge-mac12"],
+        input=json.dumps({"version": os.environ["TAG"][1:], "manifests": manifests}),
+        text=True, capture_output=True, check=True,
+    )
+    manifest = json.loads(merged.stdout)
+    relative = f"legacy/mac12/{manifest['file']}"
+    key = f"{prefix}/attempt-{os.environ['GITHUB_RUN_ATTEMPT']}/{relative}"
+    contents = manifest["contents"].encode("utf-8")
+    client.put_object(Bucket=BUCKET, Key=key, Body=contents, ContentType="text/yaml")
+    for fragment in fragments:
+        del files[fragment]
+    files[relative] = {"key": key, "size": len(contents)}
+
+
+def assemble_legacy(client, prefix, platform):
+    groups = (
+        ("win7/x64",) if platform == "windows"
+        else ("mac12/x64", "mac12/arm64") if platform == "mac"
+        else ("win7/x64", "mac12/x64", "mac12/arm64") if platform == "all"
+        else ()
+    )
+    files = {}
+    for group in groups:
+        incoming = read_json(client, f"{prefix}/legacy/{group}.json", optional=True)
+        if not incoming:
+            continue
+        collisions = files.keys() & incoming.keys()
+        if collisions:
+            raise ValueError(f"Conflicting legacy release files: {sorted(collisions)}")
+        files.update(incoming)
+    merge_legacy_mac_manifests(client, prefix, files)
+    destination = Path("github-legacy-artifacts")
+    destination.mkdir(exist_ok=True)
+    if files:
+        download_assets(client, files, destination)
+    inventory = {"sha": os.environ.get("RELEASE_SHA", ""), "platform": platform, "files": files}
+    Path("cos-legacy-release.json").write_text(json.dumps(inventory), encoding="utf-8")
+
+
 def main():
     command, *args = sys.argv[1:]
     tag = os.environ["TAG"]
@@ -130,7 +195,7 @@ def main():
     prefix = f"{base}/{run_id}"
     domain = (
         f"{BUCKET}.cos.ap-shanghai.myqcloud.com"
-        if command == "upload" and args[0] == "windows"
+        if (command == "upload" and args[0] == "windows") or (command == "upload-legacy" and args[0] == "win7")
         else f"{BUCKET}.cos.accelerate.myqcloud.com"
     )
     client = CosS3Client(CosConfig(
@@ -139,8 +204,12 @@ def main():
     ))
     if command == "upload":
         stage_build(client, prefix, *args)
+    elif command == "upload-legacy":
+        stage_legacy_build(client, prefix, *args)
     elif command == "assemble":
         assemble(client, base, prefix, *args)
+    elif command == "assemble-legacy":
+        assemble_legacy(client, prefix, *args)
     elif command == "begin-draft":
         write_json(client, f"{base}/draft.json", {
             "runId": None, "buildRunId": run_id, "sha": os.environ["RELEASE_SHA"],
