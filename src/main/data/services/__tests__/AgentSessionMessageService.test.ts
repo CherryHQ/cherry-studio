@@ -49,6 +49,7 @@ import { PiForkCheckpointSchema } from '@main/ai/runtime/pi/forkCheckpoint'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
 import { DEFER_TOOL_OUTPUT_BYTES } from '@main/utils/messageOutputProjection'
+import { asMessagePartId, MessagePartBody, newMessagePartId } from '@main/utils/MessagePartBody'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import { AiUsageRecordStatsQuerySchema } from '@shared/data/api/schemas/aiUsageRecords'
@@ -4645,23 +4646,31 @@ describe('AgentSessionMessageService', () => {
     })
 
     it('keeps only the latest tool output, skips unchanged writes and cleans up removed or cascade-deleted outputs', () => {
-      agentSessionMessageService.saveMessage({
+      const part1Id = asMessagePartId(newMessagePartId())
+      const part2Id = asMessagePartId(newMessagePartId())
+      const tailId = asMessagePartId(newMessagePartId())
+      const initial = agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
-        message: {
-          id: ASSISTANT_MESSAGE_ID,
-          role: 'assistant',
-          status: 'pending',
-          data: {
-            parts: [
-              {
+        partBody: MessagePartBody.fromEntries([
+          [
+            part1Id,
+            {
+              pos: null,
+              payload: {
                 type: 'dynamic-tool',
                 toolName: 'Read',
                 toolCallId: 'call-1',
                 state: 'output-available',
                 input: {},
                 output: oversizedOutputA
-              },
-              {
+              }
+            }
+          ],
+          [
+            part2Id,
+            {
+              pos: null,
+              payload: {
                 type: 'dynamic-tool',
                 toolName: 'Read',
                 toolCallId: 'call-2',
@@ -4669,10 +4678,17 @@ describe('AgentSessionMessageService', () => {
                 input: {},
                 output: oversizedOutputB
               }
-            ]
-          }
+            }
+          ]
+        ]),
+        message: {
+          id: ASSISTANT_MESSAGE_ID,
+          role: 'assistant',
+          status: 'pending',
+          data: {}
         }
       })
+      expect(initial.id).toBe(ASSISTANT_MESSAGE_ID)
 
       dbh.db
         .update(agentSessionToolOutputTable)
@@ -4680,49 +4696,70 @@ describe('AgentSessionMessageService', () => {
         .where(eq(agentSessionToolOutputTable.messageId, ASSISTANT_MESSAGE_ID))
         .run()
 
-      agentSessionMessageService.replaceMessageParts(SESSION_ID, ASSISTANT_MESSAGE_ID, [
-        {
-          type: 'dynamic-tool',
-          toolName: 'Read',
-          toolCallId: 'call-1',
-          state: 'output-available',
-          input: {},
-          output: oversizedOutputA
-        },
-        {
-          type: 'text',
-          text: 'Completed'
-        }
-      ])
+      agentSessionMessageService.replaceMessageParts(
+        SESSION_ID,
+        ASSISTANT_MESSAGE_ID,
+        MessagePartBody.fromEntries([
+          [
+            part1Id,
+            {
+              pos: null,
+              payload: {
+                type: 'dynamic-tool',
+                toolName: 'Read',
+                toolCallId: 'call-1',
+                state: 'output-available',
+                input: {},
+                output: oversizedOutputA
+              }
+            }
+          ],
+          [tailId, { pos: null, payload: { type: 'text', text: 'Completed' } }]
+        ])
+      )
 
       const remaining = dbh.db.select().from(agentSessionToolOutputTable).all()
       expect(remaining).toHaveLength(1)
       expect(remaining[0]).toMatchObject({
         messageId: ASSISTANT_MESSAGE_ID,
         toolCallId: 'call-1',
+        partId: part1Id,
         updatedAt: 1000
       })
 
-      agentSessionMessageService.replaceMessageParts(SESSION_ID, ASSISTANT_MESSAGE_ID, [
-        {
-          type: 'dynamic-tool',
-          toolName: 'Read',
-          toolCallId: 'call-1',
-          state: 'output-available',
-          input: {},
-          output: oversizedOutputB
-        }
-      ])
+      agentSessionMessageService.replaceMessageParts(
+        SESSION_ID,
+        ASSISTANT_MESSAGE_ID,
+        MessagePartBody.fromEntries([
+          [
+            part1Id,
+            {
+              pos: null,
+              payload: {
+                type: 'dynamic-tool',
+                toolName: 'Read',
+                toolCallId: 'call-1',
+                state: 'output-available',
+                input: {},
+                output: oversizedOutputB
+              }
+            }
+          ]
+        ])
+      )
 
       const replaced = dbh.db.select().from(agentSessionToolOutputTable).all()
       expect(replaced).toHaveLength(1)
       expect(replaced[0]).toMatchObject({
         messageId: ASSISTANT_MESSAGE_ID,
         toolCallId: 'call-1',
+        partId: part1Id,
         output: oversizedOutputB,
         createdAt: remaining[0].createdAt
       })
-      expect(agentSessionMessageService.getSessionToolOutput(SESSION_ID, ASSISTANT_MESSAGE_ID, 'call-1')).toEqual({
+      expect(
+        agentSessionMessageService.getSessionToolOutput(SESSION_ID, ASSISTANT_MESSAGE_ID, 'call-1', part1Id)
+      ).toEqual({
         found: true,
         output: oversizedOutputB
       })
@@ -4734,6 +4771,91 @@ describe('AgentSessionMessageService', () => {
 
       agentSessionMessageService.deleteSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)
       expect(dbh.db.select().from(agentSessionToolOutputTable).all()).toHaveLength(0)
+    })
+
+    it('rejects combining partBody with message.data.parts at compile time and falls back to legacy part_id empty rows', () => {
+      if (false as boolean) {
+        // @ts-expect-error partBody and message.data.parts cannot both be passed
+        agentSessionMessageService.saveMessage({
+          sessionId: SESSION_ID,
+          partBody: MessagePartBody.fromFreshParts([{ type: 'text', text: 'conflict' }]),
+          message: {
+            id: ASSISTANT_MESSAGE_ID,
+            role: 'assistant',
+            status: 'success',
+            data: { parts: [{ type: 'text', text: 'conflict' }] }
+          }
+        })
+      }
+
+      const partId = asMessagePartId(newMessagePartId())
+      const legacyDeferred = {
+        $deferredToolResult: {
+          topicId: `agent-session:${SESSION_ID}`,
+          messageId: ASSISTANT_MESSAGE_ID,
+          toolCallId: 'legacy-call',
+          byteLength: Buffer.byteLength(JSON.stringify(oversizedOutputA)),
+          lineCount: 1
+        }
+      }
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        partBody: MessagePartBody.fromEntries([
+          [
+            partId,
+            {
+              pos: null,
+              payload: {
+                type: 'dynamic-tool',
+                toolName: 'Read',
+                toolCallId: 'legacy-call',
+                state: 'output-available',
+                input: {},
+                output: legacyDeferred
+              }
+            }
+          ]
+        ]),
+        message: {
+          id: ASSISTANT_MESSAGE_ID,
+          role: 'assistant',
+          status: 'success',
+          data: {}
+        }
+      })
+      dbh.db
+        .insert(agentSessionToolOutputTable)
+        .values({
+          messageId: ASSISTANT_MESSAGE_ID,
+          toolCallId: 'legacy-call',
+          partId: '',
+          sessionId: SESSION_ID,
+          output: oversizedOutputA,
+          createdAt: 1000,
+          updatedAt: 1000
+        })
+        .run()
+
+      expect(
+        agentSessionMessageService.getSessionToolOutput(SESSION_ID, ASSISTANT_MESSAGE_ID, 'legacy-call', partId)
+      ).toEqual({
+        found: true,
+        output: oversizedOutputA
+      })
+      const range = agentSessionMessageService.getSessionToolOutputRange(
+        SESSION_ID,
+        ASSISTANT_MESSAGE_ID,
+        'legacy-call',
+        0,
+        partId
+      )
+      expect(range?.bytes.toString()).toContain('a'.repeat(100))
+      expect(
+        agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID).data.parts?.[0]
+      ).toMatchObject({
+        toolCallId: 'legacy-call',
+        output: oversizedOutputA
+      })
     })
   })
 })
