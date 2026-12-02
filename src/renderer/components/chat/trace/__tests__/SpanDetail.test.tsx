@@ -199,6 +199,27 @@ describe('SpanDetail copy', () => {
     })
   })
 
+  it('preserves the original JSON numbers when displaying and copying an HTTP response', async () => {
+    const user = setupUser()
+    const outputs = '{"recordId":9007199254740993,"ratio":1.2300}'
+    const expected = '{\n  "recordId": 9007199254740993,\n  "ratio": 1.2300\n}'
+    render(<SpanDetail node={node({ attributes: { tags: 'HTTP', outputs } })} onShowList={vi.fn()} />)
+
+    await user.click(screen.getByRole('tab', { name: 'trace.outputs' }))
+    expect(screen.getByTestId('code-viewer').textContent).toBe(expected)
+
+    await user.click(screen.getByRole('button', { name: 'common.copy' }))
+    expect(mocks.writeText).toHaveBeenCalledWith(expected)
+  })
+
+  it('keeps a malformed JSON response as plain text', () => {
+    const data = '{"recordId":9007199254740993,}'
+    const result = formatTabData(node(), [{ value: 'outputs', label: 'outputs', data }], 'outputs')
+
+    expect(result.contentLanguage).toBe('text')
+    expect(result.content).toBe(data)
+  })
+
   it('copies the exception event shown on an error span output tab', async () => {
     const user = setupUser()
     render(

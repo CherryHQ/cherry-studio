@@ -175,3 +175,46 @@
     Pop $1
     Pop $0
 !macroend
+
+!ifndef BUILD_UNINSTALLER
+  !macro customInstall
+    ; NSIS records $OUTDIR as the shortcut working directory.
+    SetOutPath "$INSTDIR"
+
+    Push $R0
+    ; Refresh shortcuts when relocating across directories so links target the new executable.
+    StrCpy $R0 "false"
+    ${If} $installationDir != ""
+    ${AndIf} $installationDir != $INSTDIR
+      StrCpy $R0 "true"
+    ${EndIf}
+
+    !ifndef DO_NOT_CREATE_START_MENU_SHORTCUT
+      ${IfNot} ${FileExists} "$newStartMenuLink"
+      ${OrIf} $R0 == "true"
+        !insertmacro createMenuDirectory
+        CreateShortCut "$newStartMenuLink" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
+        ClearErrors
+        WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
+        ; Only update $launchLink if creation succeeded so doStartApp never targets a missing file.
+        ${If} ${FileExists} "$newStartMenuLink"
+          StrCpy $launchLink "$newStartMenuLink"
+        ${EndIf}
+      ${EndIf}
+    !endif
+
+    !ifndef DO_NOT_CREATE_DESKTOP_SHORTCUT
+      ${IfNot} ${isNoDesktopShortcut}
+        ${IfNot} ${FileExists} "$newDesktopLink"
+        ${OrIf} $R0 == "true"
+          CreateShortCut "$newDesktopLink" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
+          ClearErrors
+          WinShell::SetLnkAUMI "$newDesktopLink" "${APP_ID}"
+          System::Call 'Shell32::SHChangeNotify(i 0x8000000, i 0, i 0, i 0)'
+        ${EndIf}
+      ${EndIf}
+    !endif
+
+    Pop $R0
+  !macroend
+!endif
