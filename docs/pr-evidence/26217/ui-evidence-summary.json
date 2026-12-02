@@ -1,0 +1,146 @@
+{
+  "run": "mx5zodu5",
+  "startedAt": "2026-12-02T10:34:42.317Z",
+  "platform": "darwin",
+  "arch": "arm64",
+  "osVersion": "27.2.1",
+  "gitHead": "f6dc0cc55914a0ef1e7a0b623dd48a87af144707",
+  "appVersion": "2.2.6",
+  "electronVersion": "45.2.2",
+  "chromiumVersion": "156.0.8078.80",
+  "versionsSource": "Running Electron main process",
+  "reachedRenderer": true,
+  "build": {
+    "source": "Existing 17:51 build, before round-2 source fix",
+    "entry": "/Volumes/cherrydev/development/cherry-studio/worktrees/issue-26217/out/main/main.js",
+    "entryReached": true,
+    "mainDirectoryMtime": "2026-12-02T10:20:28.526Z",
+    "mainDirectoryMtimeNs": "1796206828526414794",
+    "mainEntryMtime": "2026-12-02T10:20:28.501Z",
+    "mainEntryMtimeNs": "1796206828501500250"
+  },
+  "cases": {
+    "success-with-header": {
+      "result": "PASS",
+      "assertions": {
+        "persistedMessageStatus": "success",
+        "expectedRequestId": "req-26217-wire-mx5zodu5",
+        "observedRequestId": "req-26217-wire-mx5zodu5",
+        "exactRequestId": "PASS",
+        "pointerEnteredCard": "PASS",
+        "clipboardByteEquality": "PASS"
+      },
+      "screenshot": "/Volumes/cherrydev/development/cherry-studio/worktrees/.tasks/issue-26217/round-1/ui-evidence/success-with-header.png",
+      "diagnostic": null,
+      "messageId": "01a23652-351d-768c-b3b3-2a77b2360078",
+      "screenshotState": "performance card"
+    },
+    "success-headerless-body-id": {
+      "result": "PASS",
+      "assertions": {
+        "persistedMessageStatus": "success",
+        "expectedRequestId": "chatcmpl-26217-body",
+        "observedRequestId": "chatcmpl-26217-body",
+        "exactRequestId": "PASS"
+      },
+      "screenshot": "/Volumes/cherrydev/development/cherry-studio/worktrees/.tasks/issue-26217/round-1/ui-evidence/success-headerless-body-id.png",
+      "diagnostic": null,
+      "messageId": "01a23652-3d1b-71ee-a26a-548c2e2cd740",
+      "screenshotState": "performance card"
+    },
+    "no-id": {
+      "result": "PASS",
+      "assertions": {
+        "persistedMessageStatus": "success",
+        "expectedRequestId": "—",
+        "observedRequestId": "—",
+        "exactRequestId": "PASS",
+        "unavailableHasNoCopyButton": "PASS"
+      },
+      "screenshot": "/Volumes/cherrydev/development/cherry-studio/worktrees/.tasks/issue-26217/round-1/ui-evidence/no-id.png",
+      "diagnostic": null,
+      "messageId": "01a23652-4480-70fd-bc50-c0edfcd1bd8c",
+      "screenshotState": "performance card"
+    },
+    "failure-mid-stream": {
+      "result": "PASS",
+      "assertions": {
+        "persistedMessageStatus": "error",
+        "socketDestroyedMidStream": "PASS",
+        "expectedRequestId": "req-26217-wire-mx5zodu5-failure",
+        "observedRequestId": "req-26217-wire-mx5zodu5-failure",
+        "exactRequestId": "PASS"
+      },
+      "screenshot": "/Volumes/cherrydev/development/cherry-studio/worktrees/.tasks/issue-26217/round-1/ui-evidence/failure-mid-stream.png",
+      "diagnostic": null,
+      "messageId": "01a23652-4be6-762a-9bf3-b61d2a6dce53",
+      "screenshotState": "performance card"
+    },
+    "second-window": {
+      "result": "PASS",
+      "assertions": {
+        "sharedCacheKeysAfterReload": 3,
+        "sharedCacheValuesAfterReload": [
+          "req-26217-wire-mx5zodu5",
+          "chatcmpl-26217-body",
+          "req-26217-wire-mx5zodu5-failure"
+        ],
+        "idStillInMainSharedCache": "PASS",
+        "cardRowAfterReload": "INCONCLUSIVE",
+        "noAdditionalProviderRequest": "PASS"
+      },
+      "screenshot": "/Volumes/cherrydev/development/cherry-studio/worktrees/.tasks/issue-26217/round-1/ui-evidence/second-window-hover-after-reload.png",
+      "diagnostic": null,
+      "method": "reload same renderer, same Electron process",
+      "messageId": "01a23652-351d-768c-b3b3-2a77b2360078",
+      "hoverDiagnostic": "Error: hover card did not open for <button type=\"button\" class=\"message-tokens cursor-pointer select-text text-right text-muted-foreground text-xs tabular-",
+      "screenshotState": "furthest visible renderer state"
+    }
+  },
+  "requests": [
+    {
+      "name": "success-with-header",
+      "path": "/v1/chat/completions",
+      "header": "req-26217-wire-mx5zodu5",
+      "bodyId": "chatcmpl-competing-id",
+      "ended": "completed with usage"
+    },
+    {
+      "name": "success-headerless-body-id",
+      "path": "/v1/chat/completions",
+      "header": null,
+      "bodyId": "chatcmpl-26217-body",
+      "ended": "completed with usage"
+    },
+    {
+      "name": "no-id",
+      "path": "/v1/chat/completions",
+      "header": null,
+      "bodyId": null,
+      "ended": "completed with usage"
+    },
+    {
+      "name": "failure-mid-stream",
+      "path": "/v1/chat/completions",
+      "header": "req-26217-wire-mx5zodu5-failure",
+      "bodyId": "chatcmpl-competing-id",
+      "ended": "socket destroyed after partial text"
+    }
+  ],
+  "setupError": null,
+  "cleanupError": null,
+  "electronPid": 94110,
+  "profile": "/tmp/cs26217-rsQ6gw/profiles/authenticated/userData",
+  "workflow": {
+    "policy": "ephemeral",
+    "ownership": "harness",
+    "relation": "started"
+  },
+  "mainWindowUrl": "file:///Volumes/cherrydev/development/cherry-studio/worktrees/issue-26217/out/renderer/windows/main/index.html",
+  "developerMode": false,
+  "viewport": {
+    "width": 1440,
+    "height": 889,
+    "devicePixelRatio": 2
+  }
+}
