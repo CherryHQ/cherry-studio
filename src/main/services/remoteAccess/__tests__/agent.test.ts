@@ -1845,6 +1845,9 @@ describe('remote agent access', () => {
       expect(interaction).toMatchObject({
         configPreview: { ok: true, summary: expect.arrayContaining([expect.stringContaining('New description')]) }
       })
+      expect(listed.hasForm).toBe(true)
+      expect(listed.form).toBeUndefined()
+      expect(listed).not.toHaveProperty('configPreview')
       expect(listed.inputDigest).toBe(interaction.inputDigest)
       expect(hub.journal(sessionId).projection.interactions['edit-approval'].inputDigest).toBe(interaction.inputDigest)
       const params = {
@@ -1926,7 +1929,18 @@ describe('remote agent access', () => {
     }
     emit({ type: 'tool-input-available', toolCallId: 'cmd', toolName: 'Codex: Command', input }, anchor)
     emit({ type: 'tool-approval-request', toolCallId: 'cmd', approvalId: 'permissions' }, anchor)
+    const listed = (await call('agent.interactions.list', { sessionId })).items.find(
+      (item) => item.interactionId === 'permissions'
+    )!
     const { interaction } = await call('agent.interactions.get', { sessionId, interactionId: 'permissions' })
+    expect(listed).toMatchObject({
+      interactionId: 'permissions',
+      toolName: 'Codex: Command',
+      hasForm: true,
+      summary: 'Codex: Command',
+      inputDigest: interaction.inputDigest
+    })
+    expect(listed.form).toBeUndefined()
     expect(interaction).toMatchObject({
       toolName: 'Codex: Command',
       hasForm: true,

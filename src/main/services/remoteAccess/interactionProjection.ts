@@ -116,17 +116,19 @@ export function describeInteraction(
   commandPolicy?: ReturnType<typeof interactionCommandPolicy>
 ) {
   const preview = identity.status === 'pending' ? previewAgentConfigChange(identity.interactionId) : undefined
+  const sanitizedPreview = preview?.ok ? stripUndefined(preview) : undefined
   const form =
     identity.status === 'pending' ? projectInteractionForm(toolName, input, preview, commandPolicy) : undefined
+  const resolvedToolName = toolName?.slice(0, 1024).toWellFormed()
   const summary: AgentInteractionSummary = {
     ...identity,
     kind: interactionKind(toolName),
-    toolName: toolName?.slice(0, 1024).toWellFormed(),
+    ...(resolvedToolName !== undefined && { toolName: resolvedToolName }),
     summary: (toolName ?? t('remote.interaction.tool')).slice(0, 2048).toWellFormed(),
     hasForm: Boolean(form),
     inputDigest: computeInteractionDigest(identity.interactionId, identity.status, input, preview)
   }
-  return { summary, form, configPreview: preview?.ok ? preview : undefined }
+  return { summary, form, configPreview: sanitizedPreview }
 }
 
 export function interactionCommandPolicy(source: unknown) {
@@ -144,7 +146,7 @@ function action(
   submitMode: InteractionAction['submitMode'] = 'always',
   isDismiss?: true
 ): InteractionAction {
-  return { id, label: actionLabels[id](), labelKey: id, tone, submitMode, isDismiss }
+  return { id, label: actionLabels[id](), labelKey: id, tone, submitMode, ...(isDismiss ? { isDismiss } : {}) }
 }
 
 function recordOf(input: unknown): Record<string, unknown> {
@@ -162,7 +164,11 @@ function approvalBlocks(input: Record<string, unknown>): InteractionBlock[] {
   for (const [key, value] of Object.entries(display)) {
     if (internalArgs.has(key) || value === undefined) continue
     if (typeof value === 'string' && ['command', 'cmd', 'code', 'plan'].includes(key)) {
-      blocks.push({ kind: 'code', text: value, language: key === 'command' || key === 'cmd' ? 'sh' : undefined })
+      blocks.push({
+        kind: 'code',
+        text: value,
+        ...(key === 'command' || key === 'cmd' ? { language: 'sh' } : {})
+      })
     } else {
       entries.push([key, value])
     }
@@ -189,15 +195,22 @@ function questionIds(questions: Question[]): string[] {
 }
 
 function elicitationField(id: string, field: ElicitationField, required: boolean): InteractionField {
-  const base = { id, label: field.title ?? id, description: field.description ?? undefined, required }
-  if (field.type === 'boolean') return { ...base, kind: 'boolean', defaultValue: field.default ?? undefined }
+  const base = {
+    id,
+    label: field.title ?? id,
+    ...(field.description != null && { description: field.description }),
+    required
+  }
+  if (field.type === 'boolean') {
+    return { ...base, kind: 'boolean', ...(field.default != null && { defaultValue: field.default }) }
+  }
   if (field.type === 'number' || field.type === 'integer') {
     return {
       ...base,
       kind: field.type,
-      minimum: field.minimum ?? undefined,
-      maximum: field.maximum ?? undefined,
-      defaultValue: field.default ?? undefined
+      ...(field.minimum != null && { minimum: field.minimum }),
+      ...(field.maximum != null && { maximum: field.maximum }),
+      ...(field.default != null && { defaultValue: field.default })
     }
   }
   const options = elicitationChoices(field)
@@ -209,21 +222,35 @@ function elicitationField(id: string, field: ElicitationField, required: boolean
       options: options.map((option) => ({
         value: option.id,
         label: option.label,
-        description: 'description' in option && typeof option.description === 'string' ? option.description : undefined
+        ...('description' in option && typeof option.description === 'string' && { description: option.description })
       })),
-      defaultValue: field.default ?? undefined,
-      ...(field.type === 'array' && { minItems: field.minItems ?? undefined, maxItems: field.maxItems ?? undefined })
+      ...(field.default != null && { defaultValue: field.default }),
+      ...(field.type === 'array' && {
+        ...(field.minItems != null && { minItems: field.minItems }),
+        ...(field.maxItems != null && { maxItems: field.maxItems })
+      })
     }
   }
   return {
     ...base,
     kind: 'text',
-    minLength: field.minLength ?? undefined,
-    maxLength: field.maxLength ?? undefined,
-    pattern: field.pattern ?? undefined,
-    format: field.format ?? undefined,
-    defaultValue: field.default ?? undefined
+    ...(field.minLength != null && { minLength: field.minLength }),
+    ...(field.maxLength != null && { maxLength: field.maxLength }),
+    ...(field.pattern != null && { pattern: field.pattern }),
+    ...(field.format != null && { format: field.format }),
+    ...(field.default != null && { defaultValue: field.default })
   }
+}
+
+function stripUndefined<T>(value: T): T {
+  const clean = (entry: unknown): unknown => {
+    if (Array.isArray(entry)) return entry.map(clean)
+    if (!entry || typeof entry !== 'object') return entry
+    return Object.fromEntries(
+      Object.entries(entry).flatMap(([key, item]) => (item === undefined ? [] : [[key, clean(item)]]))
+    )
+  }
+  return clean(value) as T
 }
 
 function configPreviewBlocks(preview: Extract<AgentConfigChangePreview, { ok: true }>): InteractionBlock[] {
@@ -243,7 +270,7 @@ function configPreviewBlocks(preview: Extract<AgentConfigChangePreview, { ok: tr
       entries: preview.details.map((detail) => ({ label: detail.field, value: `${detail.from} → ${detail.to}` }))
     })
   }
-  return blocks.length ? blocks : [{ kind: 'json', value: preview }]
+  return blocks.length ? blocks : [{ kind: 'json', value: z.json().parse(stripUndefined(preview)) }]
 }
 
 export function projectInteractionForm(
@@ -263,7 +290,7 @@ export function projectInteractionForm(
         formType: 'elicitation',
         title: schema.title ?? message,
         subtitle: schema.title ? message : agentName,
-        blocks: schema.description ? [{ kind: 'text', text: schema.description }] : undefined,
+        ...(schema.description ? { blocks: [{ kind: 'text', text: schema.description }] } : {}),
         fields: Object.entries(schema.properties).map(([id, field]) => elicitationField(id, field, required.has(id))),
         dismissActionId: 'cancel',
         actions: [
@@ -288,7 +315,7 @@ export function projectInteractionForm(
       options: item.options.map((option) => ({
         value: option.id ?? option.label,
         label: option.label,
-        description: option.description
+        ...(option.description !== undefined && { description: option.description })
       })),
       customText: { mode: 'note' }
     }))
@@ -300,9 +327,13 @@ export function projectInteractionForm(
       title: t('remote.interaction.question'),
       ...(subtitle && { subtitle }),
       presentation: stepper ? 'stepper' : 'sheet',
-      steps: stepper
-        ? fields.map(({ id }, index) => ({ id, title: input.questions[index].header, fieldIds: [id] }))
-        : undefined,
+      ...(stepper && {
+        steps: fields.map(({ id }, index) => ({
+          id,
+          ...(input.questions[index].header !== undefined && { title: input.questions[index].header }),
+          fieldIds: [id]
+        }))
+      }),
       fields,
       dismissActionId: 'cancel',
       actions: [
@@ -345,7 +376,7 @@ export function projectInteractionForm(
     formType: configPreview?.ok ? 'config-change' : options.length ? 'local-permission' : 'tool-approval',
     title: toolName,
     blocks: configPreview?.ok ? configPreviewBlocks(configPreview) : approvalBlocks(input),
-    notices: notices.length ? notices : undefined,
+    ...(notices.length > 0 && { notices }),
     fields: [
       {
         id: 'reason',
@@ -356,7 +387,7 @@ export function projectInteractionForm(
         maxLength: 4096
       }
     ],
-    dismissActionId,
+    ...(dismissActionId !== undefined && { dismissActionId }),
     actions: options.length
       ? options.map((option) => {
           const label = option.label && actionLabels[option.label](option.labelTarget)
@@ -366,8 +397,8 @@ export function projectInteractionForm(
           return {
             id: option.optionId,
             label: label || option.name,
-            labelKey: label ? option.label : undefined,
-            labelParams,
+            ...(label && option.label ? { labelKey: option.label } : {}),
+            ...(labelParams !== undefined && { labelParams }),
             tone:
               option === primary
                 ? 'primary'
@@ -375,7 +406,7 @@ export function projectInteractionForm(
                   ? 'secondary'
                   : 'destructive',
             submitMode: 'always',
-            isDismiss: option.optionId === dismissActionId || undefined
+            ...(option.optionId === dismissActionId && { isDismiss: true })
           }
         })
       : [action('deny', 'destructive', 'always', true), action('allow', 'primary')]

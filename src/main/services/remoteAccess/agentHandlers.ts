@@ -91,11 +91,11 @@ export function registerAgentMethods(
     return summary
   }
 
-  const interactionsOf = (sessionId: string): AgentInteraction[] => {
+  const interactionsOf = (sessionId: string, includeForm = true): AgentInteraction[] => {
     const journal = hub.journal(sessionId)
-    const interactions = new Map(journal.interactions().map((item) => [item.interactionId, item]))
+    const interactions = new Map(journal.interactions(includeForm).map((item) => [item.interactionId, item]))
     const seen = new Set<string>()
-    for (const item of listPersistedInteractions(sessionId)) {
+    for (const item of listPersistedInteractions(sessionId, includeForm)) {
       if (seen.has(item.interactionId)) continue
       seen.add(item.interactionId)
       const live = interactions.get(item.interactionId)
@@ -300,7 +300,7 @@ export function registerAgentMethods(
   })
   on('agent.interactions.list', ({ sessionId, cursor, limit }) => {
     getSession(sessionId)
-    return pageOf(interactionsOf(sessionId), cursor, limit)
+    return pageOf(interactionsOf(sessionId, false), cursor, limit)
   })
   on('agent.interactions.get', ({ sessionId, interactionId }) => {
     getSession(sessionId)

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { jsonRpcResponseSchema } from '@cherrystudio/remote-protocol'
 import { interactionFormSchema } from '@cherrystudio/remote-protocol/agent'
 import { previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
 import type { AgentConfigChangePreview } from '@shared/ai/agentConfigToolOutput'
@@ -399,5 +400,145 @@ describe('remote interaction projection', () => {
     expect(JSON.parse(new TextDecoder().decode(bytes))).toMatchObject({ blocks: [{ kind: 'code', text: input.code }] })
     expect(interaction.input).toHaveProperty('ref')
     expect(pins.size).toBe(2)
+  })
+
+  it('produces JSON-RPC valid payloads without explicit undefined values across all form families', () => {
+    const assertJsonRpcValid = (result: unknown) => {
+      const parsed = jsonRpcResponseSchema.parse({ jsonrpc: '2.0', id: 1, result })
+      expect('result' in parsed).toBe(true)
+    }
+
+    const cases: Array<{ toolName: string | undefined; input: unknown; preview?: AgentConfigChangePreview }> = [
+      { toolName: undefined, input: { plan: 'step 1' } },
+      { toolName: 'Edit', input: { plan: 'step 1', filePath: 'README.md' } },
+      {
+        toolName: 'Codex: Command',
+        input: {
+          command: 'ls',
+          localPermissionOptions: [
+            { optionId: 'allow_once', decision: 'accept', name: 'Allow once' },
+            {
+              optionId: 'allow_custom',
+              decision: 'acceptAlways',
+              label: 'allow_always_target',
+              labelTarget: 'ls',
+              name: 'Always allow ls'
+            }
+          ]
+        }
+      },
+      {
+        toolName: 'Codex: Command',
+        input: {
+          command: 'pwd',
+          localPermissionOptions: [
+            { optionId: 'allow', decision: 'accept', label: 'allow', name: 'Allow' },
+            { optionId: 'cancel', decision: 'cancel', label: 'cancel', name: 'Cancel' }
+          ]
+        }
+      },
+      {
+        toolName: 'mcp__assistant__update_agent',
+        input: { description: 'Updated' },
+        preview: { ok: true, summary: ['Description: Old → Updated'], details: undefined }
+      },
+      {
+        toolName: 'mcp__assistant__update_agent',
+        input: { description: 'Minimal' },
+        preview: { ok: true }
+      },
+      {
+        toolName: 'AskUserQuestion',
+        input: {
+          questions: [
+            {
+              question: 'Pick one',
+              options: [{ label: 'Alpha' }, { id: 'beta', label: 'Beta', description: 'Second choice' }]
+            }
+          ]
+        }
+      },
+      {
+        toolName: 'AskUserQuestion',
+        input: {
+          questions: [
+            { question: 'First?', options: [{ label: 'Yes' }] },
+            { question: 'Second?', header: 'Details', options: [{ label: 'No', description: 'Skip' }] }
+          ]
+        }
+      },
+      {
+        toolName: 'builtin_AskUserQuestion',
+        input: {
+          responseMode: 'native-request',
+          interviewActions: ['discuss', 'skip-interview'],
+          questions: [firstQuestion, secondQuestion]
+        }
+      },
+      {
+        toolName: 'AskUserQuestion',
+        input: {
+          elicitation: {
+            message: 'Minimal inputs',
+            agentName: 'Codex',
+            schema: {
+              properties: {
+                enabled: { type: 'boolean' },
+                count: { type: 'integer' },
+                ratio: { type: 'number' },
+                note: { type: 'string' },
+                choice: { type: 'string', enum: ['a', 'b'] },
+                tags: { type: 'array', items: { enum: ['x', 'y'] } }
+              },
+              required: []
+            }
+          }
+        }
+      },
+      {
+        toolName: 'AskUserQuestion',
+        input: {
+          elicitation: {
+            message: 'Full inputs',
+            agentName: 'Codex',
+            schema: {
+              title: 'Settings',
+              description: 'Provide configuration values',
+              properties: {
+                email: { type: 'string', format: 'email', minLength: 5, maxLength: 60, default: 'a@b.co' },
+                level: { type: 'integer', minimum: 1, maximum: 4, default: 2 },
+                enabled: { type: 'boolean', default: true },
+                choice: {
+                  type: 'string',
+                  oneOf: [{ const: 'a', title: 'First', description: 'First choice' }],
+                  default: 'a'
+                },
+                tags: {
+                  type: 'array',
+                  items: { anyOf: [{ const: 'one', title: 'One', description: 'Tag one' }] },
+                  minItems: 1,
+                  maxItems: 2,
+                  default: ['one']
+                }
+              },
+              required: ['email']
+            }
+          }
+        }
+      }
+    ]
+
+    try {
+      for (const testCase of cases) {
+        if (testCase.preview) vi.mocked(previewAgentConfigChange).mockReturnValueOnce(testCase.preview)
+        const described = describeInteraction(identity, testCase.toolName, testCase.input)
+        assertJsonRpcValid(described.summary)
+        if (described.form) assertJsonRpcValid(described.form)
+        assertJsonRpcValid(projectInteractionContent('message', testCase.input, described, undefined, false))
+        assertJsonRpcValid(projectInteractionContent('message', testCase.input, described, undefined, true))
+      }
+    } finally {
+      vi.mocked(previewAgentConfigChange).mockReset()
+    }
   })
 })

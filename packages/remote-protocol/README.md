@@ -65,7 +65,8 @@ clients keep their normal fallback. Image transfer is outside this field's contr
 
 Desktop advertises `agentInteractionFormsVersion: 1` on `connection.hello`. Live events and
 checkpoints carry the compact `toolName` and `hasForm` summary fields. Fetch a pending
-interaction through `agent.interactions.get` or `agent.interactions.list` to read its `form`.
+interaction through `agent.interactions.get` to read its `form`; `agent.interactions.list`
+returns compact entries with `hasForm` and `inputDigest` to stay within page byte budgets.
 It is either an inline `InteractionForm` or `{ ref: ContentRef }`. For a reference, read all
 pages of `agent.content.read` using its content ID and revision, verify the length and SHA-256,
 then decode the UTF-8 JSON. The existing `input` field still carries the legacy tool input.

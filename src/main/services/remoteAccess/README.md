@@ -98,11 +98,12 @@ model failures. Terminal events retain the failure and message identity even whe
 and live-message removal arrive in the same batch; clients can display the result before loading
 history. Provider rejection never revokes the device grant or rewrites an applied command receipt.
 
-Pending interaction summaries appear in live events, checkpoints and persisted views. List and
-get expose the declarative form inline or as revision-bound JSON content, alongside the legacy
-input. The journal captures the registered runtime request when it publishes the summary.
-Persisted cards use their saved message part. Both paths hash the original input and any pending
-configuration preview with the same function.
+Pending interaction summaries appear in live events, checkpoints and persisted views.
+`agent.interactions.get` exposes the declarative form inline or as revision-bound JSON content
+alongside the legacy input, while `agent.interactions.list` returns compact entries with
+`hasForm` and `inputDigest` to stay within page byte budgets. The journal captures the registered
+runtime request when it publishes the summary. Persisted cards use their saved message part.
+Both paths hash the original input and any pending configuration preview with the same function.
 
 `agent.interactions.respond` checks the revision, execution and digest, then maps a form action
 and its values to the runtime's approval decision. The runtime retains permission enforcement

@@ -338,9 +338,9 @@ export class SessionJournal {
   }
 
   /** Live approvals with their full input; persisted approval cards are listed by agentQueries. */
-  interactions(): AgentInteraction[] {
+  interactions(includeForm = true): AgentInteraction[] {
     return [...this.interactionDetails.values()].map(({ messageId, input, description }) => {
-      return projectInteractionContent(messageId, input, description, this.pins)
+      return projectInteractionContent(messageId, input, description, this.pins, includeForm)
     })
   }
 

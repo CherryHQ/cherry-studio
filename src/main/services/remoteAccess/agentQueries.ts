@@ -63,13 +63,14 @@ export function projectInteractionContent(
   messageId: string,
   rawInput: unknown,
   { summary, form, configPreview }: ReturnType<typeof describeInteraction>,
-  pins?: Map<string, Uint8Array>
+  pins?: Map<string, Uint8Array>,
+  includeForm = true
 ): AgentInteraction {
   const contentId = `${messageId}:approval:${summary.interactionId}`
   const inputText = JSON.stringify(rawInput ?? null)
   const input = contentOf(contentId, summary.revision, inputText)
   if (pins && 'ref' in input) pins.set(`${contentId}:${summary.revision}`, utf8(inputText))
-  if (!form) return { ...summary, input }
+  if (!includeForm || !form) return { ...summary, input }
 
   const formText = JSON.stringify(form)
   const formContent = contentOf(`${contentId}:form`, summary.revision, formText, 'application/json')
@@ -364,7 +365,7 @@ function describePersistedInteraction(
 }
 
 /** Approval cards persisted after a turn ended; their anchor message stands in as the execution. */
-export function listPersistedInteractions(sessionId: string): AgentInteraction[] {
+export function listPersistedInteractions(sessionId: string, includeForm = true): AgentInteraction[] {
   const messages = notFound(() => agentSessionMessageService.listApprovalMessages(sessionId))
   const interactions: AgentInteraction[] = []
   for (const message of messages) {
@@ -376,7 +377,9 @@ export function listPersistedInteractions(sessionId: string): AgentInteraction[]
         projectInteractionContent(
           message.id,
           part.input,
-          describePersistedInteraction(message.id, revisionOf(message.updatedAt), part, approval.id)
+          describePersistedInteraction(message.id, revisionOf(message.updatedAt), part, approval.id),
+          undefined,
+          includeForm
         )
       )
     }
