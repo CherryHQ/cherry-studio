@@ -34,7 +34,7 @@ business request → Main preparation → SDK or custom protocol → staged file
 | Capability resolver | One effective view used by the form, tool and Main | Provider-name heuristics, HTTP |
 | Main preparation | Provider instance, API model ID, validated input and canonical parameters, executable target | Vendor field spelling, result references |
 | SDK adapter / protocol | Terminal encoding, vendor response validation | Business mode inference, independent polling |
-| Task runtime | Submit, awaited task-ID persistence, query, retry, timeout, cancellation | Queue policy, painting records |
+| Task runtime | Submit, awaited `onTaskSubmitted` hook, query, retry, timeout, cancellation | Queue policy, painting records |
 | Job | Existing scheduling, input references, task state and progress bridge | Re-resolving a different protocol |
 | Output staging | Download/create, tracking new files, failed-delivery compensation | Painting semantics |
 | Painting orchestration | Atomically associate successful outputs before returning | HTTP and remote task state |
@@ -80,10 +80,11 @@ combinations through the same resolver.
 
 ### Registry publication and application compatibility
 
-Registry v5 carries the new image shape and requires application 2.2.6. The
-publisher leaves the frozen v1–v4 streams and their existing catalogs in place.
-The updater selects the stream-specific cache and publication path for its
-schema version.
+Registry v5 carries the new image shape and requires a release containing the v5
+reader (declared as `minAppVersion: 2.2.6` in the v5 implementation PR; the
+earlier published `v2.2.6` tag reads v4). The publisher leaves the frozen v1–v4
+streams and their existing catalogs in place. The updater selects the
+stream-specific cache and publication path for its schema version.
 
 ## Aspect ratio boundary
 
@@ -239,7 +240,9 @@ exactly-once delivery or zero-orphan guarantee is introduced.
   is not fetched merely for validation. This is not a new secure-download subsystem.
 - New outputs are automatic until successful delivery; manual retention is
   promoted atomically. Already referenced/pinned files survive compensation.
-- Registry v5 / minimum application 2.2.6. The existing v1–v4 baselines remain published.
+- Registry v5 / requires a release shipping the v5 reader (`minAppVersion: 2.2.6`
+  in the v5 implementation PR; published `v2.2.6` reads v4). The existing
+  v1–v4 baselines remain published.
 
 ## Verification
 

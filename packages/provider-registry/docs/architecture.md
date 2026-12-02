@@ -85,7 +85,9 @@ A provider declares how to connect + what it serves. Fields:
 ## Image generation (v2)
 
 Here v2 names the image-capability design revision, not the registry publication
-version. This contract targets registry v5, requiring application 2.2.6.
+version. This contract targets registry v5, requiring a release that ships
+the v5 reader (declared as `minAppVersion: 2.2.6` in the v5 implementation PR;
+note that the earlier published `v2.2.6` tag reads v4).
 
 The [schema](../src/schemas/model.ts) separates business operation, inputs,
 parameter support and protocol. `generate` accepts zero or more images according
