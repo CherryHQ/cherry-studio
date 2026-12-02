@@ -200,6 +200,128 @@ const CHAT_MAP_PARAMETERS = {
 }
 
 describe('toolSchemaCompatibilityFeature', () => {
+  it('streams through CherryIN Chat Completions with a non-strict tool above its maxLength ceiling', async () => {
+    const original: JSONSchema7 = {
+      type: 'object',
+      properties: {
+        body: {
+          type: 'object',
+          properties: {
+            script: { type: 'string', minLength: 11_000, maxLength: 12_000 },
+            maxLength: { type: 'string', maxLength: 10_000 }
+          }
+        }
+      },
+      dependencies: { body: { properties: { label: { type: 'string', maxLength: 10_001 } } }, label: ['body'] }
+    }
+    const inputSchema = createMcpInputSchema(original)
+    const { requests, captureFetch } = captureChatRequest()
+    const fetch: typeof globalThis.fetch = async (url, init) => {
+      const body = JSON.parse(String(init?.body))
+      if (body.tools[0].function.parameters.properties.body.properties.script.maxLength > 10_000) {
+        return Response.json(
+          { error: { message: "tools[0].parameters: 'maxLength' must not exceed 10000." } },
+          {
+            status: 400
+          }
+        )
+      }
+      return captureFetch(url, init)
+    }
+    const model = wrapLanguageModel({
+      model: createCherryIn({ apiKey: 'test-key', endpointType: 'openai', fetch })('deepseek-v4-flash'),
+      middleware: await getMiddleware({
+        runtimeProviderId: 'cherryin-chat',
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      })
+    })
+
+    const result = streamText({
+      model,
+      prompt: 'Use workflow',
+      tools: { workflow: tool({ inputSchema }) },
+      maxRetries: 0
+    })
+
+    await expect(result.text).resolves.toBe('ok')
+    expect(requests[0].url).toContain('/chat/completions')
+    expect(requests[0].body.tools[0].function.parameters.properties?.body).toEqual({
+      type: 'object',
+      properties: {
+        script: { type: 'string', minLength: 11_000 },
+        maxLength: { type: 'string', maxLength: 10_000 }
+      }
+    })
+    expect(requests[0].body.tools[0].function.parameters.dependencies).toEqual({
+      body: { properties: { label: { type: 'string' } } },
+      label: ['body']
+    })
+    expect(await inputSchema.validate!({ body: { script: 'a'.repeat(12_001) } })).toMatchObject({ success: false })
+    expect(await inputSchema.validate!({ body: { script: 'a'.repeat(11_000) } })).toMatchObject({ success: true })
+  })
+
+  it.each([-1, 2.5, '12000'])(
+    'reports the tool name and keyword for an invalid CherryIN maxLength: %s',
+    async (maxLength) => {
+      await expect(
+        transform(
+          {
+            prompt: [],
+            tools: [
+              {
+                type: 'function',
+                name: 'workflow',
+                inputSchema: {
+                  type: 'object',
+                  properties: { script: { type: 'string', maxLength: maxLength as number } }
+                }
+              }
+            ]
+          },
+          {
+            runtimeProviderId: 'cherryin-chat',
+            endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+          }
+        )
+      ).rejects.toThrow(/workflow.*maxLength/)
+    }
+  )
+
+  it.each([
+    { not: { maxLength: 12_000 } },
+    { if: { maxLength: 12_000 }, then: { const: 'short' } },
+    { oneOf: [{ maxLength: 12_000 }, { const: 'long' }] },
+    { definitions: { short: { maxLength: 12_000 } }, not: { $ref: '#/properties/script/definitions/short' } }
+  ] satisfies JSONSchema7[])(
+    'identifies maxLength under a constraint that cannot safely be removed: %j',
+    async (script) => {
+      await expect(
+        transform(
+          {
+            prompt: [],
+            tools: [{ type: 'function', name: 'workflow', inputSchema: { type: 'object', properties: { script } } }]
+          },
+          { runtimeProviderId: 'cherryin-chat', endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }
+        )
+      ).rejects.toThrow(/workflow.*maxLength.*cannot be removed safely/)
+    }
+  )
+
+  it.each([
+    { runtimeProviderId: 'openai-compatible', endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS },
+    { runtimeProviderId: 'cherryin', endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES }
+  ])('preserves longer maxLength outside CherryIN Chat Completions: %j', async (scope) => {
+    const inputSchema: JSONSchema7 = { type: 'object', properties: { script: { type: 'string', maxLength: 12_000 } } }
+    const result = await transform(
+      {
+        prompt: [],
+        tools: [{ type: 'function', name: 'workflow', inputSchema }]
+      },
+      scope
+    )
+    expect(result.tools?.[0]).toMatchObject({ name: 'workflow', inputSchema })
+  })
+
   describe.each(CHAT_PROVIDER_CASES)('Gemini chat completions via $provider', ({ provider, createModel }) => {
     it('normalizes mixed enum values in the outgoing declaration and preserves MCP validation', async () => {
       const original: JSONSchema7 = {
