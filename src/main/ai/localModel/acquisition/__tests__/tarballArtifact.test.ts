@@ -1,13 +1,20 @@
+import { createHash } from 'node:crypto'
 import fs, { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { net } from 'electron'
+import JSZip from 'jszip'
+import type * as Tar from 'tar'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CatalogModule from '../../catalog/catalog'
 
-vi.mock('../llamaAcceleration', () => ({ detectLlamaAcceleration: async () => 'cuda' }))
+vi.mock('../llamaAcceleration', () => ({
+  detectLlamaAcceleration: async () => 'cuda',
+  selectedLlamaAcceleration: () => 'cuda',
+  selectCpuFallback: vi.fn()
+}))
 
 const FAKE_PLATFORM = 'linux'
 const FAKE_ARCH = 'x64'
@@ -100,6 +107,62 @@ describe('shared artifact acquisition', () => {
       await fs.writeFile(path.join(cwd, 'onnxruntime_binding.node'), 'binding')
       await fs.writeFile(path.join(cwd, 'libonnxruntime.so.1'), 'sharedlib')
     })
+  })
+
+  it('installs both video tools from a pinned tar.xz without a system xz executable', async () => {
+    // A tar with executable ffmpeg, ffprobe and one unrelated file, compressed with xz.
+    const bytes = Buffer.from(
+      '/Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj4Cf/AH1dADNhsOBmblQOzX+ffPmuCXbv1bvCEABKq4C/0yer+vM+E3bcAoPUqbDUiLW1MqHa7ZCiI144+4yr7ZyiCyeFh4Aj5YJ5xuE0zRtR1Kto6cKPoOIYE8ZvRGQ/96/Rko7ty1r3NSAPkSVpdn9Fn3Wpqlglk1TcfEAprt6vvOwAAAAAAA+cCt11peSiAAGZAYBQAABtIrlFscRn+wIAAAAABFla',
+      'base64'
+    )
+    Object.defineProperty(process, 'platform', { value: originalPlatform })
+    Object.defineProperty(process, 'arch', { value: originalArch })
+    const { extract } = await vi.importActual<typeof Tar>('tar')
+    extractMock.mockImplementationOnce(extract)
+    vi.mocked(net.fetch).mockResolvedValueOnce(tarballResponse(bytes) as unknown as Response)
+    const platform = {
+      ...FIXTURE_ARTIFACT.platforms['linux-x64'],
+      tarballPrefix: '',
+      installSubdir: 'video',
+      entryFile: 'ffmpeg',
+      supportFiles: ['ffprobe'],
+      tarballSha256: createHash('sha256').update(bytes).digest('hex'),
+      tarballUrls: ['https://example.com/video.tar.xz']
+    }
+    await installArtifact(
+      { ...FIXTURE_ARTIFACT, platforms: { [`${originalPlatform}-${originalArch}`]: platform } },
+      new AbortController().signal,
+      undefined,
+      ['npmjs', 'npmmirror']
+    )
+    expect(fs.readdirSync(path.join(toolchainDir, 'video')).sort()).toEqual(['ffmpeg', 'ffprobe'])
+    expect(fs.readFileSync(path.join(toolchainDir, 'video', 'ffprobe'), 'utf8')).toBe('ffprobe')
+  })
+
+  it('installs only the declared files from a verified flat zip', async () => {
+    const archive = new JSZip()
+    archive.file('llama-server.exe', 'server')
+    archive.file('mtmd.dll', 'projector library')
+    archive.file('unrelated.exe', 'another tool')
+    const bytes = await archive.generateAsync({ type: 'nodebuffer' })
+    vi.mocked(net.fetch).mockResolvedValueOnce(tarballResponse(bytes) as unknown as Response)
+    const platform = {
+      ...FIXTURE_ARTIFACT.platforms['linux-x64'],
+      tarballPrefix: '',
+      installSubdir: 'zip',
+      entryFile: 'llama-server.exe',
+      supportFiles: ['mtmd.dll'],
+      tarballSha256: createHash('sha256').update(bytes).digest('hex'),
+      tarballUrls: ['https://example.com/server.zip']
+    }
+    await installArtifact(
+      { ...FIXTURE_ARTIFACT, platforms: { 'linux-x64': platform } },
+      new AbortController().signal,
+      undefined,
+      ['npmjs', 'npmmirror']
+    )
+    expect(fs.readdirSync(path.join(toolchainDir, 'zip')).sort()).toEqual(['llama-server.exe', 'mtmd.dll'])
+    expect(fs.readFileSync(path.join(toolchainDir, 'zip', 'mtmd.dll'), 'utf8')).toBe('projector library')
   })
 
   afterEach(() => {
@@ -197,6 +260,19 @@ describe('shared artifact acquisition', () => {
       'https://registry.npmjs.org/@scope/runtime-linux-x64/-/runtime-linux-x64-1.25.1.tgz'
     )
     expect(fs.readFileSync(artifactEntryPath(artifact), 'utf8')).toBe('binding')
+  })
+
+  it('adds a newly eligible accelerator without downloading an already-installed CPU binding again', async () => {
+    await ensure()
+    vi.mocked(net.fetch).mockClear()
+    const base = FIXTURE_ARTIFACT.platforms['linux-x64']
+    const gpu = { ...base, packageName: 'gpu-backend', installSubdir: 'gpu' }
+    const artifact = { ...FIXTURE_ARTIFACT, platforms: { 'linux-x64': { ...base, accelerators: { cuda: [gpu] } } } }
+    await installArtifact(artifact, new AbortController().signal, undefined, ['npmjs', 'npmmirror'])
+    expect(vi.mocked(net.fetch).mock.calls.map(([url]) => String(url))).toEqual([
+      'https://registry.npmjs.org/gpu-backend/-/gpu-backend-1.25.1.tgz'
+    ])
+    expect(existsSync(path.join(toolchainDir, 'gpu', gpu.entryFile))).toBe(true)
   })
 
   it('keeps a verified CPU binding when both GPU mirrors return corrupt bytes', async () => {

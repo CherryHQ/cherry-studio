@@ -32,7 +32,13 @@ export interface SharedArtifact {
   provenance?: CatalogProvenance
 }
 
-export type SharedArtifactId = 'onnxruntime-node' | 'sherpa-onnx' | 'mlx-node' | 'node-llama-cpp'
+export type SharedArtifactId =
+  | 'onnxruntime-node'
+  | 'sherpa-onnx'
+  | 'mlx-node'
+  | 'node-llama-cpp'
+  | 'llama-server'
+  | 'ffmpeg'
 
 export type DownloadUrls = readonly string[] | { china: string; global: string }
 
@@ -43,6 +49,7 @@ export interface ArtifactPlatformFiles {
   /** sha256 of the whole npm tarball. */
   tarballSha256: string
   downloadBytes?: number
+  installedBytes?: number
   /** Optional GPU archives, installed before the CPU fallback becomes ready. */
   accelerators?: Partial<Record<'cuda' | 'vulkan', ArtifactPlatformFiles[]>>
   /** Tarball path prefix holding this platform's files, e.g. `package/bin/napi-v6/darwin/arm64/`.
@@ -118,8 +125,6 @@ export type BundleFile = BundleFileBase &
  * a single file — OCR already needs detection + recognition + dictionary.
  */
 export interface ModelBundle {
-  /** Visible in Settings while the engine and agent tool protocol are being validated. */
-  chatValidationPending?: true
   id: LocalModelBundleId
   capability: LocalModelCapability
   /** Install root; every {@link BundleFile.relPath} resolves under it. */
@@ -149,6 +154,7 @@ export interface ModelBundle {
 /** How a local chat model runs: the context it may grow to and its publisher's recommended
  * sampling. Request parameters override the sampling; without them small models loop. */
 export interface ChatModelRuntime {
+  /** Context budget for inference. Catalog entries provide the default, which users can override. */
   maxContextSize: number
   sampling: { temperature: number; topP: number; topK: number; presencePenalty: number }
   /** Memory the weights plus context need with {@link maxContextSize} and with an 8k context, as

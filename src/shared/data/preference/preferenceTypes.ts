@@ -4,6 +4,8 @@ import type { DirectEndpoint } from '@cherrystudio/remote-protocol'
 import type { RemoteProviderId, WebSearchCapability as SharedWebSearchCapability } from '@cherrystudio/web-search'
 import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { BootConfigPreferenceKeys } from '@shared/data/bootConfig/bootConfigTypes'
+import type { LocalChatSettings } from '@shared/data/presets/localLlm'
+import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 import type { AgentLanguage } from '@shared/data/types/agentLanguage'
 import type { UniqueModelId } from '@shared/data/types/model'
 import { CodeCli } from '@shared/types/codeCli'
@@ -12,6 +14,7 @@ import type { ShortcutBinding } from '@shared/utils/shortcut'
 import type { PreferenceSchemas } from './preferenceSchemas'
 
 export type { ConversationListSort } from '../types/conversationList'
+export type LocalChatModelSettings = Partial<Record<LocalModelBundleId, LocalChatSettings>>
 
 /** DB-backed preferences only (stored in SQLite) */
 export type PreferenceDefaultScopeType = PreferenceSchemas['default']

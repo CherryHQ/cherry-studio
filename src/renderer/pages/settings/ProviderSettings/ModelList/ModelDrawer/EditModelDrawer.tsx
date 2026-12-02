@@ -1,18 +1,8 @@
-import { Check, ChevronDown, ChevronUp, CircleHelp } from 'lucide-react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  Button,
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-  Switch,
-  Tooltip
-} from '@cherrystudio/ui'
-import CopyIcon from '@renderer/components/icons/CopyIcon'
+import { Button, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@cherrystudio/ui'
 import { useModelMutations } from '@renderer/hooks/useModel'
 import { useProvider } from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
@@ -21,11 +11,11 @@ import type { UpdateModelDto } from '@shared/data/api/schemas/models'
 import { type EndpointType, type Model } from '@shared/data/types/model'
 import { parseUniqueModelId } from '@shared/data/types/model'
 
-import { useCopyToClipboard } from '../../hooks/useCopyToClipboard'
+import { ModelStreamingField } from '../../primitives/ModelStreamingField'
 import ProviderActions from '../../primitives/ProviderActions'
 import ProviderSection from '../../primitives/ProviderSection'
 import ProviderSettingsDrawer from '../../primitives/ProviderSettingsDrawer'
-import { drawerClasses, fieldClasses, ProviderHelpText } from '../../primitives/ProviderSettingsPrimitives'
+import { drawerClasses, ProviderHelpText } from '../../primitives/ProviderSettingsPrimitives'
 import {
   areModelClassificationsEqual,
   buildModelCapabilities,
@@ -95,7 +85,6 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const { t } = useTranslation()
   const { provider } = useProvider(providerId)
   const { updateModel } = useModelMutations()
-  const [modelIdCopied, copyModelId] = useCopyToClipboard()
   // Keep the last opened model around so `PageSidePanel`'s exit animation has stable content
   // after the parent clears its `editingModel` selection on close.
   const previousModelRef = useRef<Model | null>(modelProp)
@@ -393,17 +382,6 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
               showEndpointType={mode === 'endpoint-types'}
               endpointTypeControl="chips"
               modelIdDisabled
-              modelIdAction={
-                <button
-                  type="button"
-                  aria-label={t('message.copied')}
-                  className={fieldClasses.inputActionButton}
-                  onClick={() => {
-                    void copyModelId(apiModelId)
-                  }}>
-                  {modelIdCopied ? <Check size={14} className="text-success" /> : <CopyIcon size={14} />}
-                </button>
-              }
               onModelIdChange={(value) => {
                 setName(value)
                 setGroup(getDefaultGroupName(value))
@@ -529,29 +507,13 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 </div>
               )}
 
-              <div className={drawerClasses.switchCard}>
-                <div className="flex min-w-0 items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate font-normal text-[13px] text-muted-foreground leading-5">
-                      {t('settings.models.add.supported_text_delta.label')}
-                    </span>
-                    <Tooltip content={t('settings.models.add.supported_text_delta.tooltip')}>
-                      <span className="inline-flex h-5 w-4 shrink-0 items-center justify-center text-muted-foreground">
-                        <CircleHelp aria-hidden className="size-3" />
-                      </span>
-                    </Tooltip>
-                  </div>
-                  <Switch
-                    size="sm"
-                    aria-label={t('settings.models.add.supported_text_delta.label')}
-                    checked={supportsStreaming ?? false}
-                    onCheckedChange={(checked) => {
-                      setSupportsStreaming(checked)
-                      autoSave({ supportsStreaming: checked })
-                    }}
-                  />
-                </div>
-              </div>
+              <ModelStreamingField
+                checked={supportsStreaming ?? false}
+                onChange={(checked) => {
+                  setSupportsStreaming(checked)
+                  autoSave({ supportsStreaming: checked })
+                }}
+              />
 
               <div className={drawerClasses.sectionCard}>
                 <ModelPricingFields

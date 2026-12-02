@@ -14,7 +14,7 @@ sources:
 
 Cherry Studio can run five model capabilities on the user's own machine: knowledge-base
 embedding, PaddleOCR text recognition, speech recognition with FunASR Nano or Qwen3-ASR, speech synthesis with Qwen3-TTS or Kokoro,
-and chat with Qwen3.5 through node-llama-cpp (Apple Silicon only for now). Their model
+and GGUF chat models through llama.cpp on Apple Silicon, Windows x64, and Linux x64. Their model
 bundles and required native runtimes are fetched on demand rather than shipped in the installer.
 
 One module owns the whole path: what can be installed, how bytes get onto disk safely,
@@ -50,7 +50,7 @@ src/main/ai/localModel/
     ├── ocr/                       ← facade, protocol, model paths
     ├── asr/                       ← facade, discriminated engine requests, selected model paths
     ├── tts/                       ← facade, complete WAV and bounded PCM contracts
-    └── llm/                       ← chat facade and protocol (node-llama-cpp)
+    └── llm/                       ← chat facade and protocol
 ```
 
 ## The catalog is the only per-model code
@@ -365,12 +365,20 @@ rather than on a user's machine.
 
 ## Local chat
 
-Chat models run in their own `inference.llm` utility process through node-llama-cpp. Its native
+The `inference.llm` utility process owns the local chat runtime. Qwen3.5, Qwen3.8 and Gemma 4
+use the pinned llama.cpp server with a matching multimodal projector. The worker starts one
+authenticated server on loopback. Its stdin is tied to the worker lifetime. Windows and Linux
+x64 use the Vulkan build with CPU backends. Apple Silicon uses Metal. The installer verifies
+both the runtime archive and the projector. Upgrading an existing installation fetches only
+the missing files. A previous installation can continue serving text during that upgrade. The same installation downloads pinned `ffmpeg` and `ffprobe` binaries into the application toolchain.
+Video-capable models share this download. The server receives its directory via `--video-ffmpeg-dir`.
+Opening Local Models or installing a text-only model does not download the video tools.
+
+LFM2.5 Instruct and gpt-oss use node-llama-cpp. Its native
 binaries are the `node-llama-cpp` shared artifact (the npm `@node-llama-cpp/<platform>` package);
 the JS package is an app dependency patched to load them from the artifact directory.
 Apple Silicon uses Metal on macOS 14 and later. Windows and Linux x64 fetch the CPU archive.
-For NVIDIA devices the installer also tries the pinned CUDA archives. For AMD devices it tries
-the Vulkan archive. GPU archives go beside the CPU binary under the same versioned runtime
+The installer checks the available driver libraries with the loader. On Windows it also checks for the cuBLAS libraries required by the pinned CUDA binaries. NVIDIA devices use CUDA when available and Vulkan otherwise. AMD devices use Vulkan when available. Both can use CPU. Windows Vulkan loads weights without memory mapping to reduce peak host memory during upload. GPU archives go beside the CPU binary under the same versioned runtime
 directory. The worker checks for every required file before loading the chosen backend. If
 the GPU addon fails to initialize, the worker opens the CPU backend. Each platform requires
 packaged verification before its models can earn a hardware recommendation.
@@ -378,39 +386,58 @@ packaged verification before its models can earn a hardware recommendation.
 The process differs from the other capabilities because a chat model is large and conversations
 are long:
 
-- The model stays loaded; cancellation is **cooperative** (generation stops at its next token)
-  and the process idles out after 10 minutes instead of 60 seconds, so an agent paused on a tool
-  call does not reload the weights.
+- Cancelling an active request stops generation and leaves resident weights available to the next request.
+  Enter the idle timeout for each chat model in whole minutes, up to 35,791. The default is 10, and 0 disables
+  idle unloading. Changing the timeout while the model is idle starts a new countdown.
+  New requests cancel the countdown and start a fresh one when inference finishes.
+  Unloading frees the inference process and leaves the downloaded files available for the next request.
+  Quitting Cherry Studio unloads all resident local models even when the idle timeout is disabled.
+  Closing the window to the tray keeps the configured idle timeout in effect.
 - Each request carries its full history and reuses the shared context sequence; there is no
   per-conversation state in the process, so independent conversations can alternate.
-- Qwen3.5 is a hybrid model whose state cannot be rewound token by token, so reuse depends on the
-  checkpoint LlamaChat takes just before each reply's thought segment. Thinking is therefore turned
-  off with a zero thought budget, not with a template that drops the thought block: the next turn
-  then resumes from that checkpoint instead of re-reading the whole prompt.
 - Text and reasoning deltas stream back as events. Thinking follows the model's reasoning toggle
   (`reasoningEffort` in the provider options) and stays off when nothing is selected.
-- Tools reach node-llama-cpp as grammar-constrained functions. `toolSchema.ts` rewrites each JSON
+- The multimodal runtime receives native chat-template tool calls. On the text runtime, tools reach node-llama-cpp as grammar-constrained functions. `toolSchema.ts` rewrites each JSON
   Schema into the subset its grammar compiles (`anyOf` → `oneOf`, untyped → any value, referenced
   `allOf` parts merged, …), since unknown shapes otherwise compile to `null`. The grammar requires
   every declared property, so an optional one also accepts `null`, and those nulls are removed
   before the call reaches the tool. Tool results attach to their call in the model turn.
-- The context grows to 64k tokens. A prompt that still does not fit fails as a non-retryable
+- Users can set the context window up to the model's published native limit. Local inference
+  defaults to 32,768 tokens for LFM2.5 and 65,536 for the other chat models. The runtime can
+  allocate a smaller context to fit available memory. A prompt that still does not fit fails as a non-retryable
   `400`, so retry layers and agents stop instead of resending it.
 
-The catalog estimates the Qwen3.5 4B and 9B Metal memory requirements at 64k and 8k context from the pinned weights. The main process compares these estimates with available unified memory when listing models. A full-context tool-loop trial on matching hardware makes a model eligible for **Usable**. **Recommended** additionally requires at least 20% headroom, a median resident-model time to first token of at most five seconds and generation of at least ten tokens per second. A machine with insufficient memory even for the smaller context is **Incompatible**. Missing device or performance evidence leaves the fit **Unverified**.
+The main process checks available RAM and GPU memory locally when listing chat models. This check makes no network requests. Model size includes the projector for multimodal bundles. A matching tool-loop trial takes precedence. Its **Recommended** rating requires 20% free headroom, median time to first token at most five seconds and generation of at least ten tokens per second.
 
-The 4B trial reported in [#21882](https://github.com/CherryHQ/cherry-studio/pull/21882) covers an Apple M5 with 24 GiB. Its reported agent prompt was about 35k tokens. The 8k estimate provides a lower bound on memory consumption. Suitability for shorter agent tasks requires a separate trial.
+Without a matching trial, the rating estimates capacity. When no backend-specific estimate exists, the budget includes the GGUF file sizes plus the larger of 2 GiB or half the weight size for context and working buffers. A GPU fit with 20% headroom is **Recommended**. A CPU or split RAM/VRAM fit is **Usable**. Dedicated GPU backends also reserve 2 GiB of host RAM. Shared GPU memory counts once. A model whose weights cannot fit in the available pools is **Incompatible**. If only total VRAM is known, it supplies an upper bound for ruling out oversized models. Insufficient information or uncertain headroom leaves the rating **Unverified**.
 
-The catalog also lists four candidates awaiting an end-to-end agent tool round trip: LFM2.5-1.2B-Instruct Q4_K_M, Gemma 4 E4B IT Q4_0, gpt-oss-20b MXFP4, and Qwen3.8-Flash-Next IQ4_NL. Each file has a pinned Hugging Face and ModelScope revision, its expected byte count, and a common SHA-256 digest. The two Qwen3.8 files form one model. Candidate cards remain visible with installation disabled, and the agent model selector only exposes installable, ready models.
+The historical Qwen3.5 4B Metal trial used node-llama-cpp. Multimodal bundles use size-based ratings until measurements exist for the current runtime.
 
-Settings shows one localized use case per model and the rating as an icon and text. The remaining download size includes missing weights and the missing shared runtime when their sizes are known. Choosing a ready chat model opens the agent creation wizard with the local model selected.
+LFM2.5-1.2B-Instruct Q4_K_M, Gemma 4 E4B IT Q4_0, gpt-oss-20b MXFP4, and Qwen3.8-Flash-Next IQ4_NL can be deployed on supported hosts while their agent tool round trips await validation. Settings sorts cards within each capability by total model file size, counting both Qwen3.8 shards and placing unknown sizes last. A missing performance rating permits deployment. The agent model selector exposes models once installation finishes.
+
+Settings shows one localized use case per model and the rating as an icon and text. The remaining download size includes missing weights and the selected runtime archives. Before a transfer the installer checks available disk space for both the compressed archives and their extracted contents. On a shared volume it accounts for the archives being discarded before the weights arrive. Choosing a ready chat model opens the agent creation wizard with the local model selected.
+
+The settings button on an installed card opens a side panel, including a confirmed removal action.
+Chat models have a read-only model ID, editable display name and group, and a streaming switch.
+Turning streaming off delivers the completed reply at once. The panel saves each field when
+editing finishes. Chat models also
+expose the context window, input and output token limits, temperature, Top-K and Top-P. Both
+token limits default to zero, which leaves the model without an additional per-request cap.
+An input limit counts the formatted prompt, including history and tool definitions, before generation.
+An output limit caps generation even if the request asks for more tokens. Settings persist per bundle. The next
+request uses the saved defaults, with explicit request sampling options taking precedence.
+Changing the context window recreates the context on the next request.
 
 The AI SDK side is the `local-llm` provider (`provider/custom/localLlm`), separate from
 `local-embedding`. The seeder creates its provider row and one model row per chat bundle, with
 the bundle id as `modelId`. Rows start **disabled**: the `llm` capability's `syncInstallState`
 enables a row once the bundle is installed and disables it after removal, and
 `LocalModelService` re-syncs from disk at startup. The files on disk remain the install state;
-the row only decides whether the model selector lists the model.
+enabled rows appear in the model selector and under **Local Models** in provider settings.
+The provider appears after the first chat model is installed. Its standard provider header and
+grouped model list support search and filtering. The settings button on each row opens the
+same settings side panel as the local model card, directly over the provider list.
+Removing the last installed chat model hides the provider.
 
 ## Known limits
 
@@ -419,7 +446,7 @@ the row only decides whether the model selector lists the model.
 - No streaming download resume. A failed download restarts that file from zero.
 - ASR, embedding and OCR still return complete results. Qwen3-TTS also supports bounded PCM
   output; continuous ASR input and transcription revisions are separate capabilities.
-- Local chat is text-only.
+- Qwen3.5 and Qwen3.8 accept images and video. Gemma 4 E4B also accepts audio. LFM2.5 Instruct and gpt-oss accept text.
 - Switching to another conversation re-reads its whole prompt. An agent's prompt is about 35k
   tokens, roughly a minute or two on Apple Silicon; later turns in the same conversation resume
   in seconds.

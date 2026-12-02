@@ -4,10 +4,8 @@ import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type * as CherryStudioUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import type * as DataApiModule from '@data/DataApiService'
 import {
@@ -33,6 +31,7 @@ vi.mock('@renderer/components/resourceCatalog/dialogs/AgentCreateDialog', () => 
 }))
 
 vi.unmock('@data/hooks/useCache')
+vi.unmock('@cherrystudio/ui')
 
 vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: (...args: unknown[]) => mockRequest(...args) }
@@ -45,37 +44,6 @@ function publishLocalModelStatus(id: LocalModelBundleId, snapshot: LocalModelSta
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
-}))
-
-vi.mock('@cherrystudio/ui', async (importOriginal) => ({
-  PageHeader: (await importOriginal<typeof CherryStudioUi>()).PageHeader,
-  HelpTooltip: () => null,
-  Badge: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
-  Button: ({
-    children,
-    onClick,
-    disabled,
-    'aria-label': ariaLabel
-  }: {
-    children?: ReactNode
-    onClick?: () => void
-    disabled?: boolean
-    'aria-label'?: string
-  }) => (
-    <button type="button" disabled={disabled} onClick={onClick} aria-label={ariaLabel}>
-      {children}
-    </button>
-  ),
-  Label: ({ children, ...props }: React.LabelHTMLAttributes<HTMLLabelElement>) => <label {...props}>{children}</label>,
-  Switch: ({
-    checked,
-    onCheckedChange,
-    id
-  }: {
-    checked: boolean
-    id?: string
-    onCheckedChange: (checked: boolean) => void
-  }) => <input id={id} type="checkbox" checked={checked} onChange={(event) => onCheckedChange(event.target.checked)} />
 }))
 
 const EMBEDDING = 'qwen3-embedding-0.6b'
@@ -118,6 +86,86 @@ describe('LocalModelsSection', () => {
     expect(screen.queryByText('settings.voice.resources.system')).not.toBeInTheDocument()
   })
 
+  it('opens settings for the installed model and saves its sampling and context values without removing it', async () => {
+    const id = 'qwen3.5-4b-q4_k_m'
+    getModelOrProvider.mockResolvedValueOnce({ name: 'Qwen3.5 4B', group: 'Qwen', supportsStreaming: true })
+    const defaults = {
+      contextSize: 65536,
+      maxInputTokens: 0,
+      maxOutputTokens: 0,
+      temperature: 1,
+      topK: 20,
+      topP: 0.95,
+      idleUnloadMinutes: 10
+    }
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { models: [{ id, capability: 'llm' }] }
+      if (route === 'local_model.get_chat_settings') return { defaults, settings: defaults, maxContextSize: 262_144 }
+      return undefined
+    })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    const user = userEvent.setup()
+    render(<LocalModelsSection />)
+    await user.click(await screen.findByRole('button', { name: /common.settings/ }))
+    const dialog = within(await screen.findByRole('dialog'))
+    const context = await dialog.findByRole('spinbutton', { name: 'models.detail.context_window' })
+    expect(dialog.getAllByRole('slider')).toHaveLength(6)
+    const unloadLabel = { name: 'settings.dependencies.localModels.idleUnloadMinutes' }
+    expect(dialog.queryByRole('slider', unloadLabel)).not.toBeInTheDocument()
+    const unload = dialog.getByRole('spinbutton', unloadLabel)
+    expect(unload).toHaveValue(10)
+    for (const minutes of [10_080, 0]) {
+      await user.clear(unload)
+      await user.type(unload, `${minutes}{Enter}`)
+      expect(mockRequest).toHaveBeenCalledWith('local_model.set_chat_settings', {
+        id,
+        settings: { idleUnloadMinutes: minutes }
+      })
+    }
+    const help = dialog.getByRole('button', { name: 'models.detail.context_window' })
+    await user.hover(help)
+    expect(await dialog.findByRole('tooltip')).toHaveTextContent(
+      'settings.dependencies.localModels.parameters.contextSize'
+    )
+    await user.click(context)
+    await user.clear(context)
+    await user.type(context, '131072')
+    const contextSlider = dialog.getByRole('slider', { name: 'models.detail.context_window' })
+    expect(context).toHaveAttribute('max', '262144')
+    expect(contextSlider).toHaveAttribute('aria-valuemax', '262144')
+    expect(contextSlider).toHaveAttribute('aria-valuenow', '131072')
+    contextSlider.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(context).toHaveValue(131584)
+    const inputLimit = dialog.getByRole('spinbutton', { name: 'settings.models.add.max_input_tokens.label' })
+    await user.clear(inputLimit)
+    await user.type(inputLimit, '4096')
+    const outputSlider = dialog.getByRole('slider', { name: 'settings.models.add.max_output_tokens.label' })
+    outputSlider.focus()
+    await user.keyboard('{Home}{ArrowRight}')
+    expect(dialog.getByRole('spinbutton', { name: 'settings.models.add.max_output_tokens.label' })).toHaveValue(128)
+    const topK = dialog.getByRole('spinbutton', { name: 'library.config.basic.top_k' })
+    await user.clear(topK)
+    await user.type(topK, '250')
+    expect(dialog.getByRole('slider', { name: 'library.config.basic.top_k' })).toHaveAttribute('aria-valuenow', '250')
+    const temperature = dialog.getByRole('slider', { name: 'library.config.basic.temperature' })
+    temperature.focus()
+    await user.keyboard('{Home}{ArrowRight}')
+    expect(dialog.getByRole('spinbutton', { name: 'library.config.basic.temperature' })).toHaveValue(0.05)
+    expect(dialog.getByRole('button', { name: 'settings.models.manage.remove_model' })).toBeInTheDocument()
+    expect(dialog.queryByRole('button', { name: 'common.save' })).not.toBeInTheDocument()
+    for (const [field, value] of Object.entries({
+      contextSize: 131584,
+      maxInputTokens: 4096,
+      maxOutputTokens: 128,
+      temperature: 0.05,
+      topK: 250
+    })) {
+      expect(mockRequest).toHaveBeenCalledWith('local_model.set_chat_settings', { id, settings: { [field]: value } })
+    }
+    expect(mockRequest).not.toHaveBeenCalledWith('local_model.remove', { id })
+  })
+
   it('shows a supported acceleration switch and persists the user choice', async () => {
     const user = userEvent.setup()
     mockRoutes((route) => {
@@ -127,7 +175,7 @@ describe('LocalModelsSection', () => {
 
     render(<LocalModelsSection />)
 
-    const acceleration = await screen.findByRole('checkbox', {
+    const acceleration = await screen.findByRole('switch', {
       name: /settings\.dependencies\.localModels\.acceleration\.label/
     })
     expect(acceleration).not.toBeChecked()
@@ -147,7 +195,7 @@ describe('LocalModelsSection', () => {
 
     await waitFor(() => expect(mockRequest).toHaveBeenCalledWith('local_model.get_acceleration_capability'))
     expect(
-      screen.queryByRole('checkbox', { name: /settings\.dependencies\.localModels\.acceleration\.label/ })
+      screen.queryByRole('switch', { name: /settings\.dependencies\.localModels\.acceleration\.label/ })
     ).not.toBeInTheDocument()
   })
 
@@ -165,7 +213,7 @@ describe('LocalModelsSection', () => {
       expect(warnSpy).toHaveBeenCalledWith('Failed to detect local inference hardware acceleration', error)
     )
     expect(
-      screen.queryByRole('checkbox', { name: /settings\.dependencies\.localModels\.acceleration\.label/ })
+      screen.queryByRole('switch', { name: /settings\.dependencies\.localModels\.acceleration\.label/ })
     ).not.toBeInTheDocument()
   })
 
@@ -377,24 +425,33 @@ describe('LocalModelsSection', () => {
     render(<LocalModelsSection />)
     await userEvent.click(
       await screen.findByRole('button', {
-        name: installed ? 'settings.dependencies.localModels.use' : 'settings.dependencies.localModels.deployAgent'
+        name: installed ? 'settings.dependencies.localModels.use' : 'settings.dependencies.localModels.download'
       })
     )
     expect(await screen.findByRole('dialog')).toHaveTextContent('local-llm::' + chat)
     expect(mockRequest.mock.calls.filter(([route]) => route === 'local_model.download')).toHaveLength(installed ? 0 : 1)
   })
 
-  it('shows an unvalidated candidate without offering an installation', async () => {
+  it('offers deployment for an unrated model and sorts by total weights even when a larger model is cached', async () => {
     const id = 'lfm2.5-1.2b-q4_k_m'
+    const larger = 'qwen3.5-4b-q4_k_m'
     mockRequest.mockImplementation(async (route) =>
-      route === 'local_model.list' ? { models: [{ id, capability: 'llm', chatValidationPending: true }] } : undefined
+      route === 'local_model.list'
+        ? {
+            models: [
+              { id: larger, capability: 'llm', weightBytes: 2_740_937_888 },
+              { id, capability: 'llm', weightBytes: 730_895_168 }
+            ]
+          }
+        : undefined
     )
-    publishLocalModelStatus(id, { status: 'unsupported', percent: 0 })
+    publishLocalModelStatus(larger, { status: 'ready', percent: 100, remainingDownloadBytes: 0 })
     render(<LocalModelsSection />)
-    const card = await screen.findByRole('listitem')
+    const [card, cached] = await screen.findAllByRole('listitem')
     expect(within(card).getByText('LFM2.5-1.2B-Instruct')).toBeInTheDocument()
     expect(within(card).getByText('settings.dependencies.localModels.fit.unverified')).toBeInTheDocument()
-    expect(within(card).getByRole('button', { name: 'settings.dependencies.localModels.deployAgent' })).toBeDisabled()
+    expect(within(card).getByRole('button', { name: 'settings.dependencies.localModels.download' })).toBeEnabled()
+    expect(within(cached).getByRole('button', { name: 'settings.dependencies.localModels.use' })).toBeEnabled()
   })
 
   it('labels a chat model with how its memory need fits this machine', async () => {

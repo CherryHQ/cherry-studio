@@ -1,10 +1,13 @@
 import { application } from '@application'
+import { getLocalChatSettings, setLocalChatSettings } from '@main/ai/localModel'
 import { regionService } from '@main/services/RegionService'
 import type { localModelRequestSchemas } from '@shared/ipc/schemas/localModel'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
 /** Thin IPC adapters; bundle lifecycle and shared-artifact cleanup stay in the domain service. */
 export const localModelHandlers: IpcHandlersFor<typeof localModelRequestSchemas> = {
+  'local_model.get_chat_settings': async ({ id }) => getLocalChatSettings(id),
+  'local_model.set_chat_settings': async ({ id, settings }) => setLocalChatSettings(id, settings),
   'local_model.get_acceleration_capability': async () => ({
     supported: application.get('LocalModelService').isHardwareAccelerationSupported()
   }),

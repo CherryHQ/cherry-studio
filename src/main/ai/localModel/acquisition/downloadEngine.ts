@@ -39,7 +39,7 @@ export async function withMirrorFallback<T>(
     try {
       return await attempt(url)
     } catch (error) {
-      if (signal.aborted) throw error
+      if (signal.aborted || (error as NodeJS.ErrnoException)?.code === 'ENOSPC') throw error
       lastError = error
       logger.warn(`mirror failed for ${label}, trying next`, { url, error: String(error) })
     }

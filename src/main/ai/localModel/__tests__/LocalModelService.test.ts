@@ -16,6 +16,11 @@ const EMBEDDING = 'qwen3-embedding-0.6b'
 const OCR = 'pp-ocrv6-medium'
 const ASR = 'funasr-nano-int8'
 
+vi.mock('../acquisition/llamaAcceleration', () => ({
+  detectLlamaAcceleration: async () => undefined,
+  readLlamaGpuMemory: async () => undefined
+}))
+
 const { scanBundleFiles, isArtifactReady, removeArtifactIfUnused, sweepStaleDownloads } = vi.hoisted(() => ({
   scanBundleFiles: vi.fn(),
   isArtifactReady: vi.fn(),
@@ -49,6 +54,8 @@ vi.mock('@data/services/KnowledgeBaseService', () => ({
 vi.mock('../installation/LocalModelStorageService', () => ({
   localModelStorageService: {
     scanBundleFiles,
+    legacyChatDir: () => null,
+    chatRuntimeDir: () => null,
     isArtifactReady,
     isArtifactSupported: () => true,
     isBundleSupported: () => true,
@@ -154,6 +161,11 @@ describe('lifecycle', () => {
     await stop
     await expect(removal).resolves.toEqual({ removed: true })
   })
+})
+
+it('counts all GGUF shards and the projector when reporting weight size for the settings cards', async () => {
+  const models = await localModelService.listModels()
+  expect(models.find(({ id }) => id === 'qwen3.8-flash-next-iq4_nl')?.weightBytes).toBe(102_048_909_152 + 616_703_104)
 })
 
 describe('status snapshots', () => {

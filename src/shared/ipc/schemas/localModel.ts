@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import { localChatSettingsPatchSchema, localChatSettingsSchema } from '@shared/data/presets/localLlm'
 import {
   LOCAL_CHAT_MODEL_FITS,
   LOCAL_MODEL_BUNDLE_IDS,
@@ -26,13 +27,25 @@ const bundleInput = z.object({ id: z.enum(LOCAL_MODEL_BUNDLE_IDS) })
 
 // ── Request: renderer→main calls (zod values, always parsed) ──
 export const localModelRequestSchemas = {
+  'local_model.get_chat_settings': defineRoute({
+    input: bundleInput,
+    output: z.object({
+      settings: localChatSettingsSchema,
+      defaults: localChatSettingsSchema,
+      maxContextSize: z.int32().positive()
+    })
+  }),
+  'local_model.set_chat_settings': defineRoute({
+    input: bundleInput.extend({ settings: localChatSettingsPatchSchema }),
+    output: z.void()
+  }),
   'local_model.get_acceleration_capability': defineRoute({
     input: z.void(),
     output: z.object({ supported: z.boolean() })
   }),
   // Everything installable, in catalog order. `capability` is what the cards render
   // their name/icon from, so a new bundle needs no component change. Chat models add the
-  // estimated memory for their full context and how that fits this machine.
+  // estimated memory at the default context size and how that fits this machine.
   'local_model.list': defineRoute({
     input: z.void(),
     output: z.object({
@@ -40,7 +53,7 @@ export const localModelRequestSchemas = {
         z.object({
           id: z.enum(LOCAL_MODEL_BUNDLE_IDS),
           capability: z.enum(LOCAL_MODEL_CAPABILITIES),
-          chatValidationPending: z.boolean().optional(),
+          weightBytes: z.number().optional(),
           memory: z
             .object({
               bytes: z.number().optional(),

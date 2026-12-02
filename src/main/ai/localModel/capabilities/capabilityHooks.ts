@@ -8,7 +8,6 @@ import { LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '@shared/data/presets/localEmbed
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId, LocalModelCapability } from '@shared/data/presets/localModel'
 
-import { getModelBundle } from '../catalog/catalog'
 import type { CapabilityHooks } from '../installation/BundleInstaller'
 
 const logger = loggerService.withContext('localModelCapabilityHooks')
@@ -32,7 +31,6 @@ const CAPABILITY_HOOKS: Record<LocalModelCapability, (modelId: LocalModelBundleI
     terminateRuntimeThen: (after) => application.get('LlmInferenceService').removeModelThen(modelId, after),
     // The seeded model-selector row lists the model only while it can run.
     syncInstallState: async (installed) => {
-      if (getModelBundle(modelId).chatValidationPending) return
       if (modelService.getByKey(LOCAL_LLM_PROVIDER_ID, modelId).isEnabled === installed) return
       modelService.update(LOCAL_LLM_PROVIDER_ID, modelId, { isEnabled: installed })
       notifyDataApiDataChange([{ endpoint: '/models', kind: 'membership' }])

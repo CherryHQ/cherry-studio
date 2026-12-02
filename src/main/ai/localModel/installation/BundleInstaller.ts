@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import path from 'node:path'
 
 import { loggerService } from '@logger'
 import type {
@@ -10,9 +11,11 @@ import type {
 } from '@shared/data/presets/localModel'
 
 import { downloadBundleFiles } from '../acquisition/bundleDownload'
+import { detectLlamaAcceleration } from '../acquisition/llamaAcceleration'
 import { type DownloadSourcePreference, type ModelSourceId, modelSourceOrder } from '../acquisition/modelSource'
 import { type ArtifactRegistryId, artifactRegistryOrder } from '../acquisition/tarballArtifact'
 import type { ModelBundle } from '../catalog/types'
+import { assertChatDownloadSpace } from './chatDownloadSpace'
 import { localModelStorageService } from './LocalModelStorageService'
 
 const logger = loggerService.withContext('BundleInstaller')
@@ -67,7 +70,7 @@ export interface CapabilityHooks {
 export class BundleInstaller {
   private attempt: DownloadAttempt | null = null
   private removalInFlight: Promise<{ removed: boolean }> | null = null
-  private lastDownloadFailed = false
+  private lastDownloadError?: LocalModelErrorCode
   private incompleteLogged = false
 
   constructor(
@@ -92,7 +95,7 @@ export class BundleInstaller {
   getStatusInfo(): { status: LocalModelStatus; errorCode?: LocalModelErrorCode; hintCode?: LocalModelStatusHintCode } {
     if (!localModelStorageService.isBundleSupported(this.bundle)) return { status: 'unsupported' }
     if (this.attempt) return { status: 'downloading' }
-    if (this.lastDownloadFailed) return { status: 'error', errorCode: 'download_failed' }
+    if (this.lastDownloadError) return { status: 'error', errorCode: this.lastDownloadError }
 
     const state = localModelStorageService.scanBundleFiles(this.bundle)
     switch (state.status) {
@@ -105,6 +108,13 @@ export class BundleInstaller {
           ? { status: 'ready' }
           : { status: 'not_downloaded', hintCode: 'missing_shared_runtime' }
       case 'incomplete':
+        // Text-only installations already have every weight. Offer the normal incremental download.
+        if (
+          state.missingFiles.length === 1 &&
+          this.bundle.files.some((file) => file.key === 'projector' && file.relPath === state.missingFiles[0])
+        ) {
+          return { status: 'not_downloaded' }
+        }
         if (!this.incompleteLogged) {
           logger.warn('local model files are incomplete', { bundle: this.bundle.id, missing: state.missingFiles })
           this.incompleteLogged = true
@@ -136,7 +146,7 @@ export class BundleInstaller {
       return this.download(resolvePreference)
     }
 
-    this.lastDownloadFailed = false
+    this.lastDownloadError = undefined
     const controller = new AbortController()
     const promise = Promise.resolve().then(() => this.runDownloadAttempt(controller, resolvePreference))
     this.attempt = { controller, phase: 'active', percent: 0, promise }
@@ -184,13 +194,17 @@ export class BundleInstaller {
       outcome = {
         kind: 'error',
         error,
-        terminal: { status: 'error', percent: 0, errorCode: 'download_failed' }
+        terminal: {
+          status: 'error',
+          percent: 0,
+          errorCode: (error as NodeJS.ErrnoException)?.code === 'ENOSPC' ? 'insufficient_disk' : 'download_failed'
+        }
       }
     }
 
     if (this.attempt?.controller === controller) this.attempt.phase = 'draining'
     releaseReservations?.()
-    this.lastDownloadFailed = outcome.kind === 'error'
+    this.lastDownloadError = outcome.kind === 'error' ? outcome.terminal.errorCode : undefined
     if (outcome.kind === 'error' || outcome.result === 'cancelled') {
       await this.runSharedArtifactFinalizer()
     }
@@ -219,6 +233,18 @@ export class BundleInstaller {
     registryOrder: readonly [ArtifactRegistryId, ...ArtifactRegistryId[]]
   ): Promise<void> {
     const pending = localModelStorageService.pendingBundleFiles(this.bundle)
+    if (this.bundle.runtime?.chat) {
+      await detectLlamaAcceleration()
+      const size = localModelStorageService.chatDownloadSize(this.bundle, pending)
+      if (size && (size.weights || size.archives)) {
+        await assertChatDownloadSpace(
+          size,
+          localModelStorageService.bundleInstallDir(this.bundle),
+          path.dirname(localModelStorageService.artifactPath(this.bundle.requires[0]))
+        )
+      }
+      signal.throwIfAborted()
+    }
     const artifactWeight = this.bundle.requires.reduce(
       (sum, id) => sum + (localModelStorageService.isArtifactReady(id) ? 0 : SHARED_ARTIFACT_WEIGHT),
       0
@@ -321,7 +347,13 @@ export class BundleInstaller {
     const sync = this.hooks.syncInstallState
     if (!sync) return
     try {
-      await sync(installed ?? this.getStatus() === 'ready')
+      await sync(
+        installed ??
+          (this.getStatus() === 'ready' ||
+            (this.bundle.requires.includes('ffmpeg') &&
+              Boolean(localModelStorageService.chatRuntimeDir(this.bundle, false))) ||
+            Boolean(localModelStorageService.legacyChatDir(this.bundle)))
+      )
     } catch (error) {
       logger.warn('failed to sync local model install state', { bundle: this.bundle.id, error: String(error) })
     }

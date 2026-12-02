@@ -26,7 +26,7 @@ interface ModelListItemProps {
   savingKeyId?: string | null
   onToggleApiKey?: (keyId: string, enabled: boolean) => Promise<void>
   onEdit: (model: Model) => void
-  onDelete: (model: Model) => Promise<void>
+  onDelete?: (model: Model) => Promise<void>
 }
 
 const ModelListItem: React.FC<ModelListItemProps> = ({
@@ -52,7 +52,7 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
   }, [model, onEdit])
 
   const handleDelete = useCallback(() => {
-    void onDelete(model).catch((error) => {
+    void onDelete?.(model).catch((error) => {
       toast.error(
         getModelOperationErrorMessage(error, {
           fallback: t('settings.models.manage.operation_failed'),
@@ -93,18 +93,20 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
               <Bolt className="size-4" />
             </Button>
           </Tooltip>
-          <Tooltip content={deleteTooltip} placement="top">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className={`${modelListClasses.rowActionButton} ${modelListClasses.rowDangerActionButton}`}
-              aria-label={t('settings.models.manage.remove_model')}
-              disabled={disabled || isDefaultModel}
-              onClick={handleDelete}>
-              <Minus className="size-4" />
-            </Button>
-          </Tooltip>
+          {onDelete && (
+            <Tooltip content={deleteTooltip} placement="top">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className={`${modelListClasses.rowActionButton} ${modelListClasses.rowDangerActionButton}`}
+                aria-label={t('settings.models.manage.remove_model')}
+                disabled={disabled || isDefaultModel}
+                onClick={handleDelete}>
+                <Minus className="size-4" />
+              </Button>
+            </Tooltip>
+          )}
         </div>
       </div>
     </ModelListRow>

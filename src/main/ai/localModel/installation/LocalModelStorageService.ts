@@ -7,9 +7,11 @@ import { KeyedMutex } from '@shared/utils/async'
 
 import {
   artifactEntryPath,
+  artifactPlatformFiles,
   type ArtifactRegistryId,
   artifactStagingDir,
   installArtifact,
+  pendingArtifactArchives,
   isArtifactInstalled,
   isArtifactSupported,
   removeArtifact
@@ -46,6 +48,20 @@ export class LocalModelStorageService {
   private readonly artifactSweeps = new Map<SharedArtifactId, Promise<void>>()
   private readonly artifactLifecycleGate = new KeyedMutex()
 
+  /** A missing video decoder only blocks requests that actually contain video. */
+  chatRuntimeDir(bundle: ModelBundle, needsVideo: boolean): string | null {
+    const ready = bundle.requires.every((id) => (id === 'ffmpeg' && !needsVideo) || this.isArtifactReady(id))
+    return ready && this.isBundleSupported(bundle) ? this.resolveInstalledDir(bundle) : null
+  }
+
+  /** A pre-projector installation can still serve text while its multimodal files are pending. */
+  legacyChatDir(bundle: ModelBundle): string | null {
+    if (!bundle.requires.includes('llama-server')) return null
+    const weights = bundle.files.filter((file) => file.key !== 'projector')
+    const dir = this.resolveInstalledDir({ ...bundle, files: weights })
+    return dir && this.isArtifactSupported('node-llama-cpp') && this.isArtifactReady('node-llama-cpp') ? dir : null
+  }
+
   /** The bundle's own root — what removal deletes. Wider than the model directory when
    * a loader dictates a nested layout, so no empty parent chain is left behind. */
   bundleRootDir(bundle: ModelBundle): string {
@@ -66,6 +82,26 @@ export class LocalModelStorageService {
       const stat = fs.statSync(this.bundleFilePath(bundle, file, dir), { throwIfNoEntry: false })
       return !stat?.isFile() || stat.size < file.minBytes
     })
+  }
+
+  chatDownloadSize(bundle: ModelBundle, pending = this.pendingBundleFiles(bundle)) {
+    const files = pending.map((file) => ('sizeBytes' in file ? file.sizeBytes : undefined))
+    if (!files.every((size): size is number => size !== undefined)) return undefined
+    const weights = files.reduce((sum, size) => sum + size, 0)
+    let archives = 0
+    let extracted = 0
+    for (const id of bundle.requires) {
+      if (this.isArtifactReady(id)) continue
+      const artifact = getSharedArtifact(id)
+      const platform = artifactPlatformFiles(artifact)
+      if (!platform) return undefined
+      for (const item of pendingArtifactArchives(artifact, platform)) {
+        if (item.downloadBytes === undefined || item.installedBytes === undefined) return undefined
+        archives += item.downloadBytes
+        extracted += item.installedBytes
+      }
+    }
+    return { weights, archives, extracted }
   }
 
   /** The files a download still has to fetch. Everything already on disk is left alone, so
@@ -233,7 +269,7 @@ export class LocalModelStorageService {
   }
 
   isBundleSupported(bundle: ModelBundle): boolean {
-    return !bundle.chatValidationPending && bundle.requires.every((id) => this.isArtifactSupported(id))
+    return bundle.requires.every((id) => this.isArtifactSupported(id))
   }
 
   /** Absolute path to the artifact's loadable entry file (see {@link artifactEntryPath}). */

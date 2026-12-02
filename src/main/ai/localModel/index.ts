@@ -8,10 +8,12 @@ export type {
   LlmGenerateInput,
   LlmGenerateResult,
   LlmTool,
-  LlmToolCall
+  LlmToolCall,
+  LlmUserPart
 } from './capabilities/llm/protocol'
 export { LLM_CONTEXT_OVERFLOW } from './capabilities/llm/protocol'
 export { LlmInferenceService } from './capabilities/llm/LlmInferenceService'
+export { getLocalChatSettings, setLocalChatSettings } from './capabilities/llm/chatSettings'
 export { OcrInferenceService } from './capabilities/ocr/OcrInferenceService'
 export type { OcrLine, OcrRecognizeSource } from './capabilities/ocr/protocol'
 export { TtsInferenceService } from './capabilities/tts/TtsInferenceService'

@@ -2,13 +2,34 @@ import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { Model } from '@shared/data/types/model'
+
+import { type ApiKeyWithStatus, HealthStatus, type ModelWithStatus } from '../../types/healthCheck'
 import { useProviderModelList } from '../useProviderModelList'
 
 const useModelsMock = vi.fn()
 const deleteModelMock = vi.fn()
 const deleteModelsMock = vi.fn()
 const refetchModelsMock = vi.fn()
-const completedModelStatusesMock = vi.fn<() => any[]>(() => [])
+
+const failedKey: ApiKeyWithStatus = {
+  kind: 'failed',
+  credential: { kind: 'provider-auth', id: 'provider-auth', key: '' },
+  status: HealthStatus.FAILED,
+  checking: false,
+  error: { name: 'Error', message: 'Connection failed', stack: null }
+}
+const okKey: ApiKeyWithStatus = {
+  kind: 'ok',
+  credential: { kind: 'provider-auth', id: 'provider-auth', key: '' },
+  status: HealthStatus.SUCCESS,
+  checking: false,
+  latency: 10
+}
+
+function failedStatus(model: Model, keyResults = [failedKey]): ModelWithStatus {
+  return { kind: 'failed', model, status: HealthStatus.FAILED, checking: false, keyResults }
+}
 
 const models = [
   {
@@ -27,10 +48,6 @@ const models = [
   }
 ] as any
 
-vi.mock('../modelListHealthContext', () => ({
-  useModelListHealthRun: () => ({ completedModelStatuses: completedModelStatusesMock() })
-}))
-
 vi.mock('@renderer/hooks/useModel', () => ({
   useModels: (...args: any[]) => useModelsMock(...args),
   useModelMutations: () => ({
@@ -42,13 +59,21 @@ vi.mock('@renderer/hooks/useModel', () => ({
 describe('useProviderModelList', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    completedModelStatusesMock.mockReturnValue([])
     MockUsePreferenceUtils.resetMocks()
 
     refetchModelsMock.mockResolvedValue(models)
     useModelsMock.mockReturnValue({ models, isLoading: false, refetch: refetchModelsMock })
     deleteModelMock.mockResolvedValue(undefined)
     deleteModelsMock.mockResolvedValue(undefined)
+  })
+
+  it('lists installed local models without a health-check provider', () => {
+    const model = { ...models[0], id: 'local-llm::qwen3.5-4b-q4_k_m', providerId: 'local-llm' }
+    useModelsMock.mockReturnValue({ models: [model], isLoading: false, refetch: refetchModelsMock })
+    const { result } = renderHook(() => useProviderModelList({ providerId: 'local-llm' }))
+
+    expect(result.current.sections.enabledSections.flatMap((section) => section.items)).toEqual([{ model }])
+    expect(result.current.header.failedModelCount).toBe(0)
   })
 
   it('opens local edit drawer state when editing a model', () => {
@@ -68,37 +93,8 @@ describe('useProviderModelList', () => {
   })
 
   it('exposes only completely inaccessible models in the failed filter', () => {
-    const failedStatus = {
-      kind: 'failed',
-      model: models[0],
-      status: 'failed',
-      checking: false,
-      keyResults: [
-        {
-          kind: 'failed',
-          credential: { kind: 'provider-auth', id: 'provider-auth', key: '' },
-          status: 'failed',
-          checking: false
-        }
-      ]
-    }
-    const partialStatus = {
-      ...failedStatus,
-      model: models[1],
-      keyResults: [
-        ...failedStatus.keyResults,
-        {
-          kind: 'ok',
-          credential: { kind: 'provider-auth', id: 'provider-auth', key: '' },
-          status: 'success',
-          checking: false,
-          latency: 10
-        }
-      ]
-    }
-    completedModelStatusesMock.mockReturnValue([failedStatus, partialStatus])
-
-    const { result } = renderHook(() => useProviderModelList({ providerId: 'openai' }))
+    const completedModelStatuses = [failedStatus(models[0]), failedStatus(models[1], [failedKey, okKey])]
+    const { result } = renderHook(() => useProviderModelList({ providerId: 'openai', completedModelStatuses }))
 
     expect(result.current.header.failedModelCount).toBe(1)
     act(() => result.current.header.setSelectedFilter('failed'))
@@ -106,50 +102,22 @@ describe('useProviderModelList', () => {
   })
 
   it('returns to all models when a rerun invalidates the failed filter', async () => {
-    const failedStatus = {
-      kind: 'failed',
-      model: models[0],
-      status: 'failed',
-      checking: false,
-      keyResults: [
-        {
-          kind: 'failed',
-          credential: { kind: 'provider-auth', id: 'provider-auth', key: '' },
-          status: 'failed',
-          checking: false
-        }
-      ]
-    }
-    completedModelStatusesMock.mockReturnValue([failedStatus])
-
-    const { result, rerender } = renderHook(() => useProviderModelList({ providerId: 'openai' }))
+    const { result, rerender } = renderHook(
+      (completedModelStatuses: ModelWithStatus[]) =>
+        useProviderModelList({ providerId: 'openai', completedModelStatuses }),
+      { initialProps: [failedStatus(models[0])] }
+    )
     act(() => result.current.header.setSelectedFilter('failed'))
     expect(result.current.header.selectedFilter).toBe('failed')
 
-    completedModelStatusesMock.mockReturnValue([])
-    rerender()
+    rerender([])
 
     await waitFor(() => expect(result.current.header.selectedFilter).toBe('all'))
   })
 
   it('returns to all models when search hides every failed model', async () => {
-    const failedStatus = {
-      kind: 'failed',
-      model: models[0],
-      status: 'failed',
-      checking: false,
-      keyResults: [
-        {
-          kind: 'failed',
-          credential: { kind: 'provider-auth', id: 'provider-auth', key: '' },
-          status: 'failed',
-          checking: false
-        }
-      ]
-    }
-    completedModelStatusesMock.mockReturnValue([failedStatus])
-
-    const { result } = renderHook(() => useProviderModelList({ providerId: 'openai' }))
+    const completedModelStatuses = [failedStatus(models[0])]
+    const { result } = renderHook(() => useProviderModelList({ providerId: 'openai', completedModelStatuses }))
     act(() => result.current.header.setSelectedFilter('failed'))
     expect(result.current.header.selectedFilter).toBe('failed')
 
@@ -172,49 +140,22 @@ describe('useProviderModelList', () => {
 
     useModelsMock.mockReturnValue({ models: scaledModels, isLoading: false, refetch: refetchModelsMock })
 
-    const failedKey = {
-      kind: 'failed',
-      credential: { kind: 'provider-auth', id: 'provider-auth', key: '' },
-      status: 'failed',
-      checking: false
-    }
-    const okKey = {
-      kind: 'ok',
-      credential: { kind: 'provider-auth', id: 'provider-auth', key: '' },
-      status: 'success',
-      checking: false,
-      latency: 10
-    }
-
     const fullyFailed = scaledModels.slice(0, 30)
-    const partiallyFailed = scaledModels.slice(30, 45)
-
-    completedModelStatusesMock.mockReturnValue([
-      ...fullyFailed.map((model) => ({
-        kind: 'failed',
-        model,
-        status: 'failed',
-        checking: false,
-        keyResults: [failedKey]
-      })),
-      ...partiallyFailed.map((model) => ({
-        kind: 'failed',
-        model,
-        status: 'failed',
-        checking: false,
-        keyResults: [failedKey, okKey]
-      })),
-      ...scaledModels.slice(45).map((model) => ({
-        kind: 'ok',
-        model,
-        status: 'success',
-        checking: false,
-        keyResults: [okKey],
-        latency: 10
-      }))
-    ])
-
-    const { result } = renderHook(() => useProviderModelList({ providerId: 'openai' }))
+    const completedModelStatuses: ModelWithStatus[] = [
+      ...fullyFailed.map((model) => failedStatus(model)),
+      ...scaledModels.slice(30, 45).map((model) => failedStatus(model, [failedKey, okKey])),
+      ...scaledModels.slice(45).map(
+        (model): ModelWithStatus => ({
+          kind: 'ok',
+          model,
+          status: HealthStatus.SUCCESS,
+          checking: false,
+          keyResults: [okKey],
+          latency: 10
+        })
+      )
+    ]
+    const { result } = renderHook(() => useProviderModelList({ providerId: 'openai', completedModelStatuses }))
 
     // Partially working models are not completely failed, so they stay out of the count.
     expect(result.current.header.failedModelCount).toBe(30)

@@ -1,6 +1,7 @@
 import React, { memo } from 'react'
 
 import { ButtonGroup } from '@cherrystudio/ui'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 
 import { modelListClasses } from '../primitives/ProviderSettingsPrimitives'
 import { useModelListHealthRun } from './modelListHealthContext'
@@ -27,7 +28,7 @@ function ModelListContent({
   modelPullGuideVersion?: number
   onContinueApiSetup?: () => void
 }) {
-  const { isModelChecking } = useModelListHealthRun()
+  const { isModelChecking, completedModelStatuses } = useModelListHealthRun()
   const disabled = isModelChecking
 
   return (
@@ -36,6 +37,7 @@ function ModelListContent({
         scrollElement={scrollElement}
         providerId={providerId}
         disabled={disabled}
+        completedModelStatuses={completedModelStatuses}
         onContinueApiSetup={onContinueApiSetup}
         actions={({ disabled: toolbarDisabled }) => (
           <ButtonGroup className={modelListClasses.toolbarButtonGroup}>
@@ -65,12 +67,16 @@ const ModelList: React.FC<ModelListProps> = ({
   return (
     <div className={modelListClasses.cqRoot}>
       <section data-testid="provider-model-list" className={modelListClasses.section}>
-        <ModelListContent
-          scrollElement={scrollElement}
-          providerId={providerId}
-          modelPullGuideVersion={modelPullGuideVersion}
-          onContinueApiSetup={onContinueApiSetup}
-        />
+        {providerId === LOCAL_LLM_PROVIDER_ID ? (
+          <ProviderModelList providerId={providerId} scrollElement={scrollElement} disabled={false} />
+        ) : (
+          <ModelListContent
+            scrollElement={scrollElement}
+            providerId={providerId}
+            modelPullGuideVersion={modelPullGuideVersion}
+            onContinueApiSetup={onContinueApiSetup}
+          />
+        )}
       </section>
     </div>
   )

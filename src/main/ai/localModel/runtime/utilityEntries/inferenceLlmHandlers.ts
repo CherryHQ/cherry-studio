@@ -18,10 +18,12 @@ import type {
   UtilityProcessLogger
 } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
 
+import { generateMultimodal, stopMultimodalServer } from './multimodalServer'
+
 interface LoadedModel {
   modelPath: string
   model: LlamaModel
-  sequence: LlamaContextSequence
+  context?: { maxContextSize: number; sequence: LlamaContextSequence }
 }
 
 let appPath: string
@@ -30,7 +32,7 @@ let runtime: typeof NodeLlamaCpp | undefined
 let backend: LlmInitData['backend']
 let llama: Llama | undefined
 let loaded: LoadedModel | undefined
-// A cancelled generation settles at its next token; the next one must not share the sequence before that.
+// Requests share a single context sequence.
 let queue: Promise<unknown> = Promise.resolve()
 
 const FINISH_REASONS = {
@@ -50,6 +52,7 @@ export function initializeLlm(data: LlmInitData, context: { logger: UtilityProce
 }
 
 export async function disposeLlm(): Promise<void> {
+  await stopMultimodalServer()
   const previous = loaded
   loaded = undefined
   await previous?.model.dispose()
@@ -57,11 +60,16 @@ export async function disposeLlm(): Promise<void> {
   llama = undefined
 }
 
-async function loadModel(modelPath: string, maxContextSize: number): Promise<LoadedModel> {
-  if (loaded?.modelPath === modelPath) return loaded
-  const previous = loaded
-  loaded = undefined
-  await previous?.model.dispose()
+async function loadSequence(
+  modelPath: string,
+  maxContextSize: number,
+  signal: AbortSignal
+): Promise<LlamaContextSequence> {
+  if (loaded && loaded.modelPath !== modelPath) {
+    await loaded.model.dispose()
+    loaded = undefined
+  }
+  if (loaded?.context?.maxContextSize === maxContextSize) return loaded.context.sequence
   runtime ??= (await import(
     pathToFileURL(createRequire(`${appPath}/`).resolve('node-llama-cpp')).href
   )) as typeof NodeLlamaCpp
@@ -80,12 +88,29 @@ async function loadModel(modelPath: string, maxContextSize: number): Promise<Loa
       llama = await runtime.getLlama({ ...options, gpu: false })
     }
   }
-  const model = await llama.loadModel({ modelPath })
-  // eslint-disable-next-line @eslint-react/naming-convention/context-name -- a llama.cpp context, not React
-  const llamaContext = await model.createContext({ contextSize: { max: maxContextSize } })
-  logger.info('local chat model loaded', { gpu: llama.gpu, contextSize: llamaContext.contextSize })
-  loaded = { modelPath, model, sequence: llamaContext.getSequence() }
-  return loaded
+  // Avoid retaining a second resident copy of the weights during Windows Vulkan uploads.
+  signal.throwIfAborted()
+  if (!loaded) {
+    const model = await llama.loadModel({
+      modelPath,
+      loadSignal: signal,
+      useMmap: process.platform === 'win32' && llama.gpu === 'vulkan' ? false : undefined
+    })
+    loaded = { modelPath, model }
+  }
+  if (loaded.context) {
+    await loaded.context.sequence.context.dispose()
+    loaded.context = undefined
+  }
+  signal.throwIfAborted()
+  const llamaContext = await loaded.model.createContext({ contextSize: { max: maxContextSize }, createSignal: signal })
+  logger.info('local chat model loaded', {
+    gpu: llama.gpu,
+    gpuLayers: loaded.model.gpuLayers,
+    contextSize: llamaContext.contextSize
+  })
+  loaded.context = { maxContextSize, sequence: llamaContext.getSequence() }
+  return loaded.context.sequence
 }
 
 function toChatHistory(messages: LlmChatMessage[]): ChatHistoryItem[] {
@@ -117,30 +142,50 @@ export function isContextOverflow(error: unknown): boolean {
   )
 }
 
-function contextOverflowError(contextSize: number): Error {
-  return Object.assign(new Error(`Prompt is too long for this local model's ${contextSize}-token context window`), {
-    code: LLM_CONTEXT_OVERFLOW
-  })
+function contextOverflowError(message: string): Error {
+  return Object.assign(new Error(message), { code: LLM_CONTEXT_OVERFLOW })
 }
 
 export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
   generate(input, { signal, emit }) {
     const run = queue.then(async (): Promise<LlmGenerateResult> => {
       signal.throwIfAborted()
-      const state = await loadModel(input.modelPath, input.runtime.maxContextSize)
+      if (input.multimodal) {
+        if (loaded) await disposeLlm()
+        return generateMultimodal(input, signal, emit)
+      }
+      await stopMultimodalServer()
+      if (input.messages.some((message) => message.role === 'user' && message.parts)) {
+        throw new Error('This local model only supports text input')
+      }
+      const sequence = await loadSequence(input.modelPath, input.runtime.maxContextSize, signal)
       signal.throwIfAborted()
       const sampling = { ...input.runtime.sampling, ...input.sampling }
       // The model's own chat wrapper opens a thought segment on every reply, and LlamaChat checkpoints
       // the hybrid model's state just before it, so the next turn resumes there instead of re-reading the prompt.
-      const chat = new runtime!.LlamaChat({ contextSequence: state.sequence })
+      const chat = new runtime!.LlamaChat({ contextSequence: sequence })
       let outputTokens = 0
       let functionParams = ''
       let textStarted = false
       try {
-        const result = await chat.generateResponse(toChatHistory(input.messages), {
+        const history = toChatHistory(input.messages)
+        const functions = toFunctions(input.tools)
+        if (input.maxInputTokens) {
+          const { contextText } = chat.chatWrapper.generateContextState({
+            chatHistory: history,
+            availableFunctions: functions
+          })
+          const count = contextText.tokenize(sequence.model.tokenizer).length
+          if (count > input.maxInputTokens) {
+            throw contextOverflowError(
+              `Prompt contains ${count} tokens and exceeds the configured input limit of ${input.maxInputTokens}`
+            )
+          }
+        }
+        const result = await chat.generateResponse(history, {
           signal,
           stopOnAbortSignal: true,
-          functions: toFunctions(input.tools),
+          functions,
           budgets: input.thinking ? undefined : { thoughtTokens: 0 },
           maxTokens: input.maxOutputTokens,
           temperature: sampling.temperature,
@@ -164,7 +209,7 @@ export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
             emit({ type: 'text', delta })
           }
         })
-        outputTokens += functionParams ? state.model.tokenize(functionParams).length : 0
+        outputTokens += functionParams ? sequence.model.tokenize(functionParams).length : 0
         return {
           finishReason: FINISH_REASONS[result.metadata.stopReason],
           toolCalls: result.functionCalls?.map((call) => ({
@@ -174,10 +219,14 @@ export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
               call.params
             )
           })),
-          usage: { inputTokens: state.sequence.contextTokens.length - outputTokens, outputTokens }
+          usage: { inputTokens: sequence.contextTokens.length - outputTokens, outputTokens }
         }
       } catch (error) {
-        throw isContextOverflow(error) ? contextOverflowError(state.sequence.contextSize) : error
+        throw isContextOverflow(error)
+          ? contextOverflowError(
+              `Prompt is too long for this local model's ${sequence.contextSize}-token context window`
+            )
+          : error
       } finally {
         chat.dispose({ disposeSequence: false })
       }

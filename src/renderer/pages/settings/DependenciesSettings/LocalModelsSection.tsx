@@ -12,7 +12,7 @@ import {
   ScanText,
   Mic,
   Volume2,
-  Trash2,
+  Settings,
   X
 } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
@@ -27,7 +27,7 @@ import { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/
 import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { ipcApi } from '@renderer/ipc'
-import { popup } from '@renderer/services/popup'
+import { LocalModelSettingsDrawer } from '@renderer/pages/settings/ProviderSettings'
 import { formatFileSize } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
@@ -77,10 +77,9 @@ const FIT_BADGES = {
 const CARD_NOTICE_KEYS = {
   modelUnavailable: 'settings.dependencies.localModels.notice.modelUnavailable',
   downloadFailed: 'settings.dependencies.localModels.notice.downloadFailed',
+  insufficientDisk: 'backup.error.disk_full',
   incompleteCache: 'settings.dependencies.localModels.notice.incompleteCache',
-  missingRuntime: 'settings.dependencies.localModels.notice.missingRuntime',
-  removeFailed: 'settings.dependencies.localModels.notice.removeFailed',
-  inUse: 'settings.dependencies.localModels.notice.inUse'
+  missingRuntime: 'settings.dependencies.localModels.notice.missingRuntime'
 } as const
 
 type CardNotice = keyof typeof CARD_NOTICE_KEYS
@@ -164,19 +163,19 @@ const MODEL_CARDS = {
 function useLocalModelCard(id: LocalModelBundleId, onCreateAgent?: (modelId: UniqueModelId) => void) {
   const localModel = useLocalModel(id)
   const [notice, setNotice] = useState<CardNotice | null>(null)
-  const mountedRef = useRef(true)
-  const deploying = useRef(false)
+  const deploying = useRef<AbortController | null>(null)
 
   useEffect(() => {
-    mountedRef.current = true
     return () => {
-      mountedRef.current = false
+      deploying.current?.abort()
+      deploying.current = null
     }
   }, [])
 
   const download = async () => {
     if (deploying.current) return
-    deploying.current = true
+    const intent = new AbortController()
+    deploying.current = intent
     setNotice(null)
     let checkingModel = false
     try {
@@ -185,47 +184,41 @@ function useLocalModelCard(id: LocalModelBundleId, onCreateAgent?: (modelId: Uni
         localModel.status === 'ready' &&
         (await ipcApi.request('local_model.get_status', { id })).status === 'ready'
       if (!installed && !(await localModel.download())) return
-      if (!onCreateAgent || !mountedRef.current) return
+      if (!onCreateAgent || intent.signal.aborted) return
       checkingModel = true
       const modelId = localLlmUniqueModelId(id)
       const [model, provider] = await Promise.all([
         dataApiService.get(`/models/${modelId}`),
         dataApiService.get(`/providers/${LOCAL_LLM_PROVIDER_ID}`)
       ])
-      if (!mountedRef.current) return
+      if (intent.signal.aborted) return
       if (model?.isEnabled && provider?.isEnabled) onCreateAgent(modelId)
       else setNotice('modelUnavailable')
     } catch {
-      if (mountedRef.current) setNotice(checkingModel ? 'modelUnavailable' : 'downloadFailed')
+      if (!intent.signal.aborted) setNotice(checkingModel ? 'modelUnavailable' : 'downloadFailed')
     } finally {
-      deploying.current = false
-    }
-  }
-
-  const remove = async () => {
-    setNotice(null)
-    try {
-      const { removed } = await localModel.remove()
-      if (!mountedRef.current) return
-      if (!removed) setNotice('inUse')
-    } catch {
-      if (mountedRef.current) setNotice('removeFailed')
+      if (deploying.current === intent) deploying.current = null
     }
   }
 
   return {
     ...localModel,
+    cancel: () => {
+      deploying.current?.abort()
+      return localModel.cancel()
+    },
     notice:
-      notice ??
-      (localModel.status === 'error'
-        ? localModel.errorCode === 'incomplete_cache'
-          ? 'incompleteCache'
-          : 'downloadFailed'
-        : localModel.hintCode === 'missing_shared_runtime'
-          ? 'missingRuntime'
-          : null),
-    download,
-    remove
+      localModel.errorCode === 'insufficient_disk'
+        ? 'insufficientDisk'
+        : (notice ??
+          (localModel.status === 'error'
+            ? localModel.errorCode === 'incomplete_cache'
+              ? 'incompleteCache'
+              : 'downloadFailed'
+            : localModel.hintCode === 'missing_shared_runtime'
+              ? 'missingRuntime'
+              : null)),
+    download
   }
 }
 
@@ -237,20 +230,15 @@ interface ModelCardProps extends ListedModel {
   onStatusChange: (id: LocalModelBundleId, status: LocalModelStatus) => void
 }
 
-const ModelCard: FC<ModelCardProps> = ({
-  id,
-  capability,
-  memory,
-  chatValidationPending,
-  onStatusChange,
-  onCreateAgent
-}) => {
+const ModelCard: FC<ModelCardProps> = ({ id, capability, memory, onStatusChange, onCreateAgent }) => {
   const { t } = useTranslation()
-  const { status, percent, remainingDownloadBytes, notice, download, cancel, remove } = useLocalModelCard(
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const { status, percent, remainingDownloadBytes, notice, download, cancel } = useLocalModelCard(
     id,
     capability === 'llm' ? onCreateAgent : undefined
   )
   const card = MODEL_CARDS[id]
+  const name = 'name' in card ? card.name : t(card.nameKey)
   const { icon, sources } = card
   useEffect(() => {
     onStatusChange(id, status)
@@ -261,9 +249,7 @@ const ModelCard: FC<ModelCardProps> = ({
   const retrying = status === 'error'
   const rating =
     capability === 'llm'
-      ? FIT_BADGES[
-          status === 'unsupported' && !chatValidationPending ? 'not_recommended' : (memory?.fit ?? 'unverified')
-        ]
+      ? FIT_BADGES[status === 'unsupported' ? 'not_recommended' : (memory?.fit ?? 'unverified')]
       : null
   const description = 'summaryKey' in card ? card.summaryKey : null
 
@@ -281,32 +267,30 @@ const ModelCard: FC<ModelCardProps> = ({
           )}>
           {icon}
         </div>
-        <div className="min-w-0 flex-1">
+        <div className={cn('min-w-0 flex-1', capability === 'llm' && 'flex flex-col gap-1.5')}>
           <div className="flex items-center gap-2">
-            <span className="truncate text-foreground text-sm font-medium">
-              {'name' in card ? card.name : t(card.nameKey)}
-            </span>
+            <span className="truncate text-foreground text-sm font-medium">{name}</span>
             {ready && (
               <Badge variant="secondary" className="px-1.5 py-0 text-[11px] leading-4">
                 {t('settings.dependencies.localModels.status.ready')}
               </Badge>
             )}
           </div>
-          {description && <p className="mt-1 text-xs text-muted-foreground">{t(description)}</p>}
+          {description && <p className="text-xs leading-[18px] text-muted-foreground">{t(description)}</p>}
           {rating && (
-            <Badge variant="outline" className={cn('mt-1 gap-1', rating.className)}>
+            <Badge variant="outline" className={cn('self-start gap-1', rating.className)}>
               <rating.Icon className="size-3" aria-hidden="true" />
               {t(rating.labelKey)}
             </Badge>
           )}
           {!ready && remainingDownloadBytes !== undefined && remainingDownloadBytes > 0 && (
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className={cn('text-xs text-muted-foreground', capability !== 'llm' && 'mt-1')}>
               {t('settings.dependencies.localModels.remainingDownload', {
                 size: formatFileSize(remainingDownloadBytes)
               })}
             </p>
           )}
-          <div className="mt-1 flex flex-col text-[11px] leading-4">
+          <div className={cn('flex flex-col text-xs leading-5', capability !== 'llm' && 'mt-0.5')}>
             {sources.map((source) => (
               <a
                 key={source}
@@ -324,30 +308,23 @@ const ModelCard: FC<ModelCardProps> = ({
           <Button
             variant="ghost"
             size="icon-sm"
-            onClick={async () => {
-              if (
-                capability === 'asr' &&
-                !(await popup.confirm({
-                  title: t('settings.voice.resources.remove_title'),
-                  content: t('settings.voice.resources.remove_description'),
-                  okText: t('settings.dependencies.localModels.remove'),
-                  cancelText: t('common.cancel')
-                }))
-              )
-                return
-              await remove()
-            }}
-            aria-label={t('settings.dependencies.localModels.remove')}
-            className="text-muted-foreground">
-            <Trash2 className="size-3.5" />
+            onClick={() => setSettingsOpen(true)}
+            title={t('common.settings')}
+            aria-label={`${name} · ${t('common.settings')}`}>
+            <Settings className="size-3.5" />
           </Button>
         )}
+        {settingsOpen && ready && (
+          <LocalModelSettingsDrawer
+            modelId={id}
+            name={name}
+            capability={capability}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
       </div>
-      {notice && (
-        <p className={cn('mt-2 text-xs leading-4', notice === 'inUse' ? 'text-muted-foreground' : 'text-destructive')}>
-          {t(CARD_NOTICE_KEYS[notice])}
-        </p>
-      )}
+
+      {notice && <p className="mt-2 text-xs leading-4 text-destructive">{t(CARD_NOTICE_KEYS[notice])}</p>}
 
       {downloading && (
         <div className="mt-3 space-y-1.5">
@@ -374,9 +351,7 @@ const ModelCard: FC<ModelCardProps> = ({
                 variant="outline"
                 size="sm"
                 className="h-7 w-full gap-1 text-xs"
-                disabled={
-                  chatValidationPending || status === 'unsupported' || (!ready && memory?.fit === 'not_recommended')
-                }
+                disabled={status === 'unsupported' || (!ready && memory?.fit === 'not_recommended')}
                 onClick={() => void download()}>
                 {ready ? (
                   <MessageSquareText className="size-3.5" />
@@ -386,11 +361,9 @@ const ModelCard: FC<ModelCardProps> = ({
                   <Download className="size-3.5" />
                 )}
                 {t(
-                  capability === 'llm'
-                    ? ready
-                      ? 'settings.dependencies.localModels.use'
-                      : 'settings.dependencies.localModels.deployAgent'
-                    : retrying
+                  ready
+                    ? 'settings.dependencies.localModels.use'
+                    : retrying && capability !== 'llm'
                       ? 'common.retry'
                       : 'settings.dependencies.localModels.download'
                 )}
@@ -408,8 +381,8 @@ const ModelCard: FC<ModelCardProps> = ({
  * grouped by what the model is for. Each is wired to its own download backend over IpcApi.
  */
 const LocalModelsSection: FC = () => {
-  const accelerationId = useId()
   const { t } = useTranslation()
+  const accelerationId = useId()
   const navigate = useNavigate()
   const [agentModel, setAgentModel] = useState<UniqueModelId | null>(null)
   const [hardwareAccelerationEnabled, setHardwareAccelerationEnabled] = usePreference(
@@ -446,7 +419,9 @@ const LocalModelsSection: FC = () => {
     models.length > 0 && models.every((model) => model.capability !== 'llm' && statuses[model.id] === 'unsupported')
   const groups = LOCAL_MODEL_CAPABILITIES.map((capability) => ({
     capability,
-    models: models.filter((model) => model.capability === capability)
+    models: models
+      .filter((model) => model.capability === capability)
+      .sort((a, b) => (a.weightBytes ?? Infinity) - (b.weightBytes ?? Infinity))
   })).filter(
     (group) => group.capability === 'llm' || group.models.some((model) => statuses[model.id] !== 'unsupported')
   )
@@ -485,13 +460,15 @@ const LocalModelsSection: FC = () => {
           {t('settings.dependencies.localModels.unsupported')}
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2">
           {groups.map(({ capability, models: groupModels }) => (
-            <section key={capability}>
+            <section key={capability} className={cn('flex min-w-0 flex-col', capability === 'llm' && 'col-span-full')}>
               <h3 className="mb-2 font-medium text-muted-foreground text-xs leading-5">
                 {t(GROUP_TITLE_KEYS[capability])}
               </h3>
-              <div role="list" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div
+                role="list"
+                className={cn('grid flex-1 grid-cols-1 gap-3', capability === 'llm' && 'sm:grid-cols-2')}>
                 {groupModels.map((model) => (
                   <ModelCard
                     key={model.id}

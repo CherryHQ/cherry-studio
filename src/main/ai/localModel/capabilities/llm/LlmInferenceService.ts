@@ -4,6 +4,7 @@ import { application } from '@application'
 import { Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { defineUtilityProcess } from '@main/core/utilityProcess/defineUtilityProcess'
 import { t } from '@main/i18n'
+import { DEFAULT_IDLE_UNLOAD_MINUTES } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
 import { detectLlamaAcceleration } from '../../acquisition/llamaAcceleration'
@@ -11,6 +12,7 @@ import { artifactPlatformFiles, platformFilesInstalled } from '../../acquisition
 import { bundleFile, getModelBundle, getSharedArtifact } from '../../catalog/catalog'
 import { localModelStorageService } from '../../installation/LocalModelStorageService'
 import { InferenceServiceBase } from '../../runtime/InferenceServiceBase'
+import { getLocalChatSettings } from './chatSettings'
 import type {
   LlmGenerateEvent,
   LlmGenerateInput,
@@ -22,10 +24,9 @@ import type {
 export const llmInferenceProcess = defineUtilityProcess<LlmInferenceContract, LlmInitData>({
   id: 'inference.llm',
   entry: 'inference-llm',
-  // Generation stops at the next token on abort; terminating would also drop the loaded model.
   cancellation: 'cooperative',
   // Agent turns pause for tool execution; reloading the weights after each pause costs seconds.
-  idleTimeoutMs: 10 * 60_000,
+  idleTimeoutMs: DEFAULT_IDLE_UNLOAD_MINUTES * 60_000,
   createInitData: async () => {
     const artifact = getSharedArtifact('node-llama-cpp')
     const acceleration = await detectLlamaAcceleration()
@@ -47,6 +48,19 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     super(llmInferenceProcess, 'llm')
   }
 
+  protected onReady(): void {
+    this.registerDisposable(
+      application.get('PreferenceService').subscribeChange('feature.local_model.chat_settings', () => {
+        if (this.residentModelId)
+          this.applyIdleTimeout(getLocalChatSettings(this.residentModelId).settings.idleUnloadMinutes)
+      })
+    )
+  }
+
+  private applyIdleTimeout(minutes: number): void {
+    this.client.setIdleTimeoutMs(minutes === 0 ? undefined : minutes * 60_000)
+  }
+
   async generate(
     modelId: LocalModelBundleId,
     input: LlmGenerateInput,
@@ -59,10 +73,36 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
         const bundle = getModelBundle(modelId)
         const runtime = bundle.runtime?.chat
         if (bundle.capability !== 'llm' || !runtime) throw new Error(`${modelId} is not a local chat model`)
-        const modelDir = localModelStorageService.resolveInstalledDir(bundle)
-        if (!modelDir || !bundle.requires.every((id) => localModelStorageService.isArtifactReady(id)))
-          throw new Error(t('local_model.errors.chat_not_downloaded'))
-        return { ...input, modelPath: path.join(modelDir, bundleFile(bundle, 'weights').relPath), runtime }
+        const media = input.messages.flatMap((message) =>
+          message.role === 'user' ? (message.parts ?? []).filter((part) => part.type === 'file') : []
+        )
+        const installedDir = localModelStorageService.chatRuntimeDir(
+          bundle,
+          media.some((part) => part.mediaType.startsWith('video/'))
+        )
+        const modelDir = installedDir ?? (!media.length && localModelStorageService.legacyChatDir(bundle))
+        if (!modelDir) throw new Error(t('local_model.errors.chat_not_downloaded'))
+        const { idleUnloadMinutes, contextSize, maxInputTokens, maxOutputTokens, ...sampling } =
+          getLocalChatSettings(modelId).settings
+        this.applyIdleTimeout(idleUnloadMinutes)
+        const projector = installedDir && bundle.files.find((file) => file.key === 'projector')
+        return {
+          ...input,
+          ...(projector && {
+            multimodal: {
+              executable: localModelStorageService.artifactPath('llama-server'),
+              projector: path.join(modelDir, projector.relPath),
+              ffmpegDir: path.dirname(localModelStorageService.artifactPath('ffmpeg'))
+            }
+          }),
+          maxInputTokens: maxInputTokens || undefined,
+          maxOutputTokens:
+            maxOutputTokens > 0
+              ? Math.min(input.maxOutputTokens ?? maxOutputTokens, maxOutputTokens)
+              : input.maxOutputTokens,
+          modelPath: path.join(modelDir, bundleFile(bundle, 'weights').relPath),
+          runtime: { ...runtime, maxContextSize: contextSize, sampling: { ...runtime.sampling, ...sampling } }
+        }
       },
       options
     )

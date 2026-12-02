@@ -138,6 +138,37 @@ describe('InferenceServiceBase lifecycle', () => {
   it('declares UtilityProcessManager as a dependency so onInit registers against an initialized manager', () => {
     expect(getDependencies(TestInferenceService)).toContain('UtilityProcessManager')
   })
+
+  it('disposes a resident model on shutdown with idle unloading disabled', async () => {
+    definition = { ...definition, idleTimeoutMs: undefined }
+    const { service, adapter } = await createService()
+    await service.ping()
+
+    await service._doStop()
+
+    expect(childStates[0].disposeCalls).toBe(1)
+    expect(adapter.spawns[0].child.exited).toBe(true)
+  })
+
+  it('stops active inference and prevents queued and new requests from reloading during shutdown', async () => {
+    const { service, adapter } = await createService()
+    const active = rejectionOf(service.block())
+    await waitUntil(() => childStates[0]?.waitSignals.length === 1, 'active inference')
+    const queued = rejectionOf(service.ping())
+
+    await service._doStop()
+
+    expect(await active).toMatchObject({ code: 'PROCESS_EXITED', intentional: true })
+    expect(await queued).toHaveProperty('code', 'PROCESS_BLOCKED')
+    await expect(service.ping()).rejects.toHaveProperty('code', 'PROCESS_BLOCKED')
+    expect(adapter.spawns).toHaveLength(1)
+    expect(adapter.spawns[0].child.exited).toBe(true)
+
+    await service._doInit()
+    await service.ping()
+    expect(adapter.spawns).toHaveLength(2)
+    await service._doStop()
+  })
 })
 
 describe('InferenceServiceBase stream ownership', () => {

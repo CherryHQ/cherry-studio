@@ -1,5 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -7,7 +10,7 @@ import { loggerService } from '@logger'
 import type { ArtifactPlatformFiles, SharedArtifact } from '../catalog/types'
 import { currentPlatformKey } from '../catalog/types'
 import { streamToFileVerified, withMirrorFallback } from './downloadEngine'
-import { detectLlamaAcceleration } from './llamaAcceleration'
+import { detectLlamaAcceleration, selectedLlamaAcceleration, selectCpuFallback } from './llamaAcceleration'
 import { type DownloadSourcePreference, orderDownloadUrls } from './modelSource'
 
 const logger = loggerService.withContext('sharedArtifactAcquisition')
@@ -76,7 +79,16 @@ export function artifactEntryPath(artifact: SharedArtifact): string {
 export function isArtifactInstalled(artifact: SharedArtifact): boolean {
   const platform = artifactPlatformFiles(artifact)
   if (!platform) return true
-  return platformFilesInstalled(artifact, platform)
+  return pendingArtifactArchives(artifact, platform).length === 0
+}
+
+export function pendingArtifactArchives(
+  artifact: SharedArtifact,
+  platform: ArtifactPlatformFiles,
+  backend = selectedLlamaAcceleration()
+) {
+  const extras = backend ? (platform.accelerators?.[backend] ?? []) : []
+  return [...extras, platform].filter((item) => !platformFilesInstalled(artifact, item))
 }
 
 export function platformFilesInstalled(artifact: SharedArtifact, platform: ArtifactPlatformFiles): boolean {
@@ -121,17 +133,17 @@ export async function installArtifact(
 
   try {
     const backend = platform.accelerators && (await detectLlamaAcceleration())
-    const extra = backend ? (platform.accelerators?.[backend] ?? []) : []
-    const archives = [...extra, platform]
+    const archives = pendingArtifactArchives(artifact, platform, backend)
     const total = archives.reduce((sum, item) => sum + (item.downloadBytes ?? 1), 0)
     let completed = 0
     for (const item of archives) {
       signal.throwIfAborted()
       const size = item.downloadBytes ?? 1
-      const tarballPath = path.join(tmpDir, tarballFileName(item, artifact.version))
+      const urls = tarballUrls(artifact, item, registryOrder)
+      const tarballPath = path.join(tmpDir, path.posix.basename(new URL(urls[0]).pathname))
       const extractDir = path.join(tmpDir, 'extract', item.installSubdir)
       try {
-        await withMirrorFallback(tarballUrls(artifact, item, registryOrder), signal, artifact.id, (url) =>
+        await withMirrorFallback(urls, signal, artifact.id, (url) =>
           streamToFileVerified(url, tarballPath, {
             sha256: item.tarballSha256,
             signal,
@@ -139,11 +151,12 @@ export async function installArtifact(
           })
         )
         signal.throwIfAborted()
-        await extractPlatformFiles(tarballPath, extractDir, item)
+        await extractPlatformFiles(tarballPath, extractDir, item, signal)
         signal.throwIfAborted()
         await installExtractedFiles(extractDir, artifactInstallDir(artifact, item), item)
       } catch (error) {
         if (signal.aborted || item === platform) throw error
+        selectCpuFallback()
         logger.warn('optional GPU runtime unavailable; installing the CPU runtime', {
           packageName: item.packageName,
           error
@@ -165,17 +178,38 @@ export async function installArtifact(
 async function extractPlatformFiles(
   tarballPath: string,
   extractDir: string,
-  platform: ArtifactPlatformFiles
+  platform: ArtifactPlatformFiles,
+  signal: AbortSignal
 ): Promise<void> {
   await fs.promises.mkdir(extractDir, { recursive: true })
-  const { extract } = await import('tar')
   const wanted = new Set([platform.entryFile, ...platform.supportFiles])
-  await extract({
-    file: tarballPath,
+  if (tarballPath.endsWith('.zip')) {
+    const { default: StreamZip } = await import('node-stream-zip')
+    const zip = new StreamZip.async({ file: tarballPath })
+    try {
+      for (const file of wanted) await zip.extract(platform.tarballPrefix + file, path.join(extractDir, file))
+    } finally {
+      await zip.close()
+    }
+    return
+  }
+  const { extract } = await import('tar')
+  const options = {
     cwd: extractDir,
     strip: platform.tarballPrefix.split('/').filter(Boolean).length,
-    filter: (entryPath) => entryPath.startsWith(platform.tarballPrefix) && wanted.has(path.basename(entryPath))
-  })
+    filter: (entryPath: string) =>
+      entryPath.startsWith(platform.tarballPrefix) && wanted.has(entryPath.slice(platform.tarballPrefix.length))
+  }
+  if (tarballPath.endsWith('.tar.xz')) {
+    const { default: xz } = await import('xz-decompress')
+    const source = fs.createReadStream(tarballPath, { signal })
+    const decompressed = new xz.XzReadableStream(Readable.toWeb(source) as ReadableStream<Uint8Array>)
+    await pipeline(Readable.fromWeb(decompressed as unknown as NodeReadableStream<Uint8Array>), extract(options), {
+      signal
+    })
+  } else {
+    await extract({ ...options, file: tarballPath })
+  }
   for (const file of wanted) {
     if (!fs.existsSync(path.join(extractDir, file))) {
       throw new Error(`tarball is missing expected file: ${platform.tarballPrefix}${file}`)

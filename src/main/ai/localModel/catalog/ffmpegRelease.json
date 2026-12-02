@@ -1,0 +1,41 @@
+{
+  "linux-x64": {
+    "packageName": "jellyfin-ffmpeg",
+    "tarballUrls": [
+      "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/jellyfin-ffmpeg_8.1.3-2_portable_linux64-gpl.tar.xz"
+    ],
+    "tarballSha256": "1df84d04c4322902dba81c290508cdf3d89524d210b9fe03154bea6c4e3bfbb6",
+    "downloadBytes": 60657368,
+    "installedBytes": 219615920,
+    "tarballPrefix": "",
+    "installSubdir": "8.1.3-2/linux-x64",
+    "entryFile": "ffmpeg",
+    "supportFiles": ["ffprobe"]
+  },
+  "darwin-arm64": {
+    "packageName": "jellyfin-ffmpeg",
+    "tarballUrls": [
+      "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/jellyfin-ffmpeg_8.1.3-2_portable_macarm64-gpl.tar.xz"
+    ],
+    "tarballSha256": "d898cc819e7c4e9219d6410ddbdaada0838f14bec6ff89e283639915394cb43f",
+    "downloadBytes": 32904768,
+    "installedBytes": 114356080,
+    "tarballPrefix": "",
+    "installSubdir": "8.1.3-2/darwin-arm64",
+    "entryFile": "ffmpeg",
+    "supportFiles": ["ffprobe"]
+  },
+  "win32-x64": {
+    "packageName": "jellyfin-ffmpeg",
+    "tarballUrls": [
+      "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/jellyfin-ffmpeg_8.1.3-2_portable_win64-clang-gpl.zip"
+    ],
+    "tarballSha256": "b65dd5011a80b5abec08bd559489cf188217238c8e38b5bf553504c974f5694d",
+    "downloadBytes": 68466554,
+    "installedBytes": 185777664,
+    "tarballPrefix": "",
+    "installSubdir": "8.1.3-2/win32-x64",
+    "entryFile": "ffmpeg.exe",
+    "supportFiles": ["ffprobe.exe"]
+  }
+}

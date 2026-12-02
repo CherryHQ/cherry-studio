@@ -86,9 +86,17 @@ function createLocalLlmModelRow(model: LocalLlmModel): LocalModelRow {
     modelId: model.bundleId,
     name: model.name,
     group: model.group,
-    capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.REASONING],
+    capabilities: [
+      MODEL_CAPABILITY.FUNCTION_CALL,
+      ...(model.thinkingToggle ? [MODEL_CAPABILITY.REASONING] : []),
+      ...(model.inputModalities.includes('image') ? [MODEL_CAPABILITY.IMAGE_RECOGNITION] : []),
+      ...(model.inputModalities.includes('audio') ? [MODEL_CAPABILITY.AUDIO_RECOGNITION] : []),
+      ...(model.inputModalities.includes('video') ? [MODEL_CAPABILITY.VIDEO_RECOGNITION] : [])
+    ],
+    inputModalities: [...model.inputModalities],
+    outputModalities: ['text'],
     // Off by default: Qwen3.5 reasons for thousands of tokens even on simple prompts.
-    reasoning: { controls: [{ kind: 'toggle', default: false }] },
+    reasoning: model.thinkingToggle ? { controls: [{ kind: 'toggle', default: false }] } : null,
     contextWindow: model.contextWindow,
     supportsStreaming: true,
     isEnabled: false
@@ -131,8 +139,12 @@ export class LocalModelSeeder implements ISeeder {
         for (const model of models.filter((row) => existing.has(row.id))) {
           tx.update(userModelTable)
             .set({
-              name: model.name,
+              name: model.providerId === LOCAL_LLM_PROVIDER_ID ? undefined : model.name,
               capabilities: model.capabilities,
+              ...(model.providerId === LOCAL_LLM_PROVIDER_ID && {
+                inputModalities: model.inputModalities,
+                outputModalities: model.outputModalities
+              }),
               reasoning: model.reasoning,
               contextWindow: model.contextWindow
             })
