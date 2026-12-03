@@ -296,26 +296,34 @@ export function isPortableSchemaPattern(pattern: unknown): boolean {
   }
 }
 
-function stripPatternsFromMap(map: Record<string, unknown>): Record<string, unknown> {
-  const result: Record<string, unknown> = {}
-  let changed = false
-  for (const [key, entry] of Object.entries(map)) {
-    const next = stripIncompatibleSchemaPatterns(entry)
-    result[key] = next
-    if (next !== entry) changed = true
+type MapSchemaKeyword = (key: string, value: unknown) => unknown
+
+function mapSchemaKeywords<T>(schema: T, mapKeyword: MapSchemaKeyword): T {
+  if (!isPlainObject(schema)) return schema
+
+  const entries = Object.entries(schema).flatMap(([key, value]): [string, unknown][] => {
+    if (SCHEMA_MAPS.has(key) && isPlainObject(value)) {
+      const children = Object.entries(value).map(
+        ([name, child]) => [name, mapSchemaKeywords(child, mapKeyword)] as const
+      )
+      const mapped = children.some(([name, child]) => child !== value[name]) ? Object.fromEntries(children) : value
+      return [[key, mapped]]
+    }
+    if ((SCHEMA_LISTS.has(key) || SCHEMA_VALUES.has(key)) && Array.isArray(value)) {
+      const children = value.map((child) => mapSchemaKeywords(child, mapKeyword))
+      return [[key, children.some((child, index) => child !== value[index]) ? children : value]]
+    }
+    if (SCHEMA_VALUES.has(key)) return [[key, mapSchemaKeywords(value, mapKeyword)]]
+    const mapped = mapKeyword(key, value)
+    return mapped === OMIT_SCHEMA_KEYWORD ? [] : [[key, mapped]]
+  })
+  if (entries.length === Object.keys(schema).length && entries.every(([key, value]) => value === schema[key])) {
+    return schema
   }
-  return changed ? result : map
+  return Object.fromEntries(entries) as T
 }
 
-function stripPatternsFromList(list: unknown[]): unknown[] {
-  let changed = false
-  const result = list.map((entry) => {
-    const next = stripIncompatibleSchemaPatterns(entry)
-    if (next !== entry) changed = true
-    return next
-  })
-  return changed ? result : list
-}
+const OMIT_SCHEMA_KEYWORD = Symbol('omit schema keyword')
 
 /**
  * Recursively removes non-portable or invalid `pattern` keywords from schema-bearing
@@ -323,26 +331,18 @@ function stripPatternsFromList(list: unknown[]): unknown[] {
  * Returns the original reference when nothing changes.
  */
 export function stripIncompatibleSchemaPatterns<T>(schema: T): T {
-  if (!isPlainObject(schema)) return schema
+  return mapSchemaKeywords(schema, (key, value) =>
+    key === 'pattern' && !isPortableSchemaPattern(value) ? OMIT_SCHEMA_KEYWORD : value
+  )
+}
 
-  const result: Record<string, unknown> = {}
-  let changed = false
-  for (const [key, value] of Object.entries(schema)) {
-    if (key === 'pattern' && !isPortableSchemaPattern(value)) {
-      changed = true
-      continue
+export function normalizeBooleanTypeAlias<T>(schema: T): T {
+  return mapSchemaKeywords(schema, (key, value) => {
+    if (key !== 'type') return value
+    if (value === 'bool') return 'boolean'
+    if (Array.isArray(value) && value.includes('bool')) {
+      return [...new Set(value.map((type) => (type === 'bool' ? 'boolean' : type)))]
     }
-    let next = value
-    if (SCHEMA_MAPS.has(key) && isPlainObject(value)) {
-      next = stripPatternsFromMap(value)
-    } else if (SCHEMA_LISTS.has(key) && Array.isArray(value)) {
-      next = stripPatternsFromList(value)
-    } else if (SCHEMA_VALUES.has(key)) {
-      next = Array.isArray(value) ? stripPatternsFromList(value) : stripIncompatibleSchemaPatterns(value)
-    }
-    result[key] = next
-    if (next !== value) changed = true
-  }
-
-  return (changed ? result : schema) as T
+    return value
+  })
 }

@@ -35,6 +35,30 @@ describe('createMcpInputSchema', () => {
     expect(input).toEqual({ type: 'object', properties: { path: { type: 'string' } }, required: ['path'] })
   })
 
+  it('accepts boolean arguments for MCP schemas that use the bool alias', () => {
+    const schema = createMcpInputSchema({
+      type: 'object',
+      properties: {
+        enabled: { $ref: '#/$defs/Flag' },
+        flags: { type: 'array', items: { type: ['bool', 'null'] } },
+        label: { const: { type: 'bool' } }
+      },
+      required: ['enabled', 'flags'],
+      $defs: { Flag: { type: 'bool' } }
+    } as never)
+
+    expect(schema.jsonSchema).toMatchObject({
+      properties: {
+        flags: { items: { type: ['boolean', 'null'] } },
+        label: { const: { type: 'bool' } }
+      },
+      $defs: { Flag: { type: 'boolean' } }
+    })
+    expect(schema.validate!({ enabled: false, flags: [true, null] })).toMatchObject({ success: true })
+    expect(schema.validate!({ enabled: 'false', flags: [] })).toMatchObject({ success: false })
+    expect(schema.validate!({ enabled: true, flags: ['true'] })).toMatchObject({ success: false })
+  })
+
   it.each([
     ['null', null],
     ['undefined', undefined],
