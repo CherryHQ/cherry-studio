@@ -46,6 +46,10 @@ The built-in drivers are Claude Code, Pi and Pi Durable. Their
 query/session transports, tool surfaces, approval gates, and resume formats are
 driver internals behind the same host contract.
 
+For the underlying Product Thread vs. Harness Thread ownership model, database schema,
+pure transition policy (`resolveExecutionTransition`), reference-history handoff, and
+post-cutover scoped autoGC, see [Agent Session Architecture](./agent-session-architecture.md).
+
 ## Next-prompt suggestions
 
 Main starts prediction at the end of an eligible successful interactive root turn.
@@ -783,19 +787,23 @@ Drivers may emit:
 ```
 
 The host treats the value as opaque. It stores it as
-`entry.lastResumeToken` and passes `runtimeResumeToken` to
-`AgentSessionMessageBackend`, so the final assistant row receives the
-latest resume token at terminal time.
+`entry.lastResumeToken` and passes `nativeThreadId` alongside `contextId` to
+`AgentSessionMessageBackend`, so settled messages record their active `context_id`
+provenance and runtime resume identity in `agent_session_context`.
 
 This also covers error turns: if a driver emitted a resume token and then
-failed, the assistant error row still records that token so the next
+failed, `agent_session_context.native_thread_id` still records that token so the next
 connection can recover from the newest driver-known state.
 
-User rows do not need a resume token. Resume lookup follows the captured branch,
-not the globally newest assistant row. An edited Pi input carries its intended
-native identity and resolves through its branch binding, without falling back to
-the shared prefix's original context. Confirmed native progress marks the
-binding as `bound`; the product message tree owns the published branch head.
+User rows do not need a resume token. Branch resolution walks `parentId` ancestors
+along `agent_session_message.context_id` (via `resolvePreTurnBranchHeadTx` and
+`resolveBranchContextTx`), rather than relying on the globally newest assistant row or
+duplicated message-level runtime tokens. An edited Pi input carries its intended
+native identity and resolves through its branch binding in `agent_session_context`,
+without falling back to the shared prefix's original context. Confirmed native progress
+activates the binding (`status = 'active'`,
+`handoffStatus = 'delivered'`) and retires incompatible prior root contexts in the Session to
+`reclaimable`; see [Agent Session Architecture](./agent-session-architecture.md).
 
 For Pi, root execution uses the common Runtime's `create/open/observe/input.submit` path.
 The user row ID identifies the input. Main records the dispatch target in `inputContextId` and
@@ -1338,10 +1346,13 @@ existing migration below.
 ## First submission without native history
 
 `AgentSessionRuntimeService` supplies a selected product-history prefix as model-only
-`AgentRuntimeCommand.context` when a branch has no previous native input. The generic
-`readSessionHistory` reader follows message parents, excludes the current input and
-unfinished deliveries, and retains role labels, reasoning, tool names, inputs, completion
-states and managed file parts. Short tool results are preserved unchanged up to 1,500
+`AgentRuntimeCommand.context` when a branch has a pending handoff or no previous native
+input (`handoffStatus === 'pending'` with `handoffCutoffMessageId` populated by
+`resolvePreTurnBranchHeadTx` and `resolveExecutionTransition`). The generic
+`readSessionHistory` reader walks `beforeMessageId`, clamps slices strictly to
+`Math.min(cutoffIndex + 1, before + Number(includeBoundary))`, excludes the current
+input and unfinished deliveries, and retains role labels, reasoning, tool names,
+inputs, completion states and managed file parts. Short tool results are preserved unchanged up to 1,500
 characters (JSON length for structured values). Longer results use line-aligned head/tail
 excerpts with 500/1,000 character budgets and an explicit omission marker. Failed calls
 retain at most 256 characters of error text. Persisted results reuse stored excerpts and

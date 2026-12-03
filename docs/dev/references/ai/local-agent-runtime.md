@@ -84,12 +84,15 @@ are preserved.
 - The local settings and login commands encrypt credential environment values
   before writing them. Agent DataApi reads expose ordinary overrides. Saving a
   model or other binding policy uses the existing Agent DataApi.
-- A session context keeps the provider through its backend. A new context uses
-  the current Agent binding. Changing the launch target creates a new provider.
-  Signing in updates the existing provider. Resuming an existing context uses the
-  current credentials of its original provider. If the adapter confirms that the
-  native thread cannot be restored, the next message continues in a replacement
-  thread with reference history from the selected Cherry conversation branch.
+- A session context records its provider directly in `agent_session_context.local_provider_id`.
+  A new context uses the current Agent binding. Changing the launch target creates a new
+  provider, and switching a Session's provider binding or Agent runtime opens a fresh context
+  on the next turn with reference-history handoff (`handoff_cutoff_message_id`) from the
+  selected branch, superseding the prior context once confirmed. Signing in updates the
+  existing provider. Resuming an unchanged active context uses the current credentials of
+  its provider. If the adapter confirms that the native thread cannot be restored, the next
+  message continues in a replacement thread with reference history from the selected Cherry
+  conversation branch.
 - `AgentSessionRuntimeService` owns scheduling, approvals, persistence and disposal.
   Session opening, connection checks and model discovery use the same adapter
   table in `LocalRuntimeDriver`. The table loads the ACP, Cursor, Claude Code or
