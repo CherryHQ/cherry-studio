@@ -96,6 +96,8 @@ describe('ApiGatewayPanel', () => {
     const models = within(screen.getByRole('region', { name: 'Models' }))
     expect(await models.findByText('GPT 5')).toBeVisible()
     expect(models.getByText('Work Chat')).toBeVisible()
+    expect(models.getByText(id, { exact: true })).toBeVisible()
+    expect(models.getByText('Work provider')).toBeVisible()
     await user.type(models.getByRole('searchbox'), 'work chat')
     expect(models.queryByText('GPT 5')).not.toBeInTheDocument()
     await user.click(models.getByRole('button', { name: `Copy · ${id}` }))
