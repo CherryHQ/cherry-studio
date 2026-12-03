@@ -1,6 +1,9 @@
+import { realpath } from 'node:fs/promises'
+
 import type { Git } from './git'
 import { currentBranch, readRepo } from './repo'
 import type { GitRefItem } from './rpcContract'
+import { parseStatus } from './worktreeProvisioner'
 
 const DEFAULT_REF_LIMIT = 100
 
@@ -8,6 +11,17 @@ export interface ListGitRefsResult {
   readonly items: GitRefItem[]
   readonly totalCount: number
   readonly currentBranch: string | null
+}
+
+export interface InspectBranchSwitchResult {
+  readonly dirtyCount: number
+  readonly checkedOutInWorktree: boolean
+  readonly targetBranchName: string
+}
+
+export interface SwitchBranchResult {
+  readonly branch: string | null
+  readonly stashed: boolean
 }
 
 /**
@@ -94,6 +108,116 @@ export async function getWorkspaceCurrentBranch(
   return { branch: await currentBranch(git, repo.root, signal) }
 }
 
+export function resolveTargetBranchName(targetRef: string, targetKind: 'local' | 'remote'): string {
+  if (targetKind === 'local') return targetRef
+  const slash = targetRef.indexOf('/')
+  return slash >= 0 ? targetRef.slice(slash + 1) : targetRef
+}
+
+async function countDirtyPaths(git: Git, cwd: string, signal?: AbortSignal): Promise<number> {
+  const stdout = await git.run(['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd, signal })
+  return parseStatus(stdout).changed
+}
+
+async function isBranchCheckedOutElsewhere(
+  git: Git,
+  repoRoot: string,
+  targetBranch: string,
+  signal?: AbortSignal
+): Promise<boolean> {
+  const [porcelain, normalizedSelf] = await Promise.all([
+    git.run(['worktree', 'list', '--porcelain'], { cwd: repoRoot, signal }).catch(() => ''),
+    realpath(repoRoot).catch(() => repoRoot)
+  ])
+  const entries = parseWorktreeEntries(porcelain)
+  for (const entry of entries) {
+    if (entry.branch !== targetBranch) continue
+    const normalizedEntry = await realpath(entry.worktreePath).catch(() => entry.worktreePath)
+    if (normalizedEntry !== normalizedSelf) return true
+  }
+  return false
+}
+
+/**
+ * Inspects working tree cleanliness and linked-worktree conflicts before switching branches.
+ */
+export async function inspectBranchSwitch(
+  git: Git,
+  workspacePath: string,
+  targetRef: string,
+  targetKind: 'local' | 'remote',
+  signal?: AbortSignal
+): Promise<InspectBranchSwitchResult> {
+  const targetBranchName = resolveTargetBranchName(targetRef, targetKind)
+  const repo = await readRepo(git, workspacePath, signal)
+  if (!repo) throw new Error(`Not a Git repository: ${workspacePath}`)
+
+  const [dirtyCount, checkedOutInWorktree] = await Promise.all([
+    countDirtyPaths(git, repo.root, signal),
+    isBranchCheckedOutElsewhere(git, repo.root, targetBranchName, signal)
+  ])
+
+  return { dirtyCount, checkedOutInWorktree, targetBranchName }
+}
+
+/**
+ * Switches the checked-out branch in `workspacePath` without forcing destructive resets.
+ * When `strategy === 'stash'` and the working tree is dirty, stashes changes (including
+ * untracked files) beforehand and restores the stash automatically if checkout fails.
+ */
+export async function switchBranch(
+  git: Git,
+  workspacePath: string,
+  targetRef: string,
+  targetKind: 'local' | 'remote',
+  strategy: 'normal' | 'stash',
+  signal?: AbortSignal
+): Promise<SwitchBranchResult> {
+  const repo = await readRepo(git, workspacePath, signal)
+  if (!repo) throw new Error(`Not a Git repository: ${workspacePath}`)
+
+  const targetBranchName = resolveTargetBranchName(targetRef, targetKind)
+  if (await isBranchCheckedOutElsewhere(git, repo.root, targetBranchName, signal)) {
+    throw new Error(`Branch ${targetBranchName} is already checked out in another worktree`)
+  }
+
+  let stashed = false
+  if (strategy === 'stash') {
+    const dirtyCount = await countDirtyPaths(git, repo.root, signal)
+    if (dirtyCount > 0) {
+      await git.run(['stash', 'push', '--include-untracked', '-m', `Cherry Studio: switch to ${targetBranchName}`], {
+        cwd: repo.root,
+        signal
+      })
+      stashed = true
+    }
+  }
+
+  const checkoutArgs =
+    targetKind === 'local'
+      ? ['checkout', targetRef]
+      : (await git.succeeds(['show-ref', '--verify', '--quiet', `refs/heads/${targetBranchName}`], {
+            cwd: repo.root,
+            signal
+          }))
+        ? ['checkout', targetBranchName]
+        : ['checkout', '--track', '-b', targetBranchName, targetRef]
+
+  try {
+    await git.run(checkoutArgs, { cwd: repo.root, signal })
+  } catch (err) {
+    if (stashed) {
+      await git.run(['stash', 'pop'], { cwd: repo.root }).catch(() => {})
+    }
+    throw err
+  }
+
+  return {
+    branch: await currentBranch(git, repo.root, signal),
+    stashed
+  }
+}
+
 function refTier(item: GitRefItem): number {
   if (item.isCurrent) return 0
   if (item.isDefault) return 1
@@ -114,12 +238,24 @@ function resolveDefaultBranch(originHeadRaw: string, localNames: ReadonlySet<str
   return null
 }
 
-function parseWorktreeBranches(porcelain: string): Set<string> {
-  const branches = new Set<string>()
+function parseWorktreeEntries(porcelain: string): Array<{ worktreePath: string; branch: string }> {
+  const entries: Array<{ worktreePath: string; branch: string }> = []
+  let currentPath: string | null = null
   for (const line of porcelain.split('\n')) {
-    if (line.startsWith('branch refs/heads/')) {
-      branches.add(line.slice('branch refs/heads/'.length).trim())
+    if (line.startsWith('worktree ')) {
+      currentPath = line.slice('worktree '.length).trim()
+    } else if (line.startsWith('branch refs/heads/') && currentPath) {
+      entries.push({
+        worktreePath: currentPath,
+        branch: line.slice('branch refs/heads/'.length).trim()
+      })
+    } else if (!line.trim()) {
+      currentPath = null
     }
   }
-  return branches
+  return entries
+}
+
+function parseWorktreeBranches(porcelain: string): Set<string> {
+  return new Set(parseWorktreeEntries(porcelain).map((entry) => entry.branch))
 }

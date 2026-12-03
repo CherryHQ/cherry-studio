@@ -10,6 +10,7 @@ import type { CallContext } from '@cherrystudio/plugin-sdk/server'
 
 import { createGitContextProvider } from '../agentContext'
 import { createGit } from '../git'
+import { DEFAULT_VCS_SETTINGS } from '../settings'
 import { createWorktreeProvisioner, parseStatus, type WorktreeState } from '../worktreeProvisioner'
 
 const env = {
@@ -171,5 +172,55 @@ describe('worktree provisioner', () => {
 describe('parseStatus', () => {
   it('counts a rename once', () => {
     expect(parseStatus('R  new.txt\0old.txt\0?? x\0 M y\0')).toEqual({ changed: 3 })
+  })
+})
+
+describe('createWorktreeProvisioner with settings', () => {
+  let tmp: string
+  let repo: string
+  let worktreesRoot: string
+  let customRoot: string
+
+  beforeEach(async () => {
+    tmp = await realpath(await mkdtemp(path.join(tmpdir(), 'vcs-settings-')))
+    repo = path.join(tmp, 'repo')
+    worktreesRoot = path.join(tmp, 'default-wt')
+    customRoot = path.join(tmp, 'custom-wt')
+    await mkdir(repo)
+    sh(repo, 'init', '-b', 'main')
+    await writeFile(path.join(repo, 'a.txt'), 'init')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'init')
+  })
+
+  afterEach(() => rm(tmp, { recursive: true, force: true }))
+
+  it('applies configured branchPrefix, rootDir, and deleteBranchDefault', async () => {
+    let deleteDefault: 'when-safe' | 'always' | 'never' = 'never'
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+      getSettings: async () => ({
+        ...DEFAULT_VCS_SETTINGS,
+        worktreeBranchPrefix: 'ai/',
+        worktreeRootDir: customRoot,
+        worktreeDeleteBranchDefault: deleteDefault
+      })
+    })
+
+    const created = await p.provision({ parentPath: repo, options: {}, onProgress: () => {} }, call())
+    expect(created.state.branch.startsWith('ai/worktree-')).toBe(true)
+    expect(created.path.startsWith(customRoot)).toBe(true)
+
+    const inspectNever = await p.inspectRelease({ path: created.path, state: created.state }, call())
+    expect(inspectNever.options[0]?.defaultChecked).toBe(false)
+
+    deleteDefault = 'always'
+    await writeFile(path.join(created.path, 'dirty.txt'), 'uncommitted')
+    const inspectAlways = await p.inspectRelease({ path: created.path, state: created.state }, call())
+    expect(inspectAlways.options[0]?.defaultChecked).toBe(true)
+
+    await p.release({ path: created.path, state: created.state, force: true, options: { deleteBranch: true } }, call())
   })
 })

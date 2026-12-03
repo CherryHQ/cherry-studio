@@ -15,13 +15,60 @@ const localeLoaders = Object.fromEntries(
 
 export const vcsUiPlugin = defineUiPlugin({
   id: 'builtin.vcs',
+  i18n: {
+    loaders: localeLoaders
+  },
+  settings: {
+    titleKey: 'plugin.title',
+    descriptionKey: 'plugin.description',
+    icon: GitBranch,
+    schema: [
+      {
+        key: 'worktree.branchPrefix',
+        type: 'string',
+        labelKey: 'settings.worktree.branch_prefix.label',
+        descriptionKey: 'settings.worktree.branch_prefix.description',
+        placeholderKey: 'settings.worktree.branch_prefix.placeholder',
+        defaultValue: 'cherry/'
+      },
+      {
+        key: 'worktree.rootDir',
+        type: 'string',
+        labelKey: 'settings.worktree.root_dir.label',
+        descriptionKey: 'settings.worktree.root_dir.description',
+        placeholderKey: 'settings.worktree.root_dir.placeholder',
+        defaultValue: ''
+      },
+      {
+        key: 'worktree.deleteBranchDefault',
+        type: 'select',
+        labelKey: 'settings.worktree.delete_branch.label',
+        descriptionKey: 'settings.worktree.delete_branch.description',
+        defaultValue: 'when-safe',
+        options: [
+          { value: 'when-safe', labelKey: 'settings.worktree.delete_branch.when_safe' },
+          { value: 'always', labelKey: 'settings.worktree.delete_branch.always' },
+          { value: 'never', labelKey: 'settings.worktree.delete_branch.never' }
+        ]
+      },
+      {
+        key: 'git.injectAgentContext',
+        type: 'boolean',
+        labelKey: 'settings.git.inject_agent_context.label',
+        descriptionKey: 'settings.git.inject_agent_context.description',
+        defaultValue: true
+      },
+      {
+        key: 'git.executablePath',
+        type: 'string',
+        labelKey: 'settings.git.executable_path.label',
+        descriptionKey: 'settings.git.executable_path.description',
+        placeholderKey: 'settings.git.executable_path.placeholder',
+        defaultValue: ''
+      }
+    ]
+  },
   setup(ctx) {
-    ctx.i18n.registerLoaders(localeLoaders)
-    ctx.settings.register({
-      titleKey: 'plugin.title',
-      descriptionKey: 'plugin.description',
-      icon: GitBranch
-    })
     ctx.slots.register(agentWorkspaceProvisionerOptionsSlot, {
       id: 'worktree-options',
       provisionerId: 'worktree',

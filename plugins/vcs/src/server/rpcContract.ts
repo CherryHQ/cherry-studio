@@ -32,6 +32,38 @@ export const vcsRpcContract = {
     getCurrentBranch: oc
       .input(z.object({ workspacePath: z.string().min(1) }))
       .output(z.object({ branch: z.string().nullable() }))
+  },
+  branch: {
+    inspectSwitch: oc
+      .input(
+        z.object({
+          workspacePath: z.string().min(1),
+          targetRef: z.string().min(1),
+          targetKind: z.enum(['local', 'remote'])
+        })
+      )
+      .output(
+        z.object({
+          dirtyCount: z.number().int().nonnegative(),
+          checkedOutInWorktree: z.boolean(),
+          targetBranchName: z.string()
+        })
+      ),
+    switch: oc
+      .input(
+        z.object({
+          workspacePath: z.string().min(1),
+          targetRef: z.string().min(1),
+          targetKind: z.enum(['local', 'remote']),
+          strategy: z.enum(['normal', 'stash'])
+        })
+      )
+      .output(
+        z.object({
+          branch: z.string().nullable(),
+          stashed: z.boolean()
+        })
+      )
   }
 }
 

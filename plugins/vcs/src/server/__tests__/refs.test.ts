@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { createGit } from '../git'
-import { getWorkspaceCurrentBranch, listGitRefs } from '../refs'
+import { getWorkspaceCurrentBranch, inspectBranchSwitch, listGitRefs, switchBranch } from '../refs'
 
 const env = {
   ...process.env,
@@ -136,5 +136,48 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     expect(await listGitRefs(git, nonGit)).toEqual({ items: [], totalCount: 0, currentBranch: null })
     expect(await getWorkspaceCurrentBranch(git, nonGit)).toEqual({ branch: null })
     expect(await getWorkspaceCurrentBranch(git, repo)).toEqual({ branch: 'feat/current' })
+  })
+
+  it('inspects dirty working trees and linked worktrees before switching', async () => {
+    expect(await inspectBranchSwitch(git, repo, 'main', 'local')).toEqual({
+      dirtyCount: 0,
+      checkedOutInWorktree: false,
+      targetBranchName: 'main'
+    })
+
+    expect(await inspectBranchSwitch(git, repo, 'feat/worktree-a', 'local')).toEqual({
+      dirtyCount: 0,
+      checkedOutInWorktree: true,
+      targetBranchName: 'feat/worktree-a'
+    })
+
+    await writeFile(path.join(repo, 'untracked.txt'), 'draft')
+    expect(await inspectBranchSwitch(git, repo, 'origin/origin-only', 'remote')).toEqual({
+      dirtyCount: 1,
+      checkedOutInWorktree: false,
+      targetBranchName: 'origin-only'
+    })
+  })
+
+  it('switches clean/remote branches, stashes dirty work on request, and never force-overwrites conflicts', async () => {
+    expect(await switchBranch(git, repo, 'main', 'local', 'normal')).toEqual({ branch: 'main', stashed: false })
+    expect(await switchBranch(git, repo, 'origin/origin-only', 'remote', 'normal')).toEqual({
+      branch: 'origin-only',
+      stashed: false
+    })
+    expect(await switchBranch(git, repo, 'main', 'local', 'normal')).toEqual({ branch: 'main', stashed: false })
+
+    // Untracked file colliding with file added on target branch: non-forced carry fails cleanly without overwriting
+    await writeFile(path.join(repo, 'b.txt'), 'local-uncommitted')
+    await expect(switchBranch(git, repo, 'origin-only', 'local', 'normal')).rejects.toThrow()
+    expect(sh(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+    expect(await readFile(path.join(repo, 'b.txt'), 'utf8')).toBe('local-uncommitted')
+
+    // Stash strategy safely stashes changes (including untracked) and switches cleanly
+    expect(await switchBranch(git, repo, 'origin-only', 'local', 'stash')).toEqual({
+      branch: 'origin-only',
+      stashed: true
+    })
+    expect(sh(repo, 'stash', 'list')).toContain('Cherry Studio: switch to origin-only')
   })
 })

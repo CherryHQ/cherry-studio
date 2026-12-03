@@ -13,6 +13,7 @@ import type {
 
 import { type Git, GitCommandError } from './git'
 import { currentBranch, readRepo } from './repo'
+import { DEFAULT_VCS_SETTINGS, resolveWorktreesRoot, type VcsPluginSettings } from './settings'
 
 const OptionsSchema = z.object({
   branch: z.string().trim().max(200).optional(),
@@ -41,8 +42,10 @@ export function createWorktreeProvisioner(deps: {
   readonly git: Git
   readonly worktreesRoot: string
   readonly logger: ServerPluginLogger
+  readonly getSettings?: () => Promise<VcsPluginSettings>
 }): AgentWorkspaceProvisioner<WorktreeOptions, WorktreeState> {
-  const { git, worktreesRoot, logger } = deps
+  const { git, worktreesRoot, logger, getSettings } = deps
+  const loadSettings = () => (getSettings ? getSettings() : Promise.resolve(DEFAULT_VCS_SETTINGS))
 
   return {
     id: 'worktree',
@@ -59,6 +62,8 @@ export function createWorktreeProvisioner(deps: {
       const repo = await readRepo(git, parentPath, signal)
       if (!repo) throw new Error(`Not a Git repository: ${parentPath}`)
       const cwd = repo.root
+      const settings = await loadSettings()
+      const activeWorktreesRoot = resolveWorktreesRoot(worktreesRoot, settings.worktreeRootDir)
       const baseRef =
         options.baseRef ||
         (await currentBranch(git, cwd, signal)) ||
@@ -66,10 +71,10 @@ export function createWorktreeProvisioner(deps: {
       if (!(await git.succeeds(['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`], { cwd, signal }))) {
         throw new Error(`Base ref does not name a commit: ${baseRef}`)
       }
-      const { branch, created } = await chooseBranch(git, cwd, options.branch, signal)
+      const { branch, created } = await chooseBranch(git, cwd, options.branch, settings.worktreeBranchPrefix, signal)
 
       const worktreePath = path.join(
-        worktreesRoot,
+        activeWorktreesRoot,
         repoBucket(repo.root, repo.commonDir),
         `${slug(branch, 'branch', 40)}-${randomBytes(4).toString('hex')}`
       )
@@ -103,6 +108,7 @@ export function createWorktreeProvisioner(deps: {
     async inspectRelease({ path: worktreePath, state }, { signal }) {
       const risks: DerivedWorkspaceReleaseRisk[] = []
       let branchIsSafe = false
+      const settings = await loadSettings()
       if (await isDirectory(worktreePath)) {
         const { changed } = parseStatus(
           await git.run(['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd: worktreePath, signal })
@@ -116,15 +122,23 @@ export function createWorktreeProvisioner(deps: {
         if (unpushed > 0) risks.push({ messageKey: 'worktree.risk.unpushed', params: { count: unpushed } })
         branchIsSafe = risks.length === 0
       }
+      const defaultChecked =
+        settings.worktreeDeleteBranchDefault === 'always'
+          ? true
+          : settings.worktreeDeleteBranchDefault === 'never'
+            ? false
+            : branchIsSafe
       const options: DerivedWorkspaceReleaseOption[] = state.branchCreatedByCherry
-        ? [{ id: DELETE_BRANCH_OPTION, labelKey: 'worktree.release.delete_branch', defaultChecked: branchIsSafe }]
+        ? [{ id: DELETE_BRANCH_OPTION, labelKey: 'worktree.release.delete_branch', defaultChecked }]
         : []
       return { risks, options }
     },
 
     async release({ path: worktreePath, state, force, options }) {
-      if (!(await isInside(worktreesRoot, worktreePath))) {
-        throw new Error(`Refusing to remove a worktree outside ${worktreesRoot}: ${worktreePath}`)
+      const settings = await loadSettings()
+      const activeWorktreesRoot = resolveWorktreesRoot(worktreesRoot, settings.worktreeRootDir)
+      if (!(await isInside(activeWorktreesRoot, worktreePath)) && !(await isInside(worktreesRoot, worktreePath))) {
+        throw new Error(`Refusing to remove a worktree outside ${activeWorktreesRoot}: ${worktreePath}`)
       }
       if (await isDirectory(worktreePath)) {
         await runInRepo(state, ['worktree', 'remove', ...(force ? ['--force'] : []), worktreePath])
@@ -150,6 +164,7 @@ async function chooseBranch(
   git: Git,
   cwd: string,
   requested: string | undefined,
+  prefix: string,
   signal: AbortSignal
 ): Promise<{ branch: string; created: boolean }> {
   const checkedOut = parseCheckedOutBranches(await git.run(['worktree', 'list', '--porcelain'], { cwd, signal }))
@@ -157,9 +172,14 @@ async function chooseBranch(
     git.succeeds(['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { cwd, signal })
 
   if (!requested) {
-    let branch = `cherry/worktree-${randomBytes(3).toString('hex')}`
+    const candidatePrefix = prefix || 'cherry/'
+    const testCandidate = `${candidatePrefix}worktree-${randomBytes(3).toString('hex')}`
+    const effectivePrefix = (await git.succeeds(['check-ref-format', '--branch', testCandidate], { cwd, signal }))
+      ? `${candidatePrefix}worktree-`
+      : 'cherry/worktree-'
+    let branch = `${effectivePrefix}${randomBytes(3).toString('hex')}`
     while (checkedOut.has(branch) || (await exists(branch)))
-      branch = `cherry/worktree-${randomBytes(3).toString('hex')}`
+      branch = `${effectivePrefix}${randomBytes(3).toString('hex')}`
     return { branch, created: true }
   }
   if (!(await git.succeeds(['check-ref-format', '--branch', requested], { cwd, signal }))) {

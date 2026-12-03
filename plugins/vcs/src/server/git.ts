@@ -51,17 +51,19 @@ export interface Git {
 
 type System = ServerPluginContext['system']
 
+export interface CreateGitOptions {
+  readonly getExecutableOverride?: () => Promise<string | undefined>
+}
+
 /**
  * Git runner over the host's shell environment. Resolution is cached once it
  * succeeds; on macOS the `/usr/bin/git` shim is used only when Command Line
  * Tools are installed, so a missing install never opens the OS install dialog.
  */
-export function createGit(system: System, platform: NodeJS.Platform = process.platform): Git {
+export function createGit(system: System, platform: NodeJS.Platform = process.platform, opts?: CreateGitOptions): Git {
   let resolved: Promise<string> | null = null
 
-  async function resolveExecutable(signal?: AbortSignal): Promise<string> {
-    const executable = await system.findExecutable('git', signal)
-    if (!executable) throw new GitUnavailableError('not_found')
+  async function guardMacOsShim(executable: string, signal?: AbortSignal): Promise<string> {
     if (platform === 'darwin' && (await isMacOsShim(executable))) {
       const cltInstalled = await execFileAsync('/usr/bin/xcode-select', ['-p'], { timeout: 3000, signal }).then(
         () => true,
@@ -72,13 +74,22 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
     return executable
   }
 
+  async function resolveExecutable(signal?: AbortSignal): Promise<string> {
+    const executable = await system.findExecutable('git', signal)
+    if (!executable) throw new GitUnavailableError('not_found')
+    return guardMacOsShim(executable, signal)
+  }
+
   async function run(args: readonly string[], options: GitExecOptions): Promise<string> {
     options.signal?.throwIfAborted()
-    resolved ??= resolveExecutable(options.signal).catch((error: unknown) => {
-      resolved = null
-      throw error
-    })
-    const [executable, shellEnv] = await Promise.all([resolved, system.shellEnv(options.signal)])
+    const override = (await opts?.getExecutableOverride?.())?.trim()
+    const executablePromise = override
+      ? guardMacOsShim(override, options.signal)
+      : (resolved ??= resolveExecutable(options.signal).catch((error: unknown) => {
+          resolved = null
+          throw error
+        }))
+    const [executable, shellEnv] = await Promise.all([executablePromise, system.shellEnv(options.signal)])
     const finalArgs = platform === 'win32' ? ['-c', 'core.longpaths=true', ...args] : [...args]
     try {
       const { stdout } = await execFileAsync(executable, finalArgs, {
