@@ -60,6 +60,20 @@ export const pluginRequestSchemas = {
       })
       .strict(),
     output: z.void()
+  }),
+  'plugin.settings.get': defineRoute({
+    input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
+    output: z.record(z.string(), z.unknown())
+  }),
+  'plugin.settings.set': defineRoute({
+    input: z
+      .object({
+        pluginId: z.string().min(1).max(128),
+        key: z.string().min(1).max(100),
+        value: z.unknown()
+      })
+      .strict(),
+    output: z.void()
   })
 }
 
