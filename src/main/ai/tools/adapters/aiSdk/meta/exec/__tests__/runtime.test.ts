@@ -1,6 +1,7 @@
 import type { ToolExecutionOptions } from '@ai-sdk/provider-utils'
 import type { Tool } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
+import * as z from 'zod'
 
 import { ToolRegistry } from '../../../registry'
 import type { ToolEntry } from '../../../types'
@@ -131,6 +132,49 @@ describe('runExec / handleToolCall', () => {
 
     expect(out.isError).toBe(true)
     expect(out.error).toMatch(/has no execute handler/)
+  })
+
+  it('parses params through the target schema before the approval check and dispatch', async () => {
+    const seenByGate: unknown[] = []
+    const execute = vi.fn().mockResolvedValue({ ok: true })
+    const reg = registryWith({
+      name: 'kb_read',
+      tool: toolWith({
+        inputSchema: z.object({ baseId: z.string().trim() }) as unknown as Tool['inputSchema'],
+        needsApproval: (async (input: unknown) => {
+          seenByGate.push(input)
+          return false
+        }) as Tool['needsApproval'],
+        execute
+      })
+    })
+
+    const code = `return await tools.invoke('kb_read', { baseId: '  base-1  ' })`
+    const out = await runExec(code, { registry: reg, parentOptions: makeOptions() })
+
+    expect(out.isError).toBeFalsy()
+    expect(out.result).toEqual({ ok: true })
+    // Both the gate and the execute see the trimmed value the inline path would run.
+    expect(seenByGate).toEqual([{ baseId: 'base-1' }])
+    expect(execute.mock.calls[0][0]).toEqual({ baseId: 'base-1' })
+  })
+
+  it('rejects params that fail the target schema with its signature and runs nothing', async () => {
+    const execute = vi.fn()
+    const reg = registryWith({
+      name: 'kb_read',
+      tool: toolWith({
+        inputSchema: z.object({ baseId: z.string() }) as unknown as Tool['inputSchema'],
+        execute
+      })
+    })
+
+    const code = `return await tools.invoke('kb_read', { baseId: 42 })`
+    const out = await runExec(code, { registry: reg, parentOptions: makeOptions() })
+
+    expect(out.isError).toBe(true)
+    expect(out.error).toMatch(/Invalid params for "kb_read"/)
+    expect(execute).not.toHaveBeenCalled()
   })
 
   it('propagates an inner execute rejection back to the caller', async () => {

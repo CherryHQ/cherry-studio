@@ -40,7 +40,7 @@ unambiguous):
 |---|---|---|
 | Built-in | fixed wire name (`<namespace>_<verb>`) | `web_search`, `kb_search` |
 | MCP (AI SDK) | `mcp__<server-slug>__<tool-slug>_<identity-digest>` | `mcp__gmail__sendMessage_a1b2c3d4e5f60718293a` |
-| Meta | `tool_<verb>` | `tool_search`, `tool_invoke`, `tool_inspect` (`tool_exec` is defined but not injected — see below) |
+| Meta | `tool_<verb>` | `tool_search`, `tool_invoke`, `tool_inspect` (plus Code Mode opt-in `tool_exec` — see below) |
 
 The built-in wire names live in `@shared/ai/builtinTools` (single-underscore,
 e.g. `web_search`); they are not derived from a `__` segment convention like MCP.
@@ -131,15 +131,16 @@ session, so this cannot be made live mid-session.
 ## Meta-tools
 
 `src/main/ai/tools/adapters/aiSdk/meta/` defines four tools that turn the
-registry into a search-then-call interface for the model. Only the first
-three are injected:
+registry into a search-then-call interface for the model. The first three are
+injected when the request defers tools; `tool_exec` is injected only when the
+assistant enables Code Mode:
 
 | Tool | Injected? | Use |
 |---|---|---|
 | `tool_search` | when deferring | Browse the deferred pool by namespace + query, returns brief descriptions |
 | `tool_inspect` | when deferring | Emit a JSDoc stub for one tool — enough to call it correctly |
 | `tool_invoke` | when deferring | Invoke any registry tool by name with a JSON arg blob |
-| `tool_exec` | Code Mode opt-in only | Sandboxed JS exec with the full registry as a global API (`meta/exec/runtime.ts`, `meta/exec/worker.ts`) — chains calls in one round, returns only the filtered result |
+| `tool_exec` | Code Mode opt-in only | Sandboxed JS exec with the full registry as a global API (`meta/exec/runtime.ts` dispatch, `src/main/ai/tools/codeMode/worker.ts` sandbox) — chains calls in one round, returns only the filtered result |
 
 The injected search/inspect/invoke tools are added to the tool set by `applyDeferExposition` when
 (and only when) the request actually defers tools. `tool_exec` is added only when the
@@ -184,8 +185,14 @@ call `isApprovalGated` at execution time and refuse a gated tool (covering the
 (`applyDeferExposition.ts`) keeps it behind that explicit opt-in because its
 `worker_threads` + `new Function` sandbox runs model-authored code with full
 registry access, a privilege surface the default path deliberately avoids.
-When enabled, the deferred-tools system prompt gains a `tool_exec` usage item
-and `timeout (60s)`, abort propagation, and approval refusal (gated tools must
+With a deferred pool, the deferred-tools system prompt gains a `tool_exec`
+usage item; with Code Mode on and nothing deferred, the prompt carries a
+`<code-mode>`-only section teaching `tool_exec` (the search/inspect/invoke
+tools are never advertised without a deferred pool to browse).
+Nested `tools.invoke` calls validate params against the target tool's input
+schema before the approval check and dispatch — mirroring `tool_invoke` Guard B
+so the nested path compares the same input the inline path would run.
+`timeout (60s)`, abort propagation, and approval refusal (gated tools must
 be called directly) apply as documented in `meta/exec/runtime.ts`.
 
 This statement is specific to the AI SDK registry. The Pi agent runtime has a
