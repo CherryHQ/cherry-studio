@@ -20,7 +20,7 @@ import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 import { resolveEffectiveEndpoint } from '../endpoint'
 import { DEFAULT_VERTEX_MODEL_PUBLISHERS } from '../listModels/vertex'
-import { AIHubMixModelsResponseSchema } from '../listModelsSchemas'
+import { AIHubMixModelsResponseSchema, UncensoredLabsModelsResponseSchema } from '../listModelsSchemas'
 
 // The fetchers resolve the rotated API key (and, for Vertex, the iam-gcp auth
 // config + signed auth headers) off main-process singletons, then perform the
@@ -58,11 +58,7 @@ vi.mock('@main/data/services/ProviderRegistryService', async (importOriginal) =>
     providerRegistryService: {
       resolveModel: actual.providerRegistryService.resolveModel.bind(actual.providerRegistryService),
       isRegistryProvider: isRegistryProviderMock,
-      getProviderPreset: () => ({
-        endpointConfigs: {
-          'openai-chat-completions': { baseUrl: 'https://router.huggingface.co/v1' }
-        }
-      })
+      getProviderPreset: actual.providerRegistryService.getProviderPreset.bind(actual.providerRegistryService)
     }
   }
 })
@@ -2206,19 +2202,28 @@ describe('listModels — UncensoredLabs catalog limits and endpoints', () => {
             id: 'deepseek-v4.1-flash-1017-abliterated',
             name: 'DeepSeek V4.1 Flash 1017 Abliterated',
             owned_by: 'DeepSeek',
+            description: 'Abliterated model weights.',
             context_length: 1048576,
             max_output_tokens: 131072,
             status: 'available'
+          },
+          {
+            id: 'offline-model',
+            name: 'Offline Model',
+            status: 'unavailable'
           }
         ]
       }
     })
     const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(1)
+    expect(aiSdkGetFromApiMock.mock.calls[0][0].url).toBe('https://uncensoredlabs.dev/v1/models')
     expect(models).toHaveLength(1)
     expect(models[0]).toMatchObject({
       apiModelId: 'deepseek-v4.1-flash-1017-abliterated',
       name: 'DeepSeek V4.1 Flash 1017 Abliterated',
       ownedBy: 'DeepSeek',
+      description: 'Abliterated model weights.',
       contextWindow: 1048576,
       maxOutputTokens: 131072
     })
@@ -2226,6 +2231,211 @@ describe('listModels — UncensoredLabs catalog limits and endpoints', () => {
       ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
       ENDPOINT_TYPE.OPENAI_RESPONSES,
       ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    ])
+  })
+
+  it.each([
+    {
+      label: 'edited Chat Completions host on the preset',
+      providerOverrides: {
+        id: 'uncensoredlabs',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example.com/v1',
+            modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+          },
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://uncensoredlabs.dev/v1' },
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://uncensoredlabs.dev/v1' }
+        }
+      },
+      expectedUrl: 'https://relay.example.com/v1/models'
+    },
+    {
+      label: 'cloned preset pointed at a custom relay without /v1 suffix',
+      providerOverrides: {
+        id: 'uncensoredlabs-relay-copy',
+        presetProviderId: 'uncensoredlabs',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example.com/proxy#',
+            modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+          }
+        }
+      },
+      expectedUrl: 'https://relay.example.com/proxy/models'
+    },
+    {
+      label: 'edited Responses default host on the preset',
+      providerOverrides: {
+        id: 'uncensoredlabs',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://uncensoredlabs.dev/v1',
+            modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+          },
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://responses-relay.example.com/v1' },
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://uncensoredlabs.dev/v1' }
+        }
+      },
+      expectedUrl: 'https://responses-relay.example.com/v1/models'
+    }
+  ])(
+    'sends credentials and extra headers only to the configured relay ($label)',
+    async ({ providerOverrides, expectedUrl }) => {
+      const dummyKey = 'sk-relay-dummy-key'
+      getRotatedApiKeyMock.mockReturnValue(dummyKey)
+      aiSdkGetFromApiMock.mockResolvedValueOnce({
+        value: {
+          data: [{ id: 'relay-model', name: 'Relay Model', context_length: 65536, max_output_tokens: 8192 }]
+        }
+      })
+
+      const relayProvider = makeProvider({
+        ...providerOverrides,
+        settings: { extraHeaders: { 'X-Relay-Header': 'relay-only-secret' } }
+      })
+
+      const { models } = await listModels(relayProvider, undefined, { throwOnError: true })
+
+      expect(models).toHaveLength(1)
+      expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(1)
+      const request = aiSdkGetFromApiMock.mock.calls[0][0] as { url: string; headers?: Record<string, string> }
+      expect(request.url).toBe(expectedUrl)
+      expect(request.url).not.toContain('uncensoredlabs.dev')
+      const headers = new Headers(request.headers)
+      expect(headers.get('authorization')).toBe(`Bearer ${dummyKey}`)
+      expect(headers.get('x-api-key')).toBe(dummyKey)
+      expect(headers.get('x-relay-header')).toBe('relay-only-secret')
+
+      // Secondary endpoints still pointing at uncensoredlabs.dev must not be advertised on relay-discovered models.
+      const discovered = makeModel({ ...models[0] })
+      for (const preferred of [undefined, ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_RESPONSES]) {
+        expect(resolveEffectiveEndpoint(relayProvider, discovered, preferred).baseUrl).not.toContain(
+          'uncensoredlabs.dev'
+        )
+      }
+    }
+  )
+
+  it.each([
+    {
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      expectedOrder: [
+        ENDPOINT_TYPE.OPENAI_RESPONSES,
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+      ]
+    },
+    {
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      expectedOrder: [
+        ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        ENDPOINT_TYPE.OPENAI_RESPONSES
+      ]
+    }
+  ])(
+    'puts provider defaultChatEndpoint ($defaultChatEndpoint) first while retaining the other supported protocols',
+    async ({ defaultChatEndpoint, expectedOrder }) => {
+      const configuredProvider = makeProvider({
+        ...provider,
+        defaultChatEndpoint
+      })
+      aiSdkGetFromApiMock.mockResolvedValueOnce({
+        value: {
+          data: [{ id: 'minimax-m3.1-flash', name: 'MiniMax M3.1 Flash', context_length: 1048576 }]
+        }
+      })
+
+      const { models } = await listModels(configuredProvider, undefined, { throwOnError: true })
+
+      expect(models).toHaveLength(1)
+      expect(models[0].endpointTypes).toEqual(expectedOrder)
+      const discoveredModel = makeModel({ ...models[0] })
+      expect(resolveEffectiveEndpoint(configuredProvider, discoveredModel)).toMatchObject({
+        endpointType: defaultChatEndpoint,
+        baseUrl: 'https://uncensoredlabs.dev/v1'
+      })
+      for (const retained of expectedOrder.slice(1)) {
+        expect(resolveEffectiveEndpoint(configuredProvider, discoveredModel, retained)).toMatchObject({
+          endpointType: retained,
+          baseUrl: 'https://uncensoredlabs.dev/v1'
+        })
+      }
+    }
+  )
+
+  it('accepts null optional metadata and skips malformed rows without rejecting valid siblings', async () => {
+    const parsed = UncensoredLabsModelsResponseSchema.parse({
+      object: 'list',
+      data: [
+        {
+          id: 'deepseek-v4.1-flash-1017-abliterated',
+          name: null,
+          owned_by: null,
+          description: null,
+          context_length: 1048576,
+          max_output_tokens: 131072,
+          status: null
+        },
+        {
+          id: 'minimax-m3.1-flash',
+          name: 'MiniMax M3.1 Flash',
+          owned_by: 'MiniMax',
+          description: 'Standard original model weights.',
+          context_length: 1048576,
+          max_output_tokens: 512000,
+          status: 'available'
+        },
+        {
+          id: 'nullable-limits-model',
+          description: null,
+          context_length: null,
+          max_output_tokens: null
+        },
+        { id: 'bad-context-type', context_length: '1048576' },
+        { name: 'missing-id' },
+        { id: '   ' },
+        null
+      ]
+    })
+
+    expect(parsed.skippedModelCount).toBe(4)
+    expect(parsed.data).toHaveLength(3)
+    expect(parsed.data[0]).toMatchObject({
+      id: 'deepseek-v4.1-flash-1017-abliterated',
+      name: undefined,
+      owned_by: undefined,
+      description: undefined,
+      context_length: 1048576,
+      max_output_tokens: 131072,
+      status: undefined
+    })
+
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: parsed })
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+
+    expect(models.map((m) => m.apiModelId)).toEqual([
+      'deepseek-v4.1-flash-1017-abliterated',
+      'minimax-m3.1-flash',
+      'nullable-limits-model'
+    ])
+    expect(models[0]).toMatchObject({
+      name: 'deepseek-v4.1-flash-1017-abliterated',
+      contextWindow: 1048576,
+      maxOutputTokens: 131072
+    })
+    expect(models[2].contextWindow).toBeUndefined()
+    expect(models[2].maxOutputTokens).toBeUndefined()
+    expect(
+      mockMainLoggerService.warn.mock.calls.filter(
+        ([message]) => message === 'Skipped malformed OpenAI-compatible model entries'
+      )
+    ).toEqual([
+      ['Skipped malformed OpenAI-compatible model entries', { providerId: 'uncensoredlabs', skippedModelCount: 4 }]
     ])
   })
 })

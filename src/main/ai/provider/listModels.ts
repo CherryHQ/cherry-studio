@@ -1108,18 +1108,81 @@ const commandCodeFetcher: ModelFetcher = {
   }
 }
 
+const UNCENSORED_LABS_SUPPORTED_ENDPOINTS: readonly EndpointType[] = [
+  ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+  ENDPOINT_TYPE.OPENAI_RESPONSES,
+  ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+]
+
+function isPositiveInteger(value: number | undefined): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0
+}
+
+function resolveUncensoredLabsTarget(provider: Provider): {
+  modelsUrl: string
+  usesRegistryHost: boolean
+  effectiveBaseUrl: string
+} {
+  const effectiveBaseUrl = formatApiHost(getBaseUrl(provider))
+  const presetEndpointConfigs = providerRegistryService.getProviderPreset(
+    provider.id,
+    ['endpointConfigs'],
+    provider.presetProviderId
+  ).endpointConfigs
+  const registryBaseUrl =
+    (provider.defaultChatEndpoint ? presetEndpointConfigs?.[provider.defaultChatEndpoint]?.baseUrl : undefined) ??
+    presetEndpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.baseUrl
+  const usesRegistryHost = Boolean(
+    registryBaseUrl && effectiveBaseUrl && effectiveBaseUrl === formatApiHost(registryBaseUrl)
+  )
+
+  if (usesRegistryHost) {
+    const registryModelsUrl = provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default
+    if (registryModelsUrl) {
+      return { modelsUrl: registryModelsUrl, usesRegistryHost, effectiveBaseUrl }
+    }
+  }
+
+  return { modelsUrl: `${effectiveBaseUrl}/models`, usesRegistryHost, effectiveBaseUrl }
+}
+
+function resolveUncensoredLabsEndpointTypes(
+  provider: Provider,
+  usesRegistryHost: boolean,
+  effectiveBaseUrl: string
+): EndpointType[] | undefined {
+  const supported = usesRegistryHost
+    ? UNCENSORED_LABS_SUPPORTED_ENDPOINTS
+    : UNCENSORED_LABS_SUPPORTED_ENDPOINTS.filter((ep) => {
+        const epBaseUrl = provider.endpointConfigs?.[ep]?.baseUrl
+        return Boolean(epBaseUrl && formatApiHost(epBaseUrl) === effectiveBaseUrl)
+      })
+
+  const defaultEndpoint = provider.defaultChatEndpoint
+  const hasConfiguredDefault =
+    defaultEndpoint != null &&
+    (supported.includes(defaultEndpoint) ||
+      Boolean(
+        provider.endpointConfigs?.[defaultEndpoint]?.baseUrl &&
+        (usesRegistryHost || formatApiHost(provider.endpointConfigs[defaultEndpoint].baseUrl) === effectiveBaseUrl)
+      ))
+
+  const ordered = [...new Set([...(hasConfiguredDefault ? [defaultEndpoint] : []), ...supported])]
+  return ordered.length > 0 ? ordered : undefined
+}
+
 const uncensoredLabsFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.uncensoredlabs),
   fetch: async (provider, signal) => {
-    const modelsUrl =
-      provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ??
-      `${formatApiHost(getBaseUrl(provider))}/models`
+    const { modelsUrl, usesRegistryHost, effectiveBaseUrl } = resolveUncensoredLabsTarget(provider)
     const response = await getFromApi({
       url: modelsUrl,
       headers: defaultHeaders(provider),
       responseSchema: UncensoredLabsModelsResponseSchema,
       abortSignal: signal
     })
+    warnSkippedOpenAIModelEntries(provider.id, response)
+    const endpointTypes = resolveUncensoredLabsEndpointTypes(provider, usesRegistryHost, effectiveBaseUrl)
     return listing(
       dedup(
         response.data.filter((m) => !m.status || m.status === 'available'),
@@ -1129,13 +1192,9 @@ const uncensoredLabsFetcher: ModelFetcher = {
           name: m.name || m.id,
           ownedBy: m.owned_by,
           ...(m.description ? { description: m.description } : {}),
-          ...(m.context_length ? { contextWindow: m.context_length } : {}),
-          ...(m.max_output_tokens ? { maxOutputTokens: m.max_output_tokens } : {}),
-          endpointTypes: [
-            ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-            ENDPOINT_TYPE.OPENAI_RESPONSES,
-            ENDPOINT_TYPE.ANTHROPIC_MESSAGES
-          ]
+          ...(isPositiveInteger(m.context_length) ? { contextWindow: m.context_length } : {}),
+          ...(isPositiveInteger(m.max_output_tokens) ? { maxOutputTokens: m.max_output_tokens } : {}),
+          ...(endpointTypes ? { endpointTypes } : {})
         })
       )
     )
