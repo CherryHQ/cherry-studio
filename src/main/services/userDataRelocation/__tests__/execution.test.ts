@@ -700,6 +700,32 @@ describe('userDataRelocation execution', () => {
     expectCommitted(target, { '/other/exe': '/other/data' })
   })
 
+  it('copies into the directory selected through a link and preserves the link', async () => {
+    const root = makeRoot()
+    const source = path.join(root, 'source')
+    const target = path.join(root, 'target')
+    const link = path.join(root, 'linked-target')
+    fs.mkdirSync(source)
+    fs.mkdirSync(target)
+    fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir')
+    fs.writeFileSync(path.join(source, 'data.txt'), 'saved chat')
+    relocationState['app.userdata'] = source
+    relocationState['temp.user_data_relocation'] = pending(source, link)
+    const resolvedTarget = fs.realpathSync.native(target)
+    bootConfigPersistMock.mockImplementationOnce(() => {
+      expect(relocationState['temp.user_data_relocation']).toEqual(pending(source, resolvedTarget))
+      expect(fs.readdirSync(target)).toEqual([])
+    })
+
+    const { runUserDataRelocation } = await loadDomain()
+    await runUserDataRelocation()
+
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true)
+    expect(fs.readFileSync(path.join(target, 'data.txt'), 'utf8')).toBe('saved chat')
+    expect(relocationState['app.user_data_path']).toEqual({ '/mock/exe': resolvedTarget })
+    expect(relocationState['temp.user_data_relocation']).toBeNull()
+  })
+
   it('publishes file-granularity copy progress clamped to the scanned total', async () => {
     const root = makeRoot()
     const source = path.join(root, 'source')

@@ -23,6 +23,7 @@ import {
   isErrno,
   normalizeForCompare,
   pathEntryExists,
+  realPath,
   relocationArtifactPaths,
   resolveExistingAncestor
 } from './validation'
@@ -78,7 +79,7 @@ export async function runUserDataRelocation(): Promise<'handled' | 'skipped'> {
   // failed-state launch just shows the error window, so neither may depend on
   // the temp filesystem: a broken environment must not block a pure pointer
   // switch or the error explanation.
-  const relocation =
+  let relocation =
     requestedRelocation.status === 'pending' && requestedRelocation.copy
       ? prepareIsolatedSessionData(requestedRelocation)
       : requestedRelocation
@@ -120,6 +121,16 @@ export async function runUserDataRelocation(): Promise<'handled' | 'skipped'> {
 
   try {
     publish(makeProgress('preparing', relocation, 0, 0))
+    if (relocation.copy) {
+      await recoverInterruptedCopy(relocation)
+      if (fs.lstatSync(relocation.to, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        assertUserDataRelocationRequest(relocation)
+        // Pin the physical directory before the copy temporarily renames it away from the link.
+        relocation = { ...relocation, to: realPath(relocation.to) }
+        bootConfigService.set('temp.user_data_relocation', relocation)
+        bootConfigService.persist()
+      }
+    }
     await executeRelocation(relocation, publish, () => {
       publish(makeProgress('committing', relocation, 0, 0))
       commitUserDataRelocation(relocation.to)
@@ -220,9 +231,6 @@ async function executeRelocation(
   publish: (progress: RelocationProgress) => void,
   commit: () => void
 ): Promise<void> {
-  if (pending.copy) {
-    await recoverInterruptedCopy(pending)
-  }
   assertUserDataRelocationRequest(pending)
 
   if (!pending.copy) {
