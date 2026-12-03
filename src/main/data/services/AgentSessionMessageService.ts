@@ -560,7 +560,7 @@ function rebuildBudgetedBody(
   const keptIdSet = new Set(keptIds)
   const keptPositions = new Map<string, number>()
   for (const [id, pos] of allPositions) {
-    if (keptIdSet.has(id as string)) keptPositions.set(id as string, pos)
+    if (keptIdSet.has(id)) keptPositions.set(id, pos)
   }
   return {
     body: MessagePartBody.fromParallel(budgeted.parts, keptIds, keptPositions, { sessionId, messageId }),
@@ -4605,9 +4605,10 @@ export class AgentSessionMessageService {
       let order = input.order
       let positions = input.positions
       let existingBytes: number | undefined
+      let existingIds: Set<string> | undefined
       try {
         const existingPartRows = tx
-          .select({ payload: sessionMessagePartsTable.payload })
+          .select({ id: sessionMessagePartsTable.id, payload: sessionMessagePartsTable.payload })
           .from(sessionMessagePartsTable)
           .where(eq(sessionMessagePartsTable.messageId, messageId))
           .all()
@@ -4632,6 +4633,7 @@ export class AgentSessionMessageService {
               return sum + 1024
             }
           }, 0)
+        existingIds = new Set(existingPartRows.map((r) => r.id))
       } catch {
         // Best-effort sizing only; the per-batch caps in `extract` still apply.
       }
@@ -4671,19 +4673,23 @@ export class AgentSessionMessageService {
           if (rebuilt.keptIds.length === 0 || existingBytes + rebasedBytes > MAX_PERSISTED_MESSAGE_BYTES)
             return shedIncoming('incoming batch cannot fit remaining budget')
           // The write order may reference pre-existing parts (incremental
-          // completion extends the stored order); only shed incoming IDs are
-          // removed so existing rows are never deleted by the budget.
+          // completion extends the stored order). Shed IDs that already exist
+          // stay in the order (their old rows are kept, only the oversized
+          // update is dropped); only truly new IDs are removed so existing
+          // rows are never deleted by the budget.
           const incomingIds = new Set<string>()
-          for (const id of storedBody.partIds()) incomingIds.add(id as string)
+          for (const id of storedBody.partIds()) incomingIds.add(id)
           for (const id of rebuilt.keptIds) incomingIds.delete(id)
           const droppedIdSet = incomingIds
+          const orderDropSet =
+            existingIds !== undefined ? new Set([...droppedIdSet].filter((id) => !existingIds.has(id))) : droppedIdSet
           storedBody = rebuilt.body
           offloaded = rebuilt.offloaded
           pruneArchiveKeysToKeptParts(retainedArchiveKeys, rebuilt.keptIds)
           if ('partId' in order) {
             if (droppedIdSet.has(order.partId)) return shedIncoming('part shed by budget')
           } else {
-            order = order.filter((id) => !droppedIdSet.has(id))
+            order = orderDropSet.size > 0 ? order.filter((id) => !orderDropSet.has(id)) : order
           }
           if (positions && droppedIdSet.size > 0) {
             const keptPositions = new Map<string, number>()
