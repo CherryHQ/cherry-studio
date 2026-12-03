@@ -1,5 +1,6 @@
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import type { AgentControlChunk } from '@main/ai/runtime/types'
+import type { SerializedError } from '@shared/types/error'
 
 import type { AgentRuntimeConnection } from '../runtime/types'
 
@@ -62,7 +63,7 @@ export interface AgentSessionRuntimeReply<TTurn> {
   buffer: AgentControlChunk[]
   terminal?: AgentSessionTerminalOutcome
   pendingResultToolCallIds: readonly string[] | undefined
-  deliveryFailure?: { error: unknown }
+  deliveryFailure?: { error: SerializedError }
 }
 
 export type AgentSessionRuntimeExecution<TTurn> =
@@ -101,7 +102,7 @@ export type AgentSessionRuntimeStateEvent<TTurn, TPendingTurn> =
         | 'flush-transition'
       turn: TTurn
     }
-  | { type: 'reply-delivery-failed'; turn: TTurn; error: unknown }
+  | { type: 'reply-delivery-failed'; turn: TTurn; error: SerializedError }
   | { type: 'retry-reply'; turn: TTurn }
   | { type: 'buffer-chunk'; turn: TTurn; chunk: AgentControlChunk }
   | { type: 'reply-results'; turn: TTurn; toolCallIds: readonly string[] | undefined }
@@ -130,7 +131,7 @@ export type AgentSessionRuntimeStateEffect<TTurn> =
   | { type: 'suspend-turn'; turn: TTurn }
   | { type: 'deliver-buffer'; turn: TTurn; chunks: AgentControlChunk[] }
   | { type: 'settle-turn'; turn: TTurn; outcome: AgentSessionTerminalOutcome }
-  | { type: 'report-delivery-failure'; turn: TTurn; error: unknown }
+  | { type: 'report-delivery-failure'; turn: TTurn; error: SerializedError }
   | { type: 'release-background-waiter'; connection?: AgentRuntimeConnection }
   | { type: 'compaction-interrupted' }
   | { type: 'log-invalid-transition'; event: string; state: string }

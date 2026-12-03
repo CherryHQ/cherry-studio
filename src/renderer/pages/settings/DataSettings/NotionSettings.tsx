@@ -10,7 +10,7 @@ import {
   SettingGroup,
   SettingRow,
   SettingRowTitle,
-  SettingTitle
+  SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
@@ -79,70 +79,75 @@ const NotionSettings: FC = () => {
   }
 
   return (
-    <SettingGroup theme={theme}>
-      <SettingTitle className="justify-start gap-1.5">
-        {t('settings.data.notion.title')}
-        <HelpTooltip
-          content={t('settings.data.notion.help')}
-          placement="right"
-          iconProps={{ className: 'text-text-2 cursor-pointer' }}
-          onClick={handleNotionTitleClick}
-        />
-      </SettingTitle>
-      <SettingDivider />
-      <SettingRow id="setting-data-notion-database-id" className="scroll-mt-6">
-        <SettingRowTitle>{t('settings.data.notion.database_id')}</SettingRowTitle>
-        <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
-          <Input
-            type="text"
-            value={notionDatabaseID || ''}
-            onChange={handleNotionDatabaseIdChange}
-            onBlur={handleNotionDatabaseIdChange}
-            placeholder={t('settings.data.notion.database_id_placeholder')}
-          />
-        </RowFlex>
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow>
-        <SettingRowTitle>{t('settings.data.notion.page_name_key')}</SettingRowTitle>
-        <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
-          <Input
-            type="text"
-            value={notionPageNameKey || ''}
-            onChange={handleNotionPageNameKeyChange}
-            onBlur={handleNotionPageNameKeyChange}
-            placeholder={t('settings.data.notion.page_name_key_placeholder')}
-          />
-        </RowFlex>
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow id="setting-data-notion-api-key" className="scroll-mt-6">
-        <SettingRowTitle>{t('settings.data.notion.api_key')}</SettingRowTitle>
-        <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
-          <RowFlex className="w-full min-w-0 items-center gap-2">
-            <Input
-              type="password"
-              value={notionApiKey || ''}
-              onChange={handleNotionTokenChange}
-              onBlur={handleNotionTokenChange}
-              placeholder={t('settings.data.notion.api_key_placeholder')}
-              style={{ width: '100%' }}
+    <>
+      <SettingsPageHeader
+        title={
+          <>
+            {t('settings.data.notion.title')}
+            <HelpTooltip
+              content={t('settings.data.notion.help')}
+              placement="right"
+              iconProps={{ className: 'text-text-2 cursor-pointer' }}
+              onClick={handleNotionTitleClick}
             />
-            <Button onClick={handleNotionConnectionCheck} variant="outline" className="h-9 shrink-0">
-              {t('settings.data.notion.check.button')}
-            </Button>
+          </>
+        }
+      />
+      <SettingGroup theme={theme}>
+        <SettingRow id="setting-data-notion-database-id" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.data.notion.database_id')}</SettingRowTitle>
+          <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
+            <Input
+              type="text"
+              value={notionDatabaseID || ''}
+              onChange={handleNotionDatabaseIdChange}
+              onBlur={handleNotionDatabaseIdChange}
+              placeholder={t('settings.data.notion.database_id_placeholder')}
+            />
           </RowFlex>
-        </RowFlex>
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow>
-        <SettingRowTitle className="flex items-center gap-1.5">
-          {t('settings.data.notion.export_reasoning.title')}{' '}
-          <HelpTooltip content={t('settings.data.notion.export_reasoning.help')} />
-        </SettingRowTitle>
-        <Switch checked={notionExportReasoning} onCheckedChange={handleNotionExportReasoningChange} />
-      </SettingRow>
-    </SettingGroup>
+        </SettingRow>
+        <SettingDivider />
+        <SettingRow>
+          <SettingRowTitle>{t('settings.data.notion.page_name_key')}</SettingRowTitle>
+          <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
+            <Input
+              type="text"
+              value={notionPageNameKey || ''}
+              onChange={handleNotionPageNameKeyChange}
+              onBlur={handleNotionPageNameKeyChange}
+              placeholder={t('settings.data.notion.page_name_key_placeholder')}
+            />
+          </RowFlex>
+        </SettingRow>
+        <SettingDivider />
+        <SettingRow id="setting-data-notion-api-key" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.data.notion.api_key')}</SettingRowTitle>
+          <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
+            <RowFlex className="w-full min-w-0 items-center gap-2">
+              <Input
+                type="password"
+                value={notionApiKey || ''}
+                onChange={handleNotionTokenChange}
+                onBlur={handleNotionTokenChange}
+                placeholder={t('settings.data.notion.api_key_placeholder')}
+                style={{ width: '100%' }}
+              />
+              <Button onClick={handleNotionConnectionCheck} variant="outline" className="h-9 shrink-0">
+                {t('settings.data.notion.check.button')}
+              </Button>
+            </RowFlex>
+          </RowFlex>
+        </SettingRow>
+        <SettingDivider />
+        <SettingRow>
+          <SettingRowTitle className="flex items-center gap-1.5">
+            {t('settings.data.notion.export_reasoning.title')}{' '}
+            <HelpTooltip content={t('settings.data.notion.export_reasoning.help')} />
+          </SettingRowTitle>
+          <Switch checked={notionExportReasoning} onCheckedChange={handleNotionExportReasoningChange} />
+        </SettingRow>
+      </SettingGroup>
+    </>
   )
 }
 

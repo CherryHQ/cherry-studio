@@ -7084,7 +7084,7 @@
             "maxInputImages": 10,
             "supports": {
               "addWatermark": {
-                "default": true,
+                "default": false,
                 "type": "switch"
               },
               "background": {
@@ -7115,7 +7115,7 @@
             "maxInputImages": 10,
             "supports": {
               "addWatermark": {
-                "default": true,
+                "default": false,
                 "type": "switch"
               },
               "background": {
@@ -14071,6 +14071,28 @@
           "perMillionTokens": 0
         }
       },
+      "reasoning": {
+        "controls": [
+          {
+            "default": "max",
+            "kind": "effort",
+            "values": ["low", "medium", "high", "xhigh", "max"]
+          }
+        ],
+        "defaultEffort": "max",
+        "supportedEfforts": ["low", "medium", "high", "xhigh", "max"]
+      }
+    },
+    {
+      "capabilities": ["reasoning", "function-call", "image-recognition", "video-recognition"],
+      "contextWindow": 1000000,
+      "id": "minimax-m4",
+      "inputModalities": ["text", "image", "video"],
+      "maxOutputTokens": 262144,
+      "metadata": {},
+      "name": "MiniMax-M4",
+      "outputModalities": ["text"],
+      "ownedBy": "minimax",
       "reasoning": {
         "controls": [
           {
@@ -25104,5 +25126,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "36cb08a3f0bb47ba"
+  "version": "30a507c3bad1f9ed"
 }

@@ -43,7 +43,8 @@ export function toAgentRuntimeEvent(control: ClaudeControl): AgentRuntimeEvent |
             completedAt: control.anchor.completedAt,
             preTokens: control.anchor.pre_tokens,
             postTokens: control.anchor.post_tokens,
-            durationMs: control.anchor.duration_ms
+            durationMs: control.anchor.duration_ms,
+            ...(control.anchor.summary && { summary: control.anchor.summary })
           }
         })
       }

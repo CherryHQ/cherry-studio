@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { CircleCheck, CircleX, Edit2, TriangleAlert } from 'lucide-react'
+import { CircleCheck, CircleX, Edit2, ExternalLink, TriangleAlert } from 'lucide-react'
 import type React from 'react'
 import type { FC } from 'react'
 import { useEffect, useMemo, useState } from 'react'
@@ -106,34 +106,31 @@ const SelectionAssistantSettings: FC = () => {
 
   return (
     <SettingsContentColumn theme={theme}>
+      <SettingsPageHeader
+        title={t('selection.name')}
+        description={t('selection.description')}
+        action={
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="text-muted-foreground hover:text-foreground"
+            onClick={() => openExternalWebsite('https://github.com/CherryHQ/cherry-studio/issues/6505')}>
+            <span>{'FAQ & ' + t('settings.about.feedback.button')}</span>
+            <ExternalLink className="size-3.5" aria-hidden />
+          </Button>
+        }
+      />
       <SettingGroup theme={theme}>
-        <SettingsPageHeader
-          className="mb-0"
-          title={
-            <>
-              <span className="text-[15px] font-semibold">{t('selection.name')}</span>
-              <button
-                type="button"
-                className="cursor-pointer border-0 bg-transparent p-0 text-xs font-normal text-link hover:underline"
-                onClick={() => openExternalWebsite('https://github.com/CherryHQ/cherry-studio/issues/6505')}>
-                {'FAQ & ' + t('settings.about.feedback.button')}
-              </button>
-            </>
-          }
-          action={
-            <div
-              id="setting-selection-assistant-enable-selection-assistant"
-              className="flex scroll-mt-6 items-center gap-2">
-              <span className="text-xs font-normal text-muted-foreground">{t('selection.settings.enable.title')}</span>
-              <Switch
-                aria-label={t('selection.settings.enable.title')}
-                checked={isSupportedOS && selectionEnabled}
-                onCheckedChange={handleEnableCheckboxChange}
-                disabled={!isSupportedOS}
-              />
-            </div>
-          }
-        />
+        <SettingRow id="setting-selection-assistant-enable-selection-assistant" className="scroll-mt-6">
+          <SettingRowTitle>{t('selection.settings.enable.title')}</SettingRowTitle>
+          <Switch
+            aria-label={t('selection.settings.enable.title')}
+            checked={isSupportedOS && selectionEnabled}
+            onCheckedChange={handleEnableCheckboxChange}
+            disabled={!isSupportedOS}
+          />
+        </SettingRow>
         {(!selectionEnabled || !isSupportedOS || (showWaylandHint && linuxEnvInfo)) && (
           <>
             <SettingDivider />

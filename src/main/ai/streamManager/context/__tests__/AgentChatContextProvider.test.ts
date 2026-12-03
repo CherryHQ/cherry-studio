@@ -29,7 +29,7 @@ const mocks = vi.hoisted(() => ({
   runtimeAssertSessionEditable: vi.fn(),
   runtimeEditSession: vi.fn(),
   runtimeValidateSession: vi.fn(),
-  setEditRuntimeTx: vi.fn(),
+  stampMessageContextTx: vi.fn(),
   reserveDurableBranchTx: vi.fn(),
   getModelNames: vi.fn(() => new Map<string, string>())
 }))
@@ -68,7 +68,7 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
     saveMessage: mocks.saveMessage,
     saveMessagesTx: mocks.saveMessagesTx,
     hasSessionMessages: mocks.hasSessionMessages,
-    setEditRuntimeTx: mocks.setEditRuntimeTx
+    stampMessageContextTx: mocks.stampMessageContextTx
   }
 }))
 
@@ -173,6 +173,7 @@ describe('AgentChatContextProvider', () => {
       if (name === 'AgentSessionRuntimeService') {
         return {
           prepareBranch: async () => {},
+          isSlashCommandPending: () => false,
           beginTurn: mocks.runtimeBeginTurn,
           enqueueUserMessage: mocks.runtimeEnqueueUserMessage,
           isSessionBusy: mocks.runtimeIsSessionBusy,
@@ -564,6 +565,7 @@ describe('AgentChatContextProvider', () => {
       mocks.runtimeEditSession.mockImplementation(async (_sessionId, _target, fn) =>
         fn({}, 'native-session', nativeContextId, undefined, [])
       )
+      if (nativeContextId) mocks.reserveDurableBranchTx.mockReturnValueOnce({ id: 'reserved-durable-ctx' })
       await provider.prepareDispatch(makeSubscriber(), {
         ...openReq({ userMessageParts: [{ type: 'text', text: 'edited' }] }),
         trigger: 'edit-agent-message',
@@ -582,8 +584,13 @@ describe('AgentChatContextProvider', () => {
         nativeContextId
       )
       if (nativeContextId)
-        expect(mocks.setEditRuntimeTx).toHaveBeenCalledWith({}, 'session-1', expect.any(String), 'native-session')
-      else expect(mocks.setEditRuntimeTx).not.toHaveBeenCalled()
+        expect(mocks.stampMessageContextTx).toHaveBeenCalledWith(
+          {},
+          'session-1',
+          [expect.any(String), expect.any(String)],
+          'reserved-durable-ctx'
+        )
+      else expect(mocks.stampMessageContextTx).not.toHaveBeenCalled()
     }
   )
 

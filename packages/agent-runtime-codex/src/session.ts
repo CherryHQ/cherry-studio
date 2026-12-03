@@ -1,6 +1,13 @@
 import * as z from 'zod'
 
-import { runtimeId, type InputId, type OperationResult, type SubmitResult } from '@cherrystudio/agent-runtime'
+import {
+  formatRuntimeCommand,
+  runtimeId,
+  type InputId,
+  type OperationResult,
+  type RuntimeCommandInvocation,
+  type SubmitResult
+} from '@cherrystudio/agent-runtime'
 
 import { codexRequestHandlers, type RequestScope, type InteractionHost } from './approvals'
 import {
@@ -22,23 +29,27 @@ import {
   type OpenThread,
   type SessionOptions
 } from './configuration'
-import { CodexControls } from './controls'
+import { CodexControls, goalControls } from './controls'
 import {
   launchCodexAppServer,
   type CodexAppServerConnection,
   type CodexLaunch,
   type CodexProcessHost
 } from './launcher'
+import { type CodexThreadGoal, goalSchema } from './responses'
 import { CodexSkills } from './skills'
 import { subtractTokens, tokenUsageUpdate, turnUsage, type TokenCounts } from './usage'
+
+export { codexCommandCatalog } from './commands'
 
 type ItemText = { itemId: string; phase?: string; kind: 'agentMessage' | 'plan' }
 export type CodexSessionEvent =
   | { type: 'thread-changed'; threadId: string }
+  | { type: 'goal-status'; goal: CodexThreadGoal | null }
   | { type: 'text'; text: string }
   | (ItemText & ({ type: 'text-open' } | { type: 'text-append' | 'text-finish'; text: string }))
   | { type: 'plan'; turnId: string; steps: { step: string; status: 'pending' | 'inProgress' | 'completed' }[] }
-  | { type: 'native-start'; threadId: string }
+  | { type: 'native-start'; threadId: string; interactive?: true }
   | { type: 'native-finish' }
   | { type: 'steer-boundary'; inputIds: string[] }
   | { type: 'tool'; itemId: string; name: string; input: unknown }
@@ -64,11 +75,13 @@ interface SessionHost extends InteractionHost {
   emit(event: CodexSessionEvent): void
 }
 type Content = { type: 'text'; text: string } | { type: 'image'; mimeType: string; data: string }
+type CommandFeedback = { text?: string }
 type ActiveTurn = {
   id?: string
   controller: AbortController
   nativeStarted?: boolean
   expectsStart?: boolean
+  commandFeedback?: CommandFeedback
   interruptRequested?: boolean
   steers?: Map<InputId, { dispatched: boolean; settle(result: SubmitResult): void }>
   manualCompaction?: {
@@ -191,25 +204,32 @@ export class CodexSession {
     const threadId = this.id
     await controls.discover(this.client, threadId, this.thread.info.activeModel?.id)
     if (controls === this.controls && controls.goals && !this.options.signal.aborted)
-      await controls.goalCommand(this.client, threadId, '').catch(() => {
+      await this.goalCommand('').catch(() => {
         controls.goals = false
       })
     if (controls !== this.controls || this.options.signal.aborted) return
     this.host.emit({ type: 'options-changed' })
   }
 
-  async listCommands(): Promise<CodexCommand[]> {
+  private goalCommand(args: string) {
+    const { controls, id } = this
+    return controls.goalCommand(this.client, id, args, (goal) => {
+      if (controls === this.controls && !this.options.signal.aborted) this.host.emit({ type: 'goal-status', goal })
+    })
+  }
+
+  async listCommands(refresh?: boolean): Promise<CodexCommand[]> {
     if (this.options.headless) return []
     this.commandsObserved = true
     await this.loadControls()
-    return [...CodexSession.listBuiltinCommands(this), ...(await this.listSkillCommands())]
+    return [...CodexSession.listBuiltinCommands(this), ...(await this.listSkillCommands(refresh))]
   }
 
-  private async listSkillCommands(): Promise<CodexCommand[]> {
-    const skills = await this.skills.list()
+  private async listSkillCommands(refresh?: boolean): Promise<CodexCommand[]> {
+    const skills = await this.skills.list(refresh)
     const commands: CodexCommand[] = []
     for (const { name, description } of skills.values()) {
-      if (!this.command(name)) commands.push({ name, description, argumentHint: '', builtin: false })
+      if (!this.command(name)) commands.push({ name, description, argumentHint: '', builtin: false, skill: true })
     }
     return commands
   }
@@ -281,6 +301,16 @@ export class CodexSession {
       return
     }
     if (params.threadId !== undefined && params.threadId !== this.id) return
+    if (method === 'thread/goal/updated' || method === 'thread/goal/cleared') {
+      if (params.threadId !== this.id || !this.controls.goals || this.options.signal.aborted) return
+      if (method === 'thread/goal/cleared') this.host.emit({ type: 'goal-status', goal: null })
+      else {
+        const result = goalSchema.safeParse(params.goal)
+        if (result.success && result.data.threadId === this.id)
+          this.host.emit({ type: 'goal-status', goal: result.data })
+      }
+      return
+    }
     if (method === 'serverRequest/resolved') {
       if (params.threadId === this.id && (typeof params.requestId === 'string' || typeof params.requestId === 'number'))
         this.requests.get(params.requestId)?.abort()
@@ -486,7 +516,8 @@ export class CodexSession {
     this.controlDiscovery = undefined
     this.lastUsage = undefined
     this.host.emit({ type: 'thread-changed', threadId })
-    this.host.emit({ type: 'text', text })
+    if (turn.commandFeedback) turn.commandFeedback.text = text
+    else this.host.emit({ type: 'text', text })
     this.finish()
   }
 
@@ -502,6 +533,10 @@ export class CodexSession {
   private bindTurn(turn: ActiveTurn, id: string) {
     if (this.turn !== turn || turn.id) return
     turn.id = id
+    if (turn.commandFeedback) {
+      turn.nativeStarted = true
+      this.host.emit({ type: 'native-start', threadId: this.id, interactive: true })
+    }
     if (turn.interruptRequested) void this.interrupt().catch(() => {})
   }
 
@@ -639,9 +674,32 @@ export class CodexSession {
     }
   }
 
+  async executeCommand(command: RuntimeCommandInvocation): Promise<string | undefined> {
+    const args = command.args.trim()
+    if (command.name.toLowerCase() === 'goal' && goalControls.some((control) => control === args)) {
+      const controls = this.controls
+      await this.loadControls()
+      this.options.signal.throwIfAborted()
+      if (controls !== this.controls || !controls.goals) throw new Error('/goal is unavailable in this Codex session.')
+      return this.goalCommand(args)
+    }
+    const feedback: CommandFeedback = {}
+    await this.dispatch([{ type: 'text', text: formatRuntimeCommand(command) }], command.inputId, feedback)
+    return feedback.text
+  }
+
   async send(content: readonly Content[], inputId?: string) {
+    await this.dispatch(content, inputId)
+  }
+
+  private async dispatch(content: readonly Content[], inputId?: string, commandFeedback?: CommandFeedback) {
     this.requireIdle()
-    const turn: ActiveTurn = { controller: new AbortController(), compacting: false, approvalItems: new Map() }
+    const turn: ActiveTurn = {
+      controller: new AbortController(),
+      compacting: false,
+      approvalItems: new Map(),
+      commandFeedback
+    }
     this.turn = turn
     const text =
       !this.options.headless && content.length === 1 && content[0]?.type === 'text' ? content[0].text.trim() : undefined
@@ -661,7 +719,8 @@ export class CodexSession {
           const result = await command.run(this, turn, args)
           if (this.turn !== turn) return
           if (typeof result === 'string') {
-            this.host.emit({ type: 'text', text: result })
+            if (commandFeedback) commandFeedback.text = result
+            else this.host.emit({ type: 'text', text: result })
             this.finish()
             return
           }
@@ -674,12 +733,14 @@ export class CodexSession {
             skillInput = { type: 'skill', name: skill.name, path: skill.path }
             promptText = args || `Use the ${skill.name} skill.`
           } else if (definition?.available) {
+            if (commandFeedback) throw new Error(`/${name} is unavailable in this Codex session.`)
             this.host.emit({ type: 'text', text: `/${name} is unavailable in this Codex session.` })
             this.finish()
             return
           }
         }
       }
+      if (commandFeedback && promptText === undefined) throw new Error('Codex slash command is unavailable')
       const input =
         promptText === undefined ? content.map(toNativeInput) : [toNativeInput({ type: 'text', text: promptText })]
       if (skillInput) input.unshift(skillInput)
@@ -707,6 +768,7 @@ export class CodexSession {
       )
     } catch (error) {
       if (this.turn === turn) this.finish(error instanceof Error ? error : new Error(String(error)))
+      if (commandFeedback && !turn.nativeStarted) throw error
     }
   }
 
@@ -819,6 +881,7 @@ export class CodexSession {
       name: 'plan',
       description: 'Enter Plan mode, or leave it with /plan off',
       argumentHint: '[task | off]',
+      subcommands: ['off'],
       available: (session) => session.controls.plan,
       run(session, _turn, task) {
         const mode = session.thread.info.mode.currentValue
@@ -831,9 +894,11 @@ export class CodexSession {
       name: 'goal',
       description: 'Read, set, pause, resume or clear the thread goal',
       argumentHint: '[objective | pause | resume | clear]',
+      goalStatus: true,
+      subcommands: [...goalControls],
       available: (session) => session.controls.goals,
       run(session, _turn, args) {
-        return session.controls.goalCommand(session.client, session.id, args)
+        return session.goalCommand(args)
       }
     },
     {
@@ -901,11 +966,13 @@ export class CodexSession {
   static listBuiltinCommands(session?: CodexSession): CodexCommand[] {
     return CodexSession.registry
       .filter((cmd) => !cmd.available || (session && cmd.available(session)))
-      .map(({ name, aliases, description, argumentHint }) => ({
+      .map(({ name, aliases, description, argumentHint, subcommands, goalStatus }) => ({
         name,
         description,
         argumentHint: argumentHint ?? '',
         ...(aliases && { aliases: [...aliases] }),
+        ...(subcommands && { subcommands: [...subcommands] }),
+        ...(goalStatus && { goalStatus }),
         builtin: true
       }))
   }
@@ -939,7 +1006,11 @@ export class CodexSession {
       turn.steers?.delete(inputId)
       steer.settle(endedSteer(turn, inputId))
     }
-    if (turn.id) await this.client.request('turn/interrupt', { threadId: this.id, turnId: turn.id })
+    if (turn.id) {
+      // An interrupt can finish the turn and close stdio before cancelled approvals reach the server.
+      if (this.options.signal.aborted) await this.client.flushServerReplies()
+      if (this.turn === turn) await this.client.request('turn/interrupt', { threadId: this.id, turnId: turn.id })
+    }
   }
 }
 
