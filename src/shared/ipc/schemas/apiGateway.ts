@@ -32,7 +32,7 @@ export const apiGatewayRequestSchemas = {
     input: z.void(),
     output: z.array(z.object({ id: z.string(), owned_by: z.string(), name: z.string() }))
   }),
-  'api_gateway.remote.address_options': defineRoute({ input: z.void(), output: addressOptionsSchema }),
+  'api_gateway.remote.list_address_options': defineRoute({ input: z.void(), output: addressOptionsSchema }),
   'api_gateway.remote.create_invitation': defineRoute({
     input: z.void(),
     output: z.object({

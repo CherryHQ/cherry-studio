@@ -15,7 +15,7 @@ const SLIDES = [
   { image: mobileImage, title: 'deviceConnections.showcase.image' }
 ] as const
 
-export function MobileAppShowcase({ scanning, pairing }: { scanning: boolean; pairing: boolean }) {
+export function MobileAppShowcase({ isScanning }: { isScanning: boolean }) {
   const { t, i18n } = useTranslation()
   const [selected, setSelected] = useState(0)
   const [isHovered, setIsHovered] = useState(false)
@@ -23,19 +23,19 @@ export function MobileAppShowcase({ scanning, pairing }: { scanning: boolean; pa
   const reducedMotion = useReducedMotion()
 
   useEffect(() => {
-    if (pairing || reducedMotion || isHovered || isFocused) return
+    if (isScanning || reducedMotion || isHovered || isFocused) return
     const timer = setInterval(() => setSelected((current) => (current + 1) % SLIDES.length), 5000)
     return () => clearInterval(timer)
-  }, [pairing, reducedMotion, isHovered, isFocused])
+  }, [isScanning, reducedMotion, isHovered, isFocused])
 
-  if (pairing)
+  if (isScanning)
     return (
       <img
-        className="mx-auto hidden w-full max-w-51 rounded-3xl border border-border @2xl:block"
+        className="mx-auto w-full max-w-51 rounded-3xl border border-border"
         width={828}
         height={1800}
-        src={scanning ? (i18n?.language?.startsWith('zh') ? scanZh : scanEn) : mobileChat}
-        alt={t(scanning ? 'deviceConnections.setup.scan' : 'deviceConnections.showcase.chat')}
+        src={i18n?.language?.startsWith('zh') ? scanZh : scanEn}
+        alt={t('deviceConnections.setup.scan')}
       />
     )
 
@@ -47,7 +47,7 @@ export function MobileAppShowcase({ scanning, pairing }: { scanning: boolean; pa
       onMouseLeave={() => setIsHovered(false)}
       onFocus={() => setIsFocused(true)}
       onBlur={() => setIsFocused(false)}
-      className="relative mx-auto aspect-[828/1800] w-full max-w-[min(18rem,38svh)] min-w-0 rounded-xl outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset">
+      className="relative mx-auto aspect-[828/1800] w-full max-w-51 min-w-0 rounded-xl outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset">
       <div className="absolute inset-0" aria-live="off">
         {SLIDES.map((slide, index) => (
           <img

@@ -29,7 +29,7 @@ const buttonVariants = cva(
           'rounded-lg bg-neutral-900 text-white shadow-none hover:bg-neutral-800 focus-visible:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-200 dark:focus-visible:bg-neutral-200',
         ghost:
           'text-foreground shadow-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground',
-        link: 'text-neutral-900 underline-offset-4 hover:text-neutral-700 hover:underline focus-visible:text-neutral-700 focus-visible:underline dark:text-neutral-100 dark:hover:text-neutral-300 dark:focus-visible:text-neutral-300'
+        link: 'text-foreground underline-offset-4 shadow-none hover:text-muted-foreground hover:underline focus-visible:text-muted-foreground focus-visible:underline'
       },
       size: {
         default: 'min-h-7.5 gap-1.5 px-2.5 text-[13px]',

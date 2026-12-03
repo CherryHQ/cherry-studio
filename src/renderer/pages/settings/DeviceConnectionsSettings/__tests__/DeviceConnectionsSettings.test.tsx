@@ -4,7 +4,7 @@ import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, render as renderReact, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { PropsWithChildren, ReactElement } from 'react'
-import { SWRConfig } from 'swr'
+import { type Cache, SWRConfig } from 'swr'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as SettingsPrimitives from '@renderer/components/SettingsPrimitives'
@@ -61,10 +61,12 @@ import DeviceConnectionsSettings from '../DeviceConnectionsSettings'
 const androidDownloadUrl =
   'https://github.com/CherryHQ/cherry-studio-app/releases/download/v0.1.2/cherry-studio-0.1.2-android.apk'
 
-function render(ui: ReactElement) {
-  const provider = () => new Map()
+function render(ui: ReactElement, cache?: Cache) {
+  const provider = () => cache ?? new Map()
   return renderReact(ui, {
-    wrapper: ({ children }) => <SWRConfig value={{ provider }}>{children}</SWRConfig>
+    wrapper: ({ children }) => (
+      <SWRConfig value={cache ? { provider, dedupingInterval: 0 } : { provider }}>{children}</SWRConfig>
+    )
   })
 }
 
@@ -151,6 +153,11 @@ describe('DeviceConnectionsSettings', () => {
     const address = screen.getByRole('textbox', { name: enUS['deviceConnections.relay.address'] })
     await user.type(address, origin)
     expect(invitationMock).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: enUS['common.save'] }))
+    await vi.waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_origin')).toBe(origin)
+    )
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(false)
     await user.click(screen.getByRole('button', { name: enUS['deviceConnections.relay.connect'] }))
     await vi.waitFor(() =>
       expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(true)
@@ -164,11 +171,11 @@ describe('DeviceConnectionsSettings', () => {
     )
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_origin')).toBe(origin)
 
-    expect(screen.queryByRole('textbox', { name: enUS['deviceConnections.relay.address'] })).not.toBeInTheDocument()
-    await user.click(await screen.findByRole('button', { name: enUS['deviceConnections.relay.disconnect'] }))
     await vi.waitFor(() =>
-      expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(false)
+      expect(screen.queryByRole('textbox', { name: enUS['deviceConnections.relay.address'] })).not.toBeInTheDocument()
     )
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(false)
+    expect(screen.getByRole('button', { name: enUS['deviceConnections.relay.connect'] })).toBeVisible()
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_origin')).toBe(origin)
   })
 
@@ -208,6 +215,11 @@ describe('DeviceConnectionsSettings', () => {
     )
     await user.click(screen.getByRole('combobox', { name: enUS['deviceConnections.relay.method'] }))
     await user.click(screen.getByRole('option', { name: enUS['deviceConnections.relay.title'] }))
+    await vi.waitFor(() =>
+      expect(screen.getByRole('combobox', { name: enUS['deviceConnections.relay.method'] })).toHaveTextContent(
+        enUS['deviceConnections.relay.title']
+      )
+    )
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_origin')).toBe('')
 
     await openCustomSettings(user)
@@ -410,7 +422,7 @@ describe('DeviceConnectionsSettings', () => {
     requestMock.mockReset().mockImplementation(async (name: string) => {
       if (name === 'app.mobile.get_android_download_url') return androidDownloadMock()
       if (name === 'api_gateway.remote.list_claims') return []
-      if (name === 'api_gateway.remote.address_options') return addressOptionsMock()
+      if (name === 'api_gateway.remote.list_address_options') return addressOptionsMock()
       if (name === 'api_gateway.remote.create_invitation') return invitationMock()
       return undefined
     })
@@ -642,26 +654,30 @@ describe('DeviceConnectionsSettings', () => {
     expect(screen.getByRole('button', { name: enUS['deviceConnections.guide.continue'] })).toBeVisible()
   })
 
-  it('automatically cycles the previews and pauses while the user is looking at them', async () => {
-    MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', 'download')
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-    const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
-    const region = screen.getByRole('region', { name: enUS['deviceConnections.showcase.title'] })
-    const showcase = within(region)
-    expect(showcase.getByRole('img', { name: enUS['deviceConnections.showcase.chat'] })).toBeInTheDocument()
-    await act(() => vi.advanceTimersByTime(5000))
-    expect(showcase.getByRole('img', { name: enUS['deviceConnections.showcase.agent'] })).toBeInTheDocument()
-    await user.hover(region)
-    await act(() => vi.advanceTimersByTime(10000))
-    expect(showcase.getByRole('img', { name: enUS['deviceConnections.showcase.agent'] })).toBeInTheDocument()
-    await user.unhover(region)
-    await act(() => vi.advanceTimersByTime(5000))
-    expect(showcase.getByRole('img', { name: enUS['deviceConnections.showcase.image'] })).toBeInTheDocument()
-    await act(() => vi.advanceTimersByTime(5000))
-    expect(showcase.getByRole('img', { name: enUS['deviceConnections.showcase.chat'] })).toBeInTheDocument()
-    expect(showcase.queryByRole('button')).not.toBeInTheDocument()
-  })
+  it.each(['download', 'connect', 'complete'] as const)(
+    'cycles previews and pauses on hover in the %s state',
+    async (step) => {
+      MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', step)
+      if (step === 'complete') MockUseDataApiUtils.mockQueryData('/api-gateway/paired-devices', [device])
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      const user = userEvent.setup()
+      render(<DeviceConnectionsSettings />)
+      const region = screen.getByRole('region', { name: enUS['deviceConnections.showcase.title'] })
+      const showcase = within(region)
+      expect(showcase.getByRole('img', { name: enUS['deviceConnections.showcase.chat'] })).toBeInTheDocument()
+      await act(() => vi.advanceTimersByTime(5000))
+      expect(showcase.getByRole('img', { name: enUS['deviceConnections.showcase.agent'] })).toBeInTheDocument()
+      await user.hover(region)
+      await act(() => vi.advanceTimersByTime(10000))
+      expect(showcase.getByRole('img', { name: enUS['deviceConnections.showcase.agent'] })).toBeInTheDocument()
+      await user.unhover(region)
+      await act(() => vi.advanceTimersByTime(5000))
+      expect(showcase.getByRole('img', { name: enUS['deviceConnections.showcase.image'] })).toBeInTheDocument()
+      await act(() => vi.advanceTimersByTime(5000))
+      expect(showcase.getByRole('img', { name: enUS['deviceConnections.showcase.chat'] })).toBeInTheDocument()
+      expect(showcase.queryByRole('button')).not.toBeInTheDocument()
+    }
+  )
 
   it('uses all ordered addresses in automatic mode and only the selected address in the requested invitation', async () => {
     const user = userEvent.setup()
@@ -714,6 +730,32 @@ describe('DeviceConnectionsSettings', () => {
     await openCustomSettings(user)
     await user.click(screen.getByRole('button', { name: enUS['deviceConnections.pairing.refreshAddresses'] }))
     expect(screen.queryByRole('img', { name: enUS['deviceConnections.pairing.title'] })).not.toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent(enUS['deviceConnections.pairing.addressUnavailable'])
+  })
+
+  it('waits for address discovery before reporting a missing selection', async () => {
+    const user = userEvent.setup()
+    const cache = new Map()
+    render(<DeviceConnectionsSettings />, cache)
+    await openCustomSettings(user)
+    await user.click(await screen.findByRole('combobox', { name: enUS['deviceConnections.pairing.address'] }))
+    await user.click(screen.getByRole('option', { name: '192.168.1.8 (en0)' }))
+    await scanLan(user)
+    await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
+
+    let finishDiscovery!: (options: []) => void
+    addressOptionsMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishDiscovery = resolve
+        })
+    )
+    cache.delete('api_gateway.remote.list_address_options')
+    await openCustomSettings(user)
+    const refresh = screen.getByRole('button', { name: enUS['deviceConnections.pairing.refreshAddresses'] })
+    expect(refresh).toBeDisabled()
+    expect(screen.queryByText(enUS['deviceConnections.pairing.addressUnavailable'])).not.toBeInTheDocument()
+    await act(async () => finishDiscovery([]))
     expect(await screen.findByRole('alert')).toHaveTextContent(enUS['deviceConnections.pairing.addressUnavailable'])
   })
 
