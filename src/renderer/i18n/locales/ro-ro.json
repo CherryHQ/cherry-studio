@@ -381,6 +381,8 @@
   "agent.session.derived_workspace.cancel": "Anulează crearea copiei izolate",
   "agent.session.derived_workspace.create_failed": "Nu s-a putut crea copia izolată.",
   "agent.session.derived_workspace.creating": "Se pregătește copia izolată…",
+  "agent.session.derived_workspace.current_copy": "Copia de lucru curentă",
+  "agent.session.derived_workspace.menu_title": "Spațiu de lucru",
   "agent.session.display.agent": "Agent",
   "agent.session.display.time": "Timp",
   "agent.session.display.title": "Grupează după",

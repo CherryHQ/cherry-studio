@@ -42,8 +42,9 @@ import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspac
 import { useLocalAgentSessionInfo } from '@renderer/hooks/agent/useLocalAgentSessionInfo'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
-import { ipcApi } from '@renderer/ipc'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { toast } from '@renderer/services/toast'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { ConversationCenterSlot, PaneManualToggleSignal } from '@renderer/types/conversationLayout'
 import type { Citation } from '@renderer/types/message'
@@ -57,6 +58,7 @@ import { getLocalAgentProtocol } from '@shared/ai/localAgent'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
+import type { DerivedWorkspaceProgress } from '@shared/ipc/schemas/agent'
 
 import AgentChatMain from './AgentChatMain'
 import AgentComposerSlot from './AgentComposerSlot'
@@ -68,7 +70,14 @@ import {
   AgentTaskProgressCapsule,
   useAgentRightPaneActions
 } from './components/AgentRightPane'
-import { DerivedWorkspaceAction } from './components/DerivedWorkspaceAction'
+import {
+  DERIVED_WORKSPACE_CANCELLED_CODE,
+  DerivedWorkspaceBadge,
+  DerivedWorkspaceComposerBar,
+  getParentWorkspaceId,
+  type PendingDerivedProvision,
+  useDerivedWorkspaceBarData
+} from './components/DerivedWorkspaceAction'
 import { locateAgentMessageInList, scrollAgentMessageListToEnd } from './messages/agentMessageListAdapter'
 import type { CreateAgentSessionDefaults } from './types'
 import { type AgentChatRuntimeState, useAgentChatRuntimeState } from './useAgentChatRuntimeState'
@@ -555,9 +564,7 @@ const AgentChat = ({
                 modelFilter={agentModelFilter}
                 onAgentDialogCloseAutoFocus={handleRestoreComposerFocus}
               />
-              {onDerivedSessionCreated && (isEmptyConversation || sessionSnapshot.workspace.type === 'derived') && (
-                <DerivedWorkspaceAction session={sessionSnapshot} onCreated={onDerivedSessionCreated} />
-              )}
+              {!isEmptyConversation && sessionSnapshot.workspace.type === 'derived' && <DerivedWorkspaceBadge />}
             </div>
           ) : undefined
         }
@@ -598,6 +605,9 @@ const AgentChat = ({
         onStartNewTaskConversation={onStartNewTaskConversation}
         composerLaunchOptions={composerLaunchOptions}
         openDiagnosticReport={canReviewDiagnosticReport ? openDiagnosticReport : undefined}
+        onSelectWorkspace={canChangeWorkspace ? handleSessionWorkspaceChange : undefined}
+        workspaceChanging={replacingSessionWorkspace}
+        onDerivedSessionCreated={onDerivedSessionCreated}
       />
     )
   }
@@ -705,6 +715,9 @@ interface AgentChatSessionCenterProps {
   onStartNewTaskConversation?: (agentId: string) => void
   composerLaunchOptions?: AgentComposerLaunchOptions
   openDiagnosticReport?: (description?: string) => void
+  onSelectWorkspace?: (workspaceId: string) => void
+  workspaceChanging?: boolean
+  onDerivedSessionCreated?: (session: AgentSessionEntity) => void
 }
 
 const AgentChatSessionCenter = ({
@@ -726,10 +739,79 @@ const AgentChatSessionCenter = ({
   onCreateEmptySession,
   onStartNewTaskConversation,
   composerLaunchOptions,
-  openDiagnosticReport
+  openDiagnosticReport,
+  onSelectWorkspace,
+  workspaceChanging,
+  onDerivedSessionCreated
 }: AgentChatSessionCenterProps) => {
   const { t } = useTranslation()
   const [localRestoreUnavailable, setLocalRestoreUnavailable] = useState<boolean>()
+  const [pendingProvision, setPendingProvision] = useState<PendingDerivedProvision | null>(null)
+  const [operationId, setOperationId] = useState<string | null>(null)
+  const [progress, setProgress] = useState<{ pluginId: string; value: DerivedWorkspaceProgress } | null>(null)
+  const parentWorkspaceId = getParentWorkspaceId(session)
+  const derivedBarData = useDerivedWorkspaceBarData(isEmptyConversation ? parentWorkspaceId : null)
+
+  useEffect(() => {
+    setPendingProvision(null)
+  }, [session.id, session.workspaceId])
+
+  useIpcOn('agent.workspace.derived.progress', (event) => {
+    if (event.operationId === operationId && pendingProvision) {
+      setProgress({ pluginId: pendingProvision.pluginId, value: event.progress })
+    }
+  })
+
+  const sendMessageWithProvision = useCallback<AgentChatRuntimeState['sendMessage']>(
+    async (message, options) => {
+      if (pendingProvision && isEmptyConversation && parentWorkspaceId && session.agentId) {
+        const id = crypto.randomUUID()
+        setOperationId(id)
+        try {
+          const updated = await ipcApi.request('agent.workspace.derived.create_session', {
+            operationId: id,
+            sessionId: session.id,
+            agentId: session.agentId,
+            name: session.name,
+            model: session.model ?? null,
+            parentWorkspaceId,
+            pluginId: pendingProvision.pluginId,
+            provisionerId: pendingProvision.provisionerId,
+            options: pendingProvision.options as never
+          })
+          setPendingProvision(null)
+          onDerivedSessionCreated?.(updated)
+        } catch (error) {
+          if ((error as { code?: string }).code !== DERIVED_WORKSPACE_CANCELLED_CODE) {
+            logger.error('Failed to create derived workspace session', error as Error)
+            toast.error({ title: t('agent.session.derived_workspace.create_failed') })
+          }
+          return false
+        } finally {
+          setOperationId(null)
+          setProgress(null)
+        }
+      }
+      return runtime.sendMessage(message, options)
+    },
+    [
+      isEmptyConversation,
+      onDerivedSessionCreated,
+      parentWorkspaceId,
+      pendingProvision,
+      runtime,
+      session.agentId,
+      session.id,
+      session.model,
+      session.name,
+      t
+    ]
+  )
+
+  const showDerivedBar =
+    isEmptyConversation &&
+    parentWorkspaceId !== null &&
+    (derivedBarData.provisioners.length > 0 || derivedBarData.existingWorkspaces.length > 0)
   const localRuntime = activeAgent?.type === 'local' ? activeAgent.localRuntime : undefined
   const protocol = localRuntime && getLocalAgentProtocol(localPresetId)
   const checkLocalRestore = !!onStartNewTaskConversation && (protocol === 'acp' || protocol === 'cursor')
@@ -797,11 +879,11 @@ const AgentChatSessionCenter = ({
           isMultiSelectMode={isMultiSelectMode}
           session={session}
           sessionId={runtime.sessionId}
-          sendMessage={runtime.sendMessage}
+          sendMessage={sendMessageWithProvision}
           stop={runtime.stop}
           isStreaming={runtime.isPending}
           messages={runtime.uiMessages}
-          sendDisabled={composerPending}
+          sendDisabled={composerPending || operationId !== null}
           onAgentChange={onAgentChange}
           agentChanging={agentChanging}
           onCreateEmptySession={onCreateEmptySession}
@@ -811,6 +893,23 @@ const AgentChatSessionCenter = ({
           cancelEditing={runtime.cancelEditing}
           resendEditedMessage={runtime.resendEditedMessage}
           providerQuotaExhausted={runtime.providerQuotaExhausted}
+          belowControls={
+            showDerivedBar && onSelectWorkspace ? (
+              <DerivedWorkspaceComposerBar
+                session={session}
+                pendingProvision={pendingProvision}
+                onPendingProvisionChange={setPendingProvision}
+                onSelectWorkspace={onSelectWorkspace}
+                workspaceChanging={workspaceChanging}
+                operationId={operationId}
+                progress={progress}
+                onCancelProvision={() => {
+                  if (operationId) void ipcApi.request('agent.workspace.derived.cancel', { operationId })
+                }}
+                data={derivedBarData}
+              />
+            ) : undefined
+          }
         />
       )}
     </div>

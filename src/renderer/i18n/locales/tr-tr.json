@@ -381,6 +381,8 @@
   "agent.session.derived_workspace.cancel": "Yalıtılmış kopya oluşturmayı iptal et",
   "agent.session.derived_workspace.create_failed": "Yalıtılmış kopya oluşturulamadı.",
   "agent.session.derived_workspace.creating": "Yalıtılmış kopya hazırlanıyor…",
+  "agent.session.derived_workspace.current_copy": "Geçerli çalışma kopyası",
+  "agent.session.derived_workspace.menu_title": "Çalışma alanı",
   "agent.session.display.agent": "Ajan",
   "agent.session.display.time": "Zaman",
   "agent.session.display.title": "Gruplandırma ölçütü",

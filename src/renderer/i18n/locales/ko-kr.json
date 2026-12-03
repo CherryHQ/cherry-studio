@@ -381,6 +381,8 @@
   "agent.session.derived_workspace.cancel": "격리된 사본 만들기 취소",
   "agent.session.derived_workspace.create_failed": "격리된 사본을 만들 수 없습니다.",
   "agent.session.derived_workspace.creating": "격리된 사본 준비 중…",
+  "agent.session.derived_workspace.current_copy": "현재 작업 사본",
+  "agent.session.derived_workspace.menu_title": "작업 공간",
   "agent.session.display.agent": "에이전트",
   "agent.session.display.time": "시간",
   "agent.session.display.title": "그룹 기준",

@@ -42,18 +42,33 @@ export interface AgentSessionListSlotContribution extends SlotContributionBase {
 
 export interface AgentWorkspaceProvisionerOptionsProps {
   readonly parentPath: string
+  readonly value: unknown
   /** `options` must satisfy the server provisioner's `optionsSchema`. */
-  readonly onSubmit: (options: unknown) => void
-  readonly onCancel: () => void
+  readonly onChange: (options: unknown) => void
+  readonly disabled?: boolean
 }
 
 /**
- * Form shown before the host provisions a derived workspace with this plugin's
+ * Controlled inline options control shown beside the empty-session workspace mode
+ * selector before the host provisions a derived workspace with this plugin's
  * provisioner. Without a contribution the host provisions with `{}` options.
  */
 export interface AgentWorkspaceProvisionerOptionsContribution extends SlotContributionBase {
   readonly provisionerId: string
   readonly component: ComponentType<AgentWorkspaceProvisionerOptionsProps>
+}
+
+export interface AgentWorkspaceInlineStatusProps {
+  readonly workspacePath: string
+  readonly workspaceType: 'user' | 'derived'
+}
+
+/**
+ * Compact inline status indicator rendered beside the empty-session workspace
+ * mode selector when the session points at a working copy or derived workspace.
+ */
+export interface AgentWorkspaceInlineStatusContribution extends SlotContributionBase {
+  readonly component: ComponentType<AgentWorkspaceInlineStatusProps>
 }
 
 export const agentRightPanelSlot = defineSlot<AgentRightPanelSlotContribution>('agent.rightPanel')
@@ -62,6 +77,8 @@ export const agentSessionSidebarBadgeSlot = defineSlot<AgentSessionListSlotContr
 export const agentWorkspaceProvisionerOptionsSlot = defineSlot<AgentWorkspaceProvisionerOptionsContribution>(
   'agent.workspace.provisionerOptions'
 )
+export const agentWorkspaceInlineStatusSlot =
+  defineSlot<AgentWorkspaceInlineStatusContribution>('agent.workspace.inlineStatus')
 
 export interface AgentSessionPluginBridgeValue {
   readonly scope: AgentSessionScope | null

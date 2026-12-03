@@ -381,6 +381,8 @@
   "agent.session.derived_workspace.cancel": "Hủy tạo bản sao tách biệt",
   "agent.session.derived_workspace.create_failed": "Không thể tạo bản sao tách biệt.",
   "agent.session.derived_workspace.creating": "Đang chuẩn bị bản sao tách biệt…",
+  "agent.session.derived_workspace.current_copy": "Bản sao làm việc hiện tại",
+  "agent.session.derived_workspace.menu_title": "Không gian làm việc",
   "agent.session.display.agent": "Agent",
   "agent.session.display.time": "Thời gian",
   "agent.session.display.title": "Nhóm theo",

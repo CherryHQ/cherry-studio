@@ -381,6 +381,8 @@
   "agent.session.derived_workspace.cancel": "Erstellen der isolierten Kopie abbrechen",
   "agent.session.derived_workspace.create_failed": "Die isolierte Kopie konnte nicht erstellt werden.",
   "agent.session.derived_workspace.creating": "Isolierte Kopie wird vorbereitet…",
+  "agent.session.derived_workspace.current_copy": "Aktuelle Arbeitskopie",
+  "agent.session.derived_workspace.menu_title": "Arbeitsbereich",
   "agent.session.display.agent": "Agent",
   "agent.session.display.time": "Zeit",
   "agent.session.display.title": "Gruppieren nach",

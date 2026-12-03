@@ -387,6 +387,8 @@
   "agent.session.derived_workspace.cancel": "Отменить создание изолированной копии",
   "agent.session.derived_workspace.create_failed": "Не удалось создать изолированную копию.",
   "agent.session.derived_workspace.creating": "Подготовка изолированной копии…",
+  "agent.session.derived_workspace.current_copy": "Текущая рабочая копия",
+  "agent.session.derived_workspace.menu_title": "Рабочая область",
   "agent.session.display.agent": "Агент",
   "agent.session.display.time": "Время",
   "agent.session.display.title": "Группировать по",

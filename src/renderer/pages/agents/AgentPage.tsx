@@ -512,9 +512,13 @@ const AgentPage = () => {
       void invalidateCache(['/agent-sessions', '/agent-workspaces', `/agent-sessions/${session.id}`]).catch((err) => {
         logger.warn('Failed to refresh sessions after creating a derived workspace session', err as Error)
       })
-      activateSession(session)
+      if (session.id === visibleSession?.id) {
+        setActiveSession(session)
+      } else {
+        activateSession(session)
+      }
     },
-    [activateSession, invalidateCache]
+    [activateSession, invalidateCache, setActiveSession, visibleSession?.id]
   )
 
   const createAndActivateEmptySession = useCallback(
@@ -987,8 +991,8 @@ const AgentPage = () => {
       if (!current) return
 
       if (workspaceId === null && isSystemWorkspaceSession(current)) return
-      if (workspaceId && isUserWorkspaceSession(current) && workspaceId === current.workspaceId) {
-        setLastUsedWorkspaceId(workspaceId)
+      if (workspaceId && workspaceId === current.workspaceId) {
+        if (isUserWorkspaceSession(current)) setLastUsedWorkspaceId(workspaceId)
         return
       }
       if (replacingSessionWorkspace) return
@@ -1001,7 +1005,7 @@ const AgentPage = () => {
         const updated = await setSessionWorkspace(current.id, workspaceSource)
         if (!updated) return
 
-        if (workspaceId) {
+        if (workspaceId && isUserWorkspaceSession(updated)) {
           setLastUsedWorkspaceId(workspaceId)
         }
         setActiveSession(updated)

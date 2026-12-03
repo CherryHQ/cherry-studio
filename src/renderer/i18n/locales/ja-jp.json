@@ -381,6 +381,8 @@
   "agent.session.derived_workspace.cancel": "分離コピーの作成をキャンセル",
   "agent.session.derived_workspace.create_failed": "分離コピーを作成できませんでした。",
   "agent.session.derived_workspace.creating": "分離コピーを準備中…",
+  "agent.session.derived_workspace.current_copy": "現在の作業コピー",
+  "agent.session.derived_workspace.menu_title": "ワークスペース",
   "agent.session.display.agent": "エージェント",
   "agent.session.display.time": "時間",
   "agent.session.display.title": "グループ化",

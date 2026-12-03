@@ -381,6 +381,8 @@
   "agent.session.derived_workspace.cancel": "Zrušit vytváření izolované kopie",
   "agent.session.derived_workspace.create_failed": "Izolovanou kopii se nepodařilo vytvořit.",
   "agent.session.derived_workspace.creating": "Připravuje se izolovaná kopie…",
+  "agent.session.derived_workspace.current_copy": "Aktuální pracovní kopie",
+  "agent.session.derived_workspace.menu_title": "Pracovní prostor",
   "agent.session.display.agent": "Agent",
   "agent.session.display.time": "Čas",
   "agent.session.display.title": "Seskupit podle",

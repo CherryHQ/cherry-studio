@@ -381,6 +381,8 @@
   "agent.session.derived_workspace.cancel": "取消建立隔離副本",
   "agent.session.derived_workspace.create_failed": "無法建立隔離副本。",
   "agent.session.derived_workspace.creating": "正在準備隔離副本…",
+  "agent.session.derived_workspace.current_copy": "目前工作複本",
+  "agent.session.derived_workspace.menu_title": "工作區",
   "agent.session.display.agent": "智能體",
   "agent.session.display.time": "時間",
   "agent.session.display.title": "分組方式",

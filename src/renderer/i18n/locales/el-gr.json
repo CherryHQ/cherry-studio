@@ -381,6 +381,8 @@
   "agent.session.derived_workspace.cancel": "Ακύρωση δημιουργίας απομονωμένου αντιγράφου",
   "agent.session.derived_workspace.create_failed": "Δεν ήταν δυνατή η δημιουργία του απομονωμένου αντιγράφου.",
   "agent.session.derived_workspace.creating": "Προετοιμασία απομονωμένου αντιγράφου…",
+  "agent.session.derived_workspace.current_copy": "Τρέχον αντίγραφο εργασίας",
+  "agent.session.derived_workspace.menu_title": "Χώρος εργασίας",
   "agent.session.display.agent": "Πράκτορας",
   "agent.session.display.time": "Χρόνος",
   "agent.session.display.title": "Ομαδοποίηση κατά",

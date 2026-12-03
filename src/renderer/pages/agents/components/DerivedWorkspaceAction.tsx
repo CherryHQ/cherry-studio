@@ -1,5 +1,5 @@
-import { Copy, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Check, ChevronDown, Copy, Folder, X } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -8,182 +8,307 @@ import {
   type UiPluginRegistry,
   useUiPluginRegistrySnapshot
 } from '@cherrystudio/plugin-sdk/ui'
-import { agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
-import { Button, Dialog, DialogContent, DialogHeader, DialogTitle } from '@cherrystudio/ui'
+import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { ipcApi } from '@renderer/ipc'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
-import { toast } from '@renderer/services/toast'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import type { DerivedWorkspaceProgress } from '@shared/ipc/schemas/agent'
 
 const logger = loggerService.withContext('DerivedWorkspaceAction')
 
-const CANCELLED_CODE = 'DERIVED_WORKSPACE_CANCELLED'
+export const DERIVED_WORKSPACE_CANCELLED_CODE = 'DERIVED_WORKSPACE_CANCELLED'
 
-interface ProvisionerInfo {
+export interface ProvisionerInfo {
   readonly pluginId: string
   readonly provisionerId: string
   readonly labelKey: string
 }
 
-/**
- * Offers plugin provisioners (for example an isolated Git worktree) for an
- * empty Session in a user workspace and replaces it with a Session in the
- * derived workspace.
- */
-export function DerivedWorkspaceAction({
-  session,
-  onCreated,
-  registry = uiPluginRegistry
-}: {
-  readonly session: AgentSessionEntity
-  readonly onCreated: (session: AgentSessionEntity) => void
-  readonly registry?: UiPluginRegistry
-}) {
-  const { t } = useTranslation()
-  const snapshot = useUiPluginRegistrySnapshot(registry)
-  const [provisioners, setProvisioners] = useState<readonly ProvisionerInfo[]>([])
-  const [selecting, setSelecting] = useState<ProvisionerInfo | null>(null)
-  const [operationId, setOperationId] = useState<string | null>(null)
-  const [progress, setProgress] = useState<{ pluginId: string; value: DerivedWorkspaceProgress } | null>(null)
+export interface PendingDerivedProvision {
+  readonly pluginId: string
+  readonly provisionerId: string
+  readonly labelKey: string
+  readonly options: unknown
+}
 
-  const parentWorkspaceId = session.workspace.type === 'user' ? session.workspaceId : null
+export interface DerivedWorkspaceBarData {
+  readonly parentPath: string | null
+  readonly provisioners: readonly ProvisionerInfo[]
+  readonly existingWorkspaces: readonly AgentWorkspaceEntity[]
+}
+
+const EMPTY_BAR_DATA: DerivedWorkspaceBarData = {
+  parentPath: null,
+  provisioners: [],
+  existingWorkspaces: []
+}
+
+export function getParentWorkspaceId(session: AgentSessionEntity): string | null {
+  if (session.workspace.type === 'user') return session.workspaceId
+  if (session.workspace.type === 'derived') return session.workspace.derived?.parentId ?? null
+  return null
+}
+
+export function useDerivedWorkspaceBarData(
+  parentWorkspaceId: string | null,
+  registry: UiPluginRegistry = uiPluginRegistry
+): DerivedWorkspaceBarData {
+  const snapshot = useUiPluginRegistrySnapshot(registry)
+  const [data, setData] = useState<DerivedWorkspaceBarData>(EMPTY_BAR_DATA)
+
   useEffect(() => {
-    if (!parentWorkspaceId) return
+    if (!parentWorkspaceId) {
+      setData(EMPTY_BAR_DATA)
+      return
+    }
     let cancelled = false
-    ipcApi
-      .request('agent.workspace.derived.list_provisioners', { parentWorkspaceId })
-      .then((result) => {
-        if (!cancelled) setProvisioners(result)
+    Promise.all([
+      ipcApi.request('agent.workspace.derived.list_provisioners', { parentWorkspaceId }),
+      ipcApi.request('agent.workspace.derived.list_by_parent', { parentWorkspaceId })
+    ])
+      .then(([provisioners, byParent]) => {
+        if (!cancelled) {
+          setData({
+            parentPath: byParent.parentPath,
+            provisioners,
+            existingWorkspaces: byParent.workspaces
+          })
+        }
       })
-      .catch((error: unknown) => logger.warn('Failed to list workspace provisioners', error as Error))
+      .catch((error: unknown) => {
+        logger.warn('Failed to load derived workspace options', error as Error)
+        if (!cancelled) setData(EMPTY_BAR_DATA)
+      })
     return () => {
       cancelled = true
-      setProvisioners([])
     }
   }, [parentWorkspaceId, snapshot.version])
 
+  return data
+}
+
+export function DerivedWorkspaceBadge() {
+  const { t } = useTranslation()
+  return (
+    <span className="flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-muted-foreground text-xs">
+      <Copy className="size-3" />
+      {t('agent.session.derived_workspace.badge')}
+    </span>
+  )
+}
+
+export interface DerivedWorkspaceComposerBarProps {
+  readonly session: AgentSessionEntity
+  readonly pendingProvision: PendingDerivedProvision | null
+  readonly onPendingProvisionChange: (next: PendingDerivedProvision | null) => void
+  readonly onSelectWorkspace: (workspaceId: string) => void | Promise<void>
+  readonly workspaceChanging?: boolean
+  readonly operationId: string | null
+  readonly progress: { readonly pluginId: string; readonly value: DerivedWorkspaceProgress } | null
+  readonly onCancelProvision: () => void
+  readonly registry?: UiPluginRegistry
+  readonly data?: DerivedWorkspaceBarData
+}
+
+/**
+ * Inline empty-session bar below the composer for switching between the
+ * current working copy, applicable plugin provisioners (deferred until send),
+ * and existing unreleased derived workspaces.
+ */
+export function DerivedWorkspaceComposerBar({
+  session,
+  pendingProvision,
+  onPendingProvisionChange,
+  onSelectWorkspace,
+  workspaceChanging = false,
+  operationId,
+  progress,
+  onCancelProvision,
+  registry = uiPluginRegistry,
+  data: prefetchedData
+}: DerivedWorkspaceComposerBarProps) {
+  const { t } = useTranslation()
+  const snapshot = useUiPluginRegistrySnapshot(registry)
+  const parentWorkspaceId = getParentWorkspaceId(session)
+  const fetchedData = useDerivedWorkspaceBarData(prefetchedData ? null : parentWorkspaceId, registry)
+  const { parentPath, provisioners, existingWorkspaces } = prefetchedData ?? fetchedData
+
   const optionsEntry = useMemo(() => {
     void snapshot.version
-    if (!selecting) return undefined
+    if (!pendingProvision) return undefined
     return registry
       .getSlotEntries(agentWorkspaceProvisionerOptionsSlot)
       .find(
-        (entry) => entry.pluginId === selecting.pluginId && entry.contribution.provisionerId === selecting.provisionerId
-      )
-  }, [registry, selecting, snapshot.version])
-
-  useIpcOn('agent.workspace.derived.progress', (event) => {
-    if (event.operationId === operationId && selecting) {
-      setProgress({ pluginId: selecting.pluginId, value: event.progress })
-    }
-  })
-
-  const create = useCallback(
-    async (provisioner: ProvisionerInfo, options: unknown) => {
-      if (!parentWorkspaceId || !session.agentId) return
-      const id = crypto.randomUUID()
-      setOperationId(id)
-      try {
-        const created = await ipcApi.request('agent.workspace.derived.create_session', {
-          operationId: id,
-          agentId: session.agentId,
-          name: session.name,
-          model: session.model ?? null,
-          parentWorkspaceId,
-          pluginId: provisioner.pluginId,
-          provisionerId: provisioner.provisionerId,
-          options: options as never
-        })
-        onCreated(created)
-      } catch (error) {
-        if ((error as { code?: string }).code !== CANCELLED_CODE) {
-          logger.error('Failed to create derived workspace session', error as Error)
-          toast.error({ title: t('agent.session.derived_workspace.create_failed') })
-        }
-      } finally {
-        setOperationId(null)
-        setProgress(null)
-        setSelecting(null)
-      }
-    },
-    [onCreated, parentWorkspaceId, session.agentId, session.model, session.name, t]
-  )
-
-  const start = (provisioner: ProvisionerInfo) => {
-    setSelecting(provisioner)
-    const hasOptions = registry
-      .getSlotEntries(agentWorkspaceProvisionerOptionsSlot)
-      .some(
         (entry) =>
-          entry.pluginId === provisioner.pluginId && entry.contribution.provisionerId === provisioner.provisionerId
+          entry.pluginId === pendingProvision.pluginId &&
+          entry.contribution.provisionerId === pendingProvision.provisionerId
       )
-    if (!hasOptions) void create(provisioner, {})
-  }
+  }, [pendingProvision, registry, snapshot.version])
 
-  if (session.workspace.type === 'derived') {
-    return (
-      <span className="flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-muted-foreground text-xs">
-        <Copy className="size-3" />
-        {t('agent.session.derived_workspace.badge')}
-      </span>
-    )
-  }
-  if (!parentWorkspaceId || provisioners.length === 0) return null
+  const statusEntries = useMemo(() => {
+    void snapshot.version
+    return registry.getSlotEntries(agentWorkspaceInlineStatusSlot)
+  }, [registry, snapshot.version])
 
-  if (operationId) {
-    const stage = progress
-      ? t(progress.value.stageKey, { ns: [getPluginI18nNamespace(progress.pluginId), 'translation'] })
-      : t('agent.session.derived_workspace.creating')
-    return (
-      <span className="flex items-center gap-1 text-muted-foreground text-xs">
-        {stage}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={t('agent.session.derived_workspace.cancel')}
-          onClick={() => void ipcApi.request('agent.workspace.derived.cancel', { operationId })}>
-          <X className="size-3" />
-        </Button>
-      </span>
-    )
-  }
+  const hasModeChoices = provisioners.length > 0 || existingWorkspaces.length > 0
+  if (!parentWorkspaceId || (!hasModeChoices && statusEntries.length === 0)) return null
+
+  const isBusy = operationId !== null || workspaceChanging
+  const isCurrentCopy = !pendingProvision && session.workspace.type === 'user'
+  const isDerivedSession = !pendingProvision && session.workspace.type === 'derived'
+
+  const triggerLabel = pendingProvision
+    ? t(pendingProvision.labelKey, { ns: [getPluginI18nNamespace(pendingProvision.pluginId), 'translation'] })
+    : isDerivedSession
+      ? session.workspace.name
+      : t('agent.session.derived_workspace.current_copy')
 
   const OptionsComponent = optionsEntry?.contribution.component
+  const resolvedParentPath = parentPath ?? session.workspace.path
+  const inlineWorkspaceType = session.workspace.type === 'derived' ? 'derived' : 'user'
+
   return (
-    <>
-      {provisioners.map((provisioner) => (
-        <Button
-          key={`${provisioner.pluginId}:${provisioner.provisionerId}`}
-          variant="ghost"
-          size="sm"
-          onClick={() => start(provisioner)}>
-          <Copy className="size-3.5" />
-          {t(provisioner.labelKey, { ns: [getPluginI18nNamespace(provisioner.pluginId), 'translation'] })}
-        </Button>
-      ))}
-      {selecting && OptionsComponent && (
-        <Dialog open onOpenChange={(open) => !open && setSelecting(null)}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>
-                {t(selecting.labelKey, { ns: [getPluginI18nNamespace(selecting.pluginId), 'translation'] })}
-              </DialogTitle>
-            </DialogHeader>
+    <div className="flex min-w-0 items-center justify-between gap-2 py-0.5">
+      {hasModeChoices ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild disabled={isBusy}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="derived-workspace-mode-trigger"
+              className="h-7 max-w-64 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground">
+              {pendingProvision || isDerivedSession ? (
+                <Copy className="size-3.5 shrink-0" />
+              ) : (
+                <Folder className="size-3.5 shrink-0" />
+              )}
+              <span className="truncate">{triggerLabel}</span>
+              <ChevronDown className="size-3 shrink-0" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-72">
+            <DropdownMenuLabel className="text-xs text-muted-foreground">
+              {t('agent.session.derived_workspace.menu_title')}
+            </DropdownMenuLabel>
+            <DropdownMenuItem
+              onSelect={() => {
+                onPendingProvisionChange(null)
+                if (session.workspace.type === 'derived') {
+                  void onSelectWorkspace(parentWorkspaceId)
+                }
+              }}>
+              <Folder className="size-3.5 shrink-0" />
+              <span className="flex-1 truncate">{t('agent.session.derived_workspace.current_copy')}</span>
+              {isCurrentCopy && <Check className="size-3.5 shrink-0 text-foreground" />}
+            </DropdownMenuItem>
+            {provisioners.map((provisioner) => {
+              const selected =
+                pendingProvision?.pluginId === provisioner.pluginId &&
+                pendingProvision.provisionerId === provisioner.provisionerId
+              return (
+                <DropdownMenuItem
+                  key={`${provisioner.pluginId}:${provisioner.provisionerId}`}
+                  onSelect={() =>
+                    onPendingProvisionChange({
+                      pluginId: provisioner.pluginId,
+                      provisionerId: provisioner.provisionerId,
+                      labelKey: provisioner.labelKey,
+                      options: {}
+                    })
+                  }>
+                  <Copy className="size-3.5 shrink-0" />
+                  <span className="flex-1 truncate">
+                    {t(provisioner.labelKey, { ns: [getPluginI18nNamespace(provisioner.pluginId), 'translation'] })}
+                  </span>
+                  {selected && <Check className="size-3.5 shrink-0 text-foreground" />}
+                </DropdownMenuItem>
+              )
+            })}
+            {existingWorkspaces.length > 0 && (
+              <>
+                <DropdownMenuSeparator />
+                {existingWorkspaces.map((ws) => {
+                  const selected = !pendingProvision && session.workspaceId === ws.id
+                  return (
+                    <DropdownMenuItem
+                      key={ws.id}
+                      onSelect={() => {
+                        onPendingProvisionChange(null)
+                        if (session.workspaceId !== ws.id) {
+                          void onSelectWorkspace(ws.id)
+                        }
+                      }}>
+                      <Copy className="size-3.5 shrink-0" />
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate font-medium">{ws.name}</span>
+                        <span className="truncate text-xs text-muted-foreground">{ws.path}</span>
+                      </div>
+                      {selected && <Check className="size-3.5 shrink-0 text-foreground" />}
+                    </DropdownMenuItem>
+                  )
+                })}
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : (
+        <span />
+      )}
+
+      <div className="flex min-w-0 items-center gap-1.5">
+        {operationId !== null ? (
+          <span className="flex items-center gap-1 text-xs text-muted-foreground">
+            {progress
+              ? t(progress.value.stageKey, { ns: [getPluginI18nNamespace(progress.pluginId), 'translation'] })
+              : t('agent.session.derived_workspace.creating')}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('agent.session.derived_workspace.cancel')}
+              onClick={onCancelProvision}>
+              <X className="size-3" />
+            </Button>
+          </span>
+        ) : pendingProvision !== null ? (
+          OptionsComponent && (
             <ErrorBoundary>
-              <PluginScopeProvider pluginId={selecting.pluginId}>
+              <PluginScopeProvider pluginId={pendingProvision.pluginId}>
                 <OptionsComponent
-                  parentPath={session.workspace.path}
-                  onSubmit={(options) => void create(selecting, options)}
-                  onCancel={() => setSelecting(null)}
+                  parentPath={resolvedParentPath}
+                  value={pendingProvision.options}
+                  onChange={(options) => onPendingProvisionChange({ ...pendingProvision, options })}
+                  disabled={isBusy}
                 />
               </PluginScopeProvider>
             </ErrorBoundary>
-          </DialogContent>
-        </Dialog>
-      )}
-    </>
+          )
+        ) : (
+          statusEntries.map((entry) => {
+            const StatusComponent = entry.contribution.component
+            return (
+              <ErrorBoundary key={`${entry.pluginId}:${entry.contribution.id}`}>
+                <PluginScopeProvider pluginId={entry.pluginId}>
+                  <StatusComponent workspacePath={session.workspace.path} workspaceType={inlineWorkspaceType} />
+                </PluginScopeProvider>
+              </ErrorBoundary>
+            )
+          })
+        )}
+      </div>
+    </div>
   )
 }

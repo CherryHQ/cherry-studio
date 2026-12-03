@@ -381,6 +381,8 @@
   "agent.session.derived_workspace.cancel": "Cancelar a criação da cópia isolada",
   "agent.session.derived_workspace.create_failed": "Não foi possível criar a cópia isolada.",
   "agent.session.derived_workspace.creating": "A preparar a cópia isolada…",
+  "agent.session.derived_workspace.current_copy": "Cópia de trabalho atual",
+  "agent.session.derived_workspace.menu_title": "Espaço de trabalho",
   "agent.session.display.agent": "Agente",
   "agent.session.display.time": "Tempo",
   "agent.session.display.title": "Agrupar por",

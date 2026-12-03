@@ -381,6 +381,8 @@
   "agent.session.derived_workspace.cancel": "ยกเลิกการสร้างสำเนาแยก",
   "agent.session.derived_workspace.create_failed": "ไม่สามารถสร้างสำเนาแยกได้",
   "agent.session.derived_workspace.creating": "กำลังเตรียมสำเนาแยก…",
+  "agent.session.derived_workspace.current_copy": "สำเนาการทำงานปัจจุบัน",
+  "agent.session.derived_workspace.menu_title": "พื้นที่ทำงาน",
   "agent.session.display.agent": "เอเจนต์",
   "agent.session.display.time": "เวลา",
   "agent.session.display.title": "จัดกลุ่มตาม",
