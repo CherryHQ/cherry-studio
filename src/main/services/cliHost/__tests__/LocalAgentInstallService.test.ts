@@ -1183,6 +1183,8 @@ else process.exit(1);
       detail: state.env.VENDOR_NOTICE
     })
     expect(await readFile(existingPath, 'utf8')).toBe('broken placeholder')
+  })
+
   it('repairs truncated managed DSH through BinaryManager on Code Install (#19313)', async () => {
     // The Code page Install action for deepseek-harness owns recovery of a
     // truncated managed install (missing dsh-scope). It must delegate to the

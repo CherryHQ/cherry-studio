@@ -816,6 +816,8 @@ export class LocalAgentInstallService extends BaseService {
     } catch {
       return false
     }
+  }
+
   /**
    * Whether BinaryManager proves a broken managed DSH install exists. Only a
    * `broken` application fact authorizes the managed repair path: first-time
