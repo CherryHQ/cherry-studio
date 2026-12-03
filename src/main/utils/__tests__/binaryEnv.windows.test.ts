@@ -30,7 +30,13 @@ vi.mock('@application', () => ({
 
 vi.mock('path')
 
-import { getBinaryIsolatedHomeEnv, mergeBinaryExecutionEnv, mergePathSuffixes } from '../binaryEnv'
+import {
+  getBinaryIsolatedHomeEnv,
+  isWindowsAppsPathSegment,
+  mergeBinaryExecutionEnv,
+  mergePathSuffixes,
+  mergeTieredPath
+} from '../binaryEnv'
 
 describe('mergeBinaryExecutionEnv (Windows)', () => {
   beforeEach(async () => {
@@ -135,6 +141,58 @@ describe('mergeBinaryExecutionEnv (Windows)', () => {
     const env = getBinaryIsolatedHomeEnv()
     expect(env['LOCALAPPDATA']).toBe('C:\\data\\binary-manager\\localappdata')
     expect(env['APPDATA']).toBe('C:\\data\\binary-manager\\appdata')
+  })
+
+  it('orders override -> user before WindowsApps -> beforeWindowsApps -> WindowsApps+ -> fallback', () => {
+    const merged = mergeTieredPath(
+      {
+        Path: 'C:\\User\\pwsh;C:\\Windows\\System32;"C:\\Users\\Alice\\AppData\\Local\\Microsoft\\WindowsApps\\";C:\\Managed\\pwsh;C:\\After\\Tools',
+        PATH: 'c:\\windows\\system32;C:\\Extra\\Bin'
+      },
+      {
+        override: ['C:\\Cherry\\shims'],
+        beforeWindowsApps: ['c:\\managed\\pwsh'],
+        fallback: ['C:\\Cherry\\bin', 'C:\\Cherry\\git\\cmd'],
+        exclude: ['C:\\Extra\\Bin']
+      }
+    )
+
+    expect(Object.keys(merged).filter((k) => k.toLowerCase() === 'path')).toEqual(['Path'])
+    expect(merged.Path.split(';')).toEqual([
+      'C:\\Cherry\\shims',
+      'C:\\User\\pwsh',
+      'C:\\Windows\\System32',
+      'c:\\managed\\pwsh',
+      '"C:\\Users\\Alice\\AppData\\Local\\Microsoft\\WindowsApps\\"',
+      'C:\\After\\Tools',
+      'C:\\Cherry\\bin',
+      'C:\\Cherry\\git\\cmd'
+    ])
+  })
+
+  it('keeps beforeWindowsApps ahead of fallback when WindowsApps is absent from PATH', () => {
+    const merged = mergeTieredPath(
+      { Path: 'C:\\Windows\\System32;C:\\User\\Tools' },
+      {
+        override: ['C:\\Cherry\\shims'],
+        beforeWindowsApps: ['C:\\Cherry\\powershell\\7.5.13\\x64'],
+        fallback: ['C:\\Cherry\\bin']
+      }
+    )
+
+    expect(merged.Path.split(';')).toEqual([
+      'C:\\Cherry\\shims',
+      'C:\\Windows\\System32',
+      'C:\\User\\Tools',
+      'C:\\Cherry\\powershell\\7.5.13\\x64',
+      'C:\\Cherry\\bin'
+    ])
+  })
+
+  it('detects WindowsApps segments across casing, quotes, and slash variants', () => {
+    expect(isWindowsAppsPathSegment('"C:/Users/Alice/AppData/Local/Microsoft/WindowsApps/"')).toBe(true)
+    expect(isWindowsAppsPathSegment('C:\\WINDOWS\\System32')).toBe(false)
+    expect(isWindowsAppsPathSegment('')).toBe(false)
   })
 
   it('does not override the uv cache for a spaced Windows profile', () => {

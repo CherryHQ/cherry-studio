@@ -3,6 +3,7 @@ import type * as NodePath from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import * as windowsPowerShell from '@main/utils/windowsPowerShell'
 
 import { buildPiLoginPathPrefix, mergePiShellExecutionEnv } from './piShell'
 
@@ -61,5 +62,36 @@ describe('Pi Windows shell environment', () => {
       MISE_SHELL: 'pwsh',
       PSModulePath: 'C:\\User\\Modules'
     })
+  })
+
+  it('places managed PowerShell ahead of WindowsApps in both Cherry-managed and caller-owned mise envs', () => {
+    const managedPwshDir = 'C:\\Cherry\\toolchain\\powershell\\7.5.13\\x64'
+    const spy = vi.spyOn(windowsPowerShell, 'getManagedPowerShellDirs').mockReturnValue([managedPwshDir])
+    try {
+      const cherryOwned = mergePiShellExecutionEnv({
+        Path: 'C:\\User\\Pwsh;C:\\Users\\Alice\\AppData\\Local\\Microsoft\\WindowsApps;C:\\Tools'
+      })
+      expect(cherryOwned.Path.split(';')).toEqual([
+        'C:\\Cherry\\binary\\shims',
+        'C:\\Cherry\\bin',
+        'C:\\User\\Pwsh',
+        managedPwshDir,
+        'C:\\Users\\Alice\\AppData\\Local\\Microsoft\\WindowsApps',
+        'C:\\Tools'
+      ])
+
+      const callerOwned = mergePiShellExecutionEnv({
+        Path: 'C:\\User\\mise\\shims;C:\\Cherry\\binary\\shims;C:\\Users\\Alice\\AppData\\Local\\Microsoft\\WindowsApps',
+        MISE_DATA_DIR: 'C:\\User\\mise'
+      })
+      expect(callerOwned.Path.split(';')).toEqual([
+        'C:\\User\\mise\\shims',
+        managedPwshDir,
+        'C:\\Users\\Alice\\AppData\\Local\\Microsoft\\WindowsApps',
+        'C:\\Cherry\\bin'
+      ])
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

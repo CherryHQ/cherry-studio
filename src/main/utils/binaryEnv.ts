@@ -145,30 +145,58 @@ export function getBinaryIsolatedHomeEnv(): Record<string, string> {
   return env
 }
 
-function mergePathEntries(
-  env: Record<string, string>,
-  prefixes: string[],
-  suffixes: string[],
-  excludedEntries: string[] = []
-): Record<string, string> {
+/** Return true when a Windows PATH segment points into a Store `Microsoft\WindowsApps` alias directory. */
+export function isWindowsAppsPathSegment(segment: string): boolean {
+  const unquoted = segment.trim().replace(/^"(.*)"$/u, '$1')
+  if (!unquoted) return false
+  return path
+    .normalize(unquoted)
+    .split(/[/\\]+/)
+    .some((part) => part.toLowerCase() === 'windowsapps')
+}
+
+export interface PathTiers {
+  override?: string[]
+  beforeWindowsApps?: string[]
+  fallback?: string[]
+  exclude?: string[]
+}
+
+export interface BinaryExecutionEnvOptions {
+  beforeWindowsApps?: string[]
+  fallback?: string[]
+}
+
+/**
+ * Merge PATH segments in strict precedence order:
+ * `override` -> user entries before `WindowsApps` -> `beforeWindowsApps` ->
+ * remaining user entries starting at `WindowsApps` -> `fallback`, excluding `exclude`.
+ */
+export function mergeTieredPath(env: Record<string, string>, tiers: PathTiers): Record<string, string> {
   const pathSeparator = isWin ? ';' : path.delimiter
-  // Windows env keys are case-insensitive, so the input can carry several PATH
-  // casings (`Path`, `PATH`). Gather segments from every one of them and collapse
-  // the output to a single key — otherwise a stale casing left untouched can
-  // shadow the merged value when the child process spawns.
+  // Windows env keys are case-insensitive, so gather all PATH casings and collapse
+  // them to a single key to avoid stale duplicates shadowing the child PATH.
   const pathLikeKeys = Object.keys(env).filter((key) => key.toLowerCase() === 'path')
   const pathKey = pathLikeKeys[0] || (isWin ? 'Path' : 'PATH')
-  const excluded = new Set(excludedEntries.map(canonicalPathSegment))
-  // Prefixes, retained caller PATH, then suffixes — deduped with first occurrence
-  // winning. Explicit exclusions are removed from the caller PATH as well as from
-  // either injected side.
+  const callerSegments = pathLikeKeys.flatMap((key) => (env[key] || '').split(pathSeparator))
+  const override = tiers.override ?? []
+  const beforeWindowsApps = tiers.beforeWindowsApps ?? []
+  const fallback = tiers.fallback ?? []
+  const windowsAppsIndex = isWin ? callerSegments.findIndex(isWindowsAppsPathSegment) : -1
+  const callerBefore = windowsAppsIndex >= 0 ? callerSegments.slice(0, windowsAppsIndex) : callerSegments
+  const callerFromWindowsApps = windowsAppsIndex >= 0 ? callerSegments.slice(windowsAppsIndex) : []
+  const excluded = new Set((tiers.exclude ?? []).map(canonicalPathSegment))
+
   const pathValue = dedupePathSegments([
-    ...prefixes,
-    ...pathLikeKeys.flatMap((key) => (env[key] || '').split(pathSeparator)),
-    ...suffixes
+    ...override,
+    ...callerBefore,
+    ...beforeWindowsApps,
+    ...callerFromWindowsApps,
+    ...fallback
   ])
     .filter((entry) => !excluded.has(canonicalPathSegment(entry)))
     .join(pathSeparator)
+
   const merged = { ...env }
   for (const key of pathLikeKeys) delete merged[key]
   merged[pathKey] = pathValue
@@ -178,7 +206,7 @@ function mergePathEntries(
 
 /** Prepend PATH entries without changing the caller's other environment variables. */
 export function mergePathPrefixes(env: Record<string, string>, prefixes: string[]): Record<string, string> {
-  return mergePathEntries(env, prefixes, [])
+  return mergeTieredPath(env, { override: prefixes })
 }
 
 /** Append fallback PATH entries without changing the caller's other environment variables. */
@@ -187,7 +215,7 @@ export function mergePathSuffixes(
   suffixes: string[],
   excludedEntries: string[] = []
 ): Record<string, string> {
-  return mergePathEntries(env, [], suffixes, excludedEntries)
+  return mergeTieredPath(env, { fallback: suffixes, exclude: excludedEntries })
 }
 
 // `extraPathPrefixes` are prepended after the mise shims dir but before the
@@ -195,11 +223,16 @@ export function mergePathSuffixes(
 // dir on PATH so a re-exec'd child mise resolves.
 export function mergeBinaryExecutionEnv(
   env: Record<string, string>,
-  extraPathPrefixes: string[] = []
+  extraPathPrefixes: string[] = [],
+  options: BinaryExecutionEnvOptions = {}
 ): Record<string, string> {
   const binaryEnv = getBinaryExecutionEnv()
   return {
-    ...mergePathPrefixes(env, [binaryEnv.MISE_SHIMS_DIR, ...extraPathPrefixes]),
+    ...mergeTieredPath(env, {
+      override: [binaryEnv.MISE_SHIMS_DIR, ...extraPathPrefixes],
+      beforeWindowsApps: options.beforeWindowsApps,
+      fallback: options.fallback
+    }),
     ...binaryEnv
   }
 }
@@ -212,10 +245,9 @@ export function mergeBinaryExecutionEnv(
 export function appendBundledGitPathTail(env: Record<string, string>): void {
   const gitDir = getBundledGitDir()
   if (!gitDir) return
-  const pathKeys = Object.keys(env).filter((key) => key.toLowerCase() === 'path')
-  const canonicalKey = pathKeys[0] ?? 'Path'
-  const segments = pathKeys.flatMap((key) => (env[key] ?? '').split(';'))
-  const updated = dedupePathSegments([...segments, gitDir]).join(';')
-  for (const key of pathKeys) env[key] = updated
-  if (pathKeys.length === 0) env[canonicalKey] = updated
+  const merged = mergeTieredPath(env, { fallback: [gitDir] })
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === 'path') delete env[key]
+  }
+  Object.assign(env, merged)
 }
