@@ -63,8 +63,6 @@ describe('assembleSystemPrompt', () => {
       tools: { tool_search: {} } as unknown as ToolSet
     })
     expect(out).toContain('base')
-
-    // tool_exec is intentionally NOT advertised to the model (privilege-escalation surface).
   })
 
   // Catches render_ui offered without guidance, which leaves models to use it only when asked.
@@ -95,13 +93,18 @@ describe('assembleSystemPrompt', () => {
     expect(withExec).toContain('approval')
   })
 
-  it('teaches the tool_exec contract when Code Mode is on with no deferred pool', async () => {
+  it('teaches only the tool_exec contract when Code Mode is on with no deferred pool', async () => {
     const out = await assembleSystemPrompt({
       assistant: makeAssistant({ prompt: 'base' }),
       model,
       tools: { tool_exec: {} } as unknown as ToolSet
     })
     expect(out).toContain('tool_exec')
+    // search/inspect/invoke are never injected without a deferred pool, so the
+    // prompt must not advertise them — the model would waste calls on missing tools.
+    expect(out).not.toContain('tool_search')
+    expect(out).not.toContain('tool_inspect')
+    expect(out).not.toContain('tool_invoke')
   })
 
   describe('reply language', () => {
