@@ -274,8 +274,17 @@ const TranslatePage: FC = () => {
   const pdfTextCacheRef = useRef<{ filePath: string; text: string } | null>(null)
   const pdfTextRequestIdRef = useRef(0)
   const textRequestIdRef = useRef(0)
+  const fileImportRevision = useRef(0)
   const pdfTextFallbackStartedRef = useRef(false)
   const prePdfOutputRef = useRef<string | null>(null)
+
+  // The input cache outlives this page, so detach pending file reads when leaving it.
+  useEffect(
+    () => () => {
+      fileImportRevision.current += 1
+    },
+    []
+  )
 
   const selectedModelId = useMemo(
     () => (translateModelId && isUniqueModelId(translateModelId) ? translateModelId : undefined),
@@ -608,6 +617,8 @@ const TranslatePage: FC = () => {
         smoothReset(history.targetText)
       }
 
+      fileImportRevision.current += 1
+      setOcrTaskId(null)
       if (history.kind === 'file' || history.sourceLanguage) {
         void safePersist(setSourceLanguage(history.sourceLanguage ?? 'auto'), 'translate source language')
       }
@@ -654,7 +665,7 @@ const TranslatePage: FC = () => {
   )
 
   const readFile = useCallback(
-    async (file: FileMetadata) => {
+    async (file: FileMetadata, revision: number) => {
       const read = async () => {
         const fileExtension = getFileExtension(file.path)
         const isDocument = documentExts.includes(fileExtension)
@@ -686,7 +697,7 @@ const TranslatePage: FC = () => {
           const result = isDocument
             ? await window.api.file.readExternal(file.path, true)
             : await window.api.fs.readText(file.path)
-          appendTranslateInput(result)
+          if (revision === fileImportRevision.current) appendTranslateInput(result)
         } catch (error) {
           logger.error('Failed to read file.', error as Error)
           toast.error(formatErrorMessageWithPrefix(error, t('translate.files.error.unknown')))
@@ -705,7 +716,7 @@ const TranslatePage: FC = () => {
   const clearOcrTask = useCallback(() => setOcrTaskId(null), [])
 
   const startOcr = useCallback(
-    async (file: FileMetadata) => {
+    async (file: FileMetadata, revision: number) => {
       let taskId: FileProcessingTaskId
       try {
         const task = await ipcApi.request('file_processing.start_task', {
@@ -719,13 +730,14 @@ const TranslatePage: FC = () => {
         return
       }
 
-      setOcrTaskId(taskId)
+      if (revision === fileImportRevision.current) setOcrTaskId(taskId)
     },
     [t]
   )
 
   const processFile = useCallback(
-    async (file: FileMetadata) => {
+    async (file: FileMetadata, revision: number) => {
+      if (revision !== fileImportRevision.current) return
       if (getFileExtension(file.path) === '.pdf') {
         const maxSize = 20 * MB
         if (file.size > maxSize) {
@@ -745,9 +757,9 @@ const TranslatePage: FC = () => {
 
       resetPdfMode()
       if (isImageFileMetadata(file)) {
-        await startOcr(file)
+        await startOcr(file, revision)
       } else {
-        await readFile(file)
+        await readFile(file, revision)
       }
     },
     [readFile, resetPdfMode, startOcr, t, translateOutput]
@@ -755,18 +767,19 @@ const TranslatePage: FC = () => {
 
   const handleSelectFile = useCallback(async () => {
     if (selecting || isTranslationRunning || isOcrRunning) return
+    const revision = fileImportRevision.current
     setIsProcessing(true)
     try {
       const [file] = await onSelectFile({ multipleSelections: false })
       if (file) {
-        await processFile(file)
+        await processFile(file, revision)
       }
     } catch (error) {
       logger.error('Unknown error when selecting file.', error as Error)
       toast.error(formatErrorMessageWithPrefix(error, t('translate.files.error.unknown')))
     } finally {
       clearFiles()
-      setIsProcessing(false)
+      if (revision === fileImportRevision.current) setIsProcessing(false)
     }
   }, [clearFiles, isOcrRunning, isTranslationRunning, onSelectFile, processFile, selecting, t])
 
@@ -787,6 +800,7 @@ const TranslatePage: FC = () => {
   const onDrop = useCallback(
     async (e: DragEvent<HTMLDivElement>) => {
       if (isProcessing || isOcrRunning || isTranslationRunning) return
+      const revision = fileImportRevision.current
       setIsProcessing(true)
       try {
         const data = await getTextFromDropEvent(e).catch((error) => {
@@ -794,7 +808,7 @@ const TranslatePage: FC = () => {
           toast.error(t('translate.files.error.unknown'))
           return null
         })
-        if (data) {
+        if (data && revision === fileImportRevision.current) {
           appendTranslateInput(data)
         }
 
@@ -807,14 +821,14 @@ const TranslatePage: FC = () => {
         if (droppedFiles) {
           const file = getSingleFile(droppedFiles) as FileMetadata
           if (file) {
-            await processFile(file)
+            await processFile(file, revision)
           }
         }
       } catch (error) {
         logger.error('Drop processing failed', error as Error)
         toast.error(formatErrorMessageWithPrefix(error, t('translate.files.error.unknown')))
       } finally {
-        setIsProcessing(false)
+        if (revision === fileImportRevision.current) setIsProcessing(false)
       }
     },
     [appendTranslateInput, getSingleFile, isOcrRunning, isProcessing, isTranslationRunning, processFile, t]
@@ -825,6 +839,7 @@ const TranslatePage: FC = () => {
       if (isProcessing || isOcrRunning || isTranslationRunning) return
       const hasFiles = !!event.clipboardData.files && event.clipboardData.files.length > 0
       if (!hasFiles) return
+      const revision = fileImportRevision.current
       setIsProcessing(true)
       try {
         const clipboardText = event.clipboardData.getData('text')
@@ -857,12 +872,12 @@ const TranslatePage: FC = () => {
           toast.error(t('translate.files.error.unknown'))
           return
         }
-        await processFile(selectedFile)
+        await processFile(selectedFile, revision)
       } catch (error) {
         logger.error('onPaste:', error as Error)
         toast.error(t('chat.input.file_error'))
       } finally {
-        setIsProcessing(false)
+        if (revision === fileImportRevision.current) setIsProcessing(false)
       }
     },
     [getSingleFile, isOcrRunning, isProcessing, isTranslationRunning, processFile, t]

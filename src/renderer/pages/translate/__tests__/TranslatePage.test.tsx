@@ -676,6 +676,45 @@ describe('TranslatePage', () => {
     expect(screen.getByLabelText('translate.input.placeholder')).toHaveValue('typed while reading file content')
   })
 
+  it.each([false, true])('keeps a late document read out of reused history (reopen page: %s)', async (reopen) => {
+    const read = Promise.withResolvers<string>()
+    fileMock.onSelectFile.mockResolvedValue([{ path: '/tmp/notes.txt', size: 50 }])
+    fileMock.readText.mockReturnValue(read.promise)
+    const view = render(<TranslatePage />)
+    fireEvent.click(screen.getByRole('button', { name: 'translate.files.upload' }))
+    await waitFor(() => expect(fileMock.readText).toHaveBeenCalledWith('/tmp/notes.txt'))
+    if (reopen) {
+      view.unmount()
+      render(<TranslatePage />)
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'translate.history.title' }))
+    fireEvent.click(screen.getByRole('button', { name: 'reuse-null-target-history' }))
+    await act(async () => read.resolve('Meeting notes'))
+
+    expect(MockUseCacheUtils.getCacheValue('translate.input')).toBe('hello')
+    expect(MockUseCacheUtils.getCacheValue('translate.output')).toBe('你好')
+  })
+
+  it('detaches image recognition when reusing a translation', async () => {
+    fileMock.onSelectFile.mockResolvedValue([{ path: '/tmp/receipt.png', size: 5000, type: 'image' }])
+    const { rerender } = render(<TranslatePage />)
+    fireEvent.click(screen.getByRole('button', { name: 'translate.files.upload' }))
+    await screen.findByTestId('translate-input-ocr-processing')
+
+    fireEvent.click(screen.getByRole('button', { name: 'translate.history.title' }))
+    fireEvent.click(screen.getByRole('button', { name: 'reuse-null-target-history' }))
+    publishOcrTask({
+      ...ocrTaskFields(),
+      status: 'completed',
+      artifact: { kind: 'text', format: 'plain', text: 'Total 25' }
+    })
+    rerender(<TranslatePage />)
+
+    expect(MockUseCacheUtils.getCacheValue('translate.input')).toBe('hello')
+    expect(screen.getByLabelText('translate.input.placeholder')).toBeEnabled()
+  })
+
   it('starts a File Processing image_to_text task and appends its recognized text', async () => {
     fileMock.onSelectFile.mockResolvedValue([{ path: '/tmp/image.png', size: 10, type: 'image' }])
 
