@@ -71,4 +71,20 @@ describe('AppearanceMenu', () => {
     expect(trigger).toHaveTextContent('深色')
     expect(screen.queryByRole('menu', { name: '外观' })).not.toBeInTheDocument()
   })
+
+  it.each(['{Enter}', ' '])('moves focus into the submenu with %s after hover-dismiss', async (key) => {
+    const user = userEvent.setup()
+    render(<ThemeMenu />)
+    const trigger = screen.getByRole('button', { name: '外观' })
+
+    await user.hover(trigger)
+    await screen.findByRole('menuitemradio', { name: '深色', checked: true })
+    await user.unhover(trigger)
+    await waitFor(() => expect(screen.queryByRole('menu', { name: '外观' })).not.toBeInTheDocument())
+
+    trigger.focus()
+    await user.keyboard(key)
+
+    expect(await screen.findByRole('menuitemradio', { name: '深色', checked: true })).toHaveFocus()
+  })
 })

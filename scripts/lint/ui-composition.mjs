@@ -28,18 +28,22 @@ function resolvedImport(context, jsxName) {
   return { source, exportedName }
 }
 
+function resolveRelativeImport(context, source) {
+  const normalizedFilename = context.filename.replaceAll('\\', '/')
+  const normalizedSource = source.replaceAll('\\', '/')
+  return path.posix.resolve(path.posix.dirname(normalizedFilename), normalizedSource).replace(/\.(tsx?|jsx?)$/, '')
+}
+
 function isUiSource(context, source) {
   if (/^@cherrystudio\/ui(?:\/components(?:\/(?:primitives|composites)(?:\/[^/]+)?)?)?$/.test(source)) return true
   if (!source.startsWith('.')) return false
-  const resolved = path.resolve(path.dirname(context.filename), source).replace(/\.(tsx?|jsx?)$/, '')
-  return resolved.includes('/packages/ui/src/components/')
+  return resolveRelativeImport(context, source).includes('/packages/ui/src/components/')
 }
 
 function isSettingsPrimitivesSource(context, source) {
   if (source === '@renderer/components/SettingsPrimitives') return true
   if (!source.startsWith('.')) return false
-  const resolved = path.resolve(path.dirname(context.filename), source).replace(/\.(tsx?|jsx?)$/, '')
-  return resolved.endsWith('/src/renderer/components/SettingsPrimitives')
+  return resolveRelativeImport(context, source).endsWith('/src/renderer/components/SettingsPrimitives')
 }
 
 function uiComponentName(context, jsxName) {

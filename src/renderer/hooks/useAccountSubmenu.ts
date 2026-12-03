@@ -55,7 +55,7 @@ export function useAccountSubmenu() {
         openFromTrigger()
       },
       onKeyDown: (event: KeyboardEvent) => {
-        if (event.key !== 'ArrowRight') return
+        if (event.key !== 'ArrowRight' && event.key !== 'Enter' && event.key !== ' ') return
         event.preventDefault()
         openFromTrigger()
       }

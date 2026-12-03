@@ -3,16 +3,21 @@ import { describe, expect, it } from 'vitest'
 
 import plugin from '../ui-composition.mjs'
 
-function lint(source: string) {
-  return new Linter().verify(source, {
-    languageOptions: { ecmaVersion: 'latest', sourceType: 'module', parserOptions: { ecmaFeatures: { jsx: true } } },
-    plugins: { 'cherry-ui': plugin },
-    rules: {
-      'cherry-ui/no-popover-menu': 'error',
-      'cherry-ui/no-header-in-setting-group': 'error',
-      'cherry-ui/dropdown-consistent-inset': 'error'
-    }
-  })
+function lint(source: string, filename?: string) {
+  return new Linter().verify(
+    source,
+    {
+      files: ['**/*.{ts,tsx,js,jsx}'],
+      languageOptions: { ecmaVersion: 'latest', sourceType: 'module', parserOptions: { ecmaFeatures: { jsx: true } } },
+      plugins: { 'cherry-ui': plugin },
+      rules: {
+        'cherry-ui/no-popover-menu': 'error',
+        'cherry-ui/no-header-in-setting-group': 'error',
+        'cherry-ui/dropdown-consistent-inset': 'error'
+      }
+    },
+    filename
+  )
 }
 
 describe('cherry-ui/no-popover-menu', () => {
@@ -86,6 +91,30 @@ describe('cherry-ui/no-header-in-setting-group', () => {
       )
     `)
     expect(good).toEqual([])
+  })
+
+  it('recognizes relative imports on Windows-style file paths', () => {
+    const badSettings = lint(
+      `
+        import { SettingGroup, SettingsPageHeader } from '../../components/SettingsPrimitives'
+        export const Bad = () => (
+          <SettingGroup>
+            <SettingsPageHeader title="Selection" />
+          </SettingGroup>
+        )
+      `,
+      'C:\\repo\\src\\renderer\\pages\\settings\\SelectionSettings.tsx'
+    )
+    expect(badSettings.map((m) => m.ruleId)).toEqual(['cherry-ui/no-header-in-setting-group'])
+
+    const badUi = lint(
+      `
+        import { MenuList, PopoverContent } from './menu'
+        export const Bad = () => <PopoverContent><MenuList /></PopoverContent>
+      `,
+      'C:\\repo\\packages\\ui\\src\\components\\composites\\Demo.tsx'
+    )
+    expect(badUi.map((m) => m.ruleId)).toEqual(['cherry-ui/no-popover-menu'])
   })
 })
 

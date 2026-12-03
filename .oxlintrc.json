@@ -433,7 +433,7 @@
               },
               {
                 "pattern": "^Switch$",
-                "deny": ["bg-*", "rounded-*", "border-*", "h-*", "w-*"],
+                "deny": ["bg-*", "rounded-*", "border-*", "h-*", "w-*", "size-*"],
                 "message": "Switch visual styling and dimensions are owned by @cherrystudio/ui. Use the `size` prop instead of restyling via className."
               },
               {
