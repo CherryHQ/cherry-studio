@@ -88,6 +88,9 @@ export interface AiRequest {
 /** Text generation (streaming or not): a conversation plus everything that shapes a turn. */
 export interface AiChatRequest extends AiRequest {
   conversation: ConversationRef
+  /** Minted only by the persistent chat owner; absent for temporary, auxiliary, and headless requests. */
+  memoryHistoryTopicId?: string
+  memoryContext?: { topicId: string; assistantId: string }
   mcpToolIds?: string[]
   /** A utility task (naming, translation, diagnosis, prompt helpers) rather than a conversation turn. */
   utilityTask?: boolean

@@ -7,6 +7,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
 import { logAiFailure } from '@main/ai/errorReporting'
+import { openRuntimeMemoryGuard } from '@main/ai/memory/memoryRuntime'
 import type { ClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { isUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
@@ -65,6 +66,11 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
   }
 
   async start(): Promise<this | UnavailableNativeContext> {
+    this.memoryGuard = openRuntimeMemoryGuard(this.input.sessionId, () => {
+      this.abortController.abort(new Error('Memory runtime context expired'))
+      void this.close().catch((error) => logger.error('Failed to stop invalidated memory runtime', { error }))
+    })
+    await this.memoryGuard.check()
     // Route with the host-chosen model, not a fresh DB read: a live turn's connection must serve
     // the model captured when that turn was created, even if the agent was edited since.
     const storedResume = messages.getLastRuntimeResumeToken(this.input.sessionId, this.input.branchHead)
@@ -79,6 +85,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       this.input.headless === true,
       this.input.permissionModeOverride
     )
+    await this.memoryGuard.check()
     if (!request) {
       throw new Error(`Unable to build Claude Code query options for agent session ${this.input.sessionId}`)
     }
@@ -95,6 +102,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       return unavailableNativeContext(this.context, 'Invalid Claude session identity')
 
     const traceEnv = await this.prepareTraceEnv()
+    await this.memoryGuard.check()
     const coldProcessDiagnostics = createClaudeCodeProcessDiagnostics()
     const options: Options = {
       ...request.options,
@@ -126,6 +134,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     })
     this.parkedQuery = consumedWarmQuery
 
+    await this.memoryGuard.check()
     // A matching warm process may have selected a different rotated key when
     // it was started. Its receipt, not the freshly materialized request's,
     // describes the credential that will actually serve this connection.

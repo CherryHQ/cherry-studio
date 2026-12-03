@@ -32,6 +32,7 @@ import {
 } from '@main/ai/agentSession/nativeSubmission'
 import { projectRuntimeMessage } from '@main/ai/agentSession/ThreadMessageProjection'
 import { logAiFailure } from '@main/ai/errorReporting'
+import type { openRuntimeMemoryGuard } from '@main/ai/memory/memoryRuntime'
 import { collectAssistantFileAttachments } from '@main/ai/messages/assistantFileAttachments'
 import { collectFileAttachments, prepareChatMessages } from '@main/ai/messages/attachmentRouting'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
@@ -115,6 +116,7 @@ export abstract class ClaudeSdkConnection<
   private readonly promptSuggestion = new ClaudePromptSuggestion()
   protected readonly eventQueue = new AsyncEventQueue<AgentRuntimeEvent>()
   protected readonly abortController = new AbortController()
+  protected memoryGuard?: ReturnType<typeof openRuntimeMemoryGuard>
   private runtime?: ClaudeCodeRuntime
   protected handle?: ClaudeThreadHandle
   private readonly observations: Observation[] = []
@@ -185,6 +187,7 @@ export abstract class ClaudeSdkConnection<
     this.spawnOptions ??= options
     this.abortController.signal.throwIfAborted()
     const { createClaudeCodeRuntime } = await import('@cherrystudio/agent-runtime-claude-code')
+    await this.memoryGuard?.check()
     const { resume, cwd, ...nativeOptions } = options
     if (!cwd) throw new Error('Claude Code workspace is unavailable')
     const config = { ...nativeOptions, cwd }
@@ -200,6 +203,7 @@ export abstract class ClaudeSdkConnection<
     const opened = resume
       ? await this.runtime.open({ backendId: runtimeId(this.context.backendId), id: runtimeId(resume) })
       : await this.runtime.create(config)
+    await this.memoryGuard?.check()
     if (opened.status !== 'confirmed') {
       if (resume && opened.error.code === 'native-storage-missing')
         throw new LocalAgentSessionRestoreError(opened.error.message)
@@ -211,6 +215,10 @@ export abstract class ClaudeSdkConnection<
     await this.observeRoot(this.handle)
     if (consumedWarmQuery && !consumedWarmQuery.processDiagnostics.exited)
       throw new Error('Prewarmed process has no exit barrier')
+    await this.memoryGuard?.check()
+    await consumedWarmQuery?.checkMemory()
+    this.memoryGuard?.assertActive()
+    consumedWarmQuery?.takeOwnership()
     const started = this.handle.claude.start(
       consumedWarmQuery && {
         query: consumedWarmQuery.warmQuery,
@@ -237,6 +245,7 @@ export abstract class ClaudeSdkConnection<
 
   async send(input: AgentRuntimeCommand): Promise<void> {
     this.promptSuggestion.clear()
+    await this.memoryGuard?.check()
     this.currentSources.clear()
     if (isFastSlashCommand(input)) {
       throw new Error('The /fast command is unavailable; use the host Fast control instead')
@@ -257,6 +266,7 @@ export abstract class ClaudeSdkConnection<
       text: JSON.stringify(sdkMessage.message.content),
       parts: input.message.data.parts
     })
+    await this.memoryGuard?.check()
     const operation = this.handle?.claude.input?.followUp
     if (!operation) throw new Error('Claude follow-up is unavailable')
     this.runActive = true
@@ -321,10 +331,12 @@ export abstract class ClaudeSdkConnection<
           if (!canSteer()) return reject('closed', 'Claude session is unavailable')
           let sdkMessage: SDKUserMessage
           try {
+            await this.memoryGuard?.check()
             sdkMessage = await toSdkUserMessage(withAgentContext(message, context), this.resumeToken, systemReminder, {
               supportsAttachmentReads: this.assistantFileToolsEnabled,
               supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
             })
+            await this.memoryGuard?.check()
           } catch (error) {
             return reject('not-dispatched', error instanceof Error ? error.message : String(error))
           }
@@ -431,10 +443,10 @@ export abstract class ClaudeSdkConnection<
   private async closeQuery(): Promise<void> {
     this.promptSuggestion.clear()
     this.closing = true
+    this.memoryGuard?.dispose()
     this.slashCommand?.receipt.reject(new Error('Claude closed before confirming the command'))
     if (this.parkedQuery) {
-      await this.parkedQuery.warmQuery[Symbol.asyncDispose]()
-      await this.parkedQuery.processDiagnostics.exited
+      await this.parkedQuery.close()
       this.parkedQuery = undefined
     }
     const closed = await this.runtime?.shutdown()
@@ -927,6 +939,7 @@ export abstract class ClaudeSdkConnection<
    * repeated by-id dispose would destroy the successor's state, not ours.
    */
   private async teardownSession(): Promise<void> {
+    this.memoryGuard?.dispose()
     if (this.sessionTornDown) return
     this.sessionTornDown = true
     this.approvalEmitter?.dispose?.()

@@ -1,6 +1,7 @@
 ---
 description: app_state SQLite table for durable owner-private completion and reconciliation markers
 sources:
+  - src/main/ai/memory/memoryRuntimeState.ts
   - src/main/data/db/schemas/appState.ts
   - src/main/data/services/importedSessionHistory.ts
   - src/main/data/db/seeding/SeedRunner.ts
@@ -88,6 +89,8 @@ Every key currently in `app_state`. Add a row when introducing a key.
 | `agent-runtime-migration:<sessionId>` | `retiredAgentRuntimeMigration` | `{ sessionId: string, resumeToken: string }` | Pending DSH-to-Pi session-history migration. Retained for retry on failure; removed atomically after the imported Pi history and checkpoints are committed. |
 | `conversation-import:session:<sessionId>` | `importedSessionHistory` | `{ version: 1, metadata: { source, originalSessionId }, initialization?: { nativeSessionId, status, messageCount } }` | Required import identity and retry state; never disposable. |
 | `conversation-import:message:<sessionId>:<messageId>` | `importedSessionHistory` | `{ source, sourceOrder, isSetup?: true }` | Backup-retained message provenance. The optional flag identifies source-generated setup, including user-role setup. The transcript keeps historical tool activity visible. Database reads use the existing primary key. |
+
+| `memory:runtime:<conversation-and-scope>` | `memoryRuntimeState` | `{ version, protection }` | Initial memory isolation boundary. Stores only a protection-state fingerprint. Requests cannot overwrite it to accept stale history; missing records with protected state require a fresh conversation. |
 
 ## Related Source Code
 

@@ -32,6 +32,7 @@ import {
 } from '@main/ai/agentSession/nativeSubmission'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadProjection } from '@main/ai/agentSession/ThreadProjection'
+import { openRuntimeMemoryGuard } from '@main/ai/memory/memoryRuntime'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -114,6 +115,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   private context?: ReturnType<typeof prepareDurableBranch>
   private desktop?: DurableRoot['desktop']
   private access?: { owner: DurableBackend; root: DurableRoot; release(flush: () => Promise<void>): Promise<void> }
+  private memoryGuard?: ReturnType<typeof openRuntimeMemoryGuard>
   private closing = false
   private closePromise?: Promise<void>
   private active = false
@@ -169,7 +171,17 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     this.access = access
   }
 
+  assertMemoryActive(): void {
+    if (!this.memoryGuard) throw new Error('Durable memory context is unavailable')
+    this.memoryGuard.assertActive()
+  }
+
   async start(recoverChildren: readonly string[] = []): Promise<this | UnavailableNativeContext> {
+    let started = false
+    this.memoryGuard = openRuntimeMemoryGuard(this.input.sessionId, () => {
+      if (started) this.fail(new Error('Memory runtime context expired'))
+    })
+    await this.memoryGuard.check()
     const { owner, root } = this.access!
     this.desktop = root.desktop
     this.context = root.context
@@ -222,6 +234,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     await this.childResources()
     // Finish opening native observations before reclamation lets a queued shutdown proceed.
     await owner.reclaimRetired(root)
+    this.memoryGuard.assertActive()
+    started = true
     this.events.push({ type: 'resume-token', token: this.handle.thread.id })
     return this
   }
@@ -259,6 +273,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     const stopGeneration = this.stopGeneration
     const message = await withRuntimeSkillPrompt(this.input.sessionId, input.message)
     if (this.stopGeneration !== stopGeneration || this.closing) return
+    this.memoryGuard?.assertActive()
     const text = buildAgentUserContent(message)
     const manual = !input.systemReminder && isCompactCommand(text)
     if (manual && this.sending) throw new Error('Durable cannot compact while native work is running')
@@ -371,6 +386,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
             inputId,
             error: { operation: kind, code: 'unavailable', message: 'Pi Durable cannot admit this input now' }
           }
+        this.memoryGuard?.assertActive()
         const inputs = kind === 'steer' ? this.steers : this.queued
         inputs.add(inputId)
         const draft = { inputId, text: wrapSteerReminder(text) }
@@ -1134,6 +1150,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
 
   close(): Promise<void> {
     this.closing = true
+    this.memoryGuard?.dispose()
+    this.memoryGuard = undefined
     return (this.closePromise ??= this.finishClose().catch((error) => {
       this.closePromise = undefined
       throw error

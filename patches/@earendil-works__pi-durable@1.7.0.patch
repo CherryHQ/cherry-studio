@@ -1277,3 +1277,100 @@ index 2bc11e9..a5fa6d6 100644
      /**
       * Deliver `value` to task `taskId` under `key`: stored in the task until a sleep on the key wakes on it, also when the
       * task does not sleep on it yet. Reads the task, so it throws `ReadAfterWrite` after the commit's first table write;
+diff --git a/dist/env/node.d.ts b/dist/env/node.d.ts
+--- a/dist/env/node.d.ts
++++ b/dist/env/node.d.ts
+@@ -14,6 +14,8 @@
+         shellPath?: string;
+         shellEnv?: NodeJS.ProcessEnv;
+         watch?: NodeWatchOptions;
++        /** Check the open file before native read/write/edit performs I/O. */
++        authorizeOpenedFile?: (path: string, stat: import("node:fs").BigIntStats) => Promise<void>;
+     });
+     watch(targets: readonly WatchTarget[], onChange: (change: FileChange) => void, context: Context): Promise<Result<FileWatcher, FileError>>;
+     absolutePath(path: string, _context: Context): Promise<Result<string, FileError>>;
+diff --git a/dist/env/node.js b/dist/env/node.js
+--- a/dist/env/node.js
++++ b/dist/env/node.js
+@@ -575,12 +575,14 @@
+     shellPath;
+     shellEnv;
+     watchOptions;
++    authorizeOpenedFile;
+     activeChildPids = new Set();
+     constructor(options) {
+         this.cwd = options.cwd;
+         this.shellPath = options.shellPath;
+         this.shellEnv = options.shellEnv;
+         this.watchOptions = options.watch ?? {};
++        this.authorizeOpenedFile = options.authorizeOpenedFile;
+     }
+     async watch(targets, onChange, context) {
+         const aborted = abortResult(context.abortSignal);
+@@ -866,6 +868,20 @@
+             return err(toFileError(error, resolved));
+         }
+     }
++    async openCheckedFile(path, flags, context) {
++        const file = await openFile(path, flags);
++        try {
++            if (this.authorizeOpenedFile) {
++                await this.authorizeOpenedFile(path, await file.stat({ bigint: true }));
++                context.abortSignal?.throwIfAborted();
++            }
++            return file;
++        }
++        catch (error) {
++            await file.close();
++            throw error;
++        }
++    }
+     async readTextFile(path, context) {
+         const resolved = resolvePath(this.cwd, path);
+         const signal = context.abortSignal;
+@@ -873,7 +889,15 @@
+         if (aborted)
+             return aborted;
+         try {
+-            return ok(await readFile(resolved, { encoding: "utf8", signal }));
++            if (!this.authorizeOpenedFile)
++                return ok(await readFile(resolved, { encoding: "utf8", signal }));
++            const file = await this.openCheckedFile(resolved, constants.O_RDONLY | constants.O_NONBLOCK, context);
++            try {
++                return ok(await file.readFile({ encoding: "utf8", signal }));
++            }
++            finally {
++                await file.close();
++            }
+         }
+         catch (error) {
+             return err(toFileError(error, resolved));
+@@ -934,7 +958,7 @@
+                 if (noFollow)
+                     flags |= constants.O_NOFOLLOW;
+             }
+-            file = await openFile(resolved, flags);
++            file = await this.openCheckedFile(resolved, flags, context);
+             const stats = await file.stat();
+             if (!stats.isFile()) {
+                 await file.close().catch(() => undefined);
+@@ -969,7 +993,18 @@
+             const afterMkdirAbort = abortResult(signal, resolved);
+             if (afterMkdirAbort)
+                 return afterMkdirAbort;
+-            await writeFile(resolved, content, { signal });
++            if (!this.authorizeOpenedFile) {
++                await writeFile(resolved, content, { signal });
++                return ok(undefined);
++            }
++            const file = await this.openCheckedFile(resolved, constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK, context);
++            try {
++                await file.truncate(0);
++                await file.writeFile(content, { signal });
++            }
++            finally {
++                await file.close();
++            }
+             return ok(undefined);
+         }
+         catch (error) {
