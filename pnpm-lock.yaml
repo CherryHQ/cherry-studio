@@ -2908,8 +2908,8 @@ importers:
         specifier: 1.2.3
         version: 1.2.3
       '@mermanjs/web-render':
-        specifier: 0.9.2
-        version: 0.9.2
+        specifier: 0.11.0
+        version: 0.11.0
       '@pierre/highlights':
         specifier: 0.2.0
         version: 0.2.0
@@ -5423,8 +5423,8 @@ packages:
   '@mermaid-js/parser@1.0.1':
     resolution: {integrity: sha512-opmV19kN1JsK0T6HhhokHpcVkqKpF+x2pPDKKM2ThHtZAB5F4PROopk0amuVYK5qMrIA4erzpNm8gmPNJgMDxQ==}
 
-  '@mermanjs/web-render@0.9.2':
-    resolution: {integrity: sha512-pE8Q+SaLRKmhsHgGddmJ7BrJ06MwkcmiOMQtO6qdVCzFqqBAaDJDAw+E3U8S/U8vk35QtU96cheEJ7ToyBVTJA==}
+  '@mermanjs/web-render@0.11.0':
+    resolution: {integrity: sha512-K+Q39pnCVjgg8gAeIIGO2D038PkezfD7z9jdXBYgYLWPgOzBdcIBx8zMszpCWWmB/K2mZPPZ6iO2QD+WaU1o9w==}
 
   '@microsoft/mxc-sdk@1.1.0':
     resolution: {integrity: sha512-tSOPZ14ddCiXHc4hVNQp5Yi22HSQEfXh58Z4O/tLzERi+23rfRmMrJoxVK5jZYhlll68u4eF/UlQSaXWyUMj4w==}
@@ -20215,7 +20215,7 @@ snapshots:
     dependencies:
       langium: 4.2.1
 
-  '@mermanjs/web-render@0.9.2': {}
+  '@mermanjs/web-render@0.11.0': {}
 
   '@microsoft/mxc-sdk@1.1.0':
     dependencies:
