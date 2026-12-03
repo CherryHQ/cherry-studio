@@ -18,7 +18,7 @@ import type { DbType } from './types'
  * and the backup restore pipeline (detached work.sqlite migrate-forward).
  */
 export function runMigrations(db: DbType, migrationsFolder: string) {
-  repairAgentSessionTaskOwnership(db)
+  repairAgentSessionTaskOwnership(db, migrationsFolder)
   const repairedEdges = repairLegacyAgentSessionTrees(db, migrationsFolder)
 
   // SQLite ignores foreign_keys changes inside Drizzle's transaction. Disable it first
