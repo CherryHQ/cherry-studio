@@ -776,7 +776,6 @@ export function LocalAgentDetails({
     </Tooltip>
   )
   const openEditor = () => {
-    if (archived && preset) return
     setConnection(undefined)
     clearResult()
     setEditing(true)
@@ -1172,7 +1171,7 @@ export function LocalAgentDetails({
                     size="icon"
                     className="size-7 shrink-0 rounded-lg text-foreground-tertiary hover:text-foreground"
                     aria-label={t('common.advanced_settings')}
-                    disabled={busy || (archived && !!preset)}
+                    disabled={busy}
                     onClick={openEditor}>
                     <Settings2 className="lucide-custom size-3.5 text-muted-foreground" />
                   </Button>
