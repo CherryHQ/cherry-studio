@@ -149,10 +149,12 @@ export function getBinaryIsolatedHomeEnv(): Record<string, string> {
 export function isWindowsAppsPathSegment(segment: string): boolean {
   const unquoted = segment.trim().replace(/^"(.*)"$/u, '$1')
   if (!unquoted) return false
-  return path
-    .normalize(unquoted)
+  const parts = path
+    .normalize(unquoted.replaceAll('\\', '/'))
     .split(/[/\\]+/)
-    .some((part) => part.toLowerCase() === 'windowsapps')
+    .filter(Boolean)
+    .map((part) => part.toLowerCase())
+  return parts.some((part, index) => index > 0 && part === 'windowsapps' && parts[index - 1] === 'microsoft')
 }
 
 export interface PathTiers {

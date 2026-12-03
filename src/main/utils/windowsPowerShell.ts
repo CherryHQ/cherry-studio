@@ -65,6 +65,40 @@ export function findSystemPowerShell7(options: FindSystemPowerShell7Options = {}
   return null
 }
 
+/**
+ * Resolve the PowerShell executable to launch for a child environment on Windows.
+ * Prefers non-Store `pwsh.exe` in effective child `PATH` order, then falls back to `powershell.exe`.
+ */
+export function resolveWindowsPowerShellExecutable(options: FindSystemPowerShell7Options = {}): string | null {
+  const platform = options.platform ?? process.platform
+  if (platform !== 'win32') return null
+
+  const pwsh7 = findSystemPowerShell7(options)
+  if (pwsh7) return pwsh7
+
+  const env = options.env ?? process.env
+  const existsSync = options.existsSync ?? fs.existsSync
+  const isFile = options.isFile ?? defaultIsFile
+
+  for (const dir of dedupePathSegments(collectPathSegments(env))) {
+    if (isWindowsAppsPathSegment(dir)) continue
+    const candidate = path.win32.join(dir, 'powershell.exe')
+    if (existsSync(candidate) && isFile(candidate)) {
+      return candidate
+    }
+  }
+
+  const systemRoot = readEnvCaseInsensitive(env, 'SystemRoot') ?? readEnvCaseInsensitive(env, 'windir')
+  if (systemRoot) {
+    const windowsPowerShell = path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    if (existsSync(windowsPowerShell) && isFile(windowsPowerShell)) {
+      return windowsPowerShell
+    }
+  }
+
+  return null
+}
+
 /** Directories for Cherry-managed PowerShell runtimes, inserted in the `beforeWindowsApps` PATH tier. */
 export function getManagedPowerShellDirs(): string[] {
   return []

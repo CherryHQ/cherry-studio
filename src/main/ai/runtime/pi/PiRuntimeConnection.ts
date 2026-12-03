@@ -86,7 +86,12 @@ import { buildPiMcpToolName, createPiMcpExtension, isPiToolDisabled } from './pi
 import { PiMessageMetadata, resolvePiMcpToolMetadata } from './PiMessageMetadata'
 import { buildPiAgentPrompt } from './piPrompt'
 import { loadPiSdk } from './piSdk'
-import { buildPiLoginPathPrefix, mergePiShellExecutionEnv, resolvePiShellPath } from './piShell'
+import {
+  buildPiLoginPathPrefix,
+  createPiPowerShellOperations,
+  mergePiShellExecutionEnv,
+  resolvePiShellPath
+} from './piShell'
 import { withPiShellTimeout } from './piShellTimeout'
 import { PiTurnUsage } from './PiTurnUsage'
 
@@ -312,6 +317,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
       ...(process.platform === 'win32'
         ? [
             pi.createPowerShellToolDefinition(workspacePath, {
+              operations: createPiPowerShellOperations(),
               spawnHook: (context) => ({ ...context, env: mergePiShellExecutionEnv(context.env) })
             })
           ]

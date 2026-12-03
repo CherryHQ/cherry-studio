@@ -189,10 +189,23 @@ describe('mergeBinaryExecutionEnv (Windows)', () => {
     ])
   })
 
-  it('detects WindowsApps segments across casing, quotes, and slash variants', () => {
+  it('detects Microsoft\\WindowsApps segments across casing, quotes, and slash variants without matching custom WindowsApps dirs', () => {
     expect(isWindowsAppsPathSegment('"C:/Users/Alice/AppData/Local/Microsoft/WindowsApps/"')).toBe(true)
+    expect(isWindowsAppsPathSegment('C:\\Users\\Alice\\AppData\\Local\\Microsoft\\WindowsApps\\PowerShell')).toBe(true)
+    expect(isWindowsAppsPathSegment('C:\\Tools\\WindowsApps')).toBe(false)
+    expect(isWindowsAppsPathSegment('C:\\Tools\\WindowsApps\\PowerShell')).toBe(false)
     expect(isWindowsAppsPathSegment('C:\\WINDOWS\\System32')).toBe(false)
     expect(isWindowsAppsPathSegment('')).toBe(false)
+
+    const customMerged = mergeTieredPath(
+      { Path: 'C:\\Tools\\WindowsApps;C:\\Users\\Alice\\AppData\\Local\\Microsoft\\WindowsApps' },
+      { beforeWindowsApps: ['C:\\Cherry\\powershell\\7.5.13\\x64'] }
+    )
+    expect(customMerged.Path.split(';')).toEqual([
+      'C:\\Tools\\WindowsApps',
+      'C:\\Cherry\\powershell\\7.5.13\\x64',
+      'C:\\Users\\Alice\\AppData\\Local\\Microsoft\\WindowsApps'
+    ])
   })
 
   it('does not override the uv cache for a spaced Windows profile', () => {
