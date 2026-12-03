@@ -1017,8 +1017,11 @@ describe('CodeCliService', () => {
             usesCherryExecutionEnv: false
           })
         ).toMatchObject({ success: true })
+        const envScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-2)?.[1])
         const script = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
-        expect(script).toContain('set "NO_COLOR=1" && set "NO_COLOR=" && "C:\\Tools\\agent.exe"')
+        expect(envScript).toContain('set "NO_COLOR=1"')
+        expect(script).toContain('set "NO_COLOR=" && "C:\\Tools\\agent.exe"')
+        expect(script).not.toContain('NO_COLOR=1')
 
         // Inside double-quoted set statements, &, |, ^, <, > stay literal while % is doubled; quotes use unquoted lines.
         expect(
@@ -1029,7 +1032,7 @@ describe('CodeCliService', () => {
             usesCherryExecutionEnv: false
           })
         ).toMatchObject({ success: true })
-        const specialScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1])
+        const specialScript = String(vi.mocked(fs.writeFileSync).mock.calls.at(-2)?.[1])
         expect(specialScript).toContain('set "API_URL=https://example.invalid/?a=1&b=2^3|4%%5"')
         expect(specialScript).toContain('set QUOTED=a^" ^& whoami\r\n')
       } finally {
@@ -1119,7 +1122,6 @@ describe('CodeCliService', () => {
         expect(batContent).toContain('pushd "C:\\Users\\me\\100%% proj&calc&rem demo"')
         // The executable path crosses the same boundary as the directory paths.
         expect(batContent).toContain('"C:\\Tools\\100%% cli\\claude.exe"')
-        // The temp script can embed injected credentials via the env prefix; keep it owner-only.
         expect(vi.mocked(fs.chmodSync)).toHaveBeenCalledWith(batPath, 0o600)
 
         const launch = vi.mocked(spawn).mock.calls.at(-1)
@@ -1204,6 +1206,46 @@ describe('CodeCliService', () => {
       }
     })
 
+    it('keeps Antigravity credentials out of the .bat and deletes their env file before the CLI starts', async () => {
+      vi.useFakeTimers()
+      try {
+        const fs = (await import('node:fs')).default
+        const { codeCliService } = await loadModules()
+
+        const result = await codeCliService.run({
+          mode: 'normal',
+          cliTool: CodeCli.ANTIGRAVITY_CLI,
+          providerId: 'gemini',
+          model: 'gemini-2.5-pro',
+          directory: 'C:\\Users\\me\\project'
+        })
+
+        expect(result.success).toBe(true)
+        const [[envPath, envContent, envOptions], [, batContent]] = vi
+          .mocked(fs.writeFileSync)
+          .mock.calls.slice(-2) as unknown as [[string, string, object], [string, string]]
+        expect(envPath).toMatch(/launch_[0-9a-f-]+\.cmd$/)
+        expect(envOptions).toEqual({ mode: 0o600, flag: 'wx' })
+        expect(envContent).toContain('set "GEMINI_API_KEY=antigravity-secret"')
+        expect(envContent).toContain('set "GOOGLE_GEMINI_BASE_URL=https://gemini.example.test"')
+        expect(batContent).not.toContain('antigravity-secret')
+        expect(batContent).not.toContain('gemini.example.test')
+        const lines = batContent.split('\r\n')
+        const quoted = `"${envPath}"`
+        const runIndex = lines.findIndex((line) => line.includes('--model'))
+        expect(lines.indexOf(`call ${quoted}`)).toBeGreaterThan(
+          lines.indexOf(`if not exist ${quoted} goto :env_missing`)
+        )
+        expect(lines.indexOf(`del /f /q ${quoted}`)).toBeGreaterThan(lines.indexOf(`call ${quoted}`))
+        expect(lines.indexOf(`if exist ${quoted} goto :env_undeleted`)).toBeGreaterThan(
+          lines.indexOf(`del /f /q ${quoted}`)
+        )
+        expect(runIndex).toBeGreaterThan(lines.indexOf(`if exist ${quoted} goto :env_undeleted`))
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('includes cherry.bin and appends the bundled MinGit dir to a managed launch PATH tail (#16402)', async () => {
       // Regression (PR #16402 review): the launch env must carry the bundled
       // git dir at the very tail so a terminal-launched CLI resolves a bare
@@ -1230,9 +1272,9 @@ describe('CodeCliService', () => {
         expect(spawnEnv.Path.split(';').at(-1)).toBe(gitDir)
         expect(spawnEnv.Path).toContain('C:\\Windows\\System32')
         // The bat rewrites PATH inside the terminal, so the tail must be in the
-        // env prefix too, not only in the spawn env.
-        const batContent = vi.mocked(fs.writeFileSync).mock.calls.at(-1)![1] as string
-        expect(batContent).toContain(gitDir)
+        // launch environment too, not only in the spawn env.
+        const envContent = vi.mocked(fs.writeFileSync).mock.calls.at(-2)![1] as string
+        expect(envContent).toContain(gitDir)
       } finally {
         vi.useRealTimers()
       }
