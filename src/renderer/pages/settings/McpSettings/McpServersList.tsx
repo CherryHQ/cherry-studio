@@ -1,5 +1,5 @@
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { Check, ChevronDown, Filter, Plus } from 'lucide-react'
+import { ChevronDown, Filter, Plus } from 'lucide-react'
 import type { FC } from 'react'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -9,13 +9,10 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
   EmptyState,
-  MenuItem,
-  MenuList,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   ScrollArea,
   Sortable,
   useDndReorder
@@ -24,7 +21,7 @@ import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import AddMcpServerModal from '@renderer/components/mcp/AddMcpServerModal'
 import QuickCreateMcpServerDialog from '@renderer/components/mcp/QuickCreateMcpServerDialog'
-import { SettingTitle } from '@renderer/components/SettingsPrimitives'
+import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { ipcApi } from '@renderer/ipc'
@@ -262,84 +259,82 @@ const McpServersList: FC = () => {
   }, [exporting, mcpServers, t])
 
   return (
-    <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col gap-2 overflow-hidden px-6 pt-4 pb-6">
+    <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden px-8 pt-7 pb-6">
       <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col">
-        <div className="mb-1 flex min-w-0 shrink-0 items-center justify-between gap-4 border-b border-border-subtle pb-3">
-          <div className="min-w-0">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <SettingTitle className="shrink-0">{t('settings.mcp.shortTitle')}</SettingTitle>
-              <Popover open={isFilterMenuOpen} onOpenChange={setIsFilterMenuOpen}>
-                <PopoverTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={t('settings.mcp.filter.label')}
-                    className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-accent">
-                    <Filter
-                      size={14}
-                      color={filter === 'all' ? 'var(--muted-foreground)' : undefined}
-                      className={filter === 'all' ? undefined : 'text-primary'}
-                    />
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent align="start" side="bottom" className="w-auto min-w-36 p-1">
-                  <MenuList className="gap-1">
-                    {FILTER_OPTIONS.map((option) => (
-                      <MenuItem
-                        key={option.value}
-                        label={option.label ?? t(option.labelKey!)}
-                        className="h-8 rounded-lg px-2.5 text-sm"
-                        icon={
-                          <Check className={filter === option.value ? 'size-3.5 opacity-100' : 'size-3.5 opacity-0'} />
-                        }
-                        onClick={() => {
-                          setFilter(option.value)
-                          setIsFilterMenuOpen(false)
-                        }}
-                      />
-                    ))}
-                  </MenuList>
-                </PopoverContent>
-              </Popover>
-              <CollapsibleSearchBar
-                onSearch={setSearchText}
-                value={searchText}
-                placeholder={t('settings.mcp.search.placeholder')}
-                tooltip={t('settings.mcp.search.tooltip')}
-                maxWidth={220}
-                collapsedSize={30}
-                style={{ borderRadius: 8 }}
-              />
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <EnvironmentDependencies mini />
-            <DropdownMenu open={isAddMenuOpen} onOpenChange={setIsAddMenuOpen}>
-              <DropdownMenuTrigger asChild>
-                <Button variant="default" size="sm" className="shrink-0">
-                  <Plus size={12} className="lucide-custom" />
-                  <span>{t('common.add')}</span>
-                  <ChevronDown size={12} className="text-primary-foreground" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-40">
-                <DropdownMenuItem onSelect={handleManualAdd}>{t('settings.mcp.addServer.create')}</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => handleImport('json')}>
-                  {t('settings.mcp.addServer.importFrom.json')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => handleImport('dxt')}>
-                  {t('settings.mcp.addServer.importFrom.dxt')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => handleImport('mcpb')}>
-                  {t('settings.mcp.addServer.importFrom.mcpb')}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => void handleExport()}
-                  disabled={exporting || !mcpServers.some(isExportableMcpServer)}>
-                  {t('settings.mcp.exportAsJson')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+        <SettingsPageHeader
+          title={t('settings.mcp.shortTitle')}
+          description={t('settings.mcp.subtitle')}
+          className="mb-4"
+          action={
+            <>
+              <EnvironmentDependencies mini />
+              <DropdownMenu open={isAddMenuOpen} onOpenChange={setIsAddMenuOpen}>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="default" size="sm" className="shrink-0">
+                    <Plus size={12} className="lucide-custom" />
+                    <span>{t('common.add')}</span>
+                    <ChevronDown size={12} className="text-primary-foreground" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-40">
+                  <DropdownMenuItem onSelect={handleManualAdd}>{t('settings.mcp.addServer.create')}</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => handleImport('json')}>
+                    {t('settings.mcp.addServer.importFrom.json')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => handleImport('dxt')}>
+                    {t('settings.mcp.addServer.importFrom.dxt')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => handleImport('mcpb')}>
+                    {t('settings.mcp.addServer.importFrom.mcpb')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => void handleExport()}
+                    disabled={exporting || !mcpServers.some(isExportableMcpServer)}>
+                    {t('settings.mcp.exportAsJson')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          }
+        />
+        <div className="mb-2 flex shrink-0 items-center justify-end gap-1.5 border-b border-border-subtle px-4 pb-2">
+          <DropdownMenu open={isFilterMenuOpen} onOpenChange={setIsFilterMenuOpen}>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={t('settings.mcp.filter.label')}
+                className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-accent">
+                <Filter
+                  size={14}
+                  color={filter === 'all' ? 'var(--muted-foreground)' : undefined}
+                  className={filter === 'all' ? undefined : 'text-primary'}
+                />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-36">
+              <DropdownMenuRadioGroup
+                value={filter}
+                onValueChange={(value) => {
+                  setFilter(value as McpServerFilter)
+                  setIsFilterMenuOpen(false)
+                }}>
+                {FILTER_OPTIONS.map((option) => (
+                  <DropdownMenuRadioItem key={option.value} value={option.value}>
+                    {option.label ?? t(option.labelKey!)}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <CollapsibleSearchBar
+            onSearch={setSearchText}
+            value={searchText}
+            placeholder={t('settings.mcp.search.placeholder')}
+            tooltip={t('settings.mcp.search.tooltip')}
+            maxWidth={220}
+            collapsedSize={28}
+            style={{ borderRadius: 8 }}
+          />
         </div>
         <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
