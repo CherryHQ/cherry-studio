@@ -3,8 +3,8 @@
  * Each icon supports: <Icon /> (auto light/dark), <Icon variant="light" />, <Icon variant="dark" />, <Icon.Avatar />, Icon.colorPrimary
  * Do not edit manually
  *
- * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Generated at: 2026-12-03T21:45:00.000Z
+ * Total icons: 177
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -64,6 +64,7 @@ export { FeloIcon as Felo } from './felo'
 export { FirecrawlIcon as Firecrawl } from './firecrawl'
 export { FireworksIcon as Fireworks } from './fireworks'
 export { FlowithIcon as Flowith } from './flowith'
+export { FluenceIcon as Fluence } from './fluence/fluence'
 export { GammaIcon as Gamma } from './gamma/gamma'
 export { GensparkIcon as Genspark } from './genspark'
 export { GiteeAiIcon as GiteeAi } from './gitee-ai'
