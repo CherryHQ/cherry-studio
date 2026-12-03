@@ -3826,6 +3826,7 @@
   "paintings.inference_steps": "ขั้นตอนการอนุมาน",
   "paintings.inference_steps_tip": "จำนวนขั้นตอนการอนุมาน ({{min}}-{{max}}) มากขึ้นให้คุณภาพสูงขึ้นแต่ใช้เวลานานขึ้น",
   "paintings.input_image_limit_exceeded": "รูปภาพอ้างอิงมากเกินไปสำหรับโมเดลที่เลือก ลบบางส่วนแล้วลองอีกครั้ง",
+  "paintings.iterate_as_input": "Use as input",
   "paintings.magic_prompt_option": "Magic Prompt",
   "paintings.mode.edit": "แก้ไข",
   "paintings.mode.generate": "วาด",

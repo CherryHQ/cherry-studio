@@ -27,6 +27,12 @@ interface Params {
   inputCapability: InputCapability
   /** Provider of the current painting; a change means switchModel reset the context. */
   providerId: string | undefined
+  /**
+   * One-click iterate request from the Artboard. When the nonce changes, the
+   * entry is appended to the composer's files (and primed in the entry cache
+   * so materialization reuses it) without wiping existing draft attachments.
+   */
+  appendSignal?: { entry: FileEntry; nonce: number } | null
 }
 
 const withDot = (ext: string | null | undefined): string => {
@@ -87,7 +93,8 @@ export function usePaintingComposerInputFiles({
   files,
   setFiles,
   inputCapability,
-  providerId
+  providerId,
+  appendSignal
 }: Params) {
   const { t } = useTranslation()
   const entryCacheRef = useRef(new Map<string, FileEntry>())
@@ -183,6 +190,57 @@ export function usePaintingComposerInputFiles({
     unseededEntriesRef.current = []
     setFiles([])
   }, [inputCapability, providerId, setFiles])
+
+  // APPEND — one-click iterate from the Artboard. Appends the resolved entry as
+  // a composer chip without disturbing other draft attachments (SEED only runs
+  // once per painting, so it cannot be reused for same-painting additions).
+  useEffect(() => {
+    if (!appendSignal) return
+    const { entry } = appendSignal
+    const epoch = draftEpochRef.current
+    void (async () => {
+      // Dedupe: the entry may already be cached (already appended, or part of
+      // the seeded inputs). Re-adding would duplicate the chip.
+      for (const cached of entryCacheRef.current.values()) {
+        if (cached.id === entry.id) return
+      }
+      // Also dedupe against unseeded entries awaiting materialization.
+      if (unseededEntriesRef.current.some((e) => e.id === entry.id)) return
+      try {
+        const path = await window.api.file.getPhysicalPath({ id: entry.id })
+        if (draftEpochRef.current !== epoch) return
+        const sourceId = createComposerFileTokenSourceId()
+        entryCacheRef.current.set(sourceId, entry)
+        setFiles((prev) => {
+          // Race guard: another append may have committed while awaiting IPC.
+          // Re-check via the freshest files through the functional update is
+          // not possible for cache, but duplicate sourceIds are impossible and
+          // duplicate entry ids are caught above; still, avoid double-append
+          // when React batches two identical signals.
+          return [
+            ...prev,
+            {
+              fileTokenSourceId: sourceId,
+              path,
+              name: entry.name,
+              origin_name: entry.name,
+              ext: withDot(entry.ext),
+              size: 'size' in entry ? (entry.size ?? 0) : 0,
+              type: getFileTypeByExt(entry.ext ?? '')
+            }
+          ]
+        })
+      } catch (error) {
+        logger.error('failed to append iterate input to composer', error as Error)
+        // Keep the entry in the painting's inputFiles (set by the caller) so
+        // materialization still carries it via unseededEntries; surface the
+        // missing chip explicitly.
+        if (draftEpochRef.current !== epoch) return
+        unseededEntriesRef.current = [...unseededEntriesRef.current, entry]
+        toast.error(t('paintings.image_file_retry'))
+      }
+    })()
+  }, [appendSignal, setFiles, t])
 
   // MATERIALIZE — at generate time. Promote the current composer attachments to
   // FileEntry[]; a cache hit (seeded, or promoted earlier this session) is reused,

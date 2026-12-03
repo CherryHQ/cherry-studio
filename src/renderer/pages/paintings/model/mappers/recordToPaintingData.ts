@@ -5,6 +5,7 @@ import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import type { Painting as PaintingRecord } from '@shared/data/types/painting'
 
 import { fileEntryToMetadata } from '../../utils/fileEntryAdapter'
+import { withRecalledPaintingParams } from '../paintingParamsCache'
 import type { PaintingData } from '../types/paintingData'
 
 const logger = loggerService.withContext('paintings/recordToPaintingData')
@@ -61,6 +62,10 @@ async function resolveEntries(ids: string[]): Promise<FileEntry[]> {
  * here defaults `mode` to `'generate'` so callers that select a past painting
  * land on the generate tab; the form will overwrite this when the user picks
  * a different tab.
+ *
+ * When this session already sent a generation for this id, the in-memory
+ * params snapshot (`paintingParamsCache`) is merged back so a strip re-select
+ * restores the user's size/quality instead of resetting to model defaults.
  */
 export async function recordToPaintingData(record: PaintingRecord): Promise<PaintingData> {
   const [outputEntries, inputFiles] = await Promise.all([
@@ -71,7 +76,7 @@ export async function recordToPaintingData(record: PaintingRecord): Promise<Pain
 
   const model = normalizeStoredPaintingModel(record.modelId)
 
-  return {
+  return withRecalledPaintingParams({
     id: record.id,
     providerId: record.providerId,
     mode: 'generate',
@@ -80,7 +85,7 @@ export async function recordToPaintingData(record: PaintingRecord): Promise<Pain
     inputFiles,
     persistedAt: record.createdAt,
     model
-  }
+  })
 }
 
 export function recordsToPaintingDataList(records: PaintingRecord[]): Promise<PaintingData[]> {

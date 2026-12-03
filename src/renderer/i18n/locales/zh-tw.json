@@ -3826,6 +3826,7 @@
   "paintings.inference_steps": "推理步數",
   "paintings.inference_steps_tip": "要執行的推理步數 ({{min}}-{{max}})。步數越多，品質越高但耗時越長",
   "paintings.input_image_limit_exceeded": "選取的模型參考圖片過多。請移除部分圖片後再試一次。",
+  "paintings.iterate_as_input": "用作輸入",
   "paintings.magic_prompt_option": "提示詞增強",
   "paintings.mode.edit": "編輯",
   "paintings.mode.generate": "繪圖",
