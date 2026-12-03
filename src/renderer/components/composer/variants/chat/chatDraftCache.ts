@@ -135,6 +135,11 @@ function readPersistedChatDraft(topicId: string): PersistedChatDraftEntry | null
 
 const snapshotRevisions = new WeakMap<object, string | null>()
 
+// The newest write revision issued by this renderer per topic. A queued lock callback only
+// touches the memory tier while its own write is still the newest, so an older write cannot put
+// stale text back over a newer live value or a later clear.
+const latestWriteRevision = new Map<string, string>()
+
 export interface ChatDraftOwner {
   revision: string | null
 }
@@ -171,6 +176,7 @@ function writePersistedChatDraft(
   const expected = owner?.revision ?? null
   const revision = crypto.randomUUID()
   if (owner) owner.revision = revision
+  latestWriteRevision.set(topicId, revision)
   const pendingKey = `${key}.pending`
   // A renderer-local journal survives orderly reload while the shared lock is queued.
   if (!onlyIfOwned) {
@@ -232,7 +238,7 @@ function writePersistedChatDraft(
       }
       clearPending()
       snapshotRevisions.set(draft, revision)
-      cacheService.set(key, draft, remaining)
+      if (latestWriteRevision.get(topicId) === revision) cacheService.set(key, draft, remaining)
       if (!hasChatDraftContent(draft)) {
         localStorage.removeItem(key)
         return

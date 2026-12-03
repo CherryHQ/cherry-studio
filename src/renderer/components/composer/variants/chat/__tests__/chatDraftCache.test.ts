@@ -125,6 +125,25 @@ describe('chatDraftCache', () => {
     }
   )
 
+  it('does not put an older queued write back into memory over a later clear', () => {
+    const callbacks: (() => void)[] = []
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: (_key: string, action: () => void) => {
+          callbacks.push(action)
+          return Promise.resolve()
+        }
+      }
+    })
+    const topic = 'topic-queued-write-then-clear'
+    writeChatDraftCache(topic, sampleDraft())
+    writeChatDraftCache(topic, emptyDraft())
+    vi.mocked(cacheService.set).mockClear()
+    callbacks.shift()!() // Only the older write's callback has run; the clear is still queued.
+    expect(cacheService.set).not.toHaveBeenCalled()
+  })
+
   it('does not replay the journal over a draft the memory tier still holds', () => {
     Object.defineProperty(navigator, 'locks', {
       configurable: true,
