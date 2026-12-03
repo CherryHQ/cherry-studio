@@ -354,6 +354,7 @@ export type SharedCacheSchema = {
   'feature.api_gateway.running': boolean
   'feature.api_gateway.endpoint': { host: string; port: number } | null
   'feature.remote_access.discovery_status': 'inactive' | 'starting' | 'available' | 'unavailable'
+  'feature.remote_access.relay_status': 'disabled' | 'connecting' | 'connected' | 'unavailable'
   'feature.api_gateway.lan_running': boolean
   // Main-owned, session-only local model status and download progress.
   'local_model.statuses': LocalModelStatusSnapshots
@@ -448,6 +449,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'feature.api_gateway.running': false,
   'feature.api_gateway.endpoint': null,
   'feature.remote_access.discovery_status': 'inactive',
+  'feature.remote_access.relay_status': 'disabled',
   'feature.api_gateway.lan_running': false,
   'local_model.statuses': {},
   'selection.agent_capsules.${displayId}': [],

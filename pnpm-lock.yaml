@@ -186,6 +186,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  '@cherrystudio/relay-protocol': file:vendor/remote-access/relay-protocol.tgz
   '@aiany/sqlite-vec-linux-x64': npm:sqlite-vec-linux-x64@0.1.9
   picomatch: 4.0.4
   concurrently>shell-quote: 1.12.0
@@ -332,19 +333,19 @@ importers:
         version: 1.5.0(zod@4.6.6)
       '@earendil-works/chord':
         specifier: 1.7.0
-        version: 1.7.0(esbuild@0.25.12)(react@19.3.1)(ws@8.21.3)
+        version: 1.7.0(esbuild@0.25.12)(react@19.3.1)(ws@8.23.1)
       '@earendil-works/pi-ai':
         specifier: 1.7.0
-        version: 1.7.0(patch_hash=61f4c772f2594ddd1416b724b8adb59a2078065609fda8faf634b1de8760c3d6)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.21.3)(zod@4.6.6)
+        version: 1.7.0(patch_hash=61f4c772f2594ddd1416b724b8adb59a2078065609fda8faf634b1de8760c3d6)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
       '@earendil-works/pi-codemode':
         specifier: 1.7.0
         version: 1.7.0
       '@earendil-works/pi-coding-agent':
         specifier: 1.7.0
-        version: 1.7.0(patch_hash=086be50f8961ae08f5a9a4cf6831bafe9c779ebea0261a75e583dafd28c7b0b4)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.21.3)(zod@4.6.6)
+        version: 1.7.0(patch_hash=086be50f8961ae08f5a9a4cf6831bafe9c779ebea0261a75e583dafd28c7b0b4)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
       '@earendil-works/pi-durable':
         specifier: 1.7.0
-        version: 1.7.0(patch_hash=85c4a2398af0dbf99b19ca6f898ed20b27d0b60de98aaf3e74a16ff88c127641)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(esbuild@0.25.12)(react@19.3.1)(supports-color@8.1.1)(ws@8.21.3)(zod@4.6.6)
+        version: 1.7.0(patch_hash=85c4a2398af0dbf99b19ca6f898ed20b27d0b60de98aaf3e74a16ff88c127641)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(esbuild@0.25.12)(react@19.3.1)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
       '@firecrawl/anydoc':
         specifier: 0.2.5
         version: 0.2.5
@@ -399,6 +400,9 @@ importers:
       jsdom:
         specifier: 26.1.0
         version: 26.1.0(supports-color@8.1.1)
+      node-datachannel:
+        specifier: 0.33.7
+        version: 0.33.7
       node-screenshots:
         specifier: ^0.2.8
         version: 0.2.8
@@ -443,7 +447,7 @@ importers:
         version: 3.0.2(supports-color@8.1.1)
       ws:
         specifier: ^8.21.0
-        version: 8.21.3
+        version: 8.23.1
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -651,10 +655,16 @@ importers:
         version: link:packages/file-preview
       '@cherrystudio/openai':
         specifier: 6.15.0
-        version: 6.15.0(ws@8.21.3)(zod@4.6.6)
+        version: 6.15.0(ws@8.23.1)(zod@4.6.6)
       '@cherrystudio/provider-registry':
         specifier: workspace:*
         version: link:packages/provider-registry
+      '@cherrystudio/relay-client':
+        specifier: file:vendor/remote-access/relay-client.tgz
+        version: file:vendor/remote-access/relay-client.tgz
+      '@cherrystudio/relay-protocol':
+        specifier: file:vendor/remote-access/relay-protocol.tgz
+        version: file:vendor/remote-access/relay-protocol.tgz
       '@cherrystudio/remote-protocol':
         specifier: workspace:*
         version: link:packages/remote-protocol
@@ -1062,7 +1072,7 @@ importers:
         version: 1.0.5
       '@viz-js/viz':
         specifier: ^3.14.0
-        version: 3.24.0
+        version: 3.31.0
       '@vscode/tree-sitter-wasm':
         specifier: 0.3.1
         version: 0.3.1
@@ -1296,7 +1306,7 @@ importers:
         version: 7.0.8
       ipaddr.js:
         specifier: ^2.2.0
-        version: 2.3.0
+        version: 2.5.0
       isbinaryfile:
         specifier: 5.0.7
         version: 5.0.7
@@ -1715,6 +1725,30 @@ importers:
       '@napi-rs/system-ocr-win32-x64-msvc':
         specifier: 1.2.0
         version: 1.2.0
+      '@node-datachannel/darwin-arm64':
+        specifier: 0.33.7
+        version: 0.33.7
+      '@node-datachannel/darwin-x64':
+        specifier: 0.33.7
+        version: 0.33.7
+      '@node-datachannel/linux-arm64-gnu':
+        specifier: 0.33.7
+        version: 0.33.7
+      '@node-datachannel/linux-arm64-musl':
+        specifier: 0.33.7
+        version: 0.33.7
+      '@node-datachannel/linux-x64-gnu':
+        specifier: 0.33.7
+        version: 0.33.7
+      '@node-datachannel/linux-x64-musl':
+        specifier: 0.33.7
+        version: 0.33.7
+      '@node-datachannel/win32-arm64-msvc':
+        specifier: 0.33.7
+        version: 0.33.7
+      '@node-datachannel/win32-x64-msvc':
+        specifier: 0.33.7
+        version: 0.33.7
       '@node-rs/xxhash-darwin-arm64':
         specifier: 1.7.6
         version: 1.7.6
@@ -1771,7 +1805,7 @@ importers:
     dependencies:
       zod:
         specifier: ^4.1.5
-        version: 4.4.3
+        version: 4.6.6
     devDependencies:
       '@types/node':
         specifier: ^24.10.4
@@ -2658,7 +2692,7 @@ importers:
         version: 2.8.2
       zod:
         specifier: ^4.1.5
-        version: 4.4.3
+        version: 4.6.6
     devDependencies:
       '@aiden0z/pptx-renderer':
         specifier: 1.2.2
@@ -2827,7 +2861,7 @@ importers:
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@26.1.0(supports-color@8.1.1))(msw@2.12.7(@types/node@22.20.4)(@typescript/typescript6@6.0.2))(vite@8.2.2(@types/node@22.20.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2))
       ws:
         specifier: ^8.18.3
-        version: 8.21.3
+        version: 8.23.1
 
   packages/sandbox:
     dependencies:
@@ -3952,6 +3986,14 @@ packages:
         optional: true
       zod:
         optional: true
+
+  '@cherrystudio/relay-client@file:vendor/remote-access/relay-client.tgz':
+    resolution: {integrity: sha512-H09/EoDQ6sfWi8lG98LS33S5D30F1XeYPppCmmMKXgSHd9LlwiuJ+VV0Pz0Y35q8czb4IG73vJiujH9feOadgA==, tarball: file:vendor/remote-access/relay-client.tgz}
+    version: 0.0.0
+
+  '@cherrystudio/relay-protocol@file:vendor/remote-access/relay-protocol.tgz':
+    resolution: {integrity: sha512-mAiCo22Q+25K5v4EaQnGf6+BDLqHG+XXtVxEA7CwO9vmDAuLZ9l2X7Pl8UeK/rER2MzKsm5qzEvAhQPb2mGxcw==, tarball: file:vendor/remote-access/relay-protocol.tgz}
+    version: 0.0.0
 
   '@cherrystudio/remote-protocol@0.1.0':
     resolution: {integrity: sha512-f0RA/cMJ1pY4V7YHo9WPyku93efDZBOpcAf+10bSuYD7Zty626Psq66cvtGiEU39JltKYZNRkD+cF/YEJiVHgA==}
@@ -5746,6 +5788,55 @@ packages:
 
   '@nodable/entities@3.1.0':
     resolution: {integrity: sha512-LsS/DjHr+uDM647Gru/cA8+J3a3HfhttwCKLyuoyN7yXTFCxKBtSgMQBvrW9yNPa2/zDRUNuGPaH5QUFoa4arQ==}
+
+  '@node-datachannel/android-arm64@0.33.7':
+    resolution: {integrity: sha512-Ts3cJMNIIzPh4Z3gowWsy0PUT+Xc/k33E9VuDcB011GyLl8nbi/Il15GrAAn+kRC6YmlvF/VvvWKTwXJCYVyyw==}
+    cpu: [arm64]
+    os: [android]
+
+  '@node-datachannel/darwin-arm64@0.33.7':
+    resolution: {integrity: sha512-w5Wepi1Q5315+2EZAakidBF4D1BOUdAvONU+T0YY+erTYzgf7+U7ZrN3xzr2gCS55L87zlpSk0KGegMf3ebW+w==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@node-datachannel/darwin-x64@0.33.7':
+    resolution: {integrity: sha512-FEaHzypupjro65D4aKXMse0djvSs/SR8NQhxQC0vCOR/8tG7yCUnWrY/CuPOxJCM389QpNeO9lzXtRmMElzH3g==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@node-datachannel/linux-arm64-gnu@0.33.7':
+    resolution: {integrity: sha512-yWARkZ+acB8AXcLVWhFwjwLCR34uk0lbNl/ARWEmWiNxwz8/lToAPvDpCjyQDnh/b9DI0yTybrbESyvsGBx+zg==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@node-datachannel/linux-arm64-musl@0.33.7':
+    resolution: {integrity: sha512-MHxO5ldX1x/UoZ0NKDUtpEwARt9xW7tlo6v4xr7SeIGPBub3pd9WiPHBtVE7W5swqhs+BZEDbEiD6csGk9T1SA==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@node-datachannel/linux-x64-gnu@0.33.7':
+    resolution: {integrity: sha512-hVa3lD6wDU2nShh48tu/RjmOVlLKjpcj+v/7fL8I9gKlUbUudm796KNJzM9+AB2gcPUcw6yJhwgSGAax/QeP3g==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@node-datachannel/linux-x64-musl@0.33.7':
+    resolution: {integrity: sha512-UxKeIdExVsHwi1Incklsvt0OfP8+SAiyOgtoBun5x6eubACBPoAubTM+mq3vDVE0dfyPfxTuIeQ5jxGR9ccNPw==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@node-datachannel/win32-arm64-msvc@0.33.7':
+    resolution: {integrity: sha512-nR0+vkNosz6UySuWPbfjLqMeTlY5aE7Zsoa9gIRIVTzLy9YUNcuSH0wkqoxUb4WJaQ1F2LN+JsTQQTSf85VulQ==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@node-datachannel/win32-x64-msvc@0.33.7':
+    resolution: {integrity: sha512-aGWqdG7tquq5ys+v3Spy8ZVU7YiQlb/dWJu1bfsNUQR7zzt9ApCdCp5DPebbKfNFHFB7c8kHxCApQJ6coqIBoA==}
+    cpu: [x64]
+    os: [win32]
 
   '@node-rs/xxhash-android-arm-eabi@1.7.6':
     resolution: {integrity: sha512-ptmfpFZ8SgTef58Us+0HsZ9BKhyX/gZYbhLkuzPt7qUoMqMSJK85NC7LEgzDgjUiG+S5GahEEQ9/tfh9BVvKhw==}
@@ -10157,9 +10248,6 @@ packages:
   '@viz-js/lang-dot@1.0.5':
     resolution: {integrity: sha512-HgyvqwAZZ4caRoJSv+7fj5GjysmM8+sKQcf0J3mRKAAyNowcI1BFJo4trZ/3XonG6RVmTH+EiSLgMN8OdfBYWQ==}
 
-  '@viz-js/viz@3.24.0':
-    resolution: {integrity: sha512-sTRz2cFN6PwICVC7GVlF2aYNAZ/LwF7Y1mp3B+8LXQ7otyHrzQYSzNBwJ4lctL/aS3x97ppw59z6zIW+wPs6bQ==}
-
   '@viz-js/viz@3.31.0':
     resolution: {integrity: sha512-r7zlQdRvcwvIpjHGgs+KNWHeE/P5/Dq7k8ZAKaMCbZqomxCBJV78gVuQYaHzFVca+kB0mX0fMW9UFevCOBG50A==}
 
@@ -12941,10 +13029,6 @@ packages:
     resolution: {integrity: sha512-0KI/607xoxSToH7GjN1FfSbLoU0+btTicjsQSWQlh/hZykN8KpmMf7uYwPW3R+akZ6R/w18ZlXSHBYXiYUPO3g==}
     engines: {node: '>= 0.10'}
 
-  ipaddr.js@2.3.0:
-    resolution: {integrity: sha512-Zv/pA+ciVFbCSBBjGfaKUya/CcGmUHzTydLMaTwrUUEM2DIEO3iZvueGxmacvmN50fGpGVKeTXpb2LcYQxeVdg==}
-    engines: {node: '>= 10'}
-
   ipaddr.js@2.5.0:
     resolution: {integrity: sha512-aq+t5NAc+cS6rZQQVWC2x98CPqGtKKTMDd4Gaodv0wShnItdKg/51djkGJ1hqH+Oy0ivDftCbSLCQob8zso01w==}
     engines: {node: '>= 10'}
@@ -14213,6 +14297,10 @@ packages:
 
   node-api-version@0.2.1:
     resolution: {integrity: sha512-2xP/IGGMmmSQpI1+O/k72jF/ykvZ89JeuKX3TLJAYPDVLUalrshrLHkeVcCCZqG/eEa635cr8IBYzgnDvM2O8Q==}
+
+  node-datachannel@0.33.7:
+    resolution: {integrity: sha512-rIxbsUYCAcLznFnWWSebBQzrqaMfmQk/I3to85bp9IR7hiFRpHctJhovIDWl0gJIc7wQJbpinnMWLJwKle9U9g==}
+    engines: {node: '>=18.20.0'}
 
   node-domexception@1.0.0:
     resolution: {integrity: sha512-/jKZoMpw0F8GRwl4/eLROPA3cfcXtLApP0QzLmUT/HuPCZWyB7IY9ZrMeKw2O/nFIqPQB3PVM9aYm0F312AXDQ==}
@@ -18357,6 +18445,19 @@ snapshots:
       ws: 8.21.3
       zod: 4.6.6
 
+  '@cherrystudio/openai@6.15.0(ws@8.23.1)(zod@4.6.6)':
+    optionalDependencies:
+      ws: 8.23.1
+      zod: 4.6.6
+
+  '@cherrystudio/relay-client@file:vendor/remote-access/relay-client.tgz':
+    dependencies:
+      '@cherrystudio/relay-protocol': file:vendor/remote-access/relay-protocol.tgz
+      '@libp2p/interface': 3.3.0
+      '@libp2p/utils': 7.4.1
+
+  '@cherrystudio/relay-protocol@file:vendor/remote-access/relay-protocol.tgz': {}
+
   '@cherrystudio/remote-protocol@0.1.0(zod@4.6.6)':
     dependencies:
       json-canonicalize: 3.0.1
@@ -18773,6 +18874,15 @@ snapshots:
       react: 19.3.1
       ws: 8.21.3
 
+  '@earendil-works/chord@1.7.0(esbuild@0.25.12)(react@19.3.1)(ws@8.23.1)':
+    dependencies:
+      '@earendil-works/pi-schema': 1.7.0
+      '@earendil-works/pi-telemetry': 1.7.0
+    optionalDependencies:
+      esbuild: 0.25.12
+      react: 19.3.1
+      ws: 8.23.1
+
   '@earendil-works/pi-agent-core@1.7.0(patch_hash=a1a59f3fc259d9f2b2a3b92033339d1196661a644a617d1d4442a83f95e47d1e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)':
     dependencies:
       '@earendil-works/pi-ai': 1.7.0(patch_hash=61f4c772f2594ddd1416b724b8adb59a2078065609fda8faf634b1de8760c3d6)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)
@@ -18786,9 +18896,9 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-agent-core@1.7.0(patch_hash=a1a59f3fc259d9f2b2a3b92033339d1196661a644a617d1d4442a83f95e47d1e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.21.3)(zod@4.6.6)':
+  '@earendil-works/pi-agent-core@1.7.0(patch_hash=a1a59f3fc259d9f2b2a3b92033339d1196661a644a617d1d4442a83f95e47d1e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)':
     dependencies:
-      '@earendil-works/pi-ai': 1.7.0(patch_hash=61f4c772f2594ddd1416b724b8adb59a2078065609fda8faf634b1de8760c3d6)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.21.3)(zod@4.6.6)
+      '@earendil-works/pi-ai': 1.7.0(patch_hash=61f4c772f2594ddd1416b724b8adb59a2078065609fda8faf634b1de8760c3d6)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
       '@earendil-works/pi-schema': 1.7.0
     transitivePeerDependencies:
       - '@modelcontextprotocol/sdk'
@@ -18821,7 +18931,7 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-ai@1.7.0(patch_hash=61f4c772f2594ddd1416b724b8adb59a2078065609fda8faf634b1de8760c3d6)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.21.3)(zod@4.6.6)':
+  '@earendil-works/pi-ai@1.7.0(patch_hash=61f4c772f2594ddd1416b724b8adb59a2078065609fda8faf634b1de8760c3d6)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.6)
       '@aws-sdk/client-bedrock-runtime': 3.1127.0
@@ -18832,7 +18942,7 @@ snapshots:
       '@smithy/node-http-handler': 4.12.1
       http-proxy-agent: 9.1.0(supports-color@8.1.1)
       https-proxy-agent: 9.1.0(supports-color@8.1.1)
-      openai: '@cherrystudio/openai@6.15.0(ws@8.21.3)(zod@4.6.6)'
+      openai: '@cherrystudio/openai@6.15.0(ws@8.23.1)(zod@4.6.6)'
       partial-json: 0.1.7
     transitivePeerDependencies:
       - '@modelcontextprotocol/sdk'
@@ -18880,10 +18990,10 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-coding-agent@1.7.0(patch_hash=086be50f8961ae08f5a9a4cf6831bafe9c779ebea0261a75e583dafd28c7b0b4)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.21.3)(zod@4.6.6)':
+  '@earendil-works/pi-coding-agent@1.7.0(patch_hash=086be50f8961ae08f5a9a4cf6831bafe9c779ebea0261a75e583dafd28c7b0b4)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)':
     dependencies:
-      '@earendil-works/pi-agent-core': 1.7.0(patch_hash=a1a59f3fc259d9f2b2a3b92033339d1196661a644a617d1d4442a83f95e47d1e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.21.3)(zod@4.6.6)
-      '@earendil-works/pi-ai': 1.7.0(patch_hash=61f4c772f2594ddd1416b724b8adb59a2078065609fda8faf634b1de8760c3d6)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.21.3)(zod@4.6.6)
+      '@earendil-works/pi-agent-core': 1.7.0(patch_hash=a1a59f3fc259d9f2b2a3b92033339d1196661a644a617d1d4442a83f95e47d1e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
+      '@earendil-works/pi-ai': 1.7.0(patch_hash=61f4c772f2594ddd1416b724b8adb59a2078065609fda8faf634b1de8760c3d6)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
       '@earendil-works/pi-codemode': 1.7.0
       '@earendil-works/pi-mcp': 1.7.0
       '@earendil-works/pi-tui': 1.7.0
@@ -18933,10 +19043,10 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-durable@1.7.0(patch_hash=85c4a2398af0dbf99b19ca6f898ed20b27d0b60de98aaf3e74a16ff88c127641)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(esbuild@0.25.12)(react@19.3.1)(supports-color@8.1.1)(ws@8.21.3)(zod@4.6.6)':
+  '@earendil-works/pi-durable@1.7.0(patch_hash=85c4a2398af0dbf99b19ca6f898ed20b27d0b60de98aaf3e74a16ff88c127641)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(esbuild@0.25.12)(react@19.3.1)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)':
     dependencies:
-      '@earendil-works/chord': 1.7.0(esbuild@0.25.12)(react@19.3.1)(ws@8.21.3)
-      '@earendil-works/pi-ai': 1.7.0(patch_hash=61f4c772f2594ddd1416b724b8adb59a2078065609fda8faf634b1de8760c3d6)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.21.3)(zod@4.6.6)
+      '@earendil-works/chord': 1.7.0(esbuild@0.25.12)(react@19.3.1)(ws@8.23.1)
+      '@earendil-works/pi-ai': 1.7.0(patch_hash=61f4c772f2594ddd1416b724b8adb59a2078065609fda8faf634b1de8760c3d6)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
       '@earendil-works/pi-codemode': 1.7.0
       '@earendil-works/pi-schema': 1.7.0
       '@earendil-works/pi-telemetry': 1.7.0
@@ -19474,7 +19584,7 @@ snapshots:
       google-auth-library: 10.6.2(supports-color@10.2.2)
       p-retry: 4.6.2
       protobufjs: 7.6.6
-      ws: 8.21.3
+      ws: 8.23.1
     optionalDependencies:
       '@modelcontextprotocol/sdk': 1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6)
     transitivePeerDependencies:
@@ -19487,7 +19597,7 @@ snapshots:
       google-auth-library: 10.6.2(supports-color@8.1.1)
       p-retry: 4.6.2
       protobufjs: 7.6.6
-      ws: 8.21.3
+      ws: 8.23.1
     optionalDependencies:
       '@modelcontextprotocol/sdk': 1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6)
     transitivePeerDependencies:
@@ -19975,7 +20085,7 @@ snapshots:
       lodash.pickby: 4.6.0
       protobufjs: 7.6.6
       qs: 6.15.0
-      ws: 8.21.3
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - debug
@@ -20577,6 +20687,33 @@ snapshots:
   '@noble/hashes@2.4.0': {}
 
   '@nodable/entities@3.1.0': {}
+
+  '@node-datachannel/android-arm64@0.33.7':
+    optional: true
+
+  '@node-datachannel/darwin-arm64@0.33.7':
+    optional: true
+
+  '@node-datachannel/darwin-x64@0.33.7':
+    optional: true
+
+  '@node-datachannel/linux-arm64-gnu@0.33.7':
+    optional: true
+
+  '@node-datachannel/linux-arm64-musl@0.33.7':
+    optional: true
+
+  '@node-datachannel/linux-x64-gnu@0.33.7':
+    optional: true
+
+  '@node-datachannel/linux-x64-musl@0.33.7':
+    optional: true
+
+  '@node-datachannel/win32-arm64-msvc@0.33.7':
+    optional: true
+
+  '@node-datachannel/win32-x64-msvc@0.33.7':
+    optional: true
 
   '@node-rs/xxhash-android-arm-eabi@1.7.6':
     optional: true
@@ -24824,8 +24961,6 @@ snapshots:
       '@lezer/lr': 1.4.5
       '@lezer/xml': 1.0.6
 
-  '@viz-js/viz@3.24.0': {}
-
   '@viz-js/viz@3.31.0': {}
 
   '@vscode/tree-sitter-wasm@0.3.1': {}
@@ -24856,7 +24991,7 @@ snapshots:
     dependencies:
       axios: 1.20.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
       eventemitter3: 5.0.4
-      ws: 8.21.3
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - debug
@@ -26264,7 +26399,7 @@ snapshots:
     dependencies:
       axios: 1.20.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
       debug: 4.4.3(supports-color@8.1.1)
-      ws: 8.21.3
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -28094,8 +28229,6 @@ snapshots:
 
   ipaddr.js@1.9.1: {}
 
-  ipaddr.js@2.3.0: {}
-
   ipaddr.js@2.5.0: {}
 
   is-alphabetical@1.0.4: {}
@@ -28304,7 +28437,7 @@ snapshots:
       whatwg-encoding: 3.1.1
       whatwg-mimetype: 4.0.0
       whatwg-url: 14.2.0
-      ws: 8.21.3
+      ws: 8.23.1
       xml-name-validator: 5.0.0
     transitivePeerDependencies:
       - bufferutil
@@ -28332,7 +28465,7 @@ snapshots:
       whatwg-encoding: 3.1.1
       whatwg-mimetype: 4.0.0
       whatwg-url: 14.2.0
-      ws: 8.21.3
+      ws: 8.23.1
       xml-name-validator: 5.0.0
     transitivePeerDependencies:
       - bufferutil
@@ -29668,6 +29801,20 @@ snapshots:
   node-api-version@0.2.1:
     dependencies:
       semver: 7.7.1
+
+  node-datachannel@0.33.7:
+    dependencies:
+      detect-libc: 2.1.2
+    optionalDependencies:
+      '@node-datachannel/android-arm64': 0.33.7
+      '@node-datachannel/darwin-arm64': 0.33.7
+      '@node-datachannel/darwin-x64': 0.33.7
+      '@node-datachannel/linux-arm64-gnu': 0.33.7
+      '@node-datachannel/linux-arm64-musl': 0.33.7
+      '@node-datachannel/linux-x64-gnu': 0.33.7
+      '@node-datachannel/linux-x64-musl': 0.33.7
+      '@node-datachannel/win32-arm64-msvc': 0.33.7
+      '@node-datachannel/win32-x64-msvc': 0.33.7
 
   node-domexception@1.0.0: {}
 

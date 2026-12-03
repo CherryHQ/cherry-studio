@@ -1,15 +1,26 @@
+import { randomUUID } from 'node:crypto'
+
 import { powerMonitor } from 'electron'
 
 import { application } from '@application'
-import { isUploadChunk } from '@cherrystudio/remote-protocol'
-import { remoteLimits, type RemoteCapability } from '@cherrystudio/remote-protocol'
+import {
+  isUploadChunk,
+  p2pMethods,
+  relayOriginSchema,
+  remoteLimits,
+  type RelayEndpoint,
+  type RemoteAuthorization,
+  type RemoteCapability
+} from '@cherrystudio/remote-protocol'
 import {
   acceptSecureChannel,
   type ChannelOptions,
   deviceIdentityId,
+  RemoteRpcError,
   type RemoteSocket,
   RemoteSocketStream
 } from '@cherrystudio/remote-transport'
+import { p2pBudgetMs, p2pStun, P2pSignalError, type P2pNegotiation } from '@cherrystudio/remote-transport/p2p'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { remoteCommandService } from '@data/services/RemoteCommandService'
 import { loggerService } from '@logger'
@@ -17,12 +28,43 @@ import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhas
 
 import { RemoteAgentHub } from './agentJournal'
 import { loadDesktopIdentity } from './deviceIdentity'
+import { answerP2p } from './p2pConnection'
+import { maintainRelayConnection } from './relayConnection'
+import { deriveRelayHostKey } from './relayHostKey'
 import { RemoteAdvertisement } from './RemoteAdvertisement'
 import { RemoteConnection } from './RemoteConnection'
 import { RemotePairing } from './RemotePairing'
-import { RemoteTokens } from './RemoteTokens'
+import { RemoteTokens, sameAuthorization } from './RemoteTokens'
+
+type P2pUpgrade = {
+  association: string
+  parent: MessageStream
+  deviceId: string
+  peerIdentity: string
+  authorization: RemoteAuthorization
+  controller: AbortController
+  timer: ReturnType<typeof setTimeout>
+  negotiation?: P2pNegotiation
+  exchanging: boolean
+  exchanges: number
+  phase: 'preparing' | 'committing' | 'committed'
+}
+
+const stun = process.env.CHERRY_REMOTE_P2P_STUN ?? p2pStun
+const p2pEnabled = /^stuns?:[^/\s]+$/.test(stun)
+const negotiationMethods = new Set([
+  'connection.hello',
+  'connection.authenticate',
+  'connection.ping',
+  'connection.refresh'
+])
 
 type ConnectionEntry = {
+  ingress: 'direct' | 'relay' | 'p2p'
+  upgrade?: P2pUpgrade
+  p2pAllowed: boolean
+  socket?: RemoteSocket
+  onClose: () => void
   address: string
   openedAt: number
   lastReceivedAt: number
@@ -32,6 +74,7 @@ type ConnectionEntry = {
 }
 
 const logger = loggerService.withContext('RemoteAccessService')
+type MessageStream = Parameters<typeof acceptSecureChannel>[0]
 const transportLog: ChannelOptions['logger'] = {
   forComponent: () =>
     Object.assign(() => {}, {
@@ -54,6 +97,9 @@ const transportLog: ChannelOptions['logger'] = {
 ])
 export class RemoteAccessService extends BaseService {
   private identity?: Promise<Uint8Array>
+  private relayController?: AbortController
+  private relayEndpoint: RelayEndpoint | null = null
+  private relayReady = false
   private readonly advertisement = new RemoteAdvertisement((status) => {
     application.get('CacheService').setShared('feature.remote_access.discovery_status', status)
   })
@@ -62,7 +108,7 @@ export class RemoteAccessService extends BaseService {
   private readonly pairing = new RemotePairing()
   private readonly tokens = new RemoteTokens()
   private readonly hub = new RemoteAgentHub()
-  private readonly connections = new Map<RemoteSocket, ConnectionEntry>()
+  private readonly connections = new Map<MessageStream, ConnectionEntry>()
   private advertisementRefresh?: Disposable
   private sweepTimer?: Disposable
 
@@ -72,24 +118,35 @@ export class RemoteAccessService extends BaseService {
   }
 
   protected async onInit(): Promise<void> {
+    const preferences = application.get('PreferenceService')
+    this.registerDisposable(
+      preferences.subscribeChange('feature.remote_access.relay_enabled', () => this.refreshRelay())
+    )
+    this.registerDisposable(
+      preferences.subscribeChange('feature.remote_access.relay_origin', () => this.refreshRelay())
+    )
+    this.refreshRelay()
     remoteCommandService.interruptPending()
     this.registerDisposable(agentSessionService.onSessionUpdated(({ sessionId }) => this.hub.publishSession(sessionId)))
     powerMonitor.on('resume', this.refreshAdvertisement)
     this.registerDisposable(() => powerMonitor.removeListener('resume', this.refreshAdvertisement))
     this.registerDisposable(() => {
+      this.relayController?.abort()
       this.updateDirectEndpoint(undefined)
       this.pairing.clear()
       this.tokens.clear()
       this.hub.dispose()
-      for (const [socket, entry] of this.connections) {
-        if (this.release(socket, entry)) socket.close(1001, 'Service stopping')
+      for (const [stream, entry] of this.connections) {
+        this.terminate(stream, entry, 1001, 'Service stopping')
       }
       this.advertisementRefresh = this.sweepTimer = undefined
     })
   }
 
   protected onStop(): void {
+    this.relayController?.abort()
     this.closeIngress()
+    for (const [stream, entry] of this.connections) this.terminate(stream, entry, 1001, 'Service stopping')
   }
 
   /** Gateway pushes its actual listener; temporary local API leases never enable discovery. */
@@ -124,8 +181,62 @@ export class RemoteAccessService extends BaseService {
 
   async getConnectionEndpoints() {
     const desktopIdentity = deviceIdentityId(await this.getIdentity())
-    const { endpoints } = await application.get('ApiGatewayService').getRemoteEndpoint()
-    return { desktopIdentity, endpoints }
+    const endpoints = this.endpoint ? (await application.get('ApiGatewayService').getRemoteEndpoint()).endpoints : []
+    return { desktopIdentity, endpoints, relay: this.relayEndpoint }
+  }
+
+  getRelayEndpoint(): RelayEndpoint | null {
+    return this.relayReady ? this.relayEndpoint : null
+  }
+
+  private refreshRelay(): void {
+    this.relayController?.abort()
+    for (const [stream, entry] of this.connections) {
+      if (entry.ingress === 'p2p') this.terminate(stream, entry, 1001, 'Relay configuration changed')
+    }
+    this.relayEndpoint = null
+    this.relayReady = false
+    const controller = new AbortController()
+    this.relayController = controller
+    const preferences = application.get('PreferenceService')
+    const publish = (status: 'disabled' | 'connecting' | 'connected' | 'unavailable') => {
+      if (controller.signal.aborted) return
+      this.relayReady = status === 'connected'
+      application.get('CacheService').setShared('feature.remote_access.relay_status', status)
+    }
+    if (!preferences.get('feature.remote_access.relay_enabled')) {
+      publish('disabled')
+      return
+    }
+    const origin = relayOriginSchema.safeParse(preferences.get('feature.remote_access.relay_origin'))
+    if (!origin.success) {
+      publish('unavailable')
+      return
+    }
+    publish('connecting')
+    void this.getIdentity()
+      .then(async (identity) => {
+        if (controller.signal.aborted) return
+        await maintainRelayConnection({
+          origin: origin.data,
+          hostKey: deriveRelayHostKey(identity, origin.data),
+          signal: controller.signal,
+          log: transportLog.forComponent('relay'),
+          onStatus: (status, endpoint) => {
+            if (controller.signal.aborted) return
+            this.relayEndpoint = endpoint
+            publish(status)
+          },
+          onStream: (stream) => {
+            if (controller.signal.aborted) stream.abort(new Error('Relay disabled'))
+            else this.acceptStream(stream, 'relay', origin.data)
+          }
+        })
+      })
+      .catch(() => {
+        publish('unavailable')
+        logger.warn('Relay identity or connection unavailable')
+      })
   }
 
   async createInvitation() {
@@ -152,13 +263,39 @@ export class RemoteAccessService extends BaseService {
       socket.close(1008, 'Remote access is disabled')
       return
     }
-    const sameAddress = [...this.connections.values()].filter((value) => value.address === address).length
+    const sameAddress = [...this.connections.values()].filter(
+      (value) => value.ingress === 'direct' && value.address === address
+    ).length
     if (this.connections.size >= 32 || sameAddress >= 4) {
       socket.close(1013, 'Too many remote connections')
       return
     }
     socket.binaryType = 'arraybuffer'
-    const entry = {
+    this.acceptStream(
+      new RemoteSocketStream(socket, transportLog.forComponent('remote'), 'inbound'),
+      'direct',
+      address,
+      socket
+    )
+  }
+
+  private acceptStream(
+    stream: MessageStream,
+    ingress: ConnectionEntry['ingress'],
+    address: string,
+    socket?: RemoteSocket,
+    upgrade?: P2pUpgrade
+  ): void {
+    if (this.connections.size >= 32) {
+      stream.abort(new Error('Too many remote connections'))
+      return
+    }
+    const entry: ConnectionEntry = {
+      ingress,
+      upgrade,
+      p2pAllowed: ingress === 'relay' && p2pEnabled,
+      socket,
+      onClose: () => this.release(stream, entry),
       address,
       openedAt: Date.now(),
       lastReceivedAt: performance.now(),
@@ -166,36 +303,70 @@ export class RemoteAccessService extends BaseService {
         // Every frame proves the encrypted peer is alive, even while decoding or sending blocks.
         entry.lastReceivedAt = performance.now()
       },
-      abort: new AbortController(),
-      remote: undefined as RemoteConnection | undefined
+      abort: new AbortController()
     }
-    this.connections.set(socket, entry)
+    this.connections.set(stream, entry)
     this.ensureSweep()
-    socket.addEventListener('message', entry.onMessage)
-    socket.addEventListener('close', () => this.release(socket, entry))
-    void this.run(socket, entry).catch((error: unknown) => {
-      if (entry.abort.signal.aborted && error === entry.abort.signal.reason) return
+    if (socket) {
+      socket.addEventListener('message', entry.onMessage)
+      socket.addEventListener('close', entry.onClose)
+    } else {
+      stream.addEventListener('message', entry.onMessage)
+      stream.addEventListener('close', entry.onClose)
+    }
+    void this.run(stream, entry).catch((error: unknown) => {
+      if (entry.abort.signal.aborted) return
+      if (
+        ingress === 'p2p' &&
+        upgrade?.phase === 'preparing' &&
+        (error instanceof P2pSignalError ||
+          (error instanceof Error &&
+            (error.name === 'UnexpectedPeerError' || error.name === 'InvalidCryptoExchangeError')))
+      ) {
+        const parent = this.connections.get(upgrade.parent)
+        if (parent) this.terminate(upgrade.parent, parent, 1008, 'P2P protocol violation')
+      }
       logger.warn('Remote session ended with an error', { address, error: (error as Error).message })
-      if (this.release(socket, entry)) socket.close(1011, 'Remote session failed')
+      this.terminate(stream, entry, 1011, 'Remote session failed')
     })
   }
 
-  /** The LAN listener is going away: pending invitations and live sessions go with it. */
+  /** The LAN listener is going away; other ingress lifetimes remain independent. */
   closeIngress(): void {
     this.updateDirectEndpoint(undefined)
-    this.pairing.clear()
-    for (const [socket, entry] of this.connections) {
-      if (this.release(socket, entry)) socket.close(1001, 'Gateway stopping')
+    if (!this.relayEndpoint) this.pairing.clear()
+    for (const [stream, entry] of this.connections) {
+      if (entry.ingress === 'direct') this.terminate(stream, entry, 1001, 'Gateway stopping')
     }
   }
 
-  private release(socket: RemoteSocket, entry: ConnectionEntry): boolean {
-    if (this.connections.get(socket) !== entry) return false
-    this.connections.delete(socket)
-    socket.removeEventListener('message', entry.onMessage)
+  private release(stream: MessageStream, entry: ConnectionEntry): boolean {
+    if (this.connections.get(stream) !== entry) return false
+    this.connections.delete(stream)
+    if (entry.socket) {
+      entry.socket.removeEventListener('message', entry.onMessage)
+      entry.socket.removeEventListener('close', entry.onClose)
+    } else {
+      stream.removeEventListener('message', entry.onMessage)
+      stream.removeEventListener('close', entry.onClose)
+    }
     entry.abort.abort()
     entry.remote?.dispose()
+    const upgrade = entry.upgrade
+    if (upgrade && upgrade.phase !== 'committed') {
+      upgrade.controller.abort()
+      if (entry.ingress === 'p2p' && upgrade.phase === 'committing') {
+        const parent = this.connections.get(upgrade.parent)
+        if (parent) this.terminate(upgrade.parent, parent, 1008, 'P2P commit interrupted')
+      }
+    }
     return true
+  }
+
+  private terminate(stream: MessageStream, entry: ConnectionEntry, code: number, reason: string): void {
+    if (!this.release(stream, entry)) return
+    if (entry.socket) entry.socket.close(code, reason)
+    else stream.abort(new Error(reason))
   }
 
   private ensureSweep(): void {
@@ -205,20 +376,20 @@ export class RemoteAccessService extends BaseService {
   private sweep(): void {
     this.tokens.sweep()
     this.hub.sweep()
-    for (const [socket, entry] of this.connections) {
+    for (const [stream, entry] of this.connections) {
       try {
         entry.remote?.sweep()
         if (entry.remote?.isAuthenticated()) {
           const silence = performance.now() - entry.lastReceivedAt
-          if (silence >= remoteLimits.idleMs && this.release(socket, entry)) {
+          if (silence >= remoteLimits.idleMs) {
             logger.warn('Remote peer idle timeout', { address: entry.address, silenceMs: silence })
-            socket.close(4000, 'Remote peer idle timeout')
+            this.terminate(stream, entry, 4000, 'Remote peer idle timeout')
           }
         } else if (Date.now() - entry.openedAt > remoteLimits.invitationMs) {
           throw new Error('Pairing timeout')
         }
       } catch {
-        if (this.release(socket, entry)) socket.close(1008, 'Remote session expired')
+        this.terminate(stream, entry, 1008, 'Remote session expired')
       }
     }
     this.stopSweepWhenIdle()
@@ -240,15 +411,129 @@ export class RemoteAccessService extends BaseService {
     return this.identity
   }
 
-  private async run(socket: RemoteSocket, entry: ConnectionEntry): Promise<void> {
-    const stream = new RemoteSocketStream(socket, transportLog.forComponent('remote'), 'inbound')
+  private registerP2pParent(stream: MessageStream, entry: ConnectionEntry, remote: RemoteConnection): void {
+    remote.rpc.addMethod('p2p.offer', p2pMethods['p2p.offer'], async ({ sdp }) => {
+      const { deviceId, authorization } = remote.requireAuthentication()
+      if (!entry.p2pAllowed || entry.upgrade || entry.abort.signal.aborted)
+        throw new RemoteRpcError('INVALID_CONNECTION_STATE', 'P2P negotiation unavailable on this session')
+      if (
+        [...this.connections.values()].filter(
+          (value) =>
+            value.ingress === 'relay' &&
+            value.upgrade?.phase === 'preparing' &&
+            !value.upgrade.controller.signal.aborted
+        ).length >= 4
+      )
+        throw new RemoteRpcError('RESOURCE_EXHAUSTED', 'P2P negotiation capacity reached')
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), p2pBudgetMs)
+      timer.unref()
+      controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
+      const upgrade: P2pUpgrade = {
+        association: randomUUID(),
+        parent: stream,
+        deviceId,
+        peerIdentity: remote.channel.remoteIdentity,
+        authorization,
+        controller,
+        timer,
+        exchanging: false,
+        exchanges: 0,
+        phase: 'preparing'
+      }
+      entry.upgrade = upgrade
+      try {
+        const { answer, negotiation } = await answerP2p(
+          sdp,
+          stun,
+          transportLog,
+          controller.signal,
+          (candidate) => {
+            if (controller.signal.aborted) {
+              candidate.abort(new Error('P2P negotiation ended'))
+              return
+            }
+            this.acceptStream(candidate, 'p2p', entry.address, undefined, upgrade)
+          },
+          (error) => {
+            if (error instanceof P2pSignalError) this.terminate(stream, entry, 1008, 'P2P protocol violation')
+            else controller.abort()
+          }
+        )
+        remote.requireAuthentication()
+        upgrade.negotiation = negotiation
+        return { association: upgrade.association, sdp: answer }
+      } catch (error) {
+        controller.abort()
+        if (error instanceof P2pSignalError) this.terminate(stream, entry, 1008, 'P2P protocol violation')
+        if (error instanceof RemoteRpcError) throw error
+        throw new RemoteRpcError('TARGET_UNAVAILABLE', 'P2P negotiation unavailable')
+      }
+    })
+    remote.rpc.addMethod('p2p.exchange', p2pMethods['p2p.exchange'], async ({ association, candidates }) => {
+      remote.requireAuthentication()
+      const upgrade = entry.upgrade
+      if (!upgrade || upgrade.association !== association || upgrade.exchanging || ++upgrade.exchanges > 32) {
+        this.terminate(stream, entry, 1008, 'P2P association invalid')
+        throw new RemoteRpcError('INVALID_CONNECTION_STATE', 'P2P association invalid')
+      }
+      if (!upgrade.negotiation || upgrade.controller.signal.aborted)
+        throw new RemoteRpcError('TARGET_UNAVAILABLE', 'P2P negotiation ended')
+      upgrade.exchanging = true
+      try {
+        await upgrade.negotiation.addCandidates(candidates)
+        return { candidates: upgrade.negotiation.takeCandidates() }
+      } catch {
+        this.terminate(stream, entry, 1008, 'P2P candidate rejected')
+        throw new RemoteRpcError('INVALID_CONNECTION_STATE', 'P2P candidate rejected')
+      } finally {
+        upgrade.exchanging = false
+      }
+    })
+  }
+
+  private registerP2pCandidate(upgrade: P2pUpgrade, remote: RemoteConnection): void {
+    remote.rpc.addMethod('p2p.commit', p2pMethods['p2p.commit'], ({ association }) => {
+      const parent = this.connections.get(upgrade.parent)
+      try {
+        const parentAuthorization = parent?.remote?.requireAuthentication()
+        const candidate = remote.requireAuthentication()
+        if (
+          upgrade.association !== association ||
+          upgrade.phase !== 'preparing' ||
+          upgrade.exchanging ||
+          upgrade.controller.signal.aborted ||
+          !parentAuthorization ||
+          parentAuthorization.deviceId !== upgrade.deviceId ||
+          candidate.deviceId !== upgrade.deviceId ||
+          !sameAuthorization(upgrade.authorization, parentAuthorization.authorization) ||
+          !sameAuthorization(upgrade.authorization, candidate.authorization)
+        )
+          throw new RemoteRpcError('INVALID_CONNECTION_STATE', 'P2P commit rejected')
+        upgrade.phase = 'committing'
+        return { association }
+      } catch (error) {
+        if (parent) this.terminate(upgrade.parent, parent, 1008, 'P2P commit rejected')
+        throw error
+      }
+    })
+  }
+
+  private async run(stream: MessageStream, entry: ConnectionEntry): Promise<void> {
+    const candidate = entry.ingress === 'p2p' ? entry.upgrade! : undefined
+    const signal = AbortSignal.any([entry.abort.signal, candidate?.controller.signal ?? AbortSignal.timeout(10_000)])
     const channel = await acceptSecureChannel(stream, {
       identity: await this.getIdentity(),
       logger: transportLog,
       protocolVersions: [1],
-      signal: AbortSignal.any([entry.abort.signal, AbortSignal.timeout(10_000)])
+      signal
     })
-    if (entry.abort.signal.aborted) return
+    signal.throwIfAborted()
+    if (candidate && channel.remoteIdentity !== candidate.peerIdentity) {
+      const parent = this.connections.get(candidate.parent)
+      if (parent) this.terminate(candidate.parent, parent, 1008, 'P2P identity mismatch')
+      throw new Error('P2P identity mismatch')
+    }
     const write = channel.write.bind(channel)
     channel.write = (value, signal) => (entry.abort.signal.aborted ? Promise.resolve() : write(value, signal))
     const remote = new RemoteConnection(
@@ -257,8 +542,11 @@ export class RemoteAccessService extends BaseService {
       this.tokens,
       () => application.get('IpcApiService').broadcast('api_gateway.remote.pairing_changed', undefined),
       this.hub,
-      () => this.getConnectionEndpoints()
+      () => this.getConnectionEndpoints(),
+      entry.p2pAllowed
     )
+    if (entry.p2pAllowed) this.registerP2pParent(stream, entry, remote)
+    if (candidate) this.registerP2pCandidate(candidate, remote)
     entry.remote = remote
     let windowStart = Date.now()
     let count = 0
@@ -266,9 +554,36 @@ export class RemoteAccessService extends BaseService {
     while (!entry.abort.signal.aborted) {
       const input = await channel.read(entry.abort.signal)
       if (entry.abort.signal.aborted) return
+      const method = input && typeof input === 'object' && 'method' in input ? input.method : undefined
+      const methodName = typeof method === 'string' ? method : ''
+      if (candidate && candidate.phase !== 'committed') {
+        if (methodName === 'p2p.commit') {
+          const response = await remote.rpc.receive(input, undefined)
+          if (response === null || Array.isArray(response) || !('result' in response))
+            throw new P2pSignalError('P2P commit rejected')
+          await remote.send(response)
+          candidate.controller.signal.throwIfAborted()
+          candidate.phase = 'committed'
+          clearTimeout(candidate.timer)
+          logger.info('Remote P2P connection committed')
+        } else {
+          if (!negotiationMethods.has(methodName)) throw new P2pSignalError('Business traffic before P2P commit')
+          const response = await remote.rpc.receive(input, undefined)
+          if (response !== null) await remote.send(response)
+        }
+        continue
+      }
+      if (entry.ingress === 'relay') {
+        const upgrade = entry.upgrade
+        if (upgrade && upgrade.phase !== 'preparing') continue
+        if (!negotiationMethods.has(methodName) && methodName !== 'p2p.offer' && methodName !== 'p2p.exchange') {
+          entry.p2pAllowed = false
+          upgrade?.controller.abort()
+        }
+      }
       if (isUploadChunk(input)) {
         void remote.receiveUpload(input).catch(() => {
-          if (this.release(socket, entry)) socket.close(1011, 'Remote upload failed')
+          this.terminate(stream, entry, 1011, 'Remote upload failed')
         })
         continue
       }
@@ -288,7 +603,7 @@ export class RemoteAccessService extends BaseService {
         })
         if (refusal)
           await remote.send(refusal).catch(() => {
-            if (this.release(socket, entry)) socket.close(1011, 'Remote request failed')
+            this.terminate(stream, entry, 1011, 'Remote request failed')
           })
         continue
       }
@@ -299,7 +614,7 @@ export class RemoteAccessService extends BaseService {
           if (response !== null) await remote.send(response)
         })
         .catch(() => {
-          if (this.release(socket, entry)) socket.close(1011, 'Remote request failed')
+          this.terminate(stream, entry, 1011, 'Remote request failed')
         })
     }
   }

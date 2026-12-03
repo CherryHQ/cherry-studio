@@ -1,8 +1,10 @@
 # Remote access
 
-Direct remote access over the API Gateway's existing HTTP listener, using reachable LAN,
-company or VPN addresses. The lifecycle
-service owns encrypted WebSocket connections, pairing invitations and delivery.
+Remote access uses the API Gateway's direct listener or an outbound Relay connection.
+`RemoteAccessService` owns both ingress lifetimes, one Noise identity, pairing and delivery.
+Turning off LAN closes only direct streams; disabling Relay or changing its origin cancels
+its listener, pending attaches and active Relay streams. A lost listener alone preserves
+already admitted data streams.
 Agent and configuration capabilities share identity and transport, and are approved
 together during pairing. Each capability has an independent authorization grant.
 
@@ -29,6 +31,7 @@ listener flushes pending text while the session still exists.
 | File | Owns |
 |---|---|
 | `RemoteAccessService.ts` | Accepts sockets from the gateway's `/v1/remote/connect` ws route, identity, sweep, connection registry |
+| `relayConnection.ts` / `relayHostKey.ts` | Outbound listen/offer/attach, bounded reconnect and a host key derived per canonical origin |
 | `RemoteAdvertisement.ts` | Publishes the actual Gateway port and public identity while LAN access is enabled; refreshes interface changes and withdraws on shutdown |
 | `RemoteConnection.ts` | Per-connection RPC: hello/authenticate/refresh/ping, pairing, configuration export |
 | `RemotePairing.ts` / `RemoteTokens.ts` / `deviceIdentity.ts` | Invitation + claim state, access tokens, Ed25519 identity file |
@@ -65,7 +68,11 @@ stored unencrypted with mode `0600`. An existing identity is never regenerated: 
 key store disappears is an error, since replacing it would unpair every device.
 
 SQLite writes stay in their owning data services. Agent execution stays in the
-existing stream manager and runtime. No relay service is provided here.
+existing stream manager and runtime. The Relay runtime remains a separate service with no account database dependency.
+Relay settings default off. Main derives the registration host key with HKDF-SHA256 from
+the existing desktop identity and the canonical Relay origin. Invitations include the
+public Relay origin and targetId in QR v4. The App pins the Noise identity and obtains
+grants through desktop approval.
 
 Task reads use `AgentTaskService` for visibility, status, execution facts and saved
 result ownership. The adapter owns only wire projection, cursors and content references;
