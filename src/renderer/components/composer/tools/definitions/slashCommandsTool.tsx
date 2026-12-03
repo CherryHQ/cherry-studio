@@ -119,6 +119,10 @@ const ANTIGRAVITY_COMMAND_PRESENTATION: Record<string, { title: string; descript
   }
 }
 
+export function getBuiltinSlashCommandDescriptionKey(command: string): string | undefined {
+  return SLASH_COMMAND_DESCRIPTION_KEYS[command]
+}
+
 /**
  * Helper function to insert slash command through the composer adapter.
  * @param command - The command to insert (e.g., "/clear")
@@ -190,7 +194,9 @@ const slashCommandsTool = defineTool({
           const completionOnly = localPlanMode && cmd.builtin !== false && cmd.command === '/plan'
           const descriptionKey =
             presentation?.description ??
-            (isBuiltin && session?.agentType !== 'local' ? SLASH_COMMAND_DESCRIPTION_KEYS[cmd.command] : undefined)
+            (isBuiltin && session?.agentType !== 'local'
+              ? getBuiltinSlashCommandDescriptionKey(cmd.command)
+              : undefined)
           const name = cmd.command.replace(/^\//, '')
           const skillToken = cmd.skill ? createComposerSkillCommandToken(cmd.command, cmd.description) : undefined
           const label =

@@ -34,6 +34,7 @@ import { Button, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
 import type {
+  QuickPanelContextType,
   QuickPanelInputAdapter,
   QuickPanelInputEvent,
   QuickPanelListItem,
@@ -157,6 +158,28 @@ type SlashCompletion = {
   items: (Pick<SlashCommand, 'description' | 'skill'> & { value: string })[]
 }
 
+function isExactCommandCompletionPanel(
+  qp: Pick<QuickPanelContextType, 'isVisible' | 'symbol' | 'list' | 'triggerInfo'>,
+  commands: readonly SlashCompletionCommand[] = []
+) {
+  const command = qp.triggerInfo?.originalText
+  return (
+    !!command &&
+    qp.isVisible &&
+    qp.symbol === COMMAND_COMPLETION_PANEL &&
+    qp.list?.length === 1 &&
+    qp.list[0]?.id === command &&
+    !findAgentSlashCommand(commands, command.slice(1), ({ command }) => command.slice(1))?.skill
+  )
+}
+
+function shouldDispatchToExactCommandPanel(event: KeyboardEvent) {
+  return (
+    event.key === 'Escape' ||
+    (event.key === 'Tab' && !event.isComposing && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey)
+  )
+}
+
 function getSlashCompletion(
   commands: readonly SlashCompletionCommand[],
   query: string,
@@ -183,7 +206,7 @@ function getSlashCompletion(
     }
   }
 
-  if (exact && !exact.skill) return { offset: 0, items: [] }
+  if (exact && !exact.skill && exact.command !== commandName) return { offset: 0, items: [] }
   const candidates = exact
     ? [exact]
     : commands.filter(
@@ -1538,7 +1561,10 @@ export default function ComposerSurfaceRuntime({
             }
 
             const nextNode = editor.state.doc.resolve(range.to).nodeAfter
-            const suffix = nextNode?.isText ? (nextNode.text?.match(/^\S+/)?.[0] ?? '') : ''
+            const nextText = nextNode?.isText ? (nextNode.text ?? '') : ''
+            const suffix = nextText.match(/^\S+/)?.[0] ?? ''
+            const isExactCommand = completion.items.length === 1 && completion.items[0].value === triggerText
+            const appendSpace = isExactCommand && !/^\s/.test(nextText.slice(suffix.length))
             const launchers = new Map(getToolLaunchers?.().map((launcher) => [launcher.id, launcher]))
             quickPanel.open({
               title: t('chat.input.slash_commands.title'),
@@ -1552,7 +1578,7 @@ export default function ComposerSurfaceRuntime({
                   icon: token ? <ToolCase size={16} /> : (launcher?.icon ?? <Command size={16} />),
                   action: () => {
                     if (!editor.state.selection.empty || editor.state.selection.from !== range.to) return
-                    const separator = token && nextNode?.text?.[suffix.length] === ' ' ? 1 : 0
+                    const separator = token && nextText[suffix.length] === ' ' ? 1 : 0
                     editor
                       .chain()
                       .focus()
@@ -1561,7 +1587,7 @@ export default function ComposerSurfaceRuntime({
                         { from: range.from + completion.offset, to: range.to + suffix.length + separator },
                         token
                           ? [createComposerTokenContent(token), { type: 'text', text: ' ' }]
-                          : [{ type: 'text', text: value }]
+                          : [{ type: 'text', text: appendSpace ? `${value} ` : value }]
                       )
                       .run()
                   }
@@ -1586,7 +1612,13 @@ export default function ComposerSurfaceRuntime({
         },
         onKeyDown: ({ event }) => {
           if (!suggestionPanelActiveRef.current) return false
-          return rootSuggestionStateRef.current.quickPanel.dispatchKeyDown(event) ?? false
+          const { quickPanel, agentSlashCommands } = rootSuggestionStateRef.current
+          if (
+            isExactCommandCompletionPanel(quickPanel, agentSlashCommands) &&
+            !shouldDispatchToExactCommandPanel(event)
+          )
+            return false
+          return quickPanel.dispatchKeyDown(event) ?? false
         },
         onExit: () => {
           if (char === ComposerPanelSymbol.Root) refreshSlashCompletionRef.current = undefined
@@ -1826,7 +1858,9 @@ export default function ComposerSurfaceRuntime({
         const isEnterPressed = (event.key === 'Enter' || event.key === 'NumpadEnter') && !event.isComposing
         const isNewlinePressed = isEnterPressed && matchesComposerShortcut(event, newlineShortcutRef.current)
         const qp = quickPanelRef.current
+        const exactCommandPanel = isExactCommandCompletionPanel(qp, rootSuggestionStateRef.current.agentSlashCommands)
         if (
+          (!exactCommandPanel || shouldDispatchToExactCommandPanel(event)) &&
           ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Tab', 'Enter', 'NumpadEnter', 'Escape'].includes(event.key)
         ) {
           const handled = qp.dispatchKeyDown(event)
@@ -1848,7 +1882,7 @@ export default function ComposerSurfaceRuntime({
           shouldHandleInputHistoryNavigation({
             ...getComposerSelectionState(view, event.key, isInputHistoryActiveRef.current),
             isComposing: event.isComposing,
-            isQuickPanelVisible: qp.isVisible,
+            isQuickPanelVisible: qp.isVisible && !exactCommandPanel,
             key: event.key,
             text: textRef.current
           })
@@ -1856,6 +1890,7 @@ export default function ComposerSurfaceRuntime({
           const direction: InputHistoryDirection = event.key === 'ArrowUp' ? 'up' : 'down'
           const handled = onInputHistoryNavigateRef.current?.(direction) ?? false
           if (handled) {
+            if (exactCommandPanel) qp.close()
             event.preventDefault()
             event.stopPropagation()
             return true
@@ -1909,7 +1944,7 @@ export default function ComposerSurfaceRuntime({
           return true
         }
 
-        if (event.key === 'Tab' && !event.isComposing && !quickPanelRef.current.isVisible) {
+        if (event.key === 'Tab' && !event.isComposing && (!qp.isVisible || (exactCommandPanel && event.shiftKey))) {
           const targetToken = editorRef.current
             ? selectPromptVariableToken(editorRef.current, event.shiftKey ? -1 : 1)
             : null
@@ -1939,7 +1974,10 @@ export default function ComposerSurfaceRuntime({
           const isSteerPressed = !!steerShortcut && matchesComposerShortcut(event, steerShortcut)
           if (isSteerPressed || matchesComposerShortcut(event, sendMessageShortcutRef.current)) {
             // Holding the key must not send twice; holding the newline key still repeats.
-            if (!event.repeat) submitDraft(isSteerPressed)
+            if (!event.repeat) {
+              if (exactCommandPanel) qp.close()
+              submitDraft(isSteerPressed)
+            }
             return true
           }
 

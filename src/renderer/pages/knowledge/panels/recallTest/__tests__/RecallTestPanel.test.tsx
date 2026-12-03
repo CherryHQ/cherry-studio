@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { PageSidePanel } from '@cherrystudio/ui/components/composites/page-side-panel'
 import { toast } from '@renderer/services/toast'
 
 import type RecallResultCardComponent from '../RecallResultCard'
@@ -294,6 +295,162 @@ describe('RecallTestPanel', () => {
 
     expect(screen.getByRole('button', { name: '检索' })).toHaveFocus()
     await waitFor(() => expect(screen.queryByRole('button', { name: '清空' })).not.toBeInTheDocument())
+  })
+
+  it('dismisses history on Escape from the query and preserves the editable draft', async () => {
+    mockCache.initial = { 'base-1': ['saved query'] }
+    const user = userEvent.setup()
+    render(<RecallTestPanel baseId="base-1" />)
+
+    const input = screen.getByPlaceholderText('输入测试 Query...')
+    await user.type(input, 'draft')
+    const clearButton = screen.getByRole('button', { name: '清空' })
+    const savedQueryButton = screen.getByRole('button', { name: 'saved query' })
+    await user.keyboard('{Escape}')
+
+    expect(clearButton).not.toBeInTheDocument()
+    expect(savedQueryButton).not.toBeInTheDocument()
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('draft')
+    expect(mockIpcRequest).not.toHaveBeenCalled()
+    expect(mockCache.set).not.toHaveBeenCalled()
+
+    await user.keyboard(' more')
+    expect(input).toHaveValue('draft more')
+    expect(screen.queryByRole('button', { name: '清空' })).not.toBeInTheDocument()
+
+    await user.keyboard('{Enter}')
+    expect(mockIpcRequest).toHaveBeenCalledExactlyOnceWith('knowledge.search', {
+      baseId: 'base-1',
+      query: 'draft more'
+    })
+  })
+
+  it.each([
+    { name: '清空', tabs: 1 },
+    { name: 'saved query', tabs: 2 },
+    { name: '删除历史', tabs: 3 }
+  ])('dismisses history on Escape from $name and returns focus to the query', async ({ name, tabs }) => {
+    mockCache.initial = { 'base-1': ['saved query'] }
+    const user = userEvent.setup()
+    render(<RecallTestPanel baseId="base-1" />)
+
+    const input = screen.getByPlaceholderText('输入测试 Query...')
+    await user.type(input, 'draft')
+    const clearButton = screen.getByRole('button', { name: '清空' })
+    for (let index = 0; index < tabs; index += 1) {
+      await user.tab()
+    }
+    expect(screen.getByRole('button', { name })).toHaveFocus()
+    await user.keyboard('{Escape}')
+
+    expect(clearButton).not.toBeInTheDocument()
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('draft')
+    expect(mockIpcRequest).not.toHaveBeenCalled()
+    expect(mockCache.set).not.toHaveBeenCalled()
+
+    await user.keyboard(' edited')
+    expect(input).toHaveValue('draft edited')
+    expect(screen.queryByRole('button', { name: '清空' })).not.toBeInTheDocument()
+  })
+
+  it('dismisses history from the query and clear action before Escape can close the side panel', async () => {
+    mockCache.initial = { 'base-1': ['saved query'] }
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    render(
+      <PageSidePanel open onClose={onClose} title="Recall Test">
+        <RecallTestPanel baseId="base-1" />
+      </PageSidePanel>
+    )
+
+    const input = screen.getByPlaceholderText('输入测试 Query...')
+    await user.type(input, 'draft')
+    const clearButton = screen.getByRole('button', { name: '清空' })
+    await user.keyboard('{Escape}')
+
+    expect(onClose).toHaveBeenCalledTimes(0)
+    expect(clearButton).not.toBeInTheDocument()
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('draft')
+    expect(mockIpcRequest).not.toHaveBeenCalled()
+    expect(mockCache.set).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: '搜索历史' }))
+    expect(screen.getByRole('button', { name: 'saved query' })).toBeInTheDocument()
+    const reopenedClearButton = screen.getByRole('button', { name: '清空' })
+    await user.tab()
+    expect(reopenedClearButton).toHaveFocus()
+    await user.keyboard('{Escape}')
+
+    expect(onClose).toHaveBeenCalledTimes(0)
+    expect(reopenedClearButton).not.toBeInTheDocument()
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('draft')
+    expect(mockIpcRequest).not.toHaveBeenCalled()
+    expect(mockCache.set).not.toHaveBeenCalled()
+
+    await user.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([{ isComposing: true }, { keyCode: 229 }])(
+    'preserves the IME Escape default action and keeps history and the side panel open (%j)',
+    async (imeEvent) => {
+      mockCache.initial = { 'base-1': ['saved query'] }
+      const user = userEvent.setup()
+      const onClose = vi.fn()
+      render(
+        <PageSidePanel open onClose={onClose} title="Recall Test">
+          <RecallTestPanel baseId="base-1" />
+        </PageSidePanel>
+      )
+
+      const input = screen.getByPlaceholderText('输入测试 Query...')
+      await user.type(input, 'baishao')
+      const clearButton = screen.getByRole('button', { name: '清空' })
+      const notCanceled = fireEvent.keyDown(input, { key: 'Escape', ...imeEvent })
+
+      expect.soft(notCanceled).toBe(true)
+      expect(onClose).toHaveBeenCalledTimes(0)
+      expect(clearButton).toBeInTheDocument()
+      expect(input).toHaveFocus()
+      expect(input).toHaveValue('baishao')
+      expect(mockIpcRequest).not.toHaveBeenCalled()
+      expect(mockCache.set).not.toHaveBeenCalled()
+
+      await user.keyboard('{Escape}')
+      expect(onClose).toHaveBeenCalledTimes(0)
+      expect(clearButton).not.toBeInTheDocument()
+      expect(input).toHaveFocus()
+      expect(input).toHaveValue('baishao')
+
+      await user.keyboard('{Escape}')
+      expect(onClose).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('lets Escape close the side panel after clearing history with the mouse', async () => {
+    mockCache.initial = { 'base-1': ['saved query'] }
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    render(
+      <PageSidePanel open onClose={onClose} title="Recall Test">
+        <RecallTestPanel baseId="base-1" />
+      </PageSidePanel>
+    )
+
+    const input = screen.getByPlaceholderText('输入测试 Query...')
+    await user.type(input, 'draft')
+    const clearButton = screen.getByRole('button', { name: '清空' })
+    await user.click(clearButton)
+
+    expect(input).toHaveFocus()
+    expect(clearButton).not.toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 
   it.each([{ isComposing: true }, { keyCode: 229 }])(

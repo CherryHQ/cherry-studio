@@ -14,11 +14,16 @@ vi.mock('../agentSlashCommands', () => ({
   getBuiltinSlashCommands: (...args: unknown[]) => mockGetBuiltinSlashCommands(...args)
 }))
 
-import slashCommandsTool from '../slashCommandsTool'
+import slashCommandsTool, { getBuiltinSlashCommandDescriptionKey } from '../slashCommandsTool'
 
 describe('slashCommandsTool', () => {
   beforeEach(() => {
     mockGetBuiltinSlashCommands.mockReset()
+  })
+
+  it('looks up translation keys for mapped builtin command names', () => {
+    expect(getBuiltinSlashCommandDescriptionKey('/usage')).toBe('chat.input.slash_commands.commands.usage')
+    expect(getBuiltinSlashCommandDescriptionKey('/deploy')).toBeUndefined()
   })
 
   it('offers Goal independently at the root and preserves its native command', async () => {
