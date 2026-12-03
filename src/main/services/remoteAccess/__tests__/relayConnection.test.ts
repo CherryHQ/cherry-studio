@@ -4,7 +4,14 @@ import { EventEmitter } from 'node:events'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import type * as RelayClient from '@cherrystudio/relay-client'
-import { defaultRelayLimits, targetKeyDomain } from '@cherrystudio/relay-protocol'
+import {
+  accessGrantProtocols,
+  defaultRelayLimits,
+  encodeAccessGrant,
+  encodeAccessGrantPayload,
+  relaySubprotocol,
+  targetKeyDomain
+} from '@cherrystudio/relay-protocol'
 
 const state = vi.hoisted(() => ({ sockets: [] as any[], attach: vi.fn() }))
 vi.mock('@cherrystudio/relay-client', async (importOriginal) => ({
@@ -22,9 +29,15 @@ vi.mock('ws', () => ({
       this.emit('close')
     })
     ping = vi.fn()
-    constructor() {
+    constructor(
+      readonly url: string,
+      readonly protocols: string[]
+    ) {
       super()
       state.sockets.push(this)
+    }
+    get protocol() {
+      return this.protocols.includes(relaySubprotocol) ? relaySubprotocol : ''
     }
     send(value: string) {
       this.sent.push(JSON.parse(value))
@@ -32,6 +45,7 @@ vi.mock('ws', () => ({
   }
 }))
 
+import type { OfficialRelayRoute } from '../relayAdmission'
 import { maintainRelayConnection } from '../relayConnection'
 
 const hostKey = 'a'.repeat(64)
@@ -81,10 +95,57 @@ afterEach(async () => {
 
 it('answers DO transport receipts after admission without opening a data session', () => {
   const run = start()
+  expect(run.socket.protocols).toEqual([])
   deliver(run.socket, { v: 1, type: 'probe', nonce: 'b'.repeat(32) })
   expect(run.socket.sent.at(-1)).toEqual({ v: 1, type: 'probe_ack', nonce: 'b'.repeat(32) })
   expect(state.attach).not.toHaveBeenCalled()
   expect(run.socket.terminate).not.toHaveBeenCalled()
+})
+
+it('refreshes a refused official listener once and forwards the fresh grant on attach', async () => {
+  const abort = new AbortController()
+  const origin = 'https://cherry-studio-relay.cherryai.com'
+  const makeGrant = (sub: string) =>
+    encodeAccessGrant(encodeAccessGrantPayload({ v: 1, aud: origin, exp: 2_000_000_000, sub }), new Uint8Array(64))
+  const firstGrant = makeGrant('first')
+  const freshGrant = makeGrant('fresh')
+  let grant = firstGrant
+  const official: OfficialRelayRoute = {
+    origin,
+    getAccessGrant: async () => grant,
+    invalidateAccessGrant: () => {
+      grant = freshGrant
+    }
+  }
+  const onStatus = vi.fn()
+  const promise = maintainRelayConnection({
+    origin,
+    official,
+    hostKey,
+    signal: abort.signal,
+    log,
+    onStatus,
+    onStream: vi.fn()
+  })
+  operations.push({ abort, promise })
+  await vi.waitFor(() => expect(state.sockets).toHaveLength(1))
+  const first = state.sockets[0]
+  expect(first.protocols).toEqual(accessGrantProtocols(firstGrant))
+  first.emit('unexpected-response', null, { statusCode: 401, resume: vi.fn() })
+  await vi.waitFor(() => expect(state.sockets).toHaveLength(2))
+  const listener = state.sockets[1]
+  expect(listener.protocols).toEqual(accessGrantProtocols(freshGrant))
+  listener.emit('open')
+  deliver(listener, { v: 1, type: 'listening', targetId, ownerEpoch: 'epoch' })
+  state.attach.mockImplementation(async (_offer, options) => {
+    options.createSocket(`${origin.replace('https:', 'wss:')}/v1/relay`, accessGrantProtocols(options.accessGrant))
+    return { status: 'closed', abort: vi.fn() }
+  })
+  deliver(listener, offer('official'))
+  await vi.waitFor(() => expect(state.sockets).toHaveLength(3))
+  expect(state.sockets[2].url).toBe(listener.url)
+  expect(state.sockets[2].protocols).toEqual(accessGrantProtocols(freshGrant))
+  expect(onStatus).toHaveBeenLastCalledWith('connected', { origin, targetId })
 })
 
 it('cancels waiting attaches on listener loss while ready streams survive until configuration cancellation', async () => {
@@ -105,8 +166,7 @@ it('cancels waiting attaches on listener loss while ready streams survive until 
   const run = start()
   expect(run.socket.sent).toEqual([{ v: 1, type: 'listen', hostKey }])
   deliver(run.socket, offer('ready'))
-  await Promise.resolve()
-  expect(run.onStream).toHaveBeenCalledWith(stream)
+  await vi.waitFor(() => expect(run.onStream).toHaveBeenCalledWith(stream))
   deliver(run.socket, offer('waiting'))
   run.socket.emit('close')
   expect(signals.map((signal) => signal.aborted)).toEqual([false, true])
@@ -142,7 +202,6 @@ it('does not hand a stream that closed immediately after ready to the session ow
   state.attach.mockResolvedValue(stream)
   const run = start()
   deliver(run.socket, offer('closed'))
-  await Promise.resolve()
+  await vi.waitFor(() => expect(stream.abort).toHaveBeenCalledTimes(1))
   expect(run.onStream).not.toHaveBeenCalled()
-  expect(stream.abort).toHaveBeenCalledTimes(1)
 })
