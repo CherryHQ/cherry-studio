@@ -1,5 +1,7 @@
 import * as z from 'zod'
 
+import { AgentSessionEntitySchema, SessionNameEntitySchema } from '../../data/api/schemas/agentSessions'
+import { WorktreeWorkspaceSourceSchema } from '../../data/api/schemas/agentWorkspaces'
 import { defineRoute } from '../define'
 
 export const GitWorktreeBranchSchema = z.strictObject({
@@ -87,6 +89,14 @@ export const gitWorktreeRequestSchemas = {
   'git.worktree.inspect_workspace': defineRoute({
     input: z.strictObject({ workspaceId: z.string().min(1) }),
     output: GitWorktreeWorkspaceInfoSchema
+  }),
+  'git.worktree.create_session': defineRoute({
+    input: z.strictObject({
+      agentId: z.string().min(1),
+      name: SessionNameEntitySchema,
+      workspace: WorktreeWorkspaceSourceSchema
+    }),
+    output: AgentSessionEntitySchema
   }),
   'git.worktree.cancel_create': defineRoute({
     input: z.strictObject({ operationId: z.string().min(1) }),

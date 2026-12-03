@@ -469,7 +469,6 @@ export class AgentLifecycleService extends BaseService {
     const deleteSessions = async () => {
       await application.get('AgentDelegationService').cancelOwnedBy(ids)
       const workspaces = agentSessionService.listSystemWorkspaceSessions(ids)
-      const worktreeWorkspaceIds = permanent ? agentSessionService.listWorktreeWorkspaceIdsForSessions(ids) : []
       const tokensBySession = permanent
         ? agentSessionMessageService.listRuntimeResumeTokensBySession(ids)
         : new Map<string, Set<string>>()
@@ -487,9 +486,8 @@ export class AgentLifecycleService extends BaseService {
         await this.removePurgedSystemWorkspaces(
           workspaces.filter(({ path }) => result.purgedSystemWorkspacePaths.includes(path))
         )
-        if (permanent && targetState === 'trashed') {
-          await this.autoCleanPurgedWorktrees(worktreeWorkspaceIds)
-        }
+        // Automatic worktree cleanup stays on the retention purge path only; an
+        // explicit individual deletion must offer the worktree choice instead.
         if (permanent) {
           await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(result.deletedIds, tokensBySession))
         }

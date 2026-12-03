@@ -297,7 +297,7 @@ export class GitWorktreeService extends BaseService {
       return this.runCreateWorktreeSession(dto, new AbortController())
     }
 
-    // A retried DataApi write reuses the operationId; share the in-flight run instead of checking out twice.
+    // A retried create request reuses the operationId; share the in-flight run instead of checking out twice.
     const inFlight = this.activeCreations.get(operationId)
     if (inFlight) return inFlight.promise
 

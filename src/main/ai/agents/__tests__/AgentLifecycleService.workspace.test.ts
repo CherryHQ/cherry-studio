@@ -35,12 +35,16 @@ const mocks = vi.hoisted(() => ({
   cancelJob: vi.fn().mockResolvedValue({ outcome: 'cancelled' }),
   suspendQueue: vi.fn(() => ({ dispose: vi.fn() })),
   waitForLocalExecution: vi.fn<(id: string, timeoutMs: number) => Promise<boolean>>(async () => true),
-  pauseDispose: vi.fn()
+  pauseDispose: vi.fn(),
+  autoCleanWorktree: vi.fn<(workspaceId: string) => Promise<boolean>>(async () => false)
 }))
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
+    GitWorktreeService: {
+      autoCleanIfCleanAndPushed: mocks.autoCleanWorktree
+    },
     AiStreamManager: {
       isWriteQuiesced: false,
       withDispatchLock: (_id: string, operation: () => Promise<unknown>) => operation(),
@@ -93,6 +97,7 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     mocks.closeSession.mockResolvedValue(undefined)
     mocks.busyForArchive.mockReturnValue(false)
     mocks.closeSessionForArchive.mockResolvedValue(undefined)
+    mocks.autoCleanWorktree.mockClear()
     root = await mkdtemp(path.join(os.tmpdir(), 'lifecycle-workspace-'))
     const getPath = vi.mocked(application.getPath).getMockImplementation()!
     vi.spyOn(application, 'getPath').mockImplementation((key, filename) =>
@@ -318,6 +323,51 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     })
     expect(dbh.db.select().from(agentWorkspaceTable).where(eq(agentWorkspaceTable.id, 'system')).get()).toBeDefined()
     expect(await readFile(path.join(workspacePath(root, 'system'), 'output.txt'), 'utf8')).toBe('system output')
+  })
+
+  it('auto-cleans worktrees only on the retention purge, never on an individual permanent delete', async () => {
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({
+        id: 'worktree',
+        name: 'feature',
+        type: 'worktree',
+        path: path.join(root, 'worktrees', 'feature'),
+        orderKey: 'a2'
+      })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'wt-trash',
+        agentId: 'agent',
+        workspaceId: 'worktree',
+        name: 'Trash',
+        orderKey: 'a2',
+        deletedAt: Date.now()
+      })
+      .run()
+
+    await lifecycle.purgeSessions(['wt-trash'])
+
+    expect(mocks.autoCleanWorktree).not.toHaveBeenCalled()
+    expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'wt-trash')).get()).toBeUndefined()
+
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'wt-expired',
+        agentId: 'agent',
+        workspaceId: 'worktree',
+        name: 'Expired',
+        orderKey: 'a3',
+        deletedAt: 1
+      })
+      .run()
+
+    await lifecycle.purgeExpiredSessions(Date.now(), 10)
+
+    expect(mocks.autoCleanWorktree).toHaveBeenCalledExactlyOnceWith('worktree')
   })
 
   it('registers through IPC idempotently without renaming an existing workspace', async () => {

@@ -1,17 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { getConversationByIdMock, getLatestActiveMock, updateMock, setWorkspaceMock, reorderMock, reorderBatchMock } =
-  vi.hoisted(() => ({
-    getConversationByIdMock: vi.fn(),
-    getLatestActiveMock: vi.fn(),
-    updateMock: vi.fn(),
-    setWorkspaceMock: vi.fn(),
-    reorderMock: vi.fn(),
-    reorderBatchMock: vi.fn()
-  }))
+const {
+  getConversationByIdMock,
+  getLatestActiveMock,
+  updateMock,
+  setWorkspaceMock,
+  reorderMock,
+  reorderBatchMock,
+  createMock
+} = vi.hoisted(() => ({
+  getConversationByIdMock: vi.fn(),
+  getLatestActiveMock: vi.fn(),
+  updateMock: vi.fn(),
+  setWorkspaceMock: vi.fn(),
+  reorderMock: vi.fn(),
+  reorderBatchMock: vi.fn(),
+  createMock: vi.fn()
+}))
 
 vi.mock('@data/services/AgentSessionService', () => ({
   agentSessionService: {
+    create: createMock,
     getConversationById: getConversationByIdMock,
     getLatestActive: getLatestActiveMock,
     update: updateMock,
@@ -28,6 +37,39 @@ describe('agentSessionHandlers', () => {
     vi.clearAllMocks()
     // `getConversationById` is synchronous; scope violations throw inline.
     getConversationByIdMock.mockReturnValue({ id: 'session-1' })
+  })
+
+  describe('/agent-sessions', () => {
+    it('rejects worktree sessions with a pointer to the dedicated IPC route', async () => {
+      await expect(
+        agentSessionHandlers['/agent-sessions'].POST({
+          body: {
+            agentId: 'agent-1',
+            name: 'Feature',
+            workspace: { type: 'worktree', parentWorkspaceId: 'workspace-1' }
+          }
+        })
+      ).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+
+      expect(createMock).not.toHaveBeenCalled()
+    })
+
+    it('creates a session for a non-worktree workspace', async () => {
+      const session = { id: 'session-new' }
+      createMock.mockReturnValueOnce(session)
+
+      await expect(
+        agentSessionHandlers['/agent-sessions'].POST({
+          body: { agentId: 'agent-1', name: 'Work', workspace: { type: 'user', workspaceId: 'workspace-1' } }
+        })
+      ).resolves.toEqual(session)
+
+      expect(createMock).toHaveBeenCalledWith({
+        agentId: 'agent-1',
+        name: 'Work',
+        workspace: { type: 'user', workspaceId: 'workspace-1' }
+      })
+    })
   })
 
   describe('/agent-sessions/latest', () => {

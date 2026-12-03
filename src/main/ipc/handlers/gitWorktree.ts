@@ -16,6 +16,8 @@ async function exposeGitWorktreeError<T>(operation: () => Promise<T>): Promise<T
 }
 
 export const gitWorktreeHandlers: IpcHandlersFor<typeof gitWorktreeRequestSchemas> = {
+  'git.worktree.create_session': (input) =>
+    exposeGitWorktreeError(() => application.get('GitWorktreeService').createWorktreeSession(input)),
   'git.worktree.inspect_workspace': ({ workspaceId }) =>
     exposeGitWorktreeError(() => application.get('GitWorktreeService').inspectWorkspace(workspaceId)),
   'git.worktree.cancel_create': async ({ operationId }) => ({
