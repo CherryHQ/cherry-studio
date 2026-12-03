@@ -4,11 +4,12 @@ import type { OrderEndpoints } from './_endpointHelpers'
 
 export const AgentWorkspaceNameSchema = z.string().trim().min(1)
 export const AgentWorkspacePathSchema = z.string().min(1)
-export const AGENT_WORKSPACE_TYPES = ['user', 'system'] as const
+export const AGENT_WORKSPACE_TYPES = ['user', 'system', 'worktree'] as const
 export type AgentWorkspaceType = (typeof AGENT_WORKSPACE_TYPES)[number]
 export const AGENT_WORKSPACE_TYPE = {
   USER: 'user',
-  SYSTEM: 'system'
+  SYSTEM: 'system',
+  WORKTREE: 'worktree'
 } as const satisfies Record<string, AgentWorkspaceType>
 export const AgentWorkspaceTypeSchema = z.enum(AGENT_WORKSPACE_TYPES)
 
@@ -36,6 +37,19 @@ export type AgentWorkspaceEntity = z.infer<typeof AgentWorkspaceEntitySchema>
 
 export const UpdateAgentWorkspaceSchema = AgentWorkspaceEntitySchema.pick({ name: true })
 export type UpdateAgentWorkspaceDto = z.infer<typeof UpdateAgentWorkspaceSchema>
+
+export const AgentWorkspaceWorktreeEntitySchema = z.strictObject({
+  workspaceId: z.string(),
+  parentWorkspaceId: z.string().nullable(),
+  repoCommonDir: z.string().min(1),
+  branch: z.string().min(1),
+  baseRef: z.string().min(1),
+  branchCreatedByCherry: z.boolean(),
+  removedAt: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string()
+})
+export type AgentWorkspaceWorktreeEntity = z.infer<typeof AgentWorkspaceWorktreeEntitySchema>
 
 export interface AgentWorkspaceReferenceItem {
   id: string

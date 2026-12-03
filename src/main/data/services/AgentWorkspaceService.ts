@@ -1,6 +1,6 @@
 import path from 'path'
 
-import { and, asc, count, desc, eq, exists, ne, notExists, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, exists, inArray, ne, notExists, or, sql } from 'drizzle-orm'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
@@ -29,7 +29,7 @@ import {
   type UpdateAgentWorkspaceDto
 } from '@shared/data/api/schemas/agentWorkspaces'
 
-type AgentWorkspaceLookupOptions = { includeSystem?: boolean }
+type AgentWorkspaceLookupOptions = { includeSystem?: boolean; includeWorktree?: boolean }
 export type FindOrCreateAgentWorkspaceResult = { workspace: AgentWorkspaceEntity; created: boolean }
 const AGENT_WORKSPACE_REFERENCE_PREVIEW_LIMIT = 21
 
@@ -183,10 +183,16 @@ export class AgentWorkspaceService {
   }
 
   getRowByIdTx(tx: DbOrTx, id: string, options: AgentWorkspaceLookupOptions = {}): AgentWorkspaceRow {
-    const predicate = options.includeSystem
-      ? eq(agentWorkspaceTable.id, id)
-      : and(eq(agentWorkspaceTable.id, id), eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.USER))
-    const [row] = tx.select().from(agentWorkspaceTable).where(predicate).limit(1).all()
+    const allowedTypes: string[] = [AGENT_WORKSPACE_TYPE.USER]
+    if (options.includeSystem) allowedTypes.push(AGENT_WORKSPACE_TYPE.SYSTEM)
+    if (options.includeWorktree) allowedTypes.push(AGENT_WORKSPACE_TYPE.WORKTREE)
+
+    const [row] = tx
+      .select()
+      .from(agentWorkspaceTable)
+      .where(and(eq(agentWorkspaceTable.id, id), inArray(agentWorkspaceTable.type, allowedTypes)))
+      .limit(1)
+      .all()
     if (!row) throw DataApiErrorFactory.notFound('Workspace', id)
     return row
   }
@@ -276,6 +282,26 @@ export class AgentWorkspaceService {
       { pkColumn: agentWorkspaceTable.id, position: 'first' }
     ) as AgentWorkspaceRow
     return { row, created: true }
+  }
+
+  createWorktreeWorkspaceTx(tx: DbOrTx, input: { id?: string; name?: string; path: string }): AgentWorkspaceEntity {
+    const workspacePath = this.normalizeWorkspacePath(input.path)
+    const id = input.id ?? uuidv4()
+    const name = input.name?.trim() || defaultWorkspaceName(workspacePath)
+    const row = withSqliteErrors(
+      () =>
+        insertWithOrderKey(
+          tx,
+          agentWorkspaceTable,
+          { id, name, path: workspacePath, type: AGENT_WORKSPACE_TYPE.WORKTREE },
+          { pkColumn: agentWorkspaceTable.id, position: 'first' }
+        ) as AgentWorkspaceRow,
+      {
+        ...defaultHandlersFor('Workspace', workspacePath),
+        unique: () => DataApiErrorFactory.conflict(`Workspace path '${workspacePath}' already exists`, 'Workspace')
+      }
+    )
+    return rowToAgentWorkspace(row)
   }
 
   createSystemWorkspaceForSessionTx(tx: DbOrTx, input: { sessionId: string; createdAt: number }): AgentWorkspaceEntity {

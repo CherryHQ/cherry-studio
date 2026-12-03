@@ -5,6 +5,7 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio'
 
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
+import { agentWorkspaceWorktreeService } from '@data/services/AgentWorkspaceWorktreeService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities, resolveAgentMcpToolExposure } from '@main/ai/agents/builtin/builtinAgentCapabilities'
@@ -189,6 +190,12 @@ function toWorkspaceSource(session: AgentSessionEntity): AgentSessionWorkspaceSo
   switch (session.workspace.type) {
     case AGENT_WORKSPACE_TYPE.USER:
       return { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: session.workspaceId }
+    case AGENT_WORKSPACE_TYPE.WORKTREE: {
+      const parentWorkspaceId = agentWorkspaceWorktreeService.getByWorkspaceId(session.workspaceId)?.parentWorkspaceId
+      return parentWorkspaceId
+        ? { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: parentWorkspaceId }
+        : { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+    }
     case AGENT_WORKSPACE_TYPE.SYSTEM:
       return { type: AGENT_WORKSPACE_TYPE.SYSTEM }
     default: {

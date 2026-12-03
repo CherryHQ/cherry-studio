@@ -43,6 +43,7 @@ export async function prepareAgentSessionWorkspaceDirectory(session: AgentSessio
       await ensureSystemWorkspaceDirectory(workspace.path)
       break
     case AGENT_WORKSPACE_TYPE.USER:
+    case AGENT_WORKSPACE_TYPE.WORKTREE:
       break
     default: {
       const exhaustive: never = workspace.type
