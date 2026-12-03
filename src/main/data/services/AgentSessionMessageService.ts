@@ -4169,6 +4169,28 @@ export class AgentSessionMessageService {
     return failed.result
   }
 
+  retrySessionDelivery(sessionId: string, messageId: string): AgentSessionMessageEntity | null {
+    const retried = application.get('DbService').withWriteTx((tx) => {
+      const request = this.findExistingMessageRow(tx, sessionId, messageId)
+      if (!request?.delivery || !request.deliveryStatus) return null
+      if (request.deliveryStatus !== 'failed') return this.rowToEntity(request)
+      const now = new Date().toISOString()
+      const [row] = tx
+        .update(sessionMessagesTable)
+        .set({
+          deliveryStatus: 'accepted',
+          deliveryTurnRef: null,
+          delivery: { ...request.delivery, outcome: null, error: null, statusAt: now }
+        })
+        .where(and(eq(sessionMessagesTable.id, request.id), eq(sessionMessagesTable.sessionId, sessionId)))
+        .returning()
+        .all()
+      return row ? this.rowToEntity(this.withParts(tx, row)) : null
+    })
+    if (retried) this.publishDeliveryChange(sessionId, retried.id, 'projection')
+    return retried
+  }
+
   prepareSessionDeletionTx(tx: DbOrTx, sessionIds: readonly string[]): AgentSessionMessageEntity[] {
     const deleting = [...new Set(sessionIds)]
     if (deleting.length === 0) return []

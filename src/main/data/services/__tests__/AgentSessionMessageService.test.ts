@@ -2213,6 +2213,36 @@ describe('AgentSessionMessageService', () => {
       })
     })
 
+    it('re-queues a failed delivery for retry', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'none'
+      })
+      agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed',
+        outcome: 'failed',
+        error: { code: 'TARGET_UNAVAILABLE' }
+      })
+
+      const retried = agentSessionMessageService.retrySessionDelivery('target', request.id)
+
+      expect(retried?.delivery).toMatchObject({ status: 'accepted', outcome: null, error: null })
+      expect(agentSessionMessageService.listRecoverableSessionDeliveries('target').map((m) => m.id)).toContain(
+        request.id
+      )
+    })
+
     it('terminalizes an unfinished completion request before moving its target Session to Trash', async () => {
       await seedAgent('agent-a', 'Agent A')
       await seedAgent('agent-b', 'Agent B')

@@ -1,7 +1,9 @@
 import { Send } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import useSWR from 'swr'
 
 import { Badge } from '@cherrystudio/ui'
+import { ipcApi } from '@renderer/ipc'
 import { SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 
 import type { ToolInput, ToolOutput } from '../shared/agentToolTypes'
@@ -43,19 +45,31 @@ export function SessionSendTool({
   const { t } = useTranslation()
   const sessionInput = getInput(input)
   const result = parseSessionSendResult(output)
+  const originSessionId = result?.originSessionId ?? result?.delivery?.sender?.sessionId
+  const requestId = result?.requestId
+  const { data: live } = useSWR(
+    originSessionId && requestId ? ['agent-delivery', originSessionId, requestId] : null,
+    () => ipcApi.request('ai.agent.delivery.read', { originSessionId: originSessionId!, requestId: requestId! }),
+    { refreshInterval: (snapshot) => (snapshot?.terminal ? 0 : 1000) }
+  )
+  const liveDelivery = live?.delivery
+  const liveStatus = liveDelivery?.status ?? result?.status
+  const isLiveFailed = liveDelivery?.status === 'failed' || liveDelivery?.outcome === 'failed'
   const targetSessionName = result
     ? result.delivery?.receiverSnapshot?.sessionName?.trim() || t('message.tools.sessionCreate.untitled')
     : undefined
   const targetAgentName = result?.delivery?.receiverSnapshot?.agentName?.trim()
   const targetLabel = [targetAgentName, targetSessionName].filter(Boolean).join(' / ')
   const message = sessionInput.message?.trim()
-  const errorText = hasError ? extractToolErrorText(output) : undefined
-  const deliveryStatus = result?.status ? getSessionDeliveryStatus(result.status, t) : undefined
+  const toolErrorText = hasError ? extractToolErrorText(output) : undefined
+  const liveErrorText = isLiveFailed ? liveDelivery?.error?.message : undefined
+  const errorText = toolErrorText ?? liveErrorText
+  const deliveryStatus = liveStatus ? getSessionDeliveryStatus(liveStatus, t) : undefined
   const actionLabel = isStreaming
     ? t('message.tools.sessionSend.sending')
     : status === 'cancelled'
       ? t('message.tools.cancelled')
-      : hasError || status === 'error'
+      : hasError || status === 'error' || isLiveFailed
         ? t('message.tools.error')
         : t('message.tools.sessionSend.sent')
 
