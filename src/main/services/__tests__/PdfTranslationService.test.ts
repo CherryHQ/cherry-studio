@@ -161,6 +161,7 @@ describe('PdfTranslationService', () => {
       const targetLanguage = args[args.indexOf('--lang-out') + 1]
       fs.writeFileSync(path.join(outputDir, `research paper.no_watermark.${targetLanguage}.mono.pdf`), '%PDF-mono')
       queueMicrotask(() => {
+        child.emit('exit', 0, null)
         child.stdout.write(finishEvent())
         child.stdout.end()
         child.emit('close', 0, null)
@@ -785,6 +786,43 @@ describe('PdfTranslationService', () => {
       expect.objectContaining({ jobId: 'job-nonzero-exit' })
     )
     expect(fs.existsSync(path.join(TEST_ROOT, 'job-nonzero-exit'))).toBe(false)
+  })
+
+  it('cleans up a failed translation when the sidecar exits with output pipes still open', async () => {
+    const child = Object.assign(new EventEmitter(), {
+      stderr: new PassThrough(),
+      stdout: new PassThrough(),
+      kill: vi.fn()
+    })
+    mocks.spawn.mockReturnValueOnce(child)
+    const service = new PdfTranslationService()
+    const jobId = 'job-exit-with-open-pipes'
+    const outcome = service
+      .translate({
+        jobId,
+        modelId: 'openai::gpt-4.1-internal',
+        sourcePath: SOURCE_PATH,
+        sourceLangCode: 'en-us',
+        targetLangCode: 'zh-cn'
+      })
+      .catch((error: unknown) => error)
+
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce())
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      child.emit('exit', 7, null)
+      child.stderr.write('babeldoc: worker failed during translation\n')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(child.stdout.destroyed).toBe(true)
+      expect(child.stderr.destroyed).toBe(true)
+      expect(await outcome).toEqual(new Error('babeldoc: worker failed during translation'))
+    } finally {
+      vi.useRealTimers()
+      child.emit('close', 7, null)
+    }
+
+    expect(disposeCredential).toHaveBeenCalledOnce()
+    expect(fs.existsSync(path.join(TEST_ROOT, jobId))).toBe(false)
   })
 
   it('rejects an exit-zero sidecar that omits the terminal finish event', async () => {
