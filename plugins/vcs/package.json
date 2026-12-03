@@ -20,6 +20,7 @@
   "dependencies": {
     "@cherrystudio/plugin-sdk": "workspace:*",
     "@cherrystudio/ui": "workspace:*",
+    "lucide-react": "^0.545.0",
     "zod": "4.6.6"
   },
   "devDependencies": {

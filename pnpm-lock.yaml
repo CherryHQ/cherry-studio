@@ -3264,6 +3264,9 @@ importers:
       '@cherrystudio/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      lucide-react:
+        specifier: ^0.545.0
+        version: 0.545.0(react@19.3.1)
       zod:
         specifier: 4.6.6
         version: 4.6.6

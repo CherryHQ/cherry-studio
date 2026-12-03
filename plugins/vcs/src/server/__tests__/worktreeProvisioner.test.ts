@@ -89,6 +89,27 @@ describe('worktree provisioner', () => {
     await expect(provision({ branch: 'bad..name' })).rejects.toThrow(/Invalid branch name/)
   })
 
+  it('provisions a new cherry branch starting from a remote tracking ref', async () => {
+    const remote = path.join(tmp, 'origin.git')
+    await mkdir(remote)
+    sh(remote, 'init', '--bare', '-b', 'main')
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'checkout', '-b', 'release')
+    await writeFile(path.join(repo, 'release.txt'), 'release')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'release commit')
+    const releaseSha = sh(repo, 'rev-parse', 'HEAD')
+    sh(repo, 'push', 'origin', 'release')
+    sh(repo, 'checkout', 'main')
+    sh(repo, 'branch', '-D', 'release')
+
+    const { path: worktree, state } = await provision({ baseRef: 'origin/release' })
+
+    expect(state).toMatchObject({ baseRef: 'origin/release', branchCreatedByCherry: true })
+    expect(sh(worktree, 'rev-parse', 'HEAD')).toBe(releaseSha)
+    expect(existsSync(path.join(worktree, 'release.txt'))).toBe(true)
+  })
+
   it('reports uncommitted and unpushed work as release risks', async () => {
     const { path: worktree, state } = await provision()
     const inspect = () => provisioner().inspectRelease({ path: worktree, state }, call())
