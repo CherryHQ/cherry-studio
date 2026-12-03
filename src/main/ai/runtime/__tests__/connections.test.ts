@@ -2857,6 +2857,23 @@ describe('local protocol processes', () => {
     expect(events.some((event) => event.type === 'tool-approval-request')).toBe(false)
   })
 
+  it('resolves relative ACP host file paths against the session workspace', async () => {
+    const strayWrite = path.join(process.cwd(), 'acp-relative-write.txt')
+    try {
+      await writeFile(path.join(cwd, 'acp-relative-seed.txt'), 'seed ok')
+      const { connection, events, text } = create('acp', 'acp-policy-relative-paths')
+      await connection.start(cwd)
+      await connection.setMode(ACP_HOST_PERMISSION_MODE_ID, 'acceptEdits')
+      await connection.send(input)
+      await vi.waitFor(() => expect(JSON.parse(text())).toEqual({ wrote: true, read: 'seed ok' }))
+      expect(events.some((event) => event.type === 'tool-approval-request')).toBe(false)
+      await expect(readFile(path.join(cwd, 'acp-relative-write.txt'), 'utf8')).resolves.toBe('relative ok')
+      await expect(readFile(strayWrite)).rejects.toThrow()
+    } finally {
+      await rm(strayWrite, { force: true })
+    }
+  })
+
   it('denies unattended ACP approvals, host writes and terminals without prompting', async () => {
     const { connection, events, text } = create('acp', 'acp-policy-yolo', undefined, 'opencode', undefined, true)
     await connection.start(cwd)

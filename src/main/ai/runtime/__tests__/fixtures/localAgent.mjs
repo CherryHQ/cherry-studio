@@ -1109,6 +1109,22 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       })().catch((error) => emit({ id: promptId, error: { code: -32603, message: String(error) } }))
       return
     }
+    if (scenario === 'acp-policy-relative-paths') {
+      void (async () => {
+        const write = await requestClient('fs/write_text_file', {
+          sessionId: 'native-session',
+          path: 'acp-relative-write.txt',
+          content: 'relative ok'
+        })
+        const read = await requestClient('fs/read_text_file', {
+          sessionId: 'native-session',
+          path: 'acp-relative-seed.txt'
+        })
+        text(JSON.stringify({ wrote: !write.error, read: read.result?.content ?? null }))
+        finish()
+      })().catch((error) => emit({ id: promptId, error: { code: -32603, message: String(error) } }))
+      return
+    }
     if (scenario === 'acp-policy-session-grants') {
       void (async () => {
         if (turn === 1) {
