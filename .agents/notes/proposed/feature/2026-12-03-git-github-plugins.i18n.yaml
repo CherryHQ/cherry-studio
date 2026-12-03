@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-03-git-github-plugins.md
-2026-12-03-git-github-plugins.md: 6d446df58da2736bf5b0113a686311e24344bcf6
-2026-12-03-git-github-plugins.zh.md: 41db1e84bb7e8315da677c0749cd5b803f13a50e
+2026-12-03-git-github-plugins.md: a9841eb3335c329496f6bd9b0d10fc5fe320ca2d
+2026-12-03-git-github-plugins.zh.md: 3dec42a3efc1ed30c83b37415f3fa5b099d29709

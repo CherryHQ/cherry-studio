@@ -20,27 +20,28 @@ Cherry Studio 的智能体工作区已支持通过 Pi Durable、Claude Code、Co
 
 ```text
 packages/
-  plugin-sdk/          # Single contract package: shared, /server, /server/vcs, /server/code-hosting, /ui
+  plugin-sdk/          # Pure host platform SDK: ., /server, /server/session, /server/agent, /ui, /ui/agent
 
 plugins/
-  git/                 # @cherrystudio/plugin-git (exports: ./shared, ./server, ./ui)
-    src/shared/        # Pure types & RPC contracts (no Node or React)
-    src/server/        # Main entry: defineServerPlugin — Git VcsProvider, turn/session hooks, prompt context
-    src/ui/            # Renderer entry: defineUiPlugin — Changes panel, Worktree/TargetBranch UI, Git settings
-  github/              # @cherrystudio/plugin-github (exports: ./shared, ./server, ./ui)
-    src/shared/        # Pure types & RPC contracts
-    src/server/        # Main entry: defineServerPlugin — GitHub CodeHostingProvider, dual auth, PR prompt context
-    src/ui/            # Renderer entry: defineUiPlugin — PR panel, GitHub auth/settings page
+  vcs/                 # @cherrystudio/plugin-vcs (exports: ./contract, ./server, ./ui)
+    src/contract/      # Pure VcsProvider SPI types & vcsProviderToken (zero Node/React/runtime deps)
+    src/shared/        # Pure DTOs & oRPC router contracts (no Node or React)
+    src/server/        # Main entry: defineServerPlugin — built-in Git adapter, worktree/snapshot hooks, oRPC router, prompt context
+    src/ui/            # Renderer entry: defineUiPlugin — generic Changes panel, Worktree/TargetBranch UI, VCS settings
+  code-hosting/        # @cherrystudio/plugin-code-hosting (exports: ./contract, ./server, ./ui)
+    src/contract/      # Pure CodeHostingProvider SPI types & codeHostingProviderToken
+    src/shared/        # Pure DTOs & oRPC router contracts
+    src/server/        # Main entry: defineServerPlugin — built-in GitHub adapter, dual auth, oRPC router, PR prompt context
+    src/ui/            # Renderer entry: defineUiPlugin — generic PR panel, Agent handoff, Code Hosting settings
 ```
 
-- **主进程宿主服务**：
-  - `PluginRegistryService`：最小内置注册宿主，加载 `plugins/*` 的 `server` 入口（`VcsProvider`、`CodeHostingProvider`、生命周期 hooks、Agent 上下文提供者与插件 RPC 处理器）。
-  - `VcsService`：通过 `execFile` 参数数组执行 Git（优先系统 `PATH`，Windows 经 [bundledGit.ts](../../../../src/main/utils/bundledGit.ts) 回退内置 MinGit；统一 `--` 路径分隔、`GIT_TERMINAL_PROMPT=0`、只读命令附加 `--no-optional-locks`、写操作按 `repoCommonDir` 串行排队），管理 worktree 与持久缓存回合快照，暴露 `vcs.*` `IpcApi` 路由及状态/快照事件。
-  - `CodeHostingService`：经注册的 `CodeHostingProvider`（`builtin.github`）识别工作区远端，管理 GitHub 鉴权（`gh` CLI 自动复用、RFC 8628 Device Flow、统一 SQLite `authConfig` 存 PAT），通过 Electron `net.fetch`（遵循 `ProxyService`）调用 GitHub REST/GraphQL API，缓存远端 PR/CI/时间线投影，暴露 `code_hosting.*` `IpcApi` 路由。
+- **主进程宿主与领域插件分工（`src/main/` 零业务领域服务）**：
+  - `PluginRegistryService`（宿主）：最小领域中立宿主，加载 `plugins/*` 的 `server` 入口（基于 `ProviderToken` 的 `registerProvider`/`getProviders`、强类型 `HookRegistry` 与 oRPC `PluginRpcRouterRegistry`）。宿主侧**不承载** `VcsService`、`CodeHostingService` 及 `vcs.*`/`code_hosting.*` 专属 IPC 路由表。
+  - `plugins/vcs`（`server/`，内置 Git 适配器位于 `providers/git/`）：通过 `execFile` 参数数组执行 Git（优先系统 `PATH`，Windows 回退内置 MinGit；统一 `--` 路径分隔、`GIT_TERMINAL_PROMPT=0`、只读命令附加 `--no-optional-locks`、写操作按 `repoCommonDir` 串行排队），管理 worktree 与持久缓存回合快照，注册 `vcsProviderToken` 并通过自有 oRPC router 服务 `Changes` UI。后续新 VCS 插件（如 `plugins/jj`）导入 `@cherrystudio/plugin-vcs/contract` 即可注册新 `VcsProvider` 复用同一套 UI。
+  - `plugins/code-hosting`（`server/`，内置 GitHub 适配器位于 `providers/github/`）：经注册的 `CodeHostingProvider` 识别工作区远端，管理 GitHub 鉴权（`cli` 自动复用、RFC 8628 Device Flow、统一 SQLite `authConfig` 存 PAT），经宿主代理的 `fetch`（遵循 `ProxyService`）调用 GitHub REST/GraphQL API，缓存远端 PR/CI/时间线投影，注册 `codeHostingProviderToken` 并通过自有 oRPC router 服务 `PR` UI。后续托管插件（如 `plugins/gitlab`）注册到 `codeHostingProviderToken` 即可复用同一套 PR 面板。
 - **IPC 传输（不新增原生 Electron 通道，不改动 `src/preload/ipc.ts`）**：
-  - **宿主标准领域路由**：基于 [IpcApiService.ts](../../../../src/main/ipc/IpcApiService.ts) 暴露 Provider 无关的 `vcs.*` 与 `code_hosting.*` 路由/事件（由宿主 `PluginUiHostProvider` 包装成 `@cherrystudio/plugin-sdk/ui` hooks 供插件调用）。
-  - **通用插件 RPC 漏斗（基于 `IpcApi` 的 oRPC）**：在 `IpcApi` 注册 `plugin.rpc.call`、`plugin.rpc.cancel` 与 `plugin.event` 承载 oRPC `IpcApiLink` / `RPCHandler`，插件在 `shared/` 用 `@orpc/contract` 声明契约（配合 `@standard-schema/spec` 校验）、在 `server/` 注册实现、在 `ui/` 通过仅 `import type` 的 oRPC Proxy 客户端（`usePluginRpcClient` / `usePluginEvent`，零 Zod 运行时入 Renderer 包）调用，不自造 RPC 框架，新增插件无需修改核心 IPC 表。
-  - **v1 不做插件间直接通信**：`plugins/github` 绝不直接 import `plugins/git`；PR 侧需要读分支、执行 push 或刷新状态时，一律经由宿主 `VcsService`（`vcs.*` 与 `vcs.status_changed`）完成。
+  - **统一插件 RPC 漏斗（基于 `IpcApi` 的 oRPC）**：在 [IpcApiService.ts](../../../../src/main/ipc/IpcApiService.ts) 注册 `plugin.rpc.call`、`plugin.rpc.cancel` 与 `plugin.event` 承载 oRPC `IpcApiLink` / `RPCHandler`，各插件在 `shared/` 用 `@orpc/contract` 声明契约（配合 `@standard-schema/spec` 校验）、在 `server/` 注册实现、在 `ui/` 通过仅 `import type` 的 oRPC Proxy 客户端（`usePluginRpcClient` / `usePluginEvent`，零 Zod 运行时入 Renderer 包）调用，不自造 RPC 框架，也无需按业务域膨胀宿主 IPC 路由表。
+  - **仅经 `./contract` 弱耦合跨插件协作**：`plugins/code-hosting` 绝不导入 `plugins/vcs` 的 `./server` 或 `./ui`，仅从 `@cherrystudio/plugin-vcs/contract` 导入 `vcsProviderToken` 与类型，并通过宿主 `ctx.getProviders(vcsProviderToken)` 查询；当 `plugins/vcs` 停用时自动返回 `[]` 平滑降级。
 
 ### 2. 前端插件契约（`@cherrystudio/plugin-sdk/ui`）、设置页 Slot、Context 与 Hooks
 
@@ -48,11 +49,11 @@ plugins/
 
 | 能力 | 运行进程与阶段 | 暴露形态 | Cherry 宿主桥接点 |
 | --- | --- | --- | --- |
-| `VcsProvider` / `CodeHostingProvider` | Main（启动注册） | `defineServerPlugin` 的 `ctx.registerVcsProvider` / `registerCodeHostingProvider` | `PluginRegistryService`、`VcsService`、`CodeHostingService` |
+| `VcsProvider` / `CodeHostingProvider` | Main（启动注册） | 领域插件 `./contract` 导出的强类型 `ProviderToken`（`vcsProviderToken` / `codeHostingProviderToken`），经 `ctx.registerProvider(token, impl)` 与 `ctx.getProviders(token)` 协作 | `PluginRegistryService` |
 | 回合与会话钩子（`sessionBeforeCreateHook`、`sessionCreatedHook`、`agentTurnBeforeHook`、`agentTurnAfterHook`） | Main（启动注册） | 按领域分治的强类型 Hook Token，经 `ctx.hooks.tap(token, fn)` 订阅（不维护全局聚合 Map） | [AgentSessionRuntimeService.ts](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts)、`AgentSessionService` |
 | Agent Prompt Context 注入（`agentContextProviderHook`） | Main（启动注册） | 收集型 Hook Token，经 `ctx.hooks.tap(agentContextProviderHook, fn)` 注入 | `AgentChatContextProvider`（注入分支/目标分支/worktree/冲突状态与可选 PR 摘要） |
-| 多形态 UI Slot（`rightPanel`、`list`、`keyed`、`settingsPage`、`sessionCreateOption`） | Renderer（启动注册） | `defineUiPlugin` 的 `ctx.slots.register*`（一律由宿主包 `ErrorBoundary`） | [RightPanel.tsx](../../../../src/renderer/components/chat/panes/Shell/RightPanel.tsx)、[SettingsPage.tsx](../../../../src/renderer/pages/settings/SettingsPage.tsx)、`AgentChat` |
-| UI Context Keys（`vcs.isGitRepo`、`vcs.isWorktree`、`vcs.hasChanges`、`vcs.hasConflicts`、`codeHosting.isSignedIn`、`codeHosting.hasPr`、`codeHosting.hasFailingChecks`） | Renderer（组件渲染） | `usePluginContextKey(key, value)` 栈式注册（随卸载或停用自动释放） | [CommandContextKeyProvider.tsx](../../../../src/renderer/components/command/CommandContextKeyProvider.tsx) |
+| 强类型 UI Slot（`agentRightPanelSlot`、`agentSessionHeaderSlot`、`agentSessionSidebarBadgeSlot`、`agentSessionCreateOptionsSlot`、`settingsPage`） | Renderer（启动注册） | 领域自持 `SlotToken`（`@cherrystudio/plugin-sdk/ui/agent`），经 `ctx.slots.register(token, contribution)` 注册（一律由宿主包 `ErrorBoundary`） | [RightPanel.tsx](../../../../src/renderer/components/chat/panes/Shell/RightPanel.tsx)、[SettingsPage.tsx](../../../../src/renderer/pages/settings/SettingsPage.tsx)、`AgentChat` |
+| UI Context Keys（自动冠名 `plugin.<pluginId>.<key>`，如 `plugin.builtin.vcs.isRepo`、`plugin.builtin.code-hosting.hasPr`） | Renderer（组件渲染） | `usePluginContextKey(pluginId, key, value)` 栈式注册（自动按插件隔离并在卸载或停用时释放） | [CommandContextKeyProvider.tsx](../../../../src/renderer/components/command/CommandContextKeyProvider.tsx) |
 | 命令、QuickPanel 条目与插件 i18n | Renderer（启动注册） | `ctx.commands.register(...)`、`ctx.i18n.registerLoaders(...)` / `registerResources(...)` 写入隔离命名空间 `plugin:<pluginId>`（`plugins/*/src/locales/*.json` 接入 `i18n:sync` 与 `i18n:check` 自动校验） | `CommandProvider`、`QuickPanel`、`i18next` |
 | 会话状态、宿主交互、oRPC 客户端、事件、持久 Cache、文案 | Renderer（组件渲染） | React Hooks：`useSessionContext`、`useHostActions`（`toast`、`confirm`、`openExternal`、`submitAgentTurn`、`rightPanel`）、`usePluginRpcClient`、`usePluginEvent`、`usePersistCache`、`usePluginTranslation` | 宿主 `PluginUiHostProvider` |
 
@@ -60,8 +61,8 @@ plugins/
 
 - 复用 [SettingsPage.tsx](../../../../src/renderer/pages/settings/SettingsPage.tsx) 的二级子菜单模式（路由 `/settings/plugins/$pluginId`，接入 `settingsSearch` 搜索索引）。
 - 同时支持声明式 `settingsSchema` 自动表单（简单配置项）与自定义 `settingsPage` 组件（页内可组合宿主渲染的 schema 区块）：
-  - **Git 设置（`plugins/git`）**：Git 可执行文件路径覆盖（系统 PATH / Windows MinGit / 自定义路径）、Worktree 默认目录与分支命名模板、Per-Turn 快照开关与阈值、插件启用/停用。
-  - **GitHub 设置（`plugins/github`）**：`gh` CLI 检测状态、交互式 OAuth Device Flow 登录/登出、PAT 管理、GitHub Enterprise host 列表、PR 轮询间隔、默认合并策略（`merge` / `squash` / `rebase`）、插件启用/停用。
+  - **VCS 设置（`plugins/vcs`）**：Git 可执行文件路径覆盖（系统 PATH / Windows MinGit / 自定义路径）、Worktree 默认目录与分支命名模板、Per-Turn 快照开关与阈值、插件启用/停用。
+  - **代码托管设置（`plugins/code-hosting`）**：CLI（`gh`）检测状态、交互式 OAuth Device Flow 登录/登出、PAT 管理、GitHub Enterprise host 列表、PR 轮询间隔、默认合并策略（`merge` / `squash` / `rebase`）、插件启用/停用。
 
 ### 3. 数据模型（仅 2 张 SQLite 表 + 可丢失状态走 `Cache`）
 
@@ -77,10 +78,10 @@ plugins/
 
 #### 内置插件生命周期（`Enable`、`Disable`、`Clear Cache`、`Sign Out`）
 
-作为第一方内置插件，`plugins/git` 与 `plugins/github` 提供 **启用 / 停用**、**清除缓存** 以及显式领域操作（**登出账号**、**移除 Worktree**），**不提供卸载**（通用外部插件的卸载与清理顺序定义在 [模块边界与统一插件系统](../architecture/2026-12-02-plugin-module-boundaries.md)）：
+作为第一方内置领域插件，`plugins/vcs` 与 `plugins/code-hosting` 提供 **启用 / 停用**、**清除缓存** 以及显式领域操作（**登出账号**、**移除 Worktree**），**不提供卸载**（通用外部插件的卸载与清理顺序定义在 [模块边界与统一插件系统](../architecture/2026-12-02-plugin-module-boundaries.md)）：
 
-- **停用 `plugins/git`**：立即释放其 `DisposableStore`（卸载 `Changes` 右侧面板、顶栏分支胶囊、侧栏 worktree 徽标、`agent.session.createOptions`、UI Context Keys、`agent.turn.*` 快照钩子与 `agent.context.provide`），但**完整保留**用户的 Git 仓库、磁盘上的 worktree 目录与 `vcs_worktree_binding` 记录，重新启用后无缝恢复。
-- **停用 `plugins/github`**：立即释放 `PR` 右侧面板、停止后台 PR/CI 轮询、移除 `codeHosting.*` Context Keys 与 PR 上下文注入，但**保留** `code_hosting_account`（仅在用户显式点击 **登出（Sign Out）** 时删除该 host 的凭据）。
+- **停用 `plugins/vcs`**：立即释放其 `DisposableStore`（卸载 `Changes` 右侧面板、顶栏分支胶囊、侧栏 worktree 徽标、`agent.session.createOptions`、`plugin.builtin.vcs.*` Context Keys、`agent.turn.*` 快照钩子、`agent.context.provide` 与 `vcsProviderToken` 提供者），但**完整保留**用户的 Git 仓库、磁盘上的 worktree 目录与 `vcs_worktree_binding` 记录，重新启用后无缝恢复。
+- **停用 `plugins/code-hosting`**：立即释放 `PR` 右侧面板、停止后台 PR/CI 轮询、移除 `plugin.builtin.code-hosting.*` Context Keys、PR 上下文注入与 `codeHostingProviderToken` 提供者，但**保留** `code_hosting_account`（仅在用户显式点击 **登出（Sign Out）** 时删除该 host 的凭据）。
 - **清除缓存（Clear Cache）**：仅清空可丢失的 `TurnVcsSnapshot`、`ChangeReviewState` 与 PR/CI/Timeline 缓存，绝不触碰用户 worktree、`vcs_worktree_binding` 或 `code_hosting_account`。
 
 ### 4. 业务逻辑：Git Worktree 与 Target Branch
@@ -135,7 +136,16 @@ plugins/
    - 三项操作均构造有界结构化提示（失败检查名与截断尾部日志、冲突文件列表与相对 `targetBranch` 的合并/变基指引、或评审线程文件/行号/内容），通过 `useHostActions().submitAgentTurn(...)`（桥接至 Cherry 标准回合准入）提交到当前智能体会话，绝不绕过工具审批也不静默修改文件。
    - 非 Git 工作区或非 GitHub 远端平滑降级（展示清晰空态/不支持态，零后台轮询）。
 
-### 7. 内部契约草案（`@cherrystudio/plugin-sdk`）
+### 7. 领域契约草案（`@cherrystudio/plugin-vcs/contract` 与 `@cherrystudio/plugin-code-hosting/contract`）
+
+领域 Provider SPI 归属各自领域插件的纯 `./contract` 子路径，不放在 `packages/plugin-sdk` 中，通过 `@cherrystudio/plugin-sdk/server` 的通用 `defineProvider<T>(id)` 令牌完成注册与查询：
+
+```typescript
+// plugins/vcs/src/contract/index.ts
+export const vcsProviderToken = defineProvider<VcsProvider>('vcs')
+// plugins/code-hosting/src/contract/index.ts
+export const codeHostingProviderToken = defineProvider<CodeHostingProvider>('code-hosting')
+```
 
 ```typescript
 export type VcsDiffScope =
@@ -201,30 +211,33 @@ export interface CodeHostingProvider {
 
 ### 8. 模块隔离：编译期、Oxlint 与边界单测
 
-为保证 `packages/plugin-sdk`、`plugins/git`、`plugins/github` 与 Cherry 宿主代码长期保持清晰隔离：
+为保证 `packages/plugin-sdk`、`plugins/vcs`、`plugins/code-hosting` 与 Cherry 宿主代码长期保持清晰隔离：
 
 - **编译期与类型系统边界**：
-  - `packages/plugin-sdk`、`plugins/git`、`plugins/github` 使用独立 `tsconfig`，零宿主路径别名（`@main/*`、`@renderer/*`、`@data/*`、`@application`、`@logger`、`@shared/*`），按运行环境拆分编译库（`shared` 仅 ES2022；`server` 为 Node 无 DOM/JSX；`ui` 为 DOM + JSX 无 Node），并通过 `package.json` `exports` 封闭子路径（`./shared`、`./server`、`./ui`）。
-  - 使用判别联合（`VcsHead` 区分 `branch` 与 `detached`、`TurnVcsSnapshot` 区分 `captured` 与 `skipped-*`/`failed`、`CodeHostingAuthStatus` 在 UI DTO 中物理不含 `token`）、克制的领域类型区分（保持宿主 `string` ID 不强行加 Brand，待统一现有 `MiniAppId`/`RuntimeId`，仅对易混淆值如 `TreeOid` 与 `CommitSha` 做区分）、对齐 [IpcError](../../../../src/shared/ipc/errors/IpcError.ts) 的开放 `PluginErrorCode`、最小宿主校验 `CallContext`、按领域分治的强类型 Hook Token（`ctx.hooks.tap`）、分离的 `ServerPluginContext` / 启动注册期 `UiPluginContext` / 渲染期 React Hooks、`@orpc/contract` 路由加 `@standard-schema/spec` 校验（零 Zod 进 Renderer）、强类型 `SlotMap`，以及宿主托管的 `DisposableStore` 清理。
+  - `packages/plugin-sdk`、`plugins/vcs`、`plugins/code-hosting` 使用独立 `tsconfig`，零宿主路径别名（`@main/*`、`@renderer/*`、`@data/*`、`@application`、`@logger`、`@shared/*`），按运行环境拆分编译库（`contract`/`shared` 仅 ES2022；`server` 为 Node 无 DOM/JSX；`ui` 为 DOM + JSX 无 Node），并通过 `package.json` `exports` 封闭子路径（`./contract`、`./shared`、`./server`、`./ui`）。
+  - 使用判别联合（`VcsHead` 区分 `branch` 与 `detached`、`TurnVcsSnapshot` 区分 `captured` 与 `skipped-*`/`failed`、`CodeHostingAuthStatus` 采用厂商中立的 `'cli'` 来源且 UI DTO 物理不含 `token`）、克制的领域类型区分（保持宿主 `string` ID 不强行加 Brand，待统一现有 `MiniAppId`/`RuntimeId`，仅对易混淆值如 `TreeOid` 与 `CommitSha` 做区分）、对齐 [IpcError](../../../../src/shared/ipc/errors/IpcError.ts) 的开放 `PluginErrorCode`、最小宿主校验 `CallContext`、统一按领域分治的强类型 Token（`define*Hook`、`defineSlot`、`defineProvider` 加 `ctx.getProviders(token)`）、分离的 `ServerPluginContext` / 启动注册期 `UiPluginContext` / 渲染期 React Hooks、`@orpc/contract` 路由加 `@standard-schema/spec` 校验（零 Zod 进 Renderer），以及宿主托管的 `DisposableStore` 清理。
 - **[.oxlintrc.json](../../../../.oxlintrc.json) `overrides` 强制规则（`oxlint --deny-warnings`）**：
   - `plugins/**/*.{ts,tsx}`：禁止宿主路径别名、`electron`、`better-sqlite3`、`drizzle-orm/**`、相对路径导入 `src/{main,renderer,shared,preload}/**`、`window.api` 与 `window.electron`。
-  - `plugins/*/**/*.{ts,tsx}`：禁止 `@cherrystudio/plugin-*` 与 `**/plugins/**`（强制 `plugins/git` 与 `plugins/github` 零跨插件直接引用）。
-  - `plugins/*/src/{shared,server,ui}/**` 与 `packages/plugin-sdk/src/**`：强制跨端隔离，在 `plugins/*/src/server/**` 中禁止 `child_process` 的 `exec`/`execSync`（强制 `execFile` 参数数组），并将 `plugins/*/src/ui/**` 纳入 Cherry 渲染层 UI lint 规则。
-  - `src/main/**` 与 `src/renderer/**`（仅白名单豁免 `src/main/services/plugins/registerBuiltinPlugins.ts` 与 `src/renderer/services/plugins/registerBuiltinUiPlugins.ts`）：禁止导入 `@cherrystudio/plugin-*`、`**/plugins/**` 及 `@cherrystudio/plugin-sdk/{src,dist}/**`，确保 `AgentRightPane.tsx`、`SettingsPage.tsx`、`VcsService` 与 `CodeHostingService` 永远无法直接导入具体插件。
-- **边界依赖单测**：为 `packages/plugin-sdk`、`plugins/git`、`plugins/github` 增加 `tests/boundary/dependencies.test.ts`（对齐 [agent-behavior 边界测试](../../../../packages/agent-behavior/tests/boundary/dependencies.test.ts)），校验封闭 `exports`、运行期 `dependencies` 白名单与 lockfile 一致性。
+  - `plugins/*/**/*.{ts,tsx}`：禁止跨插件实现导入（`@cherrystudio/plugin-*` 根路径与 `./server`/`./ui`/`./shared`，以及相对路径越界 `plugins/`），**仅允许**导入纯契约子路径 `@cherrystudio/plugin-*/contract`。
+  - `plugins/*/src/{contract,shared,server,ui}/**` 与 `packages/plugin-sdk/src/**`：强制跨端隔离，在 `plugins/*/src/server/**` 中禁止 `child_process` 的 `exec`/`execSync`（强制 `execFile` 参数数组），并将 `plugins/*/src/ui/**` 纳入 Cherry 渲染层 UI lint 规则。
+  - `src/main/**` 与 `src/renderer/**`（仅白名单豁免 `src/main/services/plugins/registerBuiltinPlugins.ts` 与 `src/renderer/services/plugins/registerBuiltinUiPlugins.ts`）：禁止导入 `@cherrystudio/plugin-*`、`(?:^|\.\./)plugins/` 及 `@cherrystudio/plugin-sdk/{src,dist}/**`，确保 `AgentRightPane.tsx`、`SettingsPage.tsx` 与宿主服务永远无法直接导入具体插件。
+- **边界与防泄漏单测**：为 `packages/plugin-sdk`、`plugins/vcs`、`plugins/code-hosting` 增加 `tests/boundary/dependencies.test.ts`（对齐 [agent-behavior 边界测试](../../../../packages/agent-behavior/tests/boundary/dependencies.test.ts)），校验封闭 `exports`、运行期 `dependencies` 白名单、lockfile 一致性、`./contract` 零运行期依赖以及 Second-Plugin Test（`packages/plugin-sdk` 与宿主核心管道中零具体插件或业务领域术语泄漏）。
 
 ### 9. 垂直交付拆分（叠层 PR）
 
 | 层级 | 范围 | 验证边界 |
 | --- | --- | --- |
 | PR 0（Spec） | 本双语 Spec（`2026-12-03-git-github-plugins`）与 `2026-12-02-plugin-module-boundaries` 的插件总架构同步 | `pnpm docs:check` 与语义评审 |
-| PR 1 | `packages/plugin-sdk`（`VcsProvider`、`CodeHostingProvider`、判别联合 DTO、开放 `PluginErrorCode`、强类型 Hook Token、`defineServerPlugin`、`defineUiPlugin`、`/ui` 多形态 `SlotRegistry` + 宿主 Hooks + `DisposableStore`）、基于 `plugin.rpc.*`/`plugin.event` 的 oRPC `IpcApiLink` / `RPCHandler`、`RightPanel` slot 桥接、`Settings > Plugins` 路由/slot、`CommandContextKeyProvider` 桥接、`PluginRegistryService`、`"plugins/*"` workspace 接入、`.oxlintrc.json` 隔离规则与边界依赖单测 | 包单元与边界测试 + `oxlint --deny-warnings` + `AgentRightPane` 与 `SettingsPage` 回归测试 |
-| PR 2 | `plugins/git` `server/`（`VcsProvider`、回合/会话 hooks、`agent.context.provide`）、`VcsService`、`vcs_worktree_binding` SQLite 表、主进程持久缓存回合快照、`vcs.*` `IpcApi`、`plugins/git` Worktree + Target Branch UI 与 Git 设置页 | 真实 `git init` 夹具测试、`setupTestDatabase()` 迁移测试与 Electron worktree 测试 |
-| PR 3 | `plugins/git` `ui/` `Changes` 右侧边栏（unstaged / staged / working / vs target / commit / per-turn 筛选、树形/平铺切换、持久 `Cache` 指纹失效 Reviewed 快捷按钮、stage/discard/commit、`@pierre/diffs`） | 渲染层契约测试 + Electron 实机 diff/已审走查 |
-| PR 4 | `plugins/github` `server/`（`CodeHostingProvider`、PR 上下文注入）、`CodeHostingService`、`code_hosting_account` 表、双轨鉴权（`gh` CLI + RFC 8628 Device Flow + PAT 统一存 SQLite `authConfig`）、GitHub REST/GraphQL 客户端、`code_hosting.*` `IpcApi` 与 GitHub 设置页 | 模拟 HTTP、数据库与令牌脱敏测试 + 真实 `gh`/OAuth 验证 |
-| PR 5 | `plugins/github` `ui/` `PR` 右侧边栏（CI 状态/日志 + Autofix、PR Review/Approve/回复/Resolve、Merge、Commit/Push/Pull、Resolve Conflict、Timeline、Create PR） | 渲染层契约测试 + Electron 实机 PR 全流程走查 |
+| PR 1 | 纯宿主 `packages/plugin-sdk`（`.`、`./server`、`./server/session`、`./server/agent`、`./ui`、`./ui/agent`；开放 `PluginErrorCode`、`define*Hook`、`defineSlot`、`defineProvider` 加 `ctx.getProviders`、`defineServerPlugin`、`defineUiPlugin`、`DisposableStore`）、基于 `plugin.rpc.*`/`plugin.event` 的 oRPC `IpcApiLink` / `RPCHandler`、`RightPanel` slot 桥接、`Settings > Plugins` 路由/slot、自动冠名的 `CommandContextKeyProvider` 与 `plugin:<id>` i18n 桥接、`PluginRegistryService`、`"plugins/*"` workspace 接入、`.oxlintrc.json` 隔离规则（仅放行 `./contract`）与边界防泄漏单测 | 包单元与边界测试 + `oxlint --deny-warnings` + `AgentRightPane` 与 `SettingsPage` 回归测试 |
+| PR 2 | `plugins/vcs`（`./contract` `VcsProvider` 与 `vcsProviderToken`、`./server` 内置 Git 适配器 + worktree/回合快照 hooks + `agent.context.provide` + oRPC router）、`vcs_worktree_binding` SQLite 表、主进程持久缓存回合快照、`plugins/vcs` Worktree + Target Branch UI 与 VCS 设置页 | 真实 `git init` 夹具测试、`setupTestDatabase()` 迁移测试与 Electron worktree 测试 |
+| PR 3 | `plugins/vcs` `ui/` `Changes` 右侧边栏（unstaged / staged / working / vs target / commit / per-turn 筛选、树形/平铺切换、持久 `Cache` 指纹失效 Reviewed 快捷按钮、stage/discard/commit、`@pierre/diffs`） | 渲染层契约测试 + Electron 实机 diff/已审走查 |
+| PR 4 | `plugins/code-hosting`（`./contract` `CodeHostingProvider` 与 `codeHostingProviderToken`、`./server` 内置 GitHub 适配器 + PR 上下文注入 + 查询 `vcsProviderToken` 的 oRPC router）、`code_hosting_account` 表、双轨鉴权（`gh` CLI + RFC 8628 Device Flow + PAT 统一存 SQLite `authConfig`）、GitHub REST/GraphQL 客户端与代码托管设置页 | 模拟 HTTP、数据库与令牌脱敏测试 + 真实 `gh`/OAuth 验证 |
+| PR 5 | `plugins/code-hosting` `ui/` `PR` 右侧边栏（CI 状态/日志 + Autofix、PR Review/Approve/回复/Resolve、Merge、经 `vcsProviderToken` 执行 Commit/Push/Pull、Resolve Conflict、Timeline、Create PR） | 渲染层契约测试 + Electron 实机 PR 全流程走查 |
 
 ## Alternatives considered
+
+- **把 `VcsProvider` 与 `CodeHostingProvider` 留在 `packages/plugin-sdk` 并在宿主建 `VcsService` / `CodeHostingService`**：不采用，宿主本身不直接调用 VCS 或代码托管，把业务领域 SPI 放进平台 SDK 会让未来每个插件领域都污染 `packages/plugin-sdk`。迁入领域插件的 `./contract` 后，`packages/plugin-sdk` 保持纯宿主所有权。
+- **首版拆成 4 个包（`plugins/vcs` + `plugins/git`、`plugins/code-hosting` + `plugins/github`）**：不采用，当前每个领域仅有一个内置实现，4 个包会增加薄壳样板与 `Settings > Plugins` 中容易困惑的多开关依赖；在 `plugins/vcs` 与 `plugins/code-hosting` 内置默认适配器同时导出开放 `ProviderToken`，既简洁又完整保留后续 `plugins/jj` / `plugins/gitlab` 的扩展性。
 
 - **把 Git 与 GitHub 直接写进 `src/renderer/features/` 或 `AgentRightPane.tsx`**：不采用，因为 `AgentRightPane.tsx` 已近 2000 行，且代码留在 `src/renderer/` 内会直接依赖渲染层内部模块，无法真正检验插件隔离边界。
 - **新造混合 Command、Menu、QuickPanel 与 Slots 的 `packages/ui-slots` 包**：不采用，属于大杂烩包；Command、Menu 与 QuickPanel 在 `src/renderer/` 已有清晰归属，客户端插件四件套契约直接收敛在 `@cherrystudio/plugin-sdk/ui` 更易维护。
@@ -238,7 +251,7 @@ export interface CodeHostingProvider {
 
 以下验证所有者为模块职责，非具体个人。所有验收标准在对应实现 PR 落地前均为待验证状态。
 
-- AC1 — `packages/plugin-sdk` 定义 `VcsProvider`、`CodeHostingProvider`、判别联合 DTO、开放 `PluginErrorCode`、按领域分治的强类型 Hook Token、`defineServerPlugin`、`defineUiPlugin` 及桥接入 `RightPanel`、`SettingsPage`、`CommandContextKeyProvider` 的 `/ui` Slot 与 Hooks；`plugins/git` 与 `plugins/github` 位于 `plugins/*` 下，具备独立 `tsconfig`、封闭 `exports`、`.oxlintrc.json` 边界约束（零宿主/跨插件/深层导入、禁 `exec`/`execSync`、仅两个启动注册白名单文件允许引用具体插件）与边界依赖单测，通信仅经 `IpcApi` 领域路由与基于 oRPC 的 `plugin.rpc.*`/`plugin.event` 漏斗且零 Zod 运行时进入 Renderer (verification: unit, oxlint, boundary, and renderer tests; owner: plugin host and UI SDK)
+- AC1 — `packages/plugin-sdk` 严格保持宿主所有权（`.`、`./server`、`./server/session`、`./server/agent`、`./ui`、`./ui/agent`；开放 `PluginErrorCode`、`define*Hook`、`defineSlot`、`defineProvider` 加 `ctx.getProviders`、`defineServerPlugin`、`defineUiPlugin` 以及宿主桥接的 `/ui` Slot 与 Hooks）；`plugins/vcs` 与 `plugins/code-hosting` 各自持有 `./contract` SPI（`VcsProvider`、`CodeHostingProvider`），位于 `plugins/*` 下，具备独立 `tsconfig`、封闭 `exports`、`.oxlintrc.json` 边界约束（零宿主/深层导入、跨插件导入仅放行 `@cherrystudio/plugin-*/contract`、禁 `exec`/`execSync`、仅两个启动注册白名单文件允许引用具体插件）与边界及 Second-Plugin 防泄漏单测，通信仅经基于 oRPC 的 `plugin.rpc.*`/`plugin.event` 漏斗且零 Zod 运行时进入 Renderer (verification: unit, oxlint, boundary, and renderer tests; owner: plugin host and UI SDK)
 - AC2 — 在新建或已有 Git worktree 中启动智能体会话时，规范校验仓库身份并将新会话的真实工作区绑定到该 worktree，持久化 `(sessionId, repoKey)` 与 `targetBranch`，显式处理 detached HEAD 与外部删除状态，且会话移入回收站时不删除 worktree (verification: real Git fixture, database migration, and Electron tests; owner: VCS service and workspace)
 - AC3 — 智能体回合开始与结束时通过 `agent.turn.before`/`after` 与临时 `GIT_INDEX_FILE` 按 `(sessionId, assistantMessageId, repoKey)` 采集 `beforeTreeOid` 与 `afterTreeOid` 存入主进程持久 `Cache`，不改写 `.git/index`、reflog 或提交记录（包含回合中途提交场景），在超时或超大仓库下降级为 `skipped-large` / `failed` 且不阻塞回合 (verification: real Git fixture and runtime hook tests; owner: VCS turn snapshot)
 - AC4 — `Changes` 右侧边栏支持按 `unstaged`、`staged`、`all working`、`vs targetBranch`（merge-base 三点 diff）、单个 `commit` 与 `per turn` 精确筛选，支持文件树与平铺视图切换，并使用 `@pierre/diffs` 渲染文件 diff (verification: renderer and Electron tests; owner: Changes panel)

@@ -20,27 +20,28 @@ First-party built-in plugins live in physically isolated workspace packages unde
 
 ```text
 packages/
-  plugin-sdk/          # Single contract package: shared, /server, /server/vcs, /server/code-hosting, /ui
+  plugin-sdk/          # Pure host platform SDK: ., /server, /server/session, /server/agent, /ui, /ui/agent
 
 plugins/
-  git/                 # @cherrystudio/plugin-git (exports: ./shared, ./server, ./ui)
-    src/shared/        # Pure types & RPC contracts (no Node or React)
-    src/server/        # Main entry: defineServerPlugin — Git VcsProvider, turn/session hooks, prompt context
-    src/ui/            # Renderer entry: defineUiPlugin — Changes panel, Worktree/TargetBranch UI, Git settings
-  github/              # @cherrystudio/plugin-github (exports: ./shared, ./server, ./ui)
-    src/shared/        # Pure types & RPC contracts
-    src/server/        # Main entry: defineServerPlugin — GitHub CodeHostingProvider, dual auth, PR prompt context
-    src/ui/            # Renderer entry: defineUiPlugin — PR panel, GitHub auth/settings page
+  vcs/                 # @cherrystudio/plugin-vcs (exports: ./contract, ./server, ./ui)
+    src/contract/      # Pure VcsProvider SPI types & vcsProviderToken (zero Node/React/runtime deps)
+    src/shared/        # Pure DTOs & oRPC router contracts (no Node or React)
+    src/server/        # Main entry: defineServerPlugin — built-in Git adapter, worktree/snapshot hooks, oRPC router, prompt context
+    src/ui/            # Renderer entry: defineUiPlugin — generic Changes panel, Worktree/TargetBranch UI, VCS settings
+  code-hosting/        # @cherrystudio/plugin-code-hosting (exports: ./contract, ./server, ./ui)
+    src/contract/      # Pure CodeHostingProvider SPI types & codeHostingProviderToken
+    src/shared/        # Pure DTOs & oRPC router contracts
+    src/server/        # Main entry: defineServerPlugin — built-in GitHub adapter, dual auth, oRPC router, PR prompt context
+    src/ui/            # Renderer entry: defineUiPlugin — generic PR panel, Agent handoff, Code Hosting settings
 ```
 
-- **Main-process host services**:
-  - `PluginRegistryService`: minimal built-in host registering `plugins/*` `server` entries (`VcsProvider`, `CodeHostingProvider`, lifecycle hooks, Agent context providers, and plugin RPC handlers).
-  - `VcsService`: executes Git via `execFile` argument arrays (system `PATH` with Windows MinGit fallback via [bundledGit.ts](../../../../src/main/utils/bundledGit.ts), `--` path separators, `GIT_TERMINAL_PROMPT=0`, `--no-optional-locks` on read queries, per-`repoCommonDir` serialization on mutating commands), manages worktrees and cached per-turn snapshots, and exposes `vcs.*` `IpcApi` routes + status/snapshot events.
-  - `CodeHostingService`: matches workspace remotes through registered `CodeHostingProvider` instances (`builtin.github`), manages GitHub auth (`gh` CLI auto-reuse, RFC 8628 Device Flow, PAT in unified SQLite `authConfig`), calls GitHub REST/GraphQL over Electron `net.fetch` (respecting `ProxyService`), caches remote PR/CI/timeline projections, and exposes `code_hosting.*` `IpcApi` routes.
+- **Main-process host vs domain plugins (zero domain services in `src/main/`)**:
+  - `PluginRegistryService` (host): minimal domain-agnostic host loading `plugins/*` `server` entries (`ProviderToken` registry via `registerProvider`/`getProviders`, typed `HookRegistry`, and oRPC `PluginRpcRouterRegistry`). Host code owns **no** `VcsService`, `CodeHostingService`, or `vcs.*` / `code_hosting.*` IPC tables.
+  - `plugins/vcs` (`server/`, built-in Git adapter under `providers/git/`): executes Git via `execFile` argument arrays (system `PATH` with Windows MinGit fallback, `--` path separators, `GIT_TERMINAL_PROMPT=0`, `--no-optional-locks` on read queries, per-`repoCommonDir` serialization on mutating commands), manages worktrees and cached per-turn snapshots, registers `vcsProviderToken`, and serves `Changes` UI via its own oRPC router. Future VCS plugins (e.g., `plugins/jj`) import `@cherrystudio/plugin-vcs/contract` and register additional `VcsProvider` implementations onto the same UI.
+  - `plugins/code-hosting` (`server/`, built-in GitHub adapter under `providers/github/`): matches workspace remotes through registered `CodeHostingProvider` instances, manages GitHub auth (`cli` auto-reuse, RFC 8628 Device Flow, PAT in unified SQLite `authConfig`), calls GitHub REST/GraphQL over host-brokered `fetch` (respecting `ProxyService`), caches remote PR/CI/timeline projections, registers `codeHostingProviderToken`, and serves `PR` UI via its own oRPC router. Future hosting plugins (e.g., `plugins/gitlab`) register onto `codeHostingProviderToken` to reuse the same PR UI.
 - **IPC transport (zero new raw Electron channels, zero `src/preload/ipc.ts` edits)**:
-  - **Host domain routes**: provider-agnostic `vcs.*` and `code_hosting.*` routes/events over [IpcApiService.ts](../../../../src/main/ipc/IpcApiService.ts) (wrapped into `@cherrystudio/plugin-sdk/ui` hooks by `PluginUiHostProvider`).
-  - **Generic plugin RPC funnel (oRPC over `IpcApi`)**: `plugin.rpc.call`, `plugin.rpc.cancel`, and `plugin.event` over `IpcApi` back an oRPC `IpcApiLink` / `RPCHandler`, letting plugins define `@orpc/contract` routers (validated with `@standard-schema/spec`) in `shared/`, register implementations in `server/`, and call them from `ui/` via `import type` oRPC Proxy clients (`usePluginRpcClient` / `usePluginEvent`, zero Zod runtime in Renderer) without hand-rolling an RPC framework or editing core IPC tables per plugin.
-  - **No plugin-to-plugin direct communication in v1**: `plugins/github` never imports `plugins/git`; when PR operations need branch/push/sync or status updates, they go strictly through host-provided `VcsService` (`vcs.*` / `vcs.status_changed`).
+  - **Unified plugin RPC funnel (oRPC over `IpcApi`)**: `plugin.rpc.call`, `plugin.rpc.cancel`, and `plugin.event` over [IpcApiService.ts](../../../../src/main/ipc/IpcApiService.ts) back an oRPC `IpcApiLink` / `RPCHandler`, letting each plugin define `@orpc/contract` routers (validated with `@standard-schema/spec`) in `shared/`, register implementations in `server/`, and call them from `ui/` via `import type` oRPC Proxy clients (`usePluginRpcClient` / `usePluginEvent`, zero Zod runtime in Renderer) without hand-rolling an RPC framework or adding per-domain host IPC tables.
+  - **Weak cross-plugin collaboration via `./contract` only**: `plugins/code-hosting` never imports `plugins/vcs`'s `./server` or `./ui`; it imports only `vcsProviderToken` and types from `@cherrystudio/plugin-vcs/contract` and queries `ctx.getProviders(vcsProviderToken)` through the host, degrading gracefully to `[]` if `plugins/vcs` is disabled.
 
 ### 2. Frontend plugin contract (`@cherrystudio/plugin-sdk/ui`), Settings slots, Context, and Hooks
 
@@ -48,11 +49,11 @@ Because isolated `plugins/*` UI packages cannot import `@renderer/*`, a bare `Sl
 
 | Capability | Process & phase | Exposed shape | Cherry host bridge |
 | --- | --- | --- | --- |
-| `VcsProvider` / `CodeHostingProvider` | Main (boot setup) | `defineServerPlugin` `ctx.registerVcsProvider` / `registerCodeHostingProvider` | `PluginRegistryService`, `VcsService`, `CodeHostingService` |
+| `VcsProvider` / `CodeHostingProvider` | Main (boot setup) | Domain-owned `ProviderToken` (`vcsProviderToken` / `codeHostingProviderToken` exported from `./contract`) via `ctx.registerProvider(token, impl)` & `ctx.getProviders(token)` | `PluginRegistryService` |
 | Turn & session hooks (`sessionBeforeCreateHook`, `sessionCreatedHook`, `agentTurnBeforeHook`, `agentTurnAfterHook`) | Main (boot setup) | Domain-owned typed Hook Tokens via `ctx.hooks.tap(token, fn)` (no monolithic global hook map) | [AgentSessionRuntimeService.ts](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts), `AgentSessionService` |
 | Agent Prompt Context injection (`agentContextProviderHook`) | Main (boot setup) | Collector Hook Token via `ctx.hooks.tap(agentContextProviderHook, fn)` | `AgentChatContextProvider` (injects branch/target/worktree/conflict status + optional PR summary) |
-| Multi-shape UI slots (`rightPanel`, `list`, `keyed`, `settingsPage`, `sessionCreateOption`) | Renderer (boot setup) | `defineUiPlugin` `ctx.slots.register*` (all wrapped in host `ErrorBoundary`) | [RightPanel.tsx](../../../../src/renderer/components/chat/panes/Shell/RightPanel.tsx), [SettingsPage.tsx](../../../../src/renderer/pages/settings/SettingsPage.tsx), `AgentChat` |
-| UI Context Keys (`vcs.isGitRepo`, `vcs.isWorktree`, `vcs.hasChanges`, `vcs.hasConflicts`, `codeHosting.isSignedIn`, `codeHosting.hasPr`, `codeHosting.hasFailingChecks`) | Renderer (component render) | `usePluginContextKey(key, value)` stacked registration (auto-released on unmount/disable) | [CommandContextKeyProvider.tsx](../../../../src/renderer/components/command/CommandContextKeyProvider.tsx) |
+| Typed UI slots (`agentRightPanelSlot`, `agentSessionHeaderSlot`, `agentSessionSidebarBadgeSlot`, `agentSessionCreateOptionsSlot`, `settingsPage`) | Renderer (boot setup) | Domain-owned `SlotToken` (`@cherrystudio/plugin-sdk/ui/agent`) via `ctx.slots.register(token, contribution)` (all wrapped in host `ErrorBoundary`) | [RightPanel.tsx](../../../../src/renderer/components/chat/panes/Shell/RightPanel.tsx), [SettingsPage.tsx](../../../../src/renderer/pages/settings/SettingsPage.tsx), `AgentChat` |
+| UI Context Keys (auto-scoped `plugin.<pluginId>.<key>`, e.g., `plugin.builtin.vcs.isRepo`, `plugin.builtin.code-hosting.hasPr`) | Renderer (component render) | `usePluginContextKey(pluginId, key, value)` stacked registration (auto-scoped and auto-released on unmount/disable) | [CommandContextKeyProvider.tsx](../../../../src/renderer/components/command/CommandContextKeyProvider.tsx) |
 | Commands, QuickPanel entries & plugin i18n | Renderer (boot setup) | `ctx.commands.register(...)`, `ctx.i18n.registerLoaders(...)` / `registerResources(...)` into isolated `plugin:<pluginId>` namespace (`plugins/*/src/locales/*.json` auto-synced/checked by `i18n:sync` & `i18n:check`) | `CommandProvider`, `QuickPanel`, `i18next` |
 | Session state, host UI actions, oRPC client, events, persist Cache, i18n | Renderer (component render) | React hooks: `useSessionContext`, `useHostActions` (`toast`, `confirm`, `openExternal`, `submitAgentTurn`, `rightPanel`), `usePluginRpcClient`, `usePluginEvent`, `usePersistCache`, `usePluginTranslation` | Host `PluginUiHostProvider` |
 
@@ -60,8 +61,8 @@ Because isolated `plugins/*` UI packages cannot import `@renderer/*`, a bare `Sl
 
 - Reuses [SettingsPage.tsx](../../../../src/renderer/pages/settings/SettingsPage.tsx)'s secondary submenu pattern (`/settings/plugins/$pluginId`, indexed by `settingsSearch`).
 - Supports declarative `settingsSchema` forms (for simple config fields) and custom `settingsPage` slot components (which may embed host-rendered schema blocks):
-  - **Git settings (`plugins/git`)**: Git executable override (system PATH / Windows MinGit / custom path), default worktree root and branch naming template, Per-Turn snapshot toggle and size/timeout guard, plugin enable/disable.
-  - **GitHub settings (`plugins/github`)**: `gh` CLI detection status, interactive OAuth Device Flow login/logout, PAT management, GitHub Enterprise host list, PR polling interval, default merge method (`merge` / `squash` / `rebase`), plugin enable/disable.
+  - **VCS settings (`plugins/vcs`)**: Git executable override (system PATH / Windows MinGit / custom path), default worktree root and branch naming template, Per-Turn snapshot toggle and size/timeout guard, plugin enable/disable.
+  - **Code Hosting settings (`plugins/code-hosting`)**: CLI (`gh`) detection status, interactive OAuth Device Flow login/logout, PAT management, GitHub Enterprise host list, PR polling interval, default merge method (`merge` / `squash` / `rebase`), plugin enable/disable.
 
 ### 3. Data model (2 SQLite tables + Cache for disposable state)
 
@@ -77,10 +78,10 @@ Following Cherry's Data System rule (SQLite only for irreplaceable business data
 
 #### Built-in plugin lifecycle (`Enable`, `Disable`, `Clear Cache`, `Sign Out`)
 
-As first-party built-in plugins, `plugins/git` and `plugins/github` support **Enable / Disable**, **Clear Cache**, and explicit domain actions (**Sign Out**, **Remove Worktree**), and do **not** expose Uninstall (general third-party Uninstall semantics live in [module boundaries](../architecture/2026-12-02-plugin-module-boundaries.md)):
+As first-party built-in domain plugins, `plugins/vcs` and `plugins/code-hosting` support **Enable / Disable**, **Clear Cache**, and explicit domain actions (**Sign Out**, **Remove Worktree**), and do **not** expose Uninstall (general third-party Uninstall semantics live in [module boundaries](../architecture/2026-12-02-plugin-module-boundaries.md)):
 
-- **Disabling `plugins/git`**: immediately disposes its `DisposableStore` (removing the `Changes` right panel, session header branch pill, sidebar worktree badge, `agent.session.createOptions`, UI Context Keys, `agent.turn.*` snapshot hooks, and `agent.context.provide`), while **preserving** the user's Git repositories, worktree directories on disk, and `vcs_worktree_binding` rows so re-enabling restores state seamlessly.
-- **Disabling `plugins/github`**: immediately disposes the `PR` right panel, stops background PR/CI polling, removes `codeHosting.*` Context Keys and PR prompt context injection, while **preserving** `code_hosting_account` (explicit **Sign Out** deletes credentials for that host).
+- **Disabling `plugins/vcs`**: immediately disposes its `DisposableStore` (removing the `Changes` right panel, session header branch pill, sidebar worktree badge, `agent.session.createOptions`, `plugin.builtin.vcs.*` UI Context Keys, `agent.turn.*` snapshot hooks, `agent.context.provide`, and `vcsProviderToken` provider), while **preserving** the user's Git repositories, worktree directories on disk, and `vcs_worktree_binding` rows so re-enabling restores state seamlessly.
+- **Disabling `plugins/code-hosting`**: immediately disposes the `PR` right panel, stops background PR/CI polling, removes `plugin.builtin.code-hosting.*` Context Keys, PR prompt context injection, and `codeHostingProviderToken` provider, while **preserving** `code_hosting_account` (explicit **Sign Out** deletes credentials for that host).
 - **Clear Cache**: clears disposable `TurnVcsSnapshot`, `ChangeReviewState`, and PR/CI/timeline caches without touching user worktrees, `vcs_worktree_binding`, or `code_hosting_account`.
 
 ### 4. Business logic: Git Worktree and Target Branch
@@ -135,7 +136,16 @@ As first-party built-in plugins, `plugins/git` and `plugins/github` support **En
    - All three actions build a bounded structured prompt (failing check names + trimmed tail logs; conflicting files + `targetBranch` sync/merge instructions; or review thread file/line/body) and dispatch a normal turn into the active Agent session via `useHostActions().submitAgentTurn(...)` (bridged to Cherry's standard runtime admission). They never bypass tool approval or mutate files silently outside an Agent turn.
    - Non-Git workspaces or non-GitHub remotes degrade cleanly (empty/unsupported state, zero background polling).
 
-### 7. Draft internal contracts (`@cherrystudio/plugin-sdk`)
+### 7. Draft domain contracts (`@cherrystudio/plugin-vcs/contract` & `@cherrystudio/plugin-code-hosting/contract`)
+
+Domain provider SPIs live in each domain plugin's pure `./contract` subpath rather than `packages/plugin-sdk`, registered and queried through `@cherrystudio/plugin-sdk/server`'s generic `defineProvider<T>(id)` token:
+
+```typescript
+// plugins/vcs/src/contract/index.ts
+export const vcsProviderToken = defineProvider<VcsProvider>('vcs')
+// plugins/code-hosting/src/contract/index.ts
+export const codeHostingProviderToken = defineProvider<CodeHostingProvider>('code-hosting')
+```
 
 ```typescript
 export type VcsDiffScope =
@@ -201,30 +211,33 @@ export interface CodeHostingProvider {
 
 ### 8. Module isolation: compile-time, Oxlint, and boundary tests
 
-To keep `packages/plugin-sdk`, `plugins/git`, `plugins/github`, and Cherry's host code cleanly isolated:
+To keep `packages/plugin-sdk`, `plugins/vcs`, `plugins/code-hosting`, and Cherry's host code cleanly isolated:
 
 - **Compile-time & type-system boundaries**:
-  - Standalone `tsconfig` files in `packages/plugin-sdk`, `plugins/git`, and `plugins/github` with zero host path aliases (`@main/*`, `@renderer/*`, `@data/*`, `@application`, `@logger`, `@shared/*`) and split runtime libs (`shared` = ES2022 only; `server` = Node without DOM/JSX; `ui` = DOM + JSX without Node); sealed `package.json` `exports` (`./shared`, `./server`, `./ui`).
-  - Discriminated unions (`VcsHead` separating `branch` vs `detached`, `TurnVcsSnapshot` separating `captured` vs `skipped-*`/`failed`, `CodeHostingAuthStatus` with no `token` field on UI DTOs), restrained domain type distinctions (keeping host `string` IDs unbranded until existing `MiniAppId`/`RuntimeId` brands are unified, while distinguishing confusable values like `TreeOid` vs `CommitSha`), open `PluginErrorCode` aligned with [IpcError](../../../../src/shared/ipc/errors/IpcError.ts), minimal host-verified `CallContext`, domain-owned typed Hook Tokens (`ctx.hooks.tap`), separated `ServerPluginContext` / boot-time `UiPluginContext` / render-time React hooks, `@orpc/contract` routers + `@standard-schema/spec` validation (zero Zod in Renderer), typed `SlotMap`, and host-owned `DisposableStore` cleanup.
+  - Standalone `tsconfig` files in `packages/plugin-sdk`, `plugins/vcs`, and `plugins/code-hosting` with zero host path aliases (`@main/*`, `@renderer/*`, `@data/*`, `@application`, `@logger`, `@shared/*`) and split runtime libs (`contract`/`shared` = ES2022 only; `server` = Node without DOM/JSX; `ui` = DOM + JSX without Node); sealed `package.json` `exports` (`./contract`, `./shared`, `./server`, `./ui`).
+  - Discriminated unions (`VcsHead` separating `branch` vs `detached`, `TurnVcsSnapshot` separating `captured` vs `skipped-*`/`failed`, `CodeHostingAuthStatus` with vendor-neutral `'cli'` source and no `token` field on UI DTOs), restrained domain type distinctions (keeping host `string` IDs unbranded until existing `MiniAppId`/`RuntimeId` brands are unified, while distinguishing confusable values like `TreeOid` vs `CommitSha`), open `PluginErrorCode` aligned with [IpcError](../../../../src/shared/ipc/errors/IpcError.ts), minimal host-verified `CallContext`, unified domain-owned typed Tokens (`define*Hook`, `defineSlot`, `defineProvider` + `ctx.getProviders(token)`), separated `ServerPluginContext` / boot-time `UiPluginContext` / render-time React hooks, `@orpc/contract` routers + `@standard-schema/spec` validation (zero Zod in Renderer), and host-owned `DisposableStore` cleanup.
 - **Oxlint `overrides` in [.oxlintrc.json](../../../../.oxlintrc.json) (`oxlint --deny-warnings`)**:
   - `plugins/**/*.{ts,tsx}`: ban host aliases, `electron`, `better-sqlite3`, `drizzle-orm/**`, relative imports into `src/{main,renderer,shared,preload}/**`, `window.api`, and `window.electron`.
-  - `plugins/*/**/*.{ts,tsx}`: ban `@cherrystudio/plugin-*` and `**/plugins/**` (zero cross-plugin imports between `plugins/git` and `plugins/github`).
-  - `plugins/*/src/{shared,server,ui}/**` & `packages/plugin-sdk/src/**`: enforce strict cross-runtime bans, ban `child_process` `exec`/`execSync` in `plugins/*/src/server/**` (requiring `execFile` argument arrays), and apply Cherry's renderer UI rules to `plugins/*/src/ui/**`.
-  - `src/main/**` & `src/renderer/**` (excluding only `src/main/services/plugins/registerBuiltinPlugins.ts` and `src/renderer/services/plugins/registerBuiltinUiPlugins.ts`): ban `@cherrystudio/plugin-*`, `**/plugins/**`, and deep `@cherrystudio/plugin-sdk/{src,dist}/**` imports so `AgentRightPane.tsx`, `SettingsPage.tsx`, `VcsService`, and `CodeHostingService` can never import concrete plugins directly.
-- **Boundary tests**: add `tests/boundary/dependencies.test.ts` (matching [agent-behavior boundary tests](../../../../packages/agent-behavior/tests/boundary/dependencies.test.ts)) for `packages/plugin-sdk`, `plugins/git`, and `plugins/github` checking sealed `exports`, allowlisted runtime `dependencies`, and lockfile parity.
+  - `plugins/*/**/*.{ts,tsx}`: ban cross-plugin implementation imports (`@cherrystudio/plugin-*` root/`./server`/`./ui`/`./shared` and relative `plugins/` escapes), permitting **only** pure-contract `@cherrystudio/plugin-*/contract` imports.
+  - `plugins/*/src/{contract,shared,server,ui}/**` & `packages/plugin-sdk/src/**`: enforce strict cross-runtime bans, ban `child_process` `exec`/`execSync` in `plugins/*/src/server/**` (requiring `execFile` argument arrays), and apply Cherry's renderer UI rules to `plugins/*/src/ui/**`.
+  - `src/main/**` & `src/renderer/**` (excluding only `src/main/services/plugins/registerBuiltinPlugins.ts` and `src/renderer/services/plugins/registerBuiltinUiPlugins.ts`): ban `@cherrystudio/plugin-*`, `(?:^|\.\./)plugins/`, and deep `@cherrystudio/plugin-sdk/{src,dist}/**` imports so `AgentRightPane.tsx`, `SettingsPage.tsx`, and host services can never import concrete plugins directly.
+- **Boundary & leak-guard tests**: add `tests/boundary/dependencies.test.ts` (matching [agent-behavior boundary tests](../../../../packages/agent-behavior/tests/boundary/dependencies.test.ts)) for `packages/plugin-sdk`, `plugins/vcs`, and `plugins/code-hosting` checking sealed `exports`, allowlisted runtime `dependencies`, lockfile parity, zero runtime imports in `./contract`, and the Second-Plugin Test (zero concrete plugin or domain-specific leaks inside `packages/plugin-sdk` and host plumbing).
 
 ### 9. Vertical delivery plan (stacked PRs)
 
 | Layer | Scope | Verification boundary |
 | --- | --- | --- |
 | PR 0 (Spec) | This bilingual Spec (`2026-12-03-git-github-plugins`) and plugin architecture updates in `2026-12-02-plugin-module-boundaries` | `pnpm docs:check` and semantic review |
-| PR 1 | `packages/plugin-sdk` (`VcsProvider`, `CodeHostingProvider`, discriminated-union DTOs, open `PluginErrorCode`, typed Hook Tokens, `defineServerPlugin`, `defineUiPlugin`, `/ui` multi-shape `SlotRegistry` + host hooks + `DisposableStore`), oRPC `IpcApiLink` / `RPCHandler` over `plugin.rpc.*`/`plugin.event`, `RightPanel` slot bridge, `Settings > Plugins` route/slot, `CommandContextKeyProvider` bridge, `PluginRegistryService`, `"plugins/*"` workspace wiring, `.oxlintrc.json` isolation overrides, and boundary dependency tests | Package unit & boundary tests + `oxlint --deny-warnings` + `AgentRightPane` & `SettingsPage` regression tests |
-| PR 2 | `plugins/git` `server/` (`VcsProvider`, turn/session hooks, `agent.context.provide`), `VcsService`, `vcs_worktree_binding` SQLite table, Main persist-cache per-turn snapshots, `vcs.*` `IpcApi`, `plugins/git` Worktree + Target Branch UI + Git settings page | Real `git init` fixture tests, `setupTestDatabase()` migration tests, Electron worktree test |
-| PR 3 | `plugins/git` `ui/` `Changes` right panel (unstaged / staged / working / vs target / commit / per-turn filters, Tree / Flat view, fingerprint-invalidated Reviewed toggle in persist `Cache`, stage/discard/commit, `@pierre/diffs`) | Renderer contract tests + live Electron diff/review walkthrough |
-| PR 4 | `plugins/github` `server/` (`CodeHostingProvider`, PR prompt context), `CodeHostingService`, `code_hosting_account` table, dual auth (`gh` CLI + RFC 8628 Device Flow + PAT in unified SQLite `authConfig`), GitHub REST/GraphQL client, `code_hosting.*` `IpcApi`, GitHub settings page | Mock-HTTP, database, and token-redaction tests + live `gh`/OAuth verification |
-| PR 5 | `plugins/github` `ui/` `PR` right panel (CI checks/logs + Autofix, PR review/approve/reply/resolve, merge, commit/push/pull, Resolve Conflict, timeline, Create PR) | Renderer contract tests + live Electron PR workflow verification |
+| PR 1 | Pure host `packages/plugin-sdk` (`.`, `./server`, `./server/session`, `./server/agent`, `./ui`, `./ui/agent`; open `PluginErrorCode`, `define*Hook`, `defineSlot`, `defineProvider` + `ctx.getProviders`, `defineServerPlugin`, `defineUiPlugin`, `DisposableStore`), oRPC `IpcApiLink` / `RPCHandler` over `plugin.rpc.*`/`plugin.event`, `RightPanel` slot bridge, `Settings > Plugins` route/slot, auto-scoped `CommandContextKeyProvider` & `plugin:<id>` i18n bridges, `PluginRegistryService`, `"plugins/*"` workspace wiring, `.oxlintrc.json` isolation overrides (allowing `./contract` only), and boundary + leak-guard tests | Package unit & boundary tests + `oxlint --deny-warnings` + `AgentRightPane` & `SettingsPage` regression tests |
+| PR 2 | `plugins/vcs` (`./contract` `VcsProvider` + `vcsProviderToken`, `./server` built-in Git adapter + worktree/turn-snapshot hooks + `agent.context.provide` + oRPC router), `vcs_worktree_binding` SQLite table, Main persist-cache per-turn snapshots, `plugins/vcs` Worktree + Target Branch UI + VCS settings page | Real `git init` fixture tests, `setupTestDatabase()` migration tests, Electron worktree test |
+| PR 3 | `plugins/vcs` `ui/` `Changes` right panel (unstaged / staged / working / vs target / commit / per-turn filters, Tree / Flat view, fingerprint-invalidated Reviewed toggle in persist `Cache`, stage/discard/commit, `@pierre/diffs`) | Renderer contract tests + live Electron diff/review walkthrough |
+| PR 4 | `plugins/code-hosting` (`./contract` `CodeHostingProvider` + `codeHostingProviderToken`, `./server` built-in GitHub adapter + PR prompt context + oRPC router querying `vcsProviderToken`), `code_hosting_account` table, dual auth (`gh` CLI + RFC 8628 Device Flow + PAT in unified SQLite `authConfig`), GitHub REST/GraphQL client, Code Hosting settings page | Mock-HTTP, database, and token-redaction tests + live `gh`/OAuth verification |
+| PR 5 | `plugins/code-hosting` `ui/` `PR` right panel (CI checks/logs + Autofix, PR review/approve/reply/resolve, merge, commit/push/pull via `vcsProviderToken`, Resolve Conflict, timeline, Create PR) | Renderer contract tests + live Electron PR workflow verification |
 
 ## Alternatives considered
+
+- **Keep `VcsProvider` and `CodeHostingProvider` inside `packages/plugin-sdk` plus host `VcsService` / `CodeHostingService`**: rejected because host code does not call VCS or code-hosting directly; placing domain SPIs inside the platform SDK would bloat `packages/plugin-sdk` for every future plugin domain. Moving SPIs into domain plugin `./contract` subpaths keeps `packages/plugin-sdk` strictly host-owned.
+- **Split into 4 packages (`plugins/vcs` + `plugins/git`, `plugins/code-hosting` + `plugins/github`) upfront**: rejected for v1 because each domain ships with one built-in backend today, and 4 packages would add boilerplate and confusing multi-toggle plugin dependencies in `Settings > Plugins`; shipping `plugins/vcs` and `plugins/code-hosting` with built-in adapters while exporting open `ProviderToken`s preserves full extensibility for future `plugins/jj` or `plugins/gitlab`.
 
 - **Implement Git and GitHub directly inside `src/renderer/features/` or `AgentRightPane.tsx`**: rejected because `AgentRightPane.tsx` is already nearly 2,000 lines and putting code inside `src/renderer/` lets it import internal renderer modules instead of validating real plugin isolation.
 - **Create a separate `packages/ui-slots` package combining Command, Menu, QuickPanel, and Slots**: rejected as a kitchen-sink package; Command, Menu, and QuickPanel already have clean owners in `src/renderer/`, and the four-part client plugin contract fits naturally in `@cherrystudio/plugin-sdk/ui`.
@@ -238,7 +251,7 @@ To keep `packages/plugin-sdk`, `plugins/git`, `plugins/github`, and Cherry's hos
 
 Verification owners below are module responsibilities, not assigned people. All criteria are pending until implementation PRs land.
 
-- AC1 — `packages/plugin-sdk` defines `VcsProvider`, `CodeHostingProvider`, discriminated-union DTOs, open `PluginErrorCode`, domain-owned typed Hook Tokens, `defineServerPlugin`, `defineUiPlugin`, and `/ui` slots/hooks bridged into `RightPanel`, `SettingsPage`, and `CommandContextKeyProvider`; `plugins/git` and `plugins/github` live under `plugins/*` with standalone `tsconfig`, sealed `exports`, `.oxlintrc.json` boundary enforcement (zero host/cross-plugin/deep imports, no `exec`/`execSync`, only the two bootstrap allowlist files importing concrete plugins), and boundary dependency tests, communicating solely via `IpcApi` domain routes and the oRPC-backed `plugin.rpc.*`/`plugin.event` funnel with zero Zod runtime in Renderer (verification: unit, oxlint, boundary, and renderer tests; owner: plugin host and UI SDK)
+- AC1 — `packages/plugin-sdk` stays strictly host-owned (`.`, `./server`, `./server/session`, `./server/agent`, `./ui`, `./ui/agent`; open `PluginErrorCode`, `define*Hook`, `defineSlot`, `defineProvider` + `ctx.getProviders`, `defineServerPlugin`, `defineUiPlugin`, and host-bridged `/ui` slots/hooks); `plugins/vcs` and `plugins/code-hosting` own their `./contract` SPIs (`VcsProvider`, `CodeHostingProvider`), live under `plugins/*` with standalone `tsconfig`, sealed `exports`, `.oxlintrc.json` boundary enforcement (zero host/deep imports, cross-plugin imports restricted strictly to `@cherrystudio/plugin-*/contract`, no `exec`/`execSync`, only the two bootstrap allowlist files importing concrete plugins), and boundary + Second-Plugin leak-guard tests, communicating solely via the oRPC-backed `plugin.rpc.*`/`plugin.event` funnel with zero Zod runtime in Renderer (verification: unit, oxlint, boundary, and renderer tests; owner: plugin host and UI SDK)
 - AC2 — Starting an Agent session in a new or existing Git worktree validates repository identity canonically, binds the session's real workspace to the worktree root with persisted `(sessionId, repoKey)` and `targetBranch`, handles detached HEAD and external deletion explicitly, and never deletes worktrees when trashing a session (verification: real Git fixture, database migration, and Electron tests; owner: VCS service and workspace)
 - AC3 — Starting and finishing an Agent turn captures `beforeTreeOid` and `afterTreeOid` per `(sessionId, assistantMessageId, repoKey)` in Main persist `Cache` via `agent.turn.before`/`after` and a temporary `GIT_INDEX_FILE` without mutating `.git/index`, reflog, or commits (including across mid-turn commits), degrading to `skipped-large` or `failed` on timeout/oversize without blocking the turn (verification: real Git fixture and runtime hook tests; owner: VCS turn snapshot)
 - AC4 — The `Changes` right panel filters diffs accurately by `unstaged`, `staged`, `all working`, `vs targetBranch` (merge-base three-dot), individual `commit`, and `per turn`, toggles between File Tree and Flat List views, and renders file diffs with `@pierre/diffs` (verification: renderer and Electron tests; owner: Changes panel)
