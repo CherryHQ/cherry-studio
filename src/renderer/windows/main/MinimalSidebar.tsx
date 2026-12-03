@@ -14,7 +14,7 @@ import useAvatar from '@renderer/hooks/useAvatar'
 import { useMacWindowControlsWidth } from '@renderer/hooks/useLeadingWindowControlsOverlay'
 import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { useNativeFullscreen } from '@renderer/hooks/useNativeFullscreen'
-import { isMac } from '@renderer/utils/platform'
+import { isMac, isWin } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
 const FeedbackDialog = lazy(() => import('@renderer/components/feedback/FeedbackDialog'))
@@ -32,7 +32,8 @@ export function MinimalSidebarToggle({
     <div
       className={cn(
         'absolute top-7 left-2 z-20 -translate-y-1/2 [-webkit-app-region:no-drag]',
-        isMac && !fullscreen && 'top-5.75'
+        isMac && !fullscreen && 'top-5.75',
+        isWin && 'top-[calc(env(titlebar-area-height,var(--app-top-chrome-height))/2)]'
       )}
       style={isMac && !fullscreen ? { left: `max(80px, ${controlsWidth})` } : undefined}>
       <ConversationSidebarToggleButton
@@ -58,7 +59,8 @@ export function MinimalSidebarHeader({
     <div
       className={cn(
         'flex h-14 shrink-0 items-center px-3 [-webkit-app-region:drag]',
-        isMac && !fullscreen && 'h-11.5 pl-[max(80px,env(titlebar-area-x))]'
+        isMac && !fullscreen && 'h-11.5 pl-[max(80px,env(titlebar-area-x))]',
+        isWin && 'h-[env(titlebar-area-height,var(--app-top-chrome-height))]'
       )}>
       <div className="size-[30px] shrink-0 [-webkit-app-region:no-drag]" />
       <div className="flex-1" />

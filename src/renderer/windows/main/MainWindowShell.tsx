@@ -17,7 +17,7 @@ import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import { useNativeFullscreen } from '@renderer/hooks/useNativeFullscreen'
 import { SidebarAvailableContext } from '@renderer/hooks/useSidebarAvailable'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
-import { isMac } from '@renderer/utils/platform'
+import { isMac, isWin } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 import { isSettingsPath } from '@shared/data/types/settingsPath'
 
@@ -65,7 +65,9 @@ export function MainWindowShell() {
     <header
       className={cn(
         'flex shrink-0 items-center gap-2 px-2 [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]',
-        isHome ? (isMac && !fullscreen ? 'h-11.5' : 'h-14') : 'h-11 border-b-[0.5px] border-border',
+        isHome ? (isMac && !fullscreen ? 'h-11.5' : 'h-14') : 'h-11',
+        (!isHome || isWin) && 'border-b-[0.5px] border-border',
+        isWin && 'h-[env(titlebar-area-height,var(--app-top-chrome-height))]',
         isHome && 'gap-0 transition-[padding-left] duration-300 ease-in-out motion-reduce:transition-none'
       )}
       style={isMac && !fullscreen && !sidebarOpen ? { paddingLeft: `max(80px, ${windowControlsWidth})` } : undefined}>

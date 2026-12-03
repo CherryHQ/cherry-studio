@@ -7,7 +7,7 @@ import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { useWindowScopedPersistCache } from '@renderer/hooks/useWindowScopedPersistCache'
 import type { PaneManualToggleSignal } from '@renderer/types/conversationLayout'
-import { isMac } from '@renderer/utils/platform'
+import { isMac, isWin } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
 import { useOptionalRightPanelState, useRightPanelComposerElevated } from '../panes/Shell'
@@ -310,7 +310,8 @@ export function ChatAppShell({
   const minimalMode = minimal?.enabled && minimal.isHome
   const isMacTransparentWindow = useMacTransparentWindow()
   const listMinWidth = minimalMode && isMac ? MINIMAL_MAC_RESOURCE_LIST_PANE_MIN_WIDTH : RESOURCE_LIST_PANE_MIN_WIDTH
-  const fullHeightRightPane = Boolean(minimalMode && mainHeader && rightPane)
+  // Windows needs a shared title bar above the right pane for its trailing window controls.
+  const fullHeightRightPane = Boolean(!isWin && minimalMode && mainHeader && rightPane)
   const hasCenterContent = centerContent !== undefined
   const leftPaneOpen = Boolean(paneOpen && panePosition === 'left')
   const rightPaneOpen = Boolean(paneOpen && panePosition === 'right')

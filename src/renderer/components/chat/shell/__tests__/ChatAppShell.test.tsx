@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WindowFrameProvider } from '@renderer/components/chat/shell/WindowFrameContext'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { TabIdContext } from '@renderer/hooks/tab'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 
 import { ChatAppShell } from '../ChatAppShell'
 import {
@@ -58,8 +60,16 @@ interface RightPanelStateMockValue {
 }
 
 const composerElevatedMock = vi.hoisted(() => ({ current: false }))
+const platformMock = vi.hoisted(() => ({ isWin: false }))
 const rightPanelStateMock = vi.hoisted(() => ({
   current: undefined as RightPanelStateMockValue | undefined
+}))
+
+vi.mock(import('@renderer/utils/platform'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  get isWin() {
+    return platformMock.isWin
+  }
 }))
 
 vi.mock('@renderer/utils/style', () => ({
@@ -118,6 +128,7 @@ describe('ChatAppShell', () => {
   beforeEach(() => {
     rightPanelStateMock.current = undefined
     composerElevatedMock.current = false
+    platformMock.isWin = false
     Object.defineProperty(window, 'innerWidth', {
       configurable: true,
       value: 1200,
@@ -153,6 +164,21 @@ describe('ChatAppShell', () => {
     document.documentElement.style.removeProperty('--assistants-width')
     vi.restoreAllMocks()
     globalThis.ResizeObserver = originalResizeObserver
+  })
+
+  it('keeps the Windows minimal-mode toolbar above both the conversation and the right pane', () => {
+    platformMock.isWin = true
+
+    render(
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'home' }}>
+        <TabIdContext value="home">
+          <ChatAppShell mainHeader={<header>Toolbar</header>} main={<section />} rightPane={<aside />} />
+        </TabIdContext>
+      </MinimalModeContext>
+    )
+
+    const toolbar = screen.getByRole('banner')
+    expect(toolbar.parentElement?.nextElementSibling).toContainElement(screen.getByRole('complementary'))
   })
 
   it('keeps conversation content usable when the main header throws', async () => {
