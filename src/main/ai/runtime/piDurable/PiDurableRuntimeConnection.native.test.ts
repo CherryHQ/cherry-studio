@@ -756,8 +756,8 @@ describe('desktop Pi Durable connection', () => {
           sessionId: input.sessionId,
           messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: replacement }] } }]
         })
-        reserveDurableBranchTx(tx, input.sessionId, row.id, nativeId, contextId)
-        if (contextId) messages.setEditRuntimeTx(tx, input.sessionId, row.id, nativeId)
+        const reserved = reserveDurableBranchTx(tx, input.sessionId, row.id, nativeId, contextId)
+        if (contextId) messages.stampMessageContextTx(tx, input.sessionId, [row.id], reserved.id)
         if (fail === 'commit') throw new Error('product commit failed')
         return row
       }
@@ -891,7 +891,7 @@ describe('desktop Pi Durable connection', () => {
         handoffCutoffMessageId: other.id,
         nativeThreadId: '2'
       })
-      contexts.bindContext(collision.id, '2')
+      contexts.activateContext(collision.id, '2', { supersedeSession: false })
       messages.selectBranch(input.sessionId, answer.id)
       const before = messages.listSessionMessages(input.sessionId).items
       if (fail === 'receipt') {
@@ -1949,11 +1949,11 @@ describe('desktop Pi Durable connection', () => {
       writeFileSync(transcriptPath, '{"type":"user"}\n')
 
       const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, input.sessionId))
-      const hClaude = contexts.bindContext(
+      const hClaude = contexts.activateContext(
         prepareClaudeBranch(input.sessionId, '', 'cc-before-compact', rootId).id,
-        'cc-before-compact'
-      )
-      contexts.activateContextTx(dbh.db, hClaude.id, 'cc-before-compact')
+        'cc-before-compact',
+        { supersedeSession: false }
+      ).activated
       const u1 = messages.saveMessage({
         sessionId: input.sessionId,
         parentId: rootId,

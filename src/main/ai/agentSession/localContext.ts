@@ -177,14 +177,13 @@ export function localContext(
             ? anchorMessageId
             : null
         : null
-    const isBound = Boolean(nativeId && provisional?.nativeConfirmed !== false)
     const reserved = contexts.reserveBranchTx(tx, {
       id: provisional?.id,
       sessionId,
       runtimeKind: 'local',
       localProviderId: target.providerId,
       nativeThreadId: nativeId,
-      status: isBound && !replaces && !handoffCutoff ? 'active' : 'pending',
+      status: 'pending',
       ...(handoffCutoff && {
         handoffCutoffMessageId: handoffCutoff,
         handoffStatus: 'pending' as const

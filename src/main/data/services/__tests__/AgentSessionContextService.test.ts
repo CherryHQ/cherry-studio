@@ -58,6 +58,13 @@ describe('native association transactions', () => {
     expect(() => contexts.bindContext(reserved.id, 'different')).toThrow('identity cannot change')
     expect(contexts.context(reserved.id).status).toBe('pending')
     contexts.bindContext(reserved.id, 'native')
+    expect(contexts.context(reserved.id)).toMatchObject({
+      id: reserved.id,
+      nativeThreadId: 'native',
+      status: 'pending'
+    })
+    expect(messages.hasRuntimeResumeToken('session', 'native')).toBe(false)
+    contexts.confirmNativeAdmission(reserved.id)
     expect(messages.hasRuntimeResumeToken('session', 'native')).toBe(true)
     expect(contexts.context(reserved.id)).toMatchObject({
       id: reserved.id,
@@ -85,7 +92,7 @@ describe('native association transactions', () => {
       durableStoreId: oldStore.id,
       nativeThreadId: '2'
     })
-    contexts.bindContext(original.id, '2')
+    contexts.activateContext(original.id, '2', { supersedeSession: false })
     const oldCheckpoint = { runtime: 'pi-durable', backendId: oldStore.id, conversationId: '2', entryId: 'retained' }
     contexts.saveCheckpointTx(dbh.db, original.id, first.id, { checkpoint: oldCheckpoint })
 

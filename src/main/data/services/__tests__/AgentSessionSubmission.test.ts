@@ -38,7 +38,7 @@ describe('message-owned native input bindings', () => {
       durableStoreId: store.id,
       nativeThreadId: 'native-session'
     })
-    contexts.bindContext(context.id, 'native-session')
+    contexts.activateContext(context.id, 'native-session', { supersedeSession: false })
     contextId = context.id
     messageId = uuid()
     messages.saveMessage({
@@ -253,7 +253,7 @@ describe('message-owned native input bindings', () => {
     const other = application
       .get('DbService')
       .withWriteTx((tx) => reservePiBranchTx(tx, sessionId, edited.id, 'other-thread'))
-    contexts.bindContext(other.id, 'other-thread')
+    contexts.activateContext(other.id, 'other-thread', { supersedeSession: false })
     expect(messages.saveInputTimelinePosition(sessionId, messageId, other.id)).toBeUndefined()
     expect(messages.inputBinding(sessionId, messageId)).toEqual({ contextId, nativeInputId: null })
   })

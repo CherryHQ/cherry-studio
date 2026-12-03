@@ -144,7 +144,6 @@ describe('retired DSH session migration', () => {
         status: 'success',
         createdAt: 10,
         data: {
-          nativeSessionId: 'old-edit-id',
           parts: [
             { type: 'text', text: 'Remember the migration marker: cherry-pi-928.' },
             // Built via pathToFileURL so the fixture is a valid absolute file
@@ -168,7 +167,6 @@ describe('retired DSH session migration', () => {
         status: 'success',
         createdAt: 20,
         data: {
-          runtimeAnchor: { checkpoint: { runtime: 'dsh', runtimeSessionId: 'old-dsh-token', boundary: 1 } },
           parts: [
             { type: 'text', text: 'The marker is cherry-pi-928.' },
             {
@@ -385,18 +383,16 @@ describe('retired DSH session migration', () => {
   })
 
   it.each([false, true])('preserves queued turn boundaries when the later turn completed: %s', async (completed) => {
-    dbh.db
-      .update(agentSessionMessageTable)
-      .set({
-        data: {
-          runtimeAnchor: {
-            checkpoint: { runtime: 'dsh', runtimeSessionId: 'old-dsh-token', boundary: 2 },
-            excludedMessageIds: ['user-3']
-          }
-        } as unknown as typeof agentSessionMessageTable.$inferInsert.data
-      })
-      .where(eq(agentSessionMessageTable.id, 'assistant-2'))
-      .run()
+    const legacyCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: 'conversation',
+      runtimeKind: 'pi',
+      nativeThreadId: 'old-dsh-token',
+      status: 'reclaimable'
+    })
+    agentSessionContextService.saveCheckpointTx(dbh.db, legacyCtx.id, 'assistant-2', {
+      checkpoint: { runtime: 'dsh', runtimeSessionId: 'old-dsh-token', boundary: 2 },
+      excludedMessageIds: ['user-3']
+    })
     insertAgentSessionMessages(dbh.db, {
       parentId: seedSessionRoot(dbh.db, 'conversation'),
       id: 'user-3',

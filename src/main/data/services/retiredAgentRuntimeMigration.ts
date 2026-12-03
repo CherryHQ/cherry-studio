@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
 
-import { asc, eq, like, sql } from 'drizzle-orm'
+import { asc, desc, eq, like, sql } from 'drizzle-orm'
 
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
+import { agentSessionContextCheckpointTable } from '@data/db/schemas/agentSessionContextCheckpoint'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { appStateTable } from '@data/db/schemas/appState'
@@ -106,7 +108,25 @@ export function readRetiredAgentSessionHistory(db: DbOrTx, sessionId: string) {
         .all()
     )
   )
-  return { workspacePath: session.path, messages }
+  const checkpoints: Record<string, unknown> = {}
+  for (const row of db
+    .select({
+      messageId: agentSessionContextCheckpointTable.messageId,
+      checkpoint: agentSessionContextCheckpointTable.checkpoint
+    })
+    .from(agentSessionContextCheckpointTable)
+    .innerJoin(agentSessionContextTable, eq(agentSessionContextTable.id, agentSessionContextCheckpointTable.contextId))
+    .where(eq(agentSessionContextTable.sessionId, sessionId))
+    .orderBy(
+      sql`CASE ${agentSessionContextTable.status} WHEN 'active' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END`,
+      desc(agentSessionContextCheckpointTable.updatedAt),
+      asc(agentSessionContextCheckpointTable.contextId),
+      asc(agentSessionContextCheckpointTable.messageId)
+    )
+    .all()) {
+    if (!(row.messageId in checkpoints)) checkpoints[row.messageId] = row.checkpoint
+  }
+  return { workspacePath: session.path, messages, checkpoints }
 }
 
 export function commitRetiredAgentSessionMigration(
@@ -139,7 +159,6 @@ export function commitRetiredAgentSessionMigration(
     tx.update(agentSessionMessageTable)
       .set({
         ...(contextId && row.role !== 'root' ? { contextId } : {}),
-        data: sql`json_remove(${agentSessionMessageTable.data}, '$.runtimeAnchor', '$.nativeSessionId')`,
         status: pendingMessageIds.has(row.id) ? 'pending' : row.status,
         updatedAt: row.updatedAt
       })
@@ -147,13 +166,6 @@ export function commitRetiredAgentSessionMigration(
       .run()
     if (anchor && contextId) {
       agentSessionContextService.saveCheckpointTx(tx, contextId, row.id, anchor)
-    } else if (anchor) {
-      tx.update(agentSessionMessageTable)
-        .set({
-          data: sql`json_set(${agentSessionMessageTable.data}, '$.runtimeAnchor', json(${JSON.stringify(anchor)}))`
-        })
-        .where(eq(agentSessionMessageTable.id, row.id))
-        .run()
     }
   }
   tx.delete(appStateTable)

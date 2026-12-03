@@ -31,7 +31,7 @@ beforeEach(() => {
 /** A delivery interrupted before dispatch or before the native receipt reached Main. */
 function interruptedDelivery(dispatched: boolean) {
   const branch = prepareDurableBranch('target')
-  const context = contexts.bindContext(branch.id, '1')
+  const context = contexts.activateContext(branch.id, '1', { supersedeSession: false }).activated
   const request = messages.acceptSessionDelivery({
     senderAgentId: 'agent',
     senderSessionId: 'sender',

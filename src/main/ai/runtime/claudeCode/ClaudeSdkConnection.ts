@@ -131,6 +131,7 @@ export abstract class ClaudeSdkConnection<
     | { state: 'attached' | 'closing'; resource: ClaudeChildResource }
   >()
   private runActive = false
+  private pendingAdmissionContextId?: string
   private slashCommand?: {
     requestId: string
     branchHead: string
@@ -263,7 +264,15 @@ export abstract class ClaudeSdkConnection<
     if (!operation) throw new Error('Claude follow-up is unavailable')
     this.runActive = true
     const result = await operation.submit({ inputId: draft.inputId, content: sdkMessage.message.content })
-    applyNativeSubmissionResult(this.input.sessionId, contextId, result)
+    const admitted = applyNativeSubmissionResult(this.input.sessionId, contextId, result)
+    if (result.status === 'acknowledged') {
+      if (admitted) {
+        this.context = admitted
+        if (this.pendingAdmissionContextId === contextId) this.pendingAdmissionContextId = undefined
+      } else if (this.context?.id === contextId && this.context.status === 'pending') {
+        this.pendingAdmissionContextId = contextId
+      }
+    }
     if (result.status !== 'acknowledged') throw new Error(result.error?.message ?? result.status)
   }
 
@@ -433,6 +442,7 @@ export abstract class ClaudeSdkConnection<
   private async closeQuery(): Promise<void> {
     this.promptSuggestion.clear()
     this.closing = true
+    this.pendingAdmissionContextId = undefined
     this.slashCommand?.receipt.reject(new Error('Claude closed before confirming the command'))
     if (this.parkedQuery) {
       await this.parkedQuery.warmQuery[Symbol.asyncDispose]()
@@ -714,8 +724,12 @@ export abstract class ClaudeSdkConnection<
         this.handle = opened.value
         await this.observeRoot(this.handle)
       }
-      if (this.context.status !== 'active' || this.context.nativeThreadId !== control.sessionId)
+      if (this.context.nativeThreadId !== control.sessionId)
         this.context = this.bindNativeContext(this.context, control.sessionId)
+      if (this.pendingAdmissionContextId === this.context.id && this.context.nativeThreadId) {
+        this.context = contexts.confirmNativeAdmission(this.context.id)?.activated ?? this.context
+        if (this.context.status === 'active') this.pendingAdmissionContextId = undefined
+      }
       this.updateResumeToken(control.sessionId)
     } else if (control.type === 'diagnostic') {
       logger.warn(control.message, { detail: control.detail })
@@ -723,6 +737,7 @@ export abstract class ClaudeSdkConnection<
       if (control.sessionId !== this.handle?.claude.sessionId) return
       if (control.terminal || control.failure) this.runActive = false
       if (control.failure) {
+        this.pendingAdmissionContextId = undefined
         const error = new ClaudeCodeResultError(control.failure)
         logAiFailure(logger, 'Claude Code result failed', error, 'agent.claude.prompt', classifyClaudeFailure(error))
         return { type: 'error', error }

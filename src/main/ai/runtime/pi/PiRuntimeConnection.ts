@@ -414,7 +414,8 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
       if (opened.status !== 'confirmed') throw this.failure ?? new Error(opened.error.message)
       this.failure = undefined
       this.handle = opened.value
-      if (files.length) this.context = contexts.bindContext(this.context.id, nativeId)
+      if (files.length)
+        this.context = contexts.activateContext(this.context.id, nativeId, { supersedeSession: false }).activated
       const observed = await this.handle.pi.observe((batch) => this.handleObservation(batch))
       if (observed.status !== 'confirmed') throw new Error(observed.error.message)
       this.observation = observed.value
@@ -550,7 +551,8 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
     const send = this.handle?.input.submit
     if (!send) throw new Error('Pi input operation is unavailable')
     const result = await send(draft)
-    applyNativeSubmissionResult(this.input.sessionId, this.context!.id, result)
+    const admitted = applyNativeSubmissionResult(this.input.sessionId, this.context!.id, result)
+    if (admitted) this.context = admitted
     if (result.status === 'acknowledged') {
       if (result.facts.includes('locally-handled') && !this.active) this.finishTurn()
     } else {
@@ -859,7 +861,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
         id &&
         event.entries.some((entry) => entry.type === 'message' && (entry.role === 'user' || entry.role === 'assistant'))
       ) {
-        this.context = contexts.bindContext(this.context.id, id)
+        this.context = contexts.confirmNativeAdmission(this.context.id)?.activated ?? this.context
         this.eventQueue.push({ type: 'resume-token', token: id })
       }
     } else if (event.type === 'compaction-start') {

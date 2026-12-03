@@ -559,7 +559,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     })()
     this.admission = submitted.catch(() => undefined)
     const result = await submitted
-    applyNativeSubmissionResult(this.input.sessionId, this.context!.id, result)
+    const admitted = applyNativeSubmissionResult(this.input.sessionId, this.context!.id, result)
+    if (admitted) this.context = admitted
     if (result.status !== 'acknowledged') {
       throw new Error(result.error.message)
     }

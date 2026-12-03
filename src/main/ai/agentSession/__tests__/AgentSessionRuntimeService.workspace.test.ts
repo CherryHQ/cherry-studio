@@ -718,11 +718,11 @@ it('supersedes a prior Claude root only after a real post-/clear local prompt is
   await service._doInit()
   setup('acp')
   const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'session'))
-  const hClaude = agentSessionContextService.bindContext(
+  const hClaude = agentSessionContextService.activateContext(
     prepareClaudeBranch('session', directory, 'cc-before-local', rootId).id,
-    'cc-before-local'
-  )
-  agentSessionContextService.activateContextTx(dbh.db, hClaude.id, 'cc-before-local')
+    'cc-before-local',
+    { supersedeSession: false }
+  ).activated
   const u1 = agentSessionMessageService.saveMessage({
     sessionId: 'session',
     parentId: rootId,
@@ -789,11 +789,11 @@ it('keeps a prior Claude transcript claimed through post-/clear Codex /review un
   await service._doInit()
   setup('codex')
   const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'session'))
-  const hClaude = agentSessionContextService.bindContext(
+  const hClaude = agentSessionContextService.activateContext(
     prepareClaudeBranch('session', '', 'cc-before-review', rootId).id,
-    'cc-before-review'
-  )
-  agentSessionContextService.activateContextTx(dbh.db, hClaude.id, 'cc-before-review')
+    'cc-before-review',
+    { supersedeSession: false }
+  ).activated
   const u1 = agentSessionMessageService.saveMessage({
     sessionId: 'session',
     parentId: rootId,

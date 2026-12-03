@@ -460,20 +460,13 @@ export class AgentChatContextProvider implements ChatContextProvider {
               nativeContextId
             )
           if (reserved?.id) {
-            agentSessionMessageService.stampMessageContextTx?.(
+            agentSessionMessageService.stampMessageContextTx(
               tx,
               validated.sessionId,
               [validated.userMessageId, result.assistantMessageId],
               reserved.id
             )
           }
-          if (validated.agentType !== 'pi-durable' || nativeContextId)
-            agentSessionMessageService.setEditRuntimeTx(
-              tx,
-              validated.sessionId,
-              validated.userMessageId,
-              nativeSessionId
-            )
           return result
         }
       )

@@ -597,15 +597,9 @@ function cloneMessages(
   // oxlint-disable-next-line no-restricted-globals -- Fork once: isolate the selected branch rows before assigning destination IDs.
   const messages = rows.map((row) => structuredClone(row))
   remapNativeHistory(messages, prepared)
-  const nativeIds = new Map(prepared.map(({ group, result }) => [group.context.nativeThreadId, result.resumeToken]))
   const checkpoints: Array<{ contextId: string; messageId: string; checkpoint: unknown }> = []
   const cloned = messages.map((row) => {
     const data = row.data
-    const legacyNative = (data as Record<string, unknown>)['nativeSessionId']
-    const nativeId = typeof legacyNative === 'string' ? nativeIds.get(legacyNative) : undefined
-    if (nativeId) (data as Record<string, unknown>).nativeSessionId = nativeId
-    else delete (data as Record<string, unknown>).nativeSessionId
-    delete (data as Record<string, unknown>).runtimeAnchor
     const newMessageId = ids.get(row.id)!
     const targetContextId = row.contextId
     const anchor = RuntimeForkAnchorSchema.safeParse(row.forkAnchor)

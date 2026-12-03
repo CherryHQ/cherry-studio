@@ -128,8 +128,8 @@ describe('Pi branch publication with native files', () => {
               { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Edited question' }] } }
             ]
           })
-          reservePiBranchTx(tx, 'product', row.id, nativeId)
-          messages.setEditRuntimeTx(tx, 'product', row.id, nativeId)
+          const reserved = reservePiBranchTx(tx, 'product', row.id, nativeId)
+          messages.stampMessageContextTx(tx, 'product', [row.id], reserved.id)
           return { row, nativeId }
         }
       )

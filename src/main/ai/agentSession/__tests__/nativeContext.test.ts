@@ -122,7 +122,7 @@ function confirmPiContext(contextId: string) {
   const context = contexts.context(contextId)
   if (!context.nativeThreadId) throw new Error('Pi context has no native identity')
   loadPiSession(contextRuntimeBackendKey(context), context.nativeThreadId)
-  return contexts.bindContext(context.id, context.nativeThreadId)
+  return contexts.activateContext(context.id, context.nativeThreadId, { supersedeSession: false }).activated
 }
 
 async function openNativeContext(
@@ -226,7 +226,10 @@ describe('native context storage and reconciliation', () => {
     cleanup.push(() => runtime.shutdown())
     const create = async (input: Parameters<PiDurableRuntime['create']>[0]) => {
       const result = await runtime.create({ ...input, init: root.init })
-      const context = result.status === 'confirmed' ? contexts.bindContext(intent.id, result.value.thread.id) : intent
+      const context =
+        result.status === 'confirmed'
+          ? contexts.activateContext(intent.id, result.value.thread.id, { supersedeSession: false }).activated
+          : intent
       return { context, result }
     }
     return { backend: contexts.durableStore(intent.durableStoreId!), runtime, options, faux, create }
@@ -277,7 +280,7 @@ describe('native context storage and reconciliation', () => {
       if ('status' in recovered) throw new Error(recovered.reason)
       try {
         expect(recovered.nativeId).toBe(handle.thread.id)
-        expect(contexts.context(intent.id)).toMatchObject({ nativeThreadId: handle.thread.id, status: 'active' })
+        expect(contexts.context(intent.id)).toMatchObject({ nativeThreadId: handle.thread.id, status: 'pending' })
         expect((await recovered.storage.scanConversations({}, 100, undefined, BACKGROUND_CONTEXT)).items).toHaveLength(
           1
         )

@@ -54,9 +54,7 @@ export async function readSessionHistory(
     return !locallyHandled
   })
   if (
-    prefix.some(
-      (row) => Boolean((row.data as Record<string, unknown>)['nativeSessionId']) || row.contextId || row.inputContextId
-    ) &&
+    prefix.some((row) => Boolean(row.contextId || row.inputContextId)) &&
     !(contextRow?.handoffStatus === 'pending' || contextRow?.projectionState?.referenceHistory)
   )
     return

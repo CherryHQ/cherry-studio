@@ -71,9 +71,9 @@ beforeEach(async () => {
     }
   })
   oldNative = SessionManager.create(directory, sessions)
-  preparePiBranch(sessionId, undefined, oldNative.getSessionId())
+  const oldCtx = preparePiBranch(sessionId, undefined, oldNative.getSessionId())
   const initial = input('OLD_CONTEXT_ONLY', oldNative)
-  messages.setEditRuntimeTx(dbh.db, sessionId, initial.id, oldNative.getSessionId())
+  messages.stampMessageContextTx(dbh.db, sessionId, [initial.id], oldCtx.id)
   answer('First answer', oldNative)
   input('Old second question', oldNative)
   answer('Old second answer', oldNative)
@@ -209,8 +209,8 @@ it('edits the later context without sending earlier checkpoints to its adapter o
         sessionId: child,
         messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Edited question' }] } }]
       })
-      reservePiBranchTx(tx, child, saved.id, nativeId)
-      messages.setEditRuntimeTx(tx, child, saved.id, nativeId)
+      const reserved = reservePiBranchTx(tx, child, saved.id, nativeId)
+      messages.stampMessageContextTx(tx, child, [saved.id], reserved.id)
       return saved.id
     }
   )
@@ -285,8 +285,8 @@ it('edits an earlier copied segment after the original native files have been re
           { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Old segment replacement' }] } }
         ]
       })
-      reservePiBranchTx(tx, child, saved.id, nativeId)
-      messages.setEditRuntimeTx(tx, child, saved.id, nativeId)
+      const reserved = reservePiBranchTx(tx, child, saved.id, nativeId)
+      messages.stampMessageContextTx(tx, child, [saved.id], reserved.id)
     }
   )
   const id = messages.getNativeSessionId(child)!

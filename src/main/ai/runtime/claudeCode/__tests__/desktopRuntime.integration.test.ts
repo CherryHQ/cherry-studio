@@ -859,12 +859,12 @@ it.each(['rejected', 'unsupported', 'unknown'] as const)(
 it('creates a reserved empty Claude branch and reopens it after its first answer', async () => {
   const test = await desktop()
   const original = prepareClaudeBranch(test.sessionId, test.configDir)
-  contexts.bindContext(original.id, original.nativeThreadId!)
+  contexts.activateContext(original.id, original.nativeThreadId!, { supersedeSession: false })
   const edited = test.input('Edited first request')
   const nativeId = randomUUID()
   dbh.db.transaction((tx) => {
-    reserveClaudeBranchTx(tx, test.sessionId, edited.message.id, nativeId)
-    messages.setEditRuntimeTx(tx, test.sessionId, edited.message.id, nativeId)
+    const reserved = reserveClaudeBranchTx(tx, test.sessionId, edited.message.id, nativeId)
+    messages.stampMessageContextTx(tx, test.sessionId, [edited.message.id], reserved.id)
   })
   const request = await ports.build()
   ports.build.mockImplementation(async (_sessionId: string, resume?: string | null) => ({
@@ -899,7 +899,7 @@ it.each(['missing archive', 'invalid token', 'missing binding'])(
     const token = failure === 'invalid token' ? 'invalid-session-id' : randomUUID()
     const previous = test.input('Remember the blue notebook')
     const original = prepareClaudeBranch(test.sessionId, test.configDir, token, previous.message.id)
-    if (failure === 'missing archive') contexts.bindContext(original.id, token)
+    if (failure === 'missing archive') contexts.activateContext(original.id, token, { supersedeSession: false })
     if (failure === 'missing binding') dbh.db.transaction((tx) => contexts.detachBranchTx(tx, original.id))
     const answer = messages.saveMessage({
       sessionId: test.sessionId,

@@ -5,9 +5,8 @@ type HistoryRow = Pick<
   'id' | 'role' | 'replyId' | 'pos' | 'contextId' | 'inputContextId' | 'nativeInputId' | 'data' | 'parentId' | 'status'
 >
 
-function rowCheckpoint(row: Pick<HistoryRow, 'id' | 'data'>, checkpoints?: ReadonlyMap<string, unknown>): unknown {
-  if (checkpoints) return checkpoints.get(row.id)
-  return (row.data as Record<string, unknown>)['runtimeAnchor']
+function rowCheckpoint(row: Pick<HistoryRow, 'id'>, checkpoints?: ReadonlyMap<string, unknown>): unknown {
+  return checkpoints?.get(row.id)
 }
 
 function unplacedAgentRunInputs(

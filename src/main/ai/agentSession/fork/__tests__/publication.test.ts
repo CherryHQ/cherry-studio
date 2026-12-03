@@ -468,8 +468,8 @@ describe('Agent fork publication', () => {
             sessionId,
             messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'New question' }] } }]
           })
-          reservePiBranchTx(tx, sessionId, saved[0].id, nativeSessionId)
-          agentSessionMessageService.setEditRuntimeTx(tx, sessionId, saved[0].id, nativeSessionId)
+          const reserved = reservePiBranchTx(tx, sessionId, saved[0].id, nativeSessionId)
+          agentSessionMessageService.stampMessageContextTx(tx, sessionId, [saved[0].id], reserved.id)
           if (outcome === 'write failed') throw new Error('write failed')
           return saved[0].id
         }

@@ -152,10 +152,16 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'shared answer' }] } }
     })
 
-    const ctxLeft = contexts.bindContext(prepareClaudeBranch(sessionId, '/tmp/cc', 'cc-left', u0.id).id, 'cc-left')
-    const ctxRight = contexts.bindContext(prepareDurableBranch(sessionId, a0.id).id, '1')
-    contexts.activateContextTx(dbh.db, ctxLeft.id, 'cc-left', { supersedeSession: false })
-    contexts.activateContextTx(dbh.db, ctxRight.id, '1', { supersedeSession: false })
+    const ctxLeft = contexts.activateContext(
+      prepareClaudeBranch(sessionId, '/tmp/cc', 'cc-left', u0.id).id,
+      'cc-left',
+      {
+        supersedeSession: false
+      }
+    ).activated
+    const ctxRight = contexts.activateContext(prepareDurableBranch(sessionId, a0.id).id, '1', {
+      supersedeSession: false
+    }).activated
 
     const uLeft = messages.saveMessage({
       sessionId,
@@ -241,7 +247,11 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       .values({ id: sessionId, agentId: 'ag-cc', workspaceId: 'ws-1', name: 'Switch', orderKey: 'a0' })
       .run()
     const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
-    const h1 = contexts.bindContext(prepareClaudeBranch(sessionId, tempRoot, 'cc-thread-1', rootId).id, 'cc-thread-1')
+    const h1 = contexts.activateContext(
+      prepareClaudeBranch(sessionId, tempRoot, 'cc-thread-1', rootId).id,
+      'cc-thread-1',
+      { supersedeSession: false }
+    ).activated
     const u1 = messages.saveMessage({
       sessionId,
       parentId: rootId,
@@ -322,7 +332,9 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
 
     // Start on Pi Durable (H1) with a real sqlite file on disk
-    const h1 = contexts.bindContext(prepareDurableBranch(sessionId, rootId).id, '1')
+    const h1 = contexts.activateContext(prepareDurableBranch(sessionId, rootId).id, '1', {
+      supersedeSession: false
+    }).activated
     expect(h1.runtimeKind).toBe('pi-durable')
     const durStore1 = contexts.durableStore(h1.durableStoreId!)
     const durFile1 = join(durableDir, durStore1.fileName)
@@ -629,8 +641,9 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       parentId: rootId,
       message: { role: 'user', data: { parts: [{ type: 'text', text: 'claude turn 1' }] } }
     })
-    const h1 = contexts.bindContext(prepareClaudeBranch(sessionId, tempRoot, 'cc-old', rootId).id, 'cc-old')
-    contexts.activateContextTx(dbh.db, h1.id, 'cc-old')
+    const h1 = contexts.activateContext(prepareClaudeBranch(sessionId, tempRoot, 'cc-old', rootId).id, 'cc-old', {
+      supersedeSession: false
+    }).activated
     application.get('DbService').withWriteTx((tx) => messages.bindInputContextTx(tx, sessionId, u1.id, h1.id))
     const a1 = messages.saveMessage({
       sessionId,
@@ -726,8 +739,9 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       parentId: rootId,
       message: { role: 'user', data: { parts: [{ type: 'text', text: 'durable turn 1' }] } }
     })
-    const h1 = contexts.bindContext(prepareDurableBranch(sessionId, rootId).id, '1')
-    contexts.activateContextTx(dbh.db, h1.id, '1')
+    const h1 = contexts.activateContext(prepareDurableBranch(sessionId, rootId).id, '1', {
+      supersedeSession: false
+    }).activated
     application.get('DbService').withWriteTx((tx) => messages.bindInputContextTx(tx, sessionId, u1.id, h1.id))
     const a1 = messages.saveMessage({
       sessionId,
@@ -808,11 +822,11 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       .values({ id: sessionId, agentId: 'ag-cc', workspaceId: 'ws-1', name: 'Subagent GC', orderKey: 'a0' })
       .run()
     const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
-    const parentCtx = contexts.bindContext(
+    const parentCtx = contexts.activateContext(
       prepareClaudeBranch(sessionId, tempRoot, 'cc-parent-1', rootId).id,
-      'cc-parent-1'
-    )
-    contexts.activateContextTx(dbh.db, parentCtx.id, 'cc-parent-1')
+      'cc-parent-1',
+      { supersedeSession: false }
+    ).activated
     const childCtx = contexts.child(parentCtx.id, 'cc-child-1', 'call-sub-1', 'explorer')
 
     const projSlug = join(claudeProjectsDir, 'proj-subagent')
@@ -880,7 +894,9 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       .values({ id: sessionId, agentId: 'ag-dur', workspaceId: 'ws-1', name: 'Seamless', orderKey: 'a0' })
       .run()
     const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
-    const hDur = contexts.bindContext(prepareDurableBranch(sessionId, rootId).id, '1')
+    const hDur = contexts.activateContext(prepareDurableBranch(sessionId, rootId).id, '1', {
+      supersedeSession: false
+    }).activated
     const u1 = messages.saveMessage({
       sessionId,
       parentId: rootId,
@@ -981,8 +997,13 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       .values({ id: sessionId, agentId: 'ag-cc', workspaceId: 'ws-1', name: 'Clear Cutover', orderKey: 'a0' })
       .run()
     const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
-    const h1 = contexts.bindContext(prepareClaudeBranch(sessionId, tempRoot, 'cc-clear-1', rootId).id, 'cc-clear-1')
-    contexts.activateContextTx(dbh.db, h1.id, 'cc-clear-1')
+    const h1 = contexts.activateContext(
+      prepareClaudeBranch(sessionId, tempRoot, 'cc-clear-1', rootId).id,
+      'cc-clear-1',
+      {
+        supersedeSession: false
+      }
+    ).activated
 
     const u1 = messages.saveMessage({
       sessionId,
@@ -1013,7 +1034,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     expect(h2.handoffStatus).toBe('none')
 
     const boundH2 = contexts.bindContext(h2.id, '1')
-    expect(boundH2.status).toBe('active')
+    expect(boundH2.status).toBe('pending')
     expect(contexts.context(h1.id).status).toBe('active')
     expect(contexts.isNativeThreadClaimed('claude-code', 'cc-clear-1')).toBe(true)
     await sweepAgentOrphans()
@@ -1066,11 +1087,11 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       .values({ id: sessionId, agentId: 'ag-cc', workspaceId: 'ws-1', name: 'Reassign Guards', orderKey: 'a0' })
       .run()
     const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
-    const hClaude = contexts.bindContext(
+    const hClaude = contexts.activateContext(
       prepareClaudeBranch(sessionId, tempRoot, 'cc-reassign-1', rootId).id,
-      'cc-reassign-1'
-    )
-    contexts.activateContextTx(dbh.db, hClaude.id, 'cc-reassign-1')
+      'cc-reassign-1',
+      { supersedeSession: false }
+    ).activated
     const u1 = messages.saveMessage({
       sessionId,
       parentId: rootId,

@@ -49,20 +49,19 @@ it('rolls back an edit binding with its message metadata and then captures the s
   const nativeId = randomUUID()
   expect(() =>
     application.get('DbService').withWriteTx((tx) => {
-      reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId)
-      messages.setEditRuntimeTx(tx, sessionId, edited.id, nativeId)
+      const reserved = reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId)
+      messages.stampMessageContextTx(tx, sessionId, [edited.id], reserved.id)
       throw new Error('Edit was cancelled')
     })
   ).toThrow('cancelled')
   expect(sessionContexts().map((row) => row.id)).toEqual([original.id])
   expect(
-    dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, edited.id)).get()?.data
-      .nativeSessionId
-  ).toBeUndefined()
+    dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, edited.id)).get()?.contextId
+  ).toBeNull()
 
   const branch = application.get('DbService').withWriteTx((tx) => {
     const reserved = reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId)
-    messages.setEditRuntimeTx(tx, sessionId, edited.id, nativeId)
+    messages.stampMessageContextTx(tx, sessionId, [edited.id], reserved.id)
     return reserved
   })
   expect(prepareClaudeBranch(sessionId, '/test/claude')).toMatchObject({
@@ -108,8 +107,11 @@ it('reuses the original configDir after replacing the first reply', () => {
 })
 
 it('supersedes an incompatible active Claude configDir context even on an empty segment', () => {
-  const original = contexts.bindContext(prepareClaudeBranch(sessionId, '/test/claude', 'cc-original').id, 'cc-original')
-  contexts.activateContextTx(dbh.db, original.id, 'cc-original')
+  const original = contexts.activateContext(
+    prepareClaudeBranch(sessionId, '/test/claude', 'cc-original').id,
+    'cc-original',
+    { supersedeSession: false }
+  ).activated
   expect(contexts.context(original.id)).toMatchObject({ status: 'active', handoffStatus: 'none' })
   expect(contexts.isNativeThreadClaimed('claude-code', 'cc-original')).toBe(true)
 

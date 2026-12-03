@@ -425,10 +425,10 @@ describe('AgentSessionMessageService', () => {
   })
 
   it('settles a tool approval in the stored body without dropping message metadata', () => {
-    const runtimeAnchor = { checkpoint: { runtime: 'pi', boundary: 2 } }
+    const localSessionCost = { nativeSessionId: 'native', reportedAt: 1, cost: { currency: 'USD', amount: 0.2 } }
     agentSessionMessageService.saveMessage({
       sessionId: SESSION_ID,
-      runtimeAnchor,
+      localSessionCost,
       message: {
         id: ASSISTANT_MESSAGE_ID,
         role: 'assistant',
@@ -469,7 +469,7 @@ describe('AgentSessionMessageService', () => {
       .from(agentSessionMessageTable)
       .where(eq(agentSessionMessageTable.id, ASSISTANT_MESSAGE_ID))
       .all()
-    expect(stored.data).toEqual({ runtimeAnchor })
+    expect(stored.data).toEqual({ localSessionCost })
   })
 
   describe('completed part saves', () => {
@@ -979,10 +979,17 @@ describe('AgentSessionMessageService', () => {
 
   describe('native fork persistence', () => {
     it('adds a late Run checkpoint without replacing parts and ignores duplicate or non-success checkpoints', () => {
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'pi',
+        nativeThreadId: 'native',
+        status: 'active'
+      })
       const anchor = { checkpoint: { runtime: 'pi', runtimeSessionId: 'native', leafId: 'answer' } }
       for (const status of ['success', 'pending', 'paused', 'error'] as const) {
         const run = agentSessionMessageService.saveMessage({
           sessionId: SESSION_ID,
+          contextId: context.id,
           message: { role: 'assistant', status, data: { parts: [{ type: 'text', text: 'Saved answer' }] } }
         })
         const before = dbh.db
@@ -993,14 +1000,15 @@ describe('AgentSessionMessageService', () => {
         notifyDataApiDataChangeMock.mockClear()
         agentSessionMessageService.saveRunCheckpoint(SESSION_ID, run.id, anchor)
         const row = dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, run.id)).get()!
+        expect(row.data).not.toHaveProperty('runtimeAnchor')
         if (status === 'success') {
-          expect(row.data).toMatchObject({ runtimeAnchor: anchor })
+          expect(agentSessionContextService.readCheckpointTx(dbh.db, context.id, run.id)).toEqual(anchor)
           expect(notifyDataApiDataChangeMock.mock.calls.flat(2)).toContainEqual(
             expect.objectContaining({ entityIds: [run.id] })
           )
           notifyDataApiDataChangeMock.mockClear()
           agentSessionMessageService.saveRunCheckpoint(SESSION_ID, run.id, anchor)
-        } else expect(row.data).not.toHaveProperty('runtimeAnchor')
+        } else expect(agentSessionContextService.readCheckpointTx(dbh.db, context.id, run.id)).toBeUndefined()
         expect(notifyDataApiDataChangeMock.mock.calls).toEqual([])
         expect(
           dbh.db
@@ -1246,6 +1254,12 @@ describe('AgentSessionMessageService', () => {
     })
 
     it.each(['edit', 'delete'])('preserves earlier checkpoints at the same timestamp on %s', (operation) => {
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'pi',
+        nativeThreadId: 'native',
+        status: 'active'
+      })
       const rows = [
         { id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d009', createdAt: 999 },
         { id: USER_MESSAGE_ID, createdAt: 1000 },
@@ -1256,6 +1270,7 @@ describe('AgentSessionMessageService', () => {
       for (const row of rows) {
         agentSessionMessageService.saveMessage({
           sessionId: SESSION_ID,
+          contextId: context.id,
           runtimeAnchor: {
             checkpoint: { runtime: 'pi', runtimeSessionId: 'native', leafId: row.id }
           },
@@ -1324,8 +1339,15 @@ describe('AgentSessionMessageService', () => {
       },
       { runtime: 'dsh', runtimeSessionId: 'native-dsh', boundary: 7 }
     ] as const)('keeps $runtime native identifiers out of public messages', (checkpoint) => {
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: checkpoint.runtime === 'claude-code' ? 'claude-code' : 'pi',
+        nativeThreadId: checkpoint.runtimeSessionId,
+        status: 'active'
+      })
       const saved = agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
+        contextId: context.id,
         runtimeAnchor: { checkpoint, excludedMessageIds: [USER_MESSAGE_ID] },
         message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant', status: 'success', data: { parts: [] } }
       })
@@ -1368,15 +1390,20 @@ describe('AgentSessionMessageService', () => {
           }
         })
         await seedSession({ id: 'fork-source', agentId: 'fork-agent', name: 'Source', orderKey: 'fork-order' })
+        const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+          sessionId: 'fork-source',
+          runtimeKind: 'pi',
+          nativeThreadId: 'native',
+          status: 'active'
+        })
         agentSessionMessageService.saveMessage({
           sessionId: 'fork-source',
+          contextId: context.id,
           message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant', status: 'success', data: { parts: [] } }
         })
-        dbh.db
-          .update(agentSessionMessageTable)
-          .set({ data: { runtimeAnchor } as unknown as typeof agentSessionMessageTable.$inferInsert.data })
-          .where(eq(agentSessionMessageTable.id, ASSISTANT_MESSAGE_ID))
-          .run()
+        if (runtimeAnchor !== undefined) {
+          agentSessionContextService.saveCheckpointTx(dbh.db, context.id, ASSISTANT_MESSAGE_ID, runtimeAnchor)
+        }
         await expect(new AgentSessionForkOperations().fork('fork-source', ASSISTANT_MESSAGE_ID)).rejects.toMatchObject({
           reason
         })
@@ -1392,8 +1419,15 @@ describe('AgentSessionMessageService', () => {
     )
 
     it.each(['edit', 'delete'])('rolls back checkpoint invalidation and %s without notifying windows', (operation) => {
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'pi',
+        nativeThreadId: 'native',
+        status: 'active'
+      })
       agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
+        contextId: context.id,
         runtimeAnchor: {
           checkpoint: { runtime: 'pi', runtimeSessionId: 'native', leafId: 'leaf' }
         },
@@ -1434,8 +1468,15 @@ describe('AgentSessionMessageService', () => {
     })
 
     it('keeps native checkpoints private and invalidates a selected history after edits', () => {
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'pi',
+        nativeThreadId: 'native',
+        status: 'active'
+      })
       const saved = agentSessionMessageService.saveMessage({
         sessionId: SESSION_ID,
+        contextId: context.id,
         runtimeAnchor: {
           checkpoint: { runtime: 'pi', runtimeSessionId: 'native', leafId: 'leaf' }
         },

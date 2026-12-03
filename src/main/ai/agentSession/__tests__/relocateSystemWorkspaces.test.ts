@@ -187,22 +187,32 @@ describe('system workspace relocation', () => {
       const messageId = randomUUID()
       const foreignMessageId = randomUUID()
       const checkpoint = { runtime: 'test-runtime', locator: { volume: 'old', cursor: [1, 2, 3] }, version: 7 }
+      const ctxBySession = new Map<string, string>()
       for (const [id, sessionId] of [
         [messageId, workspace.sessionId],
         [foreignMessageId, foreign.sessionId]
       ]) {
+        const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
+          sessionId,
+          runtimeKind: 'pi',
+          status: 'active',
+          nativeThreadId: randomUUID()
+        })
+        ctxBySession.set(id, ctx.id)
         insertAgentSessionMessages(dbh.db, {
           parentId: seedSessionRoot(dbh.db, sessionId),
           id,
           sessionId,
+          contextId: ctx.id,
           role: 'assistant',
           status: 'success',
           createdAt: 123,
           updatedAt: 456,
-          data: {
-            parts: [{ type: 'text', text: 'unchanged' }],
-            runtimeAnchor: { checkpoint, excludedMessageIds: ['excluded'] }
-          } as unknown as Record<string, unknown>
+          data: { parts: [{ type: 'text', text: 'unchanged' }] }
+        })
+        agentSessionContextService.saveCheckpointTx(dbh.db, ctx.id, id, {
+          checkpoint,
+          excludedMessageIds: ['excluded']
         })
       }
       const replacement = { ...checkpoint, locator: { ...checkpoint.locator, volume: 'new' } }
@@ -229,15 +239,18 @@ describe('system workspace relocation', () => {
       expect(read(messageId)).toMatchObject({
         createdAt: 123,
         updatedAt: 456,
-        data: {
-          parts: [{ type: 'text', text: 'unchanged' }],
-          runtimeAnchor: {
-            checkpoint: foreignTarget ? checkpoint : replacement,
-            excludedMessageIds: ['excluded']
-          }
-        }
+        data: { parts: [{ type: 'text', text: 'unchanged' }] }
       })
-      expect(read(foreignMessageId).data).toMatchObject({ runtimeAnchor: { checkpoint } })
+      expect(agentSessionContextService.readCheckpointTx(dbh.db, ctxBySession.get(messageId)!, messageId)).toEqual({
+        checkpoint: foreignTarget ? checkpoint : replacement,
+        excludedMessageIds: ['excluded']
+      })
+      expect(
+        agentSessionContextService.readCheckpointTx(dbh.db, ctxBySession.get(foreignMessageId)!, foreignMessageId)
+      ).toEqual({
+        checkpoint,
+        excludedMessageIds: ['excluded']
+      })
     }
   )
 
@@ -1224,7 +1237,8 @@ describe('system workspace relocation', () => {
         nativeThreadId: token,
         status: 'active'
       })
-      if (evidence === 'edited') agentSessionMessageService.setEditRuntimeTx(dbh.db, workspace.sessionId, userId, token)
+      if (evidence === 'edited')
+        agentSessionMessageService.stampMessageContextTx(dbh.db, workspace.sessionId, [userId], ctx.id)
       agentSessionMessageService.saveMessage({
         sessionId: workspace.sessionId,
         contextId: ctx.id,
@@ -1253,26 +1267,26 @@ describe('system workspace relocation', () => {
   ] as const)('blocks missing %s history required by a %s', async (runtime, evidence) => {
     const workspace = await createWorkspace(runtime)
     const id = randomUUID()
-    const ctx =
-      evidence === 'token'
-        ? agentSessionContextService.reserveBranchTx(dbh.db, {
-            sessionId: workspace.sessionId,
-            runtimeKind: runtime,
-            nativeThreadId: id,
-            status: 'active'
-          })
-        : undefined
+    const messageId = randomUUID()
+    const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: workspace.sessionId,
+      runtimeKind: runtime,
+      ...(evidence === 'token' ? { nativeThreadId: id, status: 'active' as const } : { status: 'pending' as const })
+    })
     insertAgentSessionMessages(dbh.db, {
+      id: messageId,
       parentId: seedSessionRoot(dbh.db, workspace.sessionId),
       sessionId: workspace.sessionId,
       role: 'assistant',
       status: 'success',
-      contextId: ctx?.id ?? null,
-      data: {
-        parts: [],
-        ...(evidence === 'checkpoint' ? { runtimeAnchor: { checkpoint: { runtime, runtimeSessionId: id } } } : {})
-      } as unknown as Record<string, unknown>
+      contextId: ctx.id,
+      data: { parts: [] }
     })
+    if (evidence === 'checkpoint') {
+      agentSessionContextService.saveCheckpointTx(dbh.db, ctx.id, messageId, {
+        checkpoint: { runtime, runtimeSessionId: id }
+      })
+    }
 
     expect(await relocateSystemWorkspaces()).toEqual(new Set([workspace.sessionId]))
     expect(workspacePath(workspace.id)).toBe(workspace.oldPath)

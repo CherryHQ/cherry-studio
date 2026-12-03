@@ -910,36 +910,29 @@ class AgentSessionContextService {
     return row
   }
 
-  bindContext(
-    id: string,
-    nativeThreadId: string,
-    options: { supersedeSession?: boolean; deliverHandoff?: boolean } = {}
-  ): AgentSessionContextRow {
-    const result = this.activateContext(id, nativeThreadId, { supersedeSession: false, ...options })
-    return result.activated
+  bindContext(id: string, nativeThreadId: string): AgentSessionContextRow {
+    if (!nativeThreadId.trim()) throw new Error('Native thread identity is empty')
+    return application.get('DbService').withWriteTx((tx) => {
+      const row = this.contextTx(tx, id)
+      if (row.nativeThreadId && row.nativeThreadId !== nativeThreadId) {
+        throw new Error('Native context identity cannot change')
+      }
+      if (row.nativeThreadId === nativeThreadId) return row
+      return tx
+        .update(contexts)
+        .set({ nativeThreadId, updatedAt: Date.now() })
+        .where(eq(contexts.id, id))
+        .returning()
+        .get()
+    })
   }
 
   activateContext(
     id: string,
     nativeThreadId: string,
-    options: { supersedeSession?: boolean; deliverHandoff?: boolean } = {}
+    options: { supersedeSession?: boolean } = {}
   ): ActivateContextResult {
     const result = application.get('DbService').withWriteTx((tx) => {
-      const row = this.contextTx(tx, id)
-      if (!nativeThreadId.trim()) throw new Error('Native thread identity is empty')
-      if (row.nativeThreadId && row.nativeThreadId !== nativeThreadId) {
-        throw new Error('Native context identity cannot change')
-      }
-      // Pending handoffs record their nativeThreadId first and become active/delivered on native admission.
-      if (row.handoffStatus === 'pending' && !options.deliverHandoff && !options.supersedeSession) {
-        const boundPending = tx
-          .update(contexts)
-          .set({ nativeThreadId, updatedAt: Date.now() })
-          .where(eq(contexts.id, id))
-          .returning()
-          .get()
-        return { activated: boundPending, superseded: [] }
-      }
       return this.activateContextTx(tx, id, nativeThreadId, options)
     })
     this.notifyReclaimable(result.superseded)
@@ -950,11 +943,7 @@ class AgentSessionContextService {
   confirmNativeAdmission(contextId: string): ActivateContextResult | undefined {
     const result = application.get('DbService').withWriteTx((tx) => {
       const row = tx.select().from(contexts).where(eq(contexts.id, contextId)).get()
-      if (!row || !row.nativeThreadId || row.status === 'reclaimable') return undefined
-      if (row.status === 'active' && row.handoffStatus !== 'pending') {
-        const superseded = row.parentContextId === null ? this.supersedeIncompatibleRootsTx(tx, row, Date.now()) : []
-        return { activated: row, superseded }
-      }
+      if (!row || !row.nativeThreadId || row.status !== 'pending') return undefined
       return this.activateContextTx(tx, row.id, row.nativeThreadId, {
         supersedeSession: row.parentContextId === null
       })
