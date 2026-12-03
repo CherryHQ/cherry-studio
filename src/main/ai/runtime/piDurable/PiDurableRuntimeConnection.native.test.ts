@@ -1912,7 +1912,10 @@ describe('desktop Pi Durable connection', () => {
     await connection.send({ message: message('Recent context '.repeat(8000)) })
     await done(events)
 
-    await expect(connection.compact!()).resolves.toEqual({ status: 'confirmed', value: { compacted: true } })
+    await expect(connection.compact!()).resolves.toEqual({
+      status: 'confirmed',
+      value: { compacted: true, summary: 'Compacted history' }
+    })
     expect(script.calls).toHaveLength(3)
   })
 

@@ -99,9 +99,10 @@ user. Pi and Durable provide a static command entry; Claude uses its live SDK
 catalog. Draft keywords and the input placeholder do not suggest modes.
 
 At the start of an Agent draft, type a slash-command prefix to complete its name.
-Command-name candidates display the session catalog's description, including for
-skills the active harness exposes as slash commands. The Skills picker shows
-the descriptions supplied by Cherry-managed skills.
+Command-name candidates display the session catalog's description. Candidates the
+runtime identifies as Skills use the Skill icon and insert a removable Skill token.
+The token preserves the original invocation in the submitted text. The Skills
+picker shows the descriptions supplied by Cherry-managed skills.
 A space after an exact command shows any first-argument candidates declared by
 the active runtime. Tab, Enter, or clicking a highlighted candidate fills the
 draft. Use the ordinary send action to run it. Escape closes the suggestions

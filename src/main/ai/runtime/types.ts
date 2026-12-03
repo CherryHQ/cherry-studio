@@ -340,7 +340,9 @@ export interface AgentRuntimeConnection {
   readonly usageCapture?: AgentSessionUsageCapture
   send(input: AgentRuntimeCommand): void | Promise<void>
   readonly threadInput?: AgentRuntimeInput
-  readonly compact?: (instructions?: string) => Promise<OperationResult<void | { compacted: boolean }>>
+  readonly compact?: (
+    instructions?: string
+  ) => Promise<OperationResult<void | { compacted?: boolean; summary?: string }>>
   readonly compactWithInstructions?: true
   /** Reconcile the captured context without submitting or resuming native execution. */
   lookupInput?(contextId: string, inputId: string): Promise<OperationResult<InputLookup>>

@@ -5,7 +5,18 @@ import type { EditorView } from '@tiptap/pm/view'
 import type { Editor } from '@tiptap/react'
 import { EditorContent, type NodeViewProps } from '@tiptap/react'
 import type { TFunction } from 'i18next'
-import { Check, ChevronRight, CirclePause, LocateFixed, Maximize2, Minimize2, Pencil, Terminal, X } from 'lucide-react'
+import {
+  Check,
+  ChevronRight,
+  CirclePause,
+  Command,
+  LocateFixed,
+  Maximize2,
+  Minimize2,
+  Pencil,
+  ToolCase,
+  X
+} from 'lucide-react'
 import React, {
   startTransition,
   use,
@@ -37,7 +48,7 @@ import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { toast } from '@renderer/services/toast'
 import { isPastedTextFileMetadata } from '@renderer/types/file'
-import { isComposerInputTokenKind } from '@renderer/utils/composerTokenPolicy'
+import { isComposerInputTokenKind, isComposerSkillCommandToken } from '@renderer/utils/composerTokenPolicy'
 import {
   getComposerShortcutLabel,
   matchesComposerShortcut,
@@ -51,7 +62,7 @@ import {
   readComposerClipboardFragmentFromSessionCache,
   writeComposerClipboardData
 } from '@renderer/utils/message/composerClipboard'
-import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
+import { type AgentSessionSlashCommand, findAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { SlashCommand } from '@shared/ai/slashCommands'
 import type { ComposerShortcut } from '@shared/data/preference/preferenceTypes'
 
@@ -74,6 +85,7 @@ import {
 } from './composerPaste'
 import { createComposerEditorPreset } from './composerPreset'
 import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
+import { createComposerTokenContent } from './composerTokenMarkers'
 import { COMPOSER_TOKEN_NODE_NAME, type ComposerTokenRenderer } from './ComposerTokenNode'
 import { ComposerToolFooterActionsSync, ComposerToolMenu, useComposerPinnedTools } from './ComposerToolRuntime'
 import type { ComposerInputFilePreviewAction } from './filePreview'
@@ -109,7 +121,12 @@ import {
   hasUnifiedQuickPanelRootContent,
   ROOT_QUICK_PANEL_ALLOWED_PREFIXES
 } from './quickPanel'
-import type { ComposerDraftToken, ComposerSerializedDraft, ComposerSerializedToken } from './tokens'
+import {
+  type ComposerDraftToken,
+  type ComposerSerializedDraft,
+  type ComposerSerializedToken,
+  createComposerSkillCommandToken
+} from './tokens'
 import { FileComposerToken } from './tokenView'
 import type { ComposerToolLauncher } from './toolLauncher'
 import { useCompactComposerPresentation } from './useCompactComposerPresentation'
@@ -135,11 +152,19 @@ const SLASH_SUBCOMMAND_DESCRIPTION_KEYS: Record<string, string> = {
   '/plan off': 'chat.input.slash_commands.subcommands.plan_off'
 }
 type SlashCompletionCommand = SlashCommand & Pick<AgentSessionSlashCommand, 'aliases' | 'builtin'>
+type SlashCompletion = {
+  offset: number
+  items: (Pick<SlashCommand, 'description' | 'skill'> & { value: string })[]
+}
 
-function getSlashCompletion(commands: readonly SlashCompletionCommand[], query: string, t: TFunction) {
+function getSlashCompletion(
+  commands: readonly SlashCompletionCommand[],
+  query: string,
+  t: TFunction
+): SlashCompletion | undefined {
   const [name, partial] = query.split(/\s+/, 2)
   const commandName = `/${name}`
-  const exact = commands.find(({ command, aliases }) => command === commandName || aliases?.includes(name))
+  const exact = findAgentSlashCommand(commands, name, ({ command }) => command.slice(1))
 
   if (partial !== undefined) {
     const argument = /^\S+\s+(\S*)$/.exec(query)
@@ -152,18 +177,19 @@ function getSlashCompletion(commands: readonly SlashCompletionCommand[], query: 
               .filter((value) => value.startsWith(partial))
               .map((label) => {
                 const key = exact.builtin === true && SLASH_SUBCOMMAND_DESCRIPTION_KEYS[`${exact.command} ${label}`]
-                return { label, description: key ? t(key) : undefined }
+                return { value: label, description: key ? t(key) : undefined }
               })
           : []
     }
   }
 
-  if (exact) return { offset: 0, items: [] }
-  const items = commands
-    .filter(
-      ({ command, aliases }) => command.startsWith(commandName) || aliases?.some((alias) => alias.startsWith(name))
-    )
-    .map(({ command: label, description }) => ({ label, description }))
+  if (exact && !exact.skill) return { offset: 0, items: [] }
+  const candidates = exact
+    ? [exact]
+    : commands.filter(
+        ({ command, aliases }) => command.startsWith(commandName) || aliases?.some((alias) => alias.startsWith(name))
+      )
+  const items = candidates.map(({ command: value, description, skill }) => ({ value, description, skill }))
   return items.length ? { offset: 0, items } : undefined
 }
 
@@ -1416,7 +1442,7 @@ export default function ComposerSurfaceRuntime({
         onActiveChange: function updateSuggestion({ editor, query, range, text, exit }) {
           if (!suggestionPanelActiveRef.current) return
           refreshSlashCompletionRef.current = undefined
-          const { agentSlashCommands, onRootPanelOpen, quickPanel } = rootSuggestionStateRef.current
+          const { agentSlashCommands, getToolLaunchers, onRootPanelOpen, quickPanel } = rootSuggestionStateRef.current
           const { cursorOffset, queryAnchor, textBeforeTrigger, triggerText } = getComposerSuggestionTriggerContext(
             editor,
             {
@@ -1513,25 +1539,34 @@ export default function ComposerSurfaceRuntime({
 
             const nextNode = editor.state.doc.resolve(range.to).nodeAfter
             const suffix = nextNode?.isText ? (nextNode.text?.match(/^\S+/)?.[0] ?? '') : ''
+            const launchers = new Map(getToolLaunchers?.().map((launcher) => [launcher.id, launcher]))
             quickPanel.open({
               title: t('chat.input.slash_commands.title'),
-              list: completion.items.map(({ label, description }) => ({
-                id: label,
-                label,
-                description,
-                icon: <Terminal size={16} />,
-                action: () => {
-                  if (!editor.state.selection.empty || editor.state.selection.from !== range.to) return
-                  editor
-                    .chain()
-                    .focus()
-                    .setMeta(COMPOSER_SUPPRESS_SUGGESTION_META, true)
-                    .insertContentAt({ from: range.from + completion.offset, to: range.to + suffix.length }, [
-                      { type: 'text', text: label }
-                    ])
-                    .run()
+              list: completion.items.map(({ value, description, skill }) => {
+                const launcher = launchers.get(`slash-command:${value}`)
+                const token = skill ? createComposerSkillCommandToken(value, description) : undefined
+                return {
+                  id: value,
+                  label: token?.label ?? launcher?.label ?? value.replace(/^\//, ''),
+                  description: launcher?.description ?? description,
+                  icon: token ? <ToolCase size={16} /> : (launcher?.icon ?? <Command size={16} />),
+                  action: () => {
+                    if (!editor.state.selection.empty || editor.state.selection.from !== range.to) return
+                    const separator = token && nextNode?.text?.[suffix.length] === ' ' ? 1 : 0
+                    editor
+                      .chain()
+                      .focus()
+                      .setMeta(COMPOSER_SUPPRESS_SUGGESTION_META, true)
+                      .insertContentAt(
+                        { from: range.from + completion.offset, to: range.to + suffix.length + separator },
+                        token
+                          ? [createComposerTokenContent(token), { type: 'text', text: ' ' }]
+                          : [{ type: 'text', text: value }]
+                      )
+                      .run()
+                  }
                 }
-              })),
+              }),
               symbol: COMMAND_COMPLETION_PANEL,
               triggerInfo,
               manageListExternally: true,
@@ -2244,7 +2279,11 @@ export default function ComposerSurfaceRuntime({
         if (!addMissingToken(editor, token, draft.tokens)) rejectedManagedToken = true
       }
 
-      removeComposerTokens(editor, (token) => managedTokenKindSet.has(token.kind) && !desiredTokenIds.has(token.id))
+      removeComposerTokens(
+        editor,
+        (token) =>
+          managedTokenKindSet.has(token.kind) && !isComposerSkillCommandToken(token) && !desiredTokenIds.has(token.id)
+      )
     } finally {
       isSyncingTokensRef.current = false
     }

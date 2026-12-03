@@ -60,9 +60,9 @@ question nothing can receive. When Pi Durable resumes an interactive turn on sta
 a still-pending tool approval or Ask User Question registers a fresh interaction.
 Turns recorded without a desktop responder keep their headless behavior.
 
-Claude Code Plan Only omits built-in file mutation tools from the model's tool list.
-Switching into or out of Plan Only refreshes that list for the next turn. A switch
-into Plan Only during a turn also blocks file mutation calls and non-read-only `Bash`
+Claude Code in Plan Mode omits built-in file mutation tools from the model's tool list.
+Switching into or out of Plan Mode refreshes that list for the next turn. A switch
+into Plan Mode during a turn also blocks file mutation calls and non-read-only `Bash`
 or `PowerShell` calls (including writes via redirections or pipelines) immediately via
 `PreToolUse` and `canUseTool`, while leaving provably read-only inspection commands available.
 

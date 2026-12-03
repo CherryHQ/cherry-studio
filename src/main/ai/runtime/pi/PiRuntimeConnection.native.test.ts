@@ -1576,6 +1576,7 @@ describe('desktop Pi root connection', () => {
   })
 
   it('compacts through the Pi facet without replaying history or creating a second user input', async () => {
+    setScript([assistantReply('First answer'), assistantReply('Second answer'), assistantReply('Retained Pi facts')])
     mocks.binding.mockImplementation(async () => ({
       ...(await createTestBinding({
         model: MODEL,
@@ -1589,7 +1590,10 @@ describe('desktop Pi root connection', () => {
     await connection.send({ message: message('another fact') })
     await expect.poll(() => events.filter((event) => event.type === 'turn-complete')).toHaveLength(2)
     const before = events.length
-    await expect(connection.compact!('keep the important facts')).resolves.toMatchObject({ status: 'confirmed' })
+    await expect(connection.compact!('keep the important facts')).resolves.toMatchObject({
+      status: 'confirmed',
+      value: { summary: expect.stringContaining('Retained Pi facts') }
+    })
     expect(events.slice(before).filter((event) => event.type === 'error' || event.type === 'turn-complete')).toEqual([])
     expect(text(events.slice(before))).toBe('')
     expect(JSON.stringify(script.calls.at(-1)!.messages)).toContain('keep the important facts')

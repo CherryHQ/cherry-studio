@@ -16,6 +16,8 @@ Dispatch before ordinary message admission and before recording input history. T
 
 The concrete runtime owns execution. Pi and Pi Durable retain their goal behavior, Codex uses its native controls or turns, and Claude and ACP may transport the command through native user input. Opening that transport is insufficient evidence of model execution. The same command can have different outcomes depending on its arguments or runtime state, so use actual execution evidence instead of a static loop flag. Keep the existing [goal policy](../feature/2026-10-11-agent-runtime-goal.md) and [native compaction contract](../simplification/2026-11-12-native-agent-compaction.md).
 
+A recognized `/plan` followed by a task enters ordinary message admission and keeps the original input. Bare `/plan` and declared control arguments such as Codex `/plan off` use command dispatch. The composer localizes the planning action's label while inserting the native command. An empty session rejects `/compact` with feedback and keeps the draft.
+
 Return local command results through feedback. When a command starts model work, preserve its real reply and run lifecycle on the selected branch without adding a user message for the invocation. Reopening the session preserves the reply and excludes native command echo from Cherry projection. Native transcript retention follows the harness protocol.
 
 Retain confirmed native context transitions, including consecutive resets at the same conversation position. A context boundary can carry native binding identity without storing the command text or fabricating a reply.
@@ -29,6 +31,10 @@ Opening or reactivating an ordinary interactive ACP, Claude Agent, local Claude 
 Pi and Pi Durable also offer `/skill:<name>` from the managed and workspace Skill sources available to the session. Their existing Skill selection rules determine eligibility. Cursor offers the same syntax for user and project Skill folders that Cursor documents. Cherry reads the Skill descriptor for the candidate name and description, and asks the Cursor agent to read the selected descriptor using its existing tool permissions. The Cursor SDK does not expose native Skill discovery or invocation. Native ACP catalogs continue to come from the harness.
 
 Submitting `/skill:<name>` creates an ordinary user message and records its text in input recall. At model submission, Pi, Pi Durable and Cursor resolve the Skill against the current session and pass the descriptor reference and arguments to the model. An unavailable Skill is sent as the original user text.
+
+Antigravity publishes both Skills and controls as `/<name>` in the same ACP catalog. Its adapter keeps verified native controls on the command route and marks the remaining entries for ordinary message admission. Main checks the live entry and connection before returning that routing decision. Cherry saves the original input and sends it to Antigravity for native expansion.
+
+Runtime catalogs identify Skill entries from harness metadata, dedicated Skill catalogs, or a reserved native syntax. Selecting a Skill in the Quick Panel uses the Skill icon and inserts a token with its native invocation as prompt text. The draft retains the Skill identity without binding a Cherry-managed Skill. Main admits confirmed Skills as ordinary user messages. Entries without a Skill identity continue through command dispatch. Each local preset declares its Skill source and invocation form, or records why its catalog is unavailable. OpenCode and Amp offer `/skill:<name>` from their native Skill catalogs and route the selected name through the runtime's Skill tool in the normal prompt turn.
 
 Runtime packages declare how to discover and execute their commands through the common runtime contract. The packages supply native command metadata and declare offline lookup, live push, or live query as applicable. Pi and Pi Durable share metadata with the goal parser, and generic ACP adapters share the protocol's command push. Main resolves the active connection, branch, and authorized Skill sources. Offline readers receive explicit workspace and Skill inputs. Native pushes and query results update the current connection's catalog. The Composer and Channel help can read the published snapshot without opening a runtime.
 
@@ -62,6 +68,12 @@ Main coordinates one execution entry point. A runtime receipt confirms that the 
 - AC13 — A Skill reply uses ordinary message settlement. If it is truncated while a follow-up is queued, the first reply retains its output-limit error and the follow-up receives a separate reply. (verification: runtime and renderer — implementation owner)
 
 - AC14 — Runtime command discovery and local command dispatch are available from package exports with host-supplied inputs. The packages work independently of Cherry session entities, and Main consumes package declarations for the existing harnesses. (verification: package contract, Main integration, and renderer — implementation owner)
+
+- AC15 — Typing or completing an Antigravity ACP Skill invocation creates one user message and sends its original text once. Reopening preserves the user message and its reply. Advertised controls such as `/compact` retain command routing, and stale selections keep the draft. (verification: Main, renderer and Electron — implementation owner)
+
+- AC16 — Choosing a runtime Skill through Tab, Enter or click inserts a removable Skill token. The draft retains the original invocation, its argument text and the token across remounts. Unclassified commands still complete as text. (verification: renderer and Electron — implementation owner)
+
+- AC17 — Harness-specific Skill markers survive catalog refresh. Exact native command names take precedence over aliases. A selected ZCode Skill submits `/$name` with its arguments, and an advertised Codex Skill still reaches the native typed Skill input after user-message admission. (verification: runtime, Main and renderer — implementation owner)
 
 ## Risks
 
