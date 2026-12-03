@@ -9,6 +9,7 @@
     "@shadcn/lint",
     "./scripts/lint/copy.mjs",
     "./scripts/lint/scroll-area.mjs",
+    "./scripts/lint/ui-composition.mjs",
     "./scripts/lint/import-layout.mjs",
     "./scripts/lint/native-platform.mjs",
     "./scripts/lint/incremental-projection.mjs"
@@ -416,6 +417,38 @@
       ],
       "rules": {
         "cherry-scroll-area/no-container-padding": "error",
+        "cherry-ui/dropdown-consistent-inset": "error",
+        "cherry-ui/no-header-in-setting-group": "error",
+        "cherry-ui/no-popover-menu": "error",
+        "shadcn/no-restyle": [
+          "error",
+          {
+            "allow": ["*"],
+            "componentImports": ["^@renderer/components/SettingsPrimitives$"],
+            "contracts": [
+              {
+                "pattern": "^(?:DropdownMenu|ContextMenu)(?:Content|SubContent)$",
+                "deny": ["rounded-*", "shadow-*", "border-*", "bg-*", "p-*", "px-*", "py-*"],
+                "message": "Menu surface radius, shadow, border, background, and padding are owned by @cherrystudio/ui. Keep consumer classes limited to layout sizing (e.g. w-*, min-w-*, max-h-*)."
+              },
+              {
+                "pattern": "^Switch$",
+                "deny": ["bg-*", "rounded-*", "border-*", "h-*", "w-*"],
+                "message": "Switch visual styling and dimensions are owned by @cherrystudio/ui. Use the `size` prop instead of restyling via className."
+              },
+              {
+                "pattern": "^SettingsPageHeader$",
+                "deny": ["bg-*", "border-*", "rounded-*", "shadow-*", "p-*", "px-*", "py-*", "text-*", "font-*"],
+                "message": "SettingsPageHeader alignment, padding, and typography are owned by SettingsPrimitives. Do not restyle via className."
+              },
+              {
+                "pattern": "^SettingTitle$",
+                "deny": ["bg-*", "border-*", "rounded-*", "p-*", "px-*", "py-*", "text-*", "font-*"],
+                "message": "SettingTitle typography, color, and padding are owned by SettingsPrimitives. Keep className limited to layout alignment (e.g. justify-start, gap-*)."
+              }
+            ]
+          }
+        ],
         "shadcn/no-raw-colors": ["off", { "allow": ["outline-dot", "outline-text"] }],
         "shadcn/no-unknown-classes": [
           "off",

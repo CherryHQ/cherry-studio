@@ -84,13 +84,14 @@ class movement can affect nested layouts, virtual lists, and scroll anchoring.
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/scroll-area.test.ts`.
 Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 
-The shadcn plugin is installed, but `no-raw-colors` and `no-unknown-classes` are
-currently disabled while existing callers are audited incrementally. The ScrollArea
-padding rule remains an error. Re-enabling shadcn warnings will block CI under
-`--deny-warnings`. Exact class exceptions retained in
-`.oxlintrc.json` cover existing global CSS and DOM hooks; they do not allow arbitrary
-Tailwind utilities. `outline-dot` and `outline-text` are descendant selector hooks,
-not raw outline colors. Undefined color utilities must use the semantic tokens in DESIGN.md.
+`ui-composition.mjs` is the Oxlint JavaScript plugin that prevents ad-hoc UI composition regressions:
+- `cherry-ui/no-popover-menu` rejects `<MenuList>` / `<MenuItem>` nested inside `<PopoverContent>` from `@cherrystudio/ui`; use `<DropdownMenu>` (`<DropdownMenuItem>`, `<DropdownMenuRadioGroup>`, or `<DropdownMenuCheckboxItem>`) for native ARIA menu roles, keyboard navigation, and shared menu tokens.
+- `cherry-ui/dropdown-consistent-inset` requires `inset` (or a leading icon child) on plain `<DropdownMenuSubTrigger>` / `<DropdownMenuItem>` siblings inside any `<DropdownMenuContent>` or `<DropdownMenuSubContent>` that also renders `<DropdownMenuCheckboxItem>` or `<DropdownMenuRadioItem>`, keeping text aligned on one left axis.
+- `cherry-ui/no-header-in-setting-group` rejects `<SettingsPageHeader>` nested inside `<SettingGroup>`; render `<SettingsPageHeader>` directly inside `<SettingsContentColumn>` above the first card.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/ui-composition.test.ts`.
+
+The shadcn plugin is installed and enforces `shadcn/no-restyle` contracts on floating menu surfaces (`DropdownMenuContent`, `DropdownMenuSubContent`, `ContextMenuContent`, `ContextMenuSubContent`) and `Switch`, preventing consumers from overriding shared radius, shadow, border, background, padding, or switch dimensions via `className`. `no-raw-colors` and `no-unknown-classes` remain disabled while existing callers are audited incrementally. The ScrollArea padding and UI composition rules remain errors. Re-enabling shadcn warnings will block CI under `--deny-warnings`. Exact class exceptions retained in `.oxlintrc.json` cover existing global CSS and DOM hooks; they do not allow arbitrary Tailwind utilities. `outline-dot` and `outline-text` are descendant selector hooks, not raw outline colors. Undefined color utilities must use the semantic tokens in DESIGN.md.
 
 ## Import layout
 

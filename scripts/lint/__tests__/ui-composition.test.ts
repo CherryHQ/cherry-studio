@@ -1,0 +1,146 @@
+import { Linter } from 'eslint'
+import { describe, expect, it } from 'vitest'
+
+import plugin from '../ui-composition.mjs'
+
+function lint(source: string) {
+  return new Linter().verify(source, {
+    languageOptions: { ecmaVersion: 'latest', sourceType: 'module', parserOptions: { ecmaFeatures: { jsx: true } } },
+    plugins: { 'cherry-ui': plugin },
+    rules: {
+      'cherry-ui/no-popover-menu': 'error',
+      'cherry-ui/no-header-in-setting-group': 'error',
+      'cherry-ui/dropdown-consistent-inset': 'error'
+    }
+  })
+}
+
+describe('cherry-ui/no-popover-menu', () => {
+  it('rejects MenuList and MenuItem nested inside PopoverContent', () => {
+    const messages = lint(`
+      import { MenuItem, MenuList, Popover, PopoverContent } from '@cherrystudio/ui'
+      export const Demo = () => (
+        <Popover>
+          <PopoverContent>
+            <MenuList>
+              <MenuItem label="All" />
+            </MenuList>
+          </PopoverContent>
+        </Popover>
+      )
+    `)
+    expect(messages.map((m) => m.ruleId)).toEqual(['cherry-ui/no-popover-menu', 'cherry-ui/no-popover-menu'])
+  })
+
+  it('recognizes aliased and namespace imports while ignoring unrelated packages or static MenuLists', () => {
+    expect(
+      lint(`
+        import * as UI from '@cherrystudio/ui'
+        export const Bad = () => <UI.PopoverContent><UI.MenuList /></UI.PopoverContent>
+      `)
+    ).toHaveLength(1)
+
+    expect(
+      lint(`
+        import { MenuItem, MenuList, PopoverContent } from '@cherrystudio/ui'
+        export const StaticNav = () => (
+          <>
+            <MenuList><MenuItem label="General" /></MenuList>
+            <PopoverContent><div>Custom panel</div></PopoverContent>
+          </>
+        )
+      `)
+    ).toEqual([])
+
+    expect(
+      lint(`
+        import { MenuList, PopoverContent } from 'other-ui'
+        export const Unrelated = () => <PopoverContent><MenuList /></PopoverContent>
+      `)
+    ).toEqual([])
+  })
+})
+
+describe('cherry-ui/no-header-in-setting-group', () => {
+  it('rejects SettingsPageHeader inside SettingGroup and allows it as a sibling above SettingGroup', () => {
+    const bad = lint(`
+      import { SettingGroup, SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+      export const Bad = () => (
+        <SettingsContentColumn>
+          <SettingGroup>
+            <SettingsPageHeader title="Selection" />
+          </SettingGroup>
+        </SettingsContentColumn>
+      )
+    `)
+    expect(bad).toHaveLength(1)
+    expect(bad[0].ruleId).toBe('cherry-ui/no-header-in-setting-group')
+
+    const good = lint(`
+      import { SettingGroup, SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+      export const Good = () => (
+        <SettingsContentColumn>
+          <SettingsPageHeader title="Selection" />
+          <SettingGroup><div>Row</div></SettingGroup>
+        </SettingsContentColumn>
+      )
+    `)
+    expect(good).toEqual([])
+  })
+})
+
+describe('cherry-ui/dropdown-consistent-inset', () => {
+  it('rejects plain SubTrigger or Item missing inset alongside CheckboxItem or RadioItem', () => {
+    const bad = lint(`
+      import {
+        DropdownMenuCheckboxItem,
+        DropdownMenuContent,
+        DropdownMenuItem,
+        DropdownMenuSub,
+        DropdownMenuSubContent,
+        DropdownMenuSubTrigger
+      } from '@cherrystudio/ui'
+      export const Bad = () => (
+        <DropdownMenuContent>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>Tree Position</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuItem>Left</DropdownMenuItem>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          <DropdownMenuCheckboxItem checked>Auto Save</DropdownMenuCheckboxItem>
+          <DropdownMenuItem>Reset</DropdownMenuItem>
+        </DropdownMenuContent>
+      )
+    `)
+    expect(bad).toHaveLength(2)
+    expect(bad.every((m) => m.ruleId === 'cherry-ui/dropdown-consistent-inset')).toBe(true)
+  })
+
+  it('allows inset items, items with leading icons, and indicator-free menus', () => {
+    const good = lint(`
+      import {
+        DropdownMenuCheckboxItem,
+        DropdownMenuContent,
+        DropdownMenuItem,
+        DropdownMenuSub,
+        DropdownMenuSubContent,
+        DropdownMenuSubTrigger
+      } from '@cherrystudio/ui'
+      import { RotateCcw } from 'lucide-react'
+      export const Good = () => (
+        <DropdownMenuContent>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger inset>Tree Position</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuItem>Left</DropdownMenuItem>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          <DropdownMenuCheckboxItem checked>Auto Save</DropdownMenuCheckboxItem>
+          <DropdownMenuItem><RotateCcw />Reset</DropdownMenuItem>
+        </DropdownMenuContent>
+      )
+    `)
+    expect(good).toEqual([])
+  })
+})

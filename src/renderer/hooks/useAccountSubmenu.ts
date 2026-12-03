@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 
 export function useAccountSubmenu() {
   const [open, setOpen] = useState(false)
-  const initialFocusRef = useRef<HTMLButtonElement>(null)
+  const initialFocusRef = useRef<HTMLDivElement>(null)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const keepCurrentFocusRef = useRef(false)
 
