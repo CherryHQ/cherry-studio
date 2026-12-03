@@ -86,7 +86,8 @@ const PaintingPage: FC = () => {
           return
         }
       }
-      const resolved: FileEntry = entry
+      const resolved: FileEntry | null = entry
+      if (!resolved) return
       setCurrentPainting((current) => {
         const existing = current.inputFiles ?? []
         if (existing.some((item) => item.id === resolved.id)) return current
