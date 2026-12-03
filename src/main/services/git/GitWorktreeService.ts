@@ -1,5 +1,6 @@
-import { randomUUID } from 'node:crypto'
-import { access, lstat, mkdir, realpath, rm } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { access, lstat, mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 
 import { application } from '@application'
@@ -10,7 +11,11 @@ import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import { AGENT_WORKSPACE_TYPE, type WorktreeWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
+import {
+  AGENT_WORKSPACE_TYPE,
+  type AgentWorkspaceWorktreeEntity,
+  type WorktreeWorkspaceSource
+} from '@shared/data/api/schemas/agentWorkspaces'
 import { type GitWorktreeErrorCode, gitWorktreeErrorCodes } from '@shared/ipc/errors/gitWorktree'
 import type {
   GitWorktreeBranch,
@@ -145,6 +150,18 @@ async function directoryExistsOnDisk(targetPath: string): Promise<boolean> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
     throw error
   }
+}
+
+async function hashFileContent(targetPath: string): Promise<string | null> {
+  const info = await stat(targetPath).catch(() => null)
+  if (!info?.isFile()) return null
+  return new Promise<string | null>((resolve) => {
+    const hash = createHash('sha256')
+    createReadStream(targetPath)
+      .on('data', (chunk) => hash.update(chunk))
+      .on('error', () => resolve(null))
+      .on('end', () => resolve(hash.digest('hex')))
+  })
 }
 
 @Injectable('GitWorktreeService')
@@ -430,7 +447,8 @@ export class GitWorktreeService extends BaseService {
           repoCommonDir,
           branch,
           baseRef,
-          branchCreatedByCherry
+          branchCreatedByCherry,
+          includeFiles: includeResult.copiedPaths
         })
         agentSessionService.createWithPreparedWorkspaceTx(
           tx,
@@ -562,7 +580,10 @@ export class GitWorktreeService extends BaseService {
       ],
       { cwd: workspace.path }
     )
-    const { dirtyCount, untrackedCount, hasUpstream } = parsePorcelainStatusV2(statusResult.stdout)
+    const { dirtyCount: trackedDirtyCount, untrackedCount, hasUpstream } = parsePorcelainStatusV2(statusResult.stdout)
+    // Included copies are git-ignored, so porcelain hides edits to them.
+    const includeDirtyCount = await this.countModifiedIncludeFiles(workspace.path, metadata)
+    const dirtyCount = trackedDirtyCount + includeDirtyCount
 
     const unpushedCount = await this.countUnpushedCommits(workspace.path, metadata.baseRef, hasUpstream)
     const isMergedIntoBase = await this.isMergedIntoRef(workspace.path, metadata.baseRef)
@@ -592,6 +613,23 @@ export class GitWorktreeService extends BaseService {
       canRemoveWithoutForce,
       defaultDeleteBranch
     }
+  }
+
+  private async countModifiedIncludeFiles(
+    worktreePath: string,
+    metadata: AgentWorkspaceWorktreeEntity
+  ): Promise<number> {
+    if (metadata.includeFiles.length === 0) return 0
+    const parentPath = metadata.parentWorkspaceId
+      ? agentWorkspaceService.getById(metadata.parentWorkspaceId).path
+      : null
+    let modified = 0
+    for (const relPath of metadata.includeFiles) {
+      const worktreeHash = await hashFileContent(path.join(worktreePath, relPath))
+      const sourceHash = parentPath ? await hashFileContent(path.join(parentPath, relPath)) : null
+      if (worktreeHash !== sourceHash) modified++
+    }
+    return modified
   }
 
   /**
@@ -689,7 +727,7 @@ export class GitWorktreeService extends BaseService {
   /**
    * Auto-clean an unreferenced worktree during bulk permanent session purge ONLY
    * when it is strictly clean and pushed/merged; leaves dirty or unpushed copies
-   * intact so user work is never lost.
+   * intact so user work is never lost, and never deletes the branch.
    */
   async autoCleanIfCleanAndPushed(workspaceId: string): Promise<boolean> {
     if (agentSessionService.listIdsByWorkspace(workspaceId).length > 0) {
@@ -736,7 +774,7 @@ export class GitWorktreeService extends BaseService {
     await this.removeWorktree({
       workspaceId,
       force: false,
-      deleteBranch: inspection.defaultDeleteBranch
+      deleteBranch: false
     })
     return true
   }

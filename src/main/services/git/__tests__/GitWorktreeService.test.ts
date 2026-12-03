@@ -335,6 +335,46 @@ describe('GitWorktreeService', () => {
     expect(await pathExists(dirtySession.workspace.path)).toBe(true)
   })
 
+  it('blocks auto-clean when .worktreeinclude copies change and keeps the branch afterward', async () => {
+    const root = await createTempDir('cherry-wt-includes-')
+    const repo = path.join(root, 'repo')
+    const managedRoot = path.join(root, 'worktrees')
+    await mkdir(repo, { recursive: true })
+    await mkdir(managedRoot, { recursive: true })
+    await initCommittedRepo(repo)
+    await writeFile(path.join(repo, '.worktreeinclude'), '.env\n')
+    await writeFile(path.join(repo, '.env'), 'SECRET=ok\n')
+
+    const agentId = seedAgent()
+    const parentWs = agentWorkspaceService.findOrCreateByPath(repo)
+    const service = createService(managedRoot)
+    const session = await service.createWorktreeSession({
+      agentId,
+      name: 'Includes Session',
+      workspace: { type: AGENT_WORKSPACE_TYPE.WORKTREE, parentWorkspaceId: parentWs.id, branch: 'feat/includes' }
+    })
+
+    expect(agentWorkspaceWorktreeService.getByWorkspaceId(session.workspaceId)?.includeFiles).toEqual(['.env'])
+
+    const includeCopy = path.join(session.workspace.path, '.env')
+    await writeFile(includeCopy, 'SECRET=edited-in-worktree\n')
+    const inspection = await service.inspectRemoval(session.workspaceId)
+    expect(inspection.isClean).toBe(false)
+    expect(inspection.dirtyCount).toBeGreaterThan(0)
+
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+    expect(await service.autoCleanIfCleanAndPushed(session.workspaceId)).toBe(false)
+    expect(await pathExists(session.workspace.path)).toBe(true)
+
+    // Restoring the copy to the repo source makes it clean again, so auto-clean may proceed.
+    await writeFile(includeCopy, 'SECRET=ok\n')
+    expect(await service.autoCleanIfCleanAndPushed(session.workspaceId)).toBe(true)
+    expect(await pathExists(session.workspace.path)).toBe(false)
+
+    const branches = await gitCli.exec(['branch', '--list', 'feat/includes'], { cwd: repo })
+    expect(branches.stdout).toContain('feat/includes')
+  })
+
   it('rejects removal outside managed root even with force=true and reconciles missing directories', async () => {
     const root = await createTempDir('cherry-wt-reconcile-')
     const repo = path.join(root, 'repo')

@@ -18,6 +18,7 @@ export type WorktreeIncludeTruncatedReason = 'max_files' | 'max_bytes' | 'timeou
 export interface WorktreeIncludeResult {
   copiedCount: number
   copiedBytes: number
+  copiedPaths: string[]
   skippedCount: number
   truncated: boolean
   truncatedReason?: WorktreeIncludeTruncatedReason
@@ -55,6 +56,7 @@ export async function copyWorktreeIncludes(options: CopyWorktreeIncludesOptions)
   const result: WorktreeIncludeResult = {
     copiedCount: 0,
     copiedBytes: 0,
+    copiedPaths: [],
     skippedCount: 0,
     truncated: false,
     warnings: []
@@ -213,6 +215,7 @@ export async function copyWorktreeIncludes(options: CopyWorktreeIncludesOptions)
         await copyFile(realSrc, destPath, fsConstants.COPYFILE_EXCL)
         result.copiedCount++
         result.copiedBytes += fileStat.size
+        result.copiedPaths.push(relPath)
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
           result.skippedCount++
