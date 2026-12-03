@@ -2,6 +2,7 @@ import path from 'node:path'
 
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
+import { createMistral } from '@ai-sdk/mistral'
 import { createOpenResponses } from '@ai-sdk/open-responses'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
@@ -13,6 +14,7 @@ import * as z from 'zod'
 
 import { generateText as aiCoreGenerateText, resolveLanguageModel, streamText } from '@cherrystudio/ai-core'
 import { modelService } from '@main/data/services/ModelService'
+import { projectRuntimeReasoning, providerRegistryService } from '@main/data/services/ProviderRegistryService'
 import { providerService } from '@main/data/services/ProviderService'
 import { FS_READ_TOOL_NAME } from '@shared/ai/builtinTools'
 import {
@@ -1865,6 +1867,62 @@ describe('buildAgentParams web-tool routing', () => {
   // Owning a knowledge base is global account state; the KB tools only load when this request also
   // scopes one (their `applies` requires both). Treating the global flag as a function-tool signal
   // made every Gemini 2.5 request look like a native-tool conflict and lose the server route.
+})
+
+describe.each(['mistral-large-4', 'mistral-large-4-0'])('%s native reasoning', (modelId) => {
+  it.each([
+    ['low', 'low'],
+    ['medium', 'medium'],
+    ['high', 'high'],
+    ['none', undefined],
+    ['default', undefined]
+  ] as const)('serializes the %s selection into the Mistral request', async (reasoningEffort, expectedEffort) => {
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'mistral', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const provider = makeProvider({
+      id: 'mistral',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'mistral' } }
+    })
+    const { presetModel, reasoningProfile } = providerRegistryService.resolveModel(provider, modelId)
+    const model = makeModel({
+      id: createUniqueModelId(provider.id, modelId),
+      providerId: provider.id,
+      apiModelId: modelId,
+      presetModelId: presetModel?.id ?? null,
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: reasoningProfile.support && projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire)
+    })
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model,
+      assistant: makeAssistant({ settings: { reasoning_effort: reasoningEffort } })
+    })
+    let request: { url: string; body: Record<string, unknown> } | undefined
+    const sdkModel = createMistral({
+      apiKey: 'test',
+      fetch: async (url, init) => {
+        request = { url: String(url), body: JSON.parse(String(init?.body)) }
+        throw new Error('request captured')
+      }
+    })(modelId)
+
+    await expect(
+      sdkModel.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'Translate this.' }] }],
+        providerOptions: result.options.providerOptions
+      })
+    ).rejects.toThrow('request captured')
+    expect(request).toMatchObject({
+      url: 'https://api.mistral.ai/v1/chat/completions',
+      body: { model: modelId }
+    })
+    expect(request?.body.reasoning_effort).toBe(expectedEffort)
+  })
 })
 
 describe('buildAgentParams assistant-less reasoning', () => {
