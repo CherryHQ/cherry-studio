@@ -415,7 +415,7 @@ const toRestoredDraftSnapshot = (
   return JSON.stringify({
     text: reconciled.text,
     tokens: reconciled.tokens.map((token) => {
-      const { payload, ...rest } = { ...(token as Record<string, unknown>) }
+      const { payload, ...rest } = { ...(token as unknown as Record<string, unknown>) }
       delete rest.textOffset
       if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return { ...rest, payload }
       const payloadRest = { ...(payload as Record<string, unknown>) }
