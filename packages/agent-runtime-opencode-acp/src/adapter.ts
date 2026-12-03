@@ -67,7 +67,11 @@ export const openCodeAcpAdapter: AcpHarnessAdapter = {
           seenCompactionIds.add(update.compactionId)
           if (pending?.messageId === update.compactionId) {
             pending.summary = updateAcpCompactionSummary(pending.summary, update)
-            if (update.sessionUpdate === 'compaction_update' && !pending.outcome && update.status !== 'in_progress') {
+            if (
+              update.sessionUpdate === 'compaction_update' &&
+              !pending.outcome &&
+              (update.status === 'completed' || update.status === 'failed' || update.status === 'cancelled')
+            ) {
               pending.outcome = update.status
               pending.error = update.error ?? undefined
             }

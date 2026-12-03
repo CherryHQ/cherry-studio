@@ -138,7 +138,11 @@ export function createAntigravityAdapter(
             seenIds.add(compactionId)
             if (pending?.id === compactionId) {
               pending.summary = updateAcpCompactionSummary(pending.summary, update)
-              if (update.sessionUpdate === 'compaction_update' && !pending.status && update.status !== 'in_progress') {
+              if (
+                update.sessionUpdate === 'compaction_update' &&
+                !pending.status &&
+                (update.status === 'completed' || update.status === 'failed' || update.status === 'cancelled')
+              ) {
                 pending.status = update.status
                 pending.error = update.error ?? undefined
               }
