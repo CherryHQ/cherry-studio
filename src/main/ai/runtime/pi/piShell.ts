@@ -1,13 +1,9 @@
 import { readFileSync } from 'node:fs'
 
 import { application } from '@application'
-import {
-  getBinarySearchDirs,
-  getBinaryShimsDir,
-  mergeBinaryExecutionEnv,
-  mergePathSuffixes
-} from '@main/utils/binaryEnv'
+import { getBinarySearchDirs, getBinaryShimsDir, mergeBinaryExecutionEnv, mergeTieredPath } from '@main/utils/binaryEnv'
 import { autoDiscoverGitBash, validateGitBashPath } from '@main/utils/commandResolver'
+import { getManagedPowerShellDirs } from '@main/utils/windowsPowerShell'
 
 function quoteShellWord(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`
@@ -49,13 +45,20 @@ export function mergePiShellExecutionEnv(env: NodeJS.ProcessEnv): Record<string,
   const binarySearchDirs = getBinarySearchDirs()
   const managedShimsDir = getBinaryShimsDir()
   const standaloneBinaryDirs = binarySearchDirs.filter((directory) => directory !== managedShimsDir)
+  const managedPwshDirs = getManagedPowerShellDirs()
   const callerOwnsMiseEnvironment = Object.keys(definedEnv).some((key) => key.toUpperCase().startsWith('MISE_'))
 
   if (callerOwnsMiseEnvironment) {
     // Respect the caller's mise installation; Cherry shims require a different MISE_* environment.
     // Standalone binaries stay behind the caller's PATH to preserve their selected versions.
-    return mergePathSuffixes(definedEnv, standaloneBinaryDirs, [managedShimsDir])
+    return mergeTieredPath(definedEnv, {
+      beforeWindowsApps: managedPwshDirs,
+      fallback: standaloneBinaryDirs,
+      exclude: [managedShimsDir]
+    })
   }
 
-  return mergeBinaryExecutionEnv(definedEnv, standaloneBinaryDirs)
+  return mergeBinaryExecutionEnv(definedEnv, standaloneBinaryDirs, {
+    beforeWindowsApps: managedPwshDirs
+  })
 }
