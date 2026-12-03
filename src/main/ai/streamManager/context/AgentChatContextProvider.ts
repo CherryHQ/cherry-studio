@@ -163,11 +163,14 @@ export class AgentChatContextProvider implements ChatContextProvider {
       }
     }
     if (!providerUniqueModelId && agent.type !== 'local') {
+      const agentLabel = agent.name?.trim() ? `Agent "${agent.name.trim()}"` : 'Target agent'
       throw new AgentSessionDeliveryRoutingError(
         'TARGET_UNAVAILABLE',
-        isHeadless && session.model
-          ? `Agent ${agent.id} has no model configured (scheduled runs use the agent default)`
-          : `Agent ${agent.id} has no model configured`
+        req.agentDeliveryMessage
+          ? `${agentLabel} has no default model configured (deliveries use the agent default)`
+          : isHeadless && session.model
+            ? `${agentLabel} has no model configured (scheduled runs use the agent default)`
+            : `${agentLabel} has no model configured`
       )
     }
 

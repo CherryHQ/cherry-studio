@@ -62,6 +62,15 @@ export interface AgentDelegationSnapshot {
   approvals: Array<{ approvalId: string; toolCallId: string; toolName: string; input: Record<string, unknown> }>
 }
 
+/** Live read model for a `session_send` (or any non-delegation) delivery, polled by the sender card. */
+export interface AgentSessionDeliveryReadSnapshot {
+  requestId: string
+  originSessionId: string
+  sessionId: string
+  delivery: AgentSessionDelivery
+  terminal: boolean
+}
+
 export const SESSION_LIST_TOOL_NAME = 'session_list'
 export const SESSION_SEARCH_TOOL_NAME = 'session_search'
 export const SESSION_READ_TOOL_NAME = 'session_read'

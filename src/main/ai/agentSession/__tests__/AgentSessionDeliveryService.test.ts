@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   publishDispatchChanges: vi.fn(),
   listAccepted: vi.fn(),
   listRecoverable: vi.fn(),
+  listSessionDeliveries: vi.fn(),
+  retrySessionDelivery: vi.fn(),
   listRuntimeResumeTokensBySession: vi.fn(),
   resolveCrash: vi.fn(),
   reuseOrCreate: vi.fn(),
@@ -85,6 +87,8 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
     publishDispatchChanges: mocks.publishDispatchChanges,
     listAcceptedSessionDeliveries: mocks.listAccepted,
     listRecoverableSessionDeliveries: mocks.listRecoverable,
+    listSessionDeliveries: mocks.listSessionDeliveries,
+    retrySessionDelivery: mocks.retrySessionDelivery,
     listRuntimeResumeTokensBySession: mocks.listRuntimeResumeTokensBySession,
     resolveCrashOrphanedMessages: mocks.resolveCrash
   }
@@ -280,6 +284,8 @@ describe('AgentSessionDeliveryService', () => {
     mocks.listSystemWorkspaceSessions.mockReturnValue([])
     mocks.getMessage.mockReturnValue(accepted)
     mocks.markTerminalError.mockReset()
+    mocks.listSessionDeliveries.mockReturnValue([])
+    mocks.retrySessionDelivery.mockReturnValue(null)
     mocks.validateDispatch.mockResolvedValue({
       sessionId: 'target',
       agentId: 'agent-1',
@@ -1357,5 +1363,55 @@ describe('AgentSessionDeliveryService', () => {
     releaseClose()
     await Promise.all([archive, stop])
     expect((await service.drainIngress({ timeoutMs: 100 })).stragglerIds).toEqual([])
+  })
+
+  it('reads a sender-owned delivery for the live sender card', async () => {
+    const failed = {
+      ...accepted,
+      id: 'request-1',
+      sessionId: 'target',
+      delivery: {
+        ...accepted.delivery,
+        sender: { agentId: 'agent-a', sessionId: 'sender' },
+        status: 'failed',
+        outcome: 'failed',
+        error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no default model configured' }
+      }
+    }
+    mocks.listSessionDeliveries.mockReturnValue([failed])
+    const service = new AgentSessionDeliveryService()
+
+    const snapshot = service.readDelivery('sender', 'request-1')
+
+    expect(mocks.listSessionDeliveries).toHaveBeenCalledWith({ sessionId: 'sender', requestId: 'request-1' })
+    expect(snapshot).toMatchObject({ requestId: 'request-1', originSessionId: 'sender', terminal: true })
+    expect(snapshot.delivery.status).toBe('failed')
+  })
+
+  it('rejects a delivery read from an unrelated session', async () => {
+    mocks.listSessionDeliveries.mockReturnValue([])
+    const service = new AgentSessionDeliveryService()
+
+    expect(() => service.readDelivery('other', 'missing')).toThrow('Delivery does not belong to this Session')
+  })
+
+  it('re-queues a failed delivery and kicks its session', async () => {
+    const retried = { ...accepted, id: 'request-1', sessionId: 'target' }
+    mocks.retrySessionDelivery.mockReturnValue(retried)
+    mocks.listAccepted.mockReturnValue([])
+    mocks.listRecoverable.mockReturnValue([])
+    const service = new AgentSessionDeliveryService()
+    await service._doInit()
+
+    expect(service.retryDelivery('target', 'request-1')).toBe(true)
+
+    expect(mocks.retrySessionDelivery).toHaveBeenCalledWith('target', 'request-1')
+  })
+
+  it('reports when there is no failed delivery to retry', async () => {
+    mocks.retrySessionDelivery.mockReturnValue(null)
+    const service = new AgentSessionDeliveryService()
+
+    expect(service.retryDelivery('target', 'missing')).toBe(false)
   })
 })
