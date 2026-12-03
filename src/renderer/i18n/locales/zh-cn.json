@@ -2888,6 +2888,8 @@
   "local_agents.modes.orchestrator_description": "将复杂任务并行分配给专门的智能体进行协调。",
   "local_agents.modes.plan": "计划",
   "local_agents.modes.plan_description": "仅允许编辑计划文件，禁止对文件系统进行其他修改。",
+  "local_agents.modes.workspace_manual_approval_description": "保留工作区沙箱，需要审批的请求由你确认。",
+  "local_agents.modes.workspace_native_approval_description": "保留工作区沙箱，审批方式沿用 Codex 配置。",
   "local_agents.name_required": "请输入智能体名称。",
   "local_agents.no_resume": "此 CLI 不支持会话恢复，关闭或停止后需要新建对话。",
   "local_agents.not_installed": "未安装",

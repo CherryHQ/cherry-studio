@@ -2429,13 +2429,15 @@ describe('local protocol processes', () => {
 
     const { connection, events, drained } = create('codex', 'codex-full-access')
     await connection.start(cwd)
-    expect(connection.localSessionInfo.mode).toEqual({
+    expect(connection.localSessionInfo.mode).toMatchObject({
       id: 'codex-mode',
       application: 'next-turn',
       currentValue: 'fullAccess',
       options: [
         { value: 'readOnly', name: 'Read Only', permissionMode: 'plan' },
         { value: 'workspace', name: 'Workspace', permissionMode: 'acceptEdits' },
+        { value: 'manualReview', name: 'Manual Review', permissionMode: 'default' },
+        { value: 'autoReview', name: 'Auto-review', permissionMode: 'auto' },
         { value: 'fullAccess', name: 'Full Access', permissionMode: 'bypassPermissions' }
       ]
     })

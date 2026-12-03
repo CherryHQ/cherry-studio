@@ -2888,6 +2888,8 @@
   "local_agents.modes.orchestrator_description": "Coordina tareas complejas delegándolas en paralelo a agentes especializados.",
   "local_agents.modes.plan": "Planificar",
   "local_agents.modes.plan_description": "Solo se pueden editar archivos de planificación; se deniegan otros cambios en el sistema de archivos.",
+  "local_agents.modes.workspace_manual_approval_description": "Usa el entorno aislado del espacio de trabajo y te pide revisar las solicitudes que requieren aprobación.",
+  "local_agents.modes.workspace_native_approval_description": "Usa el entorno aislado del espacio de trabajo y sigue tu configuración de aprobación de Codex.",
   "local_agents.name_required": "Introduce un nombre de agente.",
   "local_agents.no_resume": "Este CLI no restaura sesiones. Tras cerrarlo o detenerlo, inicia una conversación nueva.",
   "local_agents.not_installed": "No instalado",

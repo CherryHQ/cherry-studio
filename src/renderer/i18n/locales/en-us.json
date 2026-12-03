@@ -2888,6 +2888,8 @@
   "local_agents.modes.orchestrator_description": "Coordinates complex tasks by delegating to specialized agents in parallel.",
   "local_agents.modes.plan": "Plan",
   "local_agents.modes.plan_description": "Only plan files can be edited; other filesystem changes are denied.",
+  "local_agents.modes.workspace_manual_approval_description": "Uses the workspace sandbox and asks you to review requests that need approval.",
+  "local_agents.modes.workspace_native_approval_description": "Uses the workspace sandbox and follows your Codex approval configuration.",
   "local_agents.name_required": "Enter an agent name.",
   "local_agents.no_resume": "This CLI cannot restore sessions. Closing or stopping it requires a new conversation.",
   "local_agents.not_installed": "Not installed",

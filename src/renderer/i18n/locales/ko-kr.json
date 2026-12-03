@@ -2888,6 +2888,8 @@
   "local_agents.modes.orchestrator_description": "전문 에이전트들에게 병렬로 작업을 위임하여 복잡한 작업을 조율합니다.",
   "local_agents.modes.plan": "계획",
   "local_agents.modes.plan_description": "계획 파일만 편집할 수 있으며, 기타 파일 시스템 변경은 거부됩니다.",
+  "local_agents.modes.workspace_manual_approval_description": "워크스페이스 샌드박스를 사용하며, 승인이 필요한 요청은 사용자에게 검토를 요청합니다.",
+  "local_agents.modes.workspace_native_approval_description": "워크스페이스 샌드박스를 사용하며 Codex의 승인 설정을 따릅니다.",
   "local_agents.name_required": "에이전트 이름을 입력하세요.",
   "local_agents.no_resume": "이 CLI는 세션을 복원할 수 없습니다. 닫거나 중지하면 새 대화를 시작해야 합니다.",
   "local_agents.not_installed": "설치되지 않음",
