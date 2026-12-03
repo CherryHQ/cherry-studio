@@ -76,6 +76,7 @@ function createWorktreeSession(removedAt: string | null = null): AgentSessionEnt
       branch: 'cherry/feat-top',
       baseRef: 'main',
       branchCreatedByCherry: true,
+      includeFiles: [],
       removedAt,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z'
