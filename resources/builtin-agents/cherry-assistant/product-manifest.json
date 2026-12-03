@@ -692,7 +692,8 @@
       "categoryKey": "settings.shortcuts.general",
       "scope": "renderer",
       "keybinding": {
-        "defaultBinding": []
+        "defaultBinding": [],
+        "when": "!input.focused"
       }
     },
     {
@@ -701,7 +702,8 @@
       "categoryKey": "settings.shortcuts.general",
       "scope": "renderer",
       "keybinding": {
-        "defaultBinding": []
+        "defaultBinding": [],
+        "when": "!input.focused"
       }
     },
     {
@@ -710,7 +712,8 @@
       "categoryKey": "settings.shortcuts.general",
       "scope": "renderer",
       "keybinding": {
-        "defaultBinding": []
+        "defaultBinding": [],
+        "when": "!input.focused"
       }
     },
     {

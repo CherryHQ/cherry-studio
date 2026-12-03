@@ -102,6 +102,7 @@ export {
 } from './artifactPanePath'
 
 const logger = loggerService.withContext('ArtifactPane')
+const ARTIFACT_PANE_SCOPE_CONTEXT = { 'preview.pane': true } as const
 const FileEditor = lazy(() => import('@renderer/components/FileEditor'))
 
 const ARTIFACT_FILE_TREE_ERROR_KEYS = {
@@ -1327,7 +1328,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
 
   const isEmpty = !workspacePath && !overlaySelection
   return (
-    <CommandFocusScope rootRef={paneRootRef}>
+    <CommandFocusScope rootRef={paneRootRef} context={ARTIFACT_PANE_SCOPE_CONTEXT}>
       <ArtifactPaneTabShortcuts
         hasActiveTab={Boolean(activeTab)}
         canCloseOthers={Boolean(onRetainFileTab && activeTab && fileTabs.length > 1)}

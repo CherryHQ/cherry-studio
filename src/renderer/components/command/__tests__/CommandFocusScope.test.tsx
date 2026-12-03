@@ -17,7 +17,7 @@ import type { CommandId } from '@shared/utils/command'
 import { evaluateContextExpr, parseContextExpr } from '@shared/utils/command'
 
 import { CommandContextKeyProvider } from '../CommandContextKeyProvider'
-import { CommandFocusScope } from '../CommandFocusScope'
+import { CommandFocusScope, CommandKeyboardLayer } from '../CommandFocusScope'
 import { CommandProvider } from '../CommandProvider'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
@@ -26,14 +26,16 @@ vi.mock('@renderer/utils/platform', () => ({ platform: 'win32' }))
 function CommandCounter({
   name,
   command = 'topic.create',
-  enabled = true
+  enabled = true,
+  allowInKeyboardLayer = false
 }: {
   name: string
   command?: CommandId
   enabled?: boolean
+  allowInKeyboardLayer?: boolean
 }) {
   const [count, setCount] = useState(0)
-  useCommandHandler(command, () => setCount((value) => value + 1), { enabled })
+  useCommandHandler(command, () => setCount((value) => value + 1), { enabled, allowInKeyboardLayer })
   return <output aria-label={`${name} actions`}>{count}</output>
 }
 
@@ -93,12 +95,221 @@ function pressShortcut(target: HTMLElement, key = 'n', code = 'KeyN') {
   return event.defaultPrevented
 }
 
+function replayShortcut(target?: Node) {
+  const event = new KeyboardEvent('keydown', { key: 'w', code: 'KeyW', ctrlKey: true, cancelable: true })
+  if (target) Object.defineProperty(event, 'target', { value: target })
+  act(() => {
+    window.dispatchEvent(event)
+  })
+  return event.defaultPrevented
+}
+
+function dispatchCloseShortcut(target: Document | HTMLElement) {
+  const event = new KeyboardEvent('keydown', {
+    key: 'w',
+    code: 'KeyW',
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true
+  })
+  act(() => {
+    target.dispatchEvent(event)
+  })
+  return event.defaultPrevented
+}
+
 describe('CommandFocusScope', () => {
   beforeEach(() => {
     MockUsePreferenceUtils.resetMocks()
   })
 
   afterEach(cleanup)
+
+  it('walks a window-only replay target to the nearest registered root and stops at an inactive root', () => {
+    render(
+      <Providers>
+        <CommandCounter name="root" command="tab.close" />
+        <Surface name="Files" command="tab.close">
+          <Surface name="preview" command="tab.close" />
+          <Surface name="inactive" command="tab.close" active={false} />
+        </Surface>
+      </Providers>
+    )
+
+    expect(replayShortcut(screen.getByRole('button', { name: 'Focus preview' }))).toBe(true)
+    expect(replayShortcut(screen.getByRole('button', { name: 'Focus inactive' }))).toBe(false)
+    expect(screen.getByLabelText('preview actions')).toHaveTextContent('1')
+    for (const name of ['inactive', 'Files', 'root']) {
+      expect(screen.getByLabelText(`${name} actions`)).toHaveTextContent('0')
+    }
+  })
+
+  it('falls back to the root for an ordinary window event, an unowned element or a non-element target', () => {
+    render(
+      <Providers>
+        <CommandCounter name="root" command="tab.close" />
+        <button type="button">Outside Files</button>
+        <Surface name="Files" command="tab.close" />
+      </Providers>
+    )
+    const filesTarget = screen.getByRole('button', { name: 'Focus Files' })
+    expect(replayShortcut()).toBe(true)
+    expect(replayShortcut(screen.getByRole('button', { name: 'Outside Files' }))).toBe(true)
+    expect(replayShortcut(filesTarget.firstChild!)).toBe(true)
+    expect(screen.getByLabelText('root actions')).toHaveTextContent('3')
+    expect(screen.getByLabelText('Files actions')).toHaveTextContent('0')
+  })
+
+  it('ignores a replay target whose registered scope has disconnected', () => {
+    const { container } = render(
+      <Providers>
+        <CommandCounter name="root" command="tab.close" />
+        <Surface name="Files" command="tab.close" />
+      </Providers>
+    )
+    const filesTarget = screen.getByRole('button', { name: 'Focus Files' })
+    container.remove()
+    try {
+      expect(replayShortcut(filesTarget)).toBe(true)
+    } finally {
+      document.body.append(container)
+    }
+    expect(screen.getByLabelText('root actions')).toHaveTextContent('1')
+    expect(screen.getByLabelText('Files actions')).toHaveTextContent('0')
+  })
+
+  it('does not walk a substituted host target when the dispatch path already contains elements', () => {
+    render(
+      <Providers>
+        <CommandCounter name="root" command="tab.close" />
+        <button type="button">Outside Files</button>
+        <Surface name="Files" command="tab.close" />
+      </Providers>
+    )
+    const event = new KeyboardEvent('keydown', {
+      key: 'w',
+      code: 'KeyW',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true
+    })
+    Object.defineProperty(event, 'target', { value: screen.getByRole('button', { name: 'Focus Files' }) })
+    act(() => {
+      screen.getByRole('button', { name: 'Outside Files' }).dispatchEvent(event)
+    })
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(screen.getByLabelText('root actions')).toHaveTextContent('1')
+    expect(screen.getByLabelText('Files actions')).toHaveTextContent('0')
+  })
+
+  it.each([true, false])(
+    'applies keyboard layer boundaries to replay and ordinary window events (guarded=%s)',
+    (guarded) => {
+      render(
+        <Providers>
+          <CommandCounter name="root" command="tab.close" allowInKeyboardLayer />
+          <Surface name="Files" command="tab.close" />
+          <CommandKeyboardLayer active element={null} guardHostClose={guarded}>
+            {null}
+          </CommandKeyboardLayer>
+        </Providers>
+      )
+
+      expect(replayShortcut(screen.getByRole('button', { name: 'Focus Files' }))).toBe(true)
+      expect(replayShortcut()).toBe(true)
+      expect(screen.getByLabelText('Files actions')).toHaveTextContent('0')
+      expect(screen.getByLabelText('root actions')).toHaveTextContent(guarded ? '0' : '2')
+    }
+  )
+
+  it.each([
+    ['body', 'webview'],
+    ['documentElement', 'iframe'],
+    ['document', 'iframe']
+  ] as const)('routes a %s keydown to the focused %s owner', (target, tag) => {
+    render(
+      <Providers>
+        <CommandCounter name="root" command="tab.close" />
+        <Surface name="Files" command="tab.close">
+          {tag === 'webview' ? <webview title="Preview" tabIndex={0} /> : <iframe title="Preview" sandbox="" />}
+        </Surface>
+      </Providers>
+    )
+    const preview = screen.getByTitle('Preview')
+    preview.focus()
+    expect(preview).toHaveFocus()
+
+    expect(dispatchCloseShortcut(target === 'document' ? document : document[target])).toBe(true)
+    expect(screen.getByLabelText('Files actions')).toHaveTextContent('1')
+    expect(screen.getByLabelText('root actions')).toHaveTextContent('0')
+  })
+
+  it('keeps document-root keydowns at the root when focus is on the body or a button', () => {
+    render(
+      <Providers>
+        <CommandCounter name="root" command="tab.close" />
+        <Surface name="Files" command="tab.close" />
+      </Providers>
+    )
+    expect(document.body).toHaveFocus()
+    expect(dispatchCloseShortcut(document.body)).toBe(true)
+
+    const button = screen.getByRole('button', { name: 'Focus Files' })
+    button.focus()
+    expect(button).toHaveFocus()
+    expect(dispatchCloseShortcut(document.body)).toBe(true)
+    expect(screen.getByLabelText('Files actions')).toHaveTextContent('0')
+    expect(screen.getByLabelText('root actions')).toHaveTextContent('2')
+  })
+
+  it('prefers the scope in the native event path over the focused preview', () => {
+    render(
+      <Providers>
+        <CommandCounter name="root" command="tab.close" />
+        <Surface name="Files" command="tab.close">
+          <iframe title="Preview" sandbox="" />
+        </Surface>
+        <CommandFocusScope rootRef={{ current: document.body }}>
+          <CommandCounter name="other" command="tab.close" />
+        </CommandFocusScope>
+      </Providers>
+    )
+    const preview = screen.getByTitle('Preview')
+    preview.focus()
+    expect(preview).toHaveFocus()
+
+    expect(dispatchCloseShortcut(document.body)).toBe(true)
+    expect(screen.getByLabelText('other actions')).toHaveTextContent('1')
+    expect(screen.getByLabelText('Files actions')).toHaveTextContent('0')
+    expect(screen.getByLabelText('root actions')).toHaveTextContent('0')
+  })
+
+  it.each([
+    ['guarded', true, true, true],
+    ['inactive', false, false, false]
+  ] as const)('blocks the focused preview in the %s case', (_case, active, guarded, consumed) => {
+    render(
+      <Providers>
+        <CommandCounter name="root" command="tab.close" allowInKeyboardLayer />
+        <Surface name="Files" command="tab.close" active={active}>
+          <iframe title="Preview" sandbox="" />
+        </Surface>
+        {guarded && (
+          <CommandKeyboardLayer active element={null} guardHostClose>
+            {null}
+          </CommandKeyboardLayer>
+        )}
+      </Providers>
+    )
+    const preview = screen.getByTitle('Preview')
+    preview.focus()
+    expect(preview).toHaveFocus()
+
+    expect(dispatchCloseShortcut(document.body)).toBe(consumed)
+    expect(screen.getByLabelText('Files actions')).toHaveTextContent('0')
+    expect(screen.getByLabelText('root actions')).toHaveTextContent('0')
+  })
 
   it('keeps the host tab open while a guarded dialog or its nested dialog has focus', () => {
     function HostTab() {

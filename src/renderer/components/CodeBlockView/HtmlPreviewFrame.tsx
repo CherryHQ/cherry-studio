@@ -31,6 +31,7 @@ export const HTML_PREVIEW_RESTRICTED_CSP =
 interface HtmlPreviewFrameProps {
   html: string
   title: string
+  name?: string
   baseUrl?: string
   emptyText?: string
   /** iframe `sandbox` value. Defaults to {@link HTML_PREVIEW_RESTRICTED_SANDBOX} — fail
@@ -153,6 +154,7 @@ export const HtmlPreviewFrame = memo<HtmlPreviewFrameProps>(
   ({
     html,
     title,
+    name,
     baseUrl = HTML_PREVIEW_DEFAULT_BASE_URL,
     emptyText,
     sandbox = HTML_PREVIEW_RESTRICTED_SANDBOX,
@@ -171,6 +173,7 @@ export const HtmlPreviewFrame = memo<HtmlPreviewFrameProps>(
         {html.trim() ? (
           <iframe
             ref={iframeRef}
+            name={name}
             srcDoc={srcDoc}
             title={title}
             sandbox={sandbox}
