@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-03-preview-file-tab-shortcuts.md
+2026-12-03-preview-file-tab-shortcuts.md: 7ab5133711be1106837992afbe154768bf467567
+2026-12-03-preview-file-tab-shortcuts.zh.md: 2c1b25dbb3b230f4f155f715cf2f1f94537335c7
