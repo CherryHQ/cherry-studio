@@ -1258,7 +1258,7 @@ export default function ComposerSurfaceRuntime({
 
   useLayoutEffect(() => {
     refreshSlashCompletionRef.current?.()
-  }, [agentSlashCommands])
+  }, [agentSlashCommands, toolLaunchersVersion])
 
   const createUnifiedPanelOptions = useCallback(
     ({
