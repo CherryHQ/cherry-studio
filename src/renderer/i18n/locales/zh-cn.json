@@ -3926,6 +3926,7 @@
   "paintings.inference_steps_tip": "要执行的推理步数 ({{min}}-{{max}})。步数越多，质量越高但耗时越长",
   "paintings.input_image_limit_exceeded": "参考图片数量超过所选模型限制，请删除部分图片后重试",
   "paintings.iterate_as_input": "用作输入",
+  "paintings.iterate_needs_edit_model": "此模型无法编辑图片。请切换到支持编辑的模型后重试。",
   "paintings.magic_prompt_option": "提示词增强",
   "paintings.mask.active": "已应用蒙版",
   "paintings.mask.apply": "应用蒙版",
