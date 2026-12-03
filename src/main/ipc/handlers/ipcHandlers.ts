@@ -25,6 +25,7 @@ import { externalAppHandlers } from './externalApp'
 import { fileHandlers } from './file'
 import { fileObservationHandlers } from './fileObservation'
 import { fileProcessingHandlers } from './fileProcessing'
+import { gitChangesHandlers } from './gitChanges'
 import { gitWorktreeHandlers } from './gitWorktree'
 import { hermesDashboardHandlers } from './hermesDashboard'
 import { knowledgeHandlers } from './knowledge'
@@ -91,6 +92,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...fileHandlers,
   ...fileObservationHandlers,
   ...fileProcessingHandlers,
+  ...gitChangesHandlers,
   ...gitWorktreeHandlers,
   ...hermesDashboardHandlers,
   ...knowledgeHandlers,

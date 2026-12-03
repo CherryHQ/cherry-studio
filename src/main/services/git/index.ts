@@ -33,6 +33,14 @@ export {
   type GitWorktreeServiceDeps
 } from './GitWorktreeService'
 export {
+  createGitChangesService,
+  GitChangesError,
+  type GitChangesGenerateTextInput,
+  GitChangesService,
+  gitChangesService,
+  type GitChangesServiceDeps
+} from './GitChangesService'
+export {
   type CopyWorktreeIncludesOptions,
   copyWorktreeIncludes,
   DEFAULT_INCLUDE_TIMEOUT_MS,

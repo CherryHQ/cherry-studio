@@ -23,6 +23,7 @@ import { externalAppRequestSchemas } from './externalApp'
 import { type FileEventSchemas, fileRequestSchemas } from './file'
 import { type FileObservationEventSchemas, fileObservationRequestSchemas } from './fileObservation'
 import { fileProcessingRequestSchemas } from './fileProcessing'
+import { gitChangesRequestSchemas } from './gitChanges'
 import { type GitWorktreeEventSchemas, gitWorktreeRequestSchemas } from './gitWorktree'
 import { hermesDashboardRequestSchemas } from './hermesDashboard'
 import { knowledgeRequestSchemas } from './knowledge'
@@ -88,6 +89,7 @@ export const ipcRequestSchemas = {
   ...fileRequestSchemas,
   ...fileObservationRequestSchemas,
   ...fileProcessingRequestSchemas,
+  ...gitChangesRequestSchemas,
   ...gitWorktreeRequestSchemas,
   ...knowledgeRequestSchemas,
   ...localModelRequestSchemas,

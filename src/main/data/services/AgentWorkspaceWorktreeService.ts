@@ -114,6 +114,18 @@ export class AgentWorkspaceWorktreeService {
     return application.get('DbService').withWriteTx((tx) => this.markRemovedTx(tx, workspaceId, removedAt))
   }
 
+  updateBranch(workspaceId: string, branch: string): AgentWorkspaceWorktreeEntity | null {
+    return application.get('DbService').withWriteTx((tx) => {
+      const [updated] = tx
+        .update(agentWorkspaceWorktreeTable)
+        .set({ branch })
+        .where(eq(agentWorkspaceWorktreeTable.workspaceId, workspaceId))
+        .returning()
+        .all()
+      return updated ? rowToAgentWorkspaceWorktree(updated) : null
+    })
+  }
+
   markRemovedTx(tx: DbOrTx, workspaceId: string, removedAt = Date.now()): AgentWorkspaceWorktreeEntity | null {
     const [updated] = tx
       .update(agentWorkspaceWorktreeTable)
