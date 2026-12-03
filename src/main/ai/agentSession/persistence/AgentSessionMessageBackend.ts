@@ -17,6 +17,7 @@ import { isToolUIPart } from 'ai'
 
 import type { RootProjectionCheckpoint } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { hydrateStoredToolPart } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@main/ai/runtime/fork'
@@ -88,8 +89,7 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
     }
     const projection = this.opts.projection?.()
     const messageId = finalMessage?.id ?? this.opts.assistantMessageId
-    const initialBody =
-      this.opts.partBody?.(messageId) ?? MessagePartBody.fromFreshParts(finalMessage?.parts ?? [])
+    const initialBody = this.opts.partBody?.(messageId) ?? MessagePartBody.fromFreshParts(finalMessage?.parts ?? [])
 
     // Sync fast-path: tiny messages (the common case) skip the async FileManager
     // offload entirely, so the save below runs synchronously before the first
@@ -102,10 +102,7 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
     try {
       const parts = [...initialBody.parts()]
       hasDeferred = parts.some(
-        (part) =>
-          isToolUIPart(part) &&
-          part.state === 'output-available' &&
-          isDeferredToolOutput(toolResultValue(part))
+        (part) => isToolUIPart(part) && part.state === 'output-available' && isDeferredToolOutput(toolResultValue(part))
       )
       needsTrim = needsToolOutputTrim(parts, this.opts.contextSettingsOverride)
     } catch {
@@ -144,7 +141,7 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
         const ids = [...workingBody.partIds()]
         finalBody = MessagePartBody.fromEntries(
           trimmedParts.map((payload, index) => {
-            const id = ids[index]!
+            const id = ids[index]
             return [id, { payload, pos: workingBody.get(id)?.pos ?? null }] as const
           }),
           { sessionId: this.opts.sessionId, messageId }
@@ -156,43 +153,86 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
 
   /**
    * Replace `$deferredToolResult` payloads with their full sidecar bodies so the
-   * terminal trim sees completed results. Reads the already-settled pending row
-   * (hydrated, including archived provider metadata) and overlays by toolCallId;
+   * terminal trim sees completed results. Each live ref is resolved by the
+   * archive's part identity (`$deferredToolResult.partId`, falling back to the
+   * live entry id) — never by `toolCallId` alone, so two completed results
+   * sharing one `toolCallId` keep their own outputs. Restoration reuses the
+   * read-path hydrator, so settlement reopens byte-identically to history.
    * IDs and positions of `body` are preserved.
    */
   private hydrateDeferredParts(messageId: string, body: MessagePartBody): MessagePartBody {
-    let hydrated: Map<string, CherryMessagePart>
+    let storedById: Map<string, CherryMessagePart>
     try {
-      const stored = agentSessionMessageService.getSessionMessage(this.opts.sessionId, messageId)
-      hydrated = new Map()
-      for (const part of stored.data.parts ?? []) {
-        if (isToolUIPart(part) && part.state === 'output-available' && !isDeferredToolOutput(part.output)) {
-          hydrated.set(part.toolCallId, part)
-        }
+      storedById = new Map()
+      for (const { partId, payload } of agentSessionMessageService.getStoredMessageParts(
+        this.opts.sessionId,
+        messageId
+      )) {
+        storedById.set(partId, payload)
       }
     } catch {
       return body
     }
-    if (hydrated!.size === 0) return body
+    if (storedById.size === 0) return body
     let changed = false
-    const next = body.mapParts((part) => {
+    const next = body.mapParts((part, id) => {
       if (!isToolUIPart(part) || part.state !== 'output-available') return part
       if (!isDeferredToolOutput(toolResultValue(part))) return part
-      const full = hydrated!.get(part.toolCallId)
-      if (!full || !isToolUIPart(full) || full.state !== 'output-available') return part
-      if (isDeferredToolOutput(toolResultValue(full))) return part
-      changed = true
-      // Keep the live part's identity fields; only the output (and any archived
-      // provider metadata restored by hydration) comes from storage.
-      const merged: CherryMessagePart = { ...part, output: full.output }
-      if ('resultProviderMetadata' in full && full.resultProviderMetadata !== undefined) {
-        ;(merged as { resultProviderMetadata?: unknown }).resultProviderMetadata = full.resultProviderMetadata
+      try {
+        const restored = this.restoreDeferredPart(part, String(id), storedById, messageId)
+        if (!restored) return part
+        changed = true
+        return restored
+      } catch (error) {
+        logger.warn('Deferred tool-output hydration failed for a part; trimming inline parts only', { error })
+        return part
+      }
+    })
+    return changed ? next : body
+  }
+
+  /**
+   * Restore one deferred live part from its sidecar row, addressed by the
+   * archive's part identity. Returns `undefined` when the archive cannot serve
+   * this part (the caller keeps the deferred ref, preserving on-demand reads).
+   */
+  private restoreDeferredPart(
+    part: CherryMessagePart,
+    liveId: string,
+    storedById: Map<string, CherryMessagePart>,
+    messageId: string
+  ): CherryMessagePart | undefined {
+    if (!isToolUIPart(part) || part.state !== 'output-available') return undefined
+    const value = toolResultValue(part)
+    if (!isDeferredToolOutput(value)) return undefined
+    const ref = value.$deferredToolResult
+    const targetId = ref.partId ?? liveId
+    const stored = storedById.get(targetId)
+    if (!stored || !isToolUIPart(stored) || stored.toolCallId !== part.toolCallId) return undefined
+    if (stored.state !== 'output-available') return undefined
+    const storedValue = toolResultValue(stored)
+    if (!isDeferredToolOutput(storedValue)) {
+      // The archive row already holds the full output inline (or a persisted
+      // envelope the trimmer handles) — adopt it, keeping live identity fields.
+      const merged: CherryMessagePart = { ...part, output: stored.output }
+      if ('resultProviderMetadata' in stored && stored.resultProviderMetadata !== undefined) {
+        ;(merged as { resultProviderMetadata?: unknown }).resultProviderMetadata = stored.resultProviderMetadata
       } else {
         delete (merged as { resultProviderMetadata?: unknown }).resultProviderMetadata
       }
-      return merged as CherryMessagePart
-    })
-    return changed ? next : body
+      return merged
+    }
+    const sidecar = agentSessionMessageService.getSessionToolOutput(
+      this.opts.sessionId,
+      ref.messageId ?? messageId,
+      part.toolCallId,
+      targetId
+    )
+    if (!sidecar.found) return undefined
+    // Same semantics as history reads (archived provider-metadata pairs
+    // restore output and metadata together); malformed pairs throw and the
+    // caller keeps the deferred ref.
+    return hydrateStoredToolPart(part, sidecar.output)
   }
 
   private saveWithBody(
