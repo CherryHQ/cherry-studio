@@ -1,5 +1,11 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { setupTestDatabase } from '@test-helpers/db'
+import { resolveMigrationsPath } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
+import { readMigrationFiles } from 'drizzle-orm/migrator'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -134,6 +140,59 @@ describe('agentSessionPersistLimits', () => {
     const isEnvelope = '_cherryTruncated' in parsed
     expect(isArchived || isEnvelope).toBe(true)
   })
+
+  it('squeezes a small incoming batch into a tiny remaining budget without breaching the cap', () => {
+    // Pending reply at 5,242,780 bytes with 100 bytes left: the completion
+    // must shrink to fit instead of being written unchanged over the cap.
+    const parts = [{ type: 'text' as const, text: 'c'.repeat(300) }]
+    const budgeted = enforceAgentMessagePersistBudget(parts, [], 100, { minItemBytes: 64 })
+    const total = budgeted.parts.reduce((sum, part) => sum + utf8ByteLength(JSON.stringify(part)), 0)
+    expect(total).toBeLessThanOrEqual(100)
+    // The single part is squeezed in place (no drops, identity retained).
+    expect(budgeted.parts).toHaveLength(1)
+    expect(budgeted.retainedOriginalIndices).toEqual([0])
+  })
+
+  it('keeps retained part indices aligned when the fallback drops parts', () => {
+    // 9,987 small text parts: the minimal structure alone exceeds the cap, so
+    // the fallback must drop parts while reporting which originals survived —
+    // rebuilding with the full ID list would throw `part-length-mismatch`.
+    const many = Array.from({ length: 9987 }, (_, index) => ({
+      type: 'text' as const,
+      text: `p${index}-` + 'v'.repeat(500)
+    }))
+    const budgeted = enforceAgentMessagePersistBudget(many, [])
+    const total = budgeted.parts.reduce((sum, part) => sum + utf8ByteLength(JSON.stringify(part)), 0)
+    expect(total).toBeLessThanOrEqual(MAX_PERSISTED_MESSAGE_BYTES)
+    expect(budgeted.parts.length).toBe(budgeted.retainedOriginalIndices.length)
+    expect(budgeted.parts.length).toBeLessThan(many.length)
+    // Strictly increasing original indices: order preserved, no duplicates.
+    for (let index = 1; index < budgeted.retainedOriginalIndices.length; index += 1) {
+      expect(budgeted.retainedOriginalIndices[index]).toBeGreaterThan(budgeted.retainedOriginalIndices[index - 1])
+    }
+  })
+
+  it('keeps the data-agent-plan entries shape when bounding oversized plans', () => {
+    const entries = Array.from({ length: 200 }, (_, index) => ({
+      content: `step-${index} ` + 's'.repeat(6000),
+      priority: 'medium' as const,
+      status: 'pending' as const
+    }))
+    const parts = capAgentMessagePartsForPersist([{ type: 'data-agent-plan', data: { entries } }] as never)
+    expect(parts).toHaveLength(1)
+    const data = (parts[0] as unknown as { data: unknown }).data as { entries?: unknown }
+    // The layout reads `part.data.entries.length` and the block safe-parses
+    // the plan schema — the preview envelope (no `entries`) would throw.
+    expect(Array.isArray(data.entries)).toBe(true)
+    expect(utf8ByteLength(JSON.stringify(parts[0]))).toBeLessThanOrEqual(MAX_PERSISTED_MESSAGE_BYTES)
+    const budgeted = enforceAgentMessagePersistBudget(parts, [])
+    const total = budgeted.parts.reduce((sum, part) => sum + utf8ByteLength(JSON.stringify(part)), 0)
+    expect(total).toBeLessThanOrEqual(MAX_PERSISTED_MESSAGE_BYTES)
+    for (const part of budgeted.parts) {
+      const bounded = (part as unknown as { data: { entries?: unknown } }).data
+      expect(Array.isArray(bounded.entries)).toBe(true)
+    }
+  })
 })
 
 describe('agentSession task-ownership migration guard (#24453)', () => {
@@ -148,7 +207,7 @@ describe('agentSession task-ownership migration guard (#24453)', () => {
 
     // At tip 0035 is already recorded, so the repair must stay a no-op —
     // otherwise every boot would leave a stray `task_schedule_id` column.
-    repairAgentSessionTaskOwnership(dbh.db)
+    repairAgentSessionTaskOwnership(dbh.db, resolveMigrationsPath())
     expect(
       (dbh.sqlite.prepare('PRAGMA table_info(agent_session)').all() as { name: string }[]).map((column) => column.name)
     ).not.toContain('task_schedule_id')
@@ -157,20 +216,20 @@ describe('agentSession task-ownership migration guard (#24453)', () => {
     // Drizzle uses MAX(created_at) as its watermark and skips 0035, so the
     // guard must match it and leave the column absent (no stray column).
     dbh.sqlite.prepare('DELETE FROM __drizzle_migrations WHERE created_at = ?').run(1794176949635)
-    repairAgentSessionTaskOwnership(dbh.db)
+    repairAgentSessionTaskOwnership(dbh.db, resolveMigrationsPath())
 
     const after = dbh.sqlite.prepare('PRAGMA table_info(agent_session)').all() as { name: string }[]
     const names = after.map((column) => column.name)
     expect(names).not.toContain('task_schedule_id')
     expect(names).toContain('task_id')
     // Idempotent: second run is a no-op.
-    repairAgentSessionTaskOwnership(dbh.db)
+    repairAgentSessionTaskOwnership(dbh.db, resolveMigrationsPath())
     expect(
       (dbh.sqlite.prepare('PRAGMA table_info(agent_session)').all() as { name: string }[]).map((column) => column.name)
     ).not.toContain('task_schedule_id')
   })
 
-  it('marks 0035 applied instead of backfilling when the schema is already migrated', async () => {
+  it('marks 0035 applied with the canonical hash instead of backfilling when the schema is already migrated', async () => {
     const { repairAgentSessionTaskOwnership } = await import('@data/db/repairAgentSessionTaskOwnership')
     // Remove 0035 and every later migration so the watermark sits before 0035
     // while the schema still carries the new `task_id` column.
@@ -180,7 +239,7 @@ describe('agentSession task-ownership migration guard (#24453)', () => {
     }
     expect(maxRow.max === null || maxRow.max < 1794176949635).toBe(true)
 
-    repairAgentSessionTaskOwnership(dbh.db)
+    repairAgentSessionTaskOwnership(dbh.db, resolveMigrationsPath())
 
     // No stray column: backfilling all rows would turn one-off sessions into
     // reuse targets and violate the partial unique index.
@@ -189,11 +248,45 @@ describe('agentSession task-ownership migration guard (#24453)', () => {
     )
     expect(names).not.toContain('task_schedule_id')
     expect(names).toContain('task_id')
-    // 0035 recorded so the replay is skipped; later migrations still run.
-    const has0035 = dbh.sqlite
-      .prepare('SELECT 1 AS one FROM __drizzle_migrations WHERE created_at = ?')
-      .get(1794176949635) as { one?: number } | undefined
-    expect(has0035?.one).toBe(1)
+    // 0035 recorded with its canonical bundled hash (not a placeholder), so
+    // the replay is skipped and restore's exact prefix check still admits the
+    // database. Later migrations still run.
+    const recorded = dbh.sqlite
+      .prepare('SELECT hash, created_at FROM __drizzle_migrations WHERE created_at = ?')
+      .get(1794176949635) as { hash: string; created_at: number } | undefined
+    const canonical = readMigrationFiles({ migrationsFolder: resolveMigrationsPath() }).find(
+      (migration) => migration.folderMillis === 1794176949635
+    )
+    expect(canonical).toBeDefined()
+    expect(recorded?.hash).toBe(canonical?.hash)
+  })
+
+  it('leaves the journal alone when the migration folder stops before 0035', async () => {
+    const { copyMigrationPrefix } = await import('@test-helpers/db/internal/migrationsPath')
+    const { repairAgentSessionTaskOwnership } = await import('@data/db/repairAgentSessionTaskOwnership')
+    // Fixture folder truncated before 0035 (like `replayMigration` builds for
+    // earlier tags): inserting a 0035 row would lift the watermark past the
+    // fixture tip and silently skip the migration under test.
+    const fixture = mkdtempSync(join(tmpdir(), 'cs-repair-0035-prefix-'))
+    copyMigrationPrefix(fixture, '0035_agent_session_task_ownership')
+    const before = (
+      dbh.sqlite.prepare('SELECT hash, created_at FROM __drizzle_migrations ORDER BY created_at').all() as {
+        hash: string
+        created_at: number
+      }[]
+    ).length
+    repairAgentSessionTaskOwnership(dbh.db, fixture)
+    expect(
+      (
+        dbh.sqlite.prepare('SELECT hash, created_at FROM __drizzle_migrations ORDER BY created_at').all() as {
+          hash: string
+          created_at: number
+        }[]
+      ).length
+    ).toBe(before)
+    expect(
+      (dbh.sqlite.prepare('PRAGMA table_info(agent_session)').all() as { name: string }[]).map((column) => column.name)
+    ).not.toContain('task_schedule_id')
   })
 })
 
@@ -309,5 +402,78 @@ describe('agentSessionPersistLimits integration (#24453)', () => {
       .all()
       .map((row) => row.payload)
     expect(Buffer.byteLength(JSON.stringify(storedParts), 'utf8')).toBeLessThanOrEqual(MAX_PERSISTED_MESSAGE_BYTES)
+  })
+
+  it('round-trips an archived tool result that crosses the sidecar cap through both readers', async () => {
+    // Deferred wrapper `{ output, resultProviderMetadata }` over 1 MiB: the
+    // cap must preserve a valid wrapper (or a handled envelope) so full
+    // hydration and the dedicated tool-output query both keep working.
+    const saved = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolName: 'Read',
+              toolCallId: 'call-archived',
+              state: 'output-available',
+              input: { path: 'large.pdf' },
+              output: { content: 'a'.repeat(Math.floor(1.2 * 1024 * 1024)) },
+              resultProviderMetadata: { pi: { model: 'test-model' } }
+            }
+          ]
+        }
+      }
+    })
+    const sidecarRows = dbh.db.select().from(agentSessionToolOutputTable).all()
+    expect(sidecarRows).toHaveLength(1)
+    const sidecarSerialized =
+      typeof sidecarRows[0].output === 'string' ? sidecarRows[0].output : JSON.stringify(sidecarRows[0].output)
+    expect(Buffer.byteLength(sidecarSerialized, 'utf8')).toBeLessThanOrEqual(MAX_PERSISTED_TOOL_OUTPUT_BYTES)
+
+    // Full read hydrates without throwing.
+    const hydrated = agentSessionMessageService.getSessionMessage(SESSION_ID, saved.id)
+    expect(hydrated.data.parts).toHaveLength(1)
+
+    // Dedicated tool-output query resolves the archived `$.output`.
+    const toolOutput = agentSessionMessageService.getSessionToolOutput(SESSION_ID, saved.id, 'call-archived')
+    expect(toolOutput.found).toBe(true)
+    const range = agentSessionMessageService.getSessionToolOutputRange(SESSION_ID, saved.id, 'call-archived', 0)
+    expect(range).not.toBeNull()
+    expect(range).not.toBeUndefined()
+  })
+
+  it('saves a message that crosses the fallback threshold with retained part identities', async () => {
+    // ~10k small parts: the squeezed structure alone exceeds the cap, so the
+    // fallback drops parts. Rebuilding with the full ID list would throw
+    // `part-length-mismatch` and abort the write.
+    const parts = Array.from({ length: 10_000 }, (_, index) => ({
+      type: 'text' as const,
+      text: `part-${index}-` + 'v'.repeat(600)
+    }))
+    const saved = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: { role: 'assistant', status: 'success', data: { parts } }
+    })
+    const storedParts = dbh.db
+      .select({ payload: agentSessionMessagePartTable.payload })
+      .from(agentSessionMessagePartTable)
+      .where(eq(agentSessionMessagePartTable.messageId, saved.id))
+      .all()
+      .map((row) => row.payload)
+    // The fallback shed parts (the returned entity keeps the live parts, the
+    // stored rows hold the budgeted body).
+    expect(storedParts.length).toBeLessThan(parts.length)
+    expect(storedParts.length).toBeGreaterThan(0)
+    // Same accounting as the budget: one row per part (array commas excluded).
+    const storedBytes = storedParts.reduce((sum, payload) => sum + Buffer.byteLength(JSON.stringify(payload)), 0)
+    expect(storedBytes).toBeLessThanOrEqual(MAX_PERSISTED_MESSAGE_BYTES)
+
+    // Read-back works and part IDs stay unique.
+    const hydrated = agentSessionMessageService.getSessionMessage(SESSION_ID, saved.id)
+    expect(hydrated.data.parts).toHaveLength(storedParts.length)
   })
 })

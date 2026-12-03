@@ -152,6 +152,54 @@ function capDataPayloadForPersist(data: unknown, maxBytes: number): unknown {
 }
 
 /**
+ * Bound a `data-agent-plan` payload while keeping its `{ entries }` shape.
+ * The layout reads `part.data.entries.length` and the block safe-parses the
+ * plan schema, so the generic preview envelope (no `entries`) would throw on
+ * reopen. Truncate each entry's content and keep the newest entries that fit;
+ * an empty entry list still satisfies the schema and renders as nothing.
+ */
+function capAgentPlanDataForPersist(data: unknown, maxBytes: number): unknown {
+  if (!isRecord(data) || !Array.isArray(data.entries)) return capDataPayloadForPersist(data, maxBytes)
+  const entries = data.entries as unknown[]
+  // Truncate each entry's content to a per-entry share of the budget.
+  const perEntry = Math.max(64, Math.floor(maxBytes / Math.max(1, entries.length)))
+  const bounded = entries.map((entry) => {
+    if (!isRecord(entry) || typeof entry.content !== 'string') return entry
+    if (utf8ByteLength(entry.content) <= perEntry) return entry
+    return { ...entry, content: truncateTextForPersist(entry.content, perEntry) }
+  })
+  // Keep the newest entries that fit (the plan part is rewritten as it evolves).
+  const kept: unknown[] = []
+  for (let index = bounded.length - 1; index >= 0; index -= 1) {
+    const candidate = [bounded[index], ...kept]
+    try {
+      if (utf8ByteLength(JSON.stringify({ entries: candidate }) ?? '') > maxBytes) continue
+    } catch {
+      continue
+    }
+    kept.unshift(bounded[index])
+  }
+  // An empty entry list still satisfies the plan schema and renders as
+  // nothing; other fields are dropped to guarantee the bound.
+  const rebuilt = { entries: kept }
+  try {
+    if (utf8ByteLength(JSON.stringify(rebuilt) ?? '') <= maxBytes) return rebuilt
+  } catch {
+    // Fall through to the envelope below.
+  }
+  return capDataPayloadForPersist(data, maxBytes)
+}
+
+/**
+ * Cap a content-bearing data part payload, preserving the `data-agent-plan`
+ * `{ entries }` shape that the layout and block depend on.
+ */
+function capDataPartDataForPersist(partType: string, data: unknown, maxBytes: number): unknown {
+  if (partType === 'data-agent-plan') return capAgentPlanDataForPersist(data, maxBytes)
+  return capDataPayloadForPersist(data, maxBytes)
+}
+
+/**
  * Cap one part in place for persistence. Returns the same object when nothing
  * exceeds its per-part budget, so callers can skip copies on the hot path.
  */
@@ -239,7 +287,8 @@ export function capAgentMessagePartForPersist(part: CherryMessagePart): CherryMe
   }
   // Content-bearing data parts (e.g. `data-acp-content`) can exceed the
   // per-message budget by themselves. Replace oversized payloads with a
-  // bounded preview envelope that preserves `type`/`id` structure.
+  // bounded preview envelope that preserves `type`/`id` structure
+  // (`data-agent-plan` keeps its `{ entries }` shape for the layout/block).
   if (typeof part.type === 'string' && part.type.startsWith('data-')) {
     const data = (part as unknown as { data?: unknown }).data
     if (data !== undefined) {
@@ -252,7 +301,7 @@ export function capAgentMessagePartForPersist(part: CherryMessagePart): CherryMe
       if (dataBytes > MAX_PERSISTED_TEXT_PART_BYTES) {
         return {
           ...(part as object),
-          data: capDataPayloadForPersist(data, MAX_PERSISTED_TEXT_PART_BYTES)
+          data: capDataPartDataForPersist(part.type, data, MAX_PERSISTED_TEXT_PART_BYTES)
         } as CherryMessagePart
       }
     }
@@ -355,25 +404,41 @@ type PersistBudgetItem = { toolCallId: string; partId?: string; serialized: stri
  * plus their offloaded sidecar values. The largest items are squeezed first;
  * pure structure (order, types, toolCallIds) is never dropped unless the
  * retained structure alone exceeds the cap (fallback below).
+ *
+ * The returned `retainedOriginalIndices` maps each returned part to its index
+ * in the input `parts` array, so callers can keep part IDs, positions and
+ * sidecar ownership aligned when the fallback drops parts (`fromParallel`
+ * throws on length mismatch). `options.minItemBytes` lowers the per-item
+ * squeeze floor for tight remaining budgets (incremental completion saves);
+ * the default floor keeps the full-message path from over-truncating.
  */
 export function enforceAgentMessagePersistBudget(
   parts: CherryMessagePart[],
   offloaded: PersistBudgetItem[],
-  maxBytes: number = MAX_PERSISTED_MESSAGE_BYTES
-): { parts: CherryMessagePart[]; offloaded: PersistBudgetItem[] } {
+  maxBytes: number = MAX_PERSISTED_MESSAGE_BYTES,
+  options: { minItemBytes?: number } = {}
+): { parts: CherryMessagePart[]; offloaded: PersistBudgetItem[]; retainedOriginalIndices: number[] } {
+  const minItemBytes = Math.max(1, options.minItemBytes ?? MIN_BUDGET_ITEM_BYTES)
+  const minimalBytes = Math.min(FALLBACK_MIN_ITEM_BYTES, minItemBytes)
   const totalOf = (currentParts: CherryMessagePart[], currentOffloaded: PersistBudgetItem[]): number =>
     currentParts.reduce((sum, part) => sum + partPersistedBytes(part), 0) +
     currentOffloaded.reduce((sum, item) => sum + utf8ByteLength(item.serialized), 0)
-  if (totalOf(parts, offloaded) <= maxBytes) return { parts, offloaded }
+  const identity = parts.map((_, index) => index)
+  if (totalOf(parts, offloaded) <= maxBytes) return { parts, offloaded, retainedOriginalIndices: identity }
 
   const nextParts = [...parts]
   const nextOffloaded = offloaded.map((item) => ({ ...item }))
   // Enough rounds for dozens of parts: each round halves one item. 20×512 KiB
   // needs ~20 halvings to reach 5 MiB; allow proportional headroom.
   const maxRounds = Math.max(100, (nextParts.length + nextOffloaded.length) * 6)
+  let lastTotal = Number.MAX_SAFE_INTEGER
   for (let round = 0; round < maxRounds; round += 1) {
     const total = totalOf(nextParts, nextOffloaded)
     if (total <= maxBytes) break
+    // A round that shrinks nothing (allowances already at floor) makes no
+    // progress — hand over to the fallback instead of spinning.
+    if (total >= lastTotal) break
+    lastTotal = total
     // Find the single largest contributor and halve its allowance.
     let largestPart = -1
     let largestPartBytes = -1
@@ -395,37 +460,48 @@ export function enforceAgentMessagePersistBudget(
     }
     if (largestPartBytes <= 0 && largestOffloadedBytes <= 0) break
     // All items already at/below minimum — hand over to the fallback.
-    if (largestPartBytes <= MIN_BUDGET_ITEM_BYTES && largestOffloadedBytes <= MIN_BUDGET_ITEM_BYTES) break
+    if (largestPartBytes <= minItemBytes && largestOffloadedBytes <= minItemBytes) break
     if (largestOffloadedBytes >= largestPartBytes && largestOffloaded >= 0) {
       const current = utf8ByteLength(nextOffloaded[largestOffloaded].serialized)
-      const allowance = Math.max(MIN_BUDGET_ITEM_BYTES, Math.floor(current / 2))
+      const allowance = Math.max(minItemBytes, Math.floor(current / 2))
       nextOffloaded[largestOffloaded] = {
         ...nextOffloaded[largestOffloaded],
         serialized: truncateSerializedForPersist(nextOffloaded[largestOffloaded].serialized, allowance)
       }
     } else if (largestPart >= 0) {
-      const allowance = Math.max(MIN_BUDGET_ITEM_BYTES, Math.floor(largestPartBytes / 2))
-      nextParts[largestPart] = truncatePartToBudget(nextParts[largestPart], allowance)
+      const allowance = Math.max(minItemBytes, Math.floor(largestPartBytes / 2))
+      nextParts[largestPart] = truncatePartToBudget(nextParts[largestPart], allowance, minItemBytes)
     } else break
   }
   if (totalOf(nextParts, nextOffloaded) <= maxBytes) {
-    return { parts: nextParts, offloaded: nextOffloaded }
+    return { parts: nextParts, offloaded: nextOffloaded, retainedOriginalIndices: identity }
   }
 
   // Fallback: retained structure alone still exceeds the cap (e.g. hundreds of
   // parts each at MIN). Squeeze every item to an absolute minimal envelope,
   // then drop oldest non-tool content until the budget fits. Tool call
-  // structure is dropped only as a last resort to protect the database.
-  const minimalParts = nextParts.map((part) => truncatePartToMinimal(part))
+  // structure is dropped only as a last resort to protect the database; a
+  // single part is always kept so a full-message save never erases history.
+  const minimalParts = nextParts.map((part) => truncatePartToMinimal(part, minimalBytes))
   const minimalOffloaded = nextOffloaded.map((item) => ({
     ...item,
-    serialized: truncateSerializedForPersist(item.serialized, FALLBACK_MIN_ITEM_BYTES)
+    serialized: truncateSerializedForPersist(item.serialized, minimalBytes)
   }))
-  if (totalOf(minimalParts, minimalOffloaded) <= maxBytes) {
-    return { parts: minimalParts, offloaded: minimalOffloaded }
+  const retained = [...identity]
+  const dropAt = (index: number): void => {
+    const [removed] = minimalParts.splice(index, 1)
+    retained.splice(index, 1)
+    // Drop sidecars that belonged to the removed tool part (no-op for non-tools).
+    const toolCallId = (removed as unknown as { toolCallId?: unknown }).toolCallId
+    if (typeof toolCallId === 'string') {
+      for (let offloadedIndex = minimalOffloaded.length - 1; offloadedIndex >= 0; offloadedIndex -= 1) {
+        if (minimalOffloaded[offloadedIndex].toolCallId === toolCallId) minimalOffloaded.splice(offloadedIndex, 1)
+      }
+    }
   }
-  const fallbackParts = [...minimalParts]
-  let fallbackOffloaded = [...minimalOffloaded]
+  if (totalOf(minimalParts, minimalOffloaded) <= maxBytes) {
+    return { parts: minimalParts, offloaded: minimalOffloaded, retainedOriginalIndices: retained }
+  }
   const isToolLike = (part: CherryMessagePart): boolean => {
     try {
       return isToolUIPart(part)
@@ -434,38 +510,28 @@ export function enforceAgentMessagePersistBudget(
     }
   }
   // Drop oldest non-tool parts first.
-  for (let index = 0; index < fallbackParts.length && totalOf(fallbackParts, fallbackOffloaded) > maxBytes;) {
-    if (!isToolLike(fallbackParts[index])) {
-      const removed = fallbackParts[index]
-      fallbackParts.splice(index, 1)
-      // Drop sidecars that belonged to the removed tool part (no-op for non-tools).
-      const toolCallId = (removed as unknown as { toolCallId?: unknown }).toolCallId
-      if (typeof toolCallId === 'string') {
-        fallbackOffloaded = fallbackOffloaded.filter((item) => item.toolCallId !== toolCallId)
-      }
+  for (let index = 0; index < minimalParts.length && totalOf(minimalParts, minimalOffloaded) > maxBytes;) {
+    if (!isToolLike(minimalParts[index])) {
+      dropAt(index)
     } else {
       index += 1
     }
   }
   // Last resort: drop oldest tool parts (and their sidecars) until the budget fits.
-  while (fallbackParts.length > 1 && totalOf(fallbackParts, fallbackOffloaded) > maxBytes) {
-    const removed = fallbackParts.shift()!
-    const toolCallId = (removed as unknown as { toolCallId?: unknown }).toolCallId
-    if (typeof toolCallId === 'string') {
-      fallbackOffloaded = fallbackOffloaded.filter((item) => item.toolCallId !== toolCallId)
-    }
+  while (minimalParts.length > 1 && totalOf(minimalParts, minimalOffloaded) > maxBytes) {
+    dropAt(0)
   }
-  return { parts: fallbackParts, offloaded: fallbackOffloaded }
+  return { parts: minimalParts, offloaded: minimalOffloaded, retainedOriginalIndices: retained }
 }
 
-function truncatePartToMinimal(part: CherryMessagePart): CherryMessagePart {
+function truncatePartToMinimal(part: CherryMessagePart, minBytes: number = FALLBACK_MIN_ITEM_BYTES): CherryMessagePart {
   if (part.type === 'text' && typeof part.text === 'string') {
-    return { ...part, text: truncateTextForPersist(part.text, FALLBACK_MIN_ITEM_BYTES) }
+    return { ...part, text: truncateTextForPersist(part.text, minBytes) }
   }
   if (part.type === 'reasoning') {
     const text = (part as unknown as { text?: unknown }).text
     if (typeof text === 'string') {
-      return { ...(part as object), text: truncateTextForPersist(text, FALLBACK_MIN_ITEM_BYTES) } as CherryMessagePart
+      return { ...(part as object), text: truncateTextForPersist(text, minBytes) } as CherryMessagePart
     }
   }
   if (part.type === 'file') {
@@ -480,7 +546,7 @@ function truncatePartToMinimal(part: CherryMessagePart): CherryMessagePart {
   }
   try {
     if (isToolUIPart(part)) {
-      return truncatePartToBudget(part, FALLBACK_MIN_ITEM_BYTES)
+      return truncatePartToBudget(part, minBytes, minBytes)
     }
   } catch {
     // Fall through to generic data handling.
@@ -489,7 +555,7 @@ function truncatePartToMinimal(part: CherryMessagePart): CherryMessagePart {
     const data = (part as unknown as { data?: unknown }).data
     return {
       ...(part as object),
-      data: capDataPayloadForPersist(data, FALLBACK_MIN_ITEM_BYTES)
+      data: capDataPartDataForPersist(part.type, data, minBytes)
     } as CherryMessagePart
   }
   try {
@@ -507,8 +573,13 @@ function truncatePartToMinimal(part: CherryMessagePart): CherryMessagePart {
   return part
 }
 
-function truncatePartToBudget(part: CherryMessagePart, allowanceBytes: number): CherryMessagePart {
-  const allowance = Math.max(MIN_BUDGET_ITEM_BYTES, allowanceBytes)
+function truncatePartToBudget(
+  part: CherryMessagePart,
+  allowanceBytes: number,
+  floorBytes: number = MIN_BUDGET_ITEM_BYTES
+): CherryMessagePart {
+  const floor = Math.max(1, floorBytes)
+  const allowance = Math.max(floor, allowanceBytes)
   if (part.type === 'text' && typeof part.text === 'string') {
     return { ...part, text: truncateTextForPersist(part.text, allowance) }
   }
@@ -576,7 +647,7 @@ function truncatePartToBudget(part: CherryMessagePart, allowanceBytes: number): 
   }
   // Content-bearing data parts: bound large payloads instead of leaving them
   // unchanged (which let a single `data-acp-content` part exceed the 5 MiB
-  // budget by itself).
+  // budget by itself). `data-agent-plan` keeps its `{ entries }` shape.
   if (typeof part.type === 'string' && part.type.startsWith('data-')) {
     const data = (part as unknown as { data?: unknown }).data
     if (data !== undefined) {
@@ -585,14 +656,14 @@ function truncatePartToBudget(part: CherryMessagePart, allowanceBytes: number): 
         if (utf8ByteLength(serialized) > allowance) {
           return {
             ...(part as object),
-            data: capDataPayloadForPersist(data, allowance)
+            data: capDataPartDataForPersist(part.type, data, allowance)
           } as CherryMessagePart
         }
       } catch {
         return {
           ...(part as object),
           data: { _cherryTruncated: 'data' }
-        } as CherryMessagePart
+        } as unknown as CherryMessagePart
       }
     }
     return part

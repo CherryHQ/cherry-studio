@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm'
+import { readMigrationFiles } from 'drizzle-orm/migrator'
 
 import { loggerService } from '@logger'
 
@@ -32,15 +33,24 @@ const logger = loggerService.withContext('applyMigrations')
  *   all rows turns one-off task sessions into reuse targets
  *   (`task_schedule_id IS NOT NULL`) and violates the partial unique index
  *   when two sessions share a task. Instead mark 0035 applied in the journal
- *   so the replay is skipped and both `task_id` and `is_task_reuse_target`
- *   are preserved independently;
+ *   with its canonical bundled hash — so the replay is skipped and both
+ *   `task_id` and `is_task_reuse_target` stay intact — but only when the
+ *   applied schema and preceding journal chain verify against the bundled
+ *   migrations. A placeholder hash would fail restore's exact
+ *   migration-prefix admission check and be reported as a newer-version
+ *   backup. Later migrations (0036+) still run because their timestamps are
+ *   greater than the watermark;
+ * - truncated migration folders (test `replayMigration` fixtures that stop
+ *   before 0035): nothing to do — inserting a 0035 journal row would lift the
+ *   watermark past the fixture's tip and silently skip the migration under
+ *   test;
  * - pre-feature DBs (before 0005, neither column): nothing to do — 0005 will
  *   create the column, and pre-creating it here would make 0005 fail with
  *   `duplicate column name`.
  *
  * Idempotent and safe to run on every boot before migrations.
  */
-export function repairAgentSessionTaskOwnership(db: DbType): void {
+export function repairAgentSessionTaskOwnership(db: DbType, migrationsFolder?: string): void {
   try {
     const table = db.get<{ name?: string }>(
       sql`SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'agent_session'`
@@ -77,17 +87,8 @@ export function repairAgentSessionTaskOwnership(db: DbType): void {
         // reset, downgraded file). Running 0035 now would derive
         // `is_task_reuse_target` from the backfilled column and corrupt
         // one-off sessions into reuse targets. Mark 0035 applied so the replay
-        // is skipped and task ownership + reuse flag stay intact; later
-        // migrations (0036+) still run because their timestamps are greater.
-        const has0035 = db.get<{ one?: number }>(
-          sql`SELECT 1 AS one FROM __drizzle_migrations WHERE created_at = ${WHEN_0035}`
-        )
-        if (has0035?.one !== 1) {
-          db.run(
-            sql`INSERT INTO __drizzle_migrations (hash, created_at) VALUES (${'repair-agent-session-task-ownership-0035'}, ${WHEN_0035})`
-          )
-          logger.info('Marked task-ownership migration applied to preserve task reuse flags', {})
-        }
+        // is skipped and task ownership + reuse flag stay intact.
+        markTaskOwnershipApplied(db, migrationsFolder, WHEN_0035)
         return
       }
 
@@ -115,5 +116,45 @@ export function repairAgentSessionTaskOwnership(db: DbType): void {
     logger.warn('Agent session task-ownership repair skipped', {
       error: error instanceof Error ? error.message : String(error)
     })
+  }
+}
+
+/**
+ * Record 0035 as applied using its canonical bundled hash, so the replay is
+ * skipped without corrupting `is_task_reuse_target` — and without poisoning
+ * restore's exact prefix check (which item-wise compares journal hashes).
+ * Skips when 0035 is absent from the given migration folder (truncated test
+ * fixtures) or when the preceding journal chain does not verify, so a forked
+ * database fails loudly in `migrate()` instead of gaining a false record.
+ */
+function markTaskOwnershipApplied(db: DbType, migrationsFolder: string | undefined, when0035: number): void {
+  let bundled: { folderMillis: number; hash: string }[]
+  try {
+    if (!migrationsFolder) return
+    bundled = readMigrationFiles({ migrationsFolder })
+  } catch {
+    return
+  }
+  const entry = bundled.find((migration) => migration.folderMillis === when0035)
+  // 0035 not bundled (truncated fixture folder): inserting its row would lift
+  // the watermark past the fixture tip and skip the migration under test.
+  if (!entry) return
+  const bundledByWhen = new Map(bundled.map((migration) => [migration.folderMillis, migration.hash]))
+  const rows = db.all<{ hash: string; created_at: number | string }>(
+    sql`SELECT hash, created_at FROM __drizzle_migrations ORDER BY created_at`
+  )
+  for (const row of rows) {
+    const when = Number(row.created_at)
+    if (when >= when0035) continue
+    // Preceding chain must match the bundle exactly; otherwise this database
+    // forked and a 0035 record would vouch for history it does not have.
+    if (bundledByWhen.get(when) !== row.hash) return
+  }
+  const has0035 = db.get<{ one?: number }>(
+    sql`SELECT 1 AS one FROM __drizzle_migrations WHERE created_at = ${when0035}`
+  )
+  if (has0035?.one !== 1) {
+    db.run(sql`INSERT INTO __drizzle_migrations (hash, created_at) VALUES (${entry.hash}, ${when0035})`)
+    logger.info('Marked task-ownership migration applied to preserve task reuse flags', {})
   }
 }
