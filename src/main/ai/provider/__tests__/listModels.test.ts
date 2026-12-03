@@ -2184,6 +2184,52 @@ describe('listModels — Poe declared chat endpoints', () => {
   })
 })
 
+describe('listModels — UncensoredLabs catalog limits and endpoints', () => {
+  const provider = makeProvider({
+    id: 'uncensoredlabs',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://uncensoredlabs.dev/v1',
+        modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+      },
+      [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://uncensoredlabs.dev/v1' },
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://uncensoredlabs.dev/v1' }
+    }
+  })
+
+  it('preserves contextWindow, maxOutputTokens, display name, and all three chat endpoints', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          {
+            id: 'deepseek-v4.1-flash-1017-abliterated',
+            name: 'DeepSeek V4.1 Flash 1017 Abliterated',
+            owned_by: 'DeepSeek',
+            context_length: 1048576,
+            max_output_tokens: 131072,
+            status: 'available'
+          }
+        ]
+      }
+    })
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(models).toHaveLength(1)
+    expect(models[0]).toMatchObject({
+      apiModelId: 'deepseek-v4.1-flash-1017-abliterated',
+      name: 'DeepSeek V4.1 Flash 1017 Abliterated',
+      ownedBy: 'DeepSeek',
+      contextWindow: 1048576,
+      maxOutputTokens: 131072
+    })
+    expect(models[0].endpointTypes).toEqual([
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      ENDPOINT_TYPE.OPENAI_RESPONSES,
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    ])
+  })
+})
+
 describe('listModels — Command Code advertised routes', () => {
   const provider = makeProvider({
     id: 'commandcode',

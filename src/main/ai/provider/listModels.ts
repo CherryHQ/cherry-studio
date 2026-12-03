@@ -66,6 +66,7 @@ import {
   AIHubMixModelsResponseSchema,
   AnthropicModelsResponseSchema,
   CommandCodeModelsResponseSchema,
+  UncensoredLabsModelsResponseSchema,
   CopilotModelsResponseSchema,
   GeminiModelsResponseSchema,
   LMStudioModelsResponseSchema,
@@ -1107,6 +1108,40 @@ const commandCodeFetcher: ModelFetcher = {
   }
 }
 
+const uncensoredLabsFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.uncensoredlabs),
+  fetch: async (provider, signal) => {
+    const modelsUrl =
+      provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ??
+      `${formatApiHost(getBaseUrl(provider))}/models`
+    const response = await getFromApi({
+      url: modelsUrl,
+      headers: defaultHeaders(provider),
+      responseSchema: UncensoredLabsModelsResponseSchema,
+      abortSignal: signal
+    })
+    return listing(
+      dedup(
+        response.data.filter((m) => !m.status || m.status === 'available'),
+        (m) => m.id
+      ).map((m) =>
+        toModel(m.id, provider, {
+          name: m.name || m.id,
+          ownedBy: m.owned_by,
+          ...(m.description ? { description: m.description } : {}),
+          ...(m.context_length ? { contextWindow: m.context_length } : {}),
+          ...(m.max_output_tokens ? { maxOutputTokens: m.max_output_tokens } : {}),
+          endpointTypes: [
+            ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+            ENDPOINT_TYPE.OPENAI_RESPONSES,
+            ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+          ]
+        })
+      )
+    )
+  }
+}
+
 const poeFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.poe),
   fetch: async (provider, signal) => {
@@ -1321,6 +1356,7 @@ const fetchers: ModelFetcher[] = [
   openAIFetcher,
   poeFetcher,
   commandCodeFetcher,
+  uncensoredLabsFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 
