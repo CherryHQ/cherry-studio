@@ -24,6 +24,7 @@ import { agentWorkspaceService, rowToAgentWorkspace } from '@data/services/Agent
 import { getDataService } from '@data/services/dataServiceRegistry'
 import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import { providerService } from '@data/services/ProviderService'
 import { nullsToUndefined, timestampToISO } from '@data/services/utils/rowMappers'
 import { loggerService } from '@logger'
@@ -1651,6 +1652,7 @@ export class AgentSessionService {
     }
     deleteImportedHistoryTx(tx, purgedIds)
     pinService.purgeForEntitiesTx(tx, 'session', purgedIds)
+    pluginStorageService.purgeForEntitiesTx(tx, 'session', purgedIds)
     for (const workspaceId of systemWorkspaceIds) agentWorkspaceService.deleteByIdTx(tx, workspaceId)
     return purgedIds
   }
@@ -1703,6 +1705,7 @@ export class AgentSessionService {
     const sessionIds = deletedSessions.map((session) => session.id)
     deleteImportedHistoryTx(tx, sessionIds)
     pinService.purgeForEntitiesTx(tx, 'session', sessionIds)
+    pluginStorageService.purgeForEntitiesTx(tx, 'session', sessionIds)
     return sessionIds
   }
 
@@ -1926,6 +1929,7 @@ export class AgentSessionService {
     deleteImportedHistoryTx(tx, deletedIds)
 
     pinService.purgeForEntitiesTx(tx, 'session', deletedIds)
+    pluginStorageService.purgeForEntitiesTx(tx, 'session', deletedIds)
     return deletedIds
   }
 

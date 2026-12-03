@@ -18,10 +18,13 @@ import {
   HookRegistry,
   type PluginCacheHandle,
   PluginRpcRouterRegistry,
+  type PluginSecretsHandle,
+  type PluginStorageHandle,
   type ProviderToken,
   type ServerPluginContext,
   type ServerPluginModule
 } from '@cherrystudio/plugin-sdk/server'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
@@ -156,6 +159,31 @@ export class PluginRegistryService extends BaseService {
     }
     record.memoryCache.clear()
     this.clearPersistedPluginCache(pluginId)
+  }
+
+  /**
+   * Purge caches plus durable SQLite storage (`plugin_kv`, `plugin_entity_state`)
+   * for `pluginId`. Preserves `plugin_secret` unless `includeSecrets: true` is set.
+   * Quiesces active plugins first so no in-flight generation can resurrect cleared rows.
+   */
+  async clearPluginData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
+    const record = this.plugins.get(pluginId)
+    if (!record) {
+      throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
+    }
+    const wasEnabled = record.installState === 'installed-enabled'
+    if (record.runtimeState === 'active' || record.runtimeState === 'activating') {
+      await this.deactivatePlugin(pluginId, 'disposed')
+    } else {
+      // Bump generation synchronously before purging so stale handles cannot write back.
+      record.generation += 1
+    }
+    record.memoryCache.clear()
+    this.clearPersistedPluginCache(pluginId)
+    pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
+    if (wasEnabled && record.installState === 'installed-enabled') {
+      await this.activatePlugin(pluginId)
+    }
   }
 
   listPlugins(): PluginDescriptorSummary[] {
@@ -298,6 +326,8 @@ export class PluginRegistryService extends BaseService {
       },
       memoryCache: this.createMemoryCacheHandle(record, isStale),
       persistCache: this.createPersistCacheHandle(pluginId, isStale),
+      storage: this.createStorageHandle(pluginId, isStale),
+      secrets: this.createSecretsHandle(pluginId, isStale),
       events: {
         emit: (event, payload, scope) => {
           if (isStale()) return
@@ -348,6 +378,72 @@ export class PluginRegistryService extends BaseService {
           if (index >= 0) record.asyncCleanups.splice(index, 1)
         })
       }
+    }
+  }
+
+  private createStorageHandle(pluginId: string, isStale: () => boolean): PluginStorageHandle {
+    // Runs synchronously with zero `await` between generation fence and SQLite Tx
+    // so late in-flight calls cannot resurrect data after disable or clear_data.
+    const runFenced = <T>(op: () => T): Promise<T> => {
+      try {
+        if (isStale()) {
+          return Promise.reject(
+            new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin "${pluginId}" storage handle is no longer active`, {
+              outcome: 'not-dispatched'
+            })
+          )
+        }
+        return Promise.resolve(op())
+      } catch (err) {
+        return Promise.reject(err)
+      }
+    }
+
+    return {
+      kv: {
+        get: <T = unknown>(key: string) => runFenced(() => pluginStorageService.getKv<T>(pluginId, key)),
+        set: <T>(key: string, value: T) => runFenced(() => pluginStorageService.setKv(pluginId, key, value)),
+        delete: (key: string) => runFenced(() => pluginStorageService.deleteKv(pluginId, key)),
+        list: (prefix?: string) => runFenced(() => pluginStorageService.listKv(pluginId, prefix))
+      },
+      entity: {
+        get: <T = unknown>(entityType, entityId, namespace, key) =>
+          runFenced(() => pluginStorageService.getEntity<T>(pluginId, entityType, entityId, namespace, key)),
+        set: <T>(entityType, entityId, namespace, key, value: T) =>
+          runFenced(() => pluginStorageService.setEntity(pluginId, entityType, entityId, namespace, key, value)),
+        delete: (entityType, entityId, namespace, key) =>
+          runFenced(() => pluginStorageService.deleteEntity(pluginId, entityType, entityId, namespace, key)),
+        listByEntity: (entityType, entityId, namespace) =>
+          runFenced(() => pluginStorageService.listByEntity(pluginId, entityType, entityId, namespace)),
+        listByEntities: (entityType, entityIds, namespace, key) =>
+          runFenced(() => pluginStorageService.listByEntities(pluginId, entityType, entityIds, namespace, key))
+      },
+      batch: (ops) => runFenced(() => pluginStorageService.executeBatch(pluginId, ops))
+    }
+  }
+
+  private createSecretsHandle(pluginId: string, isStale: () => boolean): PluginSecretsHandle {
+    const runFenced = <T>(op: () => T): Promise<T> => {
+      try {
+        if (isStale()) {
+          return Promise.reject(
+            new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin "${pluginId}" secrets handle is no longer active`, {
+              outcome: 'not-dispatched'
+            })
+          )
+        }
+        return Promise.resolve(op())
+      } catch (err) {
+        return Promise.reject(err)
+      }
+    }
+
+    return {
+      get: (key) => runFenced(() => pluginStorageService.getSecret(pluginId, key)),
+      set: (key, value) => runFenced(() => pluginStorageService.setSecret(pluginId, key, value)),
+      delete: (key) => runFenced(() => pluginStorageService.deleteSecret(pluginId, key)),
+      has: (key) => runFenced(() => pluginStorageService.hasSecret(pluginId, key)),
+      listKeys: () => runFenced(() => pluginStorageService.listSecretKeys(pluginId))
     }
   }
 

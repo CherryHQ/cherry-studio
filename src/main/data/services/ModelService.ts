@@ -20,6 +20,7 @@ import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '
 import type { DbType } from '@data/db/types'
 import { notifyModelsDeleted, selectSessionsUsingModelsTx } from '@data/services/modelDeletionEffects'
 import { pinService } from '@data/services/PinService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import {
   createCustomModel,
   inferCustomModelReasoning,
@@ -1211,11 +1212,9 @@ class ModelService {
               .all()
             deletedIds.push(...deletedRows.map((row) => row.id))
             if (deletedRows.length > 0) {
-              pinService.purgeForEntitiesTx(
-                tx,
-                'model',
-                deletedRows.map((row) => row.id)
-              )
+              const removedIds = deletedRows.map((row) => row.id)
+              pinService.purgeForEntitiesTx(tx, 'model', removedIds)
+              pluginStorageService.purgeForEntitiesTx(tx, 'model', removedIds)
             }
           }
 
@@ -1269,6 +1268,7 @@ class ModelService {
           }
 
           pinService.purgeForEntityTx(tx, 'model', rows[0].id)
+          pluginStorageService.purgeForEntityTx(tx, 'model', rows[0].id)
         }),
       deleteModelsSqliteHandlers(`${providerId}/${modelId}`)
     )
@@ -1332,11 +1332,9 @@ class ModelService {
               .all()
 
             if (deletedRows.length > 0) {
-              pinService.purgeForEntitiesTx(
-                tx,
-                'model',
-                deletedRows.map((row) => row.id)
-              )
+              const removedIds = deletedRows.map((row) => row.id)
+              pinService.purgeForEntitiesTx(tx, 'model', removedIds)
+              pluginStorageService.purgeForEntitiesTx(tx, 'model', removedIds)
             }
           }
         }),
