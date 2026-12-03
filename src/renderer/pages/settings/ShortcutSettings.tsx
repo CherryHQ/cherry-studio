@@ -1,6 +1,6 @@
 import { getRouteApi } from '@tanstack/react-router'
 import { isEmpty } from 'es-toolkit/compat'
-import { ChevronDown, Filter, MoreHorizontal, Undo2 } from 'lucide-react'
+import { MoreHorizontal, Undo2 } from 'lucide-react'
 import type { FC, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -10,18 +10,18 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   Kbd,
   RowFlex,
+  SearchInput,
   Switch,
+  ToggleGroup,
+  ToggleGroupItem,
   Tooltip
 } from '@cherrystudio/ui'
 import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
-import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import { SettingGroup, SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import {
   getAllShortcutDefaultPreferences,
@@ -180,8 +180,6 @@ const ShortcutSettings: FC = () => {
     ],
     [groupMeta, listedShortcuts.length, shortcutsByGroup, t]
   )
-
-  const activeGroupOption = groupOptions.find((option) => option.value === activeGroup) ?? groupOptions[0]
 
   const currentGroupShortcuts = activeGroup === 'all' ? listedShortcuts : shortcutsByGroup[activeGroup]
 
@@ -643,69 +641,59 @@ const ShortcutSettings: FC = () => {
       <SettingsPageHeader
         title={t('settings.shortcuts.title')}
         action={
-          <>
-            <CollapsibleSearchBar
-              value={searchQuery}
-              onSearch={setSearchQuery}
-              placeholder={t('settings.shortcuts.search_placeholder')}
-              tooltip={t('common.search')}
-              clearLabel={t('common.clear')}
-              maxWidth={260}
-              collapsedSize={32}
-            />
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="h-8 shrink-0 gap-1.5 px-2.5 text-xs shadow-none">
-                  <Filter
-                    className={cn('size-3.5', activeGroup !== 'all' ? 'text-primary' : 'text-muted-foreground')}
-                    aria-hidden="true"
-                  />
-                  {activeGroupOption?.label}
-                  <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-44">
-                <DropdownMenuRadioGroup
-                  value={activeGroup}
-                  onValueChange={(value) => {
-                    setActiveGroup(value as ShortcutSettingsFilterGroup)
-                    setSearchQuery('')
-                  }}>
-                  {groupOptions.map((option) => (
-                    <DropdownMenuRadioItem key={option.value} value={option.value} className="gap-2">
-                      <span>{option.label}</span>
-                      <span className="ml-auto text-[11px] text-foreground-tertiary">{option.count}</span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="size-8 shrink-0 text-muted-foreground shadow-none"
-                  aria-label={t('common.more')}>
-                  <MoreHorizontal className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-36">
-                <DropdownMenuItem onSelect={() => void handleToggleVisibleShortcuts(true)}>
-                  {t('settings.shortcuts.all_enable')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void handleToggleVisibleShortcuts(false)}>
-                  {t('settings.shortcuts.all_disable')}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onSelect={handleResetAllShortcuts}>
-                  {t('settings.shortcuts.reset')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="size-8 shrink-0 text-muted-foreground shadow-none"
+                aria-label={t('common.more')}>
+                <MoreHorizontal className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-36">
+              <DropdownMenuItem onSelect={() => void handleToggleVisibleShortcuts(true)}>
+                {t('settings.shortcuts.all_enable')}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void handleToggleVisibleShortcuts(false)}>
+                {t('settings.shortcuts.all_disable')}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onSelect={handleResetAllShortcuts}>
+                {t('settings.shortcuts.reset')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         }
       />
+
+      <div className="mb-5 flex flex-col gap-3">
+        <SearchInput
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          onClear={() => setSearchQuery('')}
+          clearLabel={t('common.clear')}
+          placeholder={t('settings.shortcuts.search_placeholder')}
+          aria-label={t('common.search')}
+          containerClassName="h-9 rounded-full"
+        />
+        <ToggleGroup
+          type="single"
+          variant="pills"
+          size="sm"
+          value={activeGroup}
+          onValueChange={(value) => {
+            if (!value) return
+            setActiveGroup(value as ShortcutSettingsFilterGroup)
+            setSearchQuery('')
+          }}>
+          {groupOptions.map((option) => (
+            <ToggleGroupItem key={option.value} value={option.value}>
+              {option.label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      </div>
 
       <SettingGroup theme={theme} className="mt-0 p-0">
         {showNumberSettings && (

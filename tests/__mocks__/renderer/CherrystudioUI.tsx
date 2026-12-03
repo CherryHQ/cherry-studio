@@ -276,5 +276,46 @@ export const MockCherrystudioUI = {
       ))}
     </div>
   ),
-  Skeleton: (props: Record<string, unknown>) => <div {...props} />
+  Skeleton: (props: Record<string, unknown>) => <div {...props} />,
+  ToggleGroup: ({ children, value, onValueChange, type, variant, size, ...props }: any) => {
+    void variant
+    void size
+    return (
+      <div data-slot="toggle-group" data-value={Array.isArray(value) ? value.join(',') : value} {...props}>
+        {React.Children.map(children, (child) =>
+          React.isValidElement(child)
+            ? React.cloneElement(child as React.ReactElement<any>, {
+                __groupValue: value,
+                __groupType: type,
+                __onGroupChange: onValueChange
+              })
+            : child
+        )}
+      </div>
+    )
+  },
+  ToggleGroupItem: ({ children, value, __groupValue, __groupType, __onGroupChange, variant, size, ...props }: any) => {
+    void variant
+    void size
+    const isSelected = Array.isArray(__groupValue) ? __groupValue.includes(value) : __groupValue === value
+    return (
+      <button
+        type="button"
+        role={__groupType === 'single' ? 'radio' : 'button'}
+        aria-checked={__groupType === 'single' ? isSelected : undefined}
+        aria-pressed={__groupType === 'multiple' ? isSelected : undefined}
+        data-state={isSelected ? 'on' : 'off'}
+        onClick={() => {
+          if (__groupType === 'multiple') {
+            const current = Array.isArray(__groupValue) ? __groupValue : []
+            __onGroupChange?.(isSelected ? current.filter((item: string) => item !== value) : [...current, value])
+          } else {
+            __onGroupChange?.(isSelected ? '' : value)
+          }
+        }}
+        {...props}>
+        {children}
+      </button>
+    )
+  }
 }
