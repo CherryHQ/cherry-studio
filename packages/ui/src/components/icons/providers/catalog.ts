@@ -4,8 +4,8 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Generated at: 2026-11-30T09:14:07.000Z
+ * Total icons: 177
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -114,6 +114,7 @@ import { MixedbreadIcon } from './mixedbread'
 import { ModelscopeIcon } from './modelscope'
 import { MonicaIcon } from './monica'
 import { MoonshotIcon } from './moonshot'
+import { MorseIcon } from './morse'
 import { N8nIcon } from './n8n'
 import { NamiAiIcon } from './nami-ai'
 import { NapkinIcon } from './napkin/napkin'
@@ -292,6 +293,7 @@ export const PROVIDER_ICON_CATALOG = {
   modelscope: ModelscopeIcon,
   monica: MonicaIcon,
   moonshot: MoonshotIcon,
+  morse: MorseIcon,
   n8n: N8nIcon,
   'nami-ai': NamiAiIcon,
   napkin: NapkinIcon,

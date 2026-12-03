@@ -2999,7 +2999,31 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Morse - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://inference.trymorse.ai",
+          "reasoningFormat": {
+            "type": "openai-chat"
+          }
+        }
+      },
+      "id": "morse",
+      "metadata": {
+        "website": {
+          "apiKey": "https://console.trymorse.ai",
+          "docs": "https://trymorse.ai/inference/docs",
+          "models": "https://trymorse.ai/inference/models",
+          "official": "https://trymorse.ai/inference"
+        }
+      },
+      "name": "Morse"
     }
   ],
-  "version": "838dd44dfad6e333"
+  "version": "7f8117d6df986d73"
 }

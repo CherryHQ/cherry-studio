@@ -897,8 +897,8 @@
     }
   ],
   "providers": {
-    "version": "838dd44dfad6e333",
-    "count": 69,
+    "version": "7f8117d6df986d73",
+    "count": 70,
     "entries": [
       {
         "id": "cherryin",
@@ -1175,6 +1175,10 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "morse",
+        "name": "Morse"
       }
     ]
   },
