@@ -25,6 +25,12 @@
       "@cherrystudio/provider-registry": ["./packages/provider-registry/src/index.ts"],
       "@cherrystudio/provider-registry/data": ["./packages/provider-registry/src/bundled-catalog.ts"],
       "@cherrystudio/provider-registry/node": ["./packages/provider-registry/src/registry-loader.ts"],
+      "@cherrystudio/plugin-sdk": ["./packages/plugin-sdk/src/shared/index.ts"],
+      "@cherrystudio/plugin-sdk/server": ["./packages/plugin-sdk/src/server/index.ts"],
+      "@cherrystudio/plugin-sdk/server/session": ["./packages/plugin-sdk/src/server/session/index.ts"],
+      "@cherrystudio/plugin-sdk/server/agent": ["./packages/plugin-sdk/src/server/agent/index.ts"],
+      "@cherrystudio/plugin-sdk/server/vcs": ["./packages/plugin-sdk/src/server/vcs/index.ts"],
+      "@cherrystudio/plugin-sdk/server/code-hosting": ["./packages/plugin-sdk/src/server/codeHosting/index.ts"],
       "@data/*": ["./src/main/data/*"],
       "@logger": ["./src/main/core/logger/LoggerService"],
       "@main/*": ["./src/main/*"],
@@ -78,7 +84,9 @@
     "src/shared/**/*",
     "tests/__mocks__/**/*",
     "tests/helpers/**/*",
-    "packages/web-search/src/**/*"
+    "packages/web-search/src/**/*",
+    "packages/plugin-sdk/src/shared/**/*",
+    "packages/plugin-sdk/src/server/**/*"
   ],
   "exclude": ["packages/aiCore/src/**/__tests__", "packages/aiCore/test_utils"]
 }
