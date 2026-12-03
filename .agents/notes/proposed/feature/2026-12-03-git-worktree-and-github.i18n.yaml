@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-03-git-worktree-and-github.md
-2026-12-03-git-worktree-and-github.md: 488f41a39b45e318bac86ccf4602518eefeb87eb
-2026-12-03-git-worktree-and-github.zh.md: 80dde0df1fc0b68ec46c2870de76fab9d2a454a6
+2026-12-03-git-worktree-and-github.md: 776ba12a459f6d5900f51efda5ea683f5d4f3df7
+2026-12-03-git-worktree-and-github.zh.md: 1a61bb74873cb0c5919dcd1ab11db1ce3d6b3b73
