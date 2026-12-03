@@ -164,6 +164,37 @@ describe('GitWorktreeService', () => {
     expect(listed.items.map((s) => s.id)).toEqual([session.id])
   })
 
+  it('deduplicates concurrent creation retries that share an operationId', async () => {
+    const root = await createTempDir('cherry-wt-dedupe-')
+    const repo = path.join(root, 'repo')
+    const managedRoot = path.join(root, 'worktrees')
+    await mkdir(repo, { recursive: true })
+    await mkdir(managedRoot, { recursive: true })
+    await initCommittedRepo(repo)
+
+    const agentId = seedAgent()
+    const parentWs = agentWorkspaceService.findOrCreateByPath(repo)
+    const service = createService(managedRoot)
+    const dto = {
+      agentId,
+      name: 'Retried Worktree',
+      workspace: {
+        type: AGENT_WORKSPACE_TYPE.WORKTREE,
+        parentWorkspaceId: parentWs.id,
+        branch: 'feat/retried',
+        operationId: 'op-retried'
+      }
+    }
+
+    const [first, second] = await Promise.all([service.createWorktreeSession(dto), service.createWorktreeSession(dto)])
+
+    expect(second.id).toBe(first.id)
+    expect(dbh.db.select().from(agentWorkspaceWorktreeTable).all()).toHaveLength(1)
+    expect(agentSessionService.listByCursor({ workspaceId: parentWs.id, scope: 'ordinary' }).items).toHaveLength(1)
+    const branches = await gitCli.exec(['branch', '--list', 'feat/retried'], { cwd: repo })
+    expect(branches.stdout.trim().split('\n')).toHaveLength(1)
+  })
+
   it('rolls back worktree checkout and newly created branch when DB persistence fails', async () => {
     const root = await createTempDir('cherry-wt-rollback-')
     const repo = path.join(root, 'repo')

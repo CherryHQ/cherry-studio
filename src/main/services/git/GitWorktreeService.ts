@@ -156,7 +156,10 @@ export class GitWorktreeService extends BaseService {
   private readonly getWorktreesRoot: () => string
   private readonly isSessionBusyFn: (sessionId: string) => boolean
   private readonly onCreateProgressFn: (event: GitWorktreeCreateProgressEvent) => void
-  private readonly activeCreations = new Map<string, AbortController>()
+  private readonly activeCreations = new Map<
+    string,
+    { controller: AbortController; promise: Promise<AgentSessionEntity> }
+  >()
   private readonly workspaceLocks = new KeyedMutex()
 
   constructor(deps: GitWorktreeServiceDeps = {}) {
@@ -187,7 +190,7 @@ export class GitWorktreeService extends BaseService {
   }
 
   protected override onStop(): void {
-    for (const controller of this.activeCreations.values()) {
+    for (const { controller } of this.activeCreations.values()) {
       controller.abort(new Error('Application shutting down'))
     }
     this.activeCreations.clear()
@@ -258,9 +261,9 @@ export class GitWorktreeService extends BaseService {
   }
 
   cancelCreate(operationId: string): boolean {
-    const controller = this.activeCreations.get(operationId)
-    if (!controller) return false
-    controller.abort(
+    const entry = this.activeCreations.get(operationId)
+    if (!entry) return false
+    entry.controller.abort(
       new GitWorktreeError(gitWorktreeErrorCodes.GIT_WORKTREE_CANCELLED, 'Worktree creation was cancelled')
     )
     return true
@@ -271,12 +274,33 @@ export class GitWorktreeService extends BaseService {
    * and atomically persist workspace, metadata, and session rows in SQLite.
    * Rolls back the worktree checkout and any newly created branch if anything fails.
    */
-  async createWorktreeSession(dto: CreateWorktreeAgentSessionDto): Promise<AgentSessionEntity> {
-    const { parentWorkspaceId, branch: requestedBranch, baseRef: requestedBaseRef, operationId } = dto.workspace
-    const controller = new AbortController()
-    if (operationId) {
-      this.activeCreations.set(operationId, controller)
+  createWorktreeSession(dto: CreateWorktreeAgentSessionDto): Promise<AgentSessionEntity> {
+    const { operationId } = dto.workspace
+    if (!operationId) {
+      return this.runCreateWorktreeSession(dto, new AbortController())
     }
+
+    // A retried DataApi write reuses the operationId; share the in-flight run instead of checking out twice.
+    const inFlight = this.activeCreations.get(operationId)
+    if (inFlight) return inFlight.promise
+
+    const controller = new AbortController()
+    const promise = this.runCreateWorktreeSession(dto, controller)
+    this.activeCreations.set(operationId, { controller, promise })
+    const cleanup = () => {
+      if (this.activeCreations.get(operationId)?.promise === promise) {
+        this.activeCreations.delete(operationId)
+      }
+    }
+    promise.then(cleanup, cleanup)
+    return promise
+  }
+
+  private async runCreateWorktreeSession(
+    dto: CreateWorktreeAgentSessionDto,
+    controller: AbortController
+  ): Promise<AgentSessionEntity> {
+    const { parentWorkspaceId, branch: requestedBranch, baseRef: requestedBaseRef, operationId } = dto.workspace
 
     const emitProgress = (stage: GitWorktreeCreateProgressStage, detail?: string) => {
       if (!operationId) return
@@ -444,10 +468,6 @@ export class GitWorktreeService extends BaseService {
       }
       emitProgress('failed', error instanceof Error ? error.message : String(error))
       throw error
-    } finally {
-      if (operationId) {
-        this.activeCreations.delete(operationId)
-      }
     }
   }
 
