@@ -1103,8 +1103,8 @@ export class CherryCloudService extends BaseService {
   }
 
   /**
-   * Model IDs the gateway catalog marks `is_default`. Only the China Cloud serves that catalog so far; an empty
-   * set leaves the default model as it is.
+   * Model IDs the gateway catalog marks `is_default`. Global accounts keep the built-in Qwen default, so only China
+   * accounts read the catalog; an empty set leaves the default model as it is.
    */
   private async getGatewayDefaultModelIds(): Promise<ReadonlySet<string>> {
     // A configured origin override has no known region, so it follows the desktop region.

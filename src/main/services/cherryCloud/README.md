@@ -45,8 +45,9 @@ are dropped.
 
 After sign-in, a China account also reads `GET /v1/gateway/models` (same
 signing as the model catalog). It lists the models the gateway may serve and
-marks the default with `is_default`; the global Cloud does not serve it yet, so
-global accounts skip it. A failed read or an empty default changes nothing.
+marks the default with `is_default`. Global accounts keep the built-in
+`cherryai::qwen` default by product decision and skip it. A failed read or an
+empty default changes nothing.
 
 `adoptCloudDefaultModel` takes the marked model only when the account's model
 sync shows it usable and not quota-exhausted, and offers it to chat or agents.

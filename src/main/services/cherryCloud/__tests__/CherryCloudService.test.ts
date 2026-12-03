@@ -1502,7 +1502,7 @@ describe('CherryCloudService', () => {
       await expect(service['getGatewayDefaultModelIds']()).resolves.toEqual(new Set())
     })
 
-    it('does not ask the global Cloud, which has no gateway catalog yet', async () => {
+    it('keeps global accounts on the built-in default without asking the gateway catalog', async () => {
       mocks.appEdition = 'global'
       const service = await createSignedInService()
 
