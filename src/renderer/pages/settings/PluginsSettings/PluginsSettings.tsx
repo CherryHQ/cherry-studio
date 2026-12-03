@@ -92,6 +92,10 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
               : undefined
             const enabled = server ? server.installState === 'installed-enabled' : registry.isEnabled(pluginId)
             const Icon = settingsEntry?.contribution.icon ?? Blocks
+            const hasConfigPage = Boolean(
+              settingsEntry &&
+              ((settingsEntry.contribution.schema?.length ?? 0) > 0 || settingsEntry.contribution.component)
+            )
 
             return (
               <SettingRow key={pluginId}>
@@ -111,7 +115,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
                     disabled={pendingIds.has(pluginId)}
                     onCheckedChange={(checked) => void togglePlugin(pluginId, title, checked)}
                   />
-                  {settingsEntry && (
+                  {hasConfigPage && (
                     <Button
                       variant="ghost"
                       size="sm"

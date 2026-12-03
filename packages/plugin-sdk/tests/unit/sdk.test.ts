@@ -303,4 +303,38 @@ describe('UiPluginRegistry', () => {
     registry.disablePlugin('fixture.alpha')
     expect(events.some((event) => event.type === 'dispose' && event.pluginId === 'fixture.alpha')).toBe(true)
   })
+
+  it('retains static settings and i18n metadata while disabled and removes them only when unregistered', () => {
+    const registry = new UiPluginRegistry()
+    const events: PluginI18nChangeEvent[] = []
+    registry.onI18nChange((event) => events.push(event))
+
+    const reg = registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.static',
+        i18n: {
+          resources: { 'en-us': { 'plugin.title': 'Static Plugin' } }
+        },
+        settings: {
+          titleKey: 'plugin.title',
+          schema: [{ key: 'flag', type: 'boolean', labelKey: 'plugin.title', defaultValue: true }]
+        },
+        setup(ctx) {
+          ctx.slots.register(demoHeaderSlot, { id: 'static.badge', label: 'Badge' })
+        }
+      })
+    )
+
+    expect(registry.getSettingsPage('fixture.static')?.contribution.titleKey).toBe('plugin.title')
+    expect(registry.getSlotEntries(demoHeaderSlot).map((e) => e.contribution.id)).toEqual(['static.badge'])
+
+    registry.disablePlugin('fixture.static')
+    expect(registry.getSlotEntries(demoHeaderSlot)).toEqual([])
+    expect(registry.getSettingsPage('fixture.static')?.contribution.titleKey).toBe('plugin.title')
+    expect(events.some((event) => event.type === 'dispose' && event.pluginId === 'fixture.static')).toBe(false)
+
+    reg.dispose()
+    expect(registry.getSettingsPage('fixture.static')).toBeUndefined()
+    expect(events.some((event) => event.type === 'dispose' && event.pluginId === 'fixture.static')).toBe(true)
+  })
 })
