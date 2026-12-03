@@ -335,12 +335,10 @@ describe('PluginRegistryService', () => {
       await expect(firstCtxA.storage.kv.get('cursor')).rejects.toBeInstanceOf(PluginError)
 
       // Wire plugin.clear_data IPC handler (default preserves secrets and restarts active plugin cleanly)
-      const dbService = application.get('DbService')
-      vi.spyOn(application, 'get').mockImplementation((name) => {
-        if (name === 'PluginRegistryService') return service
-        if (name === 'DbService') return dbService
-        throw new Error(`Unexpected application.get("${name}") in test`)
-      })
+      const baseGet = vi.mocked(application.get).getMockImplementation()!
+      vi.spyOn(application, 'get').mockImplementation((name) =>
+        name === 'PluginRegistryService' ? service : baseGet(name)
+      )
 
       await pluginHandlers['plugin.clear_data']({ pluginId: 'fixture.persist.a' }, {} as never)
 
@@ -361,6 +359,22 @@ describe('PluginRegistryService', () => {
       expect(await fourthCtxA.secrets.get('api_token')).toBeUndefined()
       expect(await fourthCtxA.secrets.has('api_token')).toBe(false)
       expect(await ctxB.secrets.get('api_token')).toBe('tok-b')
+
+      // Settings KV IPC reads/writes both when enabled (visible to server plugin ctx.storage) and when disabled
+      await pluginHandlers['plugin.settings.set'](
+        { pluginId: 'fixture.persist.a', key: 'mode.default', value: 'strict' },
+        {} as never
+      )
+      expect((await fourthCtxA.storage.kv.get('settings.mode.default'))?.value).toBe('strict')
+      await service.disablePlugin('fixture.persist.a')
+      await pluginHandlers['plugin.settings.set'](
+        { pluginId: 'fixture.persist.a', key: 'mode.flag', value: true },
+        {} as never
+      )
+      expect(await pluginHandlers['plugin.settings.get']({ pluginId: 'fixture.persist.a' }, {} as never)).toEqual({
+        'mode.default': 'strict',
+        'mode.flag': true
+      })
     })
   })
 })
