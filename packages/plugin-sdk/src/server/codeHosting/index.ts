@@ -13,11 +13,11 @@ export interface CodeHostingRemoteRef {
  * excluded from this DTO so they never cross into Renderer state or logs.
  */
 export type CodeHostingAuthStatus =
-  | { readonly status: 'unauthenticated'; readonly host: string; readonly ghCliAvailable: boolean }
+  | { readonly status: 'unauthenticated'; readonly host: string; readonly cliAvailable: boolean }
   | {
       readonly status: 'authenticated'
       readonly host: string
-      readonly source: 'gh-cli' | 'oauth-device' | 'pat'
+      readonly source: 'cli' | 'oauth-device' | 'pat'
       readonly login: string
       readonly avatarUrl?: string
       readonly scopes?: readonly string[]

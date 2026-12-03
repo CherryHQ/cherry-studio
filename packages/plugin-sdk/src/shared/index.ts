@@ -4,9 +4,8 @@ export type { StandardJSONSchemaV1, StandardSchemaV1 }
 
 /**
  * Known framework error codes for plugin calls. The type stays open with
- * `| (string & {})` so plugins can surface domain error codes (e.g.
- * `GIT_MERGE_CONFLICT`, `GITHUB_SSO_REQUIRED`) across process boundaries,
- * matching Cherry Studio's `IpcErrorCode` convention.
+ * `| (string & {})` so plugins can surface domain error codes across process
+ * boundaries, matching Cherry Studio's `IpcErrorCode` convention.
  */
 export const PluginErrorCode = {
   PERMISSION_DENIED: 'PERMISSION_DENIED',
@@ -170,5 +169,5 @@ export interface PluginEventEnvelope {
   readonly pluginId: string
   readonly event: string
   readonly payload: unknown
-  readonly sessionId?: string
+  readonly scope?: Readonly<Record<string, string>>
 }

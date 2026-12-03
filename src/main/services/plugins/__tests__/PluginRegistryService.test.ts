@@ -3,12 +3,24 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import { type CallContext, defineServerPlugin, implement, oc } from '@cherrystudio/plugin-sdk/server'
-import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
-import type { VcsProvider } from '@cherrystudio/plugin-sdk/server/vcs'
+import {
+  type CallContext,
+  defineCollectorHook,
+  defineServerPlugin,
+  implement,
+  oc
+} from '@cherrystudio/plugin-sdk/server'
 import { BaseService } from '@main/core/lifecycle'
 
 import { PluginRegistryService } from '../PluginRegistryService'
+
+declare module '@cherrystudio/plugin-sdk/server' {
+  interface ServerProviderMap {
+    'fixture-demo': { readonly id: string; readonly label: string }
+  }
+}
+
+const demoContextHook = defineCollectorHook<{ target: string }, { id: string; content: string }>('fixture.context')
 
 const pingContract = {
   ping: oc.input(z.object({ value: z.string() })).output(z.object({ reply: z.string() })),
@@ -51,7 +63,7 @@ describe('PluginRegistryService', () => {
     const onDisposeSpy = vi.fn()
 
     const plugin = defineServerPlugin({
-      id: 'builtin.git',
+      id: 'fixture.alpha',
       version: '1.0.0',
       setup(ctx) {
         capturedCtx = ctx
@@ -74,49 +86,45 @@ describe('PluginRegistryService', () => {
             })
           })
         )
-        ctx.hooks.tap(agentContextProviderHook, async (input) => ({
-          id: 'git.status',
-          content: `repo:${input.workspacePath}`
+        ctx.hooks.tap(demoContextHook, async (input) => ({
+          id: 'alpha.summary',
+          content: `target:${input.target}`
         }))
-        ctx.registerProvider('vcs', { id: 'builtin.git', label: 'Git' } as unknown as VcsProvider)
+        ctx.registerProvider('fixture-demo', { id: 'fixture.alpha', label: 'Alpha Provider' })
         ctx.onDispose(onDisposeSpy)
       }
     })
 
     const summary = await service.registerPlugin(plugin, { builtin: true })
     expect(summary).toMatchObject({
-      id: 'builtin.git',
+      id: 'fixture.alpha',
       builtin: true,
       installState: 'installed-enabled',
       runtimeState: 'active',
       generation: 1
     })
 
-    // oRPC, hooks, providers, and cache work while active
-    expect(await service.invokeRpc({ pluginId: 'builtin.git', path: ['ping'], input: { value: 'hi' } })).toEqual({
+    expect(await service.invokeRpc({ pluginId: 'fixture.alpha', path: ['ping'], input: { value: 'hi' } })).toEqual({
       ok: true,
       data: { reply: 'pong:hi' }
     })
-    expect(service.getProvider('vcs', 'builtin.git')?.label).toBe('Git')
+    expect(service.getProvider('fixture-demo', 'fixture.alpha')?.label).toBe('Alpha Provider')
     const contexts = await service
       .getHooks()
-      .runCollector(agentContextProviderHook, { sessionId: 's1', workspacePath: '/repo' }, (id, gen) =>
-        service.makeHookContext(id, gen)
-      )
-    expect(contexts).toEqual([{ id: 'git.status', content: 'repo:/repo' }])
+      .runCollector(demoContextHook, { target: '/workspace' }, (id, gen) => service.makeHookContext(id, gen))
+    expect(contexts).toEqual([{ id: 'alpha.summary', content: 'target:/workspace' }])
 
-    capturedCtx.persistCache.set('turn:1', { beforeTreeOid: 'abc' })
-    expect(capturedCtx.persistCache.get('turn:1')).toEqual({ beforeTreeOid: 'abc' })
+    capturedCtx.persistCache.set('entry:1', { value: 'saved' })
+    expect(capturedCtx.persistCache.get('entry:1')).toEqual({ value: 'saved' })
 
-    // Start an in-flight RPC and disable the plugin — must abort the call & bump generation
     const inFlight = service.invokeRpc({
-      pluginId: 'builtin.git',
+      pluginId: 'fixture.alpha',
       path: ['waitForever'],
       input: undefined,
       callId: 'c1'
     })
     await enteredInFlight
-    const disabled = await service.disablePlugin('builtin.git')
+    const disabled = await service.disablePlugin('fixture.alpha')
     expect(disabled.installState).toBe('installed-disabled')
     expect(disabled.runtimeState).toBe('disposed')
     expect(disabled.generation).toBe(2)
@@ -127,30 +135,27 @@ describe('PluginRegistryService', () => {
     expect(inFlightResult.ok).toBe(false)
     if (!inFlightResult.ok) expect(inFlightResult.error.code).toBe(PluginErrorCode.CANCELLED)
 
-    // New RPCs are rejected; providers and hooks are removed
-    const rejected = await service.invokeRpc({ pluginId: 'builtin.git', path: ['ping'], input: { value: 'after' } })
+    const rejected = await service.invokeRpc({ pluginId: 'fixture.alpha', path: ['ping'], input: { value: 'after' } })
     expect(rejected.ok).toBe(false)
     if (!rejected.ok) expect(rejected.error.code).toBe(PluginErrorCode.UNAVAILABLE)
-    expect(service.getProvider('vcs', 'builtin.git')).toBeUndefined()
+    expect(service.getProvider('fixture-demo', 'fixture.alpha')).toBeUndefined()
 
-    // Stale generation handle cannot write cache or emit zombie events after disable
+    // Stale generation handle cannot write cache or emit zombie events after disable.
     capturedCtx.persistCache.set('zombie', true)
-    capturedCtx.events.emit('status', { dirty: true })
+    capturedCtx.events.emit('status', { dirty: true }, { resourceId: 'r1' })
     expect(broadcastSpy).not.toHaveBeenCalled()
-    expect(persistStore['builtin.git']?.['zombie']).toBeUndefined()
-    // Pre-disable persisted cache survived Disable
-    expect(persistStore['builtin.git']?.['turn:1']?.value).toEqual({ beforeTreeOid: 'abc' })
+    expect(persistStore['fixture.alpha']?.['zombie']).toBeUndefined()
+    expect(persistStore['fixture.alpha']?.['entry:1']?.value).toEqual({ value: 'saved' })
 
-    // Clear Cache wipes persisted cache cleanly
-    service.clearPluginCache('builtin.git')
-    expect(persistStore['builtin.git']).toBeUndefined()
+    service.clearPluginCache('fixture.alpha')
+    expect(persistStore['fixture.alpha']).toBeUndefined()
   })
 
   it('rolls back partial registrations and transitions to faulted if setup throws', async () => {
     const broken = defineServerPlugin({
-      id: 'broken.plugin',
+      id: 'fixture.broken',
       setup(ctx) {
-        ctx.hooks.tap(agentContextProviderHook, async () => ({ id: 'leak', content: 'should-not-remain' }))
+        ctx.hooks.tap(demoContextHook, async () => ({ id: 'leak', content: 'should-not-remain' }))
         throw new Error('init crashed')
       }
     })
@@ -161,9 +166,7 @@ describe('PluginRegistryService', () => {
 
     const collected = await service
       .getHooks()
-      .runCollector(agentContextProviderHook, { sessionId: 's1', workspacePath: '/repo' }, (id, gen) =>
-        service.makeHookContext(id, gen)
-      )
+      .runCollector(demoContextHook, { target: '/workspace' }, (id, gen) => service.makeHookContext(id, gen))
     expect(collected).toEqual([])
   })
 })

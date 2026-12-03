@@ -300,14 +300,14 @@ export class PluginRegistryService extends BaseService {
       memoryCache: this.createMemoryCacheHandle(record, isStale),
       persistCache: this.createPersistCacheHandle(pluginId, isStale),
       events: {
-        emit: (event, payload, target) => {
+        emit: (event, payload, scope) => {
           if (isStale()) return
           const ipcApiService = application.getOptional('IpcApiService')
           ipcApiService?.broadcast('plugin.event', {
             pluginId,
             event,
             payload,
-            ...(target?.sessionId !== undefined ? { sessionId: target.sessionId } : {})
+            ...(scope !== undefined ? { scope } : {})
           })
         }
       },
