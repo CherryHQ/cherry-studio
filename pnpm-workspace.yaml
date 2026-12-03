@@ -20,8 +20,6 @@ packageExtensions:
       devlop: "1.1.0"
 
 overrides:
-  # Unpublished Relay artifacts for this isolated integration checkout.
-  "@cherrystudio/relay-protocol": "file:vendor/remote-access/relay-protocol.tgz"
   # Linux x64 must stay usable without AVX/AVX2; the fork's prebuilt vec0.so requires them (#22048).
   "@aiany/sqlite-vec-linux-x64": "npm:sqlite-vec-linux-x64@0.1.9"
   picomatch: "4.0.4"
@@ -239,3 +237,5 @@ minimumReleaseAgeExclude:
   - "@earendil-works/pi-schema@1.7.0"
   - "@earendil-works/pi-telemetry@1.7.0"
   - "@earendil-works/pi-tui@1.7.0"
+  - "@cherrystudio/relay-client@0.1.0"
+  - "@cherrystudio/relay-protocol@0.1.0"

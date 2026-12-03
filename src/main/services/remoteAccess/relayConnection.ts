@@ -5,23 +5,59 @@ import WebSocket from 'ws'
 
 import {
   attachRelayStream,
+  RelayAccessGrantError,
   respondToRelayProbe,
   type RelayConnectOptions,
   type RelayStream
 } from '@cherrystudio/relay-client'
-import { parseServerControl, targetKeyDomain } from '@cherrystudio/relay-protocol'
+import {
+  accessGrantProtocols,
+  parseServerControl,
+  relaySubprotocol,
+  targetKeyDomain
+} from '@cherrystudio/relay-protocol'
 import type { RelayEndpoint } from '@cherrystudio/remote-protocol'
 import { loggerService } from '@logger'
+
+import { type OfficialRelayRoute, RelayAdmissionError, type RelayAdmissionFailure } from './relayAdmission'
 
 const logger = loggerService.withContext('RemoteRelay')
 
 interface RelayConnectionOptions {
   origin: string
+  official?: OfficialRelayRoute | null
   hostKey: string
   signal: AbortSignal
   log: RelayConnectOptions['log']
-  onStatus: (status: 'connecting' | 'connected' | 'unavailable', endpoint: RelayEndpoint) => void
+  onStatus: (status: 'connecting' | 'connected' | RelayAdmissionFailure, endpoint: RelayEndpoint) => void
   onStream: (stream: RelayStream) => void
+}
+
+class RelayGrantRefused extends Error {}
+
+async function admit<T>(
+  route: OfficialRelayRoute | null | undefined,
+  signal: AbortSignal,
+  open: (grant?: string) => Promise<T>
+): Promise<T> {
+  if (!route) return open()
+  const grant = await route.getAccessGrant(signal)
+  signal.throwIfAborted()
+  try {
+    return await open(grant)
+  } catch (error) {
+    if (!(error instanceof RelayGrantRefused)) throw error
+    route.invalidateAccessGrant(grant)
+    const renewed = await route.getAccessGrant(signal)
+    signal.throwIfAborted()
+    try {
+      return await open(renewed)
+    } catch (retryError) {
+      if (!(retryError instanceof RelayGrantRefused)) throw retryError
+      route.invalidateAccessGrant(renewed)
+      throw new RelayAdmissionError('unavailable')
+    }
+  }
 }
 
 /** One configuration lifetime; RemoteAccessService cancels it on disable, origin change or shutdown. */
@@ -32,14 +68,29 @@ export async function maintainRelayConnection(options: RelayConnectionOptions): 
       .update(targetKeyDomain + options.hostKey)
       .digest('hex')
   }
+  if (options.official && options.origin !== options.official.origin) {
+    options.onStatus('unavailable', endpoint)
+    return
+  }
   let backoff = 1000
   while (!options.signal.aborted) {
     options.onStatus('connecting', endpoint)
     try {
-      await listen(options, endpoint, () => {
-        backoff = 1000
-      })
-    } catch {
+      await admit(options.official, options.signal, (grant) =>
+        listen(
+          options,
+          endpoint,
+          () => {
+            backoff = 1000
+          },
+          grant
+        )
+      )
+    } catch (error) {
+      if (error instanceof RelayAdmissionError) {
+        options.onStatus(error.status, endpoint)
+        return
+      }
       if (!options.signal.aborted) logger.warn('Relay listener disconnected')
     }
     if (options.signal.aborted) return
@@ -49,14 +100,23 @@ export async function maintainRelayConnection(options: RelayConnectionOptions): 
   }
 }
 
-function listen(options: RelayConnectionOptions, endpoint: RelayEndpoint, connected: () => void): Promise<void> {
+function listen(
+  options: RelayConnectionOptions,
+  endpoint: RelayEndpoint,
+  connected: () => void,
+  grant?: string
+): Promise<void> {
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(`${options.origin.replace(/^https:/, 'wss:')}/v1/relay`, {
-      followRedirects: false,
-      perMessageDeflate: false,
-      handshakeTimeout: 5000,
-      maxPayload: 4096
-    })
+    const socket = new WebSocket(
+      `${options.origin.replace(/^https:/, 'wss:')}/v1/relay`,
+      grant ? [...accessGrantProtocols(grant)] : [],
+      {
+        followRedirects: false,
+        perMessageDeflate: false,
+        handshakeTimeout: 5000,
+        maxPayload: 4096
+      }
+    )
     let admitted = false
     let finished = false
     let alive = true
@@ -89,11 +149,16 @@ function listen(options: RelayConnectionOptions, endpoint: RelayEndpoint, connec
       }
     }
     socket.on('error', () => finish(new Error('Relay socket failed')))
+    socket.on('unexpected-response', (_request, response) => {
+      response.resume()
+      finish(grant && response.statusCode === 401 ? new RelayGrantRefused() : new Error('Relay upgrade failed'))
+    })
     socket.on('close', () => finish())
     socket.on('pong', () => {
       alive = true
     })
     socket.on('open', () => {
+      if (grant && socket.protocol !== relaySubprotocol) return finish(new RelayAdmissionError('unavailable'))
       if (!finished) socket.send(JSON.stringify({ v: 1, type: 'listen', hostKey: options.hostKey }))
     })
     socket.on('message', (data, binary) => {
@@ -127,26 +192,48 @@ function listen(options: RelayConnectionOptions, endpoint: RelayEndpoint, connec
         const controller = new AbortController()
         const session = { controller, ready: false }
         const abortSession = () => controller.abort()
+        const deadline = options.official ? setTimeout(abortSession, message.expiresInMs) : undefined
+        deadline?.unref()
         options.signal.addEventListener('abort', abortSession, { once: true })
         if (options.signal.aborted) controller.abort()
         const cleanup = () => {
+          clearTimeout(deadline)
           options.signal.removeEventListener('abort', abortSession)
           sessions.delete(message.sessionId)
         }
         sessions.set(message.sessionId, session)
-        void attachRelayStream(message, {
-          origin: options.origin,
-          createSocket: (url) =>
-            new WebSocket(url, {
-              followRedirects: false,
-              perMessageDeflate: false,
-              handshakeTimeout: 5000,
-              maxPayload: 65_560
-            }),
-          signal: controller.signal,
-          log: options.log
+        void admit(options.official, controller.signal, async (accessGrant) => {
+          let upgradeRefused = false
+          try {
+            return await attachRelayStream(message, {
+              origin: options.origin,
+              accessGrant,
+              createSocket: (url, protocols) => {
+                const dataSocket = new WebSocket(url, [...(protocols ?? [])], {
+                  followRedirects: false,
+                  perMessageDeflate: false,
+                  handshakeTimeout: 5000,
+                  maxPayload: 65_560
+                })
+                dataSocket.on('unexpected-response', (_request, response) => {
+                  upgradeRefused = response.statusCode === 401
+                  response.resume()
+                  dataSocket.terminate()
+                })
+                return dataSocket
+              },
+              signal: controller.signal,
+              log: options.log
+            })
+          } catch (error) {
+            if (accessGrant && upgradeRefused) throw new RelayGrantRefused()
+            if (error instanceof RelayAccessGrantError && error.reason === 'protocols_not_forwarded')
+              throw new RelayAdmissionError('unavailable')
+            throw error
+          }
         })
           .then((stream) => {
+            clearTimeout(deadline)
             if (controller.signal.aborted || stream.status !== 'open') {
               stream.abort(new Error('Relay cancelled'))
               cleanup()
@@ -161,9 +248,10 @@ function listen(options: RelayConnectionOptions, endpoint: RelayEndpoint, connec
               throw error
             }
           })
-          .catch(() => {
+          .catch((error: unknown) => {
             cleanup()
             cancel(message.sessionId)
+            if (error instanceof RelayAdmissionError && !controller.signal.aborted) finish(error)
           })
       } catch {
         finish(new Error('Invalid Relay listener message'))

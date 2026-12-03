@@ -8,6 +8,13 @@ already admitted data streams.
 Agent and configuration capabilities share identity and transport, and are approved
 together during pairing. Each capability has an independent authorization grant.
 
+Official Relay requires a Cherry Cloud access grant for each socket upgrade.
+`OfficialRelayAccessService` binds grant issuance and caching to the current Cloud
+session and registers the official route with `RemoteAccessService`. The listener
+and each attach use that route through the same Relay adapter as self-hosted
+connections. Self-hosted Relay uses its configured origin and requires no Cloud
+session. Grant expiry alone leaves admitted sockets running.
+
 For chunk sources, the remote stream listener coalesces adjacent deltas for the same message and part for
 up to 50 ms or 2048 UTF-16 units. Part changes and structural/terminal events flush pending
 text first. Appends maintain UTF-8 offsets incrementally; completion still verifies the

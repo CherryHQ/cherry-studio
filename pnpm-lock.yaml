@@ -186,7 +186,6 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@cherrystudio/relay-protocol': file:vendor/remote-access/relay-protocol.tgz
   '@aiany/sqlite-vec-linux-x64': npm:sqlite-vec-linux-x64@0.1.9
   picomatch: 4.0.4
   concurrently>shell-quote: 1.12.0
@@ -660,11 +659,11 @@ importers:
         specifier: workspace:*
         version: link:packages/provider-registry
       '@cherrystudio/relay-client':
-        specifier: file:vendor/remote-access/relay-client.tgz
-        version: file:vendor/remote-access/relay-client.tgz
+        specifier: 0.1.0
+        version: 0.1.0
       '@cherrystudio/relay-protocol':
-        specifier: file:vendor/remote-access/relay-protocol.tgz
-        version: file:vendor/remote-access/relay-protocol.tgz
+        specifier: 0.1.0
+        version: 0.1.0
       '@cherrystudio/remote-protocol':
         specifier: workspace:*
         version: link:packages/remote-protocol
@@ -3987,13 +3986,11 @@ packages:
       zod:
         optional: true
 
-  '@cherrystudio/relay-client@file:vendor/remote-access/relay-client.tgz':
-    resolution: {integrity: sha512-H09/EoDQ6sfWi8lG98LS33S5D30F1XeYPppCmmMKXgSHd9LlwiuJ+VV0Pz0Y35q8czb4IG73vJiujH9feOadgA==, tarball: file:vendor/remote-access/relay-client.tgz}
-    version: 0.0.0
+  '@cherrystudio/relay-client@0.1.0':
+    resolution: {integrity: sha512-5itRQ9Pza1ADhjwT/T1QGOAPrlrytYhLh6TsC0ZWCV0EaAxSjy0n6vnpsAyW0a/N4+9gL1wg7zCuvnRL2RAVIQ==}
 
-  '@cherrystudio/relay-protocol@file:vendor/remote-access/relay-protocol.tgz':
-    resolution: {integrity: sha512-mAiCo22Q+25K5v4EaQnGf6+BDLqHG+XXtVxEA7CwO9vmDAuLZ9l2X7Pl8UeK/rER2MzKsm5qzEvAhQPb2mGxcw==, tarball: file:vendor/remote-access/relay-protocol.tgz}
-    version: 0.0.0
+  '@cherrystudio/relay-protocol@0.1.0':
+    resolution: {integrity: sha512-u1hdLAdPbqf23HA2lEru69vLIqcv1XbNsUIk9vq66b+9Ww2uMBSxYIsqjQo8MKQGURrjg6Pl1VWCX9P41VMtwA==}
 
   '@cherrystudio/remote-protocol@0.1.0':
     resolution: {integrity: sha512-f0RA/cMJ1pY4V7YHo9WPyku93efDZBOpcAf+10bSuYD7Zty626Psq66cvtGiEU39JltKYZNRkD+cF/YEJiVHgA==}
@@ -18450,13 +18447,13 @@ snapshots:
       ws: 8.23.1
       zod: 4.6.6
 
-  '@cherrystudio/relay-client@file:vendor/remote-access/relay-client.tgz':
+  '@cherrystudio/relay-client@0.1.0':
     dependencies:
-      '@cherrystudio/relay-protocol': file:vendor/remote-access/relay-protocol.tgz
+      '@cherrystudio/relay-protocol': 0.1.0
       '@libp2p/interface': 3.3.0
       '@libp2p/utils': 7.4.1
 
-  '@cherrystudio/relay-protocol@file:vendor/remote-access/relay-protocol.tgz': {}
+  '@cherrystudio/relay-protocol@0.1.0': {}
 
   '@cherrystudio/remote-protocol@0.1.0(zod@4.6.6)':
     dependencies:
@@ -20376,7 +20373,7 @@ snapshots:
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
       express: 5.2.1(supports-color@10.2.2)
-      express-rate-limit: 8.2.2(express@5.2.1(supports-color@8.1.1))
+      express-rate-limit: 8.2.2(express@5.2.1(supports-color@10.2.2))
       hono: 4.12.25
       jose: 6.1.3
       json-schema-typed: 8.0.2
@@ -27124,6 +27121,11 @@ snapshots:
   expect-type@1.4.0: {}
 
   exponential-backoff@3.1.3: {}
+
+  express-rate-limit@8.2.2(express@5.2.1(supports-color@10.2.2)):
+    dependencies:
+      express: 5.2.1(supports-color@10.2.2)
+      ip-address: 10.3.1
 
   express-rate-limit@8.2.2(express@5.2.1(supports-color@8.1.1)):
     dependencies:

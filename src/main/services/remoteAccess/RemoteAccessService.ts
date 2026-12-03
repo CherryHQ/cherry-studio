@@ -25,10 +25,12 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { remoteCommandService } from '@data/services/RemoteCommandService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import type { RemoteRelayState } from '@shared/data/cache/cacheSchemas'
 
 import { RemoteAgentHub } from './agentJournal'
 import { loadDesktopIdentity } from './deviceIdentity'
 import { answerP2p } from './p2pConnection'
+import { type OfficialRelayRoute, type RelayAdmissionFailure, officialRelayOrigins } from './relayAdmission'
 import { maintainRelayConnection } from './relayConnection'
 import { deriveRelayHostKey } from './relayHostKey'
 import { RemoteAdvertisement } from './RemoteAdvertisement'
@@ -100,6 +102,8 @@ export class RemoteAccessService extends BaseService {
   private relayController?: AbortController
   private relayEndpoint: RelayEndpoint | null = null
   private relayReady = false
+  private officialRelayRoute: OfficialRelayRoute | null = null
+  private officialRelayUnavailable: RelayAdmissionFailure = 'sign_in_required'
   private readonly advertisement = new RemoteAdvertisement((status) => {
     application.get('CacheService').setShared('feature.remote_access.discovery_status', status)
   })
@@ -125,6 +129,7 @@ export class RemoteAccessService extends BaseService {
     this.registerDisposable(
       preferences.subscribeChange('feature.remote_access.relay_origin', () => this.refreshRelay())
     )
+    this.registerDisposable(preferences.subscribeChange('feature.remote_access.relay_mode', () => this.refreshRelay()))
     this.refreshRelay()
     remoteCommandService.interruptPending()
     this.registerDisposable(agentSessionService.onSessionUpdated(({ sessionId }) => this.hub.publishSession(sessionId)))
@@ -189,52 +194,78 @@ export class RemoteAccessService extends BaseService {
     return this.relayReady ? this.relayEndpoint : null
   }
 
-  private refreshRelay(): void {
+  setOfficialRelayRoute(route: OfficialRelayRoute | null, unavailable: RelayAdmissionFailure = 'sign_in_required') {
+    this.officialRelayRoute = route
+    this.officialRelayUnavailable = unavailable
+    const config = this.readRelayConfig()
+    if (config.enabled && config.official) this.refreshRelay(false)
+  }
+
+  private readRelayConfig() {
+    const preferences = application.get('PreferenceService')
+    const rawOrigin = preferences.get('feature.remote_access.relay_origin')
+    const mode = preferences.get('feature.remote_access.relay_mode')
+    const custom = mode === 'custom' || (mode === 'auto' && !!rawOrigin)
+    const parsed = relayOriginSchema.safeParse(rawOrigin)
+    const enteredOrigin = custom && parsed.success ? parsed.data : null
+    const official = !custom || Object.values<string>(officialRelayOrigins).includes(enteredOrigin ?? '')
+    return { enabled: preferences.get('feature.remote_access.relay_enabled'), custom, enteredOrigin, official }
+  }
+
+  private refreshRelay(configurationChanged = true): void {
     this.relayController?.abort()
-    for (const [stream, entry] of this.connections) {
-      if (entry.ingress === 'p2p') this.terminate(stream, entry, 1001, 'Relay configuration changed')
+    if (configurationChanged) {
+      for (const [stream, entry] of this.connections) {
+        if (entry.ingress === 'p2p') this.terminate(stream, entry, 1001, 'Relay configuration changed')
+      }
     }
     this.relayEndpoint = null
     this.relayReady = false
     const controller = new AbortController()
     this.relayController = controller
-    const preferences = application.get('PreferenceService')
-    const publish = (status: 'disabled' | 'connecting' | 'connected' | 'unavailable') => {
+    const publish = (state: RemoteRelayState) => {
       if (controller.signal.aborted) return
-      this.relayReady = status === 'connected'
-      application.get('CacheService').setShared('feature.remote_access.relay_status', status)
+      this.relayReady = state.status === 'connected'
+      application.get('CacheService').setShared('feature.remote_access.relay_status', state)
     }
-    if (!preferences.get('feature.remote_access.relay_enabled')) {
-      publish('disabled')
+    const { enabled, custom, enteredOrigin, official } = this.readRelayConfig()
+    if (!enabled) {
+      publish({ status: 'disabled' })
       return
     }
-    const origin = relayOriginSchema.safeParse(preferences.get('feature.remote_access.relay_origin'))
-    if (!origin.success) {
-      publish('unavailable')
+    const route = official ? this.officialRelayRoute : null
+    if (official && !route) {
+      publish({ status: this.officialRelayUnavailable })
       return
     }
-    publish('connecting')
+    const origin = official && !custom ? route?.origin : enteredOrigin
+    if (!origin || (route && origin !== route.origin)) {
+      publish({ status: 'unavailable' })
+      return
+    }
+    publish({ status: 'connecting' })
     void this.getIdentity()
       .then(async (identity) => {
         if (controller.signal.aborted) return
         await maintainRelayConnection({
-          origin: origin.data,
-          hostKey: deriveRelayHostKey(identity, origin.data),
+          origin,
+          official: route,
+          hostKey: deriveRelayHostKey(identity, origin),
           signal: controller.signal,
           log: transportLog.forComponent('relay'),
           onStatus: (status, endpoint) => {
             if (controller.signal.aborted) return
             this.relayEndpoint = endpoint
-            publish(status)
+            publish(status === 'connected' ? { status, endpoint } : { status })
           },
           onStream: (stream) => {
             if (controller.signal.aborted) stream.abort(new Error('Relay disabled'))
-            else this.acceptStream(stream, 'relay', origin.data)
+            else this.acceptStream(stream, 'relay', origin)
           }
         })
       })
       .catch(() => {
-        publish('unavailable')
+        publish({ status: 'unavailable' })
         logger.warn('Relay identity or connection unavailable')
       })
   }

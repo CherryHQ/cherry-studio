@@ -119,6 +119,7 @@ describe('DeviceConnectionsSettings', () => {
     const origin = 'https://relay.example.com'
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_origin', '')
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_enabled', false)
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'custom')
     render(<DeviceConnectionsSettings />)
     const relaySwitch = screen.getByRole('switch', { name: enUS['deviceConnections.relay.title'] })
     const address = screen.getByRole('textbox', { name: enUS['deviceConnections.relay.address'] })
@@ -136,10 +137,13 @@ describe('DeviceConnectionsSettings', () => {
   })
 
   it('offers a v4 invitation through Relay when LAN is off', async () => {
-    const relay = { origin: 'https://relay.example.com', targetId: 'a'.repeat(64) }
+    const relay = { origin: 'https://cherry-studio-relay.cherryai.com', targetId: 'a'.repeat(64) }
     MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
-    MockUseCacheUtils.setSharedCacheValue('feature.remote_access.relay_status', 'connected')
-    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_origin', relay.origin)
+    MockUseCacheUtils.setSharedCacheValue('feature.remote_access.relay_status', {
+      status: 'connected',
+      endpoint: relay
+    })
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_origin', 'https://custom.example.com')
     invitationMock.mockResolvedValue({
       ...createInvitation('relay'),
       relay,

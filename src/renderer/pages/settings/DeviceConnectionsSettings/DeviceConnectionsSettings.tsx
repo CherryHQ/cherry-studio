@@ -76,8 +76,8 @@ const DeviceConnectionsSettings: FC = () => {
   )
   const discoveryStatus = useSharedCacheValue('feature.remote_access.discovery_status')
   const lanRunning = useSharedCacheValue('feature.api_gateway.lan_running') ?? false
-  const relayStatus = useSharedCacheValue('feature.remote_access.relay_status') ?? 'disabled'
-  const [relayOrigin] = usePreference('feature.remote_access.relay_origin')
+  const relay = useSharedCacheValue('feature.remote_access.relay_status')
+  const readyRelay = relay?.endpoint
   const {
     data: devices = [],
     isLoading: isLoadingDevices,
@@ -99,7 +99,7 @@ const DeviceConnectionsSettings: FC = () => {
   const lanEnabled = apiGatewayConfig.host === LAN_HOST
   const gatewayAvailable = apiGatewayConfig.enabled && apiGatewayRunning
   const directReady = lanEnabled && lanRunning && gatewayAvailable
-  const connectionReady = directReady || relayStatus === 'connected'
+  const connectionReady = directReady || !!readyRelay
   const [invitation, setInvitation] = useState<Invitation>()
   const [selectedAddress, setSelectedAddress] = useState('auto')
   const [endpointDialogOpen, setEndpointDialogOpen] = useState(false)
@@ -161,7 +161,7 @@ const DeviceConnectionsSettings: FC = () => {
       invitationRequestId.current += 1
       claimRequestId.current += 1
     }
-  }, [refreshClaims, clearInvitation, showPairingQr, endpointKey, relayStatus, relayOrigin, directReady])
+  }, [refreshClaims, clearInvitation, showPairingQr, endpointKey, readyRelay, directReady])
 
   useEffect(() => {
     if (!invitation) return
@@ -229,7 +229,8 @@ const DeviceConnectionsSettings: FC = () => {
   const qrPayload =
     invitation &&
     (invitation.relay || JSON.stringify(invitation.advertisedEndpoint ?? null) === endpointKey) &&
-    (!invitation.relay || (relayStatus === 'connected' && invitation.relay.origin === relayOrigin)) &&
+    (!invitation.relay ||
+      (invitation.relay.origin === readyRelay?.origin && invitation.relay.targetId === readyRelay.targetId)) &&
     selectedAddressAvailable &&
     !isCreatingInvitation
       ? JSON.stringify({
@@ -263,7 +264,7 @@ const DeviceConnectionsSettings: FC = () => {
       ? 'deviceConnections.status.stopped'
       : 'deviceConnections.status.disabled'
   const statusDescriptionKey =
-    relayStatus === 'connected' && !directReady
+    readyRelay && !directReady
       ? 'deviceConnections.relay.status.connected'
       : !gatewayAvailable
         ? 'deviceConnections.gateway.required'
