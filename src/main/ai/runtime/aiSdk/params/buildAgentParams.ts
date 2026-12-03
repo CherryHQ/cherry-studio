@@ -352,6 +352,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     mcpResourceServerIds,
     contextSettings,
     compressionModel,
+    requestedMaxOutputTokens,
     compactionSink,
     webToolRoutes: finalWebToolRoutes,
     hasFileAttachments,

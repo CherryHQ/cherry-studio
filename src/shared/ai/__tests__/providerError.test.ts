@@ -279,6 +279,28 @@ describe('stripClaudeCodeRejectionPrefix for proxy 413 errors', () => {
   })
 })
 
+describe('llama.cpp context-size rejection', () => {
+  it.each([
+    { message: 'request (72213 tokens) exceeds the available context size (72192 tokens), try increasing it' },
+    { message: 'Bad Request', type: 'exceed_context_size_error' }
+  ])('preserves the context-limit diagnosis from $message', (payload) => {
+    const error = new APICallError({
+      message: 'Bad Request',
+      url: 'http://localhost:8080/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify({ error: { code: 400, ...payload } }),
+      isRetryable: false
+    })
+
+    expect(serializeNestedProviderError(error)).toMatchObject({
+      message: payload.message,
+      statusCode: 400,
+      providerErrorCategory: 'context_length'
+    })
+  })
+})
+
 describe('Groq service-tier serialization', () => {
   it('freshly classifies actual API and retry errors as permission', () => {
     const body =
