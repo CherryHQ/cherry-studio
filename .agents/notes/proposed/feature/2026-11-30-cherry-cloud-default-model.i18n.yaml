@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-11-30-cherry-cloud-default-model.md
-2026-11-30-cherry-cloud-default-model.md: 5bc5a3fbfb05e42e83c8eaa12cc465c744bfd4a8
-2026-11-30-cherry-cloud-default-model.zh.md: 22bb533e609272b83dff0c73541d7c2b735d112f
+2026-11-30-cherry-cloud-default-model.md: 1ad402c923e6b99bb4bf5144b9d8b53a17f6161f
+2026-11-30-cherry-cloud-default-model.zh.md: 87ffb301e7ba17e9ecb887b90876fae061f6bd37
