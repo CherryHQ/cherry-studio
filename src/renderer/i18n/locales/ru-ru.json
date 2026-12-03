@@ -3987,6 +3987,7 @@
   "paintings.inference_steps": "Шаги вывода",
   "paintings.inference_steps_tip": "Количество шагов генерации ({{min}}–{{max}}). Чем больше шагов, тем выше качество и дольше обработка.",
   "paintings.input_image_limit_exceeded": "Слишком много референсных изображений для выбранной модели. Удалите часть изображений и попробуйте снова.",
+  "paintings.iterate_as_input": "Use as input",
   "paintings.magic_prompt_option": "Улучшение промпта",
   "paintings.mask.active": "Маска применена",
   "paintings.mask.apply": "Применить маску",

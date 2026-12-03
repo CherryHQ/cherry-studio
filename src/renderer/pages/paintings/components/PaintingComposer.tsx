@@ -32,6 +32,7 @@ import { fileToComposerToken } from '@renderer/components/composer/variants/shar
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useModels } from '@renderer/hooks/useModel'
+import type { FileEntry } from '@shared/data/types/file'
 import {
   isNanoBanana3ModelId,
   isNanoBanana3Upscale8kTier,
@@ -167,6 +168,12 @@ export interface PaintingComposerProps {
   onModelSelect: (selection: { providerId: string; modelId: string }) => void
   onConfigChange: (updates: Partial<PaintingData>) => void
   onGenerateRandomSeed?: (key: string) => void
+  /**
+   * One-click iterate request from the Artboard. When set, the composer
+   * appends the entry as a reference-image chip without disturbing other
+   * draft attachments.
+   */
+  iterateSignal?: { entry: FileEntry; nonce: number } | null
 }
 
 /** Bottom-toolbar popover hosting the image-generation parameter list. */
@@ -244,6 +251,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   onModelSelect,
   onConfigChange,
   onGenerateRandomSeed,
+  iterateSignal,
   model,
   couldAddImageFile
 }) => {
@@ -383,7 +391,8 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
     files,
     setFiles,
     inputCapability,
-    providerId: painting.providerId
+    providerId: painting.providerId,
+    appendSignal: iterateSignal ?? null
   })
 
   // Edit-image models: images live in the top reference-image tray (reads `files` from

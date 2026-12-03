@@ -3925,6 +3925,7 @@
   "paintings.inference_steps": "Inference Steps",
   "paintings.inference_steps_tip": "The number of inference steps to perform ({{min}}-{{max}}). More steps produce higher quality but take longer",
   "paintings.input_image_limit_exceeded": "Too many reference images for the selected model. Remove some images and try again.",
+  "paintings.iterate_as_input": "Use as input",
   "paintings.magic_prompt_option": "Magic Prompt",
   "paintings.mask.active": "Mask applied",
   "paintings.mask.apply": "Apply mask",
