@@ -28,6 +28,7 @@ import { isSensitiveKey, redactLiteral } from '@shared/utils/redaction'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from './localAgentCredentials'
 
 const AUTH_TIMEOUT_MS = 300_000
+const USAGE_DEADLINE_MS = 30_000
 const AVAILABLE_COOLDOWN_MS = 5 * 60_000
 // Memory-only negative TTL; never persisted so external config edits recover on restart.
 const NEGATIVE_CACHE_TTL_MS = 30 * 60_000
@@ -341,7 +342,12 @@ export class LocalAgentAuthService extends BaseService {
     }
 
     const controller = new AbortController()
-    const signal = AbortSignal.any([this.shutdown.signal, controller.signal, AbortSignal.timeout(30_000)])
+    const deadline = new AbortController()
+    const deadlineTimer = setTimeout(() => deadline.abort(), USAGE_DEADLINE_MS)
+    // Shutdown and invalidation discard the probe; a deadline is a settled failure that must
+    // still feed backoff and the last available snapshot.
+    const cancellation = AbortSignal.any([this.shutdown.signal, controller.signal])
+    const signal = AbortSignal.any([cancellation, deadline.signal])
     const cacheOutcome = (result: SubscriptionUsageResult): SubscriptionUsageResult => {
       const settledAt = Date.now()
       const previous = this.usageCache.get(key)
@@ -402,7 +408,7 @@ export class LocalAgentAuthService extends BaseService {
       const current = resolveBinding()
       const currentModel = sessionModel()
       if (
-        signal.aborted ||
+        cancellation.aborted ||
         generation !== this.accountGenerations.get(owner) ||
         agentGeneration !== (this.agentGenerations.get(agentId) ?? 0) ||
         !current ||
@@ -417,6 +423,7 @@ export class LocalAgentAuthService extends BaseService {
 
     this.usageAbortControllers.set(key, { owner, agentId, controller })
     const work = read().finally(() => {
+      clearTimeout(deadlineTimer)
       this.usageRequests.delete(key)
       const currentAttempt = this.usageAbortControllers.get(key)
       if (currentAttempt?.controller === controller) this.usageAbortControllers.delete(key)
