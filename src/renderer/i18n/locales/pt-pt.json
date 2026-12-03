@@ -3806,6 +3806,7 @@
   "paintings.inference_steps": "Passos de Inferência",
   "paintings.inference_steps_tip": "Número de passos de inferência a executar ({{min}}-{{max}}). Mais passos produzem maior qualidade, mas demoram mais tempo",
   "paintings.input_image_limit_exceeded": "Demasiadas imagens de referência para o modelo selecionado. Remova algumas imagens e tente novamente.",
+  "paintings.iterate_as_input": "Use as input",
   "paintings.magic_prompt_option": "Aprimoramento de Prompt",
   "paintings.mode.edit": "Editar",
   "paintings.mode.generate": "Gerar imagem",

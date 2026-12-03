@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FileMetadata } from '@renderer/types/file'
 import type { Painting as PaintingRecord } from '@shared/data/types/painting'
 
+import { clearPaintingParamsCache, rememberPaintingParams } from '../../paintingParamsCache'
 import { paintingDataToCreateDto } from '../paintingDataToCreateDto'
 import { paintingDataToUpdateDto } from '../paintingDataToUpdateDto'
 import { recordsToPaintingDataList, recordToPaintingData } from '../recordToPaintingData'
@@ -56,6 +57,7 @@ describe('paintingMappers', () => {
   beforeEach(() => {
     mockDataApiGet.mockReset()
     mockGetPhysicalPath.mockReset()
+    clearPaintingParamsCache()
     mockDataApiGet.mockImplementation(async (path: string) => {
       // DataApi path is `/files/entries/${id}` after template-literal resolution.
       const id = path.split('/').pop() ?? ''
@@ -202,5 +204,16 @@ describe('paintingMappers', () => {
         input: ['input-file-1']
       }
     })
+  })
+
+  it('restores remembered size/quality when hydrating a record generated this session (#25593)', async () => {
+    rememberPaintingParams('painting-1', {
+      params: { size: 'auto', quality: 'high' },
+      mode: 'generate',
+      requestTimeoutMs: 60000
+    })
+    const result = await recordToPaintingData(record)
+    expect(result.params).toEqual({ size: 'auto', quality: 'high' })
+    expect(result.requestTimeoutMs).toBe(60000)
   })
 })

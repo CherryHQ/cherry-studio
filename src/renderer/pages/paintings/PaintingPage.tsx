@@ -2,9 +2,17 @@ import { ChevronDown, ChevronUp } from 'lucide-react'
 import { type FC, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { dataApiService } from '@data/DataApiService'
 import { useCache } from '@data/hooks/useCache'
+import { loggerService } from '@logger'
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
 import { useIsActiveTab, useTabInputFocus } from '@renderer/hooks/tab'
+import { useModels } from '@renderer/hooks/useModel'
+import { toast } from '@renderer/services/toast'
+import type { FileMetadata } from '@renderer/types/file'
+import type { FileEntry } from '@shared/data/types/file'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { isEditImageModel } from '@shared/utils/model'
 
 import Artboard from './components/Artboard'
 import PaintingComposer from './components/PaintingComposer'
@@ -31,8 +39,11 @@ const PaintingPage: FC = () => {
   const { templates: promptPresets } = usePaintingTemplateCatalog()
   const providerOptions = usePaintingProviderOptions()
   const draftDefaults = usePaintingDraftDefaults(providerOptions)
+  const logger = useMemo(() => loggerService.withContext('paintings/PaintingPage'), [])
 
   const [currentPainting, setCurrentPainting] = useState<PaintingData>(() => createDefaultPainting(draftDefaults))
+  const [iterateSignal, setIterateSignal] = useState<{ entry: FileEntry; nonce: number } | null>(null)
+  const { models } = useModels()
   // After generate, collapse the prompt dock so the artboard keeps the space
   // long prompts used to steal (#20739). Blank drafts stay expanded for typing.
   const [promptDockCollapsed, setPromptDockCollapsed] = useState(false)
@@ -44,6 +55,56 @@ const PaintingPage: FC = () => {
   const patchPainting = useCallback((updates: Partial<PaintingData>) => {
     setCurrentPainting((current) => ({ ...current, ...updates }))
   }, [])
+
+  /**
+   * One-click iterate (#16637, #25593): load the displayed output back as the
+   * next request's input without a download/upload round-trip. Params, mode
+   * and prompt are preserved — only `inputFiles` gains the entry — so the
+   * user's size/quality choice survives. The next `generate` creates a new
+   * painting row (see `usePaintingGeneration`), leaving the original in history.
+   */
+  const handleIterateAsInput = useCallback(
+    async (file: FileMetadata) => {
+      let entry: FileEntry | null = null
+      try {
+        entry = (await dataApiService.get(`/files/entries/${file.id}` as never)) as FileEntry
+      } catch (error) {
+        logger.debug('iterate input entry lookup missed, falling back to path import', { error, fileId: file.id })
+      }
+      if (!entry) {
+        try {
+          const physicalPath = file.path
+          if (!physicalPath) throw new Error('missing physical path for iterate input')
+          entry = await window.api.file.createInternalEntry({
+            source: 'path',
+            path: AbsoluteFilePathSchema.parse(physicalPath),
+            cleanupPolicy: 'delete_when_unreferenced'
+          })
+        } catch (error) {
+          logger.warn('Failed to prepare iterate input', error as Error)
+          toast.error(t('paintings.operation_failed'))
+          return
+        }
+      }
+      const resolved: FileEntry = entry
+      setCurrentPainting((current) => {
+        const existing = current.inputFiles ?? []
+        if (existing.some((item) => item.id === resolved.id)) return current
+        return { ...current, inputFiles: [...existing, resolved] }
+      })
+      setIterateSignal({ entry: resolved, nonce: Date.now() })
+      // Guide to an edit-capable model instead of failing silently (#16637):
+      // generate-only models (e.g. gpt-image-2.5) declare no edit mode, so the
+      // input would otherwise be sent to a model that cannot consume it.
+      const currentModel = models.find(
+        (model) => model.providerId === currentPainting.providerId && model.apiModelId === currentPainting.model
+      )
+      if (currentModel && !isEditImageModel(currentModel)) {
+        toast.info(t('paintings.edit.image_required'))
+      }
+    },
+    [currentPainting.model, currentPainting.providerId, logger, models, t]
+  )
 
   const history = usePaintingHistory()
 
@@ -170,7 +231,12 @@ const PaintingPage: FC = () => {
               <div className={paintingClasses.centerPane} data-composer-stage="">
                 <div className={paintingClasses.centerStage}>
                   {!showTemplateShowcase && (
-                    <Artboard painting={composerPainting} isLoading={generating} outputModel={outputModel} />
+                    <Artboard
+                      painting={composerPainting}
+                      isLoading={generating}
+                      outputModel={outputModel}
+                      onIterateAsInput={handleIterateAsInput}
+                    />
                   )}
                 </div>
                 {showTemplateShowcase && (
@@ -244,6 +310,7 @@ const PaintingPage: FC = () => {
                           onCancel={onCancel}
                           onModelSelect={switchModel}
                           onConfigChange={patchPainting}
+                          iterateSignal={iterateSignal}
                           onGenerateRandomSeed={(key) =>
                             patchPainting({
                               params: {

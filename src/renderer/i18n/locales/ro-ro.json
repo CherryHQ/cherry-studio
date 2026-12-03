@@ -3810,6 +3810,7 @@
   "paintings.inference_steps": "Pași de inferență",
   "paintings.inference_steps_tip": "Numărul de pași de inferență ({{min}}-{{max}}). Mai mulți pași oferă o calitate mai bună, dar durează mai mult",
   "paintings.input_image_limit_exceeded": "Prea multe imagini de referință pentru modelul selectat. Eliminați câteva imagini și încercați din nou.",
+  "paintings.iterate_as_input": "Use as input",
   "paintings.magic_prompt_option": "Prompt magic",
   "paintings.mode.edit": "Editează",
   "paintings.mode.generate": "Desenează",

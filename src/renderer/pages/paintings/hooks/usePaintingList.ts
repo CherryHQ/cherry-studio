@@ -11,6 +11,7 @@ import { isDataApiNotFoundError } from '@shared/data/api/errors'
 
 import { presentPaintingGenerateError } from '../errors/paintingGenerateError'
 import { paintingDataToUpdateDto } from '../model/mappers/paintingDataToUpdateDto'
+import { withRecalledPaintingParams } from '../model/paintingParamsCache'
 import { createDefaultPainting, type PaintingDraftDefaults } from '../model/paintingPipeline'
 import type { PaintingData } from '../model/types/paintingData'
 
@@ -78,7 +79,9 @@ export function usePaintingList({
       const current = paintingRef.current
       if (target.id === current.id) return
       if (!(await saveCurrent())) return
-      setCurrentPainting(target)
+      // History items hydrated before this session's generation lack params;
+      // re-apply the remembered snapshot so size/quality survive strip navigation.
+      setCurrentPainting(withRecalledPaintingParams(target))
     },
     [saveCurrent, setCurrentPainting]
   )

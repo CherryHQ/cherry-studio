@@ -3806,6 +3806,7 @@
   "paintings.inference_steps": "推論ステップ数",
   "paintings.inference_steps_tip": "実行する推論ステップ数（{{min}}～{{max}}）。ステップ数が多いほど品質は向上しますが、時間がかかります",
   "paintings.input_image_limit_exceeded": "選択したモデルに対する参照画像が多すぎます。いくつかの画像を削除して、もう一度お試しください。",
+  "paintings.iterate_as_input": "Use as input",
   "paintings.magic_prompt_option": "プロンプト強化",
   "paintings.mode.edit": "部分編集",
   "paintings.mode.generate": "画像生成",
