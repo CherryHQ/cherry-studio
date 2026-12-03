@@ -89,6 +89,233 @@
               {
                 "group": ["@agentclientprotocol/sdk", "@agentclientprotocol/sdk/**"],
                 "message": "Use @cherrystudio/agent-runtime-acp/v1 for desktop ACP sessions and host callbacks."
+              },
+              {
+                "group": ["@cherrystudio/plugin-*", "!@cherrystudio/plugin-sdk", "!@cherrystudio/plugin-sdk/**"],
+                "message": "Core main code must not import concrete plugins directly. Register built-ins only in src/main/services/plugins/registerBuiltinPlugins.ts."
+              },
+              {
+                "group": ["@cherrystudio/plugin-sdk/src/**", "@cherrystudio/plugin-sdk/dist/**"],
+                "message": "Import plugin contracts only through @cherrystudio/plugin-sdk public exports."
+              },
+              {
+                "regex": "(?:^|\\.\\./)plugins/",
+                "message": "Core main code must not import from workspace plugins/* directly. Register built-ins only in src/main/services/plugins/registerBuiltinPlugins.ts."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/main/services/plugins/registerBuiltinPlugins.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@agentclientprotocol/sdk", "@agentclientprotocol/sdk/**"],
+                "message": "Use @cherrystudio/agent-runtime-acp/v1 for desktop ACP sessions and host callbacks."
+              },
+              {
+                "group": ["@cherrystudio/plugin-sdk/src/**", "@cherrystudio/plugin-sdk/dist/**"],
+                "message": "Import plugin contracts only through @cherrystudio/plugin-sdk public exports."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/renderer/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@cherrystudio/plugin-*", "!@cherrystudio/plugin-sdk", "!@cherrystudio/plugin-sdk/**"],
+                "message": "Core renderer code must not import concrete plugins directly. Register built-ins only in src/renderer/services/plugins/registerBuiltinUiPlugins.ts."
+              },
+              {
+                "group": [
+                  "@cherrystudio/plugin-sdk/src/**",
+                  "@cherrystudio/plugin-sdk/dist/**",
+                  "@cherrystudio/plugin-sdk/server",
+                  "@cherrystudio/plugin-sdk/server/**"
+                ],
+                "message": "Renderer code must import only @cherrystudio/plugin-sdk or @cherrystudio/plugin-sdk/ui."
+              },
+              {
+                "regex": "(?:^|\\.\\./)plugins/",
+                "message": "Core renderer code must not import from workspace plugins/* directly. Register built-ins only in src/renderer/services/plugins/registerBuiltinUiPlugins.ts."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/renderer/services/plugins/registerBuiltinUiPlugins.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@cherrystudio/plugin-sdk/src/**",
+                  "@cherrystudio/plugin-sdk/dist/**",
+                  "@cherrystudio/plugin-sdk/server",
+                  "@cherrystudio/plugin-sdk/server/**"
+                ],
+                "message": "Renderer bootstrap must import only public UI plugin entries."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["plugins/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@main",
+                  "@main/**",
+                  "@renderer",
+                  "@renderer/**",
+                  "@data",
+                  "@data/**",
+                  "@application",
+                  "@logger",
+                  "@shared",
+                  "@shared/**",
+                  "electron",
+                  "better-sqlite3",
+                  "drizzle-orm",
+                  "drizzle-orm/**",
+                  "**/src/main/**",
+                  "**/src/renderer/**",
+                  "**/src/shared/**",
+                  "**/src/preload/**",
+                  "@cherrystudio/plugin-*",
+                  "!@cherrystudio/plugin-sdk",
+                  "!@cherrystudio/plugin-sdk/**",
+                  "@cherrystudio/plugin-sdk/src/**",
+                  "@cherrystudio/plugin-sdk/dist/**"
+                ],
+                "message": "Plugins are physically isolated from host internals and sibling plugins. Depend only on @cherrystudio/plugin-sdk public exports."
+              },
+              {
+                "regex": "(?:^|\\.\\./)plugins/",
+                "message": "Plugins must not import sibling plugins via relative paths."
+              }
+            ]
+          }
+        ],
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "window",
+            "property": "api",
+            "message": "Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of window.api."
+          },
+          {
+            "object": "window",
+            "property": "electron",
+            "message": "Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of window.electron."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["plugins/*/src/shared/**/*.{ts,tsx}", "packages/plugin-sdk/src/shared/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["node:*", "react", "react-dom", "@cherrystudio/ui", "@cherrystudio/ui/**", "electron"],
+                "message": "Shared plugin modules must stay runtime-neutral (no Node, React, UI, or Electron imports)."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["plugins/*/src/server/**/*.{ts,tsx}", "packages/plugin-sdk/src/server/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "node:child_process",
+                "importNames": ["exec", "execSync"],
+                "message": "Use execFile or spawn with explicit argument arrays instead of shell-interpolated exec/execSync."
+              },
+              {
+                "name": "child_process",
+                "importNames": ["exec", "execSync"],
+                "message": "Use execFile or spawn with explicit argument arrays instead of shell-interpolated exec/execSync."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "react",
+                  "react-dom",
+                  "@cherrystudio/ui",
+                  "@cherrystudio/ui/**",
+                  "@pierre/diffs",
+                  "@pierre/diffs/**",
+                  "@cherrystudio/plugin-sdk/ui"
+                ],
+                "message": "Server plugin code must not import React, UI, or diff renderer packages."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "env": {
+        "browser": true
+      },
+      "files": ["plugins/*/src/ui/**/*.{ts,tsx}", "packages/plugin-sdk/src/ui/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "node:*",
+                  "child_process",
+                  "fs",
+                  "path",
+                  "electron",
+                  "zod",
+                  "zod/**",
+                  "@cherrystudio/sandbox",
+                  "@cherrystudio/sandbox/**",
+                  "@cherrystudio/plugin-sdk/server",
+                  "@cherrystudio/plugin-sdk/server/**",
+                  "../server",
+                  "../server/**",
+                  "../../server",
+                  "../../server/**"
+                ],
+                "allowTypeImports": true,
+                "message": "Plugin UI code must not import Node, server entries, sandbox, or Zod runtime into Renderer bundles."
               }
             ]
           }

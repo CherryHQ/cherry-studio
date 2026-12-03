@@ -565,6 +565,8 @@ export type RendererPersistCacheSchema = {
   // Paid plan models last seen while signed in; the plans API needs a session, and the model picker
   // keeps offering them as locked rows after sign-out.
   'ui.cherry_cloud.plan_models': CherryCloudPlanModel[]
+  // Disposable plugin UI persist cache partitioned by `plugin:<pluginId>:<key>`.
+  'plugin.ui_persist_cache': Record<string, unknown>
 }
 
 export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
@@ -629,7 +631,8 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.screenshot.annotation_stroke_width': 4,
   'ui.screenshot.annotation_font_size': 20,
   'ui.cherry_cloud.subscribe_prompt_seen': false,
-  'ui.cherry_cloud.plan_models': []
+  'ui.cherry_cloud.plan_models': [],
+  'plugin.ui_persist_cache': {}
 }
 
 /**
@@ -659,6 +662,8 @@ export type MainPersistCacheSchema = {
   // windowBoundsTracker is the sole writer and controls which keys appear.
   'window.bounds': Record<string, CacheValueTypes.WindowBoundsState>
   'local_agent.session_overrides': Record<string, LocalAgentSessionOverrides>
+  // Disposable main-process plugin persist cache partitioned by pluginId.
+  'plugin.persist_cache': Record<string, Record<string, { value: unknown; expiresAt?: number }>>
 }
 
 export const DefaultMainPersistCache: MainPersistCacheSchema = {
@@ -670,7 +675,8 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'cherryin.models.last_attempt_at': null,
   'internal.persist_probe': 0,
   'window.bounds': {},
-  'local_agent.session_overrides': {}
+  'local_agent.session_overrides': {},
+  'plugin.persist_cache': {}
 }
 
 // ============================================================================

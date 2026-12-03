@@ -45,6 +45,7 @@ import { Route as SettingsMcpRouteImport } from './routes/settings/mcp'
 import { Route as SettingsModelRouteImport } from './routes/settings/model'
 import { Route as SettingsNotificationsRouteImport } from './routes/settings/notifications'
 import { Route as SettingsOcrRouteImport } from './routes/settings/ocr'
+import { Route as SettingsPluginsRouteImport } from './routes/settings/plugins'
 import { Route as SettingsProfileRouteImport } from './routes/settings/profile'
 import { Route as SettingsPromptsRouteImport } from './routes/settings/prompts'
 import { Route as SettingsProviderRouteImport } from './routes/settings/provider'
@@ -71,6 +72,8 @@ import { Route as SettingsMcpMarketplacesRouteImport } from './routes/settings/m
 import { Route as SettingsMcpMcpInstallRouteImport } from './routes/settings/mcp/mcp-install'
 import { Route as SettingsMcpNpxSearchRouteImport } from './routes/settings/mcp/npx-search'
 import { Route as SettingsMcpServersRouteImport } from './routes/settings/mcp/servers'
+import { Route as SettingsPluginsIndexRouteImport } from './routes/settings/plugins.index'
+import { Route as SettingsPluginsPluginIdRouteImport } from './routes/settings/plugins.$pluginId'
 import { Route as SettingsScheduledTasksIndexRouteImport } from './routes/settings/scheduled-tasks.index'
 import { Route as SettingsScheduledTasksTaskIdRouteImport } from './routes/settings/scheduled-tasks.$taskId'
 import { Route as SettingsSkillsIndexRouteImport } from './routes/settings/skills.index'
@@ -258,6 +261,11 @@ const SettingsOcrRoute = SettingsOcrRouteImport.update({
   path: '/ocr',
   getParentRoute: () => SettingsRoute,
 } as any)
+const SettingsPluginsRoute = SettingsPluginsRouteImport.update({
+  id: '/plugins',
+  path: '/plugins',
+  getParentRoute: () => SettingsRoute,
+} as any)
 const SettingsProfileRoute = SettingsProfileRouteImport.update({
   id: '/profile',
   path: '/profile',
@@ -389,6 +397,16 @@ const SettingsMcpServersRoute = SettingsMcpServersRouteImport.update({
   path: '/servers',
   getParentRoute: () => SettingsMcpRoute,
 } as any)
+const SettingsPluginsIndexRoute = SettingsPluginsIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => SettingsPluginsRoute,
+} as any)
+const SettingsPluginsPluginIdRoute = SettingsPluginsPluginIdRouteImport.update({
+  id: '/$pluginId',
+  path: '/$pluginId',
+  getParentRoute: () => SettingsPluginsRoute,
+} as any)
 const SettingsScheduledTasksIndexRoute =
   SettingsScheduledTasksIndexRouteImport.update({
     id: '/',
@@ -454,6 +472,7 @@ export interface FileRoutesByFullPath {
   '/settings/model': typeof SettingsModelRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
   '/settings/ocr': typeof SettingsOcrRoute
+  '/settings/plugins': typeof SettingsPluginsRouteWithChildren
   '/settings/profile': typeof SettingsProfileRoute
   '/settings/prompts': typeof SettingsPromptsRoute
   '/settings/provider': typeof SettingsProviderRoute
@@ -478,11 +497,13 @@ export interface FileRoutesByFullPath {
   '/settings/mcp/mcp-install': typeof SettingsMcpMcpInstallRoute
   '/settings/mcp/npx-search': typeof SettingsMcpNpxSearchRoute
   '/settings/mcp/servers': typeof SettingsMcpServersRoute
+  '/settings/plugins/$pluginId': typeof SettingsPluginsPluginIdRoute
   '/settings/scheduled-tasks/$taskId': typeof SettingsScheduledTasksTaskIdRoute
   '/settings/skills/$skillId': typeof SettingsSkillsSkillIdRoute
   '/app/mini-app/': typeof AppMiniAppIndexRoute
   '/app/paintings/': typeof AppPaintingsIndexRoute
   '/settings/mcp/': typeof SettingsMcpIndexRoute
+  '/settings/plugins/': typeof SettingsPluginsIndexRoute
   '/settings/scheduled-tasks/': typeof SettingsScheduledTasksIndexRoute
   '/settings/skills/': typeof SettingsSkillsIndexRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
@@ -543,11 +564,13 @@ export interface FileRoutesByTo {
   '/settings/mcp/mcp-install': typeof SettingsMcpMcpInstallRoute
   '/settings/mcp/npx-search': typeof SettingsMcpNpxSearchRoute
   '/settings/mcp/servers': typeof SettingsMcpServersRoute
+  '/settings/plugins/$pluginId': typeof SettingsPluginsPluginIdRoute
   '/settings/scheduled-tasks/$taskId': typeof SettingsScheduledTasksTaskIdRoute
   '/settings/skills/$skillId': typeof SettingsSkillsSkillIdRoute
   '/app/mini-app': typeof AppMiniAppIndexRoute
   '/app/paintings': typeof AppPaintingsIndexRoute
   '/settings/mcp': typeof SettingsMcpIndexRoute
+  '/settings/plugins': typeof SettingsPluginsIndexRoute
   '/settings/scheduled-tasks': typeof SettingsScheduledTasksIndexRoute
   '/settings/skills': typeof SettingsSkillsIndexRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
@@ -589,6 +612,7 @@ export interface FileRoutesById {
   '/settings/model': typeof SettingsModelRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
   '/settings/ocr': typeof SettingsOcrRoute
+  '/settings/plugins': typeof SettingsPluginsRouteWithChildren
   '/settings/profile': typeof SettingsProfileRoute
   '/settings/prompts': typeof SettingsPromptsRoute
   '/settings/provider': typeof SettingsProviderRoute
@@ -613,11 +637,13 @@ export interface FileRoutesById {
   '/settings/mcp/mcp-install': typeof SettingsMcpMcpInstallRoute
   '/settings/mcp/npx-search': typeof SettingsMcpNpxSearchRoute
   '/settings/mcp/servers': typeof SettingsMcpServersRoute
+  '/settings/plugins/$pluginId': typeof SettingsPluginsPluginIdRoute
   '/settings/scheduled-tasks/$taskId': typeof SettingsScheduledTasksTaskIdRoute
   '/settings/skills/$skillId': typeof SettingsSkillsSkillIdRoute
   '/app/mini-app/': typeof AppMiniAppIndexRoute
   '/app/paintings/': typeof AppPaintingsIndexRoute
   '/settings/mcp/': typeof SettingsMcpIndexRoute
+  '/settings/plugins/': typeof SettingsPluginsIndexRoute
   '/settings/scheduled-tasks/': typeof SettingsScheduledTasksIndexRoute
   '/settings/skills/': typeof SettingsSkillsIndexRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
@@ -660,6 +686,7 @@ export interface FileRouteTypes {
     | '/settings/model'
     | '/settings/notifications'
     | '/settings/ocr'
+    | '/settings/plugins'
     | '/settings/profile'
     | '/settings/prompts'
     | '/settings/provider'
@@ -684,11 +711,13 @@ export interface FileRouteTypes {
     | '/settings/mcp/mcp-install'
     | '/settings/mcp/npx-search'
     | '/settings/mcp/servers'
+    | '/settings/plugins/$pluginId'
     | '/settings/scheduled-tasks/$taskId'
     | '/settings/skills/$skillId'
     | '/app/mini-app/'
     | '/app/paintings/'
     | '/settings/mcp/'
+    | '/settings/plugins/'
     | '/settings/scheduled-tasks/'
     | '/settings/skills/'
     | '/settings/mcp/settings/$serverId'
@@ -749,11 +778,13 @@ export interface FileRouteTypes {
     | '/settings/mcp/mcp-install'
     | '/settings/mcp/npx-search'
     | '/settings/mcp/servers'
+    | '/settings/plugins/$pluginId'
     | '/settings/scheduled-tasks/$taskId'
     | '/settings/skills/$skillId'
     | '/app/mini-app'
     | '/app/paintings'
     | '/settings/mcp'
+    | '/settings/plugins'
     | '/settings/scheduled-tasks'
     | '/settings/skills'
     | '/settings/mcp/settings/$serverId'
@@ -794,6 +825,7 @@ export interface FileRouteTypes {
     | '/settings/model'
     | '/settings/notifications'
     | '/settings/ocr'
+    | '/settings/plugins'
     | '/settings/profile'
     | '/settings/prompts'
     | '/settings/provider'
@@ -818,11 +850,13 @@ export interface FileRouteTypes {
     | '/settings/mcp/mcp-install'
     | '/settings/mcp/npx-search'
     | '/settings/mcp/servers'
+    | '/settings/plugins/$pluginId'
     | '/settings/scheduled-tasks/$taskId'
     | '/settings/skills/$skillId'
     | '/app/mini-app/'
     | '/app/paintings/'
     | '/settings/mcp/'
+    | '/settings/plugins/'
     | '/settings/scheduled-tasks/'
     | '/settings/skills/'
     | '/settings/mcp/settings/$serverId'
@@ -1087,6 +1121,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsOcrRouteImport
       parentRoute: typeof SettingsRoute
     }
+    '/settings/plugins': {
+      id: '/settings/plugins'
+      path: '/plugins'
+      fullPath: '/settings/plugins'
+      preLoaderRoute: typeof SettingsPluginsRouteImport
+      parentRoute: typeof SettingsRoute
+    }
     '/settings/profile': {
       id: '/settings/profile'
       path: '/profile'
@@ -1269,6 +1310,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsMcpServersRouteImport
       parentRoute: typeof SettingsMcpRoute
     }
+    '/settings/plugins/': {
+      id: '/settings/plugins/'
+      path: '/'
+      fullPath: '/settings/plugins/'
+      preLoaderRoute: typeof SettingsPluginsIndexRouteImport
+      parentRoute: typeof SettingsPluginsRoute
+    }
+    '/settings/plugins/$pluginId': {
+      id: '/settings/plugins/$pluginId'
+      path: '/$pluginId'
+      fullPath: '/settings/plugins/$pluginId'
+      preLoaderRoute: typeof SettingsPluginsPluginIdRouteImport
+      parentRoute: typeof SettingsPluginsRoute
+    }
     '/settings/scheduled-tasks/': {
       id: '/settings/scheduled-tasks/'
       path: '/'
@@ -1377,6 +1432,20 @@ const SettingsMcpRouteWithChildren = SettingsMcpRoute._addFileChildren(
   SettingsMcpRouteChildren,
 )
 
+interface SettingsPluginsRouteChildren {
+  SettingsPluginsPluginIdRoute: typeof SettingsPluginsPluginIdRoute
+  SettingsPluginsIndexRoute: typeof SettingsPluginsIndexRoute
+}
+
+const SettingsPluginsRouteChildren: SettingsPluginsRouteChildren = {
+  SettingsPluginsPluginIdRoute: SettingsPluginsPluginIdRoute,
+  SettingsPluginsIndexRoute: SettingsPluginsIndexRoute,
+}
+
+const SettingsPluginsRouteWithChildren = SettingsPluginsRoute._addFileChildren(
+  SettingsPluginsRouteChildren,
+)
+
 interface SettingsScheduledTasksRouteChildren {
   SettingsScheduledTasksTaskIdRoute: typeof SettingsScheduledTasksTaskIdRoute
   SettingsScheduledTasksIndexRoute: typeof SettingsScheduledTasksIndexRoute
@@ -1427,6 +1496,7 @@ interface SettingsRouteChildren {
   SettingsModelRoute: typeof SettingsModelRoute
   SettingsNotificationsRoute: typeof SettingsNotificationsRoute
   SettingsOcrRoute: typeof SettingsOcrRoute
+  SettingsPluginsRoute: typeof SettingsPluginsRouteWithChildren
   SettingsProfileRoute: typeof SettingsProfileRoute
   SettingsPromptsRoute: typeof SettingsPromptsRoute
   SettingsProviderRoute: typeof SettingsProviderRoute
@@ -1465,6 +1535,7 @@ const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsModelRoute: SettingsModelRoute,
   SettingsNotificationsRoute: SettingsNotificationsRoute,
   SettingsOcrRoute: SettingsOcrRoute,
+  SettingsPluginsRoute: SettingsPluginsRouteWithChildren,
   SettingsProfileRoute: SettingsProfileRoute,
   SettingsPromptsRoute: SettingsPromptsRoute,
   SettingsProviderRoute: SettingsProviderRoute,
