@@ -32,6 +32,8 @@ interface DurablePromptOptions {
   mcpInstructions?: string
   /** Preview only; see `BuildAgentPromptOptions.instructionsSlot`. */
   instructionsSlot?: string
+  /** Isolated Git worktree instructions when applicable. */
+  worktreeContext?: string
 }
 
 /** Cherry's part of a Pi Durable system prompt, shared by the runtime and the prompt preview. */
@@ -45,6 +47,7 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     effectiveLanguage: options.effectiveLanguage,
     modelName: options.modelName,
     instructionsSlot: options.instructionsSlot,
+    worktreeContext: options.worktreeContext,
     channelLinked: options.channelLinked,
     toolSearchLoadsMcp: true,
     disabledTools: options.disabledTools,

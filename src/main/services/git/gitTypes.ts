@@ -34,6 +34,12 @@ export interface GitExecOptions {
   maxBuffer?: number
 }
 
+export interface GitExecWithStdinOptions extends GitExecOptions {
+  stdin: string
+  /** Optional exit codes treated as valid non-throwing results (e.g., `1` for `git check-ignore`). */
+  allowedExitCodes?: readonly number[]
+}
+
 export interface GitExecResult {
   stdout: string
   stderr: string

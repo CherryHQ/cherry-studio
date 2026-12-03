@@ -141,7 +141,13 @@ export const defaultServiceInstances = {
   },
   LocalAgentInstallService: { isUninstalling: vi.fn(() => false) },
   AgentDelegationService: { cancelOwnedBy: vi.fn(async () => {}) },
-  AgentSessionRuntimeService: { closeIdleSessions: vi.fn(async () => true) },
+  AgentSessionRuntimeService: {
+    closeIdleSessions: vi.fn(async () => true),
+    isSessionBusyForArchive: vi.fn(() => false)
+  },
+  GitWorktreeService: {
+    autoCleanIfCleanAndPushed: vi.fn(async () => false)
+  },
   ComposerFollowupQueueService: { hasQueuedItemsForSession: vi.fn(() => false) },
   BinaryManager: { getToolSnapshots: vi.fn(async () => ({})) },
   AgentImportService: {

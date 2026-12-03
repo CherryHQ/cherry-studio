@@ -8,8 +8,9 @@
  * session relation.
  */
 
+import { application } from '@application'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { toDataApiError } from '@shared/data/api/errors'
+import { DataApiErrorFactory, toDataApiError } from '@shared/data/api/errors'
 import { OrderBatchRequestSchema, OrderRequestSchema } from '@shared/data/api/schemas/_endpointHelpers'
 import {
   type AgentSessionSchemas,
@@ -20,7 +21,33 @@ import {
   SetAgentSessionWorkspaceSchema,
   UpdateAgentSessionSchema
 } from '@shared/data/api/schemas/agentSessions'
+import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { HandlersFor } from '@shared/data/api/types'
+import { gitWorktreeErrorCodes } from '@shared/ipc/errors/gitWorktree'
+
+interface WorktreeTaggedError extends Error {
+  code: string
+  details?: Record<string, unknown>
+}
+
+function isWorktreeTaggedError(error: unknown): error is WorktreeTaggedError {
+  return (
+    error instanceof Error &&
+    error.name === 'GitWorktreeError' &&
+    typeof (error as { code?: unknown }).code === 'string'
+  )
+}
+
+function mapWorktreeErrorToDataApiError(error: WorktreeTaggedError) {
+  switch (error.code) {
+    case gitWorktreeErrorCodes.GIT_WORKTREE_NOT_FOUND:
+      return DataApiErrorFactory.notFound('Workspace')
+    case gitWorktreeErrorCodes.GIT_WORKTREE_BRANCH_IN_USE:
+      return DataApiErrorFactory.conflict(error.message, 'WorkspaceWorktree')
+    default:
+      return DataApiErrorFactory.invalidOperation('create worktree session', error.message)
+  }
+}
 
 export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
   '/agent-sessions': {
@@ -33,7 +60,21 @@ export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
     POST: async ({ body }) => {
       const parsed = CreateAgentSessionSchema.safeParse(body)
       if (!parsed.success) throw toDataApiError(parsed.error)
-      return agentSessionService.create(parsed.data)
+      if (parsed.data.workspace.type === AGENT_WORKSPACE_TYPE.WORKTREE) {
+        try {
+          return await application.get('GitWorktreeService').createWorktreeSession({
+            ...parsed.data,
+            workspace: parsed.data.workspace
+          })
+        } catch (error) {
+          if (isWorktreeTaggedError(error)) throw mapWorktreeErrorToDataApiError(error)
+          throw error
+        }
+      }
+      return agentSessionService.create({
+        ...parsed.data,
+        workspace: parsed.data.workspace
+      })
     }
   },
 

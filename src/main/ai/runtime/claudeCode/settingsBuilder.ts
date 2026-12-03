@@ -30,6 +30,7 @@ import {
   loadBuiltinAgentDefinition
 } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { buildAgentPrompt } from '@main/ai/agents/prompt/buildAgentPrompt'
+import { resolveSessionWorktreeContext } from '@main/ai/agents/prompt/worktreeInstructions'
 import {
   type AgentNotificationContext,
   type LinkedChannelSnapshot,
@@ -251,7 +252,8 @@ export async function buildClaudeCodeSessionSettings(
     disallowedTools,
     options?.effectiveLanguage,
     options?.promptModelName,
-    linkedChannelSnapshot !== null
+    linkedChannelSnapshot !== null,
+    resolveSessionWorktreeContext(session)
   )
 
   // 6. MCP servers (session + built-in)
@@ -754,7 +756,8 @@ export async function buildSystemPrompt(
   effectiveLanguage?: string | null,
   /** Effective turn model display name for `{{model_name}}`; defaults to `agent.modelName`. */
   promptModelName?: string | null,
-  channelLinked = false
+  channelLinked = false,
+  worktreeContext?: string
 ): Promise<ClaudeCodeSettings['systemPrompt']> {
   const prompt = await buildClaudeAgentPrompt({
     agent,
@@ -764,7 +767,8 @@ export async function buildSystemPrompt(
     disallowedTools,
     effectiveLanguage,
     promptModelName,
-    channelLinked
+    channelLinked,
+    worktreeContext
   })
 
   // Rebuilding and resuming must apply changed Cherry instructions without waiting for compaction.
@@ -787,7 +791,8 @@ export function buildClaudeAgentPrompt({
   effectiveLanguage,
   promptModelName,
   channelLinked = false,
-  instructionsSlot
+  instructionsSlot,
+  worktreeContext
 }: {
   agent: Pick<
     AgentEntity,
@@ -801,6 +806,7 @@ export function buildClaudeAgentPrompt({
   promptModelName?: string | null
   channelLinked?: boolean
   instructionsSlot?: string
+  worktreeContext?: string
 }) {
   const { allowsTool } = resolveAgentMcpToolExposure(agent, { channelLinked })
   const customBaseContext = [
@@ -818,6 +824,7 @@ export function buildClaudeAgentPrompt({
     },
     includeKnowledgeCitations: resolveAgentCapabilities(agent).allKnowledgeBases || knowledgeBaseIds.length > 0,
     customBaseContext,
+    worktreeContext,
     nativeBaseEnabled: agent.configuration?.claude_code_native_prompt_enabled !== false,
     instructionsSlot,
     effectiveLanguage,

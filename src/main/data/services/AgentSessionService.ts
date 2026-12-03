@@ -14,6 +14,7 @@ import {
 } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { type AgentWorkspaceRow, agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { type AgentWorkspaceWorktreeRow, agentWorkspaceWorktreeTable } from '@data/db/schemas/agentWorkspaceWorktree'
 import { artifactTable } from '@data/db/schemas/artifact'
 import { pinTable } from '@data/db/schemas/pin'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
@@ -21,6 +22,10 @@ import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentWorkspaceService, rowToAgentWorkspace } from '@data/services/AgentWorkspaceService'
+import {
+  agentWorkspaceWorktreeService,
+  rowToAgentWorkspaceWorktree
+} from '@data/services/AgentWorkspaceWorktreeService'
 import { getDataService } from '@data/services/dataServiceRegistry'
 import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
@@ -105,6 +110,11 @@ type JoinedSessionRow = {
   session: SessionRow
   importMetadata?: AgentSessionImportMetadata | null
   workspace: AgentWorkspaceRow
+  worktree?: AgentWorkspaceWorktreeRow | null
+}
+
+export type CreateDirectAgentSessionDto = Omit<CreateAgentSessionDto, 'workspace'> & {
+  workspace: AgentSessionWorkspaceSource
 }
 
 /**
@@ -140,6 +150,7 @@ function rowToSession(row: JoinedSessionRow): AgentSessionEntity {
     description: clean.description,
     workspaceId: clean.workspaceId,
     workspace: rowToAgentWorkspace(row.workspace),
+    ...(row.worktree ? { worktree: rowToAgentWorkspaceWorktree(row.worktree) } : {}),
     traceId: clean.traceId,
     ...(row.importMetadata ? { importMetadata: row.importMetadata } : {}),
     orderKey: clean.orderKey,
@@ -363,7 +374,7 @@ export class AgentSessionService {
   }
 
   create(
-    dto: CreateAgentSessionDto,
+    dto: CreateDirectAgentSessionDto,
     type: AgentSessionType = 'conversation',
     taskId: string | null = null
   ): AgentSessionEntity {
@@ -379,6 +390,51 @@ export class AgentSessionService {
     return this.getById(id)
   }
 
+  assertCanCreateSession(agentId: string, model?: UniqueModelId | null): void {
+    const db = application.get('DbService').getDb()
+    this.assertCanCreateSessionTx(db, agentId, model)
+  }
+
+  assertCanCreateSessionTx(tx: DbOrTx, agentId: string, model?: UniqueModelId | null): void {
+    this.assertAgentExistsTx(tx, agentId)
+    if (model !== undefined && model !== null && !isUniqueModelId(model)) {
+      throw DataApiErrorFactory.invalidOperation('create session', `unknown model: ${model}`)
+    }
+    const [owner] = tx.select({ type: agentsTable.type }).from(agentsTable).where(eq(agentsTable.id, agentId)).all()
+    if (owner?.type === 'local' && !agentProviderService.isEnabledTx(tx, agentId)) {
+      throw DataApiErrorFactory.invalidOperation('create session', 'Local agent is disabled')
+    }
+  }
+
+  /**
+   * DB-only create primitive for caller-owned transaction composition with an
+   * already-prepared `workspaceId` (used by `GitWorktreeService`).
+   */
+  createWithPreparedWorkspaceTx(
+    tx: DbOrTx,
+    id: string,
+    dto: Omit<CreateDirectAgentSessionDto, 'workspace'>,
+    workspaceId: string,
+    type: AgentSessionType = 'conversation',
+    createdAt = Date.now(),
+    taskId: string | null = null
+  ): void {
+    this.assertCanCreateSessionTx(tx, dto.agentId, dto.model)
+    this.insertTx(tx, {
+      id,
+      type,
+      agentId: dto.agentId,
+      name: dto.name,
+      description: dto.description,
+      model: dto.model,
+      taskId,
+      workspaceId,
+      createdAt,
+      updatedAt: createdAt
+    })
+    ensureAgentSessionRootTx(tx, id)
+  }
+
   /**
    * DB-only create primitive for caller-owned transaction composition.
    * The caller supplies the reserved id and owns the outer commit boundary.
@@ -386,18 +442,12 @@ export class AgentSessionService {
   createTx(
     tx: DbOrTx,
     id: string,
-    dto: CreateAgentSessionDto,
+    dto: CreateDirectAgentSessionDto,
     type: AgentSessionType = 'conversation',
     createdAt = Date.now(),
     taskId: string | null = null
   ): void {
-    this.assertAgentExistsTx(tx, dto.agentId)
-    if (dto.model !== undefined && dto.model !== null && !isUniqueModelId(dto.model)) {
-      throw DataApiErrorFactory.invalidOperation('create session', `unknown model: ${dto.model}`)
-    }
-    const [owner] = tx.select({ type: agentsTable.type }).from(agentsTable).where(eq(agentsTable.id, dto.agentId)).all()
-    if (owner?.type === 'local' && !agentProviderService.isEnabledTx(tx, dto.agentId))
-      throw DataApiErrorFactory.invalidOperation('create session', 'Local agent is disabled')
+    this.assertCanCreateSessionTx(tx, dto.agentId, dto.model)
 
     let workspaceId: string
     switch (dto.workspace.type) {
@@ -425,19 +475,7 @@ export class AgentSessionService {
       }
     }
 
-    this.insertTx(tx, {
-      id,
-      type,
-      agentId: dto.agentId,
-      name: dto.name,
-      description: dto.description,
-      model: dto.model,
-      taskId,
-      workspaceId,
-      createdAt,
-      updatedAt: createdAt
-    })
-    ensureAgentSessionRootTx(tx, id)
+    this.createWithPreparedWorkspaceTx(tx, id, dto, workspaceId, type, createdAt, taskId)
   }
 
   findImportedTx(tx: DbOrTx, source: string, originalSessionId: string) {
@@ -530,10 +568,12 @@ export class AgentSessionService {
       .select({
         session: sessionsTable,
         importMetadata: importedMetadataSql(sessionsTable.id),
-        workspace: agentWorkspaceTable
+        workspace: agentWorkspaceTable,
+        worktree: agentWorkspaceWorktreeTable
       })
       .from(sessionsTable)
       .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceWorktreeTable, eq(agentWorkspaceWorktreeTable.workspaceId, agentWorkspaceTable.id))
       .where(and(eq(sessionsTable.id, id), scope, isNull(sessionsTable.deletedAt)))
       .limit(1)
       .all()
@@ -565,10 +605,12 @@ export class AgentSessionService {
       .select({
         session: sessionsTable,
         importMetadata: importedMetadataSql(sessionsTable.id),
-        workspace: agentWorkspaceTable
+        workspace: agentWorkspaceTable,
+        worktree: agentWorkspaceWorktreeTable
       })
       .from(sessionsTable)
       .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceWorktreeTable, eq(agentWorkspaceWorktreeTable.workspaceId, agentWorkspaceTable.id))
       .innerJoin(agentsTable, and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt)))
       .where(
         and(
@@ -745,10 +787,12 @@ export class AgentSessionService {
       .select({
         session: sessionsTable,
         importMetadata: importedMetadataSql(sessionsTable.id),
-        workspace: agentWorkspaceTable
+        workspace: agentWorkspaceTable,
+        worktree: agentWorkspaceWorktreeTable
       })
       .from(sessionsTable)
       .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceWorktreeTable, eq(agentWorkspaceWorktreeTable.workspaceId, agentWorkspaceTable.id))
       .leftJoin(agentsTable, and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt)))
       .where(and(conversationFilter, ordinaryConversationFilter, isNull(sessionsTable.deletedAt), ownerFilter))
       .orderBy(desc(sessionsTable.lastActivityAt), asc(sessionsTable.id))
@@ -787,10 +831,12 @@ export class AgentSessionService {
             .select({
               session: sessionsTable,
               importMetadata: importedMetadataSql(sessionsTable.id),
-              workspace: agentWorkspaceTable
+              workspace: agentWorkspaceTable,
+              worktree: agentWorkspaceWorktreeTable
             })
             .from(sessionsTable)
             .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+            .leftJoin(agentWorkspaceWorktreeTable, eq(agentWorkspaceWorktreeTable.workspaceId, agentWorkspaceTable.id))
             .where(
               and(
                 conversationFilter,
@@ -819,10 +865,15 @@ export class AgentSessionService {
               .select({
                 session: sessionsTable,
                 importMetadata: importedMetadataSql(sessionsTable.id),
-                workspace: agentWorkspaceTable
+                workspace: agentWorkspaceTable,
+                worktree: agentWorkspaceWorktreeTable
               })
               .from(sessionsTable)
               .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+              .leftJoin(
+                agentWorkspaceWorktreeTable,
+                eq(agentWorkspaceWorktreeTable.workspaceId, agentWorkspaceTable.id)
+              )
               .where(eq(sessionsTable.id, reusable.session.id))
               .limit(1)
               .all()
@@ -849,10 +900,12 @@ export class AgentSessionService {
             .select({
               session: sessionsTable,
               importMetadata: importedMetadataSql(sessionsTable.id),
-              workspace: agentWorkspaceTable
+              workspace: agentWorkspaceTable,
+              worktree: agentWorkspaceWorktreeTable
             })
             .from(sessionsTable)
             .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+            .leftJoin(agentWorkspaceWorktreeTable, eq(agentWorkspaceWorktreeTable.workspaceId, agentWorkspaceTable.id))
             .where(eq(sessionsTable.id, reservedId))
             .limit(1)
             .all()
@@ -935,7 +988,12 @@ export class AgentSessionService {
             )
         : null
     const agentFilter = query.agentId ? eq(sessionsTable.agentId, query.agentId) : undefined
-    const workspaceFilter = query.workspaceId ? eq(sessionsTable.workspaceId, query.workspaceId) : undefined
+    const workspaceFilter = query.workspaceId
+      ? or(
+          eq(sessionsTable.workspaceId, query.workspaceId),
+          eq(agentWorkspaceWorktreeTable.parentWorkspaceId, query.workspaceId)
+        )
+      : undefined
     const idFilter = query.ids ? inArray(sessionsTable.id, query.ids) : undefined
     const taskIdFilter = query.taskId ? eq(sessionsTable.taskId, query.taskId) : undefined
     const inTrash = query.inTrash === true
@@ -957,10 +1015,12 @@ export class AgentSessionService {
           session: sessionsTable,
           importMetadata: importedMetadataSql(sessionsTable.id),
           workspace: agentWorkspaceTable,
+          worktree: agentWorkspaceWorktreeTable,
           pinOrderKey: pinTable.orderKey
         })
         .from(sessionsTable)
         .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+        .leftJoin(agentWorkspaceWorktreeTable, eq(agentWorkspaceWorktreeTable.workspaceId, agentWorkspaceTable.id))
         .leftJoin(agentsTable, and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt)))
         .innerJoin(pinTable, and(eq(pinTable.entityType, 'session'), eq(pinTable.entityId, sessionsTable.id)))
         .where(
@@ -1028,6 +1088,7 @@ export class AgentSessionService {
             .select({ id: sessionsTable.id, name: sessionsTable.name })
             .from(sessionsTable)
             .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+            .leftJoin(agentWorkspaceWorktreeTable, eq(agentWorkspaceWorktreeTable.workspaceId, agentWorkspaceTable.id))
             .leftJoin(agentsTable, and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt)))
             .where(sessionFilter)
             .all(),
@@ -1040,10 +1101,12 @@ export class AgentSessionService {
       .select({
         session: sessionsTable,
         importMetadata: importedMetadataSql(sessionsTable.id),
-        workspace: agentWorkspaceTable
+        workspace: agentWorkspaceTable,
+        worktree: agentWorkspaceWorktreeTable
       })
       .from(sessionsTable)
       .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceWorktreeTable, eq(agentWorkspaceWorktreeTable.workspaceId, agentWorkspaceTable.id))
       .leftJoin(agentsTable, and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt)))
       .where(
         and(
@@ -1245,6 +1308,12 @@ export class AgentSessionService {
     const current = this.getJoinedSessionRowTx(tx, id)
     // The workspace binding is locked the moment a session has any message.
     this.assertSessionHasNoMessagesTx(tx, id)
+    if (current.workspace.type === AGENT_WORKSPACE_TYPE.WORKTREE) {
+      throw DataApiErrorFactory.invalidOperation(
+        'update session workspace',
+        'worktree session workspace cannot be replaced'
+      )
+    }
 
     if (source.type === AGENT_WORKSPACE_TYPE.USER) {
       const workspace = agentWorkspaceService.getRowByIdTx(tx, source.workspaceId)
@@ -1271,10 +1340,12 @@ export class AgentSessionService {
       .select({
         session: sessionsTable,
         importMetadata: importedMetadataSql(sessionsTable.id),
-        workspace: agentWorkspaceTable
+        workspace: agentWorkspaceTable,
+        worktree: agentWorkspaceWorktreeTable
       })
       .from(sessionsTable)
       .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceWorktreeTable, eq(agentWorkspaceWorktreeTable.workspaceId, agentWorkspaceTable.id))
       .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
       .limit(1)
       .all()
@@ -1647,13 +1718,37 @@ export class AgentSessionService {
     const systemWorkspaceIds = rows
       .filter((row) => row.session.ownerSessionId === null && row.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM)
       .map((row) => row.workspace.id)
+    const worktreeWorkspaceIds = [
+      ...new Set(
+        rows.filter((row) => row.workspace.type === AGENT_WORKSPACE_TYPE.WORKTREE).map((row) => row.workspace.id)
+      )
+    ]
     for (const idChunk of chunk(purgedIds, SQLITE_INARRAY_CHUNK)) {
       tx.delete(sessionsTable).where(inArray(sessionsTable.id, idChunk)).run()
     }
     deleteImportedHistoryTx(tx, purgedIds)
     pinService.purgeForEntitiesTx(tx, 'session', purgedIds)
     for (const workspaceId of systemWorkspaceIds) agentWorkspaceService.deleteByIdTx(tx, workspaceId)
+    for (const workspaceId of worktreeWorkspaceIds) {
+      agentWorkspaceWorktreeService.cleanupIfUnreferencedTx(tx, workspaceId)
+    }
     return purgedIds
+  }
+
+  listWorktreeWorkspaceIdsForSessions(ids: readonly string[]): string[] {
+    if (ids.length === 0) return []
+    const db = application.get('DbService').getDb()
+    const uniqueIds = [...new Set(ids)]
+    const workspaceIds = chunk(uniqueIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
+      db
+        .select({ workspaceId: agentWorkspaceTable.id })
+        .from(sessionsTable)
+        .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+        .where(and(inArray(sessionsTable.id, idChunk), eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.WORKTREE)))
+        .all()
+        .map((row) => row.workspaceId)
+    )
+    return [...new Set(workspaceIds)]
   }
 
   deleteWorkspaceCascade(workspaceId: string): DeleteAgentSessionsResult {
@@ -1877,6 +1972,12 @@ export class AgentSessionService {
         deleted.add(id)
       }
       agentWorkspaceService.deleteByIdTx(tx, workspaceId)
+    }
+    const worktreeWorkspaceIds = new Set(
+      rows.filter((row) => row.workspace.type === AGENT_WORKSPACE_TYPE.WORKTREE).map((row) => row.workspace.id)
+    )
+    for (const workspaceId of worktreeWorkspaceIds) {
+      agentWorkspaceWorktreeService.cleanupIfUnreferencedTx(tx, workspaceId)
     }
 
     return { deletedIds: Array.from(deleted), taskScheduleIds, deliveryResults }

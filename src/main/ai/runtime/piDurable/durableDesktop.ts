@@ -3,6 +3,7 @@ import type { AgentChange } from '@earendil-works/pi-durable'
 import { application } from '@application'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { resolveSessionWorktreeContext } from '@main/ai/agents/prompt/worktreeInstructions'
 import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
@@ -89,7 +90,8 @@ export async function prepareDurableDesktop(
     disabledTools: disabled,
     knowledgeBaseScope: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, input.knowledgeBaseIds),
     skillPaths: snapshot.additionalSkillPaths,
-    mcpInstructions: snapshot.mcpInstructions
+    mcpInstructions: snapshot.mcpInstructions,
+    worktreeContext: resolveSessionWorktreeContext(session)
   })
   const mcp = await createDurableMcp(
     buildAgentMcpServers(

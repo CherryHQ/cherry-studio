@@ -26,6 +26,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { resolveSessionWorktreeContext } from '@main/ai/agents/prompt/worktreeInstructions'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
 import {
   prepareNativeSubmission,
@@ -189,7 +190,8 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
       disabledTools: this.disabledTools,
       knowledgeBaseScope,
       effectiveLanguage: initialSnapshot.effectiveLanguage,
-      modelName: initialSnapshot.model.name ?? initialSnapshot.model.id
+      modelName: initialSnapshot.model.name ?? initialSnapshot.model.id,
+      worktreeContext: resolveSessionWorktreeContext(session)
     })
     const mountedServers = resolveMountedMcpServers(agent, {
       browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),

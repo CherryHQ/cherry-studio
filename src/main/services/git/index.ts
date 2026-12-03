@@ -19,9 +19,33 @@ export {
   type GitCommandErrorDetails,
   type GitExecOptions,
   type GitExecResult,
+  type GitExecWithStdinOptions,
   type GitExecutableResolution,
   type GitExecutableSource,
   type GitRepoKind,
   type GitRepoProbe,
   type GitUnavailableReason
 } from './gitTypes'
+export {
+  type CreateWorktreeAgentSessionDto,
+  GitWorktreeError,
+  GitWorktreeService,
+  type GitWorktreeServiceDeps
+} from './GitWorktreeService'
+export {
+  type CopyWorktreeIncludesOptions,
+  copyWorktreeIncludes,
+  DEFAULT_INCLUDE_TIMEOUT_MS,
+  DEFAULT_MAX_INCLUDE_BYTES,
+  DEFAULT_MAX_INCLUDE_FILES,
+  WORKTREE_INCLUDE_FILENAME,
+  type WorktreeIncludeResult,
+  type WorktreeIncludeTruncatedReason
+} from './worktreeInclude'
+export {
+  buildRepoBucketName,
+  buildWorktreeDirectoryPath,
+  generateDefaultBranchName,
+  isPathStrictlyInside,
+  sanitizePathSlug
+} from './worktreePath'

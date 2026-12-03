@@ -53,7 +53,8 @@ export class AgentSessionArchiveBusyError extends Error {
   'AgentDelegationService',
   'AgentSessionRuntimeService',
   'AiStreamManager',
-  'ChannelManager'
+  'ChannelManager',
+  'GitWorktreeService'
 ])
 export class AgentLifecycleService extends BaseService {
   private readonly agentLocks = new KeyedMutex()
@@ -432,6 +433,7 @@ export class AgentLifecycleService extends BaseService {
         if (failedDrain) throw failedDrain.reason
 
         const workspaces = agentSessionService.listSystemWorkspaceSessions(expiredSessionIds)
+        const worktreeWorkspaceIds = agentSessionService.listWorktreeWorkspaceIdsForSessions(expiredSessionIds)
         const tokensBySession = agentSessionMessageService.listRuntimeResumeTokensBySession(expiredSessionIds)
         const purgedIds =
           expiredSessionIds.length === 0
@@ -448,6 +450,7 @@ export class AgentLifecycleService extends BaseService {
         const deferredWorkspacePaths = await this.removePurgedSystemWorkspaces(
           workspaces.filter(({ id }) => purgedIds.includes(id))
         )
+        await this.autoCleanPurgedWorktrees(worktreeWorkspaceIds)
         await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(purgedIds, tokensBySession))
         return { purgedIds, hasMore: sessionIds.length === limit, deferredWorkspacePaths }
       } finally {
@@ -466,6 +469,7 @@ export class AgentLifecycleService extends BaseService {
     const deleteSessions = async () => {
       await application.get('AgentDelegationService').cancelOwnedBy(ids)
       const workspaces = agentSessionService.listSystemWorkspaceSessions(ids)
+      const worktreeWorkspaceIds = permanent ? agentSessionService.listWorktreeWorkspaceIdsForSessions(ids) : []
       const tokensBySession = permanent
         ? agentSessionMessageService.listRuntimeResumeTokensBySession(ids)
         : new Map<string, Set<string>>()
@@ -483,6 +487,9 @@ export class AgentLifecycleService extends BaseService {
         await this.removePurgedSystemWorkspaces(
           workspaces.filter(({ path }) => result.purgedSystemWorkspacePaths.includes(path))
         )
+        if (permanent && targetState === 'trashed') {
+          await this.autoCleanPurgedWorktrees(worktreeWorkspaceIds)
+        }
         if (permanent) {
           await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(result.deletedIds, tokensBySession))
         }
@@ -731,6 +738,18 @@ export class AgentLifecycleService extends BaseService {
       }
     }
     return deferred
+  }
+
+  private async autoCleanPurgedWorktrees(workspaceIds: readonly string[]): Promise<void> {
+    if (workspaceIds.length === 0) return
+    const worktreeService = application.get('GitWorktreeService')
+    for (const workspaceId of workspaceIds) {
+      try {
+        await worktreeService.autoCleanIfCleanAndPushed(workspaceId)
+      } catch (error) {
+        logger.warn('Automatic worktree cleanup after trash purge failed', { workspaceId, error })
+      }
+    }
   }
 
   private async deleteAgentSessionsInternal(agentId: string): Promise<{ deletedIds: string[] }> {

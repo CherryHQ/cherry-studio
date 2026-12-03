@@ -75,6 +75,7 @@ import {
   FileEditService,
   FileObservationService
 } from '@main/services/file'
+import { GitWorktreeService } from '@main/services/git'
 import { HermesDashboardService } from '@main/services/HermesDashboardService'
 import { LocalAgentAuthService } from '@main/services/LocalAgentAuthService'
 import { LocalAgentWebUiService } from '@main/services/LocalAgentWebUiService'
@@ -178,6 +179,7 @@ export const services = {
   DirectoryTreeManager,
   FileObservationService,
   FileProcessingService,
+  GitWorktreeService,
   PowerService,
   RuntimeActivityService,
   RuntimeQuitConfirmationService,

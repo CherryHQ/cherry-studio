@@ -24,6 +24,21 @@ export const AgentSessionWorkspaceSourceSchema = z.discriminatedUnion('type', [
 ])
 export type AgentSessionWorkspaceSource = z.infer<typeof AgentSessionWorkspaceSourceSchema>
 
+export const WorktreeWorkspaceSourceSchema = z.strictObject({
+  type: z.literal('worktree'),
+  parentWorkspaceId: z.string().min(1),
+  branch: z.string().trim().min(1).optional(),
+  baseRef: z.string().trim().min(1).optional(),
+  operationId: z.string().min(1).optional()
+})
+export type WorktreeWorkspaceSource = z.infer<typeof WorktreeWorkspaceSourceSchema>
+
+export const CreateAgentSessionWorkspaceSourceSchema = z.discriminatedUnion('type', [
+  ...AgentSessionWorkspaceSourceSchema.options,
+  WorktreeWorkspaceSourceSchema
+])
+export type CreateAgentSessionWorkspaceSource = z.infer<typeof CreateAgentSessionWorkspaceSourceSchema>
+
 export const AgentWorkspaceEntitySchema = z.strictObject({
   id: z.string(),
   name: AgentWorkspaceNameSchema,

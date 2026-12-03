@@ -53,6 +53,8 @@ export interface BuildAgentPromptOptions {
   includeKnowledgeCitations?: boolean
   /** Context required only when a custom system.md replaces the runtime's native base. */
   customBaseContext?: string
+  /** Instructions injected when the session executes inside an isolated Git worktree copy. */
+  worktreeContext?: string
   /** Materialized effective language; when omitted the preference is read live. */
   effectiveLanguage?: string | null
   nativeBaseEnabled?: boolean
@@ -75,6 +77,7 @@ export async function buildAgentPrompt({
   toolCallHint,
   includeKnowledgeCitations = false,
   customBaseContext,
+  worktreeContext,
   effectiveLanguage,
   nativeBaseEnabled = true,
   modelName,
@@ -139,6 +142,7 @@ export async function buildAgentPrompt({
       ['bootstrap', 'guidance', parts.bootstrap],
       ['memories', 'guidance', parts.memories],
       ['cwd', 'live', base.kind === 'custom' ? customBaseContext : undefined],
+      ['worktree_context', 'live', worktreeContext],
       ['citations', 'guidance', referenceTool && buildCitationInstructions(referenceTool, includeKnowledgeCitations)],
       ['language', 'setting', getLanguageInstruction(agent, effectiveLanguage)]
     ] satisfies [string, AgentPromptBlockKind, string | undefined][]

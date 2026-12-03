@@ -14,7 +14,9 @@ import type { OrderEndpoints } from './_endpointHelpers'
 import {
   type AgentSessionWorkspaceSource,
   AgentSessionWorkspaceSourceSchema,
-  AgentWorkspaceEntitySchema
+  AgentWorkspaceEntitySchema,
+  AgentWorkspaceWorktreeEntitySchema,
+  CreateAgentSessionWorkspaceSourceSchema
 } from './agentWorkspaces'
 
 // ============================================================================
@@ -40,6 +42,7 @@ export const AgentSessionEntitySchema = z.strictObject({
   importMetadata: AgentSessionImportMetadataSchema.nullable().optional(),
   workspaceId: z.string(),
   workspace: AgentWorkspaceEntitySchema,
+  worktree: AgentWorkspaceWorktreeEntitySchema.optional(),
   /** Container-level OTel trace id — one trace tree per session. */
   traceId: TraceIdSchema.optional(),
   orderKey: z.string(),
@@ -58,7 +61,7 @@ export const CreateAgentSessionSchema = z.strictObject({
   name: SessionNameEntitySchema,
   description: z.string().optional(),
   model: UniqueModelIdSchema.nullable().optional(),
-  workspace: AgentSessionWorkspaceSourceSchema
+  workspace: CreateAgentSessionWorkspaceSourceSchema
 })
 export type CreateAgentSessionDto = z.infer<typeof CreateAgentSessionSchema>
 
