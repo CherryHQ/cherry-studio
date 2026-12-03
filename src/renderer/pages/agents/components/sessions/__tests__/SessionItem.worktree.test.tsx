@@ -122,6 +122,7 @@ describe('SessionItem worktree badge', () => {
           branch: 'cherry/feat-ui',
           baseRef: 'main',
           branchCreatedByCherry: true,
+          includeFiles: [],
           removedAt: null,
           createdAt: '2026-01-01T00:00:00.000Z',
           updatedAt: '2026-01-01T00:00:00.000Z'
@@ -148,6 +149,7 @@ describe('SessionItem worktree badge', () => {
           branch: 'cherry/removed',
           baseRef: 'main',
           branchCreatedByCherry: true,
+          includeFiles: [],
           removedAt: '2026-01-02T00:00:00.000Z',
           createdAt: '2026-01-01T00:00:00.000Z',
           updatedAt: '2026-01-02T00:00:00.000Z'
