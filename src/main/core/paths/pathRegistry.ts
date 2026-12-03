@@ -221,6 +221,9 @@ export function buildPathRegistry() {
     // DeepSeek Harness
     'feature.deepseek_harness.workspace': path.join(appUserDataData, 'DeepSeekHarness', 'Workspace'),
 
+    // Terminal launch scripts carry credentials, so they stay under the per-user profile, never the shared OS temp.
+    'feature.cli.launch': path.join(appUserDataRuntime, 'cli-launch'),
+
     // Code CLI session data. `root` is handed to the binary as `--gemini_dir`; the
     // CLI itself resolves its settings under the fixed `antigravity-cli/` subdir.
     'feature.cli.antigravity.root': path.join(appUserDataData, 'CodeCli', 'Antigravity'),

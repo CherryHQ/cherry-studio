@@ -56,9 +56,8 @@ import {
 const execAsync = promisify(require('child_process').exec)
 const execFileAsync = promisify(execFile)
 const logger = loggerService.withContext('CodeCliService')
-const LAUNCH_SCRIPT_NAME = /^launch_.+\.(?:sh|cmd|bat)$/
-// Outlives every live launch file (scripts and env files expire after 10 minutes, batch files after 60 seconds);
-// the temp root is shared with other Cherry instances, so younger files may still belong to a pending launch.
+const LAUNCH_SCRIPT_NAME = /^launch_.+\.(?:sh|cmd)$/
+// Outlives every live launch file (they expire after 10 minutes); younger files may still belong to a pending launch.
 const STALE_LAUNCH_SCRIPT_MS = 10 * 60_000
 
 const MACOS_APPLICATION_LOOKUP_SCRIPT = [
@@ -279,7 +278,7 @@ export class CodeCliService extends BaseService {
   }
 
   private createLaunchFile(extension: 'sh' | 'cmd', content: (file: string) => string): string {
-    const file = application.getPath('feature.cli.temp', `launch_${randomUUID()}.${extension}`)
+    const file = application.getPath('feature.cli.launch', `launch_${randomUUID()}.${extension}`)
     fs.writeFileSync(file, content(file), { mode: 0o600, flag: 'wx' })
     const timer = setTimeout(() => this.removeLaunchScript(file), 10 * 60_000)
     timer.unref()
@@ -288,7 +287,7 @@ export class CodeCliService extends BaseService {
   }
 
   private async removeStaleLaunchScripts(): Promise<void> {
-    const dir = application.getPath('feature.cli.temp')
+    const dir = application.getPath('feature.cli.launch')
     const cutoff = Date.now() - STALE_LAUNCH_SCRIPT_MS
     try {
       for (const name of await fs.promises.readdir(dir)) {

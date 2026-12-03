@@ -48,9 +48,10 @@ vi.mock('@application', async () => {
     HermesDashboardService: hermesDashboardMock
   }
   const mock = mockApplicationFactory(services)
-  mock.application.getPath.mockImplementation((_key, filename) =>
-    filename ? path.join('/mock/binary-data', filename) : '/mock/binary-data'
-  )
+  mock.application.getPath.mockImplementation((key, filename) => {
+    const dir = key === 'feature.cli.launch' ? '/mock/userData/cli-launch' : '/mock/binary-data'
+    return filename ? path.join(dir, filename) : dir
+  })
   return mock
 })
 
@@ -239,9 +240,9 @@ describe('CodeCliService', () => {
     const fs = (await import('node:fs')).default
     const now = Date.now()
     const ages: Record<string, number> = {
-      'launch_claude-code_1700000000000.bat': 11 * 60_000,
       'launch_0b6c8f1e-1d7a-4c55-9a3e-5d2f1c7b8e90.sh': 11 * 60_000,
       'launch_5f1e2d3c-4b5a-4968-8776-655443322110.sh': 60_000,
+      'launch_7c2b9a40-3e1f-4d8a-b6c5-0a9e8d7f6b21.cmd': 11 * 60_000,
       'unrelated.sh': 60 * 60_000
     }
     vi.mocked(fs.promises.readdir).mockResolvedValueOnce(Object.keys(ages) as never)
@@ -255,9 +256,12 @@ describe('CodeCliService', () => {
     expect(
       vi
         .mocked(fs.promises.rm)
-        .mock.calls.map(([file]) => path.basename(String(file)))
+        .mock.calls.map(([file]) => String(file))
         .sort()
-    ).toEqual(['launch_0b6c8f1e-1d7a-4c55-9a3e-5d2f1c7b8e90.sh', 'launch_claude-code_1700000000000.bat'])
+    ).toEqual([
+      path.join('/mock/userData/cli-launch', 'launch_0b6c8f1e-1d7a-4c55-9a3e-5d2f1c7b8e90.sh'),
+      path.join('/mock/userData/cli-launch', 'launch_7c2b9a40-3e1f-4d8a-b6c5-0a9e8d7f6b21.cmd')
+    ])
   })
 
   it('should clean up timers on stop', async () => {
@@ -1536,6 +1540,7 @@ describe('CodeCliService', () => {
 
       expect(result.success).toBe(true)
       const [scriptPath, script] = vi.mocked(fs.writeFileSync).mock.calls.at(-1)!
+      expect(path.dirname(String(scriptPath))).toBe(path.join('/mock/userData/cli-launch'))
       expect(String(script)).toContain("GEMINI_API_KEY='antigravity-secret'")
       const argv = (vi.mocked(spawn).mock.calls.at(-1)![1] as string[]).join(' ')
       expect(argv).not.toContain('antigravity-secret')
