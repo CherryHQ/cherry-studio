@@ -8,6 +8,7 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { preparePiBranch, reservePiBranchTx } from '@main/ai/runtime/pi/piContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -144,7 +145,10 @@ describe('durable delivery native branch admission', () => {
       parentId: root,
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'A history' }] } }
     })
-    application.get('DbService').withWriteTx((tx) => reservePiBranchTx(tx, 'target', a.id, 'native-A'))
+    application.get('DbService').withWriteTx((tx) => {
+      const ctxA = reservePiBranchTx(tx, 'target', a.id, 'native-A')
+      agentSessionContextService.activateContextTx(tx, ctxA.id, 'native-A', { supersedeSession: false })
+    })
     await runtime['ensureSessionConnection']('target')
     expect(runtime.getExecutionHead('target')).toBe(a.id)
     const b = messages.saveMessage({
@@ -152,7 +156,10 @@ describe('durable delivery native branch admission', () => {
       parentId: root,
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'B history' }] } }
     })
-    application.get('DbService').withWriteTx((tx) => reservePiBranchTx(tx, 'target', b.id, 'native-B'))
+    application.get('DbService').withWriteTx((tx) => {
+      const ctxB = reservePiBranchTx(tx, 'target', b.id, 'native-B')
+      agentSessionContextService.activateContextTx(tx, ctxB.id, 'native-B', { supersedeSession: false })
+    })
     messages.selectBranch('target', b.id)
     const delivery = messages.acceptSessionDelivery({
       senderAgentId: 'agent',

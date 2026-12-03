@@ -704,6 +704,100 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     ).toBeNull()
   })
 
+  it('defers append context_id so a rebuilt Pi Durable context owns the first post-rebuild checkpoint and fork', () => {
+    const modelId: UniqueModelId = 'openai::gpt-4o'
+    const sessionId = 's-rebuild-dispatch'
+    const messageContextId = (messageId: string) =>
+      dbh.db
+        .select({ contextId: agentSessionMessageTable.contextId })
+        .from(agentSessionMessageTable)
+        .where(eq(agentSessionMessageTable.id, messageId))
+        .get()?.contextId
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: sessionId, agentId: 'ag-dur', workspaceId: 'ws-1', name: 'Rebuild Dispatch', orderKey: 'a0' })
+      .run()
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
+    const u1 = messages.saveMessage({
+      sessionId,
+      parentId: rootId,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'durable turn 1' }] } }
+    })
+    const h1 = contexts.bindContext(prepareDurableBranch(sessionId, rootId).id, '1')
+    contexts.activateContextTx(dbh.db, h1.id, '1')
+    application.get('DbService').withWriteTx((tx) => messages.bindInputContextTx(tx, sessionId, u1.id, h1.id))
+    const a1 = messages.saveMessage({
+      sessionId,
+      parentId: u1.id,
+      contextId: h1.id,
+      runtimeAnchor: {
+        checkpoint: { runtime: 'pi-durable', backendId: h1.durableStoreId!, conversationId: '1', entryId: '1' }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'durable reply 1' }] } }
+    })
+
+    const dispatched = application.get('DbService').withWriteTx((tx) =>
+      agentChatContextProvider.persistDispatchTx(tx, {
+        sessionId,
+        topicId: `agent-session:${sessionId}`,
+        agentId: 'ag-dur',
+        parentMessageId: a1.id,
+        agentUpdatedAt: '1',
+        agentType: 'pi-durable',
+        agentName: 'Durable Agent',
+        agentDefaultModel: modelId,
+        uniqueModelId: modelId,
+        reasoningEffort: 'default',
+        serviceTier: 'standard',
+        headless: false,
+        messageSnapshot: { id: 'ag-dur', name: 'Durable Agent', emoji: '🤖' },
+        userMessageId: uuidv7(),
+        userMessageParts: [{ type: 'text', text: 'durable turn 2 after missing store' }],
+        shouldAutoNameInitialTurn: false
+      })
+    )
+    expect(messageContextId(dispatched.userMessage.id)).toBeNull()
+    expect(messageContextId(dispatched.assistantMessageId)).toBeNull()
+
+    const h2 = contexts.bindContext(prepareDurableBranch(sessionId, dispatched.assistantMessageId, h1.id).id, '1')
+    prepareNativeSubmission(sessionId, dispatched.userMessage.id, h2.id)
+    const projection = new RootMessageProjection(h2.id, { lastPos: 0 })
+    new AgentSessionMessageBackend({
+      sessionId,
+      assistantMessageId: dispatched.assistantMessageId,
+      modelId,
+      runtimeResumeToken: () => '1',
+      contextId: () => h2.id,
+      forkAnchor: () => ({
+        checkpoint: { runtime: 'pi-durable', backendId: h2.durableStoreId!, conversationId: '1', entryId: '2' }
+      }),
+      projection: () => projection.checkpoint(new Set())
+    }).persistAssistant({
+      finalMessage: {
+        id: dispatched.assistantMessageId,
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'rebuilt durable reply 2' }]
+      },
+      status: 'success'
+    })
+    contexts.confirmNativeAdmission(h2.id)
+
+    expect(contexts.context(h1.id).status).toBe('reclaimable')
+    expect(contexts.context(h2.id).status).toBe('active')
+    expect(messageContextId(dispatched.userMessage.id)).toBe(h2.id)
+    expect(messageContextId(dispatched.assistantMessageId)).toBe(h2.id)
+    const checkpoints = dbh.db
+      .select()
+      .from(agentSessionContextCheckpointTable)
+      .where(eq(agentSessionContextCheckpointTable.messageId, dispatched.assistantMessageId))
+      .all()
+    expect(checkpoints).toHaveLength(1)
+    expect(checkpoints[0]?.contextId).toBe(h2.id)
+    expect(
+      readHistoryActions(sessionId, [dispatched.assistantMessageId]).get(dispatched.assistantMessageId)?.fork
+    ).toBeNull()
+  })
+
   it('protects Claude parent transcripts while any subagent child context remains claimed', async () => {
     const sessionId = 's-subagent-gc'
     dbh.db

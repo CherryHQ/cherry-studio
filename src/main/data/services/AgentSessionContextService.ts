@@ -251,8 +251,7 @@ class AgentSessionContextService {
       .returning()
       .get()
 
-    const shouldSupersede =
-      options.supersedeSession ?? (row.parentContextId === null && row.handoffStatus === 'pending')
+    const shouldSupersede = options.supersedeSession ?? row.parentContextId === null
     if (!shouldSupersede) return { activated, superseded: [] }
 
     const candidates = tx
@@ -954,7 +953,7 @@ class AgentSessionContextService {
         return { activated: row, superseded: [] }
       }
       return this.activateContextTx(tx, row.id, row.nativeThreadId, {
-        supersedeSession: row.parentContextId === null && row.handoffStatus === 'pending'
+        supersedeSession: row.parentContextId === null
       })
     })
     if (result?.superseded.length) this.notifyReclaimable(result.superseded)

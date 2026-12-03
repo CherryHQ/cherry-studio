@@ -824,6 +824,18 @@ describe('desktop Pi Durable connection', () => {
     const fork = await new AgentSessionForkOperations().fork(input.sessionId, final.id)
     expect(messages.listSessionMessages(fork).items).toHaveLength(4)
     expect(script.calls).toHaveLength(calls)
+    const forkedShared = messages
+      .listSessionMessages(fork)
+      .items.filter((row) => row.role === 'assistant')
+      .at(-1)!
+    const grandchild = await new AgentSessionForkOperations().fork(fork, forkedShared.id)
+    expect(messages.listSessionMessages(grandchild).items).toHaveLength(2)
+    expect(prepareDurableBranch(grandchild)).toMatchObject({
+      durableStoreId: original.durableStoreId,
+      nativeThreadId: expect.any(String)
+    })
+    expect(prepareDurableBranch(grandchild).nativeThreadId).not.toBe(prepareDurableBranch(fork).nativeThreadId)
+    expect(script.calls).toHaveLength(calls)
     await second.connection.close()
     expect(() => messages.getSessionMessage(input.sessionId, old.id)).toThrow()
     expect(() => messages.getSessionMessage(input.sessionId, edited.id)).toThrow()

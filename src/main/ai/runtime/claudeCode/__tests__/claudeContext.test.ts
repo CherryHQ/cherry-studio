@@ -106,3 +106,20 @@ it('reuses the original configDir after replacing the first reply', () => {
     handoffCutoffMessageId: edited.id
   })
 })
+
+it('supersedes an incompatible active Claude configDir context even on an empty segment', () => {
+  const original = contexts.bindContext(prepareClaudeBranch(sessionId, '/test/claude', 'cc-original').id, 'cc-original')
+  contexts.activateContextTx(dbh.db, original.id, 'cc-original')
+  expect(contexts.context(original.id)).toMatchObject({ status: 'active', handoffStatus: 'none' })
+  expect(contexts.isNativeThreadClaimed('claude-code', 'cc-original')).toBe(true)
+
+  const switched = prepareClaudeBranch(sessionId, '/test/another-config')
+  expect(switched.id).not.toBe(original.id)
+  expect(switched.handoffStatus).toBe('none')
+
+  const settled = contexts.confirmNativeAdmission(switched.id)
+  expect(settled?.activated).toMatchObject({ id: switched.id, status: 'active' })
+  expect(settled?.superseded.map((row) => row.id)).toContain(original.id)
+  expect(contexts.context(original.id).status).toBe('reclaimable')
+  expect(contexts.isNativeThreadClaimed('claude-code', 'cc-original')).toBe(false)
+})

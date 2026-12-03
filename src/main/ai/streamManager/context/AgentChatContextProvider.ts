@@ -11,7 +11,6 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
-import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import {
   AgentSessionDeliveryRoutingError,
@@ -21,7 +20,6 @@ import {
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
-import { isLiveRuntimeKind } from '@main/ai/agentSession/threadOwnership'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
 import { reservePiBranchTx } from '@main/ai/runtime/pi/piContext'
@@ -273,28 +271,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
   ): PersistedAgentDispatch {
     if (intent === 'append') this.assertAppendable(validated, tx)
     const assistantMessageId = uuidv7()
-    let resolvedContextId = contextId
-    if (!resolvedContextId && intent === 'append' && typeof (tx as { all?: unknown }).all === 'function') {
-      const resolvedBranch = agentSessionContextService.resolveBranchContextTx(
-        tx,
-        validated.sessionId,
-        validated.parentMessageId,
-        isLiveRuntimeKind(validated.agentType) ? validated.agentType : undefined
-      ).branchContext
-      if (
-        resolvedBranch?.row.status === 'active' &&
-        resolvedBranch.row.runtimeKind === validated.agentType &&
-        (validated.agentType !== 'local' || resolvedBranch.row.localProviderId === validated.localProviderId)
-      ) {
-        resolvedContextId = resolvedBranch.row.id
-      }
-    }
     const savedMessages = agentSessionMessageService.saveMessagesTx(
       tx,
       {
         sessionId: validated.sessionId,
         parentId: validated.parentMessageId,
-        ...(resolvedContextId ? { contextId: resolvedContextId } : {}),
+        ...(contextId ? { contextId } : {}),
         messages: [
           {
             id: validated.userMessageId,

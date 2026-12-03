@@ -566,7 +566,12 @@ function remapNativeHistory(rows: ForkMessage[], prepared: PreparedContext[]): v
         checkpoint
       })
     }
-    if (row.contextId) row.contextId = contextIds.get(row.contextId) ?? null
+    const sourceContextId = row.checkpointContextId ?? row.contextId
+    if (sourceContextId) {
+      const remapped = contextIds.get(sourceContextId) ?? null
+      row.contextId = remapped
+      if (row.checkpointContextId) row.checkpointContextId = remapped ?? undefined
+    }
   }
 }
 
