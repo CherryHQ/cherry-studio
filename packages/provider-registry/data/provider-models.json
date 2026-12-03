@@ -8878,6 +8878,55 @@
       }
     },
     {
+      "modelId": "qwen4-max",
+      "providerId": "dashscope",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["none", "low", "high", "xhigh"]
+              }
+            ],
+            "defaultEffort": "high",
+            "supportedEfforts": ["none", "low", "high", "xhigh"]
+          },
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "enable_thinking",
+                  "value": {
+                    "source": "literal",
+                    "value": true
+                  }
+                },
+                {
+                  "target": "reasoningEffort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            },
+            "off": {
+              "operations": [
+                {
+                  "target": "enable_thinking",
+                  "value": {
+                    "source": "literal",
+                    "value": false
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
       "modelId": "qwq-plus",
       "providerId": "dashscope"
     },
@@ -12628,6 +12677,25 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 6
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
+      "apiModelId": "accounts/fireworks/models/qwen4-max",
+      "modelId": "qwen4-max",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 4.5
         }
       },
       "providerId": "fireworks"
@@ -17156,6 +17224,29 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 1.6
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
+      "apiModelId": "alibaba/qwen4-max",
+      "modelId": "qwen4-max",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 1.875
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 4.5
         }
       },
       "providerId": "gateway"
@@ -24868,6 +24959,30 @@
           }
         }
       }
+    },
+    {
+      "apiModelId": "qwen4-max",
+      "endpointTypes": ["anthropic-messages"],
+      "modelId": "qwen4-max",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 1.875
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 4.5
+        }
+      },
+      "providerId": "opencode"
     },
     {
       "apiModelId": "aion-labs/aion-2.0",
@@ -35788,6 +35903,48 @@
       "providerId": "openrouter"
     },
     {
+      "apiModelId": "qwen/qwen4-max",
+      "modelId": "qwen4-max",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.07125
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 1.78125
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.425
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 4.275
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["xhigh", "high", "low", "none"]
+              },
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "defaultEffort": "high",
+            "supportedEfforts": ["xhigh", "high", "low", "none"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "recraft/recraft-v3",
       "capabilities": {
         "add": ["image-generation"]
@@ -41440,6 +41597,55 @@
       }
     },
     {
+      "modelId": "qwen4-max",
+      "providerId": "qwencloud",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["none", "low", "high", "xhigh"]
+              }
+            ],
+            "defaultEffort": "high",
+            "supportedEfforts": ["none", "low", "high", "xhigh"]
+          },
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "enable_thinking",
+                  "value": {
+                    "source": "literal",
+                    "value": true
+                  }
+                },
+                {
+                  "target": "reasoningEffort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            },
+            "off": {
+              "operations": [
+                {
+                  "target": "enable_thinking",
+                  "value": {
+                    "source": "literal",
+                    "value": false
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
       "modelId": "qwq-plus",
       "providerId": "qwencloud"
     },
@@ -46426,5 +46632,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "6ccad83ba9155937"
+  "version": "e1a45152d4aaa548"
 }
