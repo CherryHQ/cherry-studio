@@ -124,6 +124,7 @@ import {
   hasUnsyncedComposerAttachments
 } from './shared/composerQueuedPayload'
 import { useComposerQuoteInsertion } from './shared/composerQuote'
+import { composerKnowledgeBaseTokenId } from './shared/composerTokens'
 import { type ComposerToolbarCustomTool, ComposerToolbarShortcuts } from './shared/ComposerToolbarShortcuts'
 import { useComposerFileCapabilities } from './shared/useComposerFileCapabilities'
 import { useComposerKnowledgeBaseScope } from './shared/useComposerKnowledgeBaseScope'
@@ -388,23 +389,35 @@ interface ChatComposerInnerProps extends Omit<ChatComposerProps, 'scopeKey'>, Ch
  * apart from "the user edited". Token offsets and a quote's restored text suffix are editor
  * normalization, so they are left out.
  */
-const toRestoredDraftSnapshot = (draft: {
-  text: string
-  tokens: ReadonlyArray<{ payload?: unknown }>
-  files: unknown
-  mentionedModelIds: ReadonlyArray<string>
-  modelMultiSelectMode: boolean
-}): string =>
+const toRestoredDraftSnapshot = (
+  draft: {
+    text: string
+    tokens: ReadonlyArray<{ id?: string; kind?: string; payload?: unknown }>
+    files: unknown
+    mentionedModelIds: ReadonlyArray<string>
+    modelMultiSelectMode: boolean
+  },
+  availableKnowledgeTokenIds?: ReadonlySet<string>
+): string =>
   JSON.stringify({
     text: draft.text,
-    tokens: draft.tokens.map((token) => {
-      const { payload, ...rest } = { ...(token as Record<string, unknown>) }
-      delete rest.textOffset
-      if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return { ...rest, payload }
-      const payloadRest = { ...(payload as Record<string, unknown>) }
-      delete payloadRest.restoredTextSuffix
-      return { ...rest, payload: payloadRest }
-    }),
+    // The editor drops a knowledge chip whose base is no longer available. That removal is
+    // reconciliation, not a user edit, so such chips are left out when availability is known.
+    tokens: draft.tokens
+      .filter(
+        (token) =>
+          !availableKnowledgeTokenIds ||
+          token.kind !== 'knowledge' ||
+          (token.id !== undefined && availableKnowledgeTokenIds.has(token.id))
+      )
+      .map((token) => {
+        const { payload, ...rest } = { ...(token as Record<string, unknown>) }
+        delete rest.textOffset
+        if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return { ...rest, payload }
+        const payloadRest = { ...(payload as Record<string, unknown>) }
+        delete payloadRest.restoredTextSuffix
+        return { ...rest, payload: payloadRest }
+      }),
     files: draft.files,
     mentionedModelIds: [...draft.mentionedModelIds],
     modelMultiSelectMode: draft.modelMultiSelectMode
@@ -1025,7 +1038,15 @@ const ChatComposerInner = ({
   // `snapshot` is the restored cache content in comparable form. The first persistence run
   // after the restore adopts the editor's settled representation as the baseline only when it
   // still matches that snapshot; anything else is the user's first edit and must be saved.
-  const restoredDraftRef = useRef<{ scopeKey: string; serialized: string | null; snapshot: string } | null>(null)
+  const restoredDraftRef = useRef<{
+    scopeKey: string
+    serialized: string | null
+    draft: Parameters<typeof toRestoredDraftSnapshot>[0]
+  } | null>(null)
+  const availableKnowledgeTokenIdsRef = useRef<ReadonlySet<string>>(new Set())
+  useEffect(() => {
+    availableKnowledgeTokenIdsRef.current = new Set(selectableKnowledgeBases.map(composerKnowledgeBaseTokenId))
+  }, [selectableKnowledgeBases])
   useEffect(() => {
     if (activeDraftScopeKeyRef.current !== draftCacheScopeKey) return
     if (isInputHistoryActive || !isKnowledgeBaseDraftHydrated || !isMentionedModelDraftHydrated) return
@@ -1055,7 +1076,11 @@ const ChatComposerInner = ({
         // baseline, but only if it is the restored content. Restoration alone must never take
         // the ordinary edit-write path, yet a first edit that lands before this run (for
         // example after a knowledge-base chip finishes hydrating) is not a baseline.
-        if (toRestoredDraftSnapshot(payload) === restored.snapshot) {
+        const availableKnowledgeTokenIds = availableKnowledgeTokenIdsRef.current
+        if (
+          toRestoredDraftSnapshot(payload, availableKnowledgeTokenIds) ===
+          toRestoredDraftSnapshot(restored.draft, availableKnowledgeTokenIds)
+        ) {
           restored.serialized = serialized
           return
         }
@@ -1145,7 +1170,7 @@ const ChatComposerInner = ({
     restoredDraftRef.current = {
       scopeKey: nextScopeKey,
       serialized: null,
-      snapshot: toRestoredDraftSnapshot(nextDraft)
+      draft: nextDraft
     }
     resetKnowledgeBaseDraftScope(nextDraft.knowledgeBaseIds)
     mentionedModelDraftRef.current = {

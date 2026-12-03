@@ -6451,6 +6451,54 @@ describe('ChatComposer', () => {
     localStorage.removeItem('chat.composer_draft.topic-2.revision')
   })
 
+  it('does not treat the editor dropping an unavailable knowledge chip as an edit over a newer shared draft', async () => {
+    mocks.knowledgeBases = []
+    const chip = { id: 'knowledge:gone-base', kind: 'knowledge', label: 'Gone base', index: 0, textOffset: 0 }
+    const staleMemory = {
+      text: 'stale window text',
+      tokens: [chip],
+      files: [],
+      knowledgeBaseIds: ['gone-base'],
+      mentionedModelIds: [],
+      modelMultiSelectMode: false
+    }
+    const drafts = new Map<string, unknown>([['chat.composer_draft.topic-2', staleMemory]])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+    localStorage.setItem(
+      'chat.composer_draft.topic-2',
+      JSON.stringify({
+        expiresAt: Date.now() + 60_000,
+        value: { ...staleMemory, text: 'newer shared draft', tokens: [] }
+      })
+    )
+    localStorage.setItem('chat.composer_draft.topic-2.revision', 'foreign-revision')
+    const newerMirror = localStorage.getItem('chat.composer_draft.topic-2')
+
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('stale window text'))
+
+    // The editor removes the chip of the deleted base without any user input.
+    mocks.getDraft.mockReturnValue({ text: 'stale window text', tokens: [] })
+    act(() => {
+      mocks.surfaceProps?.onTokensChange([])
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(localStorage.getItem('chat.composer_draft.topic-2')).toBe(newerMirror)
+
+    localStorage.removeItem('chat.composer_draft.topic-2')
+    localStorage.removeItem('chat.composer_draft.topic-2.revision')
+  })
+
   it('clears an active message edit across A -> B -> A topic switches so returning to A sends a new turn', async () => {
     const drafts = new Map<string, unknown>([
       [
