@@ -1,4 +1,4 @@
-import type { RightPanePublicWidthPreset } from '@cherrystudio/protocol/right-panel'
+import type { RightPanePublicWidthPreset } from '@cherrystudio/protocol/ui/right-panel'
 
 export const CHAT_SHELL_PANE_WIDTH = 'var(--assistants-width)'
 export const CHAT_CENTER_MIN_USABLE_WIDTH = 360

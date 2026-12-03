@@ -116,8 +116,14 @@
                 "message": "Core main code must not import concrete plugins directly. Register built-ins only in src/main/services/plugins/registerBuiltinPlugins.ts."
               },
               {
-                "group": ["@cherrystudio/plugin-sdk/src/**", "@cherrystudio/plugin-sdk/dist/**"],
-                "message": "Import plugin contracts only through @cherrystudio/plugin-sdk public exports."
+                "group": [
+                  "@cherrystudio/plugin-sdk/src/**",
+                  "@cherrystudio/plugin-sdk/dist/**",
+                  "@cherrystudio/protocol/src/**",
+                  "@cherrystudio/protocol/dist/**",
+                  "@cherrystudio/protocol/ui/**"
+                ],
+                "message": "Main process must import only public non-UI contracts from @cherrystudio/plugin-sdk or @cherrystudio/protocol/domain/*."
               },
               {
                 "regex": "^(?:(?:\\.\\./){2,})?plugins/",
@@ -406,9 +412,11 @@
                   "@cherrystudio/ui/**",
                   "@pierre/diffs",
                   "@pierre/diffs/**",
-                  "@cherrystudio/plugin-sdk/ui"
+                  "@cherrystudio/plugin-sdk/ui",
+                  "@cherrystudio/plugin-sdk/ui/**",
+                  "@cherrystudio/protocol/ui/**"
                 ],
-                "message": "Server plugin code must not import React, UI, or diff renderer packages."
+                "message": "Server plugin code must not import React, UI, diff renderer, or UI protocol packages."
               }
             ]
           }
