@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { evaluateTaskGuard } from '../taskGuard'
 
@@ -105,6 +105,28 @@ describe('evaluateTaskGuard command guard on a POSIX host', () => {
       controller.abort(new Error('late cancel'))
       await new Promise((resolve) => setTimeout(resolve, 6_000)) // past the 5s SIGKILL grace
       expect(findOwnedShell()).toBe(false)
+    }
+  )
+  it.skipIf(process.platform === 'win32')(
+    'settles a cancellation only after the owned group is stopped, even when the command ignores TERM',
+    { tags: ['native/macos'], timeout: 15_000 },
+    async () => {
+      const pidFile = join(dir, 'pid')
+      const script = `process.on('SIGTERM',()=>{});require('fs').writeFileSync(${JSON.stringify(pidFile)},String(process.pid));setTimeout(()=>{},60000)`
+      const controller = new AbortController()
+      const reason = new Error('quit')
+      const promise = evaluateTaskGuard(
+        { type: 'command', command: `"${process.execPath}" -e "${script.replace(/"/g, '\\"')}"` },
+        { lastRunStartedAt: null, signal: controller.signal }
+      )
+      await vi.waitFor(async () => expect(Number(await readFile(pidFile, 'utf8'))).toBeGreaterThan(0), {
+        timeout: 5000
+      })
+      const pid = Number(await readFile(pidFile, 'utf8'))
+      controller.abort(reason)
+      await expect(promise).rejects.toBe(reason)
+      // The rejection is the quit path's signal that the command is gone.
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 3000 })
     }
   )
   it.skipIf(process.platform === 'win32')(
