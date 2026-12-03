@@ -15,12 +15,10 @@ sources:
   - src/shared/ai/agentHeartbeat.ts
   - src/main/ai/runtime/types.ts
   - src/main/ai/runtime/claudeCode
-  - src/main/ai/runtime/pi
   - src/main/ai/runtime/piDurable
   - src/main/ai/agentSession/durableNativeContext.ts
   - src/shared/ai/piBuiltinTools.ts
   - packages/agent-behavior/src
-  - packages/agent-runtime-pi/src
   - packages/agent-runtime-pi-durable/src
   - src/main/ai/agents/prompt
   - src/main/ai/toolApproval/userDataSqliteGuard.ts
@@ -42,7 +40,7 @@ The boundary is:
 - `AgentSessionRuntimeService` owns Cherry's UI/session lifecycle.
 - `AgentSessionRuntimeDriver` owns the concrete agent-session runtime lifecycle.
 
-The built-in drivers are Claude Code, Pi and Pi Durable. Their
+The built-in drivers are Claude Code and Pi Durable. Their
 query/session transports, tool surfaces, approval gates, and resume formats are
 driver internals behind the same host contract.
 
@@ -1155,9 +1153,7 @@ current conversation history, including after reopening; it cannot select an
 arbitrary session file. Recall is allowed as a metadata tool, unless explicitly
 disabled. Disabling recall does not disable compaction.
 
-The previous pi-vcc dependency, patch, ESM bundle and configuration override are
-removed. There is no `/pi-vcc` command or separate compaction toggle. Tests in
-`PiRuntimeConnection.native.test.ts` cover instruction forwarding and product input
+Pi Durable's `PiDurableRuntimeConnection.native.test.ts` covers instruction forwarding and product input
 boundaries, while the package behavior tests cover summary failures and
 reopening native compaction history. Electron acceptance is checked separately.
 
@@ -1237,16 +1233,12 @@ windows release their subscriptions. Archive reconciliation preserves product ID
 and orders evidenced rows by committed native history followed by live content, correcting saved
 parent links when necessary; rows outside current native/live coverage remain retained in place.
 
-`PiRuntimeConnection` remains responsible for product branch bindings, input
-persistence, product message views and configuration reconciliation. It can retire after
-`AgentSessionRuntimeService` consumes the common Runtime directly; enabling
-shared behavior does not by itself replace those responsibilities. A reopened root
-restores identity-checked child files without starting execution. Saved output remains
+A reopened root restores durable child state without starting execution. Saved output remains
 readable when native access cannot be restored. A child's native initialization failure is isolated
 from the parent and healthy siblings and leaves completed task results unchanged. Successful root
 opening clears startup failure state while keeping diagnostics in the log. Child input goes through that owner;
 its archive cannot open as an independent writable root. Public projection code consumes
-`ThreadHandle`; Pi history reads and input dispatch stay in the Pi connection.
+`ThreadHandle`; durable history reads and input dispatch stay in the Pi Durable connection.
 
 ### Pi Durable behavior host
 
@@ -1612,7 +1604,7 @@ Focused tests:
 - `src/main/ai/runtime/claudeCode/__tests__/ClaudeRuntimeState.test.ts`
 - `src/main/ai/runtime/claudeCode/__tests__/transcriptReplay.test.ts`
 - `src/main/ai/runtime/claudeCode/__tests__/ClaudeCodeWarmQueryManager.test.ts`
-- `src/main/ai/runtime/pi/PiRuntimeConnection.native.test.ts`
+- `src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.native.test.ts`
 
 Cross-Session delivery acceptance tests additionally pin these crash and security boundaries:
 

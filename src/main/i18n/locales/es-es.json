@@ -50,7 +50,6 @@
   "agent.session.claude.runtime_unavailable": "Claude Agent aún no está listo. Espera a que termine la descarga o vuelve a intentarlo.",
   "agent.session.fork.execution_not_inherited": "La ejecución no se heredó en esta bifurcación de la sesión.",
   "agent.session.new": "Nueva tarea",
-  "agent.session.pi.legacy_tool_policy_unresolved": "No se pudieron asignar algunas herramientas desactivadas del entorno anterior. Reconfigure el acceso a las herramientas de este agente antes de ejecutarlo.",
   "agent.session.run_status.busy": "La sesión del Agent está ocupada. Inténtalo de nuevo en breve.",
   "agent.session.run_status.unavailable": "La sesión del Agent ya no está disponible.",
   "agent.session.workspace_status.inaccessible": "La ruta del espacio de trabajo no es accesible: {{path}}",

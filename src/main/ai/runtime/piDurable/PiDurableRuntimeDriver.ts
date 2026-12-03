@@ -20,12 +20,12 @@ import { SequencerByKey } from '@shared/utils/async'
 
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import { AgentSessionForkError, type RuntimeForkInput } from '../fork'
-import { piCommandCapabilities } from '../pi/piCommandCatalog'
 import { type AgentRuntimeConnectInput, type AgentSessionRuntimeDriver, unavailableNativeContext } from '../types'
 import { DurableBackend, type DurableRoot } from './DurableBackend'
 import { prepareDurableBranch } from './durableContext'
 import { forkDurable } from './durableFork'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
+import { piCommandCapabilities } from './piCommandCatalog'
 import { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { recoverDurableFollowups } from './recoverDurableReplies'
 

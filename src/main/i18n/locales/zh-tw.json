@@ -50,7 +50,6 @@
   "agent.session.claude.runtime_unavailable": "Claude Agent 尚未就緒，請等待下載完成或重試。",
   "agent.session.fork.execution_not_inherited": "此分叉工作階段未繼承原本的執行狀態。",
   "agent.session.new": "新任務",
-  "agent.session.pi.legacy_tool_policy_unresolved": "無法對應舊執行環境的部分停用工具。請重新設定此智能體的工具存取權限後再執行。",
   "agent.session.run_status.busy": "智能體工作階段忙碌中，請稍後再試。",
   "agent.session.run_status.unavailable": "智能體工作階段已無法使用。",
   "agent.session.workspace_status.inaccessible": "工作區路徑無法存取：{{path}}",

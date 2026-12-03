@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import {
+  type Api,
   type AssistantMessage,
   calculateCost,
   createAssistantMessageEventStream,
@@ -10,19 +11,21 @@ import {
   getCurrentSystemPrompt,
   getCurrentTools,
   InMemoryCredentialStore,
+  type JsonObject,
   type Message,
+  type Model,
   type SimpleStreamOptions,
   type StreamFunction,
   type Tool,
+  type ToolCall,
   type TranscriptContext
 } from '@earendil-works/pi-ai'
-import { type AgentSession, ModelRuntime, type SessionEntry, SessionManager } from '@earendil-works/pi-coding-agent'
+import { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import { onTestFinished } from 'vitest'
 
 import { createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 
-import { type AgentRuntimeEvent } from '../src'
-import { type AgentRuntimeModel, type AgentRuntimeSessionOptions, createAgentRuntimeSession } from '../src/session'
+export type AgentRuntimeModel = Model<Api>
 
 export type ModelCall = TranscriptContext &
   SimpleStreamOptions & { model: AgentRuntimeModel; tools: Tool[]; systemPrompt: string }
@@ -40,6 +43,11 @@ export const MODEL: AgentRuntimeModel = {
   maxTokens: 4_096,
   cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0 }
 }
+
+export const messageText = (message: Message) =>
+  typeof message.content === 'string'
+    ? message.content
+    : message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
 
 export function assistantReply(
   content: string | AssistantMessage['content'],
@@ -113,12 +121,13 @@ export function respondingModel(
           stream.push({ type: 'error', reason: message.stopReason, error: message })
         else if (message.stopReason !== 'pending') stream.push({ type: 'done', reason: message.stopReason, message })
       } catch (error) {
+        const stopReason = options?.signal?.aborted ? ('aborted' as const) : ('error' as const)
         message = {
           ...partial,
-          stopReason: options?.signal?.aborted ? 'aborted' : 'error',
+          stopReason,
           errorMessage: String(error)
         }
-        stream.push({ type: 'error', reason: message.stopReason === 'aborted' ? 'aborted' : 'error', error: message })
+        stream.push({ type: 'error', reason: stopReason, error: message })
       } finally {
         options?.signal?.removeEventListener('abort', abort)
         stream.end(message)
@@ -167,61 +176,6 @@ export function tempDir(label: string): string {
   return dir
 }
 
-type Defaulted = 'cwd' | 'agentDir' | 'model' | 'modelRuntime' | 'systemPrompt'
-export type TestSessionOptions = Omit<AgentRuntimeSessionOptions, Defaulted | 'onEvent'> &
-  Partial<Pick<AgentRuntimeSessionOptions, 'cwd' | 'agentDir' | 'systemPrompt'>> & {
-    onEvent?: (event: AgentRuntimeEvent, manager: SessionManager) => void
-    entries?: SessionEntry[]
-    sessionId?: string
-    history?: Message[]
-    model?: AgentRuntimeModel
-    stream: TestStream
-    signal?: AbortSignal
-  }
-
-export async function createTestSession(options: TestSessionOptions) {
-  const { stream, model, history, entries, sessionId, signal, onEvent, ...sessionOptions } = options
-  const binding = await createTestBinding({ stream, model, signal })
-  const cwd = options.cwd ?? tempDir('cwd')
-  const sessionManager = options.sessionManager ?? SessionManager.inMemory(cwd, { id: sessionId }, entries)
-  for (const message of history ?? []) sessionManager.appendMessage(message)
-  const runtime = await createAgentRuntimeSession({
-    cwd,
-    sessionManager,
-    agentDir: options.agentDir ?? tempDir('agent'),
-    systemPrompt: 'You are Cherry.',
-    ...sessionOptions,
-    onEvent: onEvent && ((event) => onEvent(event, sessionManager)),
-    settings: { retry: { enabled: false }, ...sessionOptions.settings },
-    ...binding
-  })
-  onTestFinished(() => runtime.dispose())
-  return runtime
-}
-
-export function lastAssistant(session: AgentSession): AssistantMessage {
-  const message = session.messages.filter((m) => m.role === 'assistant').at(-1)
-  if (!message) throw new Error('no assistant message')
-  return message
-}
-
-export const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value))
-
-export const messageText = (message: Message) =>
-  typeof message.content === 'string'
-    ? message.content
-    : message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
-
-export function hostStore() {
-  const entries: SessionEntry[] = []
-  const events: AgentRuntimeEvent[] = []
-  const onEvent = (event: AgentRuntimeEvent, manager: SessionManager) => {
-    events.push(event)
-    if (event.type === 'session-append') entries.push(...plain(event.entries.map(({ id }) => manager.getEntry(id)!)))
-  }
-  return { entries, events, onEvent }
-}
-
 export function createTestBehavior(model: Pick<AgentRuntimeModel, 'provider' | 'id'> = MODEL) {
   const modelKey = `${model.provider}/${model.id}`
   return {
@@ -239,3 +193,69 @@ export function createTestBehavior(model: Pick<AgentRuntimeModel, 'provider' | '
     configureChild: () => ({})
   }
 }
+
+export interface RoutedCall {
+  /** Role of the last prompt message: `user` on a new request, `tool` after tool results. */
+  lastRole: string
+  /** Text of every user message in the prompt, joined. */
+  userText: string
+  /** Text of the last prompt message when it is a user message (a prompt or a notification). */
+  lastText: string
+  options: ModelCall
+}
+
+/** A final reply; `input` is its uncached input tokens (2 more are cached), `output` its output tokens. */
+export const reply = (text: string, input = 10, output = 5): AssistantMessage =>
+  assistantReply([{ type: 'text', text }], 'stop', input, output)
+
+/**
+ * A mock that answers each call with the script `route` picks for it, so a parent and its
+ * subagents can share one model (and one port) the way they do in production. A route may wait
+ * (on a {@link gate}) before it answers; an abort still ends the request.
+ */
+export function routedModel(route: (call: RoutedCall) => AssistantMessage | Promise<AssistantMessage>) {
+  const calls: RoutedCall[] = []
+  const native = respondingModel(async (options) => {
+    const last = options.messages.at(-1)
+    const call: RoutedCall = {
+      lastRole: last?.role ?? '',
+      userText: options.messages
+        .filter((message) => message.role === 'user')
+        .map(messageText)
+        .join('\n'),
+      lastText: last?.role === 'user' ? messageText(last) : '',
+      options
+    }
+    calls.push(call)
+    return route(call)
+  })
+  return { model: native.model, calls, requests: native.calls }
+}
+
+/** Holds the requests that `wait()` on it until `open()`; `reached` resolves once one waits. */
+export function gate() {
+  let open!: () => void
+  const opened = new Promise<void>((resolve) => (open = resolve))
+  let arrive!: () => void
+  const reached = new Promise<void>((resolve) => (arrive = resolve))
+  return {
+    open,
+    reached,
+    wait: <T>(value: T): Promise<T> => {
+      arrive()
+      return opened.then(() => value)
+    }
+  }
+}
+
+export const toolCallPart = (toolCallId: string, toolName: string, input: JsonObject = {}): ToolCall => ({
+  type: 'toolCall',
+  id: toolCallId,
+  name: toolName,
+  arguments: input
+})
+
+export const subagentCall = (
+  toolCallId: string,
+  input: { description: string; prompt: string; fork?: boolean; background?: boolean }
+) => toolCallPart(toolCallId, 'subagent', input)

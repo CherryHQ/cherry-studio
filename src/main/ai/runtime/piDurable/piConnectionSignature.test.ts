@@ -61,7 +61,7 @@ const { capturePiConnectionSnapshot } = await import('./piConnectionSignature')
 
 const agent = {
   id: 'agent-1',
-  type: 'pi',
+  type: 'pi-durable',
   model: 'provider::model',
   mcps: ['mcp-1'],
   knowledgeBaseIds: [],

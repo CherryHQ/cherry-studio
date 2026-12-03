@@ -1,4 +1,5 @@
 import { setupTestDatabase } from '@test-helpers/db'
+import { createTestBinding, scriptedModel } from '@test-helpers/piTestSupport'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { callKeyOf } from '@cherrystudio/agent-behavior'
@@ -9,7 +10,6 @@ import { modelService } from '@data/services/ModelService'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 
-import { createTestBinding, scriptedModel } from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
 import type { AgentRuntimeEvent } from '../types'
 import { createPiBehaviorHost, createPiInteractionPorts } from './piBehaviorHost'
 

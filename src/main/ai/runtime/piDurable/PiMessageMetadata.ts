@@ -11,7 +11,7 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 /** pi transport tag consumed by the renderer's tool-part routing (D8). */
-export const PI_TRANSPORT = AGENT_RUNTIME_CAPABILITIES.pi.transport
+export const PI_TRANSPORT = AGENT_RUNTIME_CAPABILITIES['pi-durable'].transport
 
 const CHERRY_SERVER_NAMES = new Map<string, string>(
   Object.values(CHERRY_MCP_SERVER).map((name) => [name.replaceAll('-', '_'), name])
