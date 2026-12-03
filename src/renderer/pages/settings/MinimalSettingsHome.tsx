@@ -46,18 +46,20 @@ import { InterfaceModeControl } from './LabsSettings'
 import { MinimalModelConnection } from './ProviderSettings'
 
 const groupClassName = cn(
-  'mt-0 overflow-hidden rounded-xl border-0 bg-accent/35 p-0',
+  'mt-0 overflow-hidden rounded-xl border border-border bg-card p-0 dark:bg-accent/35',
   '[&>*+*]:relative [&>*+*]:before:pointer-events-none [&>*+*]:before:absolute [&>*+*]:before:inset-x-4',
-  '[&>*+*]:before:top-0 [&>*+*]:before:h-px [&>*+*]:before:bg-border-subtle'
+  '[&>*+*]:before:top-0 [&>*+*]:before:h-px [&>*+*]:before:bg-border dark:[&>*+*]:before:bg-border-subtle'
 )
 const rowClassName = 'min-h-12 px-4 py-1.5'
+const controlClassName = 'not-dark:border-border-strong not-dark:bg-background'
+const selectClassName = cn('w-40 not-dark:[&>svg:last-child]:opacity-100', controlClassName)
 
 function SettingsSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   const titleId = useId()
   return (
-    <section aria-labelledby={titleId} className="flex min-w-0 flex-col gap-1">
+    <section aria-labelledby={titleId} className="flex min-w-0 flex-col gap-2 dark:gap-1">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4">
-        <h2 id={titleId} className="text-sm font-medium text-muted-foreground">
+        <h2 id={titleId} className="text-sm font-semibold text-foreground dark:font-medium dark:text-muted-foreground">
           {title}
         </h2>
         {action}
@@ -72,7 +74,11 @@ function SettingsSection({ title, action, children }: { title: string; action?: 
 function SettingsItemLabel({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
   return (
     <span className="flex min-w-0 items-center gap-2.5">
-      <Icon aria-hidden className="lucide-custom size-4 shrink-0 text-muted-foreground" />
+      <span
+        aria-hidden
+        className="flex size-6.5 shrink-0 items-center justify-center rounded-full bg-accent dark:size-4 dark:bg-transparent">
+        <Icon className="lucide-custom size-4 text-foreground/75 dark:text-muted-foreground" />
+      </span>
       <span>{children}</span>
     </span>
   )
@@ -105,7 +111,7 @@ function SettingsLink({
       </span>
       <ChevronRight
         aria-hidden
-        className="lucide-custom size-4 translate-x-1.25 text-muted-foreground group-hover/settings-link:text-foreground group-focus-visible/settings-link:text-foreground"
+        className="lucide-custom size-4 translate-x-1.25 text-foreground/75 group-hover/settings-link:text-foreground group-focus-visible/settings-link:text-foreground dark:text-muted-foreground"
       />
     </Button>
   )
@@ -142,7 +148,10 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
   const reportFailure = () => toast.error(t('common.error'))
 
   return (
-    <SettingsContentColumn contentProps={{ className: 'py-3.5' }} innerClassName="flex flex-col gap-4">
+    <SettingsContentColumn
+      className="not-dark:bg-sidebar"
+      contentProps={{ className: 'py-3.5' }}
+      innerClassName="flex flex-col gap-5 dark:gap-4">
       <SettingsSection title={t('settings.menuGroups.account')}>
         <SettingsLink icon={UserRound} label={t('settings.profile.title')} onClick={() => open('/settings/profile')}>
           <span className="flex max-w-1/2 min-w-0 items-center gap-2">
@@ -173,7 +182,7 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
               <SettingsItemLabel icon={MessageSquare}>{t('settings.minimal.chat_model')}</SettingsItemLabel>
             </SettingRowTitle>
             {modelCatalogReady && !canSelectModel && (
-              <SettingDescription className="ms-6.5 mt-1">
+              <SettingDescription className="ms-9 mt-1 dark:ms-6.5">
                 {t('settings.minimal.connect_model_hint')}
               </SettingDescription>
             )}
@@ -184,7 +193,7 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
                 model={selectedChatModel}
                 providers={providers}
                 filter={isAvailableChatModel}
-                className="h-8 px-3"
+                className={cn('h-8 px-3', controlClassName)}
                 placeholder={t(isDefaultModelLoading ? 'common.loading' : 'settings.models.empty')}
                 onSelect={(model) => {
                   if (model) void setDefaultModel(model).catch(reportFailure)
@@ -218,7 +227,7 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
             <SettingsItemLabel icon={Palette}>{t('settings.theme.title')}</SettingsItemLabel>
           </SettingRowTitle>
           <Select value={settedTheme} onValueChange={(value) => setTheme(value as ThemeMode)}>
-            <SelectTrigger size="sm" className="w-40" aria-labelledby={themeLabelId}>
+            <SelectTrigger size="sm" className={selectClassName} aria-labelledby={themeLabelId}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -239,7 +248,7 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
             onValueChange={(value) => {
               if (isAppLanguage(value)) void setLanguage(value).catch(reportFailure)
             }}>
-            <SelectTrigger size="sm" className="w-40" aria-labelledby={languageLabelId}>
+            <SelectTrigger size="sm" className={selectClassName} aria-labelledby={languageLabelId}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -277,7 +286,7 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
             <Button
               size="sm"
               variant="outline"
-              className="h-8"
+              className={cn('h-8', controlClassName)}
               onClick={() =>
                 void import('./DataSettings/BackupPopup')
                   .then(({ default: popup }) => popup.show())
@@ -288,7 +297,7 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
             <Button
               size="sm"
               variant="outline"
-              className="h-8"
+              className={cn('h-8', controlClassName)}
               onClick={() =>
                 void import('./DataSettings/RestorePopup')
                   .then(({ default: popup }) => popup.show())

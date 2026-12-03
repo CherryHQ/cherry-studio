@@ -198,7 +198,7 @@ export function MinimalAgentList({
     return latest
   }, [source.sessions])
   return (
-    <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'flex flex-col gap-1.5 p-3' }}>
+    <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'flex flex-col gap-1.5 px-3 pt-1.5 pb-3' }}>
       {isLoading && agents.length === 0 && <Skeleton className="h-11 w-full rounded-lg" />}
       {error && (
         <div role="alert" className="px-3 py-2 text-sm text-muted-foreground">

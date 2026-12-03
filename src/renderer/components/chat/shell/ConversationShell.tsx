@@ -142,7 +142,10 @@ const ConversationShellTopBar = ({ topRightTool, showTopRightToolWhenPaneOpen, c
         <div
           data-conversation-shell-topbar-right
           data-navbar-right-occupant
-          className="z-20 flex h-(--navbar-height) shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
+          className={cn(
+            'z-20 flex h-(--navbar-height) shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]',
+            minimalHome && '[--muted-foreground:var(--foreground)]'
+          )}>
           {topRightTool}
         </div>
       )}
