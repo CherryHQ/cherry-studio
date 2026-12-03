@@ -254,6 +254,10 @@ class AgentSessionContextService {
     const shouldSupersede = options.supersedeSession ?? row.parentContextId === null
     if (!shouldSupersede) return { activated, superseded: [] }
 
+    return { activated, superseded: this.supersedeIncompatibleRootsTx(tx, row, now) }
+  }
+
+  private supersedeIncompatibleRootsTx(tx: DbOrTx, row: AgentSessionContextRow, now: number): AgentSessionContextRow[] {
     const candidates = tx
       .select()
       .from(contexts)
@@ -273,9 +277,9 @@ class AgentSessionContextService {
         (row.runtimeKind === 'claude-code' &&
           (candidate.runtimeMeta?.configDir ?? null) !== (row.runtimeMeta?.configDir ?? null))
     )
-    if (incompatible.length === 0) return { activated, superseded: [] }
+    if (incompatible.length === 0) return []
 
-    const superseded = tx
+    return tx
       .update(contexts)
       .set({
         status: 'reclaimable',
@@ -291,8 +295,6 @@ class AgentSessionContextService {
       )
       .returning()
       .all()
-
-    return { activated, superseded }
   }
 
   markReclaimableTx(tx: DbOrTx, contextId: string): AgentSessionContextRow {
@@ -913,7 +915,7 @@ class AgentSessionContextService {
     nativeThreadId: string,
     options: { supersedeSession?: boolean; deliverHandoff?: boolean } = {}
   ): AgentSessionContextRow {
-    const result = this.activateContext(id, nativeThreadId, options)
+    const result = this.activateContext(id, nativeThreadId, { supersedeSession: false, ...options })
     return result.activated
   }
 
@@ -950,7 +952,8 @@ class AgentSessionContextService {
       const row = tx.select().from(contexts).where(eq(contexts.id, contextId)).get()
       if (!row || !row.nativeThreadId || row.status === 'reclaimable') return undefined
       if (row.status === 'active' && row.handoffStatus !== 'pending') {
-        return { activated: row, superseded: [] }
+        const superseded = row.parentContextId === null ? this.supersedeIncompatibleRootsTx(tx, row, Date.now()) : []
+        return { activated: row, superseded }
       }
       return this.activateContextTx(tx, row.id, row.nativeThreadId, {
         supersedeSession: row.parentContextId === null

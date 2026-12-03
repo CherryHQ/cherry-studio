@@ -171,7 +171,11 @@ export function localContext(
     const handoffCutoff = replaces
       ? replacesCutoff
       : target.kind === 'new'
-        ? (target.handoffCutoffMessageId ?? (hasVisibleHistory ? anchorMessageId : null))
+        ? target.handoffCutoffMessageId !== undefined
+          ? target.handoffCutoffMessageId
+          : hasVisibleHistory
+            ? anchorMessageId
+            : null
         : null
     const isBound = Boolean(nativeId && provisional?.nativeConfirmed !== false)
     const reserved = contexts.reserveBranchTx(tx, {

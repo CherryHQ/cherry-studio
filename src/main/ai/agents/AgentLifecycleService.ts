@@ -106,8 +106,7 @@ export class AgentLifecycleService extends BaseService {
           throw DataApiErrorFactory.resourceLocked('Agent session', sessionId, 'unsettled work')
         }
 
-        const currentAgent = current.agentId ? agentService.getAgent(current.agentId) : undefined
-        if (runtimeService?.closeSessionForArchive && currentAgent?.type !== targetAgent.type) {
+        if (runtimeService?.closeSessionForArchive) {
           await runtimeService.closeSessionForArchive(sessionId)
         }
         return agentSessionService.update(sessionId, patch)

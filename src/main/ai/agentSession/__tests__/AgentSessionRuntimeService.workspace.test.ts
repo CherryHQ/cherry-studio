@@ -8,6 +8,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
@@ -16,7 +17,9 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeConnection, AgentRuntimeEvent } from '@main/ai/runtime/types'
@@ -709,4 +712,75 @@ it('keeps an unchanged ACP warmup and rejects changed model or credentials at fi
   expect(edited.providerId).toBe(unchanged.providerId)
   expect(connections[0].claimLocalContext?.(message.id)).toBe(false)
   expect(resolveLocalContext('session')).toBeUndefined()
+})
+
+it('supersedes a prior Claude root only after a real post-/clear local prompt is admitted', async () => {
+  await service._doInit()
+  setup('acp')
+  const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'session'))
+  const hClaude = agentSessionContextService.bindContext(
+    prepareClaudeBranch('session', directory, 'cc-before-local', rootId).id,
+    'cc-before-local'
+  )
+  agentSessionContextService.activateContextTx(dbh.db, hClaude.id, 'cc-before-local')
+  const u1 = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: rootId,
+    contextId: hClaude.id,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'before clear' }] } }
+  })
+  const a1 = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: u1.id,
+    contextId: hClaude.id,
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'claude reply' }] } }
+  })
+  const clearMsg = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: a1.id,
+    message: { role: 'system', status: 'success', data: { parts: [{ type: 'data-clear', data: {} }] } }
+  })
+  agentSessionMessageService.selectBranch('session', clearMsg.id)
+
+  await service.refreshSessionCommands('session')
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  expect(resolveLocalContext('session')).toBeUndefined()
+
+  const userMessage = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: clearMsg.id,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'first local prompt' }] } }
+  })
+  const assistant = agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    parentId: userMessage.id,
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  const turn = service.beginTurn({
+    sessionId: 'session',
+    topicId: buildAgentSessionTopicId('session'),
+    agentId: 'agent',
+    agentType: 'local',
+    modelId: 'runtime:agent',
+    assistantMessageId: assistant.id,
+    userMessage
+  })
+  const { stream } = service.openTurnStream({
+    sessionId: 'session',
+    turnId: turn.turnId,
+    signal: turn.abortController.signal
+  })
+  for await (const event of stream) {
+    if (event.type === 'error') throw event.error
+  }
+  for (const listener of turn.listeners) {
+    await listener.onDone?.({
+      status: 'success',
+      isTopicDone: true,
+      finalMessage: { id: assistant.id, role: 'assistant', parts: [{ type: 'text', text: 'local reply' }] }
+    })
+  }
+
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('reclaimable')
+  expect(resolveLocalContext('session')?.context).toMatchObject({ status: 'active', handoffStatus: 'none' })
 })

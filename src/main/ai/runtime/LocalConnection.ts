@@ -51,6 +51,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
   protected turnAbort = new AbortController()
   private unattendedDenial?: string
   private context?: AgentSessionContextRow
+  private confirmedContextId?: string
   private nativeThreadId?: string
   private activeSource?: LocalSource
   private contentPart?: { type: 'text' | 'reasoning'; part: number }
@@ -170,10 +171,16 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
 
   private confirmPendingAdmission() {
     if (!this.context || !this.context.nativeThreadId) return
-    if (this.context.status === 'pending' || this.context.handoffStatus === 'pending') {
-      this.context = agentSessionContextService.confirmNativeAdmission(this.context.id)?.activated ?? this.context
-      this.target = { ...this.target, kind: 'resume', context: this.context }
+    if (
+      this.confirmedContextId === this.context.id &&
+      this.context.status === 'active' &&
+      this.context.handoffStatus !== 'pending'
+    ) {
+      return
     }
+    this.context = agentSessionContextService.confirmNativeAdmission(this.context.id)?.activated ?? this.context
+    this.confirmedContextId = this.context.id
+    this.target = { ...this.target, kind: 'resume', context: this.context }
   }
 
   protected begin(input: string | AgentRuntimeUserInput, resume = this.nativeThreadId) {

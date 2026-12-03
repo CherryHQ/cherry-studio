@@ -49,8 +49,9 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
+import { ensureAgentSessionRootTx, readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
@@ -93,11 +94,13 @@ import {
 } from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
 import { subagentCall, gate, toolCallPart } from '../../../../../packages/agent-runtime-pi/tests/subagentSupport'
 import type * as AgentMcpServers from '../agentMcpServers'
+import { prepareClaudeBranch } from '../claudeCode/claudeContext'
 import { listCursorSkillCommands } from '../cursor/cursorSkillCommands'
 import type * as GatewayBinding from '../pi/gatewayModelBinding'
 import { listPiSkillCommands } from '../pi/piCommandCatalog'
 import type * as PiConnectionSources from '../pi/piConnectionSignature'
 import type { PiConnectionSnapshot } from '../pi/piConnectionSignature'
+import { registerRuntimeDrivers } from '../registerDrivers'
 import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { allocateDurableBackendTx, prepareDurableBranch, reserveDurableBranchTx } from './durableContext'
@@ -216,7 +219,11 @@ describe('desktop Pi Durable connection', () => {
     directory = await realpath(tempDir('desktop-pi'))
     vi.mocked(application.getPath).mockImplementation((key, file) => {
       const dir = join(directory, key)
-      if (key !== 'external.pi.settings_file' && key !== 'feature.agents.pi.sessions')
+      if (
+        key !== 'external.pi.settings_file' &&
+        key !== 'feature.agents.pi.sessions' &&
+        key !== 'feature.backup.restore.file'
+      )
         mkdirSync(dir, { recursive: true })
       return file ? join(dir, file) : dir
     })
@@ -449,6 +456,7 @@ describe('desktop Pi Durable connection', () => {
   it.each(['store', 'conversation', 'binding'])(
     'continues from product history after losing the native %s',
     async (missing) => {
+      runtimeDriverRegistry.register(driver)
       const reserved = prepareDurableBranch(input.sessionId)
       const backend = await createDurableBackend(reserved.durableStoreId!)
       const path = application.getPath('feature.agents.durable.stores', backend.fileName)
@@ -493,6 +501,15 @@ describe('desktop Pi Durable connection', () => {
       if (missing === 'conversation') expect(readFileSync(path)).toEqual(emptyStore)
 
       await recovered.connection.close()
+      const rebuiltFork = await new AgentSessionForkOperations().fork(input.sessionId, recoveredAnswer.id)
+      expect(messages.listSessionMessages(rebuiltFork).items).toHaveLength(4)
+      expect(prepareDurableBranch(rebuiltFork)).toMatchObject({
+        durableStoreId: contexts.context(recovered.connection.contextId!).durableStoreId,
+        nativeThreadId: expect.any(String)
+      })
+      expect(prepareDurableBranch(rebuiltFork).nativeThreadId).not.toBe(
+        contexts.context(recovered.connection.contextId!).nativeThreadId
+      )
       input.branchHead = recoveredAnswer.id
       const reopened = await connect()
       expect(reopened.connection.contextId).toBe(recovered.connection.contextId)
@@ -1914,6 +1931,67 @@ describe('desktop Pi Durable connection', () => {
       expect(script.calls).toHaveLength(0)
     } finally {
       await service._doDestroy()
+    }
+  })
+
+  it('keeps a prior Claude transcript claimed during post-/clear standalone /compact until Pi Durable admits input', async () => {
+    BaseService.resetInstances()
+    const service = new AgentSessionRuntimeService()
+    try {
+      await service._doInit()
+      registerRuntimeDrivers()
+      sharedHosts()
+
+      const claudeProjectsDir = application.getPath('feature.agents.claude.projects')
+      const projDir = join(claudeProjectsDir, 'proj-clear')
+      mkdirSync(projDir, { recursive: true })
+      const transcriptPath = join(projDir, 'cc-before-compact.jsonl')
+      writeFileSync(transcriptPath, '{"type":"user"}\n')
+
+      const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, input.sessionId))
+      const hClaude = contexts.bindContext(
+        prepareClaudeBranch(input.sessionId, '', 'cc-before-compact', rootId).id,
+        'cc-before-compact'
+      )
+      contexts.activateContextTx(dbh.db, hClaude.id, 'cc-before-compact')
+      const u1 = messages.saveMessage({
+        sessionId: input.sessionId,
+        parentId: rootId,
+        contextId: hClaude.id,
+        message: { role: 'user', data: { parts: [{ type: 'text', text: 'claude turn before clear' }] } }
+      })
+      const a1 = messages.saveMessage({
+        sessionId: input.sessionId,
+        parentId: u1.id,
+        contextId: hClaude.id,
+        message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'claude reply' }] } }
+      })
+      const clearMsg = messages.saveMessage({
+        sessionId: input.sessionId,
+        parentId: a1.id,
+        message: { role: 'system', status: 'success', data: { parts: [{ type: 'data-clear', data: {} }] } }
+      })
+      messages.selectBranch(input.sessionId, clearMsg.id)
+
+      await expect(service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({ accepted: true })
+      expect(contexts.context(hClaude.id).status).toBe('active')
+      expect(contexts.isNativeThreadClaimed('claude-code', 'cc-before-compact')).toBe(true)
+      await runScopedAutoGc([contexts.context(hClaude.id)])
+      expect(existsSync(transcriptPath)).toBe(true)
+
+      await service._doDestroy()
+      input = { ...input, branchHead: clearMsg.id }
+      const reopened = await connect()
+      setScript([assistantReply('First durable answer after clear')])
+      await reopened.connection.send({ message: message('first durable turn after clear') })
+      await savedAnswer(reopened)
+
+      expect(contexts.context(hClaude.id).status).toBe('reclaimable')
+      expect(contexts.isNativeThreadClaimed('claude-code', 'cc-before-compact')).toBe(false)
+      await runScopedAutoGc([contexts.context(hClaude.id)])
+      expect(existsSync(transcriptPath)).toBe(false)
+    } finally {
+      if (service.isReady) await service._doDestroy()
     }
   })
 

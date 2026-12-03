@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { resolveMigrationsPath } from '@test-helpers/db/internal/migrationsPath'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import Database from 'better-sqlite3'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
@@ -27,6 +28,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
+import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { runScopedAutoGc, sweepAgentOrphans } from '@main/ai/agents/agentOrphanSweep'
 import { readHistoryActions } from '@main/ai/agentSession/fork/readHistoryActions'
 import { localContext } from '@main/ai/agentSession/localContext'
@@ -126,6 +128,7 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
   })
 
   afterEach(() => {
+    MockApplicationUtils.resetServices()
     vi.restoreAllMocks()
     runtimeDriverRegistry.clearForTest()
     rmSync(tempRoot, { recursive: true, force: true })
@@ -969,5 +972,169 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       handoffStatus: 'delivered',
       localProviderId: 'prov-cursor'
     })
+  })
+
+  it('keeps prior Claude transcript claimed during post-/clear empty-segment bind until native admission', async () => {
+    const sessionId = 's-clear-bind-admission'
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: sessionId, agentId: 'ag-cc', workspaceId: 'ws-1', name: 'Clear Cutover', orderKey: 'a0' })
+      .run()
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
+    const h1 = contexts.bindContext(prepareClaudeBranch(sessionId, tempRoot, 'cc-clear-1', rootId).id, 'cc-clear-1')
+    contexts.activateContextTx(dbh.db, h1.id, 'cc-clear-1')
+
+    const u1 = messages.saveMessage({
+      sessionId,
+      parentId: rootId,
+      contextId: h1.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'before clear' }] } }
+    })
+    const a1 = messages.saveMessage({
+      sessionId,
+      parentId: u1.id,
+      contextId: h1.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'claude reply' }] } }
+    })
+
+    const projSlug = join(claudeProjectsDir, 'proj-clear')
+    const claudeTranscript = join(projSlug, 'cc-clear-1.jsonl')
+    mkdirSync(projSlug, { recursive: true })
+    writeFileSync(claudeTranscript, '{"type":"user"}\n')
+
+    const clearMsg = messages.saveMessage({
+      sessionId,
+      parentId: a1.id,
+      message: { role: 'system', status: 'success', data: { parts: [{ type: 'data-clear', data: {} }] } }
+    })
+
+    sessions.update(sessionId, { agentId: 'ag-dur' })
+    const h2 = prepareDurableBranch(sessionId, clearMsg.id)
+    expect(h2.handoffStatus).toBe('none')
+
+    const boundH2 = contexts.bindContext(h2.id, '1')
+    expect(boundH2.status).toBe('active')
+    expect(contexts.context(h1.id).status).toBe('active')
+    expect(contexts.isNativeThreadClaimed('claude-code', 'cc-clear-1')).toBe(true)
+    await sweepAgentOrphans()
+    expect(existsSync(claudeTranscript)).toBe(true)
+
+    const u2 = messages.saveMessage({
+      sessionId,
+      parentId: clearMsg.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'first prompt after clear' }] } }
+    })
+    prepareNativeSubmission(sessionId, u2.id, boundH2.id, { text: 'first prompt after clear', parts: u2.data.parts })
+    applyNativeSubmissionResult(sessionId, boundH2.id, {
+      status: 'acknowledged',
+      inputId: u2.id as never,
+      facts: []
+    })
+
+    expect(contexts.context(h1.id).status).toBe('reclaimable')
+    expect(contexts.isNativeThreadClaimed('claude-code', 'cc-clear-1')).toBe(false)
+    await runScopedAutoGc([contexts.context(h1.id)])
+    expect(existsSync(claudeTranscript)).toBe(false)
+  })
+
+  it('enforces idle/settled guards and closes live connections on both cross-type and same-type reassignSession', async () => {
+    dbh.db
+      .insert(agentProviderTable)
+      .values([
+        { id: 'prov-codex-r', presetId: 'codex', createdAt: 100, updatedAt: 100 },
+        { id: 'prov-cursor-r', presetId: 'cursor', createdAt: 100, updatedAt: 100 }
+      ])
+      .run()
+    dbh.db
+      .insert(agentTable)
+      .values([
+        { id: 'ag-loc-codex', type: 'local', name: 'Local Codex', instructions: '', orderKey: 'a3' },
+        { id: 'ag-loc-cursor', type: 'local', name: 'Local Cursor', instructions: '', orderKey: 'a4' }
+      ])
+      .run()
+    dbh.db
+      .insert(agentProviderBindingTable)
+      .values([
+        { agentId: 'ag-loc-codex', providerId: 'prov-codex-r', enabled: true, model: { kind: 'native-default' } },
+        { agentId: 'ag-loc-cursor', providerId: 'prov-cursor-r', enabled: true, model: { kind: 'native-default' } }
+      ])
+      .run()
+
+    const sessionId = 's-reassign-guards'
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: sessionId, agentId: 'ag-cc', workspaceId: 'ws-1', name: 'Reassign Guards', orderKey: 'a0' })
+      .run()
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
+    const hClaude = contexts.bindContext(
+      prepareClaudeBranch(sessionId, tempRoot, 'cc-reassign-1', rootId).id,
+      'cc-reassign-1'
+    )
+    contexts.activateContextTx(dbh.db, hClaude.id, 'cc-reassign-1')
+    const u1 = messages.saveMessage({
+      sessionId,
+      parentId: rootId,
+      contextId: hClaude.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'turn 1' }] } }
+    })
+    const a1 = messages.saveMessage({
+      sessionId,
+      parentId: u1.id,
+      contextId: hClaude.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'reply 1' }] } }
+    })
+
+    const assertSessionEditable = vi.fn()
+    const closeSessionForArchive = vi.fn().mockResolvedValue(undefined)
+    vi.spyOn(application, 'isReady').mockReturnValue(true)
+    MockApplicationUtils.setService('AiStreamManager', { isWriteQuiesced: false })
+    MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      assertSessionEditable,
+      closeSessionForArchive
+    })
+
+    const lifecycle = new AgentLifecycleService()
+
+    // 1. Rejects when runtime has an active turn or queued input.
+    assertSessionEditable.mockImplementationOnce(() => {
+      throw new Error('busy')
+    })
+    await expect(lifecycle.reassignSession(sessionId, { agentId: 'ag-dur' })).rejects.toMatchObject({
+      code: 'RESOURCE_LOCKED'
+    })
+    expect(sessions.getById(sessionId).agentId).toBe('ag-cc')
+    expect(contexts.context(hClaude.id).status).toBe('active')
+    expect(closeSessionForArchive).not.toHaveBeenCalled()
+
+    // 2. Rejects when product messages have unsettled work (pending assistant reply).
+    const pendingTurn = messages.saveMessage({
+      sessionId,
+      parentId: a1.id,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    await expect(lifecycle.reassignSession(sessionId, { agentId: 'ag-dur' })).rejects.toMatchObject({
+      code: 'RESOURCE_LOCKED'
+    })
+    expect(sessions.getById(sessionId).agentId).toBe('ag-cc')
+    expect(closeSessionForArchive).not.toHaveBeenCalled()
+
+    messages.saveMessage({
+      sessionId,
+      parentId: a1.id,
+      message: { id: pendingTurn.id, role: 'assistant', status: 'success', data: { parts: [] } }
+    })
+
+    // 3. Cross-runtime switch closes live connection without touching DB context.
+    await lifecycle.reassignSession(sessionId, { agentId: 'ag-loc-codex' })
+    expect(closeSessionForArchive).toHaveBeenCalledTimes(1)
+    expect(closeSessionForArchive).toHaveBeenLastCalledWith(sessionId)
+    expect(sessions.getById(sessionId).agentId).toBe('ag-loc-codex')
+    expect(contexts.context(hClaude.id).status).toBe('active')
+
+    // 4. Same-type agent switch (local Codex agent -> local Cursor agent) also closes live connection.
+    await lifecycle.reassignSession(sessionId, { agentId: 'ag-loc-cursor' })
+    expect(closeSessionForArchive).toHaveBeenCalledTimes(2)
+    expect(sessions.getById(sessionId).agentId).toBe('ag-loc-cursor')
+    expect(contexts.context(hClaude.id).status).toBe('active')
   })
 })

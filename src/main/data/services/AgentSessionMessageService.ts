@@ -1872,6 +1872,7 @@ export class AgentSessionMessageService {
       statusByContext.set(entry.contextId, entry.contextStatus)
     }
     const checkpoints = new Map<string, unknown>()
+    const settledCheckpointIds = new Set<string>()
     for (const row of ordered) {
       const branchCp =
         branchContext && statusByContext.get(branchContext.id) === 'active'
@@ -1880,16 +1881,17 @@ export class AgentSessionMessageService {
       if (branchCp !== undefined) {
         checkpoints.set(row.id, branchCp)
       } else if (row.contextId) {
-        if (statusByContext.get(row.contextId) === 'active') {
-          const cp = checkpointByPair.get(`${row.contextId}:${row.id}`)
-          if (cp !== undefined) checkpoints.set(row.id, cp)
+        const cp = checkpointByPair.get(`${row.contextId}:${row.id}`)
+        if (cp !== undefined) {
+          if (statusByContext.get(row.contextId) === 'active') checkpoints.set(row.id, cp)
+          else if (statusByContext.get(row.contextId) === 'reclaimable') settledCheckpointIds.add(row.id)
         }
       } else {
         const legacyAnchor = (row.data as Record<string, unknown>)['runtimeAnchor']
         if (legacyAnchor !== undefined) checkpoints.set(row.id, legacyAnchor)
       }
     }
-    return resolveAgentSessionRunHistory(ordered, checkpoints)
+    return resolveAgentSessionRunHistory(ordered, checkpoints, settledCheckpointIds)
   }
 
   private applyForkCheckpointsTx(

@@ -10,10 +10,17 @@ function rowCheckpoint(row: Pick<HistoryRow, 'id' | 'data'>, checkpoints?: Reado
   return (row.data as Record<string, unknown>)['runtimeAnchor']
 }
 
-function unplacedAgentRunInputs(rows: readonly HistoryRow[], checkpoints?: ReadonlyMap<string, unknown>): Set<string> {
+function unplacedAgentRunInputs(
+  rows: readonly HistoryRow[],
+  checkpoints?: ReadonlyMap<string, unknown>,
+  settledCheckpointIds?: ReadonlySet<string>
+): Set<string> {
   const claimed = new Set(rows.flatMap((row) => (row.role === 'user' && row.replyId ? [row.replyId] : [])))
   const completed = rows.filter(
-    (row) => row.role === 'assistant' && row.status === 'success' && rowCheckpoint(row, checkpoints) != null
+    (row) =>
+      row.role === 'assistant' &&
+      row.status === 'success' &&
+      (rowCheckpoint(row, checkpoints) != null || settledCheckpointIds?.has(row.id) === true)
   )
   const completedRuns = new Set(completed.map((row) => row.id))
   const legacyInputs = new Set(completed.filter((row) => !claimed.has(row.id)).map((row) => row.parentId))
@@ -36,10 +43,11 @@ function unplacedAgentRunInputs(rows: readonly HistoryRow[], checkpoints?: Reado
 
 function orderAgentSessionRuns<T extends HistoryRow>(
   rows: readonly T[],
-  checkpoints?: ReadonlyMap<string, unknown>
+  checkpoints?: ReadonlyMap<string, unknown>,
+  settledCheckpointIds?: ReadonlySet<string>
 ): T[] {
   const byId = new Map(rows.map((row) => [row.id, row]))
-  const unplaced = unplacedAgentRunInputs(rows, checkpoints)
+  const unplaced = unplacedAgentRunInputs(rows, checkpoints, settledCheckpointIds)
   const inputs = new Map<string, T[]>()
   for (const row of rows) {
     if (row.role !== 'user' || !row.replyId || unplaced.has(row.id) || byId.get(row.replyId)?.role !== 'assistant')
@@ -112,11 +120,15 @@ class AgentSessionRunHistory {
   private readonly edits = new Map<string, RunEditResolution>()
   private readonly checkpoints?: ReadonlyMap<string, unknown>
 
-  constructor(rows: readonly AgentSessionMessageRow[], checkpoints?: ReadonlyMap<string, unknown>) {
+  constructor(
+    rows: readonly AgentSessionMessageRow[],
+    checkpoints?: ReadonlyMap<string, unknown>,
+    settledCheckpointIds?: ReadonlySet<string>
+  ) {
     this.checkpoints = checkpoints
-    this.rows = orderAgentSessionRuns(rows, checkpoints)
+    this.rows = orderAgentSessionRuns(rows, checkpoints, settledCheckpointIds)
     this.byId = new Map(rows.map((row) => [row.id, row]))
-    this.unplaced = unplacedAgentRunInputs(rows, checkpoints)
+    this.unplaced = unplacedAgentRunInputs(rows, checkpoints, settledCheckpointIds)
     const firstInputs = new Set<string>()
     let previous: AgentSessionMessageRow | undefined
     for (const row of this.rows) {
@@ -196,7 +208,8 @@ class AgentSessionRunHistory {
 
 export function resolveAgentSessionRunHistory(
   rows: readonly AgentSessionMessageRow[],
-  checkpoints?: ReadonlyMap<string, unknown>
+  checkpoints?: ReadonlyMap<string, unknown>,
+  settledCheckpointIds?: ReadonlySet<string>
 ) {
-  return new AgentSessionRunHistory(rows, checkpoints)
+  return new AgentSessionRunHistory(rows, checkpoints, settledCheckpointIds)
 }
