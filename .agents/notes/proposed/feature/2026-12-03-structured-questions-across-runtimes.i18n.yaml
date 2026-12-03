@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-03-structured-questions-across-runtimes.md
+2026-12-03-structured-questions-across-runtimes.md: 2ddd020ce9a3dd7907c988d771b0707bce0259f9
+2026-12-03-structured-questions-across-runtimes.zh.md: 83d9e4929aa31668dce07054a2f797e3bc23402a
