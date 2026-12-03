@@ -5,7 +5,7 @@ import type { ContextReader, ContextValue } from '@shared/types/command'
 
 import { CommandFocusScopeContext, readScopeContext } from './commandFocusScope'
 
-export type PluginCommandContextKey = `vcs.${string}` | `codeHosting.${string}` | `plugin.${string}`
+export type PluginCommandContextKey = `plugin.${string}`
 
 export type RendererCommandContextKey =
   | 'resource.focused'

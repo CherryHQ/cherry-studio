@@ -6,7 +6,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import {
   defineUiPlugin,
+  getPluginContextKey,
   getPluginI18nNamespace,
+  PluginScopeProvider,
   type SessionScope,
   UiPluginRegistry,
   usePluginContextKey,
@@ -99,21 +101,26 @@ describe('Renderer plugin host bridges', () => {
     expect(screen.getByText('plugin render crash')).toBeInTheDocument()
   })
 
-  it('bridges usePluginContextKey into CommandContextKeyProvider and cleans up on unmount', () => {
+  it('scopes usePluginContextKey under plugin.<pluginId>.<key> in CommandContextKeyProvider and cleans up on unmount', () => {
+    const expectedKey = getPluginContextKey('builtin.git', 'hasChanges')
+    expect(expectedKey).toBe('plugin.builtin.git.hasChanges')
+
     function ContextWriter({ active }: { active: boolean }) {
-      usePluginContextKey('vcs.hasChanges', active)
+      usePluginContextKey('hasChanges', active)
       return null
     }
 
     function ContextReader() {
       const snapshot = useCommandContextSnapshot()
-      return <div data-testid="ctx-val">{String(snapshot.get('vcs.hasChanges'))}</div>
+      return <div data-testid="ctx-val">{String(snapshot.get(expectedKey))}</div>
     }
 
     const { rerender } = render(
       <CommandContextKeyProvider>
         <CherryPluginUiHostProvider>
-          <ContextWriter active />
+          <PluginScopeProvider pluginId="builtin.git">
+            <ContextWriter active />
+          </PluginScopeProvider>
           <ContextReader />
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
