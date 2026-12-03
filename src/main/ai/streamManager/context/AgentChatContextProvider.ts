@@ -151,9 +151,17 @@ export class AgentChatContextProvider implements ChatContextProvider {
         'permission mode is not supported by the agent runtime'
       )
     }
-    // Interactive turns prefer the per-session override; headless runs keep the
-    // agent default so background tasks stay independent of sibling sessions.
-    const candidate = agent.type === 'local' ? null : !isHeadless && session.model ? session.model : agent.model
+    const deliveryMessage = req.agentDeliveryMessage
+    if (
+      deliveryMessage &&
+      (deliveryMessage.sessionId !== sessionId || deliveryMessage.role !== 'user' || !deliveryMessage.delivery)
+    ) {
+      throw new Error('Invalid durable agent delivery message')
+    }
+
+    const useAgentDefaultModel = isHeadless && !deliveryMessage
+    const candidate =
+      agent.type === 'local' ? null : useAgentDefaultModel ? agent.model : (session.model ?? agent.model)
     let providerUniqueModelId: UniqueModelId | null = null
     if (candidate) {
       try {
@@ -166,7 +174,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
     if (!providerUniqueModelId && agent.type !== 'local') {
       throw new AgentSessionDeliveryRoutingError(
         'TARGET_UNAVAILABLE',
-        isHeadless && session.model
+        useAgentDefaultModel && session.model
           ? `Agent ${agent.id} has no model configured (scheduled runs use the agent default)`
           : `Agent ${agent.id} has no model configured`
       )
@@ -177,15 +185,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Unsupported agent runtime type: ${agent.type}`)
     }
     const parentMessageId = agentSessionMessageService.captureHead(sessionId)
-    await driver.validateSession(session, { headless: isHeadless })
-
-    const deliveryMessage = req.agentDeliveryMessage
-    if (
-      deliveryMessage &&
-      (deliveryMessage.sessionId !== sessionId || deliveryMessage.role !== 'user' || !deliveryMessage.delivery)
-    ) {
-      throw new Error('Invalid durable agent delivery message')
-    }
+    await driver.validateSession(session, { useAgentDefaultModel })
 
     const resendId = req.trigger === 'submit-message' ? req.resendUnsentMessageId : undefined
     const unsent = resendId && agentSessionMessageService.getSessionMessage(sessionId, resendId)

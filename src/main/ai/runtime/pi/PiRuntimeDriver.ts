@@ -45,7 +45,7 @@ export class PiRuntimeDriver implements AgentSessionRuntimeDriver {
     return goal && { ...goal, armed: false }
   }
 
-  async validateSession(session: AgentSessionEntity, opts?: { headless?: boolean }): Promise<void> {
+  async validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): Promise<void> {
     await ensureImportedSessionHistory(session.id)
     await ensureRetiredSessionHistory(session.id)
     const cwd = session.workspace?.path
@@ -56,9 +56,7 @@ export class PiRuntimeDriver implements AgentSessionRuntimeDriver {
       throw new Error(`pi agent session ${session.id} has no agent`)
     }
     const agent = agentService.getAgent(session.agentId)
-    // Headless runs execute the agent default, so a stale session override
-    // must not fail (or pass) preflight for them.
-    const effectiveModel = opts?.headless ? agent?.model : (session.model ?? agent?.model)
+    const effectiveModel = opts?.useAgentDefaultModel ? agent?.model : (session.model ?? agent?.model)
     if (!effectiveModel) {
       throw new Error(`pi agent ${session.agentId} has no model configured`)
     }

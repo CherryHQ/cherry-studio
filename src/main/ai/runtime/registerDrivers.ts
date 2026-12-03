@@ -60,7 +60,7 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
 
   private implementationPromise: Promise<AgentSessionRuntimeDriver> | undefined
 
-  validateSession(session: AgentSessionEntity, opts?: { headless?: boolean }): Promise<void> {
+  validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): Promise<void> {
     return this.loadImplementation().then((driver) => driver.validateSession(session, opts))
   }
 

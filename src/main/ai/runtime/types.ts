@@ -440,10 +440,9 @@ export interface AgentSessionRuntimeDriver {
    * Per-driver session prerequisite check: throws if the session can't be
    * served (e.g. workspace path missing, credentials absent). Hosts call
    * this before `connect()` instead of hard-coding driver-specific guards.
-   * Headless runs execute the agent default, so drivers must preflight that
-   * model when `opts.headless` is set instead of the session override.
+   * `useAgentDefaultModel` selects the Agent default for preflight.
    */
-  validateSession(session: AgentSessionEntity, opts?: { headless?: boolean }): void | Promise<void>
+  validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): void | Promise<void>
   connect(input: AgentRuntimeConnectInput): Promise<AgentRuntimeConnection>
   /**
    * Notified when a session goes idle and its runtime is torn down. Lets a
