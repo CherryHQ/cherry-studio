@@ -19408,6 +19408,51 @@
     },
     {
       "capabilities": [
+        "reasoning",
+        "function-call",
+        "image-recognition",
+        "video-recognition"
+      ],
+      "contextWindow": 1000000,
+      "id": "minimax-m4",
+      "inputModalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "maxOutputTokens": 262144,
+      "metadata": {},
+      "name": "MiniMax-M4",
+      "outputModalities": [
+        "text"
+      ],
+      "ownedBy": "minimax",
+      "reasoning": {
+        "controls": [
+          {
+            "default": "max",
+            "kind": "effort",
+            "values": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ],
+        "defaultEffort": "max",
+        "supportedEfforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      }
+    },
+    {
+      "capabilities": [
         "function-call",
         "structured-output",
         "file-input"
@@ -35053,5 +35098,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "4b1a47816c522e01"
+  "version": "369ddffc5b9aec77"
 }
