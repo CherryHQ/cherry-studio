@@ -39,6 +39,7 @@ export interface SettingsFieldSchema {
   readonly type: 'boolean' | 'string' | 'number' | 'select'
   readonly labelKey: string
   readonly descriptionKey?: string
+  readonly placeholderKey?: string
   readonly defaultValue: unknown
   readonly options?: readonly { readonly value: string; readonly labelKey: string }[]
 }
@@ -141,8 +142,15 @@ export interface UiPluginContext {
   onDispose(cleanup: () => void): Disposable
 }
 
+export interface UiPluginI18nConfig {
+  readonly resources?: Readonly<Record<string, PluginI18nBundle>>
+  readonly loaders?: Readonly<Record<string, PluginI18nLoader>>
+}
+
 export interface UiPluginModule {
   readonly id: string
+  readonly i18n?: UiPluginI18nConfig
+  readonly settings?: PluginSettingsContribution
   setup(ctx: UiPluginContext): void
 }
 
@@ -176,14 +184,15 @@ export interface UiPluginRegistrySnapshot {
  */
 export class UiPluginRegistry {
   private readonly modules = new Map<string, UiPluginModule>()
+  private readonly registrationStores = new Map<string, DisposableStore>()
   private readonly stores = new Map<string, DisposableStore>()
   private readonly slots = new Map<string, RegisteredSlotEntry[]>()
   private readonly settingsPages = new Map<string, RegisteredPluginSettingsEntry>()
   private readonly commands = new Map<string, RegisteredPluginCommandEntry>()
   private readonly listeners = new Set<() => void>()
   private readonly i18nListeners = new Set<(event: PluginI18nChangeEvent) => void>()
-  private readonly i18nResources = new Map<string, Record<string, PluginI18nBundle>>()
-  private readonly i18nLoaders = new Map<string, Record<string, PluginI18nLoader>>()
+  private readonly i18nResources = new Map<string, { store: DisposableStore; data: Record<string, PluginI18nBundle> }>()
+  private readonly i18nLoaders = new Map<string, { store: DisposableStore; data: Record<string, PluginI18nLoader> }>()
   private version = 0
   private cachedSnapshot: UiPluginRegistrySnapshot = { version: 0, plugins: [] }
 
@@ -209,11 +218,11 @@ export class UiPluginRegistry {
 
   onI18nChange(listener: (event: PluginI18nChangeEvent) => void): Disposable {
     this.i18nListeners.add(listener)
-    for (const [pluginId, resources] of this.i18nResources.entries()) {
-      listener({ type: 'resources', pluginId, resources })
+    for (const [pluginId, entry] of this.i18nResources.entries()) {
+      listener({ type: 'resources', pluginId, resources: entry.data })
     }
-    for (const [pluginId, loaders] of this.i18nLoaders.entries()) {
-      listener({ type: 'loaders', pluginId, loaders })
+    for (const [pluginId, entry] of this.i18nLoaders.entries()) {
+      listener({ type: 'loaders', pluginId, loaders: entry.data })
     }
     return toDisposable(() => {
       this.i18nListeners.delete(listener)
@@ -224,11 +233,95 @@ export class UiPluginRegistry {
     for (const listener of this.i18nListeners) listener(event)
   }
 
+  private registerSettingsEntry(
+    pluginId: string,
+    contribution: PluginSettingsContribution,
+    store: DisposableStore
+  ): Disposable {
+    if (this.settingsPages.has(pluginId)) {
+      throw new Error(`Plugin "${pluginId}" already registered a settings page`)
+    }
+    const entry: RegisteredPluginSettingsEntry = { pluginId, contribution }
+    this.settingsPages.set(pluginId, entry)
+    this.notify()
+    return store.addCleanup(() => {
+      if (this.settingsPages.get(pluginId) === entry) {
+        this.settingsPages.delete(pluginId)
+        this.notify()
+      }
+    })
+  }
+
+  private registerI18nResources(
+    pluginId: string,
+    resources: Readonly<Record<string, PluginI18nBundle>>,
+    store: DisposableStore
+  ): Disposable {
+    const normalized: Record<string, PluginI18nBundle> = {}
+    for (const [lng, bundle] of Object.entries(resources)) {
+      normalized[normalizePluginLocale(lng)] = bundle
+    }
+    const existing = this.i18nResources.get(pluginId)
+    const merged = { ...existing?.data, ...normalized }
+    const ownerStore = existing?.store ?? store
+    this.i18nResources.set(pluginId, { store: ownerStore, data: merged })
+    this.emitI18nEvent({ type: 'resources', pluginId, resources: normalized })
+    return store.addCleanup(() => {
+      const current = this.i18nResources.get(pluginId)
+      if (!current || current.store !== store) return
+      this.i18nResources.delete(pluginId)
+      const currentLoaders = this.i18nLoaders.get(pluginId)
+      if (!currentLoaders || currentLoaders.store === store) {
+        this.i18nLoaders.delete(pluginId)
+        this.emitI18nEvent({ type: 'dispose', pluginId })
+      }
+    })
+  }
+
+  private registerI18nLoaders(
+    pluginId: string,
+    loaders: Readonly<Record<string, PluginI18nLoader>>,
+    store: DisposableStore
+  ): Disposable {
+    const normalized: Record<string, PluginI18nLoader> = {}
+    for (const [lng, loader] of Object.entries(loaders)) {
+      normalized[normalizePluginLocale(lng)] = loader
+    }
+    const existing = this.i18nLoaders.get(pluginId)
+    const merged = { ...existing?.data, ...normalized }
+    const ownerStore = existing?.store ?? store
+    this.i18nLoaders.set(pluginId, { store: ownerStore, data: merged })
+    this.emitI18nEvent({ type: 'loaders', pluginId, loaders: normalized })
+    return store.addCleanup(() => {
+      const current = this.i18nLoaders.get(pluginId)
+      if (!current || current.store !== store) return
+      this.i18nLoaders.delete(pluginId)
+      const currentResources = this.i18nResources.get(pluginId)
+      if (!currentResources || currentResources.store === store) {
+        this.i18nResources.delete(pluginId)
+        this.emitI18nEvent({ type: 'dispose', pluginId })
+      }
+    })
+  }
+
   registerPlugin(mod: UiPluginModule, options?: { enabled?: boolean }): Disposable {
     if (this.modules.has(mod.id)) {
       throw new Error(`UI plugin "${mod.id}" is already registered`)
     }
+    const regStore = new DisposableStore()
     this.modules.set(mod.id, mod)
+    this.registrationStores.set(mod.id, regStore)
+    try {
+      if (mod.i18n?.resources) this.registerI18nResources(mod.id, mod.i18n.resources, regStore)
+      if (mod.i18n?.loaders) this.registerI18nLoaders(mod.id, mod.i18n.loaders, regStore)
+      if (mod.settings) this.registerSettingsEntry(mod.id, mod.settings, regStore)
+    } catch (err) {
+      this.registrationStores.delete(mod.id)
+      this.modules.delete(mod.id)
+      regStore.dispose()
+      this.notify()
+      throw err
+    }
     if (options?.enabled !== false) {
       this.enablePlugin(mod.id)
     } else {
@@ -236,6 +329,8 @@ export class UiPluginRegistry {
     }
     return toDisposable(() => {
       this.disablePlugin(mod.id)
+      this.registrationStores.delete(mod.id)
+      regStore.dispose()
       this.modules.delete(mod.id)
       this.notify()
     })
@@ -275,17 +370,7 @@ export class UiPluginRegistry {
         }
       },
       settings: {
-        register: (contribution) => {
-          if (this.settingsPages.has(pluginId)) {
-            throw new Error(`Plugin "${pluginId}" already registered a settings page`)
-          }
-          this.settingsPages.set(pluginId, { pluginId, contribution })
-          this.notify()
-          return store.addCleanup(() => {
-            this.settingsPages.delete(pluginId)
-            this.notify()
-          })
-        }
+        register: (contribution) => this.registerSettingsEntry(pluginId, contribution, store)
       },
       commands: {
         register: (command) => {
@@ -301,34 +386,8 @@ export class UiPluginRegistry {
         }
       },
       i18n: {
-        registerResources: (resources) => {
-          const normalized: Record<string, PluginI18nBundle> = {}
-          for (const [lng, bundle] of Object.entries(resources)) {
-            normalized[normalizePluginLocale(lng)] = bundle
-          }
-          const existing = this.i18nResources.get(pluginId) ?? {}
-          this.i18nResources.set(pluginId, { ...existing, ...normalized })
-          this.emitI18nEvent({ type: 'resources', pluginId, resources: normalized })
-          return store.addCleanup(() => {
-            this.i18nResources.delete(pluginId)
-            this.i18nLoaders.delete(pluginId)
-            this.emitI18nEvent({ type: 'dispose', pluginId })
-          })
-        },
-        registerLoaders: (loaders) => {
-          const normalized: Record<string, PluginI18nLoader> = {}
-          for (const [lng, loader] of Object.entries(loaders)) {
-            normalized[normalizePluginLocale(lng)] = loader
-          }
-          const existing = this.i18nLoaders.get(pluginId) ?? {}
-          this.i18nLoaders.set(pluginId, { ...existing, ...normalized })
-          this.emitI18nEvent({ type: 'loaders', pluginId, loaders: normalized })
-          return store.addCleanup(() => {
-            this.i18nResources.delete(pluginId)
-            this.i18nLoaders.delete(pluginId)
-            this.emitI18nEvent({ type: 'dispose', pluginId })
-          })
-        }
+        registerResources: (resources) => this.registerI18nResources(pluginId, resources, store),
+        registerLoaders: (loaders) => this.registerI18nLoaders(pluginId, loaders, store)
       },
       onDispose: (cleanup) => store.addCleanup(cleanup)
     }

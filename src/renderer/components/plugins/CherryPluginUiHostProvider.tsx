@@ -7,7 +7,7 @@ import { type PluginHostActions, type PluginUiHostBridge, PluginUiHostProvider }
 import { usePersistCache as useCherryPersistCache } from '@data/hooks/useCache'
 import { type PluginCommandContextKey, useCommandContextKey } from '@renderer/hooks/command'
 import { ipcApi } from '@renderer/ipc'
-import { bootstrapBuiltinUiPlugins } from '@renderer/services/plugins/uiPluginRegistry'
+import { bootstrapBuiltinUiPlugins, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 
@@ -120,6 +120,21 @@ const CHERRY_PLUGIN_UI_HOST_BRIDGE: PluginUiHostBridge = {
 export function CherryPluginUiHostProvider({ children }: { readonly children: ReactNode }) {
   useEffect(() => {
     bootstrapBuiltinUiPlugins()
+    let active = true
+    void ipcApi
+      .request('plugin.list')
+      .then((list) => {
+        if (!active || !Array.isArray(list)) return
+        for (const item of list) {
+          if (item.installState === 'installed-disabled') {
+            uiPluginRegistry.disablePlugin(item.id)
+          }
+        }
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
   }, [])
 
   return <PluginUiHostProvider bridge={CHERRY_PLUGIN_UI_HOST_BRIDGE}>{children}</PluginUiHostProvider>
