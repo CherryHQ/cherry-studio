@@ -85,11 +85,13 @@ import { useAgentSessionCost } from '@renderer/hooks/agent/useAgentSessionCost'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useAgentSessionTaskEvents } from '@renderer/hooks/agent/useAgentSessionTaskEvents'
 import { useAgentToolParts } from '@renderer/hooks/agent/useAgentToolParts'
+import { useGitChangesStatus, type UseGitChangesStatusResult } from '@renderer/hooks/agent/useGitChanges'
 import { useCurrentTabId } from '@renderer/hooks/tab'
 import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
 import { type FileEditSession, useFileEditSession } from '@renderer/hooks/useFileEditSession'
 import { useToolResult } from '@renderer/hooks/useToolResult'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { AgentGitPanel } from '@renderer/pages/agents/components/git'
 import { agentBrowserRuntimeService } from '@renderer/services/AgentBrowserRuntimeService'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
@@ -303,6 +305,8 @@ interface AgentRightPanelScope {
   browserTitle: string
   developerMode: boolean
   filePreviewSelection: ArtifactPaneFileSelection | null
+  gitReady: boolean
+  gitTitle: string
   hasSystemWorkspaceEntries: boolean
   filesTitle: string
   profileTitle: string
@@ -338,6 +342,9 @@ const AgentRightPaneRuntimeContext = createContext<AgentRightPaneRuntime | null>
 const AgentRightPaneFileStateContext = createContext<AgentRightPaneFileState | null>(null)
 const AgentRightPaneActionsContext = createContext<AgentRightPaneActions | null>(null)
 const AgentFileNavigationContext = createContext<AgentFileNavigationRequest | null>(null)
+const AgentGitStatusContext = createContext<
+  (UseGitChangesStatusResult & { setGitPanelActive: (active: boolean) => void }) | null
+>(null)
 
 function useAgentRightPaneMeta(): AgentRightPaneMeta {
   const value = use(AgentRightPaneMetaContext)
@@ -646,6 +653,23 @@ function AgentRightPaneStateProvider({
 }: AgentRightPaneScopeProps) {
   const { t } = useTranslation()
   const [enableDeveloperMode] = usePreference('app.developer_mode.enabled')
+  const [gitPanelActive, setGitPanelActive] = useState(false)
+  const gitEnabled = Boolean(workspaceId && (workspaceType === 'user' || workspaceType === 'worktree'))
+  const gitIsStreaming = Boolean(streamingLayers && streamingLayers.liveMessageIds.length > 0)
+  const gitChanges = useGitChangesStatus({
+    workspaceId,
+    enabled: gitEnabled,
+    panelActive: gitPanelActive,
+    isStreaming: gitIsStreaming
+  })
+  const gitReady = Boolean(gitChanges.status?.isGitRepo && gitChanges.status.gitAvailable)
+  const gitStatusContextValue = useMemo(
+    () => ({
+      ...gitChanges,
+      setGitPanelActive
+    }),
+    [gitChanges]
+  )
   const [flowTabState, setFlowTabState] = useState<{ sessionId?: string; tabs: AgentFlowTab[] }>(() => ({
     sessionId,
     tabs: []
@@ -1027,6 +1051,8 @@ function AgentRightPaneStateProvider({
       browserTitle: t('agent.right_pane.tabs.browser'),
       developerMode: enableDeveloperMode,
       filePreviewSelection: previewFileSelection,
+      gitReady,
+      gitTitle: t('agent.right_pane.tabs.git'),
       hasSystemWorkspaceEntries,
       filesTitle: t('agent.right_pane.tabs.files'),
       flowTab,
@@ -1040,6 +1066,7 @@ function AgentRightPaneStateProvider({
     [
       enableDeveloperMode,
       flowTab,
+      gitReady,
       previousFlowTab,
       goBackFlow,
       hasSystemWorkspaceEntries,
@@ -1055,35 +1082,37 @@ function AgentRightPaneStateProvider({
       <AgentRightPaneMetaContext value={meta}>
         <AgentRightPaneFileStateContext value={fileState}>
           <AgentRightPaneRuntimeContext value={runtime}>
-            <RightPanelProvider
-              capabilities={AGENT_RIGHT_PANEL_CAPABILITIES}
-              scope={scope}
-              defaultPanelId={RESOURCE_PANE_TAB}
-              defaultOpen={defaultOpen}
-              onOpenChange={onOpenChange}
-              userOpenIntentSeq={userOpenIntentSeq}
-              present={present}>
-              <ResourcePaneLocateOpener revealRequest={revealRequest} />
-              <AgentRightPaneActionsProvider
-                artifactOpenRequestRef={artifactOpenRequestRef}
-                conversationState={conversationState}
-                sessionId={sessionId}
-                workspacePath={workspacePath}
-                acceptedWorkspacePath={fileWorkspace.path}
-                replaceFlowTab={replaceFlowTab}
-                openBrowserUrl={openBrowserUrl}
-                previewFileSelection={previewFileSelection}
-                requestFileSelection={requestFileSelection}
-                closeInactiveFileTab={closeInactiveFileTab}
-                retainFileTabs={retainFileTabs}
-                selectFile={selectFile}
-                setFileEditMode={requestFileEditMode}
-                setFileTreeExpandedIds={setFileTreeExpandedIds}
-                setFileTreeSearchKeyword={setFileTreeSearchKeyword}
-                workspaceCurrent={fileWorkspace.key === workspaceKey}>
-                <AgentDetailsScope present={present}>{children}</AgentDetailsScope>
-              </AgentRightPaneActionsProvider>
-            </RightPanelProvider>
+            <AgentGitStatusContext value={gitStatusContextValue}>
+              <RightPanelProvider
+                capabilities={AGENT_RIGHT_PANEL_CAPABILITIES}
+                scope={scope}
+                defaultPanelId={RESOURCE_PANE_TAB}
+                defaultOpen={defaultOpen}
+                onOpenChange={onOpenChange}
+                userOpenIntentSeq={userOpenIntentSeq}
+                present={present}>
+                <ResourcePaneLocateOpener revealRequest={revealRequest} />
+                <AgentRightPaneActionsProvider
+                  artifactOpenRequestRef={artifactOpenRequestRef}
+                  conversationState={conversationState}
+                  sessionId={sessionId}
+                  workspacePath={workspacePath}
+                  acceptedWorkspacePath={fileWorkspace.path}
+                  replaceFlowTab={replaceFlowTab}
+                  openBrowserUrl={openBrowserUrl}
+                  previewFileSelection={previewFileSelection}
+                  requestFileSelection={requestFileSelection}
+                  closeInactiveFileTab={closeInactiveFileTab}
+                  retainFileTabs={retainFileTabs}
+                  selectFile={selectFile}
+                  setFileEditMode={requestFileEditMode}
+                  setFileTreeExpandedIds={setFileTreeExpandedIds}
+                  setFileTreeSearchKeyword={setFileTreeSearchKeyword}
+                  workspaceCurrent={fileWorkspace.key === workspaceKey}>
+                  <AgentDetailsScope present={present}>{children}</AgentDetailsScope>
+                </AgentRightPaneActionsProvider>
+              </RightPanelProvider>
+            </AgentGitStatusContext>
             <ConfirmDialog
               open={pendingLeave !== null}
               onOpenChange={(open) => {
@@ -1881,6 +1910,32 @@ function resolveAgentTraceReadiness(scope: AgentRightPanelScope): RightPanelRead
 /** Stable capability registry; runtime messages are intentionally absent. */
 const TRACE_PANE_ID = 'trace'
 const BROWSER_PANE_ID = 'browser'
+const GIT_PANE_ID = 'git'
+
+function AgentGitRightPanel({ active, scope }: RightPanelComponentProps<AgentRightPanelScope>) {
+  const gitCtx = use(AgentGitStatusContext)
+  const setGitPanelActive = gitCtx?.setGitPanelActive
+
+  useEffect(() => {
+    setGitPanelActive?.(active)
+    return () => setGitPanelActive?.(false)
+  }, [active, setGitPanelActive])
+
+  if (!scope.meta.workspaceId || !gitCtx) return null
+
+  return (
+    <AgentGitPanel
+      workspaceId={scope.meta.workspaceId}
+      workspaceType={scope.meta.workspaceType}
+      status={gitCtx.status}
+      loading={gitCtx.loading}
+      error={gitCtx.error}
+      revision={gitCtx.revision}
+      onRefresh={gitCtx.refresh}
+      headerActions={<RightPanelHeaderControls canMaximize />}
+    />
+  )
+}
 const AGENT_RESOURCE_PANE_CAPABILITY = createResourcePaneCapability<AgentRightPanelScope>({
   instanceKey: 'agent-resources'
 })
@@ -1918,6 +1973,17 @@ const AGENT_RIGHT_PANEL_CAPABILITIES = [
     })
   },
   AGENT_BROWSER_PANE_CAPABILITY,
+  {
+    component: AgentGitRightPanel,
+    resolve: (scope) => ({
+      id: GIT_PANE_ID,
+      instanceKey: `workspace:${scope.meta.workspaceId ?? ''}\0${scope.meta.workspacePath ?? ''}:git`,
+      title: scope.gitTitle,
+      readiness: scope.gitReady ? 'ready' : 'unavailable',
+      headerMode: 'content',
+      canMaximize: true
+    })
+  },
   AGENT_TRACE_PANE_CAPABILITY,
   {
     component: AgentFlowRightPanel,
@@ -1958,6 +2024,8 @@ const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
 }) {
   const { t } = useTranslation()
   const [browserControlEnabled] = usePreference('app.browser.agent_control.enabled')
+  const gitStatus = use(AgentGitStatusContext)?.status
+  const gitChangeCount = gitStatus?.files.length ?? 0
 
   return (
     <>
@@ -1965,6 +2033,22 @@ const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
         tab={FILES_PANE_ID}
         label={t('agent.right_pane.tabs.files')}
         icon={<FolderOpen className="size-3.5" />}
+      />
+      <RightPanelShortcut
+        tab={GIT_PANE_ID}
+        label={t('agent.right_pane.tabs.git')}
+        icon={
+          <span className="relative inline-flex items-center justify-center">
+            <GitBranch className="size-3.5" />
+            {gitChangeCount > 0 && (
+              <span
+                data-testid="agent-right-pane-git-badge"
+                className="absolute -top-1.5 -right-2 min-w-3.5 rounded-full bg-primary px-1 text-center text-[9px] leading-3.5 font-semibold text-primary-foreground">
+                {gitChangeCount > 99 ? '99+' : gitChangeCount}
+              </span>
+            )}
+          </span>
+        }
       />
       {browserEnabled && browserControlEnabled && (
         <RightPanelShortcut
