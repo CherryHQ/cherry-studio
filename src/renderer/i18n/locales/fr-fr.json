@@ -3957,6 +3957,7 @@
   "provider.azure-openai": "Azure OpenAI",
   "provider.baichuan": "Baichuan",
   "provider.baidu-cloud": "Baidu Cloud",
+  "provider.brocoding": "Brocoding",
   "provider.burncloud": "BurnCloud",
   "provider.cerebras": "Cerebras AI",
   "provider.cherryai": "CherryAI",
