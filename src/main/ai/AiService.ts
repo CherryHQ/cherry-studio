@@ -731,14 +731,15 @@ export class AiService extends BaseService {
     // Route attachments: native files stay inline, non-native become capped text
     // (always visible — never gated on the model calling read_file). The cap is
     // one shared pool, priced against what the rest of the request already spends.
+    const primaryImageEdgeLimit = resolveImageEdgeLimit({
+      providerId: provider.id,
+      presetProviderId: provider.presetProviderId,
+      modelId: model.apiModelId ?? model.id
+    })
     const preparedMessages = await prepareChatMessages(request.messages ?? [], {
       attachments: fileAttachments,
       nativeSupport: nativeFileSupport,
-      imageEdgeLimit: resolveImageEdgeLimit({
-        providerId: provider.id,
-        presetProviderId: provider.presetProviderId,
-        modelId: model.apiModelId ?? model.id
-      }),
+      imageEdgeLimit: primaryImageEdgeLimit,
       isToolCapable: isFunctionCallingModel(model),
       // A caller that owns its context (the gateway) manages its own window;
       // reshaping its attachments against ours would be guesswork.
@@ -816,6 +817,7 @@ export class AiService extends BaseService {
           primaryUniqueModelId: model.id,
           primaryHasTools: !!tools && Object.keys(tools).length > 0,
           requiredNativeFileSupport: resolveRequiredNativeFileSupport(request.messages, nativeFileSupport),
+          primaryImageEdgeLimit,
           extraFeatures,
           retryPolicy,
           createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>

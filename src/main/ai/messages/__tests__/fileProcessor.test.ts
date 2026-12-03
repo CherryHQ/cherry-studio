@@ -193,6 +193,16 @@ describe('attachment image padding', () => {
     expect(result?.filename).toBe('strip.png')
   })
 
+  it('pads a thin static image for a local agent without imposing a maximum edge', async () => {
+    const bytes = await input(256, 4)
+    const result = await materializeNativeFilePart(partFor(bytes), undefined, { enforceProviderImageEdges: false })
+    const output = Buffer.from(result!.url.split(',')[1], 'base64')
+    expect(await sharp(output).metadata()).toMatchObject({ width: 256, height: 15 })
+    const wide = await input(8300, 40)
+    const kept = partFor(wide)
+    expect(await materializeNativeFilePart(kept, undefined, { enforceProviderImageEdges: false })).toEqual(kept)
+  })
+
   it.each([
     [1000, 15],
     [15, 1000],

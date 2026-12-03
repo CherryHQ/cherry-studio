@@ -25,6 +25,7 @@ import { isUniqueModelId, type Model, parseUniqueModelId, type UniqueModelId } f
 import type { Provider } from '@shared/data/types/provider'
 import { isAudioModel, isFunctionCallingModel, isVideoModel, isVisionModel } from '@shared/utils/model'
 
+import { resolveImageEdgeLimit } from '../../../messages/fileProcessor'
 import type { AiChatRequest, AppProviderSettingsMap } from '../../../types'
 import type { AgentOptions } from '../loop/types'
 import { buildAgentParams } from '../params/buildAgentParams'
@@ -47,6 +48,11 @@ export interface BuildFallbackModelsArgs {
   primaryHasTools: boolean
   /** Native attachment shapes preserved for the primary and replayed to fallbacks. */
   requiredNativeFileSupport: NativeFileSupport
+  /**
+   * Longest image edge the request's attachments were prepared for (`null`: originals kept).
+   * A fallback with a stricter known edge limit cannot be fed those images.
+   */
+  primaryImageEdgeLimit?: number | null
   extraFeatures: readonly RequestFeature[]
   retryPolicy: RetryPolicy
   createUsagePlugin: (input: {
@@ -137,6 +143,21 @@ async function resolveFallback(
   if (required.image && !isVisionModel(model)) {
     logger.info('skipping fallback without vision for an image request', { uniqueModelId })
     return null
+  }
+  if (required.image) {
+    const fallbackEdgeLimit = resolveImageEdgeLimit({
+      providerId: provider.id,
+      presetProviderId: provider.presetProviderId,
+      modelId: model.apiModelId ?? model.id
+    })
+    const preparedEdgeLimit = args.primaryImageEdgeLimit ?? null
+    if (fallbackEdgeLimit !== null && (preparedEdgeLimit === null || preparedEdgeLimit > fallbackEdgeLimit)) {
+      logger.info('skipping fallback with a stricter image edge limit than the prepared attachments', {
+        uniqueModelId,
+        fallbackEdgeLimit
+      })
+      return null
+    }
   }
   if (required.video && !isVideoModel(model)) {
     logger.info('skipping fallback without video input for a video request', { uniqueModelId })

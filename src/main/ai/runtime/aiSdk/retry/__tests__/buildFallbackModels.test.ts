@@ -152,6 +152,32 @@ describe('buildFallbackModels', () => {
     expect(await resolve()).not.toBeNull()
   })
 
+  it('skips a DeepSeek fallback for image input prepared without an edge limit, and keeps it when prepared for 8192', async () => {
+    getByKey.mockReturnValue(
+      makeModel({
+        id: 'deepseek::flash',
+        providerId: 'deepseek',
+        apiModelId: 'deepseek-v4-flash',
+        capabilities: [VISION]
+      })
+    )
+    getByProviderId.mockReturnValue(makeProvider({ id: 'deepseek' }))
+    stubBuildAgentParams('deepseek-v4-flash')
+    const args = {
+      ...baseArgs,
+      primaryUniqueModelId: 'openai::gpt-4' as const,
+      requiredNativeFileSupport: { ...NO_NATIVE_SUPPORT, image: true },
+      retryPolicy: policy(['deepseek::flash'])
+    }
+
+    const [unprepared] = buildFallbackModels({ ...args, primaryImageEdgeLimit: null })
+    expect(await unprepared()).toBeNull()
+    expect(buildAgentParams).not.toHaveBeenCalled()
+
+    const [prepared] = buildFallbackModels({ ...args, primaryImageEdgeLimit: 8192 })
+    expect(await prepared()).not.toBeNull()
+  })
+
   it('resolves to null for a non-function-calling fallback when the request has active tools', async () => {
     getByKey.mockReturnValue(makeModel({ id: 'anthropic::no-fc', providerId: 'anthropic', capabilities: [] }))
 

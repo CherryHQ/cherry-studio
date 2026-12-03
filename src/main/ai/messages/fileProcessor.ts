@@ -208,7 +208,10 @@ async function validateImage(
   imageEdgeLimit: number | null = null
 ): Promise<FileUIPart | null> {
   // No known limit: the maximum edge never applies and only the minimum is padded.
-  const maxEdge = imageEdgeLimit ?? Number.POSITIVE_INFINITY
+  // Local filesystem agents own their transport limits, so they never get a maximum edge or a
+  // rejection for a multiframe PNG, but static images below the minimum edge are still padded
+  // (OpenCode with an Ark model forwards the image unchanged and Ark rejects edges under 15 px).
+  const maxEdge = enforceProviderImageEdges ? (imageEdgeLimit ?? Number.POSITIVE_INFINITY) : Number.POSITIVE_INFINITY
   try {
     const comma = normalized.url.indexOf(',')
     if (comma < 0) return null
@@ -224,9 +227,6 @@ async function validateImage(
     // Metadata/magic alone accepts truncated pixel data. Strict decode also
     // rejects malformed-but-displayable files; persisted attachments stay intact.
     await sharp(bytes, { failOn: 'error', limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS }).stats()
-    // Local filesystem agents own their transport limits. Validate bytes but do
-    // not discard animation or impose a cloud provider's edge contract.
-    if (!enforceProviderImageEdges) return normalized
     try {
       const animated = /^image\/(?:gif|webp)$/i.test(normalized.mediaType)
       const metadata = await sharp(bytes, {
