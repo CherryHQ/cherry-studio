@@ -21,6 +21,8 @@ import {
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
+import { cn } from '@renderer/utils/style'
 
 const MarkdownExportSettings: FC = () => {
   const { t } = useTranslation()
@@ -87,8 +89,8 @@ const MarkdownExportSettings: FC = () => {
           <SettingRowTitle className="flex items-center gap-1.5">
             {t('settings.data.markdown_export.path')} <HelpTooltip content={t('settings.data.markdown_export.help')} />
           </SettingRowTitle>
-          <RowFlex className="w-78.75 items-center gap-1.25">
-            <InputGroup className="h-8 w-62.5">
+          <RowFlex className={cn('items-center gap-1.5', settingsControlClasses.text)}>
+            <InputGroup className="h-8 min-w-0 flex-1">
               <InputGroupInput
                 type="text"
                 value={markdownExportPath || ''}

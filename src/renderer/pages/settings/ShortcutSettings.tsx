@@ -581,7 +581,6 @@ const ShortcutSettings: FC = () => {
   const renderShortcutRow = (record: (typeof shortcuts)[number], isLast: boolean) => {
     const switchNode = (
       <Switch
-        size="sm"
         checked={record.preference.enabled}
         disabled={
           !record.preference.binding.length ||
@@ -615,7 +614,7 @@ const ShortcutSettings: FC = () => {
         id={`setting-shortcut-${shortcutAnchorId(record.command)}`}
         data-focused={record.command === focusedCommand || undefined}
         className={cn(
-          'grid scroll-mt-6 grid-cols-[minmax(0,1fr)_14rem_2.5rem] items-center gap-3 py-2.5',
+          'grid scroll-mt-6 grid-cols-[minmax(0,1fr)_14rem_2.75rem] items-center gap-3 py-2.5',
           !record.preference.enabled && 'opacity-60',
           !isLast && 'border-b border-border-subtle',
           record.command === focusedCommand &&
@@ -708,28 +707,28 @@ const ShortcutSettings: FC = () => {
         }
       />
 
-      {showNumberSettings && (
-        <div ref={focusedCommand && isNumberShortcut(focusedCommand) ? focusedRowRef : undefined}>
-          <NumberShortcutSettings
-            mode={numberMode}
-            saving={savingNumberMode}
-            onChange={(mode) => void handleNumberModeChange(mode)}
-          />
-        </div>
-      )}
-      {(visibleShortcuts.length > 0 || !showNumberSettings) && (
-        <SettingGroup theme={theme} className="mt-0 p-0">
-          {visibleShortcuts.length > 0 ? (
-            <div className="px-4">
-              {visibleShortcuts.map((record, index) =>
-                renderShortcutRow(record, index === visibleShortcuts.length - 1)
-              )}
-            </div>
-          ) : (
+      <SettingGroup theme={theme} className="mt-0 p-0">
+        {showNumberSettings && (
+          <div
+            ref={focusedCommand && isNumberShortcut(focusedCommand) ? focusedRowRef : undefined}
+            className={cn('px-4 py-3', visibleShortcuts.length > 0 && 'border-b border-border-subtle')}>
+            <NumberShortcutSettings
+              mode={numberMode}
+              saving={savingNumberMode}
+              onChange={(mode) => void handleNumberModeChange(mode)}
+            />
+          </div>
+        )}
+        {visibleShortcuts.length > 0 ? (
+          <div className="px-4">
+            {visibleShortcuts.map((record, index) => renderShortcutRow(record, index === visibleShortcuts.length - 1))}
+          </div>
+        ) : (
+          !showNumberSettings && (
             <div className="py-10 text-center text-sm text-muted-foreground">{t('settings.shortcuts.empty')}</div>
-          )}
-        </SettingGroup>
-      )}
+          )
+        )}
+      </SettingGroup>
     </SettingsContentColumn>
   )
 }

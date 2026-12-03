@@ -199,7 +199,11 @@ export function BrowserSettings() {
                 setSaving(false)
               }
             }}>
-            <SelectTrigger aria-label={t('settings.browser.startPage')} className={settingsControlClasses.field}>
+            <SelectTrigger
+              variant="ghost"
+              size="sm"
+              aria-label={t('settings.browser.startPage')}
+              className={settingsControlClasses.select}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

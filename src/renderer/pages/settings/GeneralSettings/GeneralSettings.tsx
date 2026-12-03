@@ -387,28 +387,27 @@ const GeneralSettings: FC = () => {
         <SettingDivider />
         <SettingRow id="setting-general-display-language" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.general.interface_language')}</SettingRowTitle>
-          <div className="w-full max-w-60 min-w-0">
-            <Select value={displayLanguage} onValueChange={onSelectLanguage}>
-              <SelectTrigger
-                size="sm"
-                className="w-full text-sm"
-                aria-label={appLanguageOptions.find((lang) => lang.value === displayLanguage)?.label}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="text-sm">
-                {appLanguageOptions.map((lang) => (
-                  <SelectItem className="text-sm" key={lang.value} value={lang.value}>
-                    <Flex className="items-center gap-2">
-                      <span role="img" aria-label={lang.flag}>
-                        {lang.flag}
-                      </span>
-                      {lang.label}
-                    </Flex>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          <Select value={displayLanguage} onValueChange={onSelectLanguage}>
+            <SelectTrigger
+              variant="ghost"
+              size="sm"
+              className={settingsControlClasses.select}
+              aria-label={appLanguageOptions.find((lang) => lang.value === displayLanguage)?.label}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="text-sm">
+              {appLanguageOptions.map((lang) => (
+                <SelectItem className="text-sm" key={lang.value} value={lang.value}>
+                  <Flex className="items-center gap-2">
+                    <span role="img" aria-label={lang.flag}>
+                      {lang.flag}
+                    </span>
+                    {lang.label}
+                  </Flex>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </SettingRow>
       </SettingGroup>
       <SettingGroup theme={theme}>
@@ -680,7 +679,7 @@ const GeneralSettings: FC = () => {
             <SettingDivider />
             <SettingRow id="setting-general-remote-debugging-port" className="scroll-mt-6">
               <SettingRowTitle>{t('settings.developer.cdp.port')}</SettingRowTitle>
-              <div className="w-28 shrink-0">
+              <div className={settingsControlClasses.compact}>
                 <InputNumber
                   value={remoteDebuggingPort}
                   disabled={!remoteDebuggingEnabled || isSavingDeveloperSettings}

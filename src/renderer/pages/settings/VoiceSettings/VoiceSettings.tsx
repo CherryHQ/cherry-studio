@@ -870,7 +870,11 @@ function VoiceSettings() {
               onValueChange={(value) =>
                 savePreference(() => setMicrophoneDeviceId(value === EMPTY_VALUE ? null : value))
               }>
-              <SelectTrigger className={settingsControlClasses.model} aria-label={t('settings.voice.microphone.label')}>
+              <SelectTrigger
+                variant="ghost"
+                size="sm"
+                className={settingsControlClasses.select}
+                aria-label={t('settings.voice.microphone.label')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -951,7 +955,11 @@ function VoiceSettings() {
                 })
               })
             }}>
-            <SelectTrigger className={settingsControlClasses.model} aria-label={t('settings.voice.recognition.model')}>
+            <SelectTrigger
+              variant="ghost"
+              size="sm"
+              className={settingsControlClasses.select}
+              aria-label={t('settings.voice.recognition.model')}>
               <SelectValue>
                 {recognitionModel && recognitionDescriptor?.resourceOperations.includes(VoiceResourceOperation.Download)
                   ? t(MODEL_LABEL_KEYS[recognitionDescriptor.id])
@@ -1017,7 +1025,9 @@ function VoiceSettings() {
             }
             onValueChange={(value) => void selectRecognitionLanguage(value)}>
             <SelectTrigger
-              className={settingsControlClasses.model}
+              variant="ghost"
+              size="sm"
+              className={settingsControlClasses.select}
               aria-label={t('settings.voice.recognition.language')}>
               <SelectValue placeholder={t('common.select')}>
                 {automaticLanguage
@@ -1113,7 +1123,11 @@ function VoiceSettings() {
                 }
                 savePreference(() => setSpeechPreferences({ modelId: value === EMPTY_VALUE ? '' : value, voiceId: '' }))
               }}>
-              <SelectTrigger className={settingsControlClasses.model} aria-label={t('settings.voice.speech.model')}>
+              <SelectTrigger
+                variant="ghost"
+                size="sm"
+                className={settingsControlClasses.select}
+                aria-label={t('settings.voice.speech.model')}>
                 <SelectValue>
                   {speechModel && isSpeechModelId(speechModel) ? t(MODEL_LABEL_KEYS[speechModel]) : undefined}
                 </SelectValue>
@@ -1169,7 +1183,11 @@ function VoiceSettings() {
               const language = value === EMPTY_VALUE ? '' : value
               savePreference(() => setSpeechPreferences({ language }))
             }}>
-            <SelectTrigger className={settingsControlClasses.model} aria-label={t('settings.voice.speech.language')}>
+            <SelectTrigger
+              variant="ghost"
+              size="sm"
+              className={settingsControlClasses.select}
+              aria-label={t('settings.voice.speech.language')}>
               <SelectValue placeholder={t('common.select')} />
             </SelectTrigger>
             <SelectContent>
@@ -1201,7 +1219,11 @@ function VoiceSettings() {
                     })
                   )
                 }}>
-                <SelectTrigger className={settingsControlClasses.model} aria-label={t('settings.voice.speech.voice')}>
+                <SelectTrigger
+                  variant="ghost"
+                  size="sm"
+                  className={settingsControlClasses.select}
+                  aria-label={t('settings.voice.speech.voice')}>
                   <SelectValue placeholder={t('common.select')} />
                 </SelectTrigger>
                 <SelectContent>

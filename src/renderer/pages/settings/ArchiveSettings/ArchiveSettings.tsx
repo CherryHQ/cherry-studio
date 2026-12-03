@@ -388,7 +388,7 @@ const ArchiveSettings: FC = () => {
             items={retentionOptions}
             selectedId={String(retentionDays)}
             onSelect={(id) => setRetentionDays(Number(id))}
-            triggerClassName="h-8 w-28 max-w-full gap-2 px-2"
+            triggerClassName="h-8 w-auto max-w-full gap-1.5 border-transparent px-2.5 hover:bg-muted/60"
             renderSelected={({ label }) => <span className="truncate">{label}</span>}
             renderItem={({ label }, isSelected) => (
               <div className="flex w-full items-center gap-2">

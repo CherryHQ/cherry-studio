@@ -14,8 +14,10 @@ import {
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import type { NotificationSource } from '@renderer/types/notification'
+import { cn } from '@renderer/utils/style'
 
 const logger = loggerService.withContext('NotificationSettings')
 
@@ -92,7 +94,7 @@ const NotificationSettings: FC = () => {
             <span>{t('settings.notification.daily_budget')}</span>
             <HelpTooltip content={t('settings.notification.daily_budget_hint')} placement="right" />
           </SettingRowTitle>
-          <div className="relative w-28">
+          <div className={cn('relative', settingsControlClasses.compact)}>
             <InputNumber
               className="w-full pr-7"
               aria-label={`${t('settings.notification.daily_budget')} (k)`}
@@ -117,7 +119,7 @@ const NotificationSettings: FC = () => {
         <SettingRow id="setting-notifications-daily-threshold" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.notification.daily_threshold')}</SettingRowTitle>
           <InputNumber
-            className="w-28"
+            className={settingsControlClasses.compact}
             aria-label={t('settings.notification.daily_threshold')}
             value={notificationSettings.threshold}
             min={1}

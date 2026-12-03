@@ -38,6 +38,7 @@ import { useAssistants } from '@renderer/hooks/useAssistant'
 import { useDefaultModel } from '@renderer/hooks/useModel'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import type { Assistant } from '@renderer/types/assistant'
 import { cn } from '@renderer/utils/style'
@@ -164,7 +165,7 @@ const QuickAssistantSettings: FC = () => {
             />
           </SettingRow>
           <SettingDivider />
-          <SettingRow role="group" aria-labelledby={configurationTitleId} className="min-h-8.5 flex-nowrap gap-3">
+          <SettingRow role="group" aria-labelledby={configurationTitleId} className="gap-3">
             <SettingRowTitle id={configurationTitleId} className={isAssistantMode ? 'gap-2.5' : undefined}>
               {t(
                 isAssistantMode
@@ -175,12 +176,13 @@ const QuickAssistantSettings: FC = () => {
             </SettingRowTitle>
             {isAssistantMode ? (
               selectedAssistant ? (
-                <RowFlex className="items-center">
+                <RowFlex className={cn('items-center', settingsControlClasses.model)}>
                   <Popover open={assistantSelectOpen} onOpenChange={setAssistantSelectOpen}>
                     <PopoverTrigger asChild>
                       <Button
                         variant="outline"
-                        className="h-8.5 w-75 justify-between px-2 shadow-none"
+                        size="sm"
+                        className="w-full justify-between px-2 shadow-none"
                         aria-expanded={assistantSelectOpen}>
                         <AssistantOption
                           assistant={selectedAssistant}
@@ -191,7 +193,7 @@ const QuickAssistantSettings: FC = () => {
                       </Button>
                     </PopoverTrigger>
                     <PopoverContent
-                      className="w-75 p-0"
+                      className="w-(--radix-popover-trigger-width) p-0"
                       align="end"
                       onFocusOutside={(event) => {
                         // The embedded quick assistant preview auto-focuses its input on render.

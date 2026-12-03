@@ -388,7 +388,7 @@ const ChannelInstanceRow: FC<{
         destructive
         onConfirm={onDelete}
       />
-      <Switch checked={channel.isActive} size="sm" onCheckedChange={onToggle} />
+      <Switch checked={channel.isActive} onCheckedChange={onToggle} />
     </div>
   )
 }

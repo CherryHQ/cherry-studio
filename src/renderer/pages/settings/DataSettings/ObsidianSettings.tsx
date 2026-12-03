@@ -16,6 +16,7 @@ import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { SettingGroup, SettingRow, SettingRowTitle, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { ipcApi } from '@renderer/ipc'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import {
   findPreferredObsidianVault,
   getObsidianVaultOptions,
@@ -78,7 +79,7 @@ const ObsidianSettings: FC = () => {
               <Spinner text={t('common.loading')} />
             ) : vaults.length > 0 ? (
               <Select value={findPreferredObsidianVault(vaults, defaultObsidianVault)?.id} onValueChange={handleChange}>
-                <SelectTrigger className="w-75 max-w-full">
+                <SelectTrigger variant="ghost" size="sm" className={settingsControlClasses.select}>
                   <SelectValue placeholder={t('settings.data.obsidian.default_vault_placeholder')} />
                 </SelectTrigger>
                 <SelectContent>

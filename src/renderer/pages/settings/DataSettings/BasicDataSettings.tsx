@@ -364,7 +364,11 @@ const BasicDataSettings: React.FC = () => {
             {t('settings.data.log_retention.label')} <HelpTooltip content={t('settings.data.log_retention.help')} />
           </SettingRowTitle>
           <Select value={String(logRetentionDays)} onValueChange={(value) => void setLogRetentionDays(Number(value))}>
-            <SelectTrigger className={settingsControlClasses.field} aria-label={t('settings.data.log_retention.label')}>
+            <SelectTrigger
+              variant="ghost"
+              size="sm"
+              className={settingsControlClasses.select}
+              aria-label={t('settings.data.log_retention.label')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

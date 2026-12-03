@@ -24,6 +24,7 @@ import {
   SettingRowTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useLanguages } from '@renderer/hooks/translate'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { formatApiKeys, joinApiKeyString, splitApiKeyString, validateApiHost } from '@renderer/utils/api'
 import { cn } from '@renderer/utils/style'
@@ -261,7 +262,7 @@ export function ProcessorPanel({
       <div className={cn('flex min-h-8 flex-wrap items-center justify-between gap-3', hasProcessorDetails && 'mb-2')}>
         <SettingRowTitle>{t('settings.tool.file_processing.default_engine')}</SettingRowTitle>
         <Select value={processor.id} disabled={selectionDisabled} onValueChange={handleProcessorChange}>
-          <SelectTrigger size="sm" className="h-8 w-56 text-sm" aria-label={featureTitle}>
+          <SelectTrigger variant="ghost" size="sm" className={settingsControlClasses.select} aria-label={featureTitle}>
             <SelectValue placeholder={t('common.select')} />
           </SelectTrigger>
           <SelectContent>
@@ -346,7 +347,7 @@ export function ProcessorPanel({
             <Select
               value={doc2xCapability.modelId || 'v2'}
               onValueChange={(value) => void setDoc2xOptionAndPersist('modelId', value)}>
-              <SelectTrigger size="sm" className="w-full max-w-65">
+              <SelectTrigger variant="ghost" size="sm" className={settingsControlClasses.select}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="start">
@@ -363,7 +364,7 @@ export function ProcessorPanel({
               value={String(doc2xCapability.formulaLevel ?? 0)}
               disabled={doc2xCapability.modelId !== 'v3-2026'}
               onValueChange={(value) => void setDoc2xOptionAndPersist('formulaLevel', Number(value))}>
-              <SelectTrigger size="sm" className="w-full max-w-65">
+              <SelectTrigger variant="ghost" size="sm" className={settingsControlClasses.select}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="start">
