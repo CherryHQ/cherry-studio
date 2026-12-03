@@ -61,47 +61,47 @@ export function openP2pDataChannel(
     return Promise.reject(new P2pSignalError('Unexpected P2P DataChannel'))
   }
   channel.binaryType = 'arraybuffer'
-  const opening = Promise.withResolvers<P2pDataStream>()
-  const abort = () => {
-    opening.reject(signal.reason)
-    stream.abort(new Error('P2P DataChannel cancelled'))
-  }
-  const clearOpening = () => {
-    channel.onopen = null
-    signal.removeEventListener('abort', abort)
-  }
-  const stream = new P2pDataStream(
-    {
-      send(bytes) {
-        channel.send(Uint8Array.from(bytes).buffer)
-      },
-      close() {
-        clearOpening()
-        opening.reject(new Error('P2P DataChannel closed before opening'))
-        channel.onmessage = channel.onclose = channel.onerror = null
-        channel.close()
-        peer.close()
-      },
-      bind(receive, closed) {
-        channel.onmessage = ({ data }) => {
-          if (data instanceof ArrayBuffer) receive(new Uint8Array(data))
-          else closed()
+  return new Promise<P2pDataStream>((resolve, reject) => {
+    const abort = () => {
+      reject(signal.reason)
+      stream.abort(new Error('P2P DataChannel cancelled'))
+    }
+    const clearOpening = () => {
+      channel.onopen = null
+      signal.removeEventListener('abort', abort)
+    }
+    const stream = new P2pDataStream(
+      {
+        send(bytes) {
+          channel.send(Uint8Array.from(bytes).buffer)
+        },
+        close() {
+          clearOpening()
+          reject(new Error('P2P DataChannel closed before opening'))
+          channel.onmessage = channel.onclose = channel.onerror = null
+          channel.close()
+          peer.close()
+        },
+        bind(receive, closed) {
+          channel.onmessage = ({ data }) => {
+            if (data instanceof ArrayBuffer) receive(new Uint8Array(data))
+            else closed()
+          }
+          channel.onclose = channel.onerror = closed
         }
-        channel.onclose = channel.onerror = closed
-      }
-    },
-    log,
-    direction
-  )
-  const ready = () => {
-    clearOpening()
-    opening.resolve(stream)
-  }
-  signal.addEventListener('abort', abort, { once: true })
-  channel.onopen = ready
-  if (channel.readyState === 'open') ready()
-  else if (channel.readyState === 'closing' || channel.readyState === 'closed') void stream.close()
-  return opening.promise
+      },
+      log,
+      direction
+    )
+    const ready = () => {
+      clearOpening()
+      resolve(stream)
+    }
+    signal.addEventListener('abort', abort, { once: true })
+    channel.onopen = ready
+    if (channel.readyState === 'open') ready()
+    else if (channel.readyState === 'closing' || channel.readyState === 'closed') void stream.close()
+  })
 }
 
 export interface P2pDataPort {
