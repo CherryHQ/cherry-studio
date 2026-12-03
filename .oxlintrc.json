@@ -302,10 +302,11 @@
                   "@cherrystudio/plugin-*",
                   "!@cherrystudio/plugin-sdk",
                   "!@cherrystudio/plugin-sdk/**",
+                  "!@cherrystudio/plugin-*/contract",
                   "@cherrystudio/plugin-sdk/src/**",
                   "@cherrystudio/plugin-sdk/dist/**"
                 ],
-                "message": "Plugins are physically isolated from host internals and sibling plugins. Depend only on @cherrystudio/plugin-sdk public exports."
+                "message": "Plugins are physically isolated from host internals and sibling implementations. Depend only on @cherrystudio/plugin-sdk public exports or @cherrystudio/plugin-*/contract."
               },
               {
                 "regex": "(?:^|\\.\\./)plugins/",
@@ -330,15 +331,30 @@
       }
     },
     {
-      "files": ["plugins/*/src/shared/**/*.{ts,tsx}", "packages/plugin-sdk/src/shared/**/*.{ts,tsx}"],
+      "files": [
+        "plugins/*/src/contract/**/*.{ts,tsx}",
+        "plugins/*/src/shared/**/*.{ts,tsx}",
+        "packages/plugin-sdk/src/shared/**/*.{ts,tsx}"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "group": ["node:*", "react", "react-dom", "@cherrystudio/ui", "@cherrystudio/ui/**", "electron"],
-                "message": "Shared plugin modules must stay runtime-neutral (no Node, React, UI, or Electron imports)."
+                "group": [
+                  "node:*",
+                  "react",
+                  "react-dom",
+                  "@cherrystudio/ui",
+                  "@cherrystudio/ui/**",
+                  "@cherrystudio/plugin-sdk/server",
+                  "@cherrystudio/plugin-sdk/server/**",
+                  "@cherrystudio/plugin-sdk/ui",
+                  "@cherrystudio/plugin-sdk/ui/**",
+                  "electron"
+                ],
+                "message": "Contract and shared plugin modules must stay runtime-neutral (no Node, React, UI, server/ui SDK, or Electron imports)."
               }
             ]
           }

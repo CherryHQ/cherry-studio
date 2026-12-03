@@ -6,6 +6,7 @@ import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import {
   type CallContext,
   defineCollectorHook,
+  defineProvider,
   defineServerPlugin,
   implement,
   oc
@@ -14,11 +15,12 @@ import { BaseService } from '@main/core/lifecycle'
 
 import { PluginRegistryService } from '../PluginRegistryService'
 
-declare module '@cherrystudio/plugin-sdk/server' {
-  interface ServerProviderMap {
-    'fixture-demo': { readonly id: string; readonly label: string }
-  }
+interface FixtureDemoProvider {
+  readonly id: string
+  readonly label: string
 }
+
+const fixtureDemoProviderToken = defineProvider<FixtureDemoProvider>('fixture.demo')
 
 const demoContextHook = defineCollectorHook<{ target: string }, { id: string; content: string }>('fixture.context')
 
@@ -90,7 +92,7 @@ describe('PluginRegistryService', () => {
           id: 'alpha.summary',
           content: `target:${input.target}`
         }))
-        ctx.registerProvider('fixture-demo', { id: 'fixture.alpha', label: 'Alpha Provider' })
+        ctx.registerProvider(fixtureDemoProviderToken, { id: 'fixture.alpha', label: 'Alpha Provider' })
         ctx.onDispose(onDisposeSpy)
       }
     })
@@ -108,7 +110,29 @@ describe('PluginRegistryService', () => {
       ok: true,
       data: { reply: 'pong:hi' }
     })
-    expect(service.getProvider('fixture-demo', 'fixture.alpha')?.label).toBe('Alpha Provider')
+    expect(service.getProvider(fixtureDemoProviderToken, 'fixture.alpha')?.label).toBe('Alpha Provider')
+
+    // Sibling plugin queries providers weakly through host token lookup and degrades to [] when disabled.
+    const consumer = defineServerPlugin({
+      id: 'fixture.beta',
+      setup(ctx) {
+        const osConsumer = implement({
+          listLabels: oc.input(z.void()).output(z.array(z.string()))
+        }).$context<CallContext>()
+        ctx.registerRpcRouter(
+          osConsumer.router({
+            listLabels: osConsumer.listLabels.handler(async () =>
+              ctx.getProviders(fixtureDemoProviderToken).map((provider) => provider.label)
+            )
+          })
+        )
+      }
+    })
+    await service.registerPlugin(consumer, { builtin: true })
+    expect(await service.invokeRpc({ pluginId: 'fixture.beta', path: ['listLabels'], input: undefined })).toEqual({
+      ok: true,
+      data: ['Alpha Provider']
+    })
     const contexts = await service
       .getHooks()
       .runCollector(demoContextHook, { target: '/workspace' }, (id, gen) => service.makeHookContext(id, gen))
@@ -138,7 +162,11 @@ describe('PluginRegistryService', () => {
     const rejected = await service.invokeRpc({ pluginId: 'fixture.alpha', path: ['ping'], input: { value: 'after' } })
     expect(rejected.ok).toBe(false)
     if (!rejected.ok) expect(rejected.error.code).toBe(PluginErrorCode.UNAVAILABLE)
-    expect(service.getProvider('fixture-demo', 'fixture.alpha')).toBeUndefined()
+    expect(service.getProvider(fixtureDemoProviderToken, 'fixture.alpha')).toBeUndefined()
+    expect(await service.invokeRpc({ pluginId: 'fixture.beta', path: ['listLabels'], input: undefined })).toEqual({
+      ok: true,
+      data: []
+    })
 
     // Stale generation handle cannot write cache or emit zombie events after disable.
     capturedCtx.persistCache.set('zombie', true)

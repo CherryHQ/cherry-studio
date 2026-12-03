@@ -81,14 +81,12 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     expect(importerDependencies('packages/plugin-sdk').sort()).toEqual(Object.keys(manifest.dependencies ?? {}).sort())
   })
 
-  it('exposes only the documented sealed subpath exports', () => {
+  it('exposes only the documented sealed host-owned subpath exports', () => {
     expect(Object.keys(manifest.exports ?? {})).toEqual([
       '.',
       './server',
       './server/session',
       './server/agent',
-      './server/vcs',
-      './server/code-hosting',
       './ui',
       './ui/agent'
     ])
@@ -113,9 +111,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     for (const entry of [
       '../../src/server/index.ts',
       '../../src/server/session/index.ts',
-      '../../src/server/agent/index.ts',
-      '../../src/server/vcs/index.ts',
-      '../../src/server/codeHosting/index.ts'
+      '../../src/server/agent/index.ts'
     ]) {
       const specifiers = collectRuntimeImports(entry)
       for (const specifier of specifiers) {
@@ -126,13 +122,16 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     }
   })
 
-  // Second-Plugin Test guard: catches concrete plugin IDs or domain-specific prefixes leaking into
-  // generic plugin infrastructure across SDK core and Main/Renderer host plumbing.
-  it('keeps core plugin infrastructure free of concrete plugin or domain-specific leaks', () => {
+  // Second-Plugin Test guard: ensures the entire host plugin SDK and generic Main/Renderer host
+  // plumbing stay free of concrete plugin IDs or domain-specific SPI leaks.
+  it('keeps plugin-sdk and core host plugin infrastructure free of concrete plugin or domain leaks', () => {
     const coreFiles = [
       '../../src/shared/index.ts',
       '../../src/server/index.ts',
+      '../../src/server/session/index.ts',
+      '../../src/server/agent/index.ts',
       '../../src/ui/index.ts',
+      '../../src/ui/agent/index.ts',
       '../../../../src/main/services/plugins/PluginRegistryService.ts',
       '../../../../src/main/ipc/handlers/plugin.ts',
       '../../../../src/shared/ipc/schemas/plugin.ts',
@@ -146,17 +145,9 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
 
     for (const rel of coreFiles) {
       const source = read(rel)
-      expect(source, `Concrete plugin/domain token leaked into generic layer: ${rel}`).not.toMatch(forbiddenCoreTokens)
+      expect(source, `Concrete plugin/domain token leaked into host SDK or plugin infra: ${rel}`).not.toMatch(
+        forbiddenCoreTokens
+      )
     }
-  })
-
-  // Vendor-neutrality guard on domain SPIs: prevents one concrete tool or hosting vendor from
-  // leaking into shared provider contracts.
-  it('keeps abstract vcs and code-hosting SPIs free of single-vendor terms', () => {
-    const vcsSource = read('../../src/server/vcs/index.ts')
-    expect(vcsSource).not.toMatch(/\b(?:git|non-git|mingit|github|gitlab|mercurial|jujutsu)\b/i)
-
-    const codeHostingSource = read('../../src/server/codeHosting/index.ts')
-    expect(codeHostingSource).not.toMatch(/\b(?:github|gitlab|bitbucket|gitea|ghCli|gh-cli|glab)\b/i)
   })
 })
