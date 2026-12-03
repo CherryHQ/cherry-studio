@@ -6,6 +6,7 @@ import { application } from '@application'
 import { BaseService } from '@main/core/lifecycle'
 import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY, COMPOSER_FOLLOWUPS_CACHE_KEY } from '@shared/ai/composerFollowups'
 import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
+import { createUniqueModelId } from '@shared/data/types/model'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
 import { ComposerFollowupQueueService } from '../ComposerFollowupQueueService'
@@ -124,8 +125,8 @@ describe('ComposerFollowupQueueService', () => {
 
   it('forwards the captured comparison prompts when a queued follow-up drains', async () => {
     const modelPrompts = [
-      { modelId: 'openai::gpt-4o', systemPrompt: 'Be brief.' },
-      { modelId: 'anthropic::claude', systemPrompt: 'Be thorough.' }
+      { modelId: createUniqueModelId('openai', 'gpt-4o'), systemPrompt: 'Be brief.' },
+      { modelId: createUniqueModelId('anthropic', 'claude'), systemPrompt: 'Be thorough.' }
     ]
     service.enqueue({ topicId, draft, payload: payload({ modelPrompts }) })
 
