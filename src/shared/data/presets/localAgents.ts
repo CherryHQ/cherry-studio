@@ -154,6 +154,40 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     credentialEnvironment: ['COMMAND_CODE_API_KEY'],
     helpUrl: 'https://commandcode.ai/docs/acp'
   },
+  {
+    id: 'atomcode',
+    permissionMode: {
+      values: {
+        build: 'default',
+        accept_edits: 'acceptEdits',
+        bypass: 'bypassPermissions',
+        plan: 'plan'
+      }
+    },
+    name: 'AtomCode',
+    protocol: 'acp',
+    executable: 'atomcode',
+    npmPackage: '@atomgit.com/atomcode',
+    args: ['acp'],
+    terminalArgs: [],
+    loginArgs: ['login'],
+    accountProbe: {
+      args: ['status'],
+      parse(output) {
+        if (/^\s*Not logged in\b/im.test(output)) return { status: 'signed-out' }
+        const loggedIn = /^\s*Logged in as:[ \t]*(\S+)(?:[ \t]+\(([^)\r\n]+)\))?/im.exec(output)
+        if (!loggedIn) return { status: 'unknown' }
+        const id = loggedIn[2]?.trim() || loggedIn[1]
+        const email = /^\s*Email:[ \t]*(\S+)/im.exec(output)?.[1]
+        const displayName = /^\s*Name:[ \t]*([^\r\n]+)/im.exec(output)?.[1]?.trim() || loggedIn[1]
+        return {
+          status: 'signed-in',
+          account: { ...(id ? { id } : {}), ...(email ? { email } : {}), ...(displayName ? { displayName } : {}) }
+        }
+      }
+    } satisfies CliAccountProbe,
+    helpUrl: 'https://atomgit.com/atomgit_atomcode/atomcode'
+  },
   dimcodeCli,
   museCodeCli,
   {

@@ -141,7 +141,7 @@ export const createRichEditorExtensions = (options: CreateRichEditorExtensionsOp
       onColumnActionClick
     }),
     TableRow,
-    TableHeader,
+    TableHeader.extend({ content: '(paragraph | image)+' }),
     TableCell.configure({
       allowNestedNodes: false
     }),

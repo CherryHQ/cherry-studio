@@ -325,11 +325,6 @@ export function ResourceCreateResultView({
         />
         <div className="rounded-xl border border-border-subtle px-3.5 py-1.5">
           <SummaryRow label={t('library.config.prompt.label')}>{promptState}</SummaryRow>
-          {isAgent ? (
-            <SummaryRow label={t('library.config.agent.field.runtime.label')}>
-              {t(caps.labelKey, caps.labelFallback)}
-            </SummaryRow>
-          ) : null}
           <SummaryRow label={t('common.model')}>{model?.name ?? values.modelId}</SummaryRow>
           {isAgent && permissionCard ? (
             <SummaryRow label={t('library.config.agent.section.permission.title')}>
