@@ -1,5 +1,7 @@
+import { Sparkle } from 'lucide-react'
 import type { FC } from 'react'
 import { memo, useCallback } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { RowFlex, SegmentedControl, Tooltip } from '@cherrystudio/ui'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
@@ -20,6 +22,8 @@ const MessageGroupModelList: FC<MessageGroupModelListProps> = ({
   setSelectedMessage,
   displayMode
 }) => {
+  const { t } = useTranslation()
+  const contextTip = t('chat.message.useful.tip')
   const isCompact = displayMode === 'compact'
   const renderLabel = useCallback(
     (message: MessageListItem) => {
@@ -41,11 +45,22 @@ const MessageGroupModelList: FC<MessageGroupModelListProps> = ({
               {avatar}
             </Tooltip>
           )}
-          {showName && <ModelName>{label}</ModelName>}
+          {label && (showName ? <ModelName>{label}</ModelName> : <span className="sr-only">{label}</span>)}
+          {message.isActiveBranch && (
+            <>
+              {' '}
+              <Tooltip asChild content={contextTip} delay={600}>
+                <span className="inline-flex shrink-0 items-center" data-testid="fold-context-indicator">
+                  <Sparkle aria-hidden="true" className="shrink-0" fill="var(--primary)" strokeWidth={0} size={12} />
+                </span>
+              </Tooltip>
+              <span className="sr-only">{contextTip}</span>
+            </>
+          )}
         </SegmentedLabel>
       )
     },
-    [isCompact, selectMessageId]
+    [contextTip, isCompact, selectMessageId]
   )
 
   return (
@@ -88,7 +103,7 @@ const ModelsContainer = ({ className, ...props }: React.ComponentPropsWithoutRef
 }
 
 const SegmentedLabel = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
-  <div className={['flex items-center gap-[5px] py-0.5', className].filter(Boolean).join(' ')} {...props} />
+  <div className={['relative flex items-center gap-[5px] py-0.5', className].filter(Boolean).join(' ')} {...props} />
 )
 
 const ModelName = ({ className, ...props }: React.ComponentPropsWithoutRef<'span'>) => (
