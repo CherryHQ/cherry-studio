@@ -1,4 +1,4 @@
-import type { CallContext, PluginEntityWriteIntent } from '..'
+import { type CallContext, defineCollectorHook, type PluginEntityWriteIntent } from '..'
 import { defineProvider, type StandardSchemaV1 } from '../../shared'
 
 /** Why releasing a derived workspace may lose work. Keys resolve in the plugin's i18n namespace. */
@@ -70,3 +70,24 @@ export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown>
 }
 
 export const agentWorkspaceProvisionerToken = defineProvider<AgentWorkspaceProvisioner>('agent.workspace.provisioner')
+
+export interface AgentContextInput {
+  /** The Agent's working directory for this runtime connection. */
+  readonly workspacePath: string
+}
+
+export interface AgentContextItem {
+  /** Stable key; the host orders items by it so the prompt stays cache-friendly. */
+  readonly id: string
+  /** Markdown the Agent should know about this workspace, kept short. */
+  readonly content: string
+}
+
+/**
+ * Collected whenever the host builds an Agent system prompt (each new runtime
+ * connection). Return `null` when the plugin has nothing to add. Slow handlers
+ * are skipped after the host's time budget.
+ */
+export const agentContextProviderHook = defineCollectorHook<AgentContextInput, AgentContextItem>(
+  'agent.context.provide'
+)
