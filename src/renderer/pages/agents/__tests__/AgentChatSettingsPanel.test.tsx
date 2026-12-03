@@ -280,6 +280,7 @@ vi.mock('../components/AgentRightPane', () => {
       openArtifactFile: agentRightPanePropsMock.openArtifactFile,
       previewInputFileInRightPane: vi.fn()
     }),
+    useOptionalAgentGitStatus: () => null,
     useOptionalAgentRightPaneActions: () => undefined
   }
 })

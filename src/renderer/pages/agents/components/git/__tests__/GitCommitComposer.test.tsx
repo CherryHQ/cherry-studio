@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -193,5 +193,34 @@ describe('GitCommitComposer', () => {
     )
     await user.click(screen.getByTestId('agent-git-push-only-btn'))
     expect(await screen.findByTestId('agent-git-push-guidance')).toHaveTextContent('agent.git.push.error_non_ff_title')
+  })
+
+  it('resizes commit message height vertically via drag handle, clamps bounds, and resets on double click', () => {
+    render(
+      <GitCommitComposer
+        workspaceId="ws-1"
+        status={makeStatus()}
+        checkedFiles={[modifiedFile]}
+        onMutationSuccess={vi.fn()}
+      />
+    )
+
+    const handle = screen.getByTestId('agent-git-commit-resize-handle')
+    const textarea = screen.getByLabelText('agent.git.commit.message_label')
+    expect(textarea).toHaveStyle({ height: '60px' })
+
+    fireEvent.mouseDown(handle, { clientY: 400 })
+    fireEvent.mouseMove(window, { clientY: 280 })
+    fireEvent.mouseUp(window)
+    expect(textarea).toHaveStyle({ height: '180px' })
+
+    // Dragging downward past minimum height clamps cleanly at 56px.
+    fireEvent.mouseDown(handle, { clientY: 200 })
+    fireEvent.mouseMove(window, { clientY: 600 })
+    fireEvent.mouseUp(window)
+    expect(textarea).toHaveStyle({ height: '56px' })
+
+    fireEvent.doubleClick(handle)
+    expect(textarea).toHaveStyle({ height: '60px' })
   })
 })

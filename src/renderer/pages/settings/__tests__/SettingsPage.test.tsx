@@ -79,6 +79,7 @@ vi.mock('react-i18next', () => ({
         'settings.dependencies.title': '环境依赖',
         'settings.dependencies.localModels.title': '本地模型',
         'settings.general.common.title': zhCN['settings.general.common.title'],
+        'settings.git.title': 'Git',
         'settings.menuGroups.automation': '效率',
         'settings.menuGroups.builtinTools': '内置工具',
         'settings.menuGroups.capabilities': '工具',

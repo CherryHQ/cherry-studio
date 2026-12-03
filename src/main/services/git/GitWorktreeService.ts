@@ -21,6 +21,8 @@ import type {
   GitWorktreeBranch,
   GitWorktreeCreateProgressEvent,
   GitWorktreeCreateProgressStage,
+  GitWorktreeManagedItem,
+  GitWorktreeOverview,
   GitWorktreeReconcileResult,
   GitWorktreeRemovalInspection,
   GitWorktreeRemovalResult,
@@ -33,7 +35,13 @@ import { type GitExecutableResolver, gitExecutableResolver as defaultGitExecutab
 import { probeGitRepo } from './gitProbe'
 import { GitCommandError } from './gitTypes'
 import { copyWorktreeIncludes } from './worktreeInclude'
-import { buildWorktreeDirectoryPath, generateDefaultBranchName, isPathStrictlyInside } from './worktreePath'
+import {
+  buildRepoBucketName,
+  buildWorktreeDirectoryPath,
+  DEFAULT_WORKTREE_BRANCH_PREFIX,
+  generateDefaultBranchName,
+  isPathStrictlyInside
+} from './worktreePath'
 
 const logger = loggerService.withContext('GitWorktreeService')
 const STARTUP_RECONCILE_DELAY_MS = 1_500
@@ -46,6 +54,7 @@ export interface GitWorktreeServiceDeps {
   gitCli?: GitCli
   resolver?: GitExecutableResolver
   getWorktreesRoot?: () => string
+  getBranchPrefix?: () => string
   isSessionBusy?: (sessionId: string) => boolean
   onCreateProgress?: (event: GitWorktreeCreateProgressEvent) => void
 }
@@ -171,6 +180,7 @@ export class GitWorktreeService extends BaseService {
   private readonly git: GitCli
   private readonly resolver: GitExecutableResolver
   private readonly getWorktreesRoot: () => string
+  private readonly getBranchPrefix: () => string
   private readonly isSessionBusyFn: (sessionId: string) => boolean
   private readonly onCreateProgressFn: (event: GitWorktreeCreateProgressEvent) => void
   private readonly activeCreations = new Map<
@@ -184,6 +194,15 @@ export class GitWorktreeService extends BaseService {
     this.git = deps.gitCli ?? defaultGitCli
     this.resolver = deps.resolver ?? defaultGitExecutableResolver
     this.getWorktreesRoot = deps.getWorktreesRoot ?? (() => application.getPath('feature.agents.worktrees'))
+    this.getBranchPrefix =
+      deps.getBranchPrefix ??
+      (() => {
+        try {
+          return application.get('PreferenceService').get('agent.git.worktree.branch_prefix')
+        } catch {
+          return DEFAULT_WORKTREE_BRANCH_PREFIX
+        }
+      })
     this.isSessionBusyFn =
       deps.isSessionBusy ??
       ((sid: string) =>
@@ -272,8 +291,86 @@ export class GitWorktreeService extends BaseService {
       hasCommits,
       currentBranch,
       defaultBaseRef,
-      defaultBranchName: generateDefaultBranchName(),
+      defaultBranchName: generateDefaultBranchName(undefined, undefined, this.getBranchPrefix()),
+      defaultStoragePath: path.join(this.getWorktreesRoot(), buildRepoBucketName(repoRoot, repoCommonDir)),
       branches
+    }
+  }
+
+  /**
+   * Return Git CLI availability, version, managed worktrees storage path, and active worktrees
+   * for the Settings → Git overview panel.
+   */
+  async getOverview(): Promise<GitWorktreeOverview> {
+    const resolution = await this.resolver.resolve()
+    let gitVersion: string | undefined
+    if (resolution.available) {
+      try {
+        const res = await this.git.exec(['--version'], { cwd: process.cwd(), timeoutMs: 5_000 })
+        gitVersion = res.stdout.trim() || undefined
+      } catch (error) {
+        logger.warn('Failed to query Git version', { error })
+      }
+    }
+
+    const worktreesRoot = this.getWorktreesRoot()
+    const activeRecords = agentWorkspaceWorktreeService.listActive()
+    const mapped = await Promise.all(
+      activeRecords.map(async (record): Promise<GitWorktreeManagedItem | null> => {
+        let workspaceName = record.branch
+        let workspacePath = record.workspacePath
+        try {
+          const workspace = agentWorkspaceService.getById(record.workspaceId, { includeWorktree: true })
+          workspaceName = workspace.name
+          workspacePath = workspace.path
+        } catch {
+          return null
+        }
+
+        let parentWorkspaceName = path.basename(record.repoCommonDir)
+        let parentWorkspacePath = ''
+        if (record.parentWorkspaceId) {
+          try {
+            const parent = agentWorkspaceService.getById(record.parentWorkspaceId)
+            parentWorkspaceName = parent.name
+            parentWorkspacePath = parent.path
+          } catch {
+            // Parent workspace may have been deleted while retaining worktree metadata.
+          }
+        }
+
+        const existsOnDisk = await directoryExistsOnDisk(workspacePath).catch(() => false)
+        const parsedCreatedAt = Date.parse(record.createdAt)
+        return {
+          workspaceId: record.workspaceId,
+          workspaceName,
+          workspacePath,
+          parentWorkspaceId: record.parentWorkspaceId,
+          parentWorkspaceName,
+          parentWorkspacePath,
+          branch: record.branch,
+          baseRef: record.baseRef,
+          branchCreatedByCherry: record.branchCreatedByCherry,
+          existsOnDisk,
+          createdAt: Number.isFinite(parsedCreatedAt) ? parsedCreatedAt : 0
+        }
+      })
+    )
+
+    const worktrees = mapped
+      .filter((item): item is GitWorktreeManagedItem => item !== null)
+      .sort((a, b) => b.createdAt - a.createdAt)
+
+    return {
+      gitAvailable: resolution.available,
+      ...(resolution.available
+        ? {
+            gitExecutablePath: resolution.executablePath,
+            ...(gitVersion ? { gitVersion } : {})
+          }
+        : { unavailableReason: resolution.reason }),
+      worktreesRoot,
+      worktrees
     }
   }
 
@@ -910,7 +1007,7 @@ export class GitWorktreeService extends BaseService {
     const checkedOutBranches = parseCheckedOutBranches(worktreeListResult.stdout)
 
     if (!requestedBranch?.trim()) {
-      const baseCandidate = generateDefaultBranchName(sessionName)
+      const baseCandidate = generateDefaultBranchName(sessionName, undefined, this.getBranchPrefix())
       let candidate = baseCandidate
       let suffix = 2
       while (checkedOutBranches.has(candidate) || (await this.localBranchExists(repoRoot, candidate, signal))) {

@@ -515,3 +515,7 @@ export type AdvertisedRemoteEndpoint = DirectEndpoint & {
 }
 
 export type ContextUsageDisplayFormat = 'compact' | 'exact'
+
+export type GitDirtySwitchBehavior = 'ask' | 'carry' | 'stash'
+
+export type GitChangesDefaultView = 'tree' | 'flat'

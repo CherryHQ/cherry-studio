@@ -7,6 +7,7 @@ import {
   buildWorktreeDirectoryPath,
   generateDefaultBranchName,
   isPathStrictlyInside,
+  normalizeWorktreeBranchPrefix,
   sanitizePathSlug
 } from '../worktreePath'
 
@@ -28,9 +29,14 @@ describe('worktreePath', () => {
     expect(path.basename(p1)).toBe('feat-a-1111aaaa')
   })
 
-  it('generates cherry/ default branch names', () => {
+  it('generates cherry/ default branch names and honors normalized custom prefixes', () => {
     expect(generateDefaultBranchName('Fix Login Bug')).toBe('cherry/fix-login-bug')
     expect(generateDefaultBranchName('', 'ab12cd')).toBe('cherry/worktree-ab12cd')
+    expect(normalizeWorktreeBranchPrefix('feat')).toBe('feat/')
+    expect(normalizeWorktreeBranchPrefix(' team/Dev// ')).toBe('team/dev/')
+    expect(normalizeWorktreeBranchPrefix('   ')).toBe('cherry/')
+    expect(generateDefaultBranchName('Fix Login Bug', undefined, 'feat')).toBe('feat/fix-login-bug')
+    expect(generateDefaultBranchName('', 'ab12cd', 'team/dev')).toBe('team/dev/worktree-ab12cd')
   })
 
   it('enforces strict path containment against prefix traps and parent traversal', () => {

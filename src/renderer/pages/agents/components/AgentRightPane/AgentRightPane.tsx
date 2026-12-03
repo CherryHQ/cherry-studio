@@ -61,6 +61,7 @@ import {
   RightPanelShortcut,
   RightPanelViewport,
   useRightPanelActions,
+  useRightPanelPresentationMaximized,
   useRightPanelState
 } from '@renderer/components/chat/panes/Shell'
 import {
@@ -376,6 +377,10 @@ export function useOptionalAgentRightPaneActions(): AgentRightPaneActions | unde
 
 export function useOptionalAgentFileNavigation(): AgentFileNavigationRequest | null {
   return use(AgentFileNavigationContext)
+}
+
+export function useOptionalAgentGitStatus(): UseGitChangesStatusResult | null {
+  return use(AgentGitStatusContext)
 }
 
 interface AgentRightPaneActionsProviderProps {
@@ -1915,6 +1920,7 @@ const GIT_PANE_ID = 'git'
 
 function AgentGitRightPanel({ active, scope }: RightPanelComponentProps<AgentRightPanelScope>) {
   const gitCtx = use(AgentGitStatusContext)
+  const isMaximized = useRightPanelPresentationMaximized()
   const setGitPanelActive = gitCtx?.setGitPanelActive
 
   useEffect(() => {
@@ -1929,6 +1935,7 @@ function AgentGitRightPanel({ active, scope }: RightPanelComponentProps<AgentRig
       workspaceId={scope.meta.workspaceId}
       workspaceType={scope.meta.workspaceType}
       modelId={scope.meta.model?.id}
+      isWide={isMaximized}
       status={gitCtx.status}
       loading={gitCtx.loading}
       error={gitCtx.error}

@@ -25,6 +25,7 @@ export const GitWorktreeWorkspaceInfoSchema = z.strictObject({
   currentBranch: z.string().nullable(),
   defaultBaseRef: z.string().nullable(),
   defaultBranchName: z.string(),
+  defaultStoragePath: z.string().optional(),
   branches: z.array(GitWorktreeBranchSchema)
 })
 export type GitWorktreeWorkspaceInfo = z.infer<typeof GitWorktreeWorkspaceInfoSchema>
@@ -63,6 +64,31 @@ export const GitWorktreeReconcileResultSchema = z.strictObject({
   prunedRepoCount: z.number().int().nonnegative()
 })
 export type GitWorktreeReconcileResult = z.infer<typeof GitWorktreeReconcileResultSchema>
+
+export const GitWorktreeManagedItemSchema = z.strictObject({
+  workspaceId: z.string().min(1),
+  workspaceName: z.string(),
+  workspacePath: z.string().min(1),
+  parentWorkspaceId: z.string().nullable(),
+  parentWorkspaceName: z.string(),
+  parentWorkspacePath: z.string(),
+  branch: z.string().min(1),
+  baseRef: z.string().min(1),
+  branchCreatedByCherry: z.boolean(),
+  existsOnDisk: z.boolean(),
+  createdAt: z.number().int()
+})
+export type GitWorktreeManagedItem = z.infer<typeof GitWorktreeManagedItemSchema>
+
+export const GitWorktreeOverviewSchema = z.strictObject({
+  gitAvailable: z.boolean(),
+  gitExecutablePath: z.string().optional(),
+  gitVersion: z.string().optional(),
+  unavailableReason: GitWorktreeUnavailableReasonSchema.optional(),
+  worktreesRoot: z.string().min(1),
+  worktrees: z.array(GitWorktreeManagedItemSchema)
+})
+export type GitWorktreeOverview = z.infer<typeof GitWorktreeOverviewSchema>
 
 export type GitWorktreeCreateProgressStage =
   | 'probing'
@@ -117,5 +143,9 @@ export const gitWorktreeRequestSchemas = {
   'git.worktree.reconcile': defineRoute({
     input: z.void(),
     output: GitWorktreeReconcileResultSchema
+  }),
+  'git.worktree.overview': defineRoute({
+    input: z.void(),
+    output: GitWorktreeOverviewSchema
   })
 }

@@ -24,5 +24,9 @@ export const gitChangesHandlers: IpcHandlersFor<typeof gitChangesRequestSchemas>
   'git.changes.push': (input) => exposeGitChangesError(() => gitChangesService.push(input)),
   'git.changes.generate_commit_message': (input) =>
     exposeGitChangesError(() => gitChangesService.generateCommitMessage(input)),
-  'git.changes.switch_branch': (input) => exposeGitChangesError(() => gitChangesService.switchBranch(input))
+  'git.changes.switch_branch': (input) => exposeGitChangesError(() => gitChangesService.switchBranch(input)),
+  'git.changes.stash_pop': ({ workspaceId, ref }) =>
+    exposeGitChangesError(() => gitChangesService.stashPop(workspaceId, ref)),
+  'git.changes.stash_drop': ({ workspaceId, ref }) =>
+    exposeGitChangesError(() => gitChangesService.stashDrop(workspaceId, ref))
 }

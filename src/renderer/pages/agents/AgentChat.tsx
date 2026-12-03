@@ -11,7 +11,8 @@ import { useProfilePaneToggle } from '@renderer/components/chat/panes/profile'
 import {
   type ResourcePaneConfig,
   ResourcePaneCountButton,
-  type ResourcePaneCountButtonProps
+  type ResourcePaneCountButtonProps,
+  useOptionalRightPanelActions
 } from '@renderer/components/chat/panes/Shell'
 import type { ResourceListRevealRequest } from '@renderer/components/chat/resourceList/base'
 import ConversationCenterState from '@renderer/components/chat/shell/ConversationCenterState'
@@ -32,6 +33,10 @@ import {
 import PermissionRequestComposer, {
   type PermissionRequestComposerProps
 } from '@renderer/components/composer/variants/PermissionRequestComposer'
+import {
+  COMPOSER_BELOW_SELECTOR_BUTTON_CLASS,
+  COMPOSER_TOP_BAR_SHRINK_CLASS
+} from '@renderer/components/composer/variants/shared/ComposerControlScaffolding'
 import { DoctorPopup } from '@renderer/components/doctor'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
@@ -66,8 +71,10 @@ import {
   type AgentFileNavigationRequest,
   AgentRightPane,
   AgentTaskProgressCapsule,
-  useAgentRightPaneActions
+  useAgentRightPaneActions,
+  useOptionalAgentGitStatus
 } from './components/AgentRightPane'
+import { GitBranchSelector } from './components/git'
 import { AgentWorktreeCapsule, AgentWorktreeCreateControl } from './components/worktree'
 import { locateAgentMessageInList, scrollAgentMessageListToEnd } from './messages/agentMessageListAdapter'
 import type { CreateAgentSessionDefaults } from './types'
@@ -132,6 +139,26 @@ function AgentTopBarControls(props: AgentTopBarControlsProps) {
       iconOnly={iconOnly}
       onAvatarClick={profilePane?.toggle}
       avatarActive={profilePane?.active}
+    />
+  )
+}
+
+function AgentTopBarGitBranch({ workspaceId }: { workspaceId: string }) {
+  const gitCtx = useOptionalAgentGitStatus()
+  const rightPanelActions = useOptionalRightPanelActions()
+  const status = gitCtx?.status
+  if (!gitCtx || !status?.isGitRepo || !status.gitAvailable) {
+    return null
+  }
+  return (
+    <GitBranchSelector
+      workspaceId={workspaceId}
+      workspaceType="user"
+      status={status}
+      onBranchChanged={() => void gitCtx.refresh()}
+      onOpenGitPanel={rightPanelActions ? () => rightPanelActions.requestOpen('git') : undefined}
+      triggerClassName={cn(COMPOSER_BELOW_SELECTOR_BUTTON_CLASS, COMPOSER_TOP_BAR_SHRINK_CLASS, 'max-w-44')}
+      testId="agent-topbar-git-branch-trigger"
     />
   )
 }
@@ -568,17 +595,22 @@ const AgentChat = ({
               {sessionSnapshot.workspace?.type === 'worktree' && sessionSnapshot.worktree ? (
                 <AgentWorktreeCapsule session={sessionSnapshot} />
               ) : (
-                isEmptyConversation &&
-                visibleWorkspace?.type === 'user' &&
-                visibleWorkspaceId &&
-                sessionAgentId &&
-                onWorktreeSessionCreated && (
-                  <AgentWorktreeCreateControl
-                    agentId={sessionAgentId}
-                    workspaceId={visibleWorkspaceId}
-                    onWorktreeSessionCreated={onWorktreeSessionCreated}
-                  />
-                )
+                <>
+                  {visibleWorkspace?.type === 'user' && visibleWorkspaceId && (
+                    <AgentTopBarGitBranch workspaceId={visibleWorkspaceId} />
+                  )}
+                  {visibleWorkspace?.type === 'user' &&
+                    visibleWorkspaceId &&
+                    sessionAgentId &&
+                    onWorktreeSessionCreated && (
+                      <AgentWorktreeCreateControl
+                        agentId={sessionAgentId}
+                        workspaceId={visibleWorkspaceId}
+                        variant={isEmptyConversation ? 'segmented' : 'compact'}
+                        onWorktreeSessionCreated={onWorktreeSessionCreated}
+                      />
+                    )}
+                </>
               )}
             </>
           ) : undefined

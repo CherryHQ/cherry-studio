@@ -38,6 +38,18 @@ export const GitBranchInfoSchema = z.strictObject({
 })
 export type GitBranchInfo = z.infer<typeof GitBranchInfoSchema>
 
+export const GitStashEntrySchema = z.strictObject({
+  ref: z.string().min(1),
+  message: z.string(),
+  createdAt: z.string().optional()
+})
+export type GitStashEntry = z.infer<typeof GitStashEntrySchema>
+
+export const GitStashActionResultSchema = z.strictObject({
+  ref: z.string().min(1)
+})
+export type GitStashActionResult = z.infer<typeof GitStashActionResultSchema>
+
 export const GitChangesStatusSchema = z.strictObject({
   isGitRepo: z.boolean(),
   gitAvailable: z.boolean(),
@@ -56,7 +68,8 @@ export const GitChangesStatusSchema = z.strictObject({
   hasRemote: z.boolean(),
   defaultRemote: z.string().nullable(),
   files: z.array(GitChangedFileSchema),
-  branches: z.array(GitBranchInfoSchema)
+  branches: z.array(GitBranchInfoSchema),
+  stashes: z.array(GitStashEntrySchema).optional()
 })
 export type GitChangesStatus = z.infer<typeof GitChangesStatusSchema>
 
@@ -113,9 +126,13 @@ export const GitGenerateCommitMessageResultSchema = z.strictObject({
 })
 export type GitGenerateCommitMessageResult = z.infer<typeof GitGenerateCommitMessageResultSchema>
 
+export const GitBranchSwitchDirtyStrategySchema = z.enum(['reject', 'carry', 'stash'])
+export type GitBranchSwitchDirtyStrategy = z.infer<typeof GitBranchSwitchDirtyStrategySchema>
+
 export const GitSwitchBranchResultSchema = z.strictObject({
   branch: z.string().min(1),
-  created: z.boolean()
+  created: z.boolean(),
+  stashed: z.boolean().optional()
 })
 export type GitSwitchBranchResult = z.infer<typeof GitSwitchBranchResultSchema>
 
@@ -170,8 +187,23 @@ export const gitChangesRequestSchemas = {
       workspaceId: z.string().min(1),
       branch: z.string().min(1),
       create: z.boolean().optional(),
-      baseRef: z.string().min(1).optional()
+      baseRef: z.string().min(1).optional(),
+      dirtyStrategy: GitBranchSwitchDirtyStrategySchema.optional()
     }),
     output: GitSwitchBranchResultSchema
+  }),
+  'git.changes.stash_pop': defineRoute({
+    input: z.strictObject({
+      workspaceId: z.string().min(1),
+      ref: z.string().min(1)
+    }),
+    output: GitStashActionResultSchema
+  }),
+  'git.changes.stash_drop': defineRoute({
+    input: z.strictObject({
+      workspaceId: z.string().min(1),
+      ref: z.string().min(1)
+    }),
+    output: GitStashActionResultSchema
   })
 }

@@ -1639,6 +1639,27 @@
       "defaultValue": "compact",
       "status": "classified",
       "description": "Display format for token counts in composer context usage indicator"
+    },
+    {
+      "targetKey": "agent.git.worktree.branch_prefix",
+      "type": "string",
+      "defaultValue": "cherry/",
+      "status": "classified",
+      "description": "Default branch prefix when creating a new isolated Git worktree"
+    },
+    {
+      "targetKey": "agent.git.branch.dirty_switch_behavior",
+      "type": "PreferenceTypes.GitDirtySwitchBehavior",
+      "defaultValue": "ask",
+      "status": "classified",
+      "description": "How switching Git branches handles uncommitted changes"
+    },
+    {
+      "targetKey": "agent.git.changes.default_view",
+      "type": "PreferenceTypes.GitChangesDefaultView",
+      "defaultValue": "tree",
+      "status": "classified",
+      "description": "Default layout mode for the Git changes file list"
     }
   ]
 }

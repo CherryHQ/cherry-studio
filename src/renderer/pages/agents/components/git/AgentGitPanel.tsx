@@ -11,13 +11,17 @@ import type { GitChangedFile, GitChangesStatus } from '@shared/ipc/schemas/gitCh
 import { GitBranchSelector } from './GitBranchSelector'
 import { getChangedFileKey, GitChangesFileList } from './GitChangesFileList'
 import { GitCommitComposer } from './GitCommitComposer'
+import { GitStashList } from './GitStashList'
 import { GitUndoConfirmDialog } from './GitUndoConfirmDialog'
 import { GitUnifiedDiffView } from './GitUnifiedDiffView'
+
+const WIDE_PANEL_THRESHOLD_PX = 680
 
 export interface AgentGitPanelProps {
   workspaceId: string
   workspaceType?: AgentWorkspaceType
   modelId?: string
+  isWide?: boolean
   status: GitChangesStatus | null
   loading: boolean
   error: string | null
@@ -31,6 +35,7 @@ export function AgentGitPanel({
   workspaceId,
   workspaceType,
   modelId,
+  isWide,
   status,
   loading,
   error,
@@ -41,11 +46,31 @@ export function AgentGitPanel({
 }: AgentGitPanelProps) {
   const { t } = useTranslation()
   const [activeTab, setActiveTab] = useState<'changes' | 'pr'>('changes')
+  const [narrowView, setNarrowView] = useState<'list' | 'diff'>('list')
+  const [containerWidth, setContainerWidth] = useState(0)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [checkedKeys, setCheckedKeys] = useState<Set<string>>(() => new Set())
   const knownKeysRef = useRef<Set<string>>(new Set())
+  const selectedKeyRef = useRef<string | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
   const [undoTarget, setUndoTarget] = useState<GitChangedFile | null>(null)
 
+  selectedKeyRef.current = selectedKey
+
+  useEffect(() => {
+    const node = panelRef.current
+    if (!node || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width
+      if (typeof width === 'number') {
+        setContainerWidth(width)
+      }
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+
+  const effectiveWide = Boolean(isWide) || containerWidth >= WIDE_PANEL_THRESHOLD_PX
   const files = useMemo(() => status?.files ?? [], [status?.files])
 
   // Auto-check newly discovered changed files while preserving explicit unchecks for existing ones.
@@ -64,6 +89,11 @@ export function AgentGitPanel({
       return updated
     })
     knownKeysRef.current = nextFileKeySet
+
+    const currentSelected = selectedKeyRef.current
+    if (nextFileKeys.length === 0 || (currentSelected && !nextFileKeySet.has(currentSelected))) {
+      setNarrowView('list')
+    }
 
     setSelectedKey((prev) => {
       if (prev && nextFileKeySet.has(prev)) return prev
@@ -88,7 +118,9 @@ export function AgentGitPanel({
     workspaceId,
     selection: selectedFile ? { path: selectedFile.path, oldPath: selectedFile.oldPath } : null,
     revision,
-    enabled: Boolean(status?.isGitRepo && status.gitAvailable && activeTab === 'changes')
+    enabled: Boolean(
+      status?.isGitRepo && status.gitAvailable && activeTab === 'changes' && (effectiveWide || narrowView === 'diff')
+    )
   })
 
   const handleToggleFile = (file: GitChangedFile, checked: boolean) => {
@@ -101,12 +133,24 @@ export function AgentGitPanel({
     })
   }
 
-  const handleToggleAll = (checked: boolean) => {
-    setCheckedKeys(checked ? new Set(files.map((file) => getChangedFileKey(file))) : new Set())
+  const handleToggleAll = (checked: boolean, targetFiles?: GitChangedFile[]) => {
+    if (!targetFiles) {
+      setCheckedKeys(checked ? new Set(files.map((file) => getChangedFileKey(file))) : new Set())
+      return
+    }
+    setCheckedKeys((prev) => {
+      const next = new Set(prev)
+      for (const file of targetFiles) {
+        const key = getChangedFileKey(file)
+        if (checked) next.add(key)
+        else next.delete(key)
+      }
+      return next
+    })
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background" data-testid="agent-git-panel">
+    <div ref={panelRef} className="flex h-full min-h-0 flex-col bg-background" data-testid="agent-git-panel">
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3">
         <div className="flex min-w-0 items-center gap-2">
           <GitBranch size={15} aria-hidden className="shrink-0 text-muted-foreground" />
@@ -168,8 +212,8 @@ export function AgentGitPanel({
                 <p className="text-sm font-medium text-foreground">{t('agent.git.changes.clean_title')}</p>
                 <p className="text-xs text-muted-foreground">{t('agent.git.changes.clean_description')}</p>
               </div>
-            ) : (
-              <>
+            ) : effectiveWide ? (
+              <div className="flex min-h-0 flex-1 overflow-hidden" data-testid="agent-git-split-layout">
                 <GitChangesFileList
                   files={files}
                   selectedKey={selectedKey}
@@ -178,15 +222,47 @@ export function AgentGitPanel({
                   onToggleFile={handleToggleFile}
                   onToggleAll={handleToggleAll}
                   onRequestUndo={setUndoTarget}
+                  className="w-72 flex-none shrink-0 border-r border-border-subtle"
                 />
                 <GitUnifiedDiffView
                   diff={diff}
                   loading={diffLoading}
                   error={diffError}
                   selectedPath={selectedFile?.path ?? null}
+                  onRequestUndo={selectedFile ? () => setUndoTarget(selectedFile) : undefined}
                 />
-              </>
+              </div>
+            ) : narrowView === 'diff' && selectedFile ? (
+              <GitUnifiedDiffView
+                diff={diff}
+                loading={diffLoading}
+                error={diffError}
+                selectedPath={selectedFile.path}
+                onBack={() => setNarrowView('list')}
+                onRequestUndo={() => setUndoTarget(selectedFile)}
+              />
+            ) : (
+              <GitChangesFileList
+                files={files}
+                selectedKey={selectedKey}
+                checkedKeys={checkedKeys}
+                showInspectChevron
+                onSelectFile={(file) => {
+                  setSelectedKey(getChangedFileKey(file))
+                  setNarrowView('diff')
+                }}
+                onToggleFile={handleToggleFile}
+                onToggleAll={handleToggleAll}
+                onRequestUndo={setUndoTarget}
+              />
             )}
+
+            <GitStashList
+              workspaceId={workspaceId}
+              stashes={status.stashes ?? []}
+              defaultOpen={files.length === 0}
+              onChanged={onRefresh}
+            />
 
             {footerSlot !== undefined ? (
               footerSlot

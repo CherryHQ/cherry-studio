@@ -74,12 +74,13 @@ describe('GitWorktreeService', () => {
 
   function createService(
     managedRoot: string,
-    overrides: { isSessionBusy?: (sessionId: string) => boolean } = {}
+    overrides: { isSessionBusy?: (sessionId: string) => boolean; getBranchPrefix?: () => string } = {}
   ): GitWorktreeService {
     BaseService.resetInstances()
     return new GitWorktreeService({
       gitCli,
       getWorktreesRoot: () => managedRoot,
+      getBranchPrefix: overrides.getBranchPrefix,
       isSessionBusy: overrides.isSessionBusy ?? (() => false),
       onCreateProgress: () => {}
     })
@@ -122,6 +123,9 @@ describe('GitWorktreeService', () => {
     expect(gitInfo.hasCommits).toBe(true)
     expect(gitInfo.currentBranch).toBe('main')
     expect(gitInfo.defaultBaseRef).toBe('main')
+    expect(gitInfo.defaultStoragePath).toMatch(
+      new RegExp(`^${path.join(root, 'worktrees').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/git-repo-[0-9a-f]{8}$`)
+    )
     expect(gitInfo.branches.some((b) => b.name === 'main' && b.isCurrent)).toBe(true)
   })
 
@@ -418,5 +422,42 @@ describe('GitWorktreeService', () => {
     expect(reconciled.markedRemovedWorkspaceIds).toContain(session.workspaceId)
     expect(reconciled.prunedRepoCount).toBe(1)
     expect(agentWorkspaceWorktreeService.getByWorkspaceId(session.workspaceId)?.removedAt).not.toBeNull()
+  })
+
+  it('uses custom branch prefix in inspectWorkspace and lists active managed worktrees in getOverview', async () => {
+    const root = await createTempDir('cherry-wt-overview-')
+    const repo = path.join(root, 'repo')
+    const managedRoot = path.join(root, 'worktrees')
+    await mkdir(repo, { recursive: true })
+    await mkdir(managedRoot, { recursive: true })
+    await initCommittedRepo(repo)
+
+    const agentId = seedAgent()
+    const parentWs = agentWorkspaceService.findOrCreateByPath(repo)
+    const service = createService(managedRoot, { getBranchPrefix: () => 'custom/wt' })
+
+    const info = await service.inspectWorkspace(parentWs.id)
+    expect(info.defaultBranchName.startsWith('custom/wt/worktree-')).toBe(true)
+
+    const session = await service.createWorktreeSession({
+      agentId,
+      name: 'Overview Copy',
+      workspace: { type: AGENT_WORKSPACE_TYPE.WORKTREE, parentWorkspaceId: parentWs.id }
+    })
+    expect(session.worktree?.branch).toBe('custom/wt/overview-copy')
+
+    const overview = await service.getOverview()
+    expect(overview.gitAvailable).toBe(true)
+    expect(overview.gitExecutablePath).toBeTruthy()
+    expect(overview.gitVersion).toMatch(/git version/i)
+    expect(overview.worktreesRoot).toBe(managedRoot)
+    expect(overview.worktrees).toHaveLength(1)
+    expect(overview.worktrees[0]).toMatchObject({
+      workspaceId: session.workspaceId,
+      parentWorkspaceId: parentWs.id,
+      parentWorkspaceName: parentWs.name,
+      branch: 'custom/wt/overview-copy',
+      existsOnDisk: true
+    })
   })
 })

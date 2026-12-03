@@ -4,5 +4,6 @@ export {
   AgentTaskProgressCapsule,
   useAgentRightPaneActions,
   useOptionalAgentFileNavigation,
+  useOptionalAgentGitStatus,
   useOptionalAgentRightPaneActions
 } from './AgentRightPane'

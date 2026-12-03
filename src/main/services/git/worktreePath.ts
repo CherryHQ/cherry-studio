@@ -2,6 +2,24 @@ import { createHash, randomBytes } from 'node:crypto'
 import path from 'node:path'
 
 const DEFAULT_SLUG_MAX_LENGTH = 40
+export const DEFAULT_WORKTREE_BRANCH_PREFIX = 'cherry/'
+
+/**
+ * Normalize a configurable worktree branch prefix into sanitized slash-separated
+ * segments ending with `/`, falling back to `cherry/` when invalid or empty.
+ */
+export function normalizeWorktreeBranchPrefix(raw?: string): string {
+  const trimmed = raw?.trim() ?? ''
+  if (!trimmed) return DEFAULT_WORKTREE_BRANCH_PREFIX
+
+  const segments = trimmed
+    .split('/')
+    .map((segment) => sanitizePathSlug(segment, '', 24))
+    .filter(Boolean)
+
+  if (segments.length === 0) return DEFAULT_WORKTREE_BRANCH_PREFIX
+  return `${segments.join('/')}/`
+}
 
 /**
  * Normalize an arbitrary branch or repository label into a safe single path segment.
@@ -47,15 +65,16 @@ export function buildWorktreeDirectoryPath(
 }
 
 /**
- * Generate a beginner-friendly `cherry/<slug>` branch name when the user omits one.
+ * Generate a beginner-friendly `<prefix><slug>` branch name when the user omits one.
  */
-export function generateDefaultBranchName(seed?: string, randomSuffix?: string): string {
+export function generateDefaultBranchName(seed?: string, randomSuffix?: string, branchPrefix?: string): string {
+  const prefix = normalizeWorktreeBranchPrefix(branchPrefix)
   const suffix = randomSuffix ? sanitizePathSlug(randomSuffix, 'copy', 8) : randomBytes(3).toString('hex')
   if (seed?.trim()) {
     const slug = sanitizePathSlug(seed, '', 28)
-    if (slug) return `cherry/${slug}`
+    if (slug) return `${prefix}${slug}`
   }
-  return `cherry/worktree-${suffix}`
+  return `${prefix}worktree-${suffix}`
 }
 
 function normalizeForContainment(targetPath: string): string {

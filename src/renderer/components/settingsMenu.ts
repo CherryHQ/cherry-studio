@@ -9,6 +9,7 @@ import {
   Crop,
   FileBox,
   FileCode,
+  GitBranch,
   Globe,
   HardDrive,
   Info,
@@ -94,6 +95,12 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     route: '/settings/skills',
     titleKey: 'settings.skills.title',
     icon: createElement(ToolCase),
+    groupKey: 'settings.menuGroups.capabilities'
+  },
+  {
+    route: '/settings/git',
+    titleKey: 'settings.git.title',
+    icon: createElement(GitBranch),
     groupKey: 'settings.menuGroups.capabilities'
   },
   {

@@ -27,5 +27,6 @@ export const gitWorktreeHandlers: IpcHandlersFor<typeof gitWorktreeRequestSchema
     exposeGitWorktreeError(() => application.get('GitWorktreeService').inspectRemoval(workspaceId)),
   'git.worktree.remove': (input) =>
     exposeGitWorktreeError(() => application.get('GitWorktreeService').removeWorktree(input)),
-  'git.worktree.reconcile': () => exposeGitWorktreeError(() => application.get('GitWorktreeService').reconcileNow())
+  'git.worktree.reconcile': () => exposeGitWorktreeError(() => application.get('GitWorktreeService').reconcileNow()),
+  'git.worktree.overview': () => exposeGitWorktreeError(() => application.get('GitWorktreeService').getOverview())
 }

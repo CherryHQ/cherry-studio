@@ -14,6 +14,7 @@ import { type AgentWorkspaceEntity, AGENT_WORKSPACE_TYPE } from '@shared/data/ap
 import { type GitChangesErrorCode, gitChangesErrorCodes } from '@shared/ipc/errors/gitChanges'
 import type {
   GitBranchInfo,
+  GitBranchSwitchDirtyStrategy,
   GitChangedFile,
   GitChangesStatus,
   GitCommitResult,
@@ -21,6 +22,8 @@ import type {
   GitGenerateCommitMessageResult,
   GitPathSelection,
   GitPushResult,
+  GitStashActionResult,
+  GitStashEntry,
   GitSwitchBranchResult,
   GitUndoResult
 } from '@shared/ipc/schemas/gitChanges'
@@ -44,6 +47,23 @@ import { GitCommandError } from './gitTypes'
 import { isPathStrictlyInside } from './worktreePath'
 
 const PUSH_TIMEOUT_MS = 60_000
+const STASH_REF_PATTERN = /^stash@\{\d+\}$/u
+
+function parseStashList(stdout: string): GitStashEntry[] {
+  const entries: GitStashEntry[] = []
+  for (const line of stdout.split(/\r?\n/u)) {
+    if (!line.trim()) continue
+    const [rawRef, rawCreatedAt, ...msgParts] = line.split('\t')
+    const ref = rawRef?.trim() ?? ''
+    if (!STASH_REF_PATTERN.test(ref)) continue
+    entries.push({
+      ref,
+      message: msgParts.join('\t').trim(),
+      ...(rawCreatedAt?.trim() ? { createdAt: rawCreatedAt.trim() } : {})
+    })
+  }
+  return entries
+}
 const COMMIT_MESSAGE_SYSTEM_PROMPT = [
   'You write concise, accurate Git commit messages from unified diffs.',
   'Output only the commit message text with no surrounding quotes or markdown code fences.',
@@ -266,24 +286,32 @@ export class GitChangesService {
   }
 
   private async readLiveStatus(ctx: ResolvedRepoContext): Promise<GitChangesStatus> {
-    const [statusResult, remotesResult, refsResult, worktreeListResult, mergeInProgress, rebaseMerge, rebaseApply] =
-      await Promise.all([
-        this.git.exec(
-          ['-c', 'core.quotePath=false', 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'],
-          { cwd: ctx.repoRoot }
-        ),
-        this.git.exec(['remote'], { cwd: ctx.repoRoot }),
-        this.git.exec(
-          ['for-each-ref', '--format=%(refname:short)\t%(refname)\t%(HEAD)', 'refs/heads', 'refs/remotes'],
-          {
-            cwd: ctx.repoRoot
-          }
-        ),
-        this.git.exec(['worktree', 'list', '--porcelain'], { cwd: ctx.repoRoot }),
-        pathExists(path.join(ctx.gitDir, 'MERGE_HEAD')),
-        pathExists(path.join(ctx.gitDir, 'rebase-merge')),
-        pathExists(path.join(ctx.gitDir, 'rebase-apply'))
-      ])
+    const [
+      statusResult,
+      remotesResult,
+      refsResult,
+      worktreeListResult,
+      stashListResult,
+      mergeInProgress,
+      rebaseMerge,
+      rebaseApply
+    ] = await Promise.all([
+      this.git.exec(
+        ['-c', 'core.quotePath=false', 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'],
+        { cwd: ctx.repoRoot }
+      ),
+      this.git.exec(['remote'], { cwd: ctx.repoRoot }),
+      this.git.exec(['for-each-ref', '--format=%(refname:short)\t%(refname)\t%(HEAD)', 'refs/heads', 'refs/remotes'], {
+        cwd: ctx.repoRoot
+      }),
+      this.git.exec(['worktree', 'list', '--porcelain'], { cwd: ctx.repoRoot }),
+      this.git
+        .exec(['stash', 'list', '--format=%gd%x09%cI%x09%gs'], { cwd: ctx.repoRoot })
+        .catch(() => ({ stdout: '' })),
+      pathExists(path.join(ctx.gitDir, 'MERGE_HEAD')),
+      pathExists(path.join(ctx.gitDir, 'rebase-merge')),
+      pathExists(path.join(ctx.gitDir, 'rebase-apply'))
+    ])
 
     const parsed = parseGitStatusPorcelainV2(statusResult.stdout)
     const remotes = remotesResult.stdout
@@ -292,6 +320,7 @@ export class GitChangesService {
       .filter(Boolean)
     const checkedOutElsewhere = parseCheckedOutWorktreeBranches(worktreeListResult.stdout, ctx.repoRoot)
     const branches = parseBranches(refsResult.stdout, checkedOutElsewhere)
+    const stashes = parseStashList(stashListResult.stdout)
     const defaultRemote = remotes.includes('origin') ? 'origin' : (remotes[0] ?? null)
 
     return {
@@ -311,7 +340,8 @@ export class GitChangesService {
       hasRemote: remotes.length > 0,
       defaultRemote,
       files: parsed.files,
-      branches
+      branches,
+      stashes
     }
   }
 
@@ -882,6 +912,7 @@ export class GitChangesService {
     branch: string
     create?: boolean
     baseRef?: string
+    dirtyStrategy?: GitBranchSwitchDirtyStrategy
   }): Promise<GitSwitchBranchResult> {
     const branchName = input.branch.trim()
     return this.workspaceLocks.runExclusive(input.workspaceId, async () => {
@@ -910,17 +941,15 @@ export class GitChangesService {
       }
 
       const status = await this.readLiveStatus(ctx)
-      const hasTrackedChanges = status.files.some((f) => f.kind !== 'untracked')
-      if (status.mergeInProgress || status.rebaseInProgress || hasTrackedChanges) {
+      if (status.mergeInProgress || status.rebaseInProgress) {
         throw new GitChangesError(
           gitChangesErrorCodes.GIT_CHANGES_BRANCH_DIRTY,
-          'Commit or discard tracked changes before switching branches'
+          'Complete or abort the ongoing merge/rebase before switching branches'
         )
       }
 
       const localBranches = new Set(status.branches.filter((b) => !b.isRemote).map((b) => b.name))
-      let created = false
-
+      let remoteMatch: GitBranchInfo | undefined
       if (input.create) {
         if (localBranches.has(branchName)) {
           throw new GitChangesError(
@@ -928,17 +957,8 @@ export class GitChangesService {
             `Branch already exists: ${branchName}`
           )
         }
-        if (status.isUnborn) {
-          await this.git.exec(['checkout', '-b', branchName], { cwd: ctx.repoRoot })
-        } else {
-          const args = ['switch', '-c', branchName, ...(input.baseRef?.trim() ? [input.baseRef.trim()] : [])]
-          await this.git.exec(args, { cwd: ctx.repoRoot })
-        }
-        created = true
-      } else if (localBranches.has(branchName)) {
-        await this.git.exec(['switch', branchName], { cwd: ctx.repoRoot })
-      } else {
-        const remoteMatch = status.branches.find(
+      } else if (!localBranches.has(branchName)) {
+        remoteMatch = status.branches.find(
           (b) => b.isRemote && (b.name === branchName || b.name.endsWith(`/${branchName}`))
         )
         if (!remoteMatch) {
@@ -947,7 +967,65 @@ export class GitChangesService {
             `Branch not found: ${branchName}`
           )
         }
-        await this.git.exec(['switch', '--track', remoteMatch.name], { cwd: ctx.repoRoot })
+      }
+
+      const hasTrackedChanges = status.files.some((f) => f.kind !== 'untracked')
+      const dirtyStrategy = input.dirtyStrategy ?? 'reject'
+      let stashed = false
+
+      if (hasTrackedChanges) {
+        if (dirtyStrategy === 'reject') {
+          throw new GitChangesError(
+            gitChangesErrorCodes.GIT_CHANGES_BRANCH_DIRTY,
+            'Commit or discard tracked changes before switching branches'
+          )
+        }
+        if (dirtyStrategy === 'stash') {
+          if (status.isUnborn) {
+            throw new GitChangesError(
+              gitChangesErrorCodes.GIT_CHANGES_BRANCH_DIRTY,
+              'Cannot stash uncommitted changes before the initial commit'
+            )
+          }
+          await this.git.exec(
+            ['stash', 'push', '--include-untracked', '-m', `cherry: auto-stash before switching to ${branchName}`],
+            { cwd: ctx.repoRoot }
+          )
+          stashed = true
+        }
+      }
+
+      let created = false
+      try {
+        if (input.create) {
+          if (status.isUnborn) {
+            await this.git.exec(['checkout', '-b', branchName], { cwd: ctx.repoRoot })
+          } else {
+            const args = ['switch', '-c', branchName, ...(input.baseRef?.trim() ? [input.baseRef.trim()] : [])]
+            await this.git.exec(args, { cwd: ctx.repoRoot })
+          }
+          created = true
+        } else if (localBranches.has(branchName)) {
+          await this.git.exec(['switch', branchName], { cwd: ctx.repoRoot })
+        } else if (remoteMatch) {
+          await this.git.exec(['switch', '--track', remoteMatch.name], { cwd: ctx.repoRoot })
+        }
+      } catch (error) {
+        if (stashed) {
+          await this.git.exec(['stash', 'pop'], { cwd: ctx.repoRoot }).catch(() => {})
+        }
+        if (dirtyStrategy === 'carry' && isNonZeroExit(error)) {
+          const detail = `${error.stderr}\n${error.message}`
+          if (/would be overwritten|conflict|local changes/i.test(detail)) {
+            throw new GitChangesError(
+              gitChangesErrorCodes.GIT_CHANGES_BRANCH_DIRTY,
+              detail.trim() || `Cannot bring changes to ${branchName} due to file conflicts`,
+              { carryConflict: true },
+              error
+            )
+          }
+        }
+        throw error
       }
 
       // `git switch --track origin/x` checks out local `x`; persist the real HEAD, not the requested ref.
@@ -958,7 +1036,61 @@ export class GitChangesService {
         this.updateWorktreeBranchFn(ctx.workspace.id, resolvedBranch, created)
       }
 
-      return { branch: resolvedBranch, created }
+      return { branch: resolvedBranch, created, ...(stashed ? { stashed: true } : {}) }
+    })
+  }
+
+  private assertNoActiveTurn(workspaceId: string): void {
+    const activeSessionIds = this.listSessionIdsFn(workspaceId).filter((sid) => this.isSessionBusyFn(sid))
+    if (activeSessionIds.length > 0) {
+      throw new GitChangesError(
+        gitChangesErrorCodes.GIT_CHANGES_BRANCH_ACTIVE_TURN,
+        'Wait until the active Agent turn finishes before modifying Git state',
+        { activeSessionIds }
+      )
+    }
+  }
+
+  private assertValidStashRef(rawRef: string): string {
+    const ref = rawRef.trim()
+    if (!STASH_REF_PATTERN.test(ref)) {
+      throw new GitChangesError(gitChangesErrorCodes.GIT_CHANGES_STASH_INVALID_REF, `Invalid Git stash ref: ${rawRef}`)
+    }
+    return ref
+  }
+
+  async stashPop(workspaceId: string, rawRef: string): Promise<GitStashActionResult> {
+    const ref = this.assertValidStashRef(rawRef)
+    return this.workspaceLocks.runExclusive(workspaceId, async () => {
+      const ctx = await this.requireRepoAndGit(workspaceId)
+      this.assertNoActiveTurn(workspaceId)
+      try {
+        await this.git.exec(['stash', 'pop', ref], { cwd: ctx.repoRoot })
+      } catch (error) {
+        if (isNonZeroExit(error)) {
+          const detail = `${error.stderr}\n${error.message}`
+          if (/conflict|merge|overwritten/i.test(detail)) {
+            throw new GitChangesError(
+              gitChangesErrorCodes.GIT_CHANGES_STASH_CONFLICT,
+              detail.trim() || `Restoring ${ref} produced conflicts`,
+              { ref },
+              error
+            )
+          }
+        }
+        throw error
+      }
+      return { ref }
+    })
+  }
+
+  async stashDrop(workspaceId: string, rawRef: string): Promise<GitStashActionResult> {
+    const ref = this.assertValidStashRef(rawRef)
+    return this.workspaceLocks.runExclusive(workspaceId, async () => {
+      const ctx = await this.requireRepoAndGit(workspaceId)
+      this.assertNoActiveTurn(workspaceId)
+      await this.git.exec(['stash', 'drop', ref], { cwd: ctx.repoRoot })
+      return { ref }
     })
   }
 }

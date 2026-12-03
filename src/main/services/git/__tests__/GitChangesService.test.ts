@@ -379,7 +379,49 @@ describe('GitChangesService', () => {
       code: gitChangesErrorCodes.GIT_CHANGES_BRANCH_DIRTY
     })
 
-    await gitCli.exec(['checkout', '--', 'README.md'], { cwd: repoDir })
+    // dirtyStrategy: 'carry' preserves dirty changes onto the newly created branch.
+    const carried = await service.switchBranch({
+      workspaceId: ws.id,
+      branch: 'feat/carry',
+      create: true,
+      dirtyStrategy: 'carry'
+    })
+    expect(carried).toEqual({ branch: 'feat/carry', created: true })
+    expect(await readFile(path.join(repoDir, 'README.md'), 'utf8')).toBe('dirty tracked\n')
+
+    // dirtyStrategy: 'stash' stashes tracked + untracked edits, switches cleanly, and keeps stash on stack.
+    await writeFile(path.join(repoDir, 'untracked-note.md'), 'stash me too\n', 'utf8')
+    const stashedSwitch = await service.switchBranch({
+      workspaceId: ws.id,
+      branch: 'main',
+      dirtyStrategy: 'stash'
+    })
+    expect(stashedSwitch).toEqual({ branch: 'main', created: false, stashed: true })
+    expect(await readFile(path.join(repoDir, 'README.md'), 'utf8')).toBe('# Repo\n')
+    const statusWithStash = await service.getStatus(ws.id)
+    expect(statusWithStash.stashes).toHaveLength(1)
+    expect(statusWithStash.stashes?.[0]).toMatchObject({
+      ref: 'stash@{0}',
+      message: expect.stringContaining('cherry: auto-stash before switching to main')
+    })
+
+    await expect(service.stashPop(ws.id, 'bad-ref')).rejects.toMatchObject({
+      code: gitChangesErrorCodes.GIT_CHANGES_STASH_INVALID_REF
+    })
+
+    // stashPop restores both tracked edits and untracked files, and clears the stash stack.
+    await expect(service.stashPop(ws.id, 'stash@{0}')).resolves.toEqual({ ref: 'stash@{0}' })
+    expect(await readFile(path.join(repoDir, 'README.md'), 'utf8')).toBe('dirty tracked\n')
+    expect(await readFile(path.join(repoDir, 'untracked-note.md'), 'utf8')).toBe('stash me too\n')
+    expect((await service.getStatus(ws.id)).stashes).toEqual([])
+
+    // Re-stash and verify stashDrop permanently removes the stash entry without restoring changes.
+    await service.switchBranch({ workspaceId: ws.id, branch: 'feat/carry', dirtyStrategy: 'stash' })
+    expect((await service.getStatus(ws.id)).stashes).toHaveLength(1)
+    await expect(service.stashDrop(ws.id, 'stash@{0}')).resolves.toEqual({ ref: 'stash@{0}' })
+    expect((await service.getStatus(ws.id)).stashes).toEqual([])
+    await service.switchBranch({ workspaceId: ws.id, branch: 'main' })
+    await gitCli.exec(['branch', '-D', 'feat/carry'], { cwd: repoDir })
 
     await expect(
       service.switchBranch({ workspaceId: ws.id, branch: 'invalid branch name', create: true })

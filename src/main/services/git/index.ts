@@ -53,7 +53,9 @@ export {
 export {
   buildRepoBucketName,
   buildWorktreeDirectoryPath,
+  DEFAULT_WORKTREE_BRANCH_PREFIX,
   generateDefaultBranchName,
   isPathStrictlyInside,
+  normalizeWorktreeBranchPrefix,
   sanitizePathSlug
 } from './worktreePath'

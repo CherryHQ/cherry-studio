@@ -1,6 +1,8 @@
 export { AgentGitPanel, type AgentGitPanelProps } from './AgentGitPanel'
+export { GitBranchList, type GitBranchListProps, type GitBranchOption } from './GitBranchList'
 export { GitBranchSelector, type GitBranchSelectorProps } from './GitBranchSelector'
 export { getChangedFileKey, GitChangesFileList, type GitChangesFileListProps } from './GitChangesFileList'
 export { GitCommitComposer, type GitCommitComposerProps } from './GitCommitComposer'
+export { GitStashList, type GitStashListProps } from './GitStashList'
 export { GitUndoConfirmDialog, type GitUndoConfirmDialogProps } from './GitUndoConfirmDialog'
 export { GitUnifiedDiffView, type GitUnifiedDiffViewProps } from './GitUnifiedDiffView'

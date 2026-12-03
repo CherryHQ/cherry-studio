@@ -1,5 +1,11 @@
 import { AlertTriangle, Check, Copy, Loader2, Sparkles, Upload, X } from 'lucide-react'
-import { useState } from 'react'
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  useEffect,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, ConfirmDialog, NormalTooltip } from '@cherrystudio/ui'
@@ -8,6 +14,17 @@ import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { gitChangesErrorCodes, isGitChangesErrorCode } from '@shared/ipc/errors/gitChanges'
 import type { GitChangedFile, GitChangesStatus, GitPathSelection } from '@shared/ipc/schemas/gitChanges'
+
+const MIN_TEXTAREA_HEIGHT = 56
+const DEFAULT_TEXTAREA_HEIGHT = 60
+const MAX_TEXTAREA_HEIGHT = 360
+const MIN_UPPER_PANE_HEIGHT = 120
+const KEYBOARD_RESIZE_STEP = 16
+
+function clampHeight(nextHeight: number, maxLimit = MAX_TEXTAREA_HEIGHT): number {
+  const effectiveMax = Math.max(MIN_TEXTAREA_HEIGHT, Math.min(MAX_TEXTAREA_HEIGHT, maxLimit))
+  return Math.max(MIN_TEXTAREA_HEIGHT, Math.min(effectiveMax, Math.round(nextHeight)))
+}
 
 export interface GitCommitComposerProps {
   workspaceId: string
@@ -78,6 +95,76 @@ export function GitCommitComposer({
   const [mixedConfirm, setMixedConfirm] = useState<{ paths: string[]; andPush: boolean } | null>(null)
   const [pushGuidance, setPushGuidance] = useState<PushGuidanceState | null>(null)
   const [copiedAuthCmd, setCopiedAuthCmd] = useState(false)
+  const [textareaHeight, setTextareaHeight] = useState(DEFAULT_TEXTAREA_HEIGHT)
+  const [resizing, setResizing] = useState(false)
+  const composerRef = useRef<HTMLDivElement | null>(null)
+  const dragCleanupRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.()
+    }
+  }, [])
+
+  const getDynamicMaxHeight = (currentHeight: number): number => {
+    const parentHeight = composerRef.current?.parentElement?.clientHeight ?? 0
+    if (parentHeight <= 0 || !composerRef.current) return MAX_TEXTAREA_HEIGHT
+    const nonTextareaHeight = Math.max(0, composerRef.current.offsetHeight - currentHeight)
+    return Math.min(
+      MAX_TEXTAREA_HEIGHT,
+      Math.max(MIN_TEXTAREA_HEIGHT, parentHeight - MIN_UPPER_PANE_HEIGHT - nonTextareaHeight)
+    )
+  }
+
+  const handleStartResize = (event: ReactMouseEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    dragCleanupRef.current?.()
+    const startY = event.clientY
+    const startHeight = textareaHeight
+    const maxLimit = getDynamicMaxHeight(startHeight)
+    const prevUserSelect = document.body.style.userSelect
+    const prevCursor = document.body.style.cursor
+
+    setResizing(true)
+    document.body.style.userSelect = 'none'
+    document.body.style.cursor = 'row-resize'
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      setTextareaHeight(clampHeight(startHeight + (startY - moveEvent.clientY), maxLimit))
+    }
+
+    const cleanup = () => {
+      window.removeEventListener('mousemove', handleMouseMove)
+      window.removeEventListener('mouseup', cleanup)
+      document.body.style.userSelect = prevUserSelect
+      document.body.style.cursor = prevCursor
+      setResizing(false)
+      if (dragCleanupRef.current === cleanup) {
+        dragCleanupRef.current = null
+      }
+    }
+
+    dragCleanupRef.current = cleanup
+    window.addEventListener('mousemove', handleMouseMove)
+    window.addEventListener('mouseup', cleanup)
+  }
+
+  const handleResizeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const maxLimit = getDynamicMaxHeight(textareaHeight)
+    if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setTextareaHeight((prev) => clampHeight(prev + KEYBOARD_RESIZE_STEP, maxLimit))
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setTextareaHeight((prev) => clampHeight(prev - KEYBOARD_RESIZE_STEP, maxLimit))
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      setTextareaHeight(MIN_TEXTAREA_HEIGHT)
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      setTextareaHeight(maxLimit)
+    }
+  }
 
   const hasChanges = status.files.length > 0
   const canPushOnly =
@@ -184,8 +271,27 @@ export function GitCommitComposer({
 
   return (
     <div
-      className="shrink-0 space-y-2 border-t border-border-subtle bg-background p-3"
+      ref={composerRef}
+      className="relative shrink-0 space-y-2 border-t border-border-subtle bg-background p-3"
       data-testid="agent-git-commit-composer">
+      {hasChanges && (
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label={t('chat.input.resize_height')}
+          aria-valuemin={MIN_TEXTAREA_HEIGHT}
+          aria-valuemax={MAX_TEXTAREA_HEIGHT}
+          aria-valuenow={textareaHeight}
+          tabIndex={0}
+          data-testid="agent-git-commit-resize-handle"
+          data-resizing={resizing || undefined}
+          onMouseDown={handleStartResize}
+          onDoubleClick={() => setTextareaHeight(DEFAULT_TEXTAREA_HEIGHT)}
+          onKeyDown={handleResizeKeyDown}
+          className="group/git-resize absolute -top-1 right-0 left-0 z-10 flex h-2.5 cursor-row-resize items-center justify-center [-webkit-app-region:no-drag] focus-visible:outline-none">
+          <div className="h-0.5 w-10 rounded-full bg-border-strong/60 opacity-40 transition-all group-hover/git-resize:w-16 group-hover/git-resize:bg-primary/60 group-hover/git-resize:opacity-100 group-focus-visible/git-resize:opacity-100 group-data-[resizing=true]/git-resize:w-full group-data-[resizing=true]/git-resize:bg-primary group-data-[resizing=true]/git-resize:opacity-100" />
+        </div>
+      )}
       {pushGuidance && (
         <div
           role="alert"
@@ -232,11 +338,11 @@ export function GitCommitComposer({
 
           <div className="relative">
             <textarea
-              rows={2}
               value={message}
               disabled={submitting}
               placeholder={t('agent.git.commit.message_placeholder')}
               aria-label={t('agent.git.commit.message_label')}
+              style={{ height: `${textareaHeight}px` }}
               onChange={(event) => setMessage(event.target.value)}
               onKeyDown={(event) => {
                 if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -244,7 +350,7 @@ export function GitCommitComposer({
                   void runCommit({ andPush: status.hasRemote })
                 }
               }}
-              className="w-full resize-none rounded-md border border-border bg-background px-2.5 py-2 pr-9 text-xs text-foreground placeholder:text-muted-foreground focus-visible:border-primary focus-visible:outline-none disabled:opacity-50"
+              className="w-full resize-none overflow-y-auto rounded-md border border-border bg-background px-2.5 py-2 pr-9 text-xs text-foreground placeholder:text-muted-foreground focus-visible:border-primary focus-visible:outline-none disabled:opacity-50"
             />
             <NormalTooltip
               content={modelId ? t('agent.git.commit.ai_generate') : t('agent.git.commit.ai_no_model')}
