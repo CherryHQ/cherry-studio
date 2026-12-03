@@ -264,6 +264,7 @@
   "local_agent.runtime_required": "Yêu cầu {{runtime}} {{version}} trở lên.",
   "local_agent.scheduled_output_limit": "Tác nhân ACP đã đạt giới hạn đầu ra hoặc yêu cầu trước khi hoàn thành tác vụ đã lên lịch.",
   "local_agent.scheduled_refusal": "Tác tử ACP đã từ chối hoàn thành tác vụ đã lên lịch.",
+  "local_model.errors.chat_not_downloaded": "Mô hình cục bộ này chưa được tải xuống đầy đủ. Hãy tải lại trong Cài đặt > Phần phụ thuộc > Mô hình cục bộ.",
   "mcp.skills.dynamic": "Không hỗ trợ kỹ năng MCP động vì không thể xác minh tệp bằng bản kê cố định.",
   "notification.action_required.agent": "Agent cần phản hồi của bạn",
   "notification.action_required.assistant": "Trợ lý cần phản hồi của bạn",

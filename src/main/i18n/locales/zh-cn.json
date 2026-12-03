@@ -264,6 +264,7 @@
   "local_agent.runtime_required": "需要 {{runtime}} {{version}} 或更高版本。",
   "local_agent.scheduled_output_limit": "ACP 智能体在完成定时任务前已达到输出量或请求次数上限。",
   "local_agent.scheduled_refusal": "ACP 智能体拒绝执行定时任务。",
+  "local_model.errors.chat_not_downloaded": "这个本地模型还没有下载完整。请在 设置 > 环境依赖 > 本地模型 中重新下载。",
   "mcp.skills.dynamic": "暂不支持动态 MCP 技能，因为无法依据固定清单验证其文件。",
   "notification.action_required.agent": "智能体任务需要你的响应",
   "notification.action_required.assistant": "助手需要你的响应",

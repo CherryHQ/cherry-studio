@@ -264,6 +264,7 @@
   "local_agent.runtime_required": "{{runtime}} {{version}} 以降が必要です。",
   "local_agent.scheduled_output_limit": "ACP エージェントは、スケジュール済みタスクを完了する前に出力またはリクエストの上限に達しました。",
   "local_agent.scheduled_refusal": "ACP エージェントがスケジュールされたタスクの実行を拒否しました。",
+  "local_model.errors.chat_not_downloaded": "このローカルモデルはダウンロードが完了していません。設定 > 環境依存 > ローカルモデル から再度ダウンロードしてください。",
   "mcp.skills.dynamic": "固定マニフェストでファイルを検証できないため、動的 MCP スキルは未対応です。",
   "notification.action_required.agent": "Agent があなたの入力を待っています",
   "notification.action_required.assistant": "アシスタントがあなたの入力を待っています",
