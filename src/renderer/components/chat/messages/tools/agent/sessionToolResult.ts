@@ -78,7 +78,10 @@ export function isCherrySessionPart(part: Parameters<typeof projectToolCall>[0])
 export interface SessionSendResult {
   ok: true
   status?: string
+  requestId?: string
+  originSessionId?: string
   delivery?: {
+    sender?: { agentId?: string; sessionId?: string }
     receiver?: { agentId?: string; sessionId?: string }
     receiverSnapshot?: { agentName?: string; sessionName?: string }
   }
@@ -161,14 +164,28 @@ export function parseSessionSendResult(value: unknown): SessionSendResult | unde
   if (!isRecord(candidate) || candidate.ok !== true) return undefined
 
   const delivery = isRecord(candidate.delivery) ? candidate.delivery : undefined
+  const sender = delivery && isRecord(delivery.sender) ? delivery.sender : undefined
   const receiver = delivery && isRecord(delivery.receiver) ? delivery.receiver : undefined
   const receiverSnapshot = delivery && isRecord(delivery.receiverSnapshot) ? delivery.receiverSnapshot : undefined
 
   return {
     ok: true,
     status: typeof candidate.status === 'string' ? candidate.status : undefined,
+    requestId: typeof candidate.requestId === 'string' ? candidate.requestId : undefined,
+    originSessionId:
+      typeof candidate.originSessionId === 'string'
+        ? candidate.originSessionId
+        : typeof sender?.sessionId === 'string'
+          ? sender.sessionId
+          : undefined,
     delivery: delivery
       ? {
+          sender: sender
+            ? {
+                agentId: typeof sender.agentId === 'string' ? sender.agentId : undefined,
+                sessionId: typeof sender.sessionId === 'string' ? sender.sessionId : undefined
+              }
+            : undefined,
           receiver: receiver
             ? {
                 agentId: typeof receiver.agentId === 'string' ? receiver.agentId : undefined,
