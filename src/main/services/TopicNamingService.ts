@@ -258,15 +258,22 @@ function checkNamingCredentials(
   if (sdkProviderId === 'bedrock') {
     const auth = providerService.getAuthConfig(provider.id)
     const bearerToken = process.env.AWS_BEARER_TOKEN_BEDROCK?.trim()
+    const region =
+      (auth?.type === 'iam-aws' || auth?.type === 'api-key-aws' ? auth.region?.trim() : '') ||
+      process.env.AWS_REGION?.trim()
+    const hasCustomBaseUrl = Boolean(baseUrl.trim())
+    const hasEndpoint = Boolean(region || hasCustomBaseUrl)
     if (auth?.type === 'iam-aws') {
-      return (auth.region?.trim() || process.env.AWS_REGION?.trim() || baseUrl.trim()) &&
-        (bearerToken ||
-          ((auth.accessKeyId?.trim() || process.env.AWS_ACCESS_KEY_ID?.trim()) &&
-            (auth.secretAccessKey?.trim() || process.env.AWS_SECRET_ACCESS_KEY?.trim())))
-        ? undefined
-        : missingCredentials
+      if (bearerToken) return hasEndpoint ? undefined : missingCredentials
+
+      const hasIamKeys =
+        (auth.accessKeyId?.trim() || process.env.AWS_ACCESS_KEY_ID?.trim()) &&
+        (auth.secretAccessKey?.trim() || process.env.AWS_SECRET_ACCESS_KEY?.trim())
+      // An explicitly empty env region lets the signer choose a region for a custom host.
+      const hasSigningRegion = Boolean(region || (hasCustomBaseUrl && process.env.AWS_REGION === ''))
+      return hasIamKeys && hasSigningRegion ? undefined : missingCredentials
     }
-    return hasApiKeys(provider) || bearerToken ? undefined : missingCredentials
+    return (hasApiKeys(provider) || bearerToken) && hasEndpoint ? undefined : missingCredentials
   }
 
   return provider.authOptional === true || hasApiKeys(provider) ? undefined : missingCredentials

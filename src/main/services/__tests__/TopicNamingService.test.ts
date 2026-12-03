@@ -207,6 +207,7 @@ describe('TopicNamingService', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
   })
 
   it.each([
@@ -440,6 +441,49 @@ describe('TopicNamingService', () => {
       model.id,
       model.id
     ])
+  })
+
+  it.each([
+    ['B1-gate skips custom SigV4 with AWS_REGION unset', 'iam-aws', true, undefined, false],
+    ['B1-gate selects custom SigV4 with AWS_REGION explicitly empty', 'iam-aws', true, '', true],
+    ['B1-gate skips custom SigV4 with AWS_REGION whitespace only', 'iam-aws', true, '   ', false],
+    ['B5 skips API-key auth on the default endpoint without a region', 'api-key-aws', false, undefined, false],
+    ['B7 selects API-key auth on a custom endpoint without a region', 'api-key-aws', true, undefined, true]
+  ] as const)('%s', async (_, type, customEndpoint, envRegion, selectsBedrock) => {
+    vi.stubEnv('AWS_REGION', envRegion)
+    vi.stubEnv('AWS_BEARER_TOKEN_BEDROCK', undefined)
+    vi.stubEnv('AWS_ACCESS_KEY_ID', undefined)
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', undefined)
+    vi.stubEnv('MAIN_VITE_CHERRYAI_CLIENT_SECRET', undefined)
+    const auth: AuthConfig =
+      type === 'iam-aws'
+        ? { type, region: '', accessKeyId: 'fixture-id', secretAccessKey: 'fixture-secret' }
+        : { type, region: '' }
+    mocks.getAuthConfig.mockReturnValue(auth)
+
+    const endpoint = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    const bedrock = makeProvider({
+      id: 'custom-bedrock',
+      presetProviderId: 'aws-bedrock',
+      apiKeys: type === 'api-key-aws' ? enabledKeys : [],
+      defaultChatEndpoint: endpoint,
+      endpointConfigs: {
+        [endpoint]: {
+          adapterFamily: 'bedrock',
+          baseUrl: customEndpoint ? 'https://bedrock-proxy.example.com' : undefined
+        }
+      }
+    })
+    const fallback = makeProvider({ id: 'fallback', apiKeys: enabledKeys })
+    const bedrockModel = makeChatModel(bedrock.id)
+    const fallbackModel = makeChatModel(fallback.id)
+    useCatalog([bedrock, fallback], [bedrockModel, fallbackModel])
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', bedrockModel.id)
+
+    await expect(createService().generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+    expect(mocks.generateText).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ uniqueModelId: selectsBedrock ? bedrockModel.id : fallbackModel.id })
+    )
   })
 
   it.each(['agent-only model', 'exhausted quota', 'selectable model'])(

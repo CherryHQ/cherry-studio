@@ -1,3 +1,5 @@
+import { generateKeyPairSync } from 'node:crypto'
+
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
@@ -34,6 +36,7 @@ import { createNewApi, type NewApiProviderSettings } from '../custom/newapiProvi
 import { buildVendorProviderOptions } from '../custom/wire/buildImageRequest'
 import { WIRE_REGISTRY } from '../custom/wire/wireProfile'
 import { resolveEffectiveEndpoint, resolveWireModelId } from '../endpoint'
+import { BedrockExtension, GoogleVertexExtension, GoogleVertexMaaSExtension } from '../extensions'
 import { resolveSdkConfig } from '../sdkConfig'
 
 // Key-backed builders resolve their serving API key lazily; Vertex/Bedrock read
@@ -94,7 +97,214 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   vi.unstubAllGlobals()
+})
+
+describe('Vertex generation transport', () => {
+  const geminiPath = '/publishers/google/models/gemini-2.5-pro:generateContent'
+
+  it.each([
+    {
+      name: 'A1 uses env on the default endpoint',
+      expectedUrl: `https://us-central1-aiplatform.googleapis.com/v1beta1/projects/env-project/locations/us-central1${geminiPath}`
+    },
+    {
+      name: 'A1 uses env on a bare official host',
+      baseUrl: 'https://aiplatform.googleapis.com',
+      expectedUrl: `https://us-central1-aiplatform.googleapis.com/v1beta1/projects/env-project/locations/us-central1${geminiPath}`
+    },
+    {
+      name: 'A1 combines env project with saved location',
+      project: '  ',
+      location: 'europe-west4',
+      expectedUrl: `https://europe-west4-aiplatform.googleapis.com/v1beta1/projects/env-project/locations/europe-west4${geminiPath}`
+    },
+    {
+      name: 'A3 uses env settings for Vertex MaaS',
+      modelId: 'meta/llama-4-maas',
+      expectedUrl:
+        'https://us-central1-aiplatform.googleapis.com/v1/projects/env-project/locations/us-central1/endpoints/openapi/chat/completions'
+    },
+    {
+      name: 'A-proxy reaches the custom endpoint with blank project and location',
+      baseUrl: 'https://proxy.example.com/v1',
+      usesProxy: true,
+      expectedUrl: `https://proxy.example.com/v1${geminiPath}`
+    }
+  ])('$name', async ({ baseUrl, project = '', location = '', modelId = 'gemini-2.5-pro', usesProxy, expectedUrl }) => {
+    vi.stubEnv('GOOGLE_VERTEX_PROJECT', usesProxy ? undefined : 'env-project')
+    vi.stubEnv('GOOGLE_VERTEX_LOCATION', usesProxy || location ? undefined : 'us-central1')
+    vi.stubEnv('GOOGLE_VERTEX_API_KEY', undefined)
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    getAuthConfigMock.mockReturnValue({
+      type: 'iam-gcp',
+      project,
+      location,
+      credentials: {
+        clientEmail: 'fixture@env-project.iam.gserviceaccount.com',
+        privateKey: privateKey.export({ type: 'pkcs8', format: 'pem' })
+      }
+    })
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      if (String(input) !== 'https://oauth2.googleapis.com/token') {
+        throw new Error(`Unexpected global fetch: ${String(input)}`)
+      }
+      return Response.json({ access_token: 'fixture-token', expires_in: 3600, token_type: 'Bearer' })
+    })
+
+    const endpoint = ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+    const provider = makeProvider({
+      id: 'vertex',
+      authType: 'iam-gcp',
+      defaultChatEndpoint: endpoint,
+      endpointConfigs: { [endpoint]: { adapterFamily: 'google-vertex', baseUrl } }
+    })
+    const model = makeModel({ id: `vertex::${modelId}`, apiModelId: modelId })
+    const { sdkConfig } = await resolveSdkConfig(provider, model, resolveEffectiveEndpoint(provider, model))
+    const isMaas = modelId === 'meta/llama-4-maas'
+    const extension = isMaas ? GoogleVertexMaaSExtension : GoogleVertexExtension
+    expect(sdkConfig.providerId).toBe(extension.config.name)
+    const adapter = await extension.config.create(sdkConfig.providerSettings)
+    vi.mocked(net.fetch).mockResolvedValue(
+      Response.json(
+        isMaas
+          ? { choices: [{ message: { role: 'assistant', content: 'Title' }, finish_reason: 'stop' }] }
+          : { candidates: [{ content: { role: 'model', parts: [{ text: 'Title' }] }, finishReason: 'STOP' }] }
+      )
+    )
+
+    const result = await adapter.languageModel(sdkConfig.modelId).doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Conversation' }] }]
+    })
+
+    expect(net.fetch).toHaveBeenCalledExactlyOnceWith(expectedUrl, expect.objectContaining({ method: 'POST' }))
+    expect(result.content).toEqual([{ type: 'text', text: 'Title' }])
+  })
+})
+
+describe('Bedrock Converse transport', () => {
+  const proxy = 'https://bedrock-proxy.example.com'
+  const modelId = 'anthropic.claude-3-haiku-20240307-v1:0'
+  const conversePath = '/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse'
+  const iamKeys = { accessKeyId: 'AKIAEXAMPLE', secretAccessKey: 'fixture-secret' }
+
+  beforeEach(() => {
+    for (const key of [
+      'AWS_REGION',
+      'AWS_ACCESS_KEY_ID',
+      'AWS_SECRET_ACCESS_KEY',
+      'AWS_SESSION_TOKEN',
+      'AWS_BEARER_TOKEN_BEDROCK'
+    ]) {
+      vi.stubEnv(key, undefined)
+    }
+    vi.mocked(net.fetch).mockResolvedValue(
+      Response.json({
+        output: { message: { role: 'assistant', content: [{ text: 'Title' }] } },
+        stopReason: 'end_turn',
+        usage: { inputTokens: 2, outputTokens: 1, totalTokens: 3 }
+      })
+    )
+  })
+
+  async function generateWithBedrock(auth: AuthConfig, baseUrl?: string, apiKey?: string) {
+    getAuthConfigMock.mockReturnValue(auth)
+    if (apiKey !== undefined) {
+      resolveApiKeyMock.mockReturnValue({ value: apiKey, apiKeySelection: { attribution: 'unknown' } })
+    }
+    const endpoint = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    const provider = makeProvider({
+      id: 'bedrock',
+      authType: auth.type,
+      apiKeys: apiKey ? [{ id: 'bedrock-key', isEnabled: true }] : [],
+      defaultChatEndpoint: endpoint,
+      endpointConfigs: { [endpoint]: { adapterFamily: 'bedrock', baseUrl } }
+    })
+    const model = makeModel({ id: `bedrock::${modelId}`, apiModelId: modelId })
+    const { sdkConfig } = await resolveSdkConfig(provider, model, resolveEffectiveEndpoint(provider, model))
+    expect(sdkConfig.providerId).toBe('bedrock')
+    const adapter = await BedrockExtension.config.create(
+      sdkConfig.providerSettings as Parameters<typeof BedrockExtension.config.create>[0]
+    )
+    return adapter.languageModel(sdkConfig.modelId).doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Conversation' }] }]
+    })
+  }
+
+  it('B1-transport rejects an unset AWS_REGION before sending SigV4 to a custom endpoint', async () => {
+    await expect(generateWithBedrock({ type: 'iam-aws', region: '', ...iamKeys }, proxy)).rejects.toMatchObject({
+      name: 'AI_LoadSettingError'
+    })
+    expect(net.fetch).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['B1-transport signs with the default region on a custom host when AWS_REGION is empty', '', '', 'us-east-1'],
+    ['B2 signs with the saved region on a custom host', 'us-east-1', undefined, 'us-east-1'],
+    ['B2 signs with the env region on a custom host', '', 'us-west-2', 'us-west-2']
+  ])('%s', async (_, region, envRegion, signingRegion) => {
+    vi.stubEnv('AWS_REGION', envRegion)
+    const result = await generateWithBedrock({ type: 'iam-aws', region, ...iamKeys }, proxy)
+
+    expect(net.fetch).toHaveBeenCalledExactlyOnceWith(
+      `${proxy}/v1${conversePath}`,
+      expect.objectContaining({ method: 'POST' })
+    )
+    const [, request] = vi.mocked(net.fetch).mock.calls[0]
+    expect(new Headers(request?.headers).get('authorization')).toMatch(
+      new RegExp(`^AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/\\d{8}/${signingRegion}/bedrock/aws4_request,`)
+    )
+    expect(result.content).toEqual([{ type: 'text', text: 'Title' }])
+  })
+
+  it.each<{
+    name: string
+    auth: AuthConfig
+    baseUrl?: string
+    apiKey?: string
+    envRegion?: string
+    envBearer?: string
+    expectedBaseUrl: string
+    expectedBearer: string
+  }>([
+    {
+      name: 'B3 uses the env bearer on a custom endpoint without IAM keys or region',
+      auth: { type: 'iam-aws', region: '' },
+      baseUrl: proxy,
+      envBearer: 'env-bearer',
+      expectedBaseUrl: `${proxy}/v1`,
+      expectedBearer: 'env-bearer'
+    },
+    {
+      name: 'B4 uses the saved API-key region',
+      auth: { type: 'api-key-aws', region: 'us-west-2' },
+      apiKey: 'bedrock-api-key',
+      expectedBaseUrl: 'https://bedrock-runtime.us-west-2.amazonaws.com',
+      expectedBearer: 'bedrock-api-key'
+    },
+    {
+      name: 'B8 uses env bearer with no saved key',
+      auth: { type: 'api-key-aws', region: '' },
+      apiKey: '',
+      envRegion: 'us-east-1',
+      envBearer: 'env-bearer',
+      expectedBaseUrl: 'https://bedrock-runtime.us-east-1.amazonaws.com',
+      expectedBearer: 'env-bearer'
+    }
+  ])('$name', async ({ auth, baseUrl, apiKey, envRegion, envBearer, expectedBaseUrl, expectedBearer }) => {
+    vi.stubEnv('AWS_REGION', envRegion)
+    vi.stubEnv('AWS_BEARER_TOKEN_BEDROCK', envBearer)
+    const result = await generateWithBedrock(auth, baseUrl, apiKey)
+
+    expect(net.fetch).toHaveBeenCalledExactlyOnceWith(
+      `${expectedBaseUrl}${conversePath}`,
+      expect.objectContaining({ method: 'POST' })
+    )
+    const [, request] = vi.mocked(net.fetch).mock.calls[0]
+    expect(new Headers(request?.headers).get('authorization')).toBe(`Bearer ${expectedBearer}`)
+    expect(result.content).toEqual([{ type: 'text', text: 'Title' }])
+  })
 })
 
 describe('providerToAiSdkConfig — builder dispatch matrix', () => {
