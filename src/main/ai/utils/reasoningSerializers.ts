@@ -107,8 +107,11 @@ export function resolveSelection(
     // lookup below still omits it when the profile has no off mode. Tunable
     // models that deliberately omit `none` keep the previous omit behavior
     // so a stale off selection cannot disable a model that forbids it.
+    // `capabilities` is required on materialized models, but pipeline callers
+    // can pass partially-resolved rows without it — treat a missing list as
+    // no declared capability so a stale off still omits instead of throwing.
     if (selectable.includes(selection)) return selection
-    if (!isReasoningModel(model)) return undefined
+    if (!Array.isArray(model.capabilities) || !isReasoningModel(model)) return undefined
     return declaredEfforts(model).length === 0 ? selection : undefined
   }
 
@@ -193,18 +196,24 @@ function resolveModeBudget(
 
 export function resolveReasoningInvocation(input: ResolveReasoningInvocationInput): ResolvedReasoningInvocation {
   const requested = input.selection ?? 'default'
-  if (!input.model.reasoning || input.profile.disabled) {
+  const profile = input.profile
+  if (!input.model.reasoning || !profile || profile.disabled) {
     // Capability-only fixed models carry no materialized `reasoning` object
     // yet still declare REASONING. Allow an explicit off to reach the wire
     // when the endpoint supports it so the thinking switch is functional;
-    // every other selection omits as before.
+    // every other selection omits as before. `capabilities` is required on
+    // materialized models, but pipeline callers can pass partially-resolved
+    // rows without it — a missing list means no declared capability. A
+    // missing profile (unknown provider/endpoint) omits exactly as before.
     if (
       !input.model.reasoning &&
-      !input.profile.disabled &&
+      profile &&
+      !profile.disabled &&
+      Array.isArray(input.model.capabilities) &&
       isReasoningModel(input.model) &&
       (requested === 'none' || input.selection === 'none')
     ) {
-      const offMode = resolveMode('none', input.profile)
+      const offMode = resolveMode('none', profile)
       if (offMode) {
         const emissions: ResolvedReasoningEmission[] = []
         for (const operation of offMode.operations) {
@@ -223,7 +232,7 @@ export function resolveReasoningInvocation(input: ResolveReasoningInvocationInpu
   const selection = resolveSelection(input.selection, input.model)
   if (!selection) return omit('the model does not declare this effort', input.model, requested)
 
-  const mode = resolveMode(selection, input.profile)
+  const mode = resolveMode(selection, profile)
   if (!mode) return omit('the profile has no wire mode for this effort', input.model, selection)
 
   const effort = resolveModeEffort(selection, mode, input.model)
