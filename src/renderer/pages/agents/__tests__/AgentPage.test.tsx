@@ -946,6 +946,13 @@ describe('AgentPage', () => {
     })
     expect(agentPageMocks.dataApiPost).not.toHaveBeenCalled()
 
+    act(() => {
+      agentPageMocks.composerLaunchOptions.onQueued('queued-launch-item')
+    })
+    await waitFor(() =>
+      expect(agentPageMocks.composerLaunchOptions).toMatchObject({ queuedItemId: 'queued-launch-item' })
+    )
+
     agentPageMocks.routeSearch = { sessionId: 'session-task-chat' }
     act(() => {
       agentPageMocks.composerLaunchOptions.onSent()
