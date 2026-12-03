@@ -128,6 +128,8 @@
   "binary.verification.no_active_installation": "mise 未报告有效安装",
   "binary.verification.no_runnable_shim": "无法将任何可执行垫片解析为可运行的目标",
   "binary.verification.unverified_installation": "无法验证解析出的可执行文件属于当前有效的 mise 安装",
+  "channel.agent_image_limit_exceeded": "附件图片数量超过了所选智能体模型单次请求可接受的上限。请移除部分图片后重试——本次请求尚未发送。 模型上限为 {{limit}} 张图片，已附加 {{count}} 张。",
+  "channel.agent_image_limit_exceeded_after_send": "附件图片数量超过了所选智能体模型单次请求可接受的上限。请移除部分图片后重试——本次请求已经发送。 模型上限为 {{limit}} 张图片，已附加 {{count}} 张。",
   "chat.cherryai.sign_in_required": "登录 CherryAI 后才能使用此模型",
   "chat.conversation.new": "新对话",
   "code.cli_config.invalid_model_list": "{{tool}} 配置中的 {{field}} 必须是列表，请检查 CLI 配置文件。",

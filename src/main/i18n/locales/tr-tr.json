@@ -128,6 +128,8 @@
   "binary.verification.no_active_installation": "mise etkin bir kurulum bildirmedi",
   "binary.verification.no_runnable_shim": "Hiçbir çalıştırılabilir shim çalıştırılabilir bir hedefe çözümlenemedi",
   "binary.verification.unverified_installation": "Çözümlenen çalıştırılabilir dosyanın etkin mise kurulumuna ait olduğu doğrulanamadı",
+  "channel.agent_image_limit_exceeded": "Ekli görseller, seçili ajan modelinin tek komutta kabul ettiği sınırı aşıyor. Bazı görselleri kaldırıp tekrar deneyin — hiçbir şey gönderilmedi. Model sınırı: {{limit}} görsel; ekli: {{count}} görsel.",
+  "channel.agent_image_limit_exceeded_after_send": "Ekli görseller, seçili ajan modelinin tek komutta kabul ettiği sınırı aşıyor. Bazı görselleri kaldırıp tekrar deneyin — istek zaten gönderildi. Model sınırı: {{limit}} görsel; ekli: {{count}} görsel.",
   "chat.cherryai.sign_in_required": "Bu modeli kullanmak için Cherry AI'da oturum açın",
   "chat.conversation.new": "Yeni Sohbet",
   "code.cli_config.invalid_model_list": "{{tool}} yapılandırmasındaki {{field}} bir liste olmalıdır. CLI yapılandırma dosyasını kontrol edin.",

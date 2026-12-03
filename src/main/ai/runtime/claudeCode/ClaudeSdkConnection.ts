@@ -45,6 +45,7 @@ import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { probeReadable } from '@main/utils/file'
 import { isDecodableImage } from '@main/utils/image'
+import { AGENT_IMAGE_EXTS, AgentImageLimitError, resolveMaxAgentImages } from '@shared/ai/agentImageLimits'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { LocalAgentNotice } from '@shared/ai/localAgent'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
@@ -280,17 +281,21 @@ export abstract class ClaudeSdkConnection<
     throw new Error(result.error?.message ?? result.status)
   }
 
-  private async prepareSdkUserMessage({
-    message,
-    context,
-    systemReminder
-  }: AgentRuntimeCommand): Promise<SDKUserMessage> {
+  private async prepareSdkUserMessage(input: AgentRuntimeCommand): Promise<SDKUserMessage> {
+    const { message, context, systemReminder } = input
+    const hasAdmitted = 'admittedMaxImages' in input
+    const admittedMaxImages = hasAdmitted ? input.admittedMaxImages : undefined
     const promptMessage = this.localAgentProtocol
       ? message
       : await expandClaudeSkillChips(this.input.sessionId, message, this.spawnOptions?.skills)
     return toSdkUserMessage(withAgentContext(promptMessage, context), this.resumeToken, systemReminder, {
       supportsAttachmentReads: this.assistantFileToolsEnabled,
-      supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
+      supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId),
+      maxImages: hasAdmitted
+        ? admittedMaxImages
+        : !isUniqueModelId(this.input.modelId)
+          ? undefined
+          : resolveModelImageLimit(this.input.modelId)
     })
   }
 
@@ -358,7 +363,8 @@ export abstract class ClaudeSdkConnection<
     return {
       steer: {
         whenIdle: 'may-start',
-        submit: async ({ inputId, message, context, systemReminder }) => {
+        submit: async (steerInput) => {
+          const { inputId, message, context, systemReminder } = steerInput
           const reject = (code: string, message: string) => ({
             status: 'rejected' as const,
             inputId,
@@ -375,7 +381,12 @@ export abstract class ClaudeSdkConnection<
           }
           let sdkMessage: SDKUserMessage
           try {
-            sdkMessage = await this.prepareSdkUserMessage({ message, context, systemReminder })
+            sdkMessage = await this.prepareSdkUserMessage({
+              message,
+              context,
+              systemReminder,
+              ...('admittedMaxImages' in steerInput ? { admittedMaxImages: steerInput.admittedMaxImages } : {})
+            })
           } catch (error) {
             return reject('not-dispatched', error instanceof Error ? error.message : String(error))
           }
@@ -1067,16 +1078,35 @@ function resolveModelImageSupport(uniqueModelId: UniqueModelId): boolean {
   }
 }
 
+/**
+ * Capability-driven multi-image limit for the turn's model (#20030).
+ * Unresolvable models keep the legacy unlimited behavior; only a declared
+ * limit enforces a pre-send rejection.
+ */
+function resolveModelImageLimit(uniqueModelId: UniqueModelId): number | undefined {
+  try {
+    const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
+    return resolveMaxAgentImages(modelService.getByKey(providerId, modelId))
+  } catch (error) {
+    logger.warn('Failed to resolve model for image limit; assuming unlimited', {
+      uniqueModelId,
+      error
+    })
+    return undefined
+  }
+}
+
 async function toSdkUserMessage(
   message: AgentSessionMessageEntity,
   resumeToken?: string,
   systemReminder = false,
   {
     supportsAttachmentReads = false,
-    supportsImages = true
-  }: { supportsAttachmentReads?: boolean; supportsImages?: boolean } = {}
+    supportsImages = true,
+    maxImages
+  }: { supportsAttachmentReads?: boolean; supportsImages?: boolean; maxImages?: number } = {}
 ): Promise<SDKUserMessage> {
-  let content = await materializeUserContent(message, supportsImages, supportsAttachmentReads)
+  let content = await materializeUserContent(message, supportsImages, supportsAttachmentReads, maxImages)
   if (systemReminder) {
     content = applySteerReminder(content)
   }
@@ -1122,7 +1152,8 @@ function applySteerReminder(content: SDKUserMessage['message']['content']): SDKU
 async function materializeUserContent(
   message: AgentSessionMessageEntity,
   supportsImages: boolean,
-  supportsAttachmentReads: boolean
+  supportsAttachmentReads: boolean,
+  maxImages?: number
 ): Promise<SDKUserMessage['message']['content']> {
   const parts = message.data?.parts ?? []
   const firstPartyFileParts = parts.filter(
@@ -1167,6 +1198,24 @@ async function materializeUserContent(
     .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
     .map((part) => part.text)
     .join('\n')
+  // Capability-driven multi-image guard (#20030): static pre-check on the
+  // parts that would become native image blocks — before file I/O and before
+  // the paid SDK call. Supported models keep every image in the user's order;
+  // over-limit turns throw with the actual limit and the draft stays intact.
+  if (maxImages !== undefined && supportsImages) {
+    const nativeCandidates = [
+      ...preparedParts.filter((part): part is FileUIPart => part.type === 'file'),
+      ...firstPartyPathParts,
+      ...externalFileParts
+    ].filter((part) => {
+      const fileEntryId = readCherryMeta(part)?.fileEntryId
+      const originalPart = (fileEntryId && originalFirstPartyFiles.get(fileEntryId)) || part
+      return isImageFilePart(originalPart) && canBeClaudeImage(part)
+    })
+    if (nativeCandidates.length > maxImages) {
+      throw new AgentImageLimitError({ limit: maxImages, count: nativeCandidates.length, runtime: 'claude-code' })
+    }
+  }
   const images: ImageBlockParam[] = []
   const pathCandidates: Array<{ part: FileUIPart; required: boolean }> = []
   const unavailableParts: FileUIPart[] = []
@@ -1327,15 +1376,27 @@ function isImageFilePart(part: FileUIPart): boolean {
 function canBeClaudeImage(part: FileUIPart): boolean {
   const inlineType = part.url?.startsWith('data:') ? parseDataUrl(part.url)?.mediaType : undefined
   const mediaType = (inlineType ?? part.mediaType)?.toLowerCase()
-  if (!mediaType || mediaType === 'application/octet-stream') return true
+  if (!mediaType || mediaType === 'application/octet-stream') {
+    // Mirror shared `canBeClaudeNativeImagePart` (#20030 inv_8caa9ed990ab4fb6):
+    // a known image extension that is not natively supported (BMP, TIFF,
+    // AVIF, HEIC…) takes the local-path fallback and must not count toward
+    // the native cap. Unknown extensions defer to materialization and count.
+    const filename = part.filename?.toLowerCase()
+    const url = part.url && !part.url.startsWith('data:') ? part.url.toLowerCase().split(/[?#]/, 1)[0] : undefined
+    const knownExt = AGENT_IMAGE_EXTS.find((extension) => filename?.endsWith(extension) || url?.endsWith(extension))
+    if (knownExt) return (CLAUDE_NATIVE_EXTS as readonly string[]).includes(knownExt)
+    return true
+  }
   if (mediaType.startsWith('image/')) return toClaudeImageMediaType(mediaType) !== null
 
   const filename = part.filename?.toLowerCase()
   const url = part.url && !part.url.startsWith('data:') ? part.url.toLowerCase().split(/[?#]/, 1)[0] : undefined
-  return ['.jpg', '.jpeg', '.png', '.gif', '.webp'].some(
+  return (CLAUDE_NATIVE_EXTS as readonly string[]).some(
     (extension) => filename?.endsWith(extension) || url?.endsWith(extension)
   )
 }
+
+const CLAUDE_NATIVE_EXTS = ['.jpg', '.jpeg', '.jpe', '.jfif', '.png', '.gif', '.webp'] as const
 
 function toClaudeImageMediaType(value: string | undefined) {
   switch (value?.toLowerCase()) {

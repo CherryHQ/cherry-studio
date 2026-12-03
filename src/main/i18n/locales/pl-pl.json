@@ -128,6 +128,8 @@
   "binary.verification.no_active_installation": "mise nie zgłosiło aktywnej instalacji",
   "binary.verification.no_runnable_shim": "Żadnego wykonywalnego shimu nie udało się powiązać z uruchamialnym plikiem docelowym",
   "binary.verification.unverified_installation": "Nie można potwierdzić, że znaleziony plik wykonywalny należy do aktywnej instalacji mise",
+  "channel.agent_image_limit_exceeded": "Załączone obrazy przekraczają limit wybranego modelu agenta dla jednego zapytania. Usuń część obrazów i spróbuj ponownie — nic nie zostało wysłane. Limit modelu: {{limit}} obrazów; załączono: {{count}}.",
+  "channel.agent_image_limit_exceeded_after_send": "Załączone obrazy przekraczają limit wybranego modelu agenta dla jednego zapytania. Usuń część obrazów i spróbuj ponownie — żądanie zostało już wysłane. Limit modelu: {{limit}} obrazów; załączono: {{count}}.",
   "chat.cherryai.sign_in_required": "Zaloguj się do Cherry AI, aby korzystać z tego modelu",
   "chat.conversation.new": "Nowy czat",
   "code.cli_config.invalid_model_list": "Konfiguracja {{tool}}: {{field}} musi być listą. Sprawdź plik konfiguracyjny CLI.",

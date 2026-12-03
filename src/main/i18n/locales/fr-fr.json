@@ -128,6 +128,8 @@
   "binary.verification.no_active_installation": "mise n’a signalé aucune installation active",
   "binary.verification.no_runnable_shim": "Aucun shim exécutable n’a pu être associé à une cible exécutable",
   "binary.verification.unverified_installation": "Impossible de vérifier que l’exécutable résolu appartient à l’installation active de mise",
+  "channel.agent_image_limit_exceeded": "Les images jointes dépassent ce que le modèle d’agent sélectionné accepte dans une invite. Retirez des images et réessayez — rien n’a été envoyé. Limite du modèle : {{limit}} image(s) ; jointes : {{count}} image(s).",
+  "channel.agent_image_limit_exceeded_after_send": "Les images jointes dépassent ce que le modèle d’agent sélectionné accepte dans une invite. Retirez des images et réessayez — la requête a déjà été envoyée. Limite du modèle : {{limit}} image(s) ; jointes : {{count}} image(s).",
   "chat.cherryai.sign_in_required": "Connectez-vous à Cherry AI pour utiliser ce modèle",
   "chat.conversation.new": "Nouvelle conversation",
   "code.cli_config.invalid_model_list": "{{field}} dans la configuration de {{tool}} doit être une liste. Vérifiez le fichier de configuration CLI.",
