@@ -3974,6 +3974,21 @@ export class AgentSessionMessageService {
         return { requestId: null, result: null }
       }
 
+      // Delivery result rows (deliveryInReplyTo set) are frozen reports of the target's
+      // completion. Sender-side processing must not rewrite their outcome or error;
+      // only advance them to consumed.
+      if (request.deliveryInReplyTo != null) {
+        tx.update(sessionMessagesTable)
+          .set({
+            deliveryStatus: 'consumed',
+            deliveryTurnRef: null,
+            delivery: { ...request.delivery, statusAt: new Date().toISOString() }
+          })
+          .where(eq(sessionMessagesTable.id, request.id))
+          .run()
+        return { requestId: request.id, result: null }
+      }
+
       let error = request.delivery.delegation ? request.delivery.error : null
       const outcome = error?.code === 'TIMEOUT' ? 'failed' : input.outcome
 
@@ -3983,7 +3998,17 @@ export class AgentSessionMessageService {
         .where(eq(sessionMessagesTable.deliveryInReplyTo, request.id))
         .limit(1)
         .get()
-      if (existingResult) {
+      // A retry reuses the request row, so a failure placeholder written by an earlier
+      // attempt is still linked here. Refresh that single frozen result with the retry's
+      // own completion identity instead of consuming the request without a reply.
+      const staleFailureResult =
+        existingResult &&
+        existingResult.deliveryStatus !== 'delivering' &&
+        existingResult.delivery?.outcome === 'failed' &&
+        existingResult.delivery?.sourceMessageId == null
+          ? existingResult
+          : null
+      if (existingResult && !staleFailureResult) {
         tx.update(sessionMessagesTable)
           .set({
             deliveryStatus: 'consumed',
@@ -4047,12 +4072,13 @@ export class AgentSessionMessageService {
           statusAt: new Date().toISOString()
         }
         result = this.saveMessageTx(tx, {
-          sessionId: request.delivery.sender.sessionId,
-          parentId: request.data.deliveryReplyAnchor
-            ? this.branchTip(request.delivery.sender.sessionId, request.data.deliveryReplyAnchor, tx)
-            : undefined,
+          sessionId: staleFailureResult ? staleFailureResult.sessionId : request.delivery.sender.sessionId,
+          parentId:
+            staleFailureResult || !request.data.deliveryReplyAnchor
+              ? undefined
+              : this.branchTip(request.delivery.sender.sessionId, request.data.deliveryReplyAnchor, tx),
           message: {
-            id: uuidv7(),
+            id: staleFailureResult ? staleFailureResult.id : uuidv7(),
             role: 'user',
             status: 'success',
             data: terminalResultData(assistant, outcome, error ?? undefined),
@@ -4114,9 +4140,43 @@ export class AgentSessionMessageService {
         result = !callerExists
           ? null
           : existingResult
-            ? existingResult.deliveryStatus === 'accepted'
-              ? this.rowToEntity(this.withParts(tx, existingResult))
-              : null
+            ? (() => {
+                // Keep one frozen result per request: refresh a failure placeholder
+                // with the latest error instead of stacking or returning stale text.
+                const envelope = existingResult.delivery
+                const isFailurePlaceholder =
+                  envelope?.outcome === 'failed' &&
+                  envelope?.sourceMessageId == null &&
+                  existingResult.deliveryStatus !== 'delivering'
+                if (!isFailurePlaceholder)
+                  return existingResult.deliveryStatus === 'accepted'
+                    ? this.rowToEntity(this.withParts(tx, existingResult))
+                    : null
+                return this.saveMessageTx(tx, {
+                  sessionId: existingResult.sessionId,
+                  message: {
+                    id: existingResult.id,
+                    role: 'user',
+                    status: 'success',
+                    data: terminalResultData(null, 'failed', error),
+                    delivery: {
+                      version: 1,
+                      sender: request.delivery.receiver,
+                      receiver: request.delivery.sender,
+                      senderSnapshot: request.delivery.receiverSnapshot,
+                      receiverSnapshot: request.delivery.senderSnapshot,
+                      replyPolicy: 'none',
+                      sourceMessageId: null,
+                      outcome: 'failed',
+                      error,
+                      statusAt: now
+                    },
+                    deliveryStatus: 'accepted',
+                    deliveryInReplyTo: request.id,
+                    deliverySenderSessionId: request.delivery.receiver.sessionId
+                  }
+                }).entity
+              })()
             : this.saveMessageTx(tx, {
                 sessionId: request.delivery.sender.sessionId,
                 parentId: request.data.deliveryReplyAnchor
@@ -4170,10 +4230,18 @@ export class AgentSessionMessageService {
   }
 
   retrySessionDelivery(sessionId: string, messageId: string): AgentSessionMessageEntity | null {
+    // Only failures known to precede admission may requeue. Post-admission failures
+    // (already executed, reply linked, or caller gone) must not run the input twice.
+    const NON_RETRYABLE_DELIVERY_ERRORS = new Set([
+      'CALLER_SESSION_DELETED',
+      'DELIVERY_TURN_DELETED',
+      'TARGET_EXECUTION_FAILED'
+    ])
     const retried = application.get('DbService').withWriteTx((tx) => {
       const request = this.findExistingMessageRow(tx, sessionId, messageId)
       if (!request?.delivery || !request.deliveryStatus) return null
-      if (request.deliveryStatus !== 'failed') return this.rowToEntity(request)
+      if (request.deliveryStatus !== 'failed') return null
+      if (request.delivery.error && NON_RETRYABLE_DELIVERY_ERRORS.has(request.delivery.error.code)) return null
       const now = new Date().toISOString()
       const [row] = tx
         .update(sessionMessagesTable)

@@ -41,6 +41,9 @@ export function AgentSessionDeliveryFailureNotice({ message }: { message: Messag
     reasonKey === 'agent.session_delivery.error.generic' && delivery.error?.message
       ? delivery.error.message
       : t(reasonKey)
+  // Only rows still in failed status can requeue. A result row reporting the target's
+  // failure (accepted + outcome failed) has nothing to retry from this session.
+  const canRetry = delivery.status === 'failed'
   const sessionId = (() => {
     try {
       return extractAgentSessionId(message.topicId)
@@ -50,7 +53,7 @@ export function AgentSessionDeliveryFailureNotice({ message }: { message: Messag
   })()
 
   const retry = async () => {
-    if (!sessionId || retrying) return
+    if (!sessionId || !canRetry || retrying) return
     setRetrying(true)
     setRetryError(undefined)
     try {
@@ -73,7 +76,7 @@ export function AgentSessionDeliveryFailureNotice({ message }: { message: Messag
         <div className="mt-0.5 font-mono text-[10px] opacity-70">{delivery.error.code}</div>
       ) : null}
       {retryError ? <div className="mt-1 break-words">{retryError}</div> : null}
-      {sessionId ? (
+      {sessionId && canRetry ? (
         <div className="mt-1.5">
           <Button variant="outline" size="sm" disabled={retrying} onClick={() => void retry()}>
             {retrying ? t('agent.session_delivery.retrying') : t('agent.session_delivery.retry')}
