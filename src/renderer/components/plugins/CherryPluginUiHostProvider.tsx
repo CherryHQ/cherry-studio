@@ -1,14 +1,9 @@
 import type { ReactNode } from 'react'
-import { createContext, use, useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import {
-  type PluginHostActions,
-  type PluginUiHostBridge,
-  PluginUiHostProvider,
-  type SessionScope
-} from '@cherrystudio/plugin-sdk/ui'
+import { type PluginHostActions, type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/ui'
 import { usePersistCache as useCherryPersistCache } from '@data/hooks/useCache'
 import { type PluginCommandContextKey, useCommandContextKey } from '@renderer/hooks/command'
 import { ipcApi } from '@renderer/ipc'
@@ -16,41 +11,9 @@ import { bootstrapBuiltinUiPlugins } from '@renderer/services/plugins/uiPluginRe
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 
-interface PluginSessionBridgeValue {
-  readonly scope: SessionScope | null
-  readonly actions?: Partial<PluginHostActions>
-}
-
-const PluginSessionBridgeContext = createContext<PluginSessionBridgeValue>({ scope: null })
-
-export function PluginSessionScopeProvider({
-  scope,
-  actions,
-  children
-}: {
-  readonly scope: SessionScope | null
-  readonly actions?: Partial<PluginHostActions>
-  readonly children: ReactNode
-}) {
-  const value = useMemo<PluginSessionBridgeValue>(() => ({ scope, actions }), [actions, scope])
-  return <PluginSessionBridgeContext value={value}>{children}</PluginSessionBridgeContext>
-}
-
-function usePluginSessionScope(): SessionScope | null {
-  return use(PluginSessionBridgeContext).scope
-}
-
 function usePluginHostActionsBridge(): PluginHostActions {
-  const scopedActions = use(PluginSessionBridgeContext).actions
   return useMemo<PluginHostActions>(
     () => ({
-      openRightPanel: (panelId) => scopedActions?.openRightPanel?.(panelId),
-      openFileInEditor: (filePath, line) => scopedActions?.openFileInEditor?.(filePath, line),
-      sendAgentPrompt: async (prompt, opts) => {
-        if (scopedActions?.sendAgentPrompt) {
-          await scopedActions.sendAgentPrompt(prompt, opts)
-        }
-      },
       notify: ({ level, title, description }) => {
         if (level === 'error') toast.error({ title, description })
         else if (level === 'warn') toast.warning({ title, description })
@@ -61,7 +24,7 @@ function usePluginHostActionsBridge(): PluginHostActions {
         await openExternalWebsite(url)
       }
     }),
-    [scopedActions]
+    []
   )
 }
 
@@ -137,18 +100,15 @@ async function invokePluginRpc(
 function subscribePluginEvent<TPayload>(
   pluginId: string,
   event: string,
-  listener: (payload: TPayload, meta: { readonly sessionId?: string }) => void
+  listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
 ): () => void {
   return ipcApi.on('plugin.event', (envelope) => {
     if (envelope.pluginId !== pluginId || envelope.event !== event) return
-    listener(envelope.payload as TPayload, {
-      ...(envelope.sessionId !== undefined ? { sessionId: envelope.sessionId } : {})
-    })
+    listener(envelope.payload as TPayload, envelope.scope)
   })
 }
 
 const CHERRY_PLUGIN_UI_HOST_BRIDGE: PluginUiHostBridge = {
-  useSessionScope: usePluginSessionScope,
   useHostActions: usePluginHostActionsBridge,
   invokeRpc: invokePluginRpc,
   subscribeEvent: subscribePluginEvent,
