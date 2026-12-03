@@ -23,7 +23,7 @@ describe('usePaintingComposerInputFiles appendSignal (iterate #25593)', () => {
 
   it('appends an iterate entry as a chip without wiping existing draft attachments', async () => {
     const { result, rerender } = renderHook(
-      (props: { appendSignal: { entry: FileEntry; nonce: number } | null }) => {
+      (props: { appendSignal: { entry: FileEntry; nonce: number; paintingId: string } | null }) => {
         const [files, setFiles] = useState<ComposerAttachment[]>([
           {
             fileTokenSourceId: 'src-draft',
@@ -46,7 +46,7 @@ describe('usePaintingComposerInputFiles appendSignal (iterate #25593)', () => {
         })
         return { files, setFiles, materializeInputs }
       },
-      { initialProps: { appendSignal: null as { entry: FileEntry; nonce: number } | null } }
+      { initialProps: { appendSignal: null as { entry: FileEntry; nonce: number; paintingId: string } | null } }
     )
 
     // SEED with empty inputFiles clears the mount-time draft on first commit.
@@ -66,7 +66,7 @@ describe('usePaintingComposerInputFiles appendSignal (iterate #25593)', () => {
         }
       ])
     })
-    rerender({ appendSignal: { entry: makeEntry('fe-iterate'), nonce: 1 } })
+    rerender({ appendSignal: { entry: makeEntry('fe-iterate'), nonce: 1, paintingId: 'p1' } })
 
     await waitFor(() => expect(result.current.files).toHaveLength(2))
     expect(result.current.files.map((f) => f.path)).toEqual(['/tmp/draft.png', '/p/fe-iterate.png'])
@@ -84,7 +84,7 @@ describe('usePaintingComposerInputFiles appendSignal (iterate #25593)', () => {
   it('dedupes a repeated iterate signal for the same entry', async () => {
     const entry = makeEntry('fe-dup')
     const { result, rerender } = renderHook(
-      (props: { appendSignal: { entry: FileEntry; nonce: number } | null }) => {
+      (props: { appendSignal: { entry: FileEntry; nonce: number; paintingId: string } | null }) => {
         const [files, setFiles] = useState<ComposerAttachment[]>([])
         const { materializeInputs } = usePaintingComposerInputFiles({
           paintingId: 'p1',
@@ -97,16 +97,41 @@ describe('usePaintingComposerInputFiles appendSignal (iterate #25593)', () => {
         })
         return { files, materializeInputs }
       },
-      { initialProps: { appendSignal: null as { entry: FileEntry; nonce: number } | null } }
+      { initialProps: { appendSignal: null as { entry: FileEntry; nonce: number; paintingId: string } | null } }
     )
     await act(async () => {})
-    rerender({ appendSignal: { entry, nonce: 1 } })
+    rerender({ appendSignal: { entry, nonce: 1, paintingId: 'p1' } })
     await waitFor(() => expect(result.current.files).toHaveLength(1))
-    rerender({ appendSignal: { entry, nonce: 1 } })
+    rerender({ appendSignal: { entry, nonce: 1, paintingId: 'p1' } })
     await act(async () => {
       await Promise.resolve()
     })
     // Same signal object re-rendered: no duplicate chip.
     expect(result.current.files).toHaveLength(1)
+  })
+
+  it('ignores an iterate signal bound to a different painting', async () => {
+    const { result, rerender } = renderHook(
+      (props: { appendSignal: { entry: FileEntry; nonce: number; paintingId: string } | null }) => {
+        const [files, setFiles] = useState<ComposerAttachment[]>([])
+        const { materializeInputs } = usePaintingComposerInputFiles({
+          paintingId: 'p1',
+          inputFiles: [],
+          files,
+          setFiles,
+          inputCapability: 'accept',
+          providerId: 'openai',
+          appendSignal: props.appendSignal
+        })
+        return { files, materializeInputs }
+      },
+      { initialProps: { appendSignal: null as { entry: FileEntry; nonce: number; paintingId: string } | null } }
+    )
+    await act(async () => {})
+    rerender({ appendSignal: { entry: makeEntry('fe-other'), nonce: 2, paintingId: 'p2' } })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(result.current.files).toHaveLength(0)
   })
 })

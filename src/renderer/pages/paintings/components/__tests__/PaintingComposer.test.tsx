@@ -280,6 +280,18 @@ describe('PaintingComposer', () => {
     expect(captured.surfaceProps?.sendBlockedReason).toBeUndefined()
   })
 
+  it('blocks send with guidance when a generate-only model holds an iterate image', () => {
+    // Iterate on a generate-only model (e.g. Imagen) keeps the reference for a
+    // later switch, but must not reach the vendor adapter: the send stays
+    // disabled with an edit-model hint until the user switches.
+    mockIsEditImageModel.mockReturnValue(false)
+    mockUseImageGenerationSupport.mockReturnValue(imageGenerationSupportWithFields)
+    composerState.files = [imageAttachment('iterate-1')]
+    renderComposer({ painting: makePainting({ prompt: 'refine this' }) })
+    expect(captured.surfaceProps?.sendDisabled).toBe(true)
+    expect(captured.surfaceProps?.sendBlockedReason).toBe('paintings.iterate_needs_edit_model')
+  })
+
   it('reports prompt edits to the page', () => {
     const { onPromptChange } = renderComposer()
     fireEvent.change(screen.getByLabelText('prompt'), { target: { value: 'a cat' } })
