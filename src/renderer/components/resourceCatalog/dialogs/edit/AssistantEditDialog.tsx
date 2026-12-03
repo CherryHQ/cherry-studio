@@ -95,6 +95,7 @@ type AssistantEditFormValues = {
   streamOutput: boolean
   maxToolCalls: number
   enableMaxToolCalls: boolean
+  enableCodeMode: boolean
   enableBrowser: boolean
   mcpMode: AssistantFormState['mcpMode']
   languageMode: AssistantFormState['languageMode']
@@ -133,6 +134,7 @@ function defaultValuesForAssistant(resource: AssistantEditDialogResource): Assis
     streamOutput: form.streamOutput,
     maxToolCalls: form.maxToolCalls,
     enableMaxToolCalls: form.enableMaxToolCalls,
+    enableCodeMode: form.enableCodeMode,
     enableBrowser: form.enableBrowser,
     mcpMode: form.mcpMode,
     languageMode: form.languageMode,
@@ -174,6 +176,7 @@ function buildAssistantFormState(baseline: AssistantFormState, values: Assistant
     streamOutput: values.streamOutput,
     maxToolCalls: values.maxToolCalls,
     enableMaxToolCalls: values.enableMaxToolCalls,
+    enableCodeMode: values.enableCodeMode,
     enableBrowser: values.enableBrowser,
     mcpMode: values.mcpMode,
     languageMode: values.languageMode,
@@ -609,6 +612,8 @@ function AssistantSettingsCards({
     maxTokens: t('library.config.basic.max_tokens'),
     stream: t('library.config.basic.stream_output'),
     maxToolCalls: t('library.config.basic.max_tool_calls'),
+    codeMode: t('library.config.basic.code_mode'),
+    codeModeHint: t('library.config.basic.code_mode_hint'),
     context: t('library.config.dialogs.edit.page.context'),
     prompt: t('library.config.prompt.label'),
     group: t('library.config.basic.group')
@@ -781,6 +786,14 @@ function AssistantSettingsCards({
             aria-label={labels.maxToolCalls}
             checked={values.enableMaxToolCalls}
             onCheckedChange={(checked) => set('enableMaxToolCalls', checked)}
+          />
+        </SettingsRow>
+        <SettingsRow label={labels.codeMode} hint={labels.codeModeHint}>
+          <Switch
+            size="sm"
+            aria-label={labels.codeMode}
+            checked={values.enableCodeMode}
+            onCheckedChange={(checked) => set('enableCodeMode', checked)}
           />
         </SettingsRow>
         <SettingsRow label={labels.context}>

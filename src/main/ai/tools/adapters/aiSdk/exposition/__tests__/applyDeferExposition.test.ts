@@ -1,6 +1,7 @@
 import { jsonSchema, type Tool, type ToolSet } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
+import { TOOL_EXEC_TOOL_NAME } from '../../meta/toolExec'
 import { TOOL_INSPECT_TOOL_NAME } from '../../meta/toolInspect'
 import { TOOL_INVOKE_TOOL_NAME } from '../../meta/toolInvoke'
 import { TOOL_SEARCH_TOOL_NAME } from '../../meta/toolSearch'
@@ -102,5 +103,44 @@ describe('applyDeferExposition', () => {
     const result = await applyDeferExposition(tools, registry, 32_000)
     expect(result.tools).toEqual(tools)
     expect(result.deferredEntries).toEqual([])
+  })
+
+  it('does not inject tool_exec by default', async () => {
+    const { registry, tools } = buildRegistryWith([
+      makeEntry('web_search', 'never'),
+      makeEntry('experimental', 'always')
+    ])
+    const { tools: result } = await applyDeferExposition(tools, registry, 32_000)
+    expect(result![TOOL_EXEC_TOOL_NAME]).toBeUndefined()
+  })
+
+  it('codeModeEnabled forces defer of a tiny auto pool and injects tool_exec', async () => {
+    // A single auto tool is below MIN_AUTO_DEFER_COUNT, so the default path inlines it.
+    const { registry, tools } = buildRegistryWith([makeEntry('web_search', 'never'), makeEntry('mcp__a__t', 'auto')])
+    const def = await applyDeferExposition(tools, registry, 32_000)
+    expect(def.tools).toEqual(tools)
+    expect(def.tools![TOOL_EXEC_TOOL_NAME]).toBeUndefined()
+
+    const { registry: registry2, tools: tools2 } = buildRegistryWith([
+      makeEntry('web_search', 'never'),
+      makeEntry('mcp__a__t', 'auto')
+    ])
+    const { tools: result, deferredEntries } = await applyDeferExposition(tools2, registry2, 32_000, {
+      codeModeEnabled: true
+    })
+    expect(deferredEntries.map((e) => e.name)).toEqual(['mcp__a__t'])
+    expect(Object.keys(result!).sort()).toEqual(
+      [TOOL_INSPECT_TOOL_NAME, TOOL_INVOKE_TOOL_NAME, TOOL_SEARCH_TOOL_NAME, TOOL_EXEC_TOOL_NAME, 'web_search'].sort()
+    )
+    expect(result!['mcp__a__t']).toBeUndefined()
+  })
+
+  it('codeModeEnabled injects only tool_exec when nothing is deferred', async () => {
+    const { registry, tools } = buildRegistryWith([makeEntry('web_search', 'never')])
+    const { tools: result, deferredEntries } = await applyDeferExposition(tools, registry, 32_000, {
+      codeModeEnabled: true
+    })
+    expect(deferredEntries).toEqual([])
+    expect(Object.keys(result!).sort()).toEqual(['web_search', TOOL_EXEC_TOOL_NAME].sort())
   })
 })
