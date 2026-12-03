@@ -412,12 +412,22 @@ function VoiceSettings() {
     })
   }
   const recognitionLanguageOptions = useMemo<VoiceSelectOption[]>(() => {
-    if (!asrLocales) return []
     const displayNames = new Intl.DisplayNames([i18n.language], { type: 'language', languageDisplay: 'standard' })
     const worldLabel = t('settings.voice.language.world')
     const label = (tag: string) => languageLabel(tag, displayNames, worldLabel)
-    const options: VoiceSelectOption[] = asrLocales.supported.map((tag) => ({ value: tag, label: label(tag) }))
-    if (!asrLocales.supported.includes(effectiveRecognitionLanguage)) {
+    const options: VoiceSelectOption[] = asrLocales
+      ? asrLocales.supported.map((tag) => ({ value: tag, label: label(tag) }))
+      : []
+    const configuredLanguage = languageValue(recognitionLanguage)
+    if (!asrLocales) {
+      if (configuredLanguage) {
+        options.push({
+          value: configuredLanguage,
+          label: label(configuredLanguage),
+          disabled: true
+        })
+      }
+    } else if (!asrLocales.supported.includes(effectiveRecognitionLanguage)) {
       options.push({
         value: effectiveRecognitionLanguage,
         label: label(effectiveRecognitionLanguage),
@@ -431,7 +441,7 @@ function VoiceSettings() {
       },
       ...options.sort((a, b) => a.label.localeCompare(b.label, i18n.language))
     ]
-  }, [asrLocales, defaultLanguage, effectiveRecognitionLanguage, i18n.language, t])
+  }, [asrLocales, defaultLanguage, effectiveRecognitionLanguage, i18n.language, recognitionLanguage, t])
   const recognitionStatus: StatusState =
     hasConfiguredRecognitionModel && !configuredRecognitionModel
       ? { status: 'unsupported', reason: 'unsupported' }

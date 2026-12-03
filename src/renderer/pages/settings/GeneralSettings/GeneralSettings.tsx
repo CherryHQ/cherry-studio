@@ -27,7 +27,6 @@ import {
   type ModelSelectorFilter
 } from '@renderer/components/ModelSelector'
 import { AgentLanguageField } from '@renderer/components/resourceCatalog/dialogs/components/AgentLanguageField'
-import Selector from '@renderer/components/Selector'
 import {
   SettingDescription,
   SettingDivider,
@@ -443,6 +442,7 @@ const GeneralSettings: FC = () => {
               ref={proxyTestButtonRef}
               type="button"
               variant="outline"
+              size="sm"
               loading={proxyTestLoading}
               aria-busy={proxyTestLoading}
               onBlur={() => {
@@ -453,14 +453,28 @@ const GeneralSettings: FC = () => {
               onClick={() => void handleProxyTest()}>
               {t('settings.proxy.test.action')}
             </Button>
-            <Selector
+            <Select
               value={storeProxyMode}
-              onChange={(mode) => {
+              onValueChange={(mode) => {
+                if (mode !== 'system' && mode !== 'custom' && mode !== 'none') return
                 updateProxyTestInput({ ...proxyTestInput.current, mode })
                 void setProxyMode(mode)
-              }}
-              options={proxyModeOptions}
-            />
+              }}>
+              <SelectTrigger
+                variant="ghost"
+                size="sm"
+                className={settingsControlClasses.select}
+                aria-label={t('settings.proxy.mode.title')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {proxyModeOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         </SettingRow>
         {proxyTestResult && (
