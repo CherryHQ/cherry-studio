@@ -10,6 +10,8 @@ import {
   qwen38PreviewChatWire,
   qwen38PreviewSupport,
   qwen38Support,
+  qwen4MaxChatWire,
+  qwen4MaxSupport,
   qwenChatWire
 } from './qwenFamily'
 import { defineProvider, type ProviderModelOffer } from './types'
@@ -344,6 +346,12 @@ const endpointReasoningOverrides: ProviderModelOffer[] = [
     reasoningContracts: {
       'openai-chat-completions': { support: qwen38Support, wire: qwen38ChatWire },
       'openai-responses': { support: qwenResponsesSupport, wire: responsesEffortWire }
+    }
+  },
+  {
+    apiModelId: 'qwen4-max',
+    reasoningContracts: {
+      'openai-chat-completions': { support: qwen4MaxSupport, wire: qwen4MaxChatWire }
     }
   },
   {

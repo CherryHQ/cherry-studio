@@ -189,6 +189,17 @@ export default defineCreator({
       maxOutputTokens: 128000
     },
     {
+      id: 'qwen4-max',
+      name: 'Qwen4-Max',
+      family: 'qwen',
+      capabilities: ['reasoning', 'function-call', 'image-recognition', 'video-recognition', 'structured-output'],
+      inputModalities: ['text', 'image', 'video'],
+      outputModalities: ['text'],
+      contextWindow: 1000000,
+      maxInputTokens: 991808,
+      maxOutputTokens: 262144
+    },
+    {
       id: 'qwen-image',
       name: 'Qwen Image',
       family: 'qwen',

@@ -65,6 +65,22 @@ const effortChatWire: ReasoningWireProfile = {
   }
 }
 
+const qwen4MaxSupport: ReasoningSupport = {
+  controls: [{ kind: 'effort', values: ['none', 'low', 'high', 'xhigh'], default: 'high' }],
+  defaultEffort: 'high',
+  supportedEfforts: ['none', 'low', 'high', 'xhigh']
+}
+
+const qwen4MaxChatWire: ReasoningWireProfile = {
+  off: effortChatWire.off,
+  effort: {
+    operations: [
+      { target: 'enable_thinking', value: { source: 'literal', value: true } },
+      { target: 'reasoningEffort', value: { source: 'effort' } }
+    ]
+  }
+}
+
 const qwen38ChatWire: ReasoningWireProfile = modeWire('reasoning_effort', { off: 'none', effort: EFFORT })
 
 // Preview variants omit the off mode entirely: thinking is always on there.
@@ -78,5 +94,7 @@ export {
   qwen38PreviewChatWire,
   qwen38PreviewSupport,
   qwen38Support,
+  qwen4MaxChatWire,
+  qwen4MaxSupport,
   qwenChatWire
 }
