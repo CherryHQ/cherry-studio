@@ -49,6 +49,30 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships OpenRelay with a registry model list because its inference host serves no /models', () => {
+    const registry = createRegistry(bundledCatalog)
+
+    expect(registry.findProvider('openrelay')).toMatchObject({
+      name: 'OpenRelay',
+      modelListSource: 'registry',
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': { adapterFamily: 'openai-compatible', baseUrl: 'https://inference.openrelay.inc/v1' }
+      }
+    })
+    expect(
+      registry
+        .getOverridesForProvider('openrelay')
+        .map((row) => [row.apiModelId, row.modelId])
+        .sort()
+    ).toEqual([
+      ['openrelay/deepseek-v4.1-flash', 'deepseek-v4-1-flash'],
+      ['openrelay/gemma-4-31b', 'gemma-4-31b-it'],
+      ['openrelay/glm-5.3-flash', 'glm-5-3-flash'],
+      ['openrelay/kimi-k3.1-pro', 'kimi-k3-1-pro']
+    ])
+  })
+
   it('ships Rapid-MLX as a keyless local provider with all three chat protocols', () => {
     const provider = createRegistry(bundledCatalog).findProvider('rapid-mlx')
 

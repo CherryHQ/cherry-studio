@@ -4,8 +4,8 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Generated at: 2026-11-30T09:43:57.000Z
+ * Total icons: 177
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -129,6 +129,7 @@ import { OmlxIcon } from './omlx/omlx'
 import { OpenaiIcon } from './openai'
 import { OpenclawIcon } from './openclaw'
 import { OpenCodeGoIcon } from './opencode'
+import { OpenrelayIcon } from './openrelay/openrelay'
 import { OpenrouterIcon } from './openrouter'
 import { PaddleocrIcon } from './paddleocr'
 import { ParallelIcon } from './parallel'
@@ -307,6 +308,7 @@ export const PROVIDER_ICON_CATALOG = {
   openai: OpenaiIcon,
   openclaw: OpenclawIcon,
   opencode: OpenCodeGoIcon,
+  openrelay: OpenrelayIcon,
   openrouter: OpenrouterIcon,
   paddleocr: PaddleocrIcon,
   parallel: ParallelIcon,

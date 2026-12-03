@@ -24870,6 +24870,148 @@
       }
     },
     {
+      "apiModelId": "openrelay/deepseek-v4.1-flash",
+      "limits": {
+        "contextWindow": 393216,
+        "maxOutputTokens": 384000
+      },
+      "modelId": "deepseek-v4-1-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.01
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.035
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.035
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.33
+        }
+      },
+      "providerId": "openrelay"
+    },
+    {
+      "apiModelId": "openrelay/gemma-4-31b",
+      "capabilities": {
+        "remove": ["image-recognition", "video-recognition", "file-input"]
+      },
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 256000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gemma-4-31b-it",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.007
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.07
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.07
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        }
+      },
+      "providerId": "openrelay"
+    },
+    {
+      "apiModelId": "openrelay/glm-5.3-flash",
+      "capabilities": {
+        "remove": ["video-recognition", "file-input"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "glm-5-3-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.009
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.045
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.045
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.18
+        }
+      },
+      "providerId": "openrelay",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          },
+          "wire": {
+            "disabled": true
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "openrelay/kimi-k3.1-pro",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 262144
+      },
+      "modelId": "kimi-k3-1-pro",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.2
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.24
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.24
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 7
+        }
+      },
+      "providerId": "openrelay",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "max"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "aion-labs/aion-2.0",
       "modelId": "aion-2-0",
       "name": "Aion-2.0",
@@ -46426,5 +46568,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "6ccad83ba9155937"
+  "version": "1f172e91b301875d"
 }

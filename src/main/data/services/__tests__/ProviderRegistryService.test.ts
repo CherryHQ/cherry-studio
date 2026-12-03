@@ -341,6 +341,58 @@ describe('ProviderRegistryService', () => {
     }
   })
 
+  it("lists OpenRelay models with the host's limits, prices and reasoning controls", () => {
+    const readGeneratedRegistry = <T>(filename: string): T =>
+      JSON.parse(
+        readFileSync(new URL(`../../../../../packages/provider-registry/data/${filename}`, import.meta.url), 'utf8')
+      ) as T
+    mockReadModels.mockReturnValue(readGeneratedRegistry<ReturnType<typeof readModelRegistry>>('models.json'))
+    mockReadProviderModels.mockReturnValue(
+      readGeneratedRegistry<ReturnType<typeof readProviderModelRegistry>>('provider-models.json')
+    )
+    mockReadProviders.mockReturnValue(readGeneratedRegistry<ReturnType<typeof readProviderRegistry>>('providers.json'))
+
+    const models = new Map(
+      providerRegistryService
+        .listProviderRegistryModels({ providerId: 'openrelay' })
+        .map((model) => [model.apiModelId, model])
+    )
+
+    expect([...models.keys()].sort()).toEqual([
+      'openrelay/deepseek-v4.1-flash',
+      'openrelay/gemma-4-31b',
+      'openrelay/glm-5.3-flash',
+      'openrelay/kimi-k3.1-pro'
+    ])
+    // The base Kimi row carries the first-party cache-write price, which must not show through.
+    expect(models.get('openrelay/kimi-k3.1-pro')).toMatchObject({
+      contextWindow: 262_144,
+      maxOutputTokens: 262_144,
+      inputModalities: ['text', 'image'],
+      pricing: {
+        input: { perMillionTokens: 0.24 },
+        cacheRead: { perMillionTokens: 0.2 },
+        cacheWrite: { perMillionTokens: 0.24 },
+        output: { perMillionTokens: 7 }
+      },
+      reasoning: { selectableEfforts: ['none', 'low', 'high', 'max'] }
+    })
+    expect(models.get('openrelay/deepseek-v4.1-flash')).toMatchObject({
+      contextWindow: 393_216,
+      maxOutputTokens: 384_000,
+      reasoning: { selectableEfforts: ['none', 'low', 'high', 'max'] }
+    })
+    expect(models.get('openrelay/glm-5.3-flash')).toMatchObject({
+      contextWindow: 262_144,
+      maxOutputTokens: 131_072,
+      inputModalities: ['text', 'image'],
+      reasoning: { selectableEfforts: [] }
+    })
+    const gemma = models.get('openrelay/gemma-4-31b')
+    expect(gemma).toMatchObject({ contextWindow: 256_000, maxOutputTokens: 32_768, inputModalities: ['text'] })
+    expect(gemma?.capabilities).not.toContain('image-recognition')
+  })
+
   describe('createCustomModel', () => {
     it('exposes Qwen 3.8 Flash Next effort tiers for a compatible custom provider', () => {
       const model = createCustomModel('strata', 'qwen3.8-flash-next')

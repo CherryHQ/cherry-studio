@@ -66,6 +66,7 @@ const providerKeyMap = {
   omlx: 'provider.omlx',
   openai: 'provider.openai',
   'openai-codex': 'provider.openai-codex',
+  openrelay: 'provider.openrelay',
   openrouter: 'provider.openrouter',
   perplexity: 'provider.perplexity',
   ph8: 'provider.ph8',
