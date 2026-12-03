@@ -24,7 +24,7 @@ export async function handleDeleteTool(
   baseDir: string
 ): Promise<CallToolResult> {
   const targetPath = args.path
-  const validPath = await validatePath(targetPath, baseDir)
+  const validPath = await validatePath(targetPath, baseDir, true)
   const recursive = args.recursive || false
 
   // validatePath resolves symlinks to their target; deleting a link must remove only the link entry.

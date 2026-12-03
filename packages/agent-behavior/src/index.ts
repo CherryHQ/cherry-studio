@@ -66,6 +66,7 @@ export type {
   Step
 } from './core/decisions'
 export type { Key } from './core/keys'
+export { decideApproval } from './core/approval/approval'
 export { nativeSummaryKey, subagentMessageKey } from './core/keys'
 export { goalCommandDescriptor } from './core/goal/goalCommand'
 export { goalForRequest, turnOrigin } from './core/goal/goalHistory'
