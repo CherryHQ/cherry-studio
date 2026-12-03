@@ -64,7 +64,6 @@ import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useLatest } from '@renderer/hooks/useLatest'
 import { useMcpSkills } from '@renderer/hooks/useMcpSkills'
 import { useAvailableSkills } from '@renderer/hooks/useSkills'
-import { useTimer } from '@renderer/hooks/useTimer'
 import { ipcApi } from '@renderer/ipc'
 import { subscribeAgentDraftHandoff, takeAgentDraftHandoffs } from '@renderer/services/agentDraftHandoff'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
@@ -726,7 +725,6 @@ const AgentComposerInner = ({
       : isModelUnavailable
         ? t('code.model_required')
         : undefined
-  const { setTimeoutTimer, clearTimeoutTimer } = useTimer()
   const pinnedLauncherIds = useMemo(
     () => pinnedToolIds.map((id) => (id === 'skills' ? AGENT_SKILLS_LAUNCHER_ID : id)),
     [pinnedToolIds]
@@ -944,11 +942,10 @@ const AgentComposerInner = ({
 
   const setText = useCallback(
     (nextText: string) => {
-      clearTimeoutTimer('agentComposerSendMessage')
       commandIntentRef.current = commandIntentFor(nextText)
       setTextState(nextText)
     },
-    [clearTimeoutTimer, commandIntentFor]
+    [commandIntentFor]
   )
 
   useEffect(() => {
@@ -1773,7 +1770,6 @@ const AgentComposerInner = ({
           agentId
         })
       }
-      setTimeoutTimer('agentComposerSendMessage', () => setText(''), 500)
     }
     // Drop the input-history nav state so a recalled draft that gets sent/queued
     // does not leave useInputHistory pointing at it; otherwise the next
@@ -1789,7 +1785,6 @@ const AgentComposerInner = ({
     resetHistoryIndex,
     setFiles,
     setText,
-    setTimeoutTimer,
     workspaceKey
   ])
 
@@ -1825,11 +1820,10 @@ const AgentComposerInner = ({
       if (resolution === 'restore-ordinary') {
         if (draftPersistenceEnabled) writeAgentDraftCache(draftCacheKey, ownership.ordinaryDraft)
         applyOrdinaryDraft(ownership.ordinaryDraft)
-        setTimeoutTimer('agentComposerSendMessage', () => setText(ownership.ordinaryDraft.text), 500)
       }
       return true
     },
-    [applyOrdinaryDraft, draftCacheKey, draftPersistenceEnabled, setText, setTimeoutTimer]
+    [applyOrdinaryDraft, draftCacheKey, draftPersistenceEnabled]
   )
   const setQueuedEditConsumptionPending = useCallback((pending: boolean) => {
     const ownership = queuedEditOwnershipRef.current
