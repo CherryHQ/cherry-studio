@@ -28,7 +28,7 @@ function createMessage(delivery: MessageListItem['delivery']): MessageListItem {
     createdAt: new Date().toISOString(),
     status: 'success',
     delivery
-  } as MessageListItem
+  }
 }
 
 describe('AgentSessionDeliveryFailureNotice', () => {
@@ -58,7 +58,7 @@ describe('AgentSessionDeliveryFailureNotice', () => {
   })
 
   it('shows a readable reason and retries a failed delivery', async () => {
-    vi.mocked(ipcApi.request).mockResolvedValue(true as never)
+    vi.mocked(ipcApi.request).mockResolvedValue(true)
     render(
       <AgentSessionDeliveryFailureNotice
         message={createMessage({
