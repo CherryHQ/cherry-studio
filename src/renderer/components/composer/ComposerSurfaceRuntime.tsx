@@ -1565,11 +1565,11 @@ export default function ComposerSurfaceRuntime({
             const suffix = nextText.match(/^\S+/)?.[0] ?? ''
             const isExactCommand = completion.items.length === 1 && completion.items[0].value === triggerText
             const appendSpace = isExactCommand && !/^\s/.test(nextText.slice(suffix.length))
-            const launchers = new Map(getToolLaunchers?.().map((launcher) => [launcher.id, launcher]))
+            const launchers = getToolLaunchers?.()
             quickPanel.open({
               title: t('chat.input.slash_commands.title'),
               list: completion.items.map(({ value, description, skill }) => {
-                const launcher = launchers.get(`slash-command:${value}`)
+                const launcher = launchers?.find(({ id }) => id === `slash-command:${value}`)
                 const token = skill ? createComposerSkillCommandToken(value, description) : undefined
                 return {
                   id: value,
