@@ -33,6 +33,7 @@ import { sessionMessageOrdering } from '@data/services/agentSessionMessageOrder'
 import type { AgentSessionDeliveryRoutingError } from '@data/services/AgentSessionMessageService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
+import { MAX_PERSISTED_MESSAGE_BYTES } from '@data/services/agentSessionPersistLimits'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import {
@@ -793,6 +794,68 @@ describe('AgentSessionMessageService', () => {
 
       expect(partRows().map((row) => row.id)).toEqual([tail, first])
       expect(searchableText()).toBe('two\none')
+    })
+
+    it('squeezes a completion into the remaining budget instead of breaching the cap', () => {
+      pendingReply()
+      // Nine full-size text parts leave ~512 KiB of the 5 MiB budget.
+      const fillIds = Array.from({ length: 9 }, (_, index) => `squeeze-fill-${index}`)
+      for (const [position, id] of fillIds.entries()) {
+        expect(
+          agentSessionMessageService.saveCompletedMessageParts(SESSION_ID, ASSISTANT_MESSAGE_ID, {
+            order: [...fillIds.slice(0, position + 1)],
+            parts: new Map([[id, { type: 'text' as const, text: 'f'.repeat(512 * 1024) }]])
+          })
+        ).toBe(true)
+      }
+      // A 600 KiB completion no longer fits: it must shrink into the remaining
+      // budget rather than push the message over the cap.
+      expect(
+        agentSessionMessageService.saveCompletedMessageParts(SESSION_ID, ASSISTANT_MESSAGE_ID, {
+          order: [...fillIds, 'squeezed'],
+          parts: new Map([['squeezed', { type: 'text' as const, text: 's'.repeat(600 * 1024) }]])
+        })
+      ).toBe(true)
+      const stored = dbh.db
+        .select({ id: agentSessionMessagePartTable.id, payload: agentSessionMessagePartTable.payload })
+        .from(agentSessionMessagePartTable)
+        .where(eq(agentSessionMessagePartTable.messageId, ASSISTANT_MESSAGE_ID))
+        .all()
+      expect(stored).toHaveLength(10)
+      const total = stored.reduce((sum, row) => sum + Buffer.byteLength(JSON.stringify(row.payload)), 0)
+      expect(total).toBeLessThanOrEqual(MAX_PERSISTED_MESSAGE_BYTES)
+      const squeezed = stored.find((row) => row.id === 'squeezed')!.payload as { text: string }
+      expect(squeezed.text.length).toBeLessThan(512 * 1024)
+      // Pre-existing fill rows keep their order; the completion is appended.
+      expect(partRows().map((row) => row.id)).toEqual([...fillIds, 'squeezed'])
+    })
+
+    it('sheds a completion that cannot fit instead of breaching the cap', () => {
+      pendingReply()
+      // Fill until the budget sheds a whole part: from then on nothing remains,
+      // so even a 300-byte completion cannot fit. (Successive fills converge
+      // by halving toward the cap, so this takes a couple dozen iterations.)
+      const fillIds: string[] = []
+      for (let index = 0; index < 30; index += 1) {
+        const id = `shed-fill-${index}`
+        agentSessionMessageService.saveCompletedMessageParts(SESSION_ID, ASSISTANT_MESSAGE_ID, {
+          order: [...fillIds, id],
+          parts: new Map([[id, { type: 'text' as const, text: 'g'.repeat(512 * 1024) }]])
+        })
+        if (partRows().length === fillIds.length) break
+        fillIds.push(id)
+      }
+      expect(fillIds.length).toBeLessThan(30)
+      const storedBefore = partRows().map((row) => row.id)
+      // Shed completions report done so the live turn continues; crash
+      // recovery just loses the tail. The stored rows are untouched.
+      expect(
+        agentSessionMessageService.saveCompletedMessageParts(SESSION_ID, ASSISTANT_MESSAGE_ID, {
+          order: [...fillIds, 'shed'],
+          parts: new Map([['shed', { type: 'text' as const, text: 'h'.repeat(300) }]])
+        })
+      ).toBe(true)
+      expect(partRows().map((row) => row.id)).toEqual(storedBefore)
     })
 
     it('refuses part saves after the reply settles or is deleted', () => {

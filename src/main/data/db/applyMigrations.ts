@@ -22,7 +22,7 @@ const logger = loggerService.withContext('applyMigrations')
  * and the backup restore pipeline (detached work.sqlite migrate-forward).
  */
 export function applyMigrations(db: DbType, migrationsFolder: string): void {
-  repairAgentSessionTaskOwnership(db)
+  repairAgentSessionTaskOwnership(db, migrationsFolder)
   repairLegacyAgentSessionTrees(db, migrationsFolder)
 
   // SQLite cannot alter a table constraint in place, so drizzle-kit compiles any
