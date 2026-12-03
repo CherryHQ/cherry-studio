@@ -171,6 +171,10 @@ export function getPluginI18nNamespace(pluginId: string): string {
   return `plugin:${pluginId}`
 }
 
+export function getPluginContextKey(pluginId: string, key: string): `plugin.${string}` {
+  return `plugin.${pluginId}.${key}`
+}
+
 export interface UiPluginContext {
   readonly pluginId: string
   readonly slots: {
@@ -444,7 +448,7 @@ export interface PluginUiHostBridge {
     listener: (payload: TPayload, meta: { readonly sessionId?: string }) => void
   ): () => void
   usePersistCache<T>(namespaceKey: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
-  useContextKey(key: string, value: boolean | number | string | undefined): void
+  useContextKey(key: `plugin.${string}`, value: boolean | number | string | undefined): void
   useTranslation(pluginId: string): { readonly t: (key: string, vars?: Record<string, unknown>) => string }
 }
 
@@ -535,8 +539,14 @@ export function usePersistCache<T>(
   return bridge.usePersistCache(`plugin:${pluginId}:${key}`, initialValue)
 }
 
-export function usePluginContextKey(key: string, value: boolean | number | string | undefined): void {
-  useRequiredHostBridge().useContextKey(key, value)
+export function usePluginContextKey(
+  key: string,
+  value: boolean | number | string | undefined,
+  explicitPluginId?: string
+): void {
+  const bridge = useRequiredHostBridge()
+  const pluginId = useCurrentPluginId(explicitPluginId)
+  bridge.useContextKey(getPluginContextKey(pluginId, key), value)
 }
 
 export function usePluginTranslation(explicitPluginId?: string): {
