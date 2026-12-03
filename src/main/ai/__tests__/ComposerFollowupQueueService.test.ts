@@ -122,6 +122,28 @@ describe('ComposerFollowupQueueService', () => {
     expect(item.id).toBeTruthy()
   })
 
+  it('forwards the captured comparison prompts when a queued follow-up drains', async () => {
+    const modelPrompts = [
+      { modelId: 'openai::gpt-4o', systemPrompt: 'Be brief.' },
+      { modelId: 'anthropic::claude', systemPrompt: 'Be thorough.' }
+    ]
+    service.enqueue({ topicId, draft, payload: payload({ modelPrompts }) })
+
+    completeTurn()
+    await flush()
+
+    expect(dispatch.mock.calls[0][1]).toMatchObject({ trigger: 'submit-message', modelPrompts })
+  })
+
+  it('leaves modelPrompts off the dispatch request for an ordinary follow-up', async () => {
+    service.enqueue({ topicId, draft, payload: payload({ modelPrompts: [] }) })
+
+    completeTurn()
+    await flush()
+
+    expect(dispatch.mock.calls[0][1]).not.toHaveProperty('modelPrompts')
+  })
+
   it('resolves concurrent cross-window edit and remove operations in main memory', () => {
     const item = service.enqueue({ topicId, draft, payload: payload() })
 

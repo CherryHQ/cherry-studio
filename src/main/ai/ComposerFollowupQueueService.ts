@@ -309,6 +309,7 @@ export class ComposerFollowupQueueService extends BaseService {
       targetMode: payload.chatTarget?.mode,
       userMessageParts: [...payload.userMessageParts, ...fileParts],
       mentionedModelIds: payload.mentionedModels,
+      ...(payload.modelPrompts?.length ? { modelPrompts: payload.modelPrompts } : {}),
       reasoningEffort: payload.reasoningEffort,
       serviceTier: payload.serviceTier,
       ...(payload.fastMode ? { fastMode: true } : {})

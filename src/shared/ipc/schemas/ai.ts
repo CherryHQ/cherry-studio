@@ -311,6 +311,7 @@ const composerFollowupPayloadSchema = z.strictObject({
   userMessageParts: z.array(composerMessagePartSchema),
   attachments: z.array(composerQueuedAttachmentSchema).optional(),
   mentionedModels: mentionedModelIdsSchema,
+  modelPrompts: modelPromptPairSchema(z.string().max(100_000)),
   reasoningEffort: ReasoningEffortOptionSchema.optional(),
   serviceTier: ServiceTierSelectionSchema.optional(),
   fastMode: z.boolean().optional(),

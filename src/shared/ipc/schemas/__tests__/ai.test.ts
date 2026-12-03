@@ -295,6 +295,30 @@ describe('composer follow-up queue IPC schemas', () => {
     expect(enqueue.safeParse({ topicId: 'topic-1', draft: validDraft, payload: validPayload }).success).toBe(true)
   })
 
+  it('accepts an empty or populated comparison prompt list on a queued follow-up', () => {
+    expect(
+      enqueue.safeParse({ topicId: 'topic-1', draft: validDraft, payload: { ...validPayload, modelPrompts: [] } })
+        .success
+    ).toBe(true)
+    expect(
+      enqueue.safeParse({
+        topicId: 'topic-1',
+        draft: validDraft,
+        payload: {
+          ...validPayload,
+          modelPrompts: [{ modelId: 'openai::gpt-4o', systemPrompt: 'Be brief.' }]
+        }
+      }).success
+    ).toBe(true)
+    expect(
+      enqueue.safeParse({
+        topicId: 'topic-1',
+        draft: validDraft,
+        payload: { ...validPayload, modelPrompts: [{ modelId: 'openai::gpt-4o', systemPrompt: 'x'.repeat(100_001) }] }
+      }).success
+    ).toBe(false)
+  })
+
   it.each([
     ['draft text', { draft: { ...validDraft, text: 3 } }],
     ['draft tokens', { draft: { ...validDraft, tokens: {} } }],
