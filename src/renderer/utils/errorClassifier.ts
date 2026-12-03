@@ -270,6 +270,14 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   if (claudeCodeExitCategory) return classify(claudeCodeExitCategory)
 
   const errorBag = error as Record<string, unknown>
+  const numStatus = getErrorHttpStatus(error)
+  if (
+    (numStatus === undefined || numStatus === 400 || numStatus === 422) &&
+    /\bGLM_TOOL_ARGUMENTS_INVALID:\s*unknown function name\b/i.test(getSafeProviderErrorMessage(error))
+  ) {
+    return { category: 'bad_request', i18nKey: 'error.diagnosis.unknown_tool_name', navTarget: null }
+  }
+
   if (isErrorCategory(errorBag.providerErrorCategory) && errorBag.providerErrorCategory !== 'unknown') {
     return classify(errorBag.providerErrorCategory)
   }
@@ -280,8 +288,6 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     const model = classify('model')
     return localFailure.providerId && !localFailure.modelId ? { ...model, navTarget: '/settings/provider' } : model
   }
-  const numStatus = getErrorHttpStatus(error)
-
   const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
   let dataText = ''
   if (errorBag.data !== undefined && errorBag.data !== null) {
