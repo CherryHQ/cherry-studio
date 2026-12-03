@@ -37,7 +37,7 @@ vi.mock('@application', async () => {
   return mockApplicationFactory(overrides)
 })
 
-import { materializeNativeFilePart, resolveImageEdgeLimit } from '../fileProcessor'
+import { materializeNativeFilePart, measureMaxImageEdge, resolveImageEdgeLimit } from '../fileProcessor'
 
 const filePart = (p: Partial<FileUIPart>): FileUIPart => ({
   type: 'file',
@@ -593,5 +593,30 @@ describe('bounded image replacements and APNG safety', () => {
     const count = sharpCalls.count
     await materializeNativeFilePart(parts[0], undefined, EDGE)
     expect(sharpCalls.count).toBeGreaterThan(count)
+  })
+})
+
+describe('measureMaxImageEdge', () => {
+  const dataPart = async (width: number, height: number) => {
+    const bytes = await sharp({
+      create: { width, height, channels: 3, background: { r: 1, g: 2, b: 3 } }
+    })
+      .png()
+      .toBuffer()
+    return { type: 'file', mediaType: 'image/png', url: `data:image/png;base64,${bytes.toString('base64')}` }
+  }
+
+  it('returns the longest edge across the attached images', async () => {
+    const parts = [await dataPart(100, 40), await dataPart(30, 220)]
+    expect(await measureMaxImageEdge([{ parts }])).toBe(220)
+  })
+
+  it('returns null when there are no images or one cannot be read', async () => {
+    expect(await measureMaxImageEdge([{ parts: [{ type: 'text' }] }])).toBeNull()
+    expect(
+      await measureMaxImageEdge([
+        { parts: [{ type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,AAAA' }] }
+      ])
+    ).toBeNull()
   })
 })

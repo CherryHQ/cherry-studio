@@ -54,6 +54,12 @@ export interface BuildFallbackModelsArgs {
    * A fallback with a stricter known edge limit cannot be fed those images.
    */
   primaryImageEdgeLimit?: number | null
+  /**
+   * Measures the longest edge of the images actually attached to the request (`null`: unknown).
+   * Consulted only when the originals were kept, so a small image can still reach a fallback with
+   * a documented edge limit.
+   */
+  measureImageEdge?: () => Promise<number | null>
   extraFeatures: readonly RequestFeature[]
   retryPolicy: RetryPolicy
   createUsagePlugin: (input: {
@@ -152,7 +158,11 @@ async function resolveFallback(
       modelId: model.apiModelId ?? model.id
     })
     const preparedEdgeLimit = args.primaryImageEdgeLimit ?? null
-    if (fallbackEdgeLimit !== null && (preparedEdgeLimit === null || preparedEdgeLimit > fallbackEdgeLimit)) {
+    // Originals kept: judge the images actually attached, not the unknown primary limit.
+    const attachedEdge =
+      fallbackEdgeLimit !== null && preparedEdgeLimit === null ? ((await args.measureImageEdge?.()) ?? null) : null
+    const imageEdge = preparedEdgeLimit ?? attachedEdge
+    if (fallbackEdgeLimit !== null && (imageEdge === null || imageEdge > fallbackEdgeLimit)) {
       logger.info('skipping fallback with a stricter image edge limit than the prepared attachments', {
         uniqueModelId,
         fallbackEdgeLimit

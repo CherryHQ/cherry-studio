@@ -424,3 +424,38 @@ async function materializeInner(part: FileUIPart): Promise<FileUIPart | null> {
 
   return { ...part, ...inlined }
 }
+
+/**
+ * Longest edge across the data-URL images attached to the given messages, or `null` when any
+ * image cannot be measured. Reads headers only, so it stays cheap on large attachments.
+ */
+export async function measureMaxImageEdge(
+  messages: ReadonlyArray<{ parts: ReadonlyArray<{ type: string; url?: string; mediaType?: string }> }>
+): Promise<number | null> {
+  let longest = 0
+  try {
+    const sharp = (await import('sharp')).default
+    for (const message of messages) {
+      for (const part of message.parts) {
+        if (part.type !== 'file' || !part.url?.startsWith('data:') || !/^image\//i.test(part.mediaType ?? '')) continue
+        const comma = part.url.indexOf(',')
+        if (comma < 0) return null
+        const header = part.url.slice(0, comma)
+        const payload = part.url.slice(comma + 1)
+        if (!/;base64$/i.test(header)) return null
+        const metadata = await sharp(Buffer.from(payload, 'base64'), {
+          failOn: 'error',
+          limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS,
+          animated: true
+        }).metadata()
+        const width = metadata.width
+        const height = metadata.pageHeight ?? metadata.height
+        if (!width || !height) return null
+        longest = Math.max(longest, width, height)
+      }
+    }
+  } catch {
+    return null
+  }
+  return longest > 0 ? longest : null
+}
