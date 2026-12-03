@@ -182,9 +182,9 @@ Request construction resolves the requested output limit in this order: explicit
 the model’s numeric custom parameter, assistant `maxTokens` when enabled, then `model.maxOutputTokens` only for
 the Anthropic Messages endpoint. The assistant default has `enableMaxTokens = false`, so an assistant
 that never enabled it contributes no reservation. Turn-start durable compaction resolves the
-assistant and endpoint limits itself and uses the largest reservation across a multi-model send; the
-in-loop hook additionally sees the call override. Neither compaction path passes the custom output
-parameter.
+assistant and endpoint limits itself and uses the largest reservation across a multi-model send.
+In-loop compaction uses the resolved request limit, including call overrides and numeric custom
+parameters.
 
 The composer shows the context count saved on the active assistant reply when
 the count and model window are available. Turn-start compaction uses the latest
@@ -252,7 +252,7 @@ the fold fails without advancing the durable summary boundary. Existing tool-res
 reduction still applies before summarization.
 
 The shared matcher in `packages/aiCore/src/contextOverflow.ts` recognizes provider-message patterns such as
-`context_length_exceeded`, `too many tokens`, `maximum context length`,
+`context_length_exceeded`, `exceed_context_size_error`, `too many tokens`, `maximum context length`,
 `context window`, `prompt is too long`, `input is too long`, and llama.cpp's
 `exceeds the available context size`. Both overflow recovery and
 `src/shared/utils/errorCategory.ts` use it. Recovery accepts HTTP 400 and statusless
