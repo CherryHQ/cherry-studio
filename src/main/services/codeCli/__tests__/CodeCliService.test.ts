@@ -142,7 +142,12 @@ vi.mock('semver', () => ({
 
 vi.mock('node:fs', () => ({
   default: {
-    promises: { access: vi.fn().mockResolvedValue(undefined) },
+    promises: {
+      access: vi.fn().mockResolvedValue(undefined),
+      readdir: vi.fn().mockResolvedValue([]),
+      stat: vi.fn(),
+      rm: vi.fn().mockResolvedValue(undefined)
+    },
     existsSync: vi.fn().mockReturnValue(false),
     statSync: vi.fn(),
     readFileSync: vi.fn().mockReturnValue(''),
@@ -228,6 +233,31 @@ describe('CodeCliService', () => {
       '2.0.9',
       'code-cli:pi'
     )
+  })
+
+  it('removes orphaned launch scripts on init but keeps ones a pending launch may still read', async () => {
+    const fs = (await import('node:fs')).default
+    const now = Date.now()
+    const ages: Record<string, number> = {
+      'launch_claude-code_1700000000000.bat': 11 * 60_000,
+      'launch_0b6c8f1e-1d7a-4c55-9a3e-5d2f1c7b8e90.sh': 11 * 60_000,
+      'launch_5f1e2d3c-4b5a-4968-8776-655443322110.sh': 60_000,
+      'unrelated.sh': 60 * 60_000
+    }
+    vi.mocked(fs.promises.readdir).mockResolvedValueOnce(Object.keys(ages) as never)
+    vi.mocked(fs.promises.stat).mockImplementation((async (file: string) => ({
+      mtimeMs: now - ages[path.basename(file)]
+    })) as never)
+    const { codeCliService } = await loadModules()
+
+    await codeCliService._doInit()
+
+    expect(
+      vi
+        .mocked(fs.promises.rm)
+        .mock.calls.map(([file]) => path.basename(String(file)))
+        .sort()
+    ).toEqual(['launch_0b6c8f1e-1d7a-4c55-9a3e-5d2f1c7b8e90.sh', 'launch_claude-code_1700000000000.bat'])
   })
 
   it('should clean up timers on stop', async () => {
@@ -1447,6 +1477,28 @@ describe('CodeCliService', () => {
         '-c',
         expect.stringContaining('clear && ')
       ])
+    })
+
+    it('keeps Antigravity credentials out of the terminal argv', async () => {
+      const spawn = await mockLinuxSpawn(['gnome-terminal'])
+      const fs = (await import('node:fs')).default
+      const { codeCliService } = await loadModules()
+
+      const result = await codeCliService.run({
+        mode: 'normal',
+        cliTool: CodeCli.ANTIGRAVITY_CLI,
+        providerId: 'gemini',
+        model: 'gemini-2.5-pro',
+        directory: '/home/me/proj'
+      })
+
+      expect(result.success).toBe(true)
+      const [scriptPath, script] = vi.mocked(fs.writeFileSync).mock.calls.at(-1)!
+      expect(String(script)).toContain("GEMINI_API_KEY='antigravity-secret'")
+      const argv = (vi.mocked(spawn).mock.calls.at(-1)![1] as string[]).join(' ')
+      expect(argv).not.toContain('antigravity-secret')
+      expect(argv).not.toContain('gemini.example.test')
+      expect(argv).toContain(`. '${String(scriptPath)}'`)
     })
 
     it('prefers a detected emulator over the xterm fallback when both exist', async () => {

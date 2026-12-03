@@ -56,6 +56,10 @@ import {
 const execAsync = promisify(require('child_process').exec)
 const execFileAsync = promisify(execFile)
 const logger = loggerService.withContext('CodeCliService')
+const LAUNCH_SCRIPT_NAME = /^launch_.+\.(?:sh|bat)$/
+// Outlives every live launch file (POSIX scripts expire after 10 minutes, Windows batch files after 60 seconds);
+// the temp root is shared with other Cherry instances, so younger files may still belong to a pending launch.
+const STALE_LAUNCH_SCRIPT_MS = 10 * 60_000
 
 const MACOS_APPLICATION_LOOKUP_SCRIPT = [
   'ObjC.import("AppKit")',
@@ -85,6 +89,7 @@ export class CodeCliService extends BaseService {
     if (isMac || isWin) {
       void this.preloadTerminals()
     }
+    await this.removeStaleLaunchScripts()
   }
 
   protected override async onAllReady(): Promise<void> {
@@ -276,6 +281,22 @@ export class CodeCliService extends BaseService {
     timer.unref()
     this.launchScripts.set(file, timer)
     return file
+  }
+
+  private async removeStaleLaunchScripts(): Promise<void> {
+    const dir = application.getPath('feature.cli.temp')
+    const cutoff = Date.now() - STALE_LAUNCH_SCRIPT_MS
+    try {
+      for (const name of await fs.promises.readdir(dir)) {
+        if (!LAUNCH_SCRIPT_NAME.test(name)) continue
+        const file = path.join(dir, name)
+        const stat = await fs.promises.stat(file).catch(() => undefined)
+        if (stat && stat.mtimeMs < cutoff) await fs.promises.rm(file, { force: true })
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+        logger.warn('Failed to remove stale terminal launch scripts', { error })
+    }
   }
 
   private removeLaunchScript(file: string): void {
@@ -764,6 +785,7 @@ export class CodeCliService extends BaseService {
     rawShellEnv?: Record<string, string>
   }): Promise<OperationResult> {
     const { cliTool, directory, baseCommand, env, usesCherryExecutionEnv, rawShellEnv } = input
+    await this.removeStaleLaunchScripts()
     // Select different terminal based on operating system
     const platform = process.platform
     let terminalCommand: string
@@ -991,7 +1013,10 @@ export class CodeCliService extends BaseService {
         // shadowing xdg-terminal-exec or x-terminal-emulator.
         // cd inside the launched command so the working directory is correct
         // on emulators that don't expose a --working-directory flag.
-        const innerCommand = `cd ${posixQuote(directory)} && clear && ${command}; exec bash`
+        // The command carries credential exports, so it goes through a self-deleting script
+        // instead of the terminal's argv, which any same-user process can read while it runs.
+        launchScript = this.createLaunchScript(command)
+        const innerCommand = `cd ${posixQuote(directory)} && clear && . ${posixQuote(launchScript)}; exec bash`
 
         // Ordered candidates → launch-args builder. The first binary found on
         // PATH wins. Each builder returns the argv for the terminal binary; the
