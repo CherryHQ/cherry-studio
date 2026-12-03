@@ -253,9 +253,6 @@ jobs:
       - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-state }}"
         run: ":"
       - run: pnpm exec vitest run --changed HEAD^1 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
-        env:
-          # A shard that pulls in many large renderer suites can exhaust Node's default heap (exit 134).
-          NODE_OPTIONS: --max-old-space-size=6144
 
   main-test-shard:
     name: main-test (${{ matrix.shard }}/2)
