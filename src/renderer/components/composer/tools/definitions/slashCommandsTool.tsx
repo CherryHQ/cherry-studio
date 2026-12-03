@@ -21,6 +21,10 @@ const SLASH_COMMAND_DESCRIPTION_KEYS: Record<string, string> = {
   '/usage': 'chat.input.slash_commands.commands.usage'
 }
 
+export function getBuiltinSlashCommandDescriptionKey(command: string): string | undefined {
+  return SLASH_COMMAND_DESCRIPTION_KEYS[command]
+}
+
 /**
  * Helper function to insert slash command through the composer adapter.
  * @param command - The command to insert (e.g., "/clear")
@@ -83,7 +87,7 @@ const slashCommandsTool = defineTool({
           const isBuiltin = !liveCommands || cmd.builtin === true
           const isGoal = cmd.command === '/goal' && isBuiltin
           const descriptionKey =
-            isBuiltin && session?.agentType !== 'local' ? SLASH_COMMAND_DESCRIPTION_KEYS[cmd.command] : undefined
+            isBuiltin && session?.agentType !== 'local' ? getBuiltinSlashCommandDescriptionKey(cmd.command) : undefined
 
           return {
             id: `slash-command:${cmd.command}`,
