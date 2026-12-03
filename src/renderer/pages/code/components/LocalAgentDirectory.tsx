@@ -334,7 +334,7 @@ export function LocalAgentDirectory({
     <div data-ui="code.view" className="flex h-full min-h-0 w-full">
       <aside
         data-ui="code.navigation"
-        className="flex h-full w-[248px] shrink-0 basis-[248px] flex-col border-r-[0.5px] border-border">
+        className="flex h-full w-(--settings-width) min-w-(--settings-width) shrink-0 flex-col border-r-[0.5px] border-border">
         <div className="px-2.5 pt-2.5">
           <InputGroup className="h-8 rounded-[10px] bg-background shadow-none">
             <InputGroupAddon className="pl-2.5">

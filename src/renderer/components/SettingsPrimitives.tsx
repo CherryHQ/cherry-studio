@@ -62,22 +62,39 @@ export const SettingContainer = ({
   />
 )
 
+export type SettingsContentWidth = 'form' | 'wide'
+
+const settingsContentWidthClassName: Record<SettingsContentWidth, string> = {
+  form: 'max-w-3xl',
+  wide: 'max-w-5xl'
+}
+
 // Shared settings content column; pages with internal split layouts own their containers.
 export const SettingsContentColumn = ({
   className,
   innerClassName,
   theme,
+  width = 'form',
   children,
   viewportProps,
   contentProps,
   ...rest
-}: React.ComponentPropsWithoutRef<typeof ScrollArea> & { theme?: ThemeMode; innerClassName?: string }) => (
+}: React.ComponentPropsWithoutRef<typeof ScrollArea> & {
+  theme?: ThemeMode
+  width?: SettingsContentWidth
+  innerClassName?: string
+}) => (
   <ScrollArea
-    className={cn('min-h-0 min-w-0 flex-1', className)}
+    className={cn('@container/settings min-h-0 min-w-0 flex-1', className)}
     viewportProps={{ ...viewportProps, 'data-theme-mode': theme }}
-    contentProps={{ ...contentProps, className: cn('px-8 py-7', contentProps?.className) }}
+    contentProps={{
+      ...contentProps,
+      className: cn('px-4 py-5 @2xl/settings:px-8 @2xl/settings:py-7', contentProps?.className)
+    }}
     {...rest}>
-    <div className={cn('mx-auto w-full max-w-3xl shrink-0', innerClassName)}>{children}</div>
+    <div className={cn('mx-auto w-full shrink-0', settingsContentWidthClassName[width], innerClassName)}>
+      {children}
+    </div>
   </ScrollArea>
 )
 
@@ -85,11 +102,17 @@ export const SettingsContentColumn = ({
 export const SettingsContentBody = ({
   className,
   innerClassName,
+  width = 'form',
   children,
   ...rest
-}: React.ComponentPropsWithoutRef<'div'> & { innerClassName?: string }) => (
-  <div className={cn('flex min-h-full w-full flex-col px-8 py-7', className)} {...rest}>
-    <div className={cn('mx-auto w-full max-w-3xl', innerClassName)}>{children}</div>
+}: React.ComponentPropsWithoutRef<'div'> & { width?: SettingsContentWidth; innerClassName?: string }) => (
+  <div
+    className={cn(
+      '@container/settings flex min-h-full w-full flex-col px-4 py-5 @2xl/settings:px-8 @2xl/settings:py-7',
+      className
+    )}
+    {...rest}>
+    <div className={cn('mx-auto w-full', settingsContentWidthClassName[width], innerClassName)}>{children}</div>
   </div>
 )
 

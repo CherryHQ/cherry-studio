@@ -19,6 +19,7 @@ import {
 import { useBackupSyncState } from '@renderer/hooks/useBackupSyncState'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import type { AppInfo } from '@renderer/types/app'
 
@@ -191,13 +192,13 @@ const LocalBackupSettings: React.FC = () => {
       <SettingGroup theme={theme}>
         <SettingRow id="setting-data-local-backup-directory" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.local.directory.label')}</SettingRowTitle>
-          <RowFlex className="gap-1.25">
+          <RowFlex className={`${settingsControlClasses.text} items-center gap-1.25`}>
             <Input
               value={localBackupDirDraft}
               onChange={(e) => setLocalBackupDirDraft(e.target.value)}
               onBlur={(e) => void handleLocalBackupDirChange(e.target.value)}
               placeholder={t('settings.data.local.directory.placeholder')}
-              style={{ minWidth: 200, maxWidth: 400, flex: 1 }}
+              className="min-w-0 flex-1"
             />
             <Button onClick={handleBrowseDirectory} variant="outline">
               <FolderOpen size={14} />

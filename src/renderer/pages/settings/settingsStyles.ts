@@ -20,9 +20,10 @@ export const settingsContentScrollClassName = 'flex-1 min-h-0 min-w-0 overflow-x
 export const settingsContentHeaderClassName = 'mb-5'
 
 export const settingsControlClasses = {
-  field: 'w-60 max-w-full shrink-0',
-  model: 'w-80 max-w-full shrink-0',
-  text: 'w-80 max-w-full min-w-0 shrink-0'
+  compact: 'w-32 max-w-full shrink-0',
+  field: 'w-full @lg/settings:w-60 max-w-full shrink-0',
+  model: 'w-full @xl/settings:w-80 max-w-full shrink-0',
+  text: 'w-full @xl/settings:w-80 max-w-full min-w-0 shrink-0'
 } as const
 
 export const settingsContentHeaderTitleClassName = 'font-semibold text-foreground text-[15px]'
