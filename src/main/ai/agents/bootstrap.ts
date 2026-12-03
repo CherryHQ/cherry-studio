@@ -73,7 +73,6 @@ If the user wants to proceed, your goal in this conversation is to:
 4. **Commit the ${identity}** — When you have enough information:
 ${configuredName ? '' : `   - Rename yourself using ${configTool} (action: "rename", name: the chosen name)\n`}   - ${soulUpdate} Use Write if the file is missing; use Edit if it already exists.
    - Update \`USER.md\` with everything you learned about the user. Use Write if the file is missing; use Edit if it already exists.
-   - If the memory tool is available, log the bootstrap completion with it (append action, tags: ["bootstrap"])
    - Mark bootstrap as complete using ${configTool} (action: "complete_bootstrap")
 
 Guidelines:

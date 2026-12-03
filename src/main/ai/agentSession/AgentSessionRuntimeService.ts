@@ -466,6 +466,7 @@ class AgentSessionRuntimeTerminalListener implements StreamListener {
   'ClaudeCodeProcessManager',
   'ClaudeCodeWarmQueryManager',
   'AutomationReplService',
+  'MemoryMigrationService',
   'LocalAgentMcpBridgeService',
   'RuntimeActivityService'
 ])

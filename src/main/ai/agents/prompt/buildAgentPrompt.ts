@@ -1,3 +1,4 @@
+import { application } from '@application'
 import { loggerService } from '@logger'
 import { loadBuiltinAgentDefinition, provisionBuiltinAgent } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
@@ -46,7 +47,7 @@ export interface AgentRuntimePrompt {
 export interface BuildAgentPromptOptions {
   workspacePath: string
   agentDataPath: string
-  agent: Pick<AgentEntity, 'instructions' | 'configuration' | 'modelName' | 'name'>
+  agent: Pick<AgentEntity, 'instructions' | 'configuration' | 'modelName' | 'name'> & Partial<Pick<AgentEntity, 'id'>>
   /** Formats a model-facing call reference when the session can reach the tool. */
   referenceTool?: (server: string, tool: string) => string | undefined
   toolCallHint?: string
@@ -93,6 +94,11 @@ export async function buildAgentPrompt({
     }
   }
   if (builtinRole) await provisionBuiltinAgent(agentDataPath, builtinRole)
+  const migrated =
+    agent.id &&
+    (instructionsSlot === undefined
+      ? await application.get('MemoryService').prepareAgent(agent.id)
+      : application.get('MemoryMigrationService').isMigrated(agent.id))
 
   const resolvedInstructions = instructions?.trim()
     ? await replacePromptVariables(instructions, modelName ?? agent.modelName ?? undefined)
@@ -106,7 +112,8 @@ export async function buildAgentPrompt({
     agent.name,
     // The call form differs per runtime (Pi spells the server `cherry_tools`), so name the tool the way
     // this session can reach it. Without a runtime reference the default spelling is kept.
-    referenceTool ? (referenceTool(CHERRY_MCP_SERVER.CHERRY_TOOLS, CONFIG_TOOL_NAME) ?? '`config`') : undefined
+    referenceTool ? (referenceTool(CHERRY_MCP_SERVER.CHERRY_TOOLS, CONFIG_TOOL_NAME) ?? '`config`') : undefined,
+    !migrated
   )
 
   const base: AgentPromptBase =
