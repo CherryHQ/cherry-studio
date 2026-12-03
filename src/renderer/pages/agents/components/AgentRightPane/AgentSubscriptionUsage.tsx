@@ -38,8 +38,11 @@ export function AgentSubscriptionUsage({ agentId, sessionId }: { agentId: string
         .then(
           (result) => {
             if (requestSeqRef.current !== seq) return
-            cachedUsageByAgent.set(agentId, result)
-            setState({ agentId, usage: result })
+            // A background revalidation that times out reports unavailable; keep the last quota.
+            if (force || result.status !== 'unavailable' || cachedUsageByAgent.get(agentId)?.status !== 'available') {
+              cachedUsageByAgent.set(agentId, result)
+              setState({ agentId, usage: result })
+            }
             if (force) setRefreshing(false)
           },
           () => {

@@ -157,3 +157,21 @@ it('triggers a non-forced refresh on window focus', async () => {
     '55% remaining'
   )
 })
+
+it('keeps the last quota when a focus revalidation reports unavailable', async () => {
+  const request = vi
+    .spyOn(ipcApi, 'request')
+    .mockResolvedValueOnce(usage('Focus quota', 0.25))
+    .mockResolvedValueOnce({ status: 'unavailable' })
+
+  render(<AgentSubscriptionUsage agentId="agent-focus-failure" />)
+  const bar = await screen.findByRole('progressbar', { name: 'Focus quota' })
+  expect(bar).toHaveAttribute('aria-valuetext', '75% remaining')
+
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'))
+  })
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(bar).toBeVisible()
+  expect(bar).toHaveAttribute('aria-valuetext', '75% remaining')
+})
