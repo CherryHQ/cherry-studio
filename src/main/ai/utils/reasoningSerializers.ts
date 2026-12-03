@@ -16,6 +16,7 @@ import { DEFAULT_MAX_TOKENS } from '@main/ai/constants'
 import { nearestThinkingOption, resolveBudgetTokens } from '@shared/ai/reasoning'
 import type { Model } from '@shared/data/types/model'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
+import { isReasoningModel } from '@shared/utils/model'
 
 const logger = loggerService.withContext('reasoningSerializers')
 
@@ -100,7 +101,15 @@ export function resolveSelection(
   }
   const selectable = model.reasoning?.selectableEfforts ?? []
   if (selection === 'none') {
-    return selectable.includes(selection) ? selection : undefined
+    // Fixed-reasoning models expose no tunable tiers but still declare the
+    // capability. Allow an explicit off for them so the desktop thinking
+    // switch is functional where the endpoint wire supports `off`; the mode
+    // lookup below still omits it when the profile has no off mode. Tunable
+    // models that deliberately omit `none` keep the previous omit behavior
+    // so a stale off selection cannot disable a model that forbids it.
+    if (selectable.includes(selection)) return selection
+    if (!isReasoningModel(model)) return undefined
+    return declaredEfforts(model).length === 0 ? selection : undefined
   }
 
   const declared = declaredEfforts(model)
@@ -185,6 +194,29 @@ function resolveModeBudget(
 export function resolveReasoningInvocation(input: ResolveReasoningInvocationInput): ResolvedReasoningInvocation {
   const requested = input.selection ?? 'default'
   if (!input.model.reasoning || input.profile.disabled) {
+    // Capability-only fixed models carry no materialized `reasoning` object
+    // yet still declare REASONING. Allow an explicit off to reach the wire
+    // when the endpoint supports it so the thinking switch is functional;
+    // every other selection omits as before.
+    if (
+      !input.model.reasoning &&
+      !input.profile.disabled &&
+      isReasoningModel(input.model) &&
+      (requested === 'none' || input.selection === 'none')
+    ) {
+      const offMode = resolveMode('none', input.profile)
+      if (offMode) {
+        const emissions: ResolvedReasoningEmission[] = []
+        for (const operation of offMode.operations) {
+          if (operation.value.source === 'literal') {
+            emissions.push({ target: operation.target, value: operation.value.value })
+          }
+        }
+        if (emissions.length > 0) {
+          return { kind: 'off', selection: 'none', emissions }
+        }
+      }
+    }
     return omit('the model declares no reasoning, or its profile is disabled', input.model, requested)
   }
 

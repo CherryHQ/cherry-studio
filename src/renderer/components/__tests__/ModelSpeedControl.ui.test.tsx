@@ -248,6 +248,37 @@ describe('ModelSpeedControl UI', () => {
     )
   })
 
+  it('exposes an on/off toggle for a fixed-reasoning model with no tunable vocabulary (#24820)', () => {
+    render(
+      <ControlledSpeedControl
+        model={{
+          ...codexModel,
+          id: 'test::fixed-reasoner',
+          providerId: 'test',
+          apiModelId: 'fixed-reasoner',
+          supportsFastMode: false,
+          reasoning: {
+            controls: [],
+            selectableEfforts: []
+          }
+        }}
+        initialEffort="default"
+      />
+    )
+
+    // No slider for fixed models, but the thinking switch must be visible.
+    expect(screen.queryByTestId('reasoning-slider')).not.toBeInTheDocument()
+    expect(screen.getByTestId('reasoning-menu')).toHaveAttribute('data-value', 'default')
+    expect(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.default' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.off' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'agent.speed.title' })).toHaveTextContent(
+      'assistants.settings.reasoning_effort.default'
+    )
+
+    fireEvent.click(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.off' }))
+    expect(screen.getByTestId('reasoning-menu')).toHaveAttribute('data-value', 'none')
+  })
+
   it('restores provider Default after selecting an explicit slider tier', async () => {
     const user = userEvent.setup()
     render(<ControlledSpeedControl model={codexModel} initialEffort="default" />)

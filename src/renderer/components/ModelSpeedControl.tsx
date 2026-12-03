@@ -1,9 +1,11 @@
 /**
  * Speed popover for a model: reasoning effort, reasoning summary, service tier
- * and fast mode. Every row hides itself unless the model declares the knob;
- * the three optional ones also need a handler, so a surface with nowhere to
- * persist a selection is not offered it. The whole popover hides when no row
- * survives.
+ * and fast mode. Tunable rows hide unless the model declares the knob; the
+ * thinking on/off toggle additionally surfaces for fixed-reasoning models
+ * (capability without a tunable vocabulary) so the desktop chat offers the
+ * same switch as mobile. The three optional ones also need a handler, so a
+ * surface with nowhere to persist a selection is not offered it. The whole
+ * popover hides when no row survives.
  */
 
 import './ModelSpeedControl.css'

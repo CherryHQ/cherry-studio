@@ -24,7 +24,17 @@ const EFFORT_ORDER_INDEX = new Map<ReasoningEffortOption, number>(
 export function deriveThinkingOptions(model: Model): ReasoningEffortOption[] | undefined {
   if (!isReasoningModel(model)) return undefined
   const vocabulary = model.reasoning?.selectableEfforts
-  if (!vocabulary?.length) return undefined
+  if (!vocabulary?.length) {
+    // Fixed-reasoning models declare the capability but expose no tunable
+    // vocabulary. Surface a minimal on/off toggle so the desktop chat shows
+    // the same thinking switch the mobile app provides. `default` lets the
+    // provider decide (reasoning on), `none` explicitly disables it where the
+    // endpoint wire supports `off`; otherwise the request omits the knob.
+    // Models without a materialized `reasoning` object stay hidden to preserve
+    // the no-assistant stripping behavior that clears `reasoning`.
+    if (model.reasoning == null) return undefined
+    return ['default', 'none']
+  }
 
   const rest = vocabulary.filter((effort) => effort !== 'none')
   return ['default', ...(vocabulary.includes('none') ? (['none'] as const) : []), ...rest]
@@ -57,6 +67,11 @@ export function nearestThinkingOption(
   return best ?? selectable[0]
 }
 
+/** Whether a canonical selection means thinking is enabled (`none` is the only off value). */
+export function isThinkingEnabled(effort: ReasoningEffortOption | undefined): boolean {
+  return effort !== 'none'
+}
+
 /** Project a persisted selection onto a model's renderer/runtime vocabulary. */
 export function resolveReasoningEffortForModel(
   model: Model,
@@ -65,7 +80,16 @@ export function resolveReasoningEffortForModel(
   const supportedOptions = deriveThinkingOptions(model)
   if (!supportedOptions?.some((option) => option !== 'default')) return undefined
   if (currentEffort && supportedOptions.includes(currentEffort)) return currentEffort
-  if (currentEffort !== undefined) return nearestThinkingOption(currentEffort, supportedOptions) ?? supportedOptions[0]
+  if (currentEffort !== undefined) {
+    // Fixed/toggle-only models expose `['default', 'none']`. A stale effort
+    // from a tunable model must not silently turn thinking off — map any
+    // non-`none` value back to provider Default (on) and keep explicit `none`.
+    const nonDefault = supportedOptions.filter((option) => option !== 'default')
+    if (nonDefault.length === 1 && nonDefault[0] === 'none') {
+      return currentEffort === 'none' ? 'none' : 'default'
+    }
+    return nearestThinkingOption(currentEffort, supportedOptions) ?? supportedOptions[0]
+  }
   return supportedOptions[0]
 }
 

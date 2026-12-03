@@ -321,4 +321,29 @@ describe('per-model user reasoning default on the Gemini wire', () => {
       )
     ).toEqual({})
   })
+
+  it('C5: fixed-reasoning toggle off reaches the wire where the endpoint supports it (#24820)', () => {
+    const fixed = makeModel({
+      id: 'test::fixed-reasoner',
+      capabilities: ['reasoning'],
+      reasoning: {
+        controls: [],
+        selectableEfforts: []
+      }
+    })
+    // Generic chat wire supports off: toggle off must disable.
+    expect(
+      encodeReasoningInvocation(
+        resolveReasoningInvocation({
+          model: fixed,
+          selection: 'none',
+          profile: REASONING_FORMAT_PROFILES['openai-chat'].wire
+        })
+      )
+    ).toEqual({ reasoningEffort: 'none' })
+    // Tunable models that deliberately omit `none` still omit a stale off.
+    expect(
+      encodeReasoningInvocation(resolveReasoningInvocation({ model: carbon, selection: 'none', profile }))
+    ).toEqual({})
+  })
 })

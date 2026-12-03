@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest'
 
 import type { Model, RuntimeReasoning } from '@shared/data/types/model'
 
-import { deriveThinkingOptions, nearestThinkingOption } from '../reasoning'
+import {
+  deriveThinkingOptions,
+  isThinkingEnabled,
+  nearestThinkingOption,
+  resolveReasoningEffortForModel
+} from '../reasoning'
 
 const model = (reasoning?: RuntimeReasoning, capabilities: string[] = ['reasoning']): Model =>
   ({
@@ -21,7 +26,11 @@ describe('deriveThinkingOptions', () => {
   it('returns undefined when the model or active profile exposes no control', () => {
     expect(deriveThinkingOptions(model(undefined, []))).toBeUndefined()
     expect(deriveThinkingOptions(model(undefined))).toBeUndefined()
-    expect(deriveThinkingOptions(model({ selectableEfforts: [] }))).toBeUndefined()
+  })
+
+  it('exposes an on/off toggle for fixed-reasoning models without a tunable vocabulary', () => {
+    expect(deriveThinkingOptions(model({ selectableEfforts: [] }))).toEqual(['default', 'none'])
+    expect(deriveThinkingOptions(model({ selectableEfforts: [], controls: [] }))).toEqual(['default', 'none'])
   })
 
   it('only presents the selectable efforts projected by registry enrichment', () => {
@@ -53,5 +62,23 @@ describe('nearestThinkingOption', () => {
 
   it("never returns 'default'", () => {
     expect(nearestThinkingOption('high', ['default', 'high'])).toBe('high')
+  })
+})
+
+describe('fixed-reasoning toggle projection (#24820)', () => {
+  it('keeps an explicit off when switching to a fixed model', () => {
+    expect(resolveReasoningEffortForModel(model({ selectableEfforts: [] }), 'none')).toBe('none')
+  })
+
+  it('maps a stale tunable effort back to provider Default instead of turning thinking off', () => {
+    expect(resolveReasoningEffortForModel(model({ selectableEfforts: [] }), 'high')).toBe('default')
+    expect(resolveReasoningEffortForModel(model({ selectableEfforts: [] }), undefined)).toBe('default')
+  })
+
+  it('distinguishes thinking on from off', () => {
+    expect(isThinkingEnabled('none')).toBe(false)
+    expect(isThinkingEnabled('default')).toBe(true)
+    expect(isThinkingEnabled('high')).toBe(true)
+    expect(isThinkingEnabled(undefined)).toBe(true)
   })
 })

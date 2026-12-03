@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-03-thinking-toggle-fixed-models.md
+2026-12-03-thinking-toggle-fixed-models.md: 09bb3bee83bd24d66aee7d800d80e094e8792c6d
+2026-12-03-thinking-toggle-fixed-models.zh.md: 100a261981b2f75680056ed10cedee59b0a18c74
