@@ -263,6 +263,22 @@ export const CommandCodeModelsResponseSchema = z.object({
   )
 })
 
+// === UncensoredLabs (OpenAI-compatible with context_length and max_output_tokens) ===
+
+export const UncensoredLabsModelsResponseSchema = z.object({
+  data: z.array(
+    z.looseObject({
+      id: z.string(),
+      name: z.string().optional(),
+      owned_by: z.string().optional(),
+      description: z.string().optional(),
+      context_length: z.number().optional(),
+      max_output_tokens: z.number().optional(),
+      status: z.string().optional()
+    })
+  )
+})
+
 // === OVMS (OpenVINO Model Server) ===
 
 export const OVMSConfigResponseSchema = z.record(
