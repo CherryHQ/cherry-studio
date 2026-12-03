@@ -600,6 +600,13 @@ describe('pathRegistry.shouldAutoEnsure', () => {
       expect(registry['app.session.webview']).toBe(path.join('/mock/sessionData', 'Partitions', 'webview'))
       expect(shouldAutoEnsure('app.session.webview')).toBe(false)
     })
+
+    it('resolves feature.agents.worktrees under CHERRY_HOME without auto-ensuring', () => {
+      const registry = buildPathRegistry()
+
+      expect(registry['feature.agents.worktrees']).toBe(path.join(registry['cherry.home'], 'worktrees'))
+      expect(shouldAutoEnsure('feature.agents.worktrees')).toBe(false)
+    })
   })
 
   describe('app.* keys NOT in NO_ENSURE — should auto-ensure', () => {
