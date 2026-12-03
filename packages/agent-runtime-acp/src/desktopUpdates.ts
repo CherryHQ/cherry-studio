@@ -9,6 +9,7 @@ import {
 import type { RuntimeCommand, RuntimeCommandCatalog } from '@cherrystudio/agent-runtime'
 
 import type { AcpSession } from './client'
+import { updateAcpCompactionSummary } from './compactionSummary'
 import type { AcpSessionControls } from './configuration'
 import type { AcpHarnessAdapter, AcpNativeTurn } from './harness'
 import type { AcpSessionConfiguration, AcpThreadHandle } from './types'
@@ -31,7 +32,10 @@ export interface AcpDesktopEvents {
   commands(commands: RuntimeCommand[]): void
   options(options: AcpSessionConfiguration['configOptions'], modes?: AcpSessionConfiguration['modes']): void
   compaction(
-    event: { type: 'compaction-start' | 'compaction-complete' } | { type: 'compaction-error'; error: string }
+    event:
+      | { type: 'compaction-start' }
+      | { type: 'compaction-complete'; compacted?: true; summary?: string }
+      | { type: 'compaction-error'; error: string }
   ): void
 }
 
@@ -68,8 +72,12 @@ export function bindDesktopUpdates(
   }
   const compact = harness?.compact
   const compactions = new Map<string, boolean>()
+  const summaries = new Map<string, string>()
   let activeCompactions = 0
+  let compacted = false
+  let completedSummary: string | undefined
   let compacting: PromiseWithResolvers<void> | undefined
+  let standalone: { id?: string; completed?: boolean; summary?: string } | undefined
   let native:
     | {
         start: Extract<AcpNativeTurn, { state: 'started' }>
@@ -109,11 +117,17 @@ export function bindDesktopUpdates(
   }
 
   function finish() {
-    compactions.clear()
     if (activeCompactions) {
+      for (const [id, active] of compactions) if (active) compactions.set(id, false)
       activeCompactions = 0
-      events?.compaction({ type: 'compaction-complete' })
+      events?.compaction({
+        type: 'compaction-complete',
+        ...(compacted ? { compacted: true, ...(completedSummary && { summary: completedSummary }) } : {})
+      })
     }
+    compacted = false
+    completedSummary = undefined
+    summaries.clear()
   }
 
   function receive(update: SessionUpdate) {
@@ -162,20 +176,45 @@ export function bindDesktopUpdates(
         return
       }
       case 'compaction_update': {
-        if (compacting) return
         const { compactionId, status, error } = update
+        if (standalone) {
+          if (compactions.has(compactionId)) return
+          standalone.id ??= compactionId
+          if (standalone.id === compactionId && !standalone.completed) {
+            standalone.summary = updateAcpCompactionSummary(standalone.summary, update)
+            if (status === 'completed') standalone.completed = true
+            else if (status === 'failed' || status === 'cancelled') compactions.set(compactionId, false)
+          }
+          return
+        }
+        if (compactions.get(compactionId) === false) return
+        const summary = updateAcpCompactionSummary(summaries.get(compactionId), update)
         if (status === 'in_progress') {
+          if (summary) summaries.set(compactionId, summary)
+          else summaries.delete(compactionId)
           if (compactions.has(compactionId)) return
           compactions.set(compactionId, true)
           if (++activeCompactions === 1) events?.compaction({ type: 'compaction-start' })
         } else if (status === 'completed' || status === 'failed' || status === 'cancelled') {
           const active = compactions.get(compactionId)
           compactions.set(compactionId, false)
-          if (active && --activeCompactions === 0) {
-            events?.compaction(
-              status === 'failed' && error ? { type: 'compaction-error', error } : { type: 'compaction-complete' }
-            )
+          summaries.delete(compactionId)
+          if (status === 'completed') {
+            compacted = true
+            completedSummary = summary ?? completedSummary
           }
+          if (active) --activeCompactions
+          if (activeCompactions) return
+          if (compacted)
+            events?.compaction({
+              type: 'compaction-complete',
+              compacted: true,
+              ...(completedSummary && { summary: completedSummary })
+            })
+          else if (status === 'failed' && error) events?.compaction({ type: 'compaction-error', error })
+          else if (active) events?.compaction({ type: 'compaction-complete' })
+          compacted = false
+          completedSummary = undefined
         }
         return
       }
@@ -195,10 +234,11 @@ export function bindDesktopUpdates(
         return
       case 'available_commands_update':
         events?.commands(
-          update.availableCommands.map(({ name, description, input }) => ({
-            name,
-            description,
-            argumentHint: input?.hint ?? ''
+          update.availableCommands.map((command) => ({
+            name: command.name,
+            description: command.description,
+            argumentHint: command.input?.hint ?? '',
+            ...harness?.describeCommand?.(command)
           }))
         )
         return
@@ -209,7 +249,20 @@ export function bindDesktopUpdates(
         if (controls.acceptMode(update.currentModeId)) publishOptions()
         return
       case 'user_message_chunk':
+        return
       case 'compaction_summary_chunk':
+        if (standalone && !compactions.has(update.compactionId)) {
+          standalone.id ??= update.compactionId
+          if (standalone.id === update.compactionId && !standalone.completed)
+            standalone.summary = updateAcpCompactionSummary(standalone.summary, update)
+        } else if (!compacting && compactions.get(update.compactionId) !== false) {
+          const summary = updateAcpCompactionSummary(summaries.get(update.compactionId), update)
+          if (summary) summaries.set(update.compactionId, summary)
+          if (!compactions.has(update.compactionId)) {
+            compactions.set(update.compactionId, true)
+            if (++activeCompactions === 1) events?.compaction({ type: 'compaction-start' })
+          }
+        }
         return
       default:
         update satisfies never
@@ -244,7 +297,9 @@ export function bindDesktopUpdates(
       native = undefined
       compacting?.resolve()
       compacting = undefined
+      standalone = undefined
       finish()
+      compactions.clear()
     },
     harness,
     compact:
@@ -256,9 +311,20 @@ export function bindDesktopUpdates(
             error: { operation: 'compact', code: 'busy', message: 'ACP session is busy' }
           }
         const work = (compacting = Promise.withResolvers<void>())
+        const receipt: NonNullable<typeof standalone> = (standalone = {})
         try {
-          return await compact()
+          const result = await compact()
+          if (
+            result.status === 'confirmed' &&
+            result.value?.compacted !== false &&
+            receipt.completed &&
+            receipt.summary
+          )
+            return { ...result, value: { ...result.value, summary: result.value?.summary ?? receipt.summary } }
+          return result
         } finally {
+          if (receipt.id) compactions.set(receipt.id, false)
+          standalone = undefined
           work.resolve()
           compacting = undefined
           drainNativeTurn()

@@ -333,7 +333,12 @@ original context and input ID. Connection generations fence stale callbacks.
 
 Standalone compaction holds the connected thread idle for the duration of the native operation.
 Matching completion refreshes the context reading. No new chat input or reply is created.
+Agent compaction uses a `data-compaction-anchor` part. In-turn compaction owns a position in its reply;
+standalone compaction adds an independent marker after the history it folded. Both update the part
+under its original ID. A confirmed standalone fold saves the marker on the selected branch so it
+remains in the timeline after reopening the session.
 Pi Durable reports whether `/compact` wrote a summary through a notification in the composer.
+An empty session rejects `/compact`, keeps the draft, and shows a notice.
 
 The session command catalog supplies command-name completion in the Agent composer.
 Runtimes can declare `subcommands` for first-argument completion. Pi and Pi Durable
@@ -345,12 +350,18 @@ and rereads the descriptor for the candidate's name and description.
 Runtime packages declare offline and live catalog sources. Main supplies the workspace and
 eligible Skill sources, and publishes normalized snapshots. Passive readers use the snapshot.
 Explicit activation or refresh can connect a driver with a live catalog.
+The catalog's Skill marker selects a composer token with the native invocation as
+its prompt text. Skills enter the ordinary user-message and input recall path.
+A canonical command name takes precedence over an alias that shares its spelling.
 
 The Agent composer sends recognized slash commands through `ai.agent.session.run_slash_command`
 before ordinary conversation admission. The draft retains the command's identity when its
 catalog entry disappears. Main revalidates the current branch and catalog before accepting it.
 For slash-shaped text missing from the Composer cache, Main checks the current catalog.
-The Composer sends it as chat only when Main reports that the invocation is unrecognized.
+The Composer sends it as chat when Main reports that the invocation is unrecognized or
+that the active runtime's catalog marks the entry for ordinary message admission.
+A recognized `/plan` with free-form task text also enters ordinary message admission and keeps the original input.
+Bare `/plan` and declared control arguments such as Codex `/plan off` use command dispatch.
 Local results return as feedback. An accepted native submission can release the draft while
 the model continues to run. Native work with an assistant reply uses the receive-only
 runtime turn, while a confirmed context switch saves a boundary and its native binding together.

@@ -140,7 +140,7 @@ it('invokes a skill before opening the menu and refreshes the observed catalog w
     await sent
     complete('one')
     expect(await session.listCommands()).toContainEqual(
-      expect.objectContaining({ name: 'design', description, builtin: false })
+      expect.objectContaining({ name: 'design', description, builtin: false, skill: true })
     )
 
     peer.send({ method: 'skills/changed' })
