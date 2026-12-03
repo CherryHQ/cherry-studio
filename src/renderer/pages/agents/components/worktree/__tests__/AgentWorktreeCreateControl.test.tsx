@@ -13,7 +13,6 @@ const mocks = vi.hoisted(() => {
   let progressHandler: ((event: { operationId: string; stage: string; detail?: string }) => void) | undefined
   return {
     ipcRequest: vi.fn(),
-    dataApiPost: vi.fn(),
     invalidate: vi.fn(async () => {}),
     toastError: vi.fn(),
     toastInfo: vi.fn(),
@@ -29,10 +28,6 @@ vi.mock('@renderer/ipc', () => ({
   useIpcOn: (_event: string, handler: (payload: { operationId: string; stage: string }) => void) => {
     mocks.setProgressHandler(handler)
   }
-}))
-
-vi.mock('@renderer/data/DataApiService', () => ({
-  dataApiService: { post: mocks.dataApiPost }
 }))
 
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
@@ -93,6 +88,7 @@ describe('AgentWorktreeCreateControl', () => {
   })
 
   it('creates an isolated worktree session with custom branch, shows progress, and supports cancellation', async () => {
+    let resolveCreate!: (session: { id: string }) => void
     mocks.ipcRequest.mockImplementation(async (route: string) => {
       if (route === 'git.worktree.inspect_workspace') {
         return {
@@ -114,16 +110,13 @@ describe('AgentWorktreeCreateControl', () => {
       if (route === 'git.worktree.cancel_create') {
         return { cancelled: true }
       }
+      if (route === 'git.worktree.create_session') {
+        return new Promise((resolve) => {
+          resolveCreate = resolve
+        })
+      }
       return null
     })
-
-    let resolvePost!: (session: { id: string }) => void
-    mocks.dataApiPost.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolvePost = resolve
-        })
-    )
 
     const user = userEvent.setup()
     const { onWorktreeSessionCreated } = renderControl()
@@ -138,10 +131,10 @@ describe('AgentWorktreeCreateControl', () => {
 
     await user.click(screen.getByRole('button', { name: 'agent.worktree.create.submit' }))
 
-    await waitFor(() => expect(mocks.dataApiPost).toHaveBeenCalledTimes(1))
-    const postPayload = mocks.dataApiPost.mock.calls[0][1]
-    const operationId = postPayload.body.workspace.operationId
-    expect(postPayload.body).toMatchObject({
+    await waitFor(() => expect(mocks.ipcRequest).toHaveBeenCalledWith('git.worktree.create_session', expect.anything()))
+    const createInput = mocks.ipcRequest.mock.calls.find(([route]) => route === 'git.worktree.create_session')![1]
+    const operationId = createInput.workspace.operationId
+    expect(createInput).toMatchObject({
       agentId: 'agent-1',
       workspace: {
         type: 'worktree',
@@ -160,7 +153,7 @@ describe('AgentWorktreeCreateControl', () => {
     await waitFor(() => expect(mocks.ipcRequest).toHaveBeenCalledWith('git.worktree.cancel_create', { operationId }))
 
     const createdSession = { id: 'session-wt-new' }
-    resolvePost(createdSession)
+    resolveCreate(createdSession)
     await waitFor(() => expect(onWorktreeSessionCreated).toHaveBeenCalledWith(createdSession))
   })
 })

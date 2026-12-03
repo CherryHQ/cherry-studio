@@ -188,9 +188,11 @@ export function PermanentConversationDeleteDialog({
 }: PermanentConversationDeleteDialogProps) {
   const { t } = useTranslation()
   const worktreeCheckboxId = useId()
+  const branchCheckboxId = useId()
   const [inspectingWorktree, setInspectingWorktree] = useState(false)
   const [worktreeInspection, setWorktreeInspection] = useState<GitWorktreeRemovalInspection | null>(null)
   const [removeWorktree, setRemoveWorktree] = useState(false)
+  const [deleteBranch, setDeleteBranch] = useState(false)
 
   const shouldInspectWorktree = Boolean(
     open && target === 'session' && workspace?.type === 'worktree' && worktree && worktree.removedAt === null
@@ -201,6 +203,7 @@ export function PermanentConversationDeleteDialog({
       setInspectingWorktree(false)
       setWorktreeInspection(null)
       setRemoveWorktree(false)
+      setDeleteBranch(false)
       return
     }
 
@@ -212,11 +215,13 @@ export function PermanentConversationDeleteDialog({
         if (cancelled) return
         setWorktreeInspection(res)
         setRemoveWorktree(res.canRemoveWithoutForce && res.isPushedOrMerged)
+        setDeleteBranch(res.defaultDeleteBranch)
       })
       .catch(() => {
         if (cancelled) return
         setWorktreeInspection(null)
         setRemoveWorktree(false)
+        setDeleteBranch(false)
       })
       .finally(() => {
         if (!cancelled) setInspectingWorktree(false)
@@ -287,6 +292,20 @@ export function PermanentConversationDeleteDialog({
                       {t('agent.worktree.cleanup.unpushed_warning', { count: worktreeInspection.unpushedCount })}
                     </p>
                   )}
+                  {removeWorktree && worktreeInspection && (
+                    <div className="flex items-center gap-2 pl-6">
+                      <Checkbox
+                        id={branchCheckboxId}
+                        size="sm"
+                        checked={deleteBranch}
+                        disabled={pending}
+                        onCheckedChange={(checked) => setDeleteBranch(checked === true)}
+                      />
+                      <Label htmlFor={branchCheckboxId} className="cursor-pointer text-xs font-normal">
+                        {t('agent.worktree.cleanup.delete_branch', { branch: worktree.branch })}
+                      </Label>
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -299,7 +318,7 @@ export function PermanentConversationDeleteDialog({
       destructive
       cancelDisabled={pending}
       confirmLoading={pending}
-      confirmDisabled={pending}
+      confirmDisabled={pending || inspectingWorktree}
       onOpenChange={handleOpenChange}
       onConfirm={() =>
         runConfirm(() =>
@@ -308,7 +327,7 @@ export function PermanentConversationDeleteDialog({
               ? {
                   removeWorktree: true,
                   forceRemoveWorktree: worktreeInspection ? !worktreeInspection.canRemoveWithoutForce : false,
-                  deleteWorktreeBranch: worktreeInspection?.defaultDeleteBranch ?? false
+                  deleteWorktreeBranch: deleteBranch
                 }
               : undefined
           )

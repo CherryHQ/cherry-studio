@@ -24,6 +24,7 @@ import { useAgentSessionsSource } from '@renderer/hooks/resourceViewSources'
 import { useConversationNavigation } from '@renderer/hooks/useConversationNavigation'
 import { useCurrentDayStart } from '@renderer/hooks/useCurrentDayStart'
 import { useOptimisticResourceName } from '@renderer/hooks/useOptimisticResourceName'
+import { ipcApi } from '@renderer/ipc'
 import {
   restoreRecycleBinItem,
   restoreRecycleBinItems,
@@ -260,13 +261,21 @@ const AgentHistoryRecords = ({
           kind: 'conversation',
           target: 'session',
           workspace: current?.workspace,
+          worktree: current?.worktree,
           name: historySessionLabel(current?.name),
-          action: async () => {
+          action: async (options) => {
             if (pinIdBySessionIdRef.current.has(id)) {
               throw new Error(t('recycle_bin.delete.pinned'))
             }
             if (isAgentHistorySessionBusy(id) || streamStatusBySessionIdRef.current.get(id)?.isPending) {
               throw new Error(t('recycle_bin.delete.busy'))
+            }
+            if (options?.removeWorktree && current?.worktree && current.worktree.removedAt === null) {
+              await ipcApi.request('git.worktree.remove', {
+                workspaceId: current.workspaceId,
+                force: options.forceRemoveWorktree,
+                deleteBranch: options.deleteWorktreeBranch
+              })
             }
 
             // Hold missing-session recovery until this attempt settles. The by-id NOT_FOUND

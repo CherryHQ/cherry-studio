@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { dataApiService } from '@renderer/data/DataApiService'
 import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -90,17 +89,15 @@ export function useCreateWorktreeSession(): UseCreateWorktreeSessionResult {
       setCreating(true)
       setProgress({ operationId, stage: 'probing' })
       try {
-        const session = await dataApiService.post('/agent-sessions', {
-          body: {
-            agentId: input.agentId,
-            name: input.name ?? '',
-            workspace: {
-              type: AGENT_WORKSPACE_TYPE.WORKTREE,
-              parentWorkspaceId: input.parentWorkspaceId,
-              ...(input.branch?.trim() ? { branch: input.branch.trim() } : {}),
-              ...(input.baseRef?.trim() ? { baseRef: input.baseRef.trim() } : {}),
-              operationId
-            }
+        const session = await ipcApi.request('git.worktree.create_session', {
+          agentId: input.agentId,
+          name: input.name ?? '',
+          workspace: {
+            type: AGENT_WORKSPACE_TYPE.WORKTREE,
+            parentWorkspaceId: input.parentWorkspaceId,
+            ...(input.branch?.trim() ? { branch: input.branch.trim() } : {}),
+            ...(input.baseRef?.trim() ? { baseRef: input.baseRef.trim() } : {}),
+            operationId
           }
         })
         await invalidate(['/agent-sessions', '/agent-workspaces', `/agent-sessions/${session.id}`])

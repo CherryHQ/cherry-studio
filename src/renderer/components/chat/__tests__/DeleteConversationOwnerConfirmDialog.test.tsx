@@ -10,13 +10,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { PopupHost } from '@renderer/components/PopupHost'
 import i18n from '@renderer/i18n/resolver'
+import type * as RendererIpc from '@renderer/ipc'
 import { POPUP_EXIT_MS, popupService } from '@renderer/services/popup'
 import { formatErrorMessage } from '@renderer/utils/error'
 
-const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }))
+const { toastError, inspectRemoval } = vi.hoisted(() => ({ toastError: vi.fn(), inspectRemoval: vi.fn() }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 vi.mock('@renderer/services/popup', async (importOriginal) => await importOriginal())
+vi.mock('@renderer/ipc', async (importOriginal) => {
+  const original = await importOriginal<typeof RendererIpc>()
+  return { ...original, ipcApi: { ...original.ipcApi, request: inspectRemoval } }
+})
 vi.mock('@renderer/services/toast', () => ({
   toast: { error: toastError }
 }))
@@ -593,6 +598,59 @@ describe('permanent deletion confirmation', () => {
 
     expect(screen.queryByText(/working folder will also be deleted from disk/)).not.toBeInTheDocument()
     expect(screen.getByText(/\/Users\/jd\/project/)).toBeInTheDocument()
+  })
+
+  it('lets the user keep the worktree branch while still removing the isolated copy', async () => {
+    const user = userEvent.setup()
+    const onConfirm = vi.fn()
+    inspectRemoval.mockResolvedValue({
+      canRemoveWithoutForce: true,
+      isPushedOrMerged: true,
+      defaultDeleteBranch: true,
+      containedInManagedRoot: true,
+      activeSessionIds: [],
+      isClean: true,
+      dirtyCount: 0,
+      untrackedCount: 0,
+      unpushedCount: 0
+    })
+
+    render(
+      <PermanentConversationDeleteDialog
+        target="session"
+        workspace={{ type: 'worktree', path: '/data/Agents/worktrees/ws-1' }}
+        worktree={{
+          workspaceId: 'ws-1',
+          parentWorkspaceId: 'parent-1',
+          repoCommonDir: '/repos/app/.git',
+          branch: 'feature',
+          baseRef: 'main',
+          branchCreatedByCherry: true,
+          includeFiles: [],
+          removedAt: null,
+          createdAt: '2026-12-03T00:00:00.000Z',
+          updatedAt: '2026-12-03T00:00:00.000Z'
+        }}
+        name="Feature"
+        open
+        pending={false}
+        onOpenChange={() => {}}
+        onConfirm={onConfirm}
+      />
+    )
+
+    expect(await screen.findByRole('checkbox', { name: /Also remove isolated copy/ })).toBeChecked()
+    const branchCheckbox = await screen.findByRole('checkbox', { name: /Also delete local branch/ })
+    expect(branchCheckbox).toBeChecked()
+
+    await user.click(branchCheckbox)
+    await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
+
+    expect(onConfirm).toHaveBeenCalledWith({
+      removeWorktree: true,
+      forceRemoveWorktree: false,
+      deleteWorktreeBranch: false
+    })
   })
 
   it('does not delete a conversation until the permanent action is confirmed', async () => {

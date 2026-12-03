@@ -250,6 +250,12 @@ vi.mock('@renderer/components/chat/DeleteConversationOwnerConfirmDialog', () => 
   permanentDeletePopup: permanentDeletePopupMocks
 }))
 
+const ipcRequestMock = vi.hoisted(() => vi.fn())
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: { request: ipcRequestMock, on: vi.fn() },
+  useIpcOn: vi.fn()
+}))
+
 vi.mock('@renderer/services/copy', () => ({
   copyTopicAsMarkdown: vi.fn(),
   copyTopicAsPlainText: vi.fn()
@@ -1370,6 +1376,51 @@ describe('HistoryRecordsView agent mode', () => {
     expect(onActiveRecordChange).toHaveBeenCalledWith('session-beta')
     expect(recycleBinFeedbackMocks.showRecycleBinUndo).not.toHaveBeenCalled()
     expect(hookMocks.reload).not.toHaveBeenCalled()
+  })
+
+  it('removes the confirmed worktree copy before permanently deleting its session', async () => {
+    const user = userEvent.setup()
+    permanentDeletePopupMocks.show.mockImplementation(
+      async ({ action }: { action: (options?: Record<string, boolean>) => Promise<void> }) => {
+        await action({ removeWorktree: true, forceRemoveWorktree: true, deleteWorktreeBranch: true })
+        return true
+      }
+    )
+    setupAgentHistory({
+      sessions: [
+        createSession({
+          workspaceId: 'ws-wt',
+          workspace: { ...makeWorkspace('/data/Agents/worktrees/ws-wt'), type: 'worktree' },
+          worktree: {
+            workspaceId: 'ws-wt',
+            parentWorkspaceId: 'parent-1',
+            repoCommonDir: '/repos/app/.git',
+            branch: 'feature',
+            baseRef: 'main',
+            branchCreatedByCherry: true,
+            includeFiles: [],
+            removedAt: null,
+            createdAt: '2026-12-03T00:00:00.000Z',
+            updatedAt: '2026-12-03T00:00:00.000Z'
+          }
+        })
+      ]
+    })
+
+    await user.click(permanentDeleteButton('Alpha session'))
+    await act(async () => {
+      await flushCommandMenuAction()
+    })
+
+    expect(ipcRequestMock).toHaveBeenCalledWith('git.worktree.remove', {
+      workspaceId: 'ws-wt',
+      force: true,
+      deleteBranch: true
+    })
+    expect(hookMocks.deleteSessionWithOutcome).toHaveBeenCalledWith('session-alpha', {
+      permanent: true,
+      showFeedback: false
+    })
   })
 
   it('clears the active session after permanently deleting the last history session', async () => {
