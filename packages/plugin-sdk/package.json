@@ -21,14 +21,6 @@
       "types": "./src/server/agent/index.ts",
       "default": "./src/server/agent/index.ts"
     },
-    "./server/vcs": {
-      "types": "./src/server/vcs/index.ts",
-      "default": "./src/server/vcs/index.ts"
-    },
-    "./server/code-hosting": {
-      "types": "./src/server/codeHosting/index.ts",
-      "default": "./src/server/codeHosting/index.ts"
-    },
     "./ui": {
       "types": "./src/ui/index.ts",
       "default": "./src/ui/index.ts"

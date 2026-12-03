@@ -18,10 +18,9 @@ import {
   HookRegistry,
   type PluginCacheHandle,
   PluginRpcRouterRegistry,
+  type ProviderToken,
   type ServerPluginContext,
-  type ServerPluginModule,
-  type ServerProviderKind,
-  type ServerProviderMap
+  type ServerPluginModule
 } from '@cherrystudio/plugin-sdk/server'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -70,7 +69,7 @@ export class PluginRegistryService extends BaseService {
   private readonly plugins = new Map<string, PluginRecord>()
   private readonly hooks = new HookRegistry()
   private readonly rpcRouters = new PluginRpcRouterRegistry()
-  private readonly providers = new Map<ServerProviderKind, Map<string, { pluginId: string; provider: unknown }>>()
+  private readonly providers = new Map<string, Map<string, { pluginId: string; provider: unknown }>>()
   private readonly activeCalls = new Map<string, ActiveRpcCall>()
 
   protected async onReady(): Promise<void> {
@@ -163,15 +162,15 @@ export class PluginRegistryService extends BaseService {
     return [...this.plugins.values()].map((record) => this.toSummary(record))
   }
 
-  getProvider<K extends ServerProviderKind>(kind: K, id: string): ServerProviderMap[K] | undefined {
-    const bucket = this.providers.get(kind)
-    return bucket?.get(id)?.provider as ServerProviderMap[K] | undefined
+  getProvider<TProvider>(token: ProviderToken<TProvider>, id: string): TProvider | undefined {
+    const bucket = this.providers.get(token.id)
+    return bucket?.get(id)?.provider as TProvider | undefined
   }
 
-  listProviders<K extends ServerProviderKind>(kind: K): readonly ServerProviderMap[K][] {
-    const bucket = this.providers.get(kind)
+  getProviders<TProvider>(token: ProviderToken<TProvider>): readonly TProvider[] {
+    const bucket = this.providers.get(token.id)
     if (!bucket) return []
-    return [...bucket.values()].map((entry) => entry.provider as ServerProviderMap[K])
+    return [...bucket.values()].map((entry) => entry.provider as TProvider)
   }
 
   async invokeRpc(req: PluginRpcCallRequest): Promise<PluginRpcCallResponse> {
@@ -321,22 +320,27 @@ export class PluginRegistryService extends BaseService {
         const disposable = this.rpcRouters.register(pluginId, generation, router)
         return store.add(disposable)
       },
-      registerProvider: <K extends ServerProviderKind>(kind: K, provider: ServerProviderMap[K]): Disposable => {
+      registerProvider: <TProvider>(token: ProviderToken<TProvider>, provider: TProvider): Disposable => {
+        if (isStale()) return toDisposable(() => {})
         const providerId = (provider as { id?: string }).id ?? pluginId
-        const bucket = this.providers.get(kind) ?? new Map<string, { pluginId: string; provider: unknown }>()
+        const bucket = this.providers.get(token.id) ?? new Map<string, { pluginId: string; provider: unknown }>()
         if (bucket.has(providerId)) {
-          throw new PluginError(PluginErrorCode.CONFLICT, `Provider "${kind}:${providerId}" is already registered`)
+          throw new PluginError(PluginErrorCode.CONFLICT, `Provider "${token.id}:${providerId}" is already registered`)
         }
         bucket.set(providerId, { pluginId, provider })
-        this.providers.set(kind, bucket)
+        this.providers.set(token.id, bucket)
         return store.add(
           toDisposable(() => {
-            const current = this.providers.get(kind)
+            const current = this.providers.get(token.id)
             if (current?.get(providerId)?.provider === provider) {
               current.delete(providerId)
             }
           })
         )
+      },
+      getProviders: <TProvider>(token: ProviderToken<TProvider>): readonly TProvider[] => {
+        if (isStale()) return []
+        return this.getProviders(token)
       },
       onDispose: (cleanup) => {
         record.asyncCleanups.push(cleanup)
