@@ -49,6 +49,32 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships Phase Router as a keyed aggregator with chat completions and Anthropic Messages endpoints', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('phase-router')
+
+    expect(provider).toMatchObject({
+      name: 'Phase Router',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://router.phase.xyz/v1',
+          modelsApiUrls: { default: 'https://router.phase.xyz/v1/models' }
+        },
+        'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: 'https://router.phase.xyz/v1' }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://router.phase.xyz/dashboard',
+          docs: 'https://router.phase.xyz/docs?utm_source=cherry-studio&utm_medium=catalog&utm_campaign=distribution',
+          models: 'https://router.phase.xyz/models',
+          official: 'https://router.phase.xyz/?utm_source=cherry-studio&utm_medium=catalog&utm_campaign=distribution'
+        }
+      }
+    })
+  })
+
   it('ships Rapid-MLX as a keyless local provider with all three chat protocols', () => {
     const provider = createRegistry(bundledCatalog).findProvider('rapid-mlx')
 
