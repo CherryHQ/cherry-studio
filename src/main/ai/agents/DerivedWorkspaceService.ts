@@ -48,6 +48,7 @@ export interface DerivedWorkspaceReleaseInspection {
 
 export interface CreateDerivedSessionInput {
   readonly operationId: string
+  readonly sessionId?: string
   readonly agentId: string
   readonly name: string
   readonly model?: UniqueModelId | null
@@ -89,6 +90,14 @@ export class DerivedWorkspaceService {
     return entries
       .filter((_, index) => applicable[index])
       .map(({ pluginId, provider }) => ({ pluginId, provisionerId: provider.id, labelKey: provider.labelKey }))
+  }
+
+  listByParent(parentWorkspaceId: string): { parentPath: string; workspaces: AgentWorkspaceEntity[] } {
+    const parent = agentWorkspaceService.getById(parentWorkspaceId)
+    return {
+      parentPath: parent.path,
+      workspaces: agentWorkspaceService.listDerivedByParent(parentWorkspaceId)
+    }
   }
 
   /** Concurrent calls with the same `operationId` share one provisioning run. */
@@ -219,6 +228,7 @@ export class DerivedWorkspaceService {
 
   private async runCreateSession(input: CreateDerivedSessionInput, signal: AbortSignal): Promise<AgentSessionEntity> {
     const parent = agentWorkspaceService.getById(input.parentWorkspaceId)
+    if (input.sessionId) agentSessionService.assertEmptySession(input.sessionId)
     const resolved = this.findProvisioner(input.pluginId, input.provisionerId)
     if (!resolved) {
       throw new IpcError(
@@ -259,7 +269,7 @@ export class DerivedWorkspaceService {
       throw new IpcError(DerivedWorkspaceErrorCode.CANCELLED, 'Derived workspace creation was cancelled')
     }
 
-    const sessionId = uuidv4()
+    const targetSessionId = input.sessionId ?? uuidv4()
     try {
       const state = await validate(provisioner.stateSchema, provisioned.state)
       if (!state.ok) throw new Error(`Provisioner returned invalid state: ${state.message}`)
@@ -279,15 +289,22 @@ export class DerivedWorkspaceService {
           path: provisioned.path,
           name: provisioned.name
         })
-        agentSessionService.createTx(tx, sessionId, {
-          agentId: input.agentId,
-          name: input.name,
-          ...(input.model !== undefined ? { model: input.model } : {}),
-          workspace: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: workspace.id }
-        })
+        if (input.sessionId) {
+          agentSessionService.setWorkspaceTx(tx, input.sessionId, {
+            type: AGENT_WORKSPACE_TYPE.USER,
+            workspaceId: workspace.id
+          })
+        } else {
+          agentSessionService.createTx(tx, targetSessionId, {
+            agentId: input.agentId,
+            name: input.name,
+            ...(input.model !== undefined ? { model: input.model } : {}),
+            workspace: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: workspace.id }
+          })
+        }
         pluginStorageService.applyEntityWriteIntentsTx(
           tx,
-          { 'created-session': sessionId, 'created-workspace': workspace.id },
+          { 'created-session': targetSessionId, 'created-workspace': workspace.id },
           intents
         )
       })
@@ -295,8 +312,12 @@ export class DerivedWorkspaceService {
       await rollback()
       throw error
     }
-    agentSessionService.notifyReadModelChange([sessionId], 'membership')
-    return agentSessionService.getById(sessionId)
+    if (input.sessionId) {
+      agentSessionService.notifyWorkspaceUpdated(targetSessionId)
+    } else {
+      agentSessionService.notifyReadModelChange([targetSessionId], 'membership')
+    }
+    return agentSessionService.getById(targetSessionId)
   }
 
   private findProvisioner(pluginId: string, provisionerId: string): ResolvedProvisioner | undefined {

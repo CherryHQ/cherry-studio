@@ -253,6 +253,8 @@ export const agentHandlers: IpcHandlersFor<typeof agentRequestSchemas> = {
   'agent.system_prompt.resolve_instructions': (draft) => resolveAgentPromptInstructions(draft),
   'agent.workspace.derived.list_provisioners': ({ parentWorkspaceId }) =>
     derivedWorkspaceService.listProvisioners(parentWorkspaceId),
+  'agent.workspace.derived.list_by_parent': async ({ parentWorkspaceId }) =>
+    derivedWorkspaceService.listByParent(parentWorkspaceId),
   'agent.workspace.derived.create_session': (input) => derivedWorkspaceService.createSession(input),
   'agent.workspace.derived.cancel': async ({ operationId }) => ({
     cancelled: derivedWorkspaceService.cancel(operationId)

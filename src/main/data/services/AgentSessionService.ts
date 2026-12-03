@@ -237,6 +237,11 @@ export class AgentSessionService {
     this.sessionUpdated.fire({ sessionId })
   }
 
+  notifyWorkspaceUpdated(sessionId: string): void {
+    this.notifyReadModelChange([sessionId], 'membership')
+    this.sessionUpdated.fire({ sessionId })
+  }
+
   notifyReadModelChange(
     sessionIds: readonly string[],
     kind: 'membership' | 'projection',
@@ -1216,6 +1221,12 @@ export class AgentSessionService {
    * permanent. Lives on `PUT /agent-sessions/:id/workspace` rather than the
    * generic PATCH because it creates/deletes the backing system workspace row.
    */
+  assertEmptySession(id: string): void {
+    const db = application.get('DbService').getDb()
+    this.getJoinedSessionRowTx(db, id)
+    this.assertSessionHasNoMessagesTx(db, id)
+  }
+
   setWorkspace(id: string, source: AgentSessionWorkspaceSource): AgentSessionEntity {
     withSqliteErrors(
       () => application.get('DbService').withWriteTx((tx) => this.setWorkspaceTx(tx, id, source)),
@@ -1235,7 +1246,7 @@ export class AgentSessionService {
     this.assertSessionHasNoMessagesTx(tx, id)
 
     if (source.type === AGENT_WORKSPACE_TYPE.USER) {
-      const workspace = agentWorkspaceService.getRowByIdTx(tx, source.workspaceId)
+      const workspace = agentWorkspaceService.getSessionTargetTx(tx, source.workspaceId, 'set session workspace')
       if (workspace.id === current.session.workspaceId) return
       // Repoint first, then drop the old system workspace so the session FK never dangles.
       tx.update(sessionsTable).set({ workspaceId: workspace.id }).where(eq(sessionsTable.id, id)).run()

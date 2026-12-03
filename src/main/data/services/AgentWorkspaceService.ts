@@ -372,6 +372,25 @@ export class AgentWorkspaceService {
       .map((row) => ({ id: row.id, trashed: row.deletedAt !== null }))
   }
 
+  /** Unreleased derived workspaces created from `parentWorkspaceId`, most recently updated first. */
+  listDerivedByParent(parentWorkspaceId: string): AgentWorkspaceEntity[] {
+    const db = application.get('DbService').getDb()
+    this.getRowByIdTx(db, parentWorkspaceId)
+    return db
+      .select()
+      .from(agentWorkspaceTable)
+      .where(
+        and(
+          eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.DERIVED),
+          eq(agentWorkspaceTable.parentId, parentWorkspaceId),
+          isNull(agentWorkspaceTable.releasedAt)
+        )
+      )
+      .orderBy(desc(agentWorkspaceTable.updatedAt), desc(agentWorkspaceTable.createdAt), asc(agentWorkspaceTable.id))
+      .all()
+      .map(rowToAgentWorkspace)
+  }
+
   /** Unreleased derived workspaces that no session (trashed or not) is bound to. */
   listUnreferencedDerived(): AgentWorkspaceEntity[] {
     const db = application.get('DbService').getDb()

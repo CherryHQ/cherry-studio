@@ -8,8 +8,10 @@ import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
 import { type AgentWorkspaceProvisioner, agentWorkspaceProvisionerToken } from '@cherrystudio/plugin-sdk/server/agent'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { pluginEntityStateTable } from '@data/db/schemas/pluginStorage'
+import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
@@ -282,5 +284,76 @@ describe('DerivedWorkspaceService', () => {
 
     expect(await service.inspectRelease(session.workspaceId)).toMatchObject({ inUse: true })
     expect(await service.inspectRelease(session.workspaceId, session.id)).toMatchObject({ inUse: false })
+  })
+
+  it('lists only unreleased derived workspaces belonging to the requested parent', async () => {
+    const otherParentId = dbh.db.transaction(
+      (tx) => agentWorkspaceService.findOrCreateByPathTx(tx, '/tmp/other-parent').id
+    )
+    const active = await create({ operationId: 'op-a', options: { label: 'alpha' } })
+    const released = await create({ operationId: 'op-b', options: { label: 'beta' } })
+    await create({ operationId: 'op-other', parentWorkspaceId: otherParentId, options: { label: 'gamma' } })
+
+    dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, released.id)).run()
+    await service.release(released.workspaceId, { keepFiles: true, force: false, options: {} })
+
+    const result = service.listByParent(parentId)
+    expect(result.parentPath).toBe('/tmp/derived-parent')
+    expect(result.workspaces.map((ws) => ws.id)).toEqual([active.workspaceId])
+  })
+
+  it('rebinds an existing empty session in-place without creating a second session', async () => {
+    const empty = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'Empty',
+      workspace: { type: 'user', workspaceId: parentId }
+    })
+
+    const rebound = await create({ sessionId: empty.id, options: { label: 'inline' } })
+
+    expect(rebound.id).toBe(empty.id)
+    expect(rebound.workspace.type).toBe('derived')
+    expect(rebound.workspace.path).toBe('/tmp/derived-parent-inline')
+    expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(1)
+    expect(pluginStorageService.getEntity('fixture.copy', 'session', empty.id, 'binding', 'branch')?.value).toBe(
+      'inline'
+    )
+  })
+
+  it('rolls back and rejects when a target session receives a message before commit', async () => {
+    const target = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'Race',
+      workspace: { type: 'user', workspaceId: parentId }
+    })
+    vi.mocked(provisioner.provision).mockImplementationOnce(async ({ parentPath }) => {
+      dbh.db.transaction((tx) => {
+        const rootId = ensureAgentSessionRootTx(tx, target.id)
+        tx.insert(agentSessionMessageTable)
+          .values({ id: 'msg-1', sessionId: target.id, role: 'user', parentId: rootId, status: 'success', data: {} })
+          .run()
+      })
+      return { path: `${parentPath}-race`, name: 'race', state: { source: parentPath } }
+    })
+
+    await expect(create({ sessionId: target.id, options: { label: 'race' } })).rejects.toThrow()
+    expect(provisioner.rollback).toHaveBeenCalled()
+    expect(derivedRows()).toEqual([])
+  })
+
+  it('allows switching an empty session to an unreleased derived workspace and back to its parent', async () => {
+    const initial = await create({ options: { label: 'reusable' } })
+    const empty = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'Switchable',
+      workspace: { type: 'user', workspaceId: parentId }
+    })
+
+    const switched = agentSessionService.setWorkspace(empty.id, { type: 'user', workspaceId: initial.workspaceId })
+    expect(switched.workspaceId).toBe(initial.workspaceId)
+
+    const back = agentSessionService.setWorkspace(empty.id, { type: 'user', workspaceId: parentId })
+    expect(back.workspaceId).toBe(parentId)
+    expect(derivedRows()[0].releasedAt).toBeNull()
   })
 })

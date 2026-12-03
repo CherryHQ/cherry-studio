@@ -3,6 +3,7 @@ import * as z from 'zod'
 import { AGENT_MEMORY_MAX_WRITE_CHARS } from '@shared/ai/agentMemory'
 import { AgentTypeSchema } from '@shared/data/api/schemas/agents'
 import { AgentSessionEntitySchema, SessionNameEntitySchema } from '@shared/data/api/schemas/agentSessions'
+import { AgentWorkspaceEntitySchema } from '@shared/data/api/schemas/agentWorkspaces'
 import { UniqueModelIdSchema } from '@shared/data/types/model'
 
 import { defineRoute } from '../define'
@@ -142,10 +143,16 @@ export const agentRequestSchemas = {
     input: z.strictObject({ parentWorkspaceId: IdSchema }),
     output: z.array(z.object({ pluginId: z.string(), provisionerId: z.string(), labelKey: z.string() }))
   }),
-  /** Provision a derived workspace and create a session in it; `operationId` keys progress events and `cancel`. */
+  /** Unreleased derived workspaces created under this parent user workspace. */
+  'agent.workspace.derived.list_by_parent': defineRoute({
+    input: z.strictObject({ parentWorkspaceId: IdSchema }),
+    output: z.object({ parentPath: z.string(), workspaces: z.array(AgentWorkspaceEntitySchema) })
+  }),
+  /** Provision a derived workspace and create (or rebind an empty) session in it; `operationId` keys progress events and `cancel`. */
   'agent.workspace.derived.create_session': defineRoute({
     input: z.strictObject({
       operationId: IdSchema,
+      sessionId: IdSchema.optional(),
       agentId: IdSchema,
       name: SessionNameEntitySchema,
       model: UniqueModelIdSchema.nullable().optional(),
