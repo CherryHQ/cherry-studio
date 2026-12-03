@@ -1,21 +1,11 @@
-import { Check, ChevronDown, Layers, ListTodo, MessageSquare, Trash2, type LucideIcon } from 'lucide-react'
+import { Check, Trash2 } from 'lucide-react'
 import type { FC } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  Button,
-  ConfirmDialog,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-  SelectDropdown
-} from '@cherrystudio/ui'
+import { Button, ConfirmDialog, SelectDropdown, ToggleGroup, ToggleGroupItem } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-import { SIDEBAR_ICON_COMPONENTS } from '@renderer/components/app/sidebarIcons'
 import {
   SettingGroup,
   SettingRow,
@@ -47,14 +37,14 @@ const logger = loggerService.withContext('ArchiveSettings')
 
 type ArchiveCategory = 'all' | 'topics' | 'agents' | 'sessions' | 'assistants' | 'paintings' | 'files'
 
-const CATEGORIES: { id: ArchiveCategory; labelKey: string; icon: LucideIcon }[] = [
-  { id: 'all', labelKey: 'common.all', icon: Layers },
-  { id: 'assistants', labelKey: 'settings.data.trash.domain.assistants', icon: SIDEBAR_ICON_COMPONENTS.assistants },
-  { id: 'agents', labelKey: 'settings.data.trash.domain.agents', icon: SIDEBAR_ICON_COMPONENTS.agents },
-  { id: 'topics', labelKey: 'settings.data.trash.domain.topics', icon: MessageSquare },
-  { id: 'sessions', labelKey: 'settings.data.trash.domain.sessions', icon: ListTodo },
-  { id: 'paintings', labelKey: 'settings.data.trash.domain.paintings', icon: SIDEBAR_ICON_COMPONENTS.paintings },
-  { id: 'files', labelKey: 'settings.data.trash.domain.files', icon: SIDEBAR_ICON_COMPONENTS.files }
+const CATEGORIES: { id: ArchiveCategory; labelKey: string }[] = [
+  { id: 'all', labelKey: 'common.all' },
+  { id: 'assistants', labelKey: 'settings.data.trash.domain.assistants' },
+  { id: 'agents', labelKey: 'settings.data.trash.domain.agents' },
+  { id: 'topics', labelKey: 'settings.data.trash.domain.topics' },
+  { id: 'sessions', labelKey: 'settings.data.trash.domain.sessions' },
+  { id: 'paintings', labelKey: 'settings.data.trash.domain.paintings' },
+  { id: 'files', labelKey: 'settings.data.trash.domain.files' }
 ]
 
 const DELETE_SCOPE_KEYS: Record<ArchiveDomain, string> = {
@@ -154,7 +144,6 @@ const ArchiveSettings: FC = () => {
   const [canBatchManage, setCanBatchManage] = useState(false)
   const ActiveSection = SECTION_BY_CATEGORY[category]
   const activeCategoryItem = CATEGORIES.find((item) => item.id === category) ?? CATEGORIES[0]
-  const ActiveCategoryIcon = activeCategoryItem.icon
 
   const [pendingDelete, setPendingDelete] = useState<PendingPermanentDelete | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -400,38 +389,26 @@ const ArchiveSettings: FC = () => {
         </SettingRow>
       </SettingGroup>
       <SettingGroup>
-        <div className="flex min-h-10 items-center justify-between gap-3 border-b border-border pb-3">
+        <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3">
           {!isBatchMode && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-label={t('settings.data.trash.filter.label')}
-                  className="gap-2 font-normal">
-                  <ActiveCategoryIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                  <span>{t(activeCategoryItem.labelKey)}</span>
-                  <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="min-w-44">
-                <DropdownMenuRadioGroup
-                  value={category}
-                  onValueChange={(value) => {
-                    closePendingDelete()
-                    setCanBatchManage(false)
-                    setCategory(value as ArchiveCategory)
-                  }}>
-                  {CATEGORIES.map(({ id, labelKey, icon: Icon }) => (
-                    <DropdownMenuRadioItem key={id} value={id}>
-                      <Icon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                      <span>{t(labelKey)}</span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <ToggleGroup
+              type="single"
+              variant="pills"
+              size="sm"
+              aria-label={t('settings.data.trash.filter.label')}
+              value={category}
+              onValueChange={(value) => {
+                if (!value) return
+                closePendingDelete()
+                setCanBatchManage(false)
+                setCategory(value as ArchiveCategory)
+              }}>
+              {CATEGORIES.map(({ id, labelKey }) => (
+                <ToggleGroupItem key={id} value={id}>
+                  {t(labelKey)}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
           )}
           <div ref={setBatchToolbarContainer} className={isBatchMode ? 'min-w-0 flex-1' : 'hidden'} />
           <Button

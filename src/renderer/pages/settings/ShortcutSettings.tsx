@@ -681,6 +681,7 @@ const ShortcutSettings: FC = () => {
           type="single"
           variant="pills"
           size="sm"
+          className="px-4"
           value={activeGroup}
           onValueChange={(value) => {
             if (!value) return

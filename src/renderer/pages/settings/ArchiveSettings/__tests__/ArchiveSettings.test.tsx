@@ -179,9 +179,7 @@ function mockReferenceReads({
 }
 
 async function chooseCategory(user: ReturnType<typeof userEvent.setup>, next: string) {
-  const filterLabel = i18n.language === 'zh-CN' ? '按类型筛选' : 'Filter by type'
-  await user.click(screen.getByRole('button', { name: filterLabel }))
-  await user.click(await screen.findByRole('menuitemradio', { name: next }))
+  await user.click(screen.getByRole('radio', { name: next }))
 }
 
 async function openFileDelete(user: ReturnType<typeof userEvent.setup>) {
@@ -209,14 +207,14 @@ describe('ArchiveSettings', () => {
   it('defaults to All and returns to the combined list after filtering', async () => {
     const user = userEvent.setup()
     render(<ArchiveSettings />)
-    expect(screen.getByRole('button', { name: 'Filter by type' })).toHaveTextContent('All')
+    expect(screen.getByRole('radio', { name: 'All' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByText('Deleted topic')).toBeVisible()
     expect(screen.getByText('Deleted session')).toBeVisible()
     await chooseCategory(user, 'Topics')
-    expect(screen.getByRole('button', { name: 'Filter by type' })).toHaveTextContent('Topics')
+    expect(screen.getByRole('radio', { name: 'Topics' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.queryByText('Deleted session')).not.toBeInTheDocument()
     await chooseCategory(user, 'All')
-    expect(screen.getByRole('button', { name: 'Filter by type' })).toHaveTextContent('All')
+    expect(screen.getByRole('radio', { name: 'All' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByText('Deleted topic')).toBeVisible()
     expect(screen.getByText('Deleted session')).toBeVisible()
   })
@@ -243,23 +241,20 @@ describe('ArchiveSettings', () => {
     await i18n.changeLanguage('zh-CN')
     render(<ArchiveSettings />)
 
-    const filterTrigger = screen.getByRole('button', { name: '按类型筛选' })
-    await user.click(filterTrigger)
-    const menu = await screen.findByRole('menu')
+    const filterGroup = screen.getByRole('radiogroup', { name: '按类型筛选' })
     for (const name of ['全部', '助手', '智能体', '话题', '任务', '绘图', '文件']) {
-      expect(within(menu).getByRole('menuitemradio', { name })).toBeVisible()
+      expect(within(filterGroup).getByRole('radio', { name })).toBeVisible()
     }
-    await user.click(within(menu).getByRole('menuitemradio', { name: '话题' }))
+    await user.click(within(filterGroup).getByRole('radio', { name: '话题' }))
     expect(screen.getByRole('region', { name: '话题' })).toHaveTextContent('Deleted topic')
 
     await chooseCategory(user, '任务')
     expect(screen.getByRole('region', { name: '任务' })).toHaveTextContent('Deleted session')
     expect(screen.queryByText('Deleted topic')).not.toBeInTheDocument()
 
-    filterTrigger.focus()
-    await user.keyboard('{Enter}')
-    await screen.findByRole('menuitemradio', { name: '任务', checked: true })
-    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{Enter}')
+    const tasksPill = within(filterGroup).getByRole('radio', { name: '任务' })
+    expect(tasksPill).toHaveAttribute('aria-checked', 'true')
+    await user.keyboard('{ArrowLeft}{Enter}')
     expect(screen.getByRole('region', { name: '话题' })).toHaveTextContent('Deleted topic')
     expect(screen.queryByText('Deleted session')).not.toBeInTheDocument()
   })
@@ -379,11 +374,11 @@ describe('ArchiveSettings permanent-delete confirmation', () => {
     expect(screen.getByRole('button', { name: 'Delete Permanently 1' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Clear selection' })).toBeEnabled()
 
-    expect(screen.queryByRole('button', { name: 'Filter by type' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'Filter by type' })).not.toBeInTheDocument()
     const region = screen.getByRole('region', { name: 'Topics' })
     expect(region).not.toContainElement(screen.getByRole('button', { name: 'Restore 1' }))
     await user.click(screen.getByRole('button', { name: 'Done' }))
-    expect(screen.getByRole('button', { name: 'Filter by type' })).toHaveTextContent('Topics')
+    expect(screen.getByRole('radio', { name: 'Topics' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.queryByRole('button', { name: 'Restore 1' })).not.toBeInTheDocument()
     await chooseCategory(user, 'Tasks')
     await user.click(screen.getByRole('button', { name: 'Batch manage' }))
