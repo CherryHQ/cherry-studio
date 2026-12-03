@@ -1,0 +1,13 @@
+{
+  "worktree.label": "Worktree tách biệt",
+  "worktree.options.base_ref": "Cơ sở",
+  "worktree.options.base_ref_placeholder": "Để trống để bắt đầu từ nhánh hiện tại",
+  "worktree.options.branch": "Nhánh",
+  "worktree.options.branch_placeholder": "Để trống để tạo nhánh cherry/… mới",
+  "worktree.options.cancel": "Hủy",
+  "worktree.options.create": "Tạo",
+  "worktree.progress.creating": "Đang tạo worktree…",
+  "worktree.release.delete_branch": "Xóa cả nhánh",
+  "worktree.risk.uncommitted": "{{count}} tệp chưa commit hoặc chưa theo dõi",
+  "worktree.risk.unpushed": "{{count}} commit chưa push hoặc chưa merge"
+}

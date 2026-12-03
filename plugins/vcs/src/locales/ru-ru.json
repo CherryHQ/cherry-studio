@@ -1,0 +1,13 @@
+{
+  "worktree.label": "Изолированный worktree",
+  "worktree.options.base_ref": "Основа",
+  "worktree.options.base_ref_placeholder": "Оставьте пустым, чтобы начать с текущей ветки",
+  "worktree.options.branch": "Ветка",
+  "worktree.options.branch_placeholder": "Оставьте пустым для новой ветки cherry/…",
+  "worktree.options.cancel": "Отмена",
+  "worktree.options.create": "Создать",
+  "worktree.progress.creating": "Создание worktree…",
+  "worktree.release.delete_branch": "Также удалить ветку",
+  "worktree.risk.uncommitted": "Незафиксированных или неотслеживаемых файлов: {{count}}",
+  "worktree.risk.unpushed": "Неотправленных или неслитых коммитов: {{count}}"
+}

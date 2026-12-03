@@ -1,0 +1,13 @@
+{
+  "worktree.label": "Worktree izolat",
+  "worktree.options.base_ref": "Bază",
+  "worktree.options.base_ref_placeholder": "Lăsați gol pentru a porni de la ramura curentă",
+  "worktree.options.branch": "Ramură",
+  "worktree.options.branch_placeholder": "Lăsați gol pentru o ramură nouă cherry/…",
+  "worktree.options.cancel": "Anulează",
+  "worktree.options.create": "Creează",
+  "worktree.progress.creating": "Se creează worktree…",
+  "worktree.release.delete_branch": "Șterge și ramura",
+  "worktree.risk.uncommitted": "{{count}} fișiere necomise sau neurmărite",
+  "worktree.risk.unpushed": "{{count}} commituri netrimise sau neîmbinate"
+}

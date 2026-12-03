@@ -1,0 +1,13 @@
+{
+  "worktree.label": "Απομονωμένο worktree",
+  "worktree.options.base_ref": "Βάση",
+  "worktree.options.base_ref_placeholder": "Αφήστε κενό για έναρξη από τον τρέχοντα κλάδο",
+  "worktree.options.branch": "Κλάδος",
+  "worktree.options.branch_placeholder": "Αφήστε κενό για νέο κλάδο cherry/…",
+  "worktree.options.cancel": "Ακύρωση",
+  "worktree.options.create": "Δημιουργία",
+  "worktree.progress.creating": "Δημιουργία worktree…",
+  "worktree.release.delete_branch": "Διαγραφή και του κλάδου",
+  "worktree.risk.uncommitted": "{{count}} αρχεία χωρίς commit ή χωρίς παρακολούθηση",
+  "worktree.risk.unpushed": "{{count}} commits που δεν έχουν σπρωχτεί ή συγχωνευτεί"
+}

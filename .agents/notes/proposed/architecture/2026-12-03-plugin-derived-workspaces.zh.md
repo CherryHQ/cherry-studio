@@ -70,7 +70,9 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
 
 ### 5. 对 Git 与 GitHub 插件的影响
 
-`plugins/vcs` 注册一个 `worktree` provisioner，而不是在 `session.create.before` 中创建 worktree，也不再为这一选择贡献 `agent.session.createOptions`。它的 `release` 实现现有 **Remove Worktree** 的安全规则（工作区有改动和 `ahead > 0` 作为风险，确认后才使用 `--force`），并通过 `entityWrites` 写入 Session 的 `worktree` 绑定。非 worktree 的 Git Session 仍照旧通过 `ctx.storage.entity` 写入绑定。
+`plugins/vcs` 注册一个 `worktree` provisioner，而不是在 `session.create.before` 中创建 worktree，也不再为这一选择贡献 `agent.session.createOptions`。它的 `release` 实现现有 **Remove Worktree** 的安全规则（工作区有改动和 `ahead > 0` 作为风险，确认后才使用 `--force`）。它的状态（仓库、分支、基准引用）就是以插件 id 存放在派生工作区上的 provisioner 状态，因此 worktree 不需要单独的 Session 绑定。
+
+Worktree 位于 `ctx.paths.data/worktrees` 下，Git 使用 `ctx.system.shellEnv()` 提供的环境和 `ctx.system.findExecutable('git')` 找到的可执行文件运行，因此从图形界面启动时也能拿到用户登录 shell 的 `PATH`。这是 `ServerPluginContext` 上首批文件系统与系统能力；持久化 Spec 将它们推迟到真正的使用方出现，而这个 provisioner 就是那个使用方。非 worktree 的 Git Session 仍照旧通过 `ctx.storage.entity` 写入绑定。
 
 ## Alternatives considered
 

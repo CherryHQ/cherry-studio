@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-03-plugin-derived-workspaces.md
-2026-12-03-plugin-derived-workspaces.md: 227d6cc28719e06ae0d4f1e0dd3c7a4aa5a4c51e
-2026-12-03-plugin-derived-workspaces.zh.md: 8e748a07631bdb2373074179225ee2f52dc34333
+2026-12-03-plugin-derived-workspaces.md: 02d6fb2366c38dadb009031d65602eb259719794
+2026-12-03-plugin-derived-workspaces.zh.md: bd32e7601c75a78c2958cfbc9901870238e45f45

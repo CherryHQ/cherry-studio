@@ -1,0 +1,13 @@
+{
+  "worktree.label": "分離された worktree",
+  "worktree.options.base_ref": "ベース",
+  "worktree.options.base_ref_placeholder": "空欄の場合は現在のブランチから開始",
+  "worktree.options.branch": "ブランチ",
+  "worktree.options.branch_placeholder": "空欄の場合は新しい cherry/… ブランチを作成",
+  "worktree.options.cancel": "キャンセル",
+  "worktree.options.create": "作成",
+  "worktree.progress.creating": "worktree を作成中…",
+  "worktree.release.delete_branch": "ブランチも削除する",
+  "worktree.risk.uncommitted": "{{count}} 個の未コミットまたは未追跡のファイル",
+  "worktree.risk.unpushed": "{{count}} 個のプッシュまたはマージされていないコミット"
+}

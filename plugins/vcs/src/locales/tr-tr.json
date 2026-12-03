@@ -1,0 +1,13 @@
+{
+  "worktree.label": "Yalıtılmış worktree",
+  "worktree.options.base_ref": "Temel",
+  "worktree.options.base_ref_placeholder": "Geçerli daldan başlamak için boş bırakın",
+  "worktree.options.branch": "Dal",
+  "worktree.options.branch_placeholder": "Yeni bir cherry/… dalı için boş bırakın",
+  "worktree.options.cancel": "İptal",
+  "worktree.options.create": "Oluştur",
+  "worktree.progress.creating": "Worktree oluşturuluyor…",
+  "worktree.release.delete_branch": "Dalı da sil",
+  "worktree.risk.uncommitted": "{{count}} commit edilmemiş veya izlenmeyen dosya",
+  "worktree.risk.unpushed": "{{count}} push edilmemiş veya birleştirilmemiş commit"
+}

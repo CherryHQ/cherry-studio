@@ -1,0 +1,13 @@
+{
+  "worktree.label": "Worktree isolé",
+  "worktree.options.base_ref": "Base",
+  "worktree.options.base_ref_placeholder": "Laisser vide pour partir de la branche actuelle",
+  "worktree.options.branch": "Branche",
+  "worktree.options.branch_placeholder": "Laisser vide pour une nouvelle branche cherry/…",
+  "worktree.options.cancel": "Annuler",
+  "worktree.options.create": "Créer",
+  "worktree.progress.creating": "Création du worktree…",
+  "worktree.release.delete_branch": "Supprimer aussi la branche",
+  "worktree.risk.uncommitted": "{{count}} fichiers non commités ou non suivis",
+  "worktree.risk.unpushed": "{{count}} commits non poussés ou non fusionnés"
+}

@@ -1,0 +1,13 @@
+{
+  "worktree.label": "Isolated worktree",
+  "worktree.options.base_ref": "Base",
+  "worktree.options.base_ref_placeholder": "Leave empty to start from the current branch",
+  "worktree.options.branch": "Branch",
+  "worktree.options.branch_placeholder": "Leave empty for a new cherry/… branch",
+  "worktree.options.cancel": "Cancel",
+  "worktree.options.create": "Create",
+  "worktree.progress.creating": "Creating worktree…",
+  "worktree.release.delete_branch": "Also delete the branch",
+  "worktree.risk.uncommitted": "{{count}} uncommitted or untracked files",
+  "worktree.risk.unpushed": "{{count}} commits not pushed or merged"
+}

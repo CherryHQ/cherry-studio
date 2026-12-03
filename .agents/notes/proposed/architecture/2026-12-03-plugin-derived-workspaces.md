@@ -70,7 +70,9 @@ This satisfies the persistence Spec's same-transaction rule without a `session.c
 
 ### 5. Effect on the Git and GitHub plugins
 
-`plugins/vcs` registers a `worktree` provisioner instead of creating worktrees in `session.create.before` or contributing `agent.session.createOptions` for that choice. Its `release` implements the existing **Remove Worktree** safety rules (dirty tree and `ahead > 0` become risks, `--force` only after confirmation), and it writes the session `worktree` binding through `entityWrites`. Non-worktree Git Sessions keep writing their binding through `ctx.storage.entity` as before.
+`plugins/vcs` registers a `worktree` provisioner instead of creating worktrees in `session.create.before` or contributing `agent.session.createOptions` for that choice. Its `release` implements the existing **Remove Worktree** safety rules (dirty tree and `ahead > 0` become risks, `--force` only after confirmation). Its state (repository, branch, base ref) is the provisioner state stored on the derived workspace under the plugin's id, so the worktree needs no separate Session binding.
+
+Worktrees live under `ctx.paths.data/worktrees`, and Git runs with the environment from `ctx.system.shellEnv()` and the executable from `ctx.system.findExecutable('git')`, so a GUI launch sees the user's login-shell `PATH`. These are the first filesystem and system capabilities on `ServerPluginContext`; the persistence Spec defers them until a real consumer lands, and this provisioner is that consumer. Non-worktree Git Sessions keep writing their binding through `ctx.storage.entity` as before.
 
 ## Alternatives considered
 

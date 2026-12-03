@@ -1,0 +1,13 @@
+{
+  "worktree.label": "worktree แบบแยก",
+  "worktree.options.base_ref": "ฐาน",
+  "worktree.options.base_ref_placeholder": "เว้นว่างเพื่อเริ่มจากสาขาปัจจุบัน",
+  "worktree.options.branch": "สาขา",
+  "worktree.options.branch_placeholder": "เว้นว่างเพื่อสร้างสาขา cherry/… ใหม่",
+  "worktree.options.cancel": "ยกเลิก",
+  "worktree.options.create": "สร้าง",
+  "worktree.progress.creating": "กำลังสร้าง worktree…",
+  "worktree.release.delete_branch": "ลบสาขาด้วย",
+  "worktree.risk.uncommitted": "ไฟล์ที่ยังไม่ได้ commit หรือไม่ได้ติดตาม {{count}} ไฟล์",
+  "worktree.risk.unpushed": "commit ที่ยังไม่ได้ push หรือ merge {{count}} รายการ"
+}

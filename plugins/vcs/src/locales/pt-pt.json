@@ -1,0 +1,13 @@
+{
+  "worktree.label": "Worktree isolado",
+  "worktree.options.base_ref": "Base",
+  "worktree.options.base_ref_placeholder": "Deixe vazio para começar a partir do ramo atual",
+  "worktree.options.branch": "Ramo",
+  "worktree.options.branch_placeholder": "Deixe vazio para um novo ramo cherry/…",
+  "worktree.options.cancel": "Cancelar",
+  "worktree.options.create": "Criar",
+  "worktree.progress.creating": "A criar worktree…",
+  "worktree.release.delete_branch": "Eliminar também o ramo",
+  "worktree.risk.uncommitted": "{{count}} ficheiros não confirmados ou não rastreados",
+  "worktree.risk.unpushed": "{{count}} commits não enviados ou não integrados"
+}

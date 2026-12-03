@@ -1,0 +1,13 @@
+{
+  "worktree.label": "Izolowany worktree",
+  "worktree.options.base_ref": "Baza",
+  "worktree.options.base_ref_placeholder": "Pozostaw puste, aby zacząć od bieżącej gałęzi",
+  "worktree.options.branch": "Gałąź",
+  "worktree.options.branch_placeholder": "Pozostaw puste dla nowej gałęzi cherry/…",
+  "worktree.options.cancel": "Anuluj",
+  "worktree.options.create": "Utwórz",
+  "worktree.progress.creating": "Tworzenie worktree…",
+  "worktree.release.delete_branch": "Usuń również gałąź",
+  "worktree.risk.uncommitted": "Niezatwierdzone lub nieśledzone pliki: {{count}}",
+  "worktree.risk.unpushed": "Niewypchnięte lub niescalone commity: {{count}}"
+}

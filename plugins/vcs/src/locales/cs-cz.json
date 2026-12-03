@@ -1,0 +1,13 @@
+{
+  "worktree.label": "Izolovaný worktree",
+  "worktree.options.base_ref": "Základ",
+  "worktree.options.base_ref_placeholder": "Ponechte prázdné pro začátek z aktuální větve",
+  "worktree.options.branch": "Větev",
+  "worktree.options.branch_placeholder": "Ponechte prázdné pro novou větev cherry/…",
+  "worktree.options.cancel": "Zrušit",
+  "worktree.options.create": "Vytvořit",
+  "worktree.progress.creating": "Vytváření worktree…",
+  "worktree.release.delete_branch": "Smazat také větev",
+  "worktree.risk.uncommitted": "Necommitnuté nebo nesledované soubory: {{count}}",
+  "worktree.risk.unpushed": "Neodeslané nebo nesloučené commity: {{count}}"
+}

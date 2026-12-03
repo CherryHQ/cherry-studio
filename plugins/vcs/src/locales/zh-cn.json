@@ -1,0 +1,13 @@
+{
+  "worktree.label": "隔离 worktree",
+  "worktree.options.base_ref": "基准",
+  "worktree.options.base_ref_placeholder": "留空则从当前分支开始",
+  "worktree.options.branch": "分支",
+  "worktree.options.branch_placeholder": "留空则新建 cherry/… 分支",
+  "worktree.options.cancel": "取消",
+  "worktree.options.create": "创建",
+  "worktree.progress.creating": "正在创建 worktree…",
+  "worktree.release.delete_branch": "同时删除该分支",
+  "worktree.risk.uncommitted": "{{count}} 个未提交或未跟踪的文件",
+  "worktree.risk.unpushed": "{{count}} 个未推送或未合并的提交"
+}

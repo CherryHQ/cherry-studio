@@ -1,0 +1,13 @@
+{
+  "worktree.label": "격리된 worktree",
+  "worktree.options.base_ref": "기준",
+  "worktree.options.base_ref_placeholder": "비워 두면 현재 브랜치에서 시작",
+  "worktree.options.branch": "브랜치",
+  "worktree.options.branch_placeholder": "비워 두면 새 cherry/… 브랜치 생성",
+  "worktree.options.cancel": "취소",
+  "worktree.options.create": "생성",
+  "worktree.progress.creating": "worktree 생성 중…",
+  "worktree.release.delete_branch": "브랜치도 삭제",
+  "worktree.risk.uncommitted": "커밋되지 않았거나 추적되지 않은 파일 {{count}}개",
+  "worktree.risk.unpushed": "푸시 또는 병합되지 않은 커밋 {{count}}개"
+}

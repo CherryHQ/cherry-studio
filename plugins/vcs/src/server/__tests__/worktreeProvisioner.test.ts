@@ -1,0 +1,154 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { CallContext } from '@cherrystudio/plugin-sdk/server'
+
+import { createGitContextProvider } from '../agentContext'
+import { createGit } from '../git'
+import { createWorktreeProvisioner, parseStatus, type WorktreeState } from '../worktreeProvisioner'
+
+const env = {
+  ...process.env,
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@t',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@t'
+}
+const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim()
+const gitPath = execFileSync(process.platform === 'win32' ? 'where' : 'which', ['git'], { encoding: 'utf8' })
+  .split(/\r?\n/)[0]
+  .trim()
+
+const git = createGit({
+  shellEnv: async () => env,
+  findExecutable: async (name) => (name === 'git' ? gitPath : null)
+})
+const call = (): CallContext => ({
+  signal: new AbortController().signal,
+  pluginId: 'builtin.vcs',
+  generation: 1,
+  requestId: 'r'
+})
+
+describe('worktree provisioner', () => {
+  let tmp: string
+  let repo: string
+  let root: string
+  const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+
+  beforeEach(async () => {
+    tmp = await realpath(await mkdtemp(path.join(tmpdir(), 'vcs-plugin-')))
+    repo = path.join(tmp, 'repo')
+    root = path.join(tmp, 'data', 'worktrees')
+    await mkdir(repo)
+    sh(repo, 'init', '-b', 'main')
+    await writeFile(path.join(repo, 'a.txt'), 'a')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'init')
+  })
+
+  afterEach(() => rm(tmp, { recursive: true, force: true }))
+
+  const provisioner = () => createWorktreeProvisioner({ git, worktreesRoot: root, logger })
+
+  async function provision(options: { branch?: string; baseRef?: string } = {}) {
+    const result = await provisioner().provision({ parentPath: repo, options, onProgress: () => {} }, call())
+    return result as typeof result & { state: WorktreeState }
+  }
+
+  it('applies only to repositories that have a commit', async () => {
+    const empty = path.join(tmp, 'empty')
+    await mkdir(empty)
+    expect(await provisioner().isApplicable({ parentPath: repo }, call())).toBe(true)
+    expect(await provisioner().isApplicable({ parentPath: empty }, call())).toBe(false)
+    sh(empty, 'init', '-b', 'main')
+    expect(await provisioner().isApplicable({ parentPath: empty }, call())).toBe(false)
+  })
+
+  it('checks out a new cherry branch from the current branch under the plugin root', async () => {
+    const { path: worktree, state } = await provision()
+
+    expect(path.relative(root, worktree).startsWith('..')).toBe(false)
+    expect(existsSync(path.join(worktree, 'a.txt'))).toBe(true)
+    expect(state).toMatchObject({ repoRoot: repo, baseRef: 'main', branchCreatedByCherry: true })
+    expect(state.branch).toMatch(/^cherry\/worktree-/)
+    expect(sh(worktree, 'symbolic-ref', '--short', 'HEAD')).toBe(state.branch)
+  })
+
+  it('reuses an existing branch but refuses one already checked out', async () => {
+    sh(repo, 'branch', 'feature')
+    const { state } = await provision({ branch: 'feature' })
+    expect(state).toMatchObject({ branch: 'feature', branchCreatedByCherry: false })
+
+    await expect(provision({ branch: 'main' })).rejects.toThrow(/already checked out/)
+    await expect(provision({ branch: 'bad..name' })).rejects.toThrow(/Invalid branch name/)
+  })
+
+  it('reports uncommitted and unpushed work as release risks', async () => {
+    const { path: worktree, state } = await provision()
+    const inspect = () => provisioner().inspectRelease({ path: worktree, state }, call())
+
+    expect(await inspect()).toEqual({
+      risks: [],
+      options: [{ id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: true }]
+    })
+
+    await writeFile(path.join(worktree, 'b.txt'), 'b')
+    expect((await inspect()).risks).toEqual([{ messageKey: 'worktree.risk.uncommitted', params: { count: 1 } }])
+
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'work')
+    expect(await inspect()).toMatchObject({
+      risks: [{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }],
+      options: [{ id: 'deleteBranch', defaultChecked: false }]
+    })
+  })
+
+  it('removes the worktree and, when asked, its branch', async () => {
+    const { path: worktree, state } = await provision()
+
+    await provisioner().release({ path: worktree, state, force: false, options: { deleteBranch: true } }, call())
+
+    expect(existsSync(worktree)).toBe(false)
+    expect(sh(repo, 'branch', '--list', state.branch)).toBe('')
+  })
+
+  it('refuses to remove a directory outside its worktree root', async () => {
+    const { state } = await provision()
+    await expect(provisioner().release({ path: repo, state, force: true, options: {} }, call())).rejects.toThrow(
+      /outside/
+    )
+    expect(existsSync(repo)).toBe(true)
+  })
+
+  it('rolls back the checkout and the branch it created', async () => {
+    const { path: worktree, state } = await provision()
+
+    await provisioner().rollback({ path: worktree, state }, call())
+
+    expect(existsSync(worktree)).toBe(false)
+    expect(sh(repo, 'branch', '--list', state.branch)).toBe('')
+  })
+
+  it('gives the Agent its branch and warns it off the main checkout inside a worktree', async () => {
+    const context = createGitContextProvider(git)
+    const { path: worktree, state } = await provision()
+
+    expect((await context({ workspacePath: repo }, call()))?.content).toBe('Current Git branch: `main`.')
+    const inWorktree = await context({ workspacePath: worktree }, call())
+    expect(inWorktree?.content).toContain(`Current Git branch: \`${state.branch}\``)
+    expect(inWorktree?.content).toContain(`isolated Git worktree of \`${repo}\``)
+    expect(await context({ workspacePath: tmp }, call())).toBeNull()
+  })
+})
+
+describe('parseStatus', () => {
+  it('counts a rename once', () => {
+    expect(parseStatus('R  new.txt\0old.txt\0?? x\0 M y\0')).toEqual({ changed: 3 })
+  })
+})
