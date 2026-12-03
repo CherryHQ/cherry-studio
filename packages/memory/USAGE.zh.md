@@ -62,4 +62,6 @@ export async function appendPreference(
 | 检索对话历史 | 宿主注册 `memorySearchDefinition`。每次回答创建一个 `createMemorySearchTurn(access, currentInputIds, history)` 函数，并在本次回答中复用。传 `{ query }` 搜索用户消息，传 `{ conversationId, messageId }` 展开命中。两种调用合计最多四次。宿主用 `MemoryHistorySource` 提供同一 owner 选中分支的历史，并在交付时同时复核历史版本与记忆保护状态。 |
 | 中断和关闭 | 前台活动可以调用 `engine.interrupt()` 中止在途维护。撤销某个范围的访问时，宿主先撤权，再调用 `await engine.invalidate(scope)`。引擎支持 `pause()`、`resume()` 和 `await drain()`；释放后端资源前调用 `await engine.dispose()`。 |
 
+例如，用户曾说“我目前更喜欢喝茶”，后来又修正了这条偏好。再次提炼旧消息时，如果补上原消息日期后的文字与已撤回的记录完全相同，预览会将这条候选的 `action` 标为 `insufficient`。后台提炼会跳过它，同批其他有效的新增和修正仍可保存。
+
 完整参数和返回类型可从包根入口查看。宿主原子写入、备份持久性与召回保护契约详见 [README](./README.md#host-contracts)。
