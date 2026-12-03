@@ -96,7 +96,7 @@ export type TurnVcsSnapshot =
       readonly headOidAfter?: CommitSha
       readonly capturedAt: number
     }
-  | { readonly status: 'skipped-large' | 'skipped-non-git'; readonly reason: string; readonly capturedAt: number }
+  | { readonly status: 'skipped-large' | 'skipped-no-repo'; readonly reason: string; readonly capturedAt: number }
   | { readonly status: 'failed'; readonly error: string; readonly capturedAt: number }
 
 export interface VcsWorktreeCreateInput {

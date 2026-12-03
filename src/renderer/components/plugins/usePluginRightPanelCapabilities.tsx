@@ -3,10 +3,14 @@ import { useMemo } from 'react'
 import {
   PluginScopeProvider,
   type RegisteredSlotEntry,
-  type SessionScope,
   type UiPluginRegistry,
   useUiPluginRegistrySnapshot
 } from '@cherrystudio/plugin-sdk/ui'
+import {
+  agentRightPanelSlot,
+  type AgentRightPanelSlotContribution,
+  type AgentSessionScope
+} from '@cherrystudio/plugin-sdk/ui/agent'
 import type { RightPanelCapability, RightPanelComponentProps } from '@renderer/components/chat/panes/Shell'
 import type { RightPaneWidthPreset } from '@renderer/components/chat/shell/paneLayout'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
@@ -18,8 +22,8 @@ function mapWidthPreset(preset?: 'inspector' | 'wide' | 'editor'): RightPaneWidt
 }
 
 function createPluginRightPanelCapability<TScope>(
-  entry: RegisteredSlotEntry<'agent.rightPanel'>,
-  toSessionScope: (scope: TScope) => SessionScope | null
+  entry: RegisteredSlotEntry<AgentRightPanelSlotContribution>,
+  toSessionScope: (scope: TScope) => AgentSessionScope | null
 ): RightPanelCapability<TScope> {
   const PluginComponent = entry.contribution.component
 
@@ -56,14 +60,14 @@ function createPluginRightPanelCapability<TScope>(
 }
 
 export function usePluginRightPanelCapabilities<TScope>(
-  toSessionScope: (scope: TScope) => SessionScope | null,
+  toSessionScope: (scope: TScope) => AgentSessionScope | null,
   registry: UiPluginRegistry = uiPluginRegistry
 ): readonly RightPanelCapability<TScope>[] {
   const snapshot = useUiPluginRegistrySnapshot(registry)
   return useMemo(() => {
     void snapshot.version
     return registry
-      .getSlotEntries('agent.rightPanel')
+      .getSlotEntries(agentRightPanelSlot)
       .map((entry) => createPluginRightPanelCapability(entry, toSessionScope))
   }, [registry, snapshot.version, toSessionScope])
 }
