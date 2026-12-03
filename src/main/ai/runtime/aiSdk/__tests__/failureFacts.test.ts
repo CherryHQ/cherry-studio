@@ -4,6 +4,8 @@ import { net } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 
 import { customFetch } from '@main/ai/utils/customFetch'
+import { serializeError } from '@main/ai/utils/serializeError'
+import { classifyErrorCategory } from '@shared/utils/errorCategory'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
 import { classifyAiSdkFailure } from '../failureFacts'
@@ -53,6 +55,21 @@ describe('AI SDK failure classification', () => {
     expect(classifyAiSdkFailure(error)).toMatchObject({ source: 'environment', kind: 'expected', reason: 'network' })
   })
 
+  it('classifies a provider response with an invalid HTTP status through the real provider SDK', async () => {
+    vi.mocked(net.fetch).mockImplementationOnce(async () => new Response(null, { status: 600 }))
+    const provider = createOpenAICompatible({ name: 'local', baseURL: 'http://127.0.0.1:12345/v1', fetch: customFetch })
+    const error = await generateText({ model: provider('test'), prompt: 'hello', maxRetries: 0 }).catch(
+      (error: unknown) => error
+    )
+
+    expect(classifyAiSdkFailure(error)).toMatchObject({
+      source: 'provider',
+      kind: 'reliability',
+      reason: 'invalid_response'
+    })
+    expect(classifyErrorCategory({ text: serializeError(error).message ?? '' })).toBe('parse')
+  })
+
   it('does not retry a non-retryable HTTP 401 or leave a retry countdown', async () => {
     vi.mocked(net.fetch)
       .mockClear()
@@ -83,6 +100,7 @@ describe('AI SDK failure classification', () => {
     for (const error of [
       new DOMException('Cancelled', 'AbortError'),
       new TypeError('Invalid headers'),
+      new RangeError('Unexpected range error'),
       new Error('Unexpected adapter failure')
     ]) {
       vi.mocked(net.fetch).mockRejectedValueOnce(error)
