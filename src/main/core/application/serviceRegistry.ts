@@ -52,7 +52,7 @@ import { AppService } from '@main/services/AppService'
 import { AppUpdaterService } from '@main/services/AppUpdaterService'
 import { AutoBackupService } from '@main/services/AutoBackupService'
 import { AutomationReplService } from '@main/services/automation'
-import { BinaryManager } from '@main/services/binaryManager'
+import { BinaryManager, PowerShellRuntimeService } from '@main/services/binaryManager'
 import { CherryCloudNotificationService } from '@main/services/cherryCloud/CherryCloudNotificationService'
 import { CherryCloudService } from '@main/services/cherryCloud/CherryCloudService'
 import { CherryInModelSyncService } from '@main/services/CherryInModelSyncService'
@@ -219,6 +219,7 @@ export const services = {
   McpCatalogService,
   McpAppViewService,
   BinaryManager,
+  PowerShellRuntimeService,
   OpenClawService,
   PdfTranslationService,
   ClaudeCodeBinaryService,
