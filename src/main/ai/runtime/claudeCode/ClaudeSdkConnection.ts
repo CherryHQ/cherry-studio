@@ -131,6 +131,7 @@ export abstract class ClaudeSdkConnection<
     | { state: 'attached' | 'closing'; resource: ClaudeChildResource }
   >()
   private runActive = false
+  private hasPendingBackgroundResults = false
   private pendingAdmissionContextId?: string
   private slashCommand?: {
     requestId: string
@@ -469,6 +470,7 @@ export abstract class ClaudeSdkConnection<
     try {
       await this.teardownSession()
     } finally {
+      this.hasPendingBackgroundResults = false
       this.eventQueue.close()
     }
   }
@@ -664,7 +666,9 @@ export abstract class ClaudeSdkConnection<
       const visible = projectRuntimeMessage(source, source.parts as CherryUIMessage['parts'], metadata.decorate)
       for (const part of visible.parts) if (part.type === 'text') bufferedChars += part.text.length
     }
-    const salvaged = canSalvageClaudeOutput(surfaced, bufferedChars, batch.state?.aborted === true)
+    const salvaged =
+      !this.hasPendingBackgroundResults &&
+      canSalvageClaudeOutput(surfaced, bufferedChars, batch.state?.aborted === true)
     logAiFailure(
       logger,
       'Claude Code query failed',
@@ -688,7 +692,10 @@ export abstract class ClaudeSdkConnection<
           : event
       )
     }
-    if (control.type === 'input-boundary') {
+    if (control.type === 'background-results') {
+      if (contextId === this.context?.id)
+        this.hasPendingBackgroundResults = control.result.status !== 'confirmed' || control.result.value.length > 0
+    } else if (control.type === 'input-boundary') {
       this.eventQueue.push({ type: this.runActive ? 'steer-boundary' : 'run-started', inputIds: control.inputIds })
       this.runActive = true
       this.currentSources.clear()
