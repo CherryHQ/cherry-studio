@@ -95,7 +95,7 @@ describe('SessionSendTool', () => {
         inReplyTo: null,
         turnRef: null
       }
-    } as never)
+    })
     renderWithSWR(
       <Harness
         input={{ target_session_id: 'session-build', message: 'Implement it.' }}
