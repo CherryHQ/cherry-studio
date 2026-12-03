@@ -32,6 +32,7 @@ import type { Message, MessageData, UIMessage } from '@shared/data/types/message
 import { type Model, parseUniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { Topic } from '@shared/data/types/topic'
+import { isBareVertexApiHost } from '@shared/utils/api'
 import { createCherryCloudModelAccess } from '@shared/utils/cherryCloudModelAvailability'
 import {
   buildFirstUserMessageTitle,
@@ -41,7 +42,7 @@ import {
 } from '@shared/utils/conversationTitle'
 import { languageEnglishNameMap } from '@shared/utils/languages'
 import { getRawModelId, isNonChatModel } from '@shared/utils/model'
-import { hasApiKeys, isExternalCliProvider, isLoginBasedProvider } from '@shared/utils/provider'
+import { hasApiKeys, isExternalCliProvider, isLoginBasedProvider, isVertexProvider } from '@shared/utils/provider'
 import { redactSecretText } from '@shared/utils/redaction'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
@@ -240,16 +241,20 @@ function checkNamingCredentials(
     if (auth?.type !== 'iam-gcp') return missingCredentials
 
     const rawModelId = getRawModelId(model)
-    const isAnthropicOrMaas =
-      sdkProviderId === 'google-vertex-anthropic' || rawModelId.startsWith('claude') || isVertexMaasModelId(rawModelId)
-    if (!isAnthropicOrMaas && process.env.GOOGLE_VERTEX_API_KEY?.trim()) return
+    const isAnthropic = sdkProviderId === 'google-vertex-anthropic' || rawModelId.startsWith('claude')
+    const isMaas = !isAnthropic && isVertexMaasModelId(rawModelId)
+    if (!isAnthropic && !isMaas && process.env.GOOGLE_VERTEX_API_KEY?.trim()) return
 
     const { clientEmail, privateKey } = normalizeVertexCredentials(auth.credentials)
     const hasServiceAccount = auth.credentials
       ? typeof clientEmail === 'string' && typeof privateKey === 'string' && clientEmail.trim() && privateKey.trim()
       : process.env.GOOGLE_CLIENT_EMAIL?.trim() && process.env.GOOGLE_PRIVATE_KEY?.trim()
+    const usesDerivedUrl = !baseUrl.trim() || (isVertexProvider(provider) && isBareVertexApiHost(baseUrl))
+    // MaaS defaults an unset location to global only when deriving the URL and env is unset.
+    const defaultsToGlobal = isMaas && usesDerivedUrl && process.env.GOOGLE_VERTEX_LOCATION === undefined
+    const hasLocation = Boolean(auth.location?.trim() || process.env.GOOGLE_VERTEX_LOCATION?.trim())
     return (auth.project?.trim() || process.env.GOOGLE_VERTEX_PROJECT?.trim()) &&
-      (auth.location?.trim() || process.env.GOOGLE_VERTEX_LOCATION?.trim()) &&
+      (hasLocation || defaultsToGlobal) &&
       hasServiceAccount
       ? undefined
       : missingCredentials

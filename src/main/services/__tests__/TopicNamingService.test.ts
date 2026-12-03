@@ -403,6 +403,136 @@ describe('TopicNamingService', () => {
     )
   })
 
+  describe('Vertex naming with a blank saved location', () => {
+    beforeEach(() => {
+      vi.stubEnv('MAIN_VITE_CHERRYAI_CLIENT_SECRET', undefined)
+      vi.stubEnv('GOOGLE_VERTEX_API_KEY', undefined)
+      vi.stubEnv('GOOGLE_VERTEX_PROJECT', undefined)
+    })
+
+    function useVertexCatalog(
+      adapterFamily: 'google-vertex' | 'google-vertex-anthropic',
+      apiModelId: string,
+      baseUrl: string | undefined,
+      project: string
+    ) {
+      const endpoint = ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      const vertex = makeProvider({
+        id: 'vertex',
+        authType: 'iam-gcp',
+        defaultChatEndpoint: endpoint,
+        endpointConfigs: { [endpoint]: { adapterFamily, baseUrl } }
+      })
+      const fallback = makeProvider({ id: 'fallback', apiKeys: enabledKeys })
+      const vertexModel = makeChatModel(vertex.id, apiModelId)
+      const fallbackModel = makeChatModel(fallback.id)
+      useCatalog([vertex, fallback], [vertexModel, fallbackModel])
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.model_id', vertexModel.id)
+      const auth: AuthConfig = {
+        type: 'iam-gcp',
+        project,
+        location: '',
+        credentials: { client_email: 'fixture@example.test', private_key: 'fixture-key' }
+      }
+      mocks.getAuthConfig.mockReturnValue(auth)
+      return { vertexModel, fallbackModel }
+    }
+
+    it('selects Vertex MaaS on a bare official host only when GOOGLE_VERTEX_LOCATION is unset (not empty)', async () => {
+      const { vertexModel: maasModel, fallbackModel } = useVertexCatalog(
+        'google-vertex',
+        'meta/llama-4-maas',
+        'https://aiplatform.googleapis.com',
+        'direct-project'
+      )
+      const service = createService()
+
+      vi.stubEnv('GOOGLE_VERTEX_LOCATION', undefined)
+      await expect(service.generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+      vi.stubEnv('GOOGLE_VERTEX_LOCATION', '')
+      await expect(service.generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+
+      expect(mocks.generateText.mock.calls.map(([request]) => request.uniqueModelId)).toEqual([
+        maasModel.id,
+        fallbackModel.id
+      ])
+    })
+
+    it.each([
+      [
+        'selects Vertex MaaS on the default endpoint when GOOGLE_VERTEX_LOCATION is unset',
+        'google-vertex',
+        'meta/llama-4-maas',
+        undefined,
+        'direct-project',
+        undefined,
+        true
+      ],
+      [
+        'skips Vertex MaaS when GOOGLE_VERTEX_LOCATION is whitespace-only',
+        'google-vertex',
+        'meta/llama-4-maas',
+        undefined,
+        'direct-project',
+        '   ',
+        false
+      ],
+      [
+        'skips Vertex MaaS on an explicit custom baseUrl when location is blank',
+        'google-vertex',
+        'meta/llama-4-maas',
+        'https://proxy.example.com/v1',
+        'direct-project',
+        undefined,
+        false
+      ],
+      [
+        'skips plain Vertex Gemini when location is blank and env is unset',
+        'google-vertex',
+        'gemini-2.5-pro',
+        undefined,
+        'direct-project',
+        undefined,
+        false
+      ],
+      [
+        'skips google-vertex-anthropic even for a MaaS-shaped model id without location',
+        'google-vertex-anthropic',
+        'meta/llama-4-maas',
+        undefined,
+        'direct-project',
+        undefined,
+        false
+      ],
+      [
+        'skips claude-prefixed MaaS-shaped model id without location',
+        'google-vertex',
+        'claude/test-maas',
+        undefined,
+        'direct-project',
+        undefined,
+        false
+      ],
+      [
+        'skips Vertex MaaS when project is missing even if location defaults to global',
+        'google-vertex',
+        'meta/llama-4-maas',
+        undefined,
+        '',
+        undefined,
+        false
+      ]
+    ] as const)('%s', async (_, adapterFamily, apiModelId, baseUrl, project, envLocation, selectsVertex) => {
+      vi.stubEnv('GOOGLE_VERTEX_LOCATION', envLocation)
+      const { vertexModel, fallbackModel } = useVertexCatalog(adapterFamily, apiModelId, baseUrl, project)
+
+      await expect(createService().generateManualTitle(manualInput)).resolves.toEqual({ text: 'Generated Title' })
+      expect(mocks.generateText).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ uniqueModelId: selectsVertex ? vertexModel.id : fallbackModel.id })
+      )
+    })
+  })
+
   it('separates inherited Bedrock IAM and API-key credentials', async () => {
     for (const key of ['AWS_REGION', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_BEARER_TOKEN_BEDROCK']) {
       vi.stubEnv(key, '')

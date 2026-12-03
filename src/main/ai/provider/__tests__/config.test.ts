@@ -181,6 +181,52 @@ describe('Vertex generation transport', () => {
     expect(net.fetch).toHaveBeenCalledExactlyOnceWith(expectedUrl, expect.objectContaining({ method: 'POST' }))
     expect(result.content).toEqual([{ type: 'text', text: 'Title' }])
   })
+
+  it('A3-global derives the global endpoint for Vertex MaaS on a bare official host when location is blank and env is unset', async () => {
+    vi.stubEnv('GOOGLE_VERTEX_PROJECT', 'env-project')
+    vi.stubEnv('GOOGLE_VERTEX_LOCATION', undefined)
+    vi.stubEnv('GOOGLE_VERTEX_API_KEY', undefined)
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    getAuthConfigMock.mockReturnValue({
+      type: 'iam-gcp',
+      project: '',
+      location: '',
+      credentials: {
+        clientEmail: 'fixture@env-project.iam.gserviceaccount.com',
+        privateKey: privateKey.export({ type: 'pkcs8', format: 'pem' })
+      }
+    })
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      if (String(input) !== 'https://oauth2.googleapis.com/token') {
+        throw new Error(`Unexpected global fetch: ${String(input)}`)
+      }
+      return Response.json({ access_token: 'fixture-token', expires_in: 3600, token_type: 'Bearer' })
+    })
+    vi.mocked(net.fetch).mockResolvedValue(
+      Response.json({ choices: [{ message: { role: 'assistant', content: 'Title' }, finish_reason: 'stop' }] })
+    )
+
+    const endpoint = ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+    const provider = makeProvider({
+      id: 'vertex',
+      authType: 'iam-gcp',
+      defaultChatEndpoint: endpoint,
+      endpointConfigs: { [endpoint]: { adapterFamily: 'google-vertex', baseUrl: 'https://aiplatform.googleapis.com' } }
+    })
+    const model = makeModel({ id: 'vertex::meta/llama-4-maas', apiModelId: 'meta/llama-4-maas' })
+    const { sdkConfig } = await resolveSdkConfig(provider, model, resolveEffectiveEndpoint(provider, model))
+    expect(sdkConfig.providerId).toBe('google-vertex-maas')
+    const adapter = await GoogleVertexMaaSExtension.config.create(sdkConfig.providerSettings)
+    const result = await adapter.languageModel(sdkConfig.modelId).doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Conversation' }] }]
+    })
+
+    expect(net.fetch).toHaveBeenCalledExactlyOnceWith(
+      'https://aiplatform.googleapis.com/v1/projects/env-project/locations/global/endpoints/openapi/chat/completions',
+      expect.objectContaining({ method: 'POST' })
+    )
+    expect(result.content).toEqual([{ type: 'text', text: 'Title' }])
+  })
 })
 
 describe('Bedrock Converse transport', () => {
