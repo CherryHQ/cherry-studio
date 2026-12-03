@@ -3,6 +3,7 @@ import type { ComponentProps, ComponentType, MouseEvent, ReactNode } from 'react
 import { Activity, createContext, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { RightPanelHeaderMode, RightPanelReadiness } from '@cherrystudio/protocol/right-panel'
 import { Tooltip, TooltipSurface } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { RightSidebarCollapseIcon } from '@renderer/components/icons/SidebarToggleIcons'
@@ -14,7 +15,7 @@ import { cn } from '@renderer/utils/style'
 import { getRightPaneWidthPolicy, type RightPaneWidthPolicy, type RightPaneWidthPreset } from '../../shell/paneLayout'
 import { PersistentRightPaneHost, type RightPaneLayoutMode } from '../../shell/RightPaneHost'
 
-export type RightPanelReadiness = 'ready' | 'pending' | 'unavailable'
+export type { RightPanelHeaderMode, RightPanelReadiness }
 
 export interface RightPanelComponentProps<TScope> {
   /** Effective presentation state for this concrete instance. */
@@ -30,7 +31,7 @@ export interface RightPanelInstance {
   title: ReactNode
   readiness: RightPanelReadiness
   /** Shell renders the default header unless the panel composes its own header. */
-  headerMode?: 'shell' | 'content'
+  headerMode?: RightPanelHeaderMode
   /**
    * Whether this panel may enter maximized presentation. Omitted keeps an inherited maximized
    * layout without offering the control; `false` restores the normal layout when the panel opens.

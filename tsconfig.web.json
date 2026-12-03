@@ -29,6 +29,8 @@
       "@cherrystudio/ai-sdk-provider": ["./packages/ai-sdk-provider/src/index.ts"],
       "@cherrystudio/extension-table-plus": ["./packages/extension-table-plus/src/index.ts"],
       "@cherrystudio/provider-registry": ["./packages/provider-registry/src/index.ts"],
+      "@cherrystudio/protocol/right-panel": ["./packages/protocol/src/rightPanel/index.ts"],
+      "@cherrystudio/protocol/agent-session": ["./packages/protocol/src/agentSession/index.ts"],
       "@cherrystudio/plugin-sdk": ["./packages/plugin-sdk/src/shared/index.ts"],
       "@cherrystudio/plugin-sdk/ui": ["./packages/plugin-sdk/src/ui/index.ts"],
       "@cherrystudio/plugin-sdk/ui/agent": ["./packages/plugin-sdk/src/ui/agent/index.ts"],
@@ -83,6 +85,7 @@
     "packages/ui/**/*",
     "packages/file-preview/src/**/*",
     "packages/web-search/src/**/*",
+    "packages/protocol/src/**/*",
     "packages/plugin-sdk/src/shared/**/*",
     "packages/plugin-sdk/src/ui/**/*"
   ]
