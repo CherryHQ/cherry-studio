@@ -1,29 +1,35 @@
-import { Mic, X } from 'lucide-react'
-import { useSyncExternalStore } from 'react'
+import { X } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { BarVisualizer, Button, Tooltip } from '@cherrystudio/ui'
-import { useComposerToolLauncherController } from '@renderer/components/composer/ComposerToolRuntime'
-import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
-import { useDictationEnabled } from '@renderer/hooks/useDictationEnabled'
-import { dictationService } from '@renderer/services/voice'
+import { useDictationLauncher } from '@renderer/components/composer/tools/definitions/dictationTool'
+import { type QuickPanelInputAdapter, useQuickPanel } from '@renderer/components/QuickPanel'
+import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { cn } from '@renderer/utils/style'
 
 import { COMPOSER_SEND_ACCESSORY_BUTTON_CLASS } from './ComposerControlScaffolding'
 
-export function ComposerDictationButton({ inputAdapter }: { inputAdapter?: QuickPanelInputAdapter }) {
-  const enabled = useDictationEnabled()
+export function ComposerDictationButton({
+  inputAdapter,
+  idleAction
+}: {
+  inputAdapter?: QuickPanelInputAdapter
+  idleAction?: ReactNode
+}) {
   const { t } = useTranslation()
-  const { getLaunchers, dispatchLauncher } = useComposerToolLauncherController()
-  const launcher = getLaunchers('root-panel').find((item) => item.id === 'dictation')
-  const label = launcher?.label ?? t('chat.input.dictation.action.start')
-  const snapshot = useSyncExternalStore(dictationService.subscribe, dictationService.getSnapshot)
+  const minimalHome = useMinimalMode()?.isHome
+  const quickPanel = useQuickPanel()
+  const { launcher, snapshot } = useDictationLauncher(t)
+  const { label } = launcher
   const capturing = ['starting', 'recording', 'stopping', 'transcribing'].includes(snapshot.phase)
+  const primaryAction = minimalHome && !launcher.active
   const discardLauncher =
     snapshot.phase === 'recorded' || snapshot.retryAvailable || snapshot.recoveryAvailable
-      ? launcher?.submenu?.find((item) => item.id === 'dictation:discard')
+      ? launcher.submenu?.find((item) => item.id === 'dictation:discard')
       : undefined
 
-  if (!enabled) return null
+  if (launcher.hidden || (!capturing && idleAction != null)) return idleAction ?? null
 
   return (
     <div
@@ -48,26 +54,30 @@ export function ComposerDictationButton({ inputAdapter }: { inputAdapter?: Quick
           className="h-5 w-16"
         />
       )}
-      {capturing && launcher?.suffix ? (
+      {capturing && launcher.suffix ? (
         <span className="text-xs text-muted-foreground tabular-nums">{launcher.suffix}</span>
       ) : null}
       <Tooltip
         content={
           <>
             {label}
-            {launcher?.description ? <div role="status">{launcher.description}</div> : null}
+            {launcher.description ? <div role="status">{launcher.description}</div> : null}
           </>
         }>
         <Button
           type="button"
-          variant="ghost"
+          variant={primaryAction ? 'emphasis' : 'ghost'}
           size="icon-sm"
-          className={`${COMPOSER_SEND_ACCESSORY_BUTTON_CLASS} [&>svg]:!size-4.5`}
+          className={
+            primaryAction
+              ? 'rounded-full focus-visible:inset-ring-1 focus-visible:inset-ring-ring'
+              : cn(COMPOSER_SEND_ACCESSORY_BUTTON_CLASS, minimalHome && 'text-foreground!', '[&>svg]:!size-4.5')
+          }
           aria-label={typeof label === 'string' ? label : undefined}
-          data-active={launcher?.active || undefined}
-          disabled={!launcher || launcher.disabled}
-          onClick={() => launcher && dispatchLauncher(launcher, { source: 'root-panel', inputAdapter })}>
-          {launcher?.icon ?? <Mic />}
+          data-active={launcher.active || undefined}
+          disabled={launcher.disabled}
+          onClick={() => launcher.action?.({ quickPanel, source: 'root-panel', inputAdapter })}>
+          {launcher.icon}
         </Button>
       </Tooltip>
       {discardLauncher && (
@@ -78,7 +88,7 @@ export function ComposerDictationButton({ inputAdapter }: { inputAdapter?: Quick
             size="icon-sm"
             className={COMPOSER_SEND_ACCESSORY_BUTTON_CLASS}
             aria-label={typeof discardLauncher.label === 'string' ? discardLauncher.label : undefined}
-            onClick={() => dispatchLauncher(discardLauncher, { source: 'root-panel', inputAdapter })}>
+            onClick={() => discardLauncher.action?.({ quickPanel, source: 'root-panel', inputAdapter })}>
             <X className="size-4" />
           </Button>
         </Tooltip>

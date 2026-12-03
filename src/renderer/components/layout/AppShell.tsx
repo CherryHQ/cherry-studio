@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import type { ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 
 import { isMarkdownFilePreview, useOpenFilePreviewTab } from '@renderer/components/FilePreview'
 import { useCommandHandler, useCommandRuntime } from '@renderer/hooks/command'
@@ -8,6 +9,8 @@ import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { useNativeFullscreen } from '@renderer/hooks/useNativeFullscreen'
 import { useNumberShortcutHints } from '@renderer/hooks/useNumberShortcutHints'
 import { ipcApi } from '@renderer/ipc'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { TAB_NUMBER_COMMANDS } from '@renderer/utils/numberShortcuts'
 import { isMac } from '@renderer/utils/platform'
 import { getDefaultRouteTitle, isPageTitledRoute } from '@renderer/utils/routeTitle'
@@ -29,13 +32,21 @@ import { TabRouter } from './TabRouter'
 const isCompactMinWidthRoute = (url?: string): boolean =>
   !!url && (url.startsWith('/app/chat') || url.startsWith('/app/agents') || url.startsWith('/app/scheduled-tasks'))
 
-export const AppShell = () => (
-  <NotificationCenterProvider>
-    <AppShellContent />
+export const AppShell = (props: Parameters<typeof AppShellContent>[0]) => (
+  <NotificationCenterProvider hasTabBar={!props.minimalMode}>
+    <AppShellContent {...props} />
   </NotificationCenterProvider>
 )
 
-const AppShellContent = () => {
+const AppShellContent = ({
+  minimalMode,
+  minimalToolbar
+}: {
+  minimalMode?: { isHome: boolean; returnHome: () => void; homeTabId?: string }
+  minimalToolbar?: (detachTab: (id: string) => void, goBack: () => void) => ReactNode
+}) => {
+  const isMinimal = !!minimalMode
+
   const isMacTransparentWindow = useMacTransparentWindow()
   const openFilePreviewTab = useOpenFilePreviewTab()
 
@@ -77,9 +88,16 @@ const AppShellContent = () => {
     openTab
   } = tabsApi
   const activeTab = useMemo(() => tabs.find((tab) => tab.id === activeTabId), [activeTabId, tabs])
-  const canCycleTabs = tabs.length > 1 && !!activeTab
+  const canCycleTabs = !isMinimal && tabs.length > 1 && !!activeTab
   const canCloseTab = !!activeTab
   const isSettingsTabActive = isSettingsPath(activeTab?.url)
+  const settingsPath = isSettingsTabActive ? parseAppRouteUrl(activeTab?.url ?? '')?.pathname : undefined
+  const isSettingsOverview = settingsPath === '/settings' || settingsPath === '/settings/'
+  const visitedSettingsOverviewRef = useRef(false)
+  useLayoutEffect(() => {
+    if (!isMinimal || !isSettingsTabActive) visitedSettingsOverviewRef.current = false
+    else if (isSettingsOverview) visitedSettingsOverviewRef.current = true
+  }, [isMinimal, isSettingsOverview, isSettingsTabActive])
   const previousWorkspaceTabIdRef = useRef<string | undefined>(undefined)
   if (activeTab && !isSettingsTabActive) {
     previousWorkspaceTabIdRef.current = activeTab.id
@@ -114,6 +132,20 @@ const AppShellContent = () => {
     },
     [detachTab, tabs]
   )
+  const handleMinimalBack = () => {
+    if (isSettingsTabActive) {
+      if (!isSettingsOverview && visitedSettingsOverviewRef.current) {
+        openSettingsTab('/settings')
+        return
+      }
+      const previousTabId = previousWorkspaceTabIdRef.current
+      if (previousTabId && tabs.some((tab) => tab.id === previousTabId && !isSettingsPath(tab.url))) {
+        setActiveTab(previousTabId)
+        return
+      }
+    }
+    minimalMode?.returnHome()
+  }
 
   const handleOpenGlobalSearch = useCallback(() => {
     if (isSettingsTabActive) return
@@ -135,13 +167,17 @@ const AppShellContent = () => {
   )
 
   const handleCloseActiveTab = useCallback(() => {
+    if (isMinimal) {
+      if (!minimalMode?.isHome) minimalMode?.returnHome()
+      return
+    }
     if (!activeTabId) return
     if (isMac && tabs.length === 1) {
       void ipcApi.request('window.close')
       return
     }
     handleCloseTab(activeTabId)
-  }, [activeTabId, handleCloseTab, tabs.length])
+  }, [activeTabId, handleCloseTab, isMinimal, minimalMode, tabs.length])
 
   const commandRuntime = useCommandRuntime()
   const tabCommandHints = useNumberShortcutHints(TAB_NUMBER_COMMANDS)
@@ -253,30 +289,37 @@ const AppShellContent = () => {
   )
 
   const contentArea = (
-    <>
-      <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col pr-1.5 pb-1.5', isSettingsTabActive && 'pl-1.5')}>
-        <main
-          data-ui="app.content"
-          className="relative min-h-0 flex-1 overflow-hidden rounded-[12px] border-[0.5px] border-border bg-background">
-          {/* Route Tabs: Only render non-dormant tabs */}
-          <ResourceViewSourceProvider>
-            {tabs
-              .filter((t) => t.type === 'route' && !t.isDormant)
-              .map((tab) => (
-                <TabRouter
-                  key={tab.id}
-                  tab={tab}
-                  isActive={tab.id === activeTabId}
-                  onUrlChange={(url) => handleUrlChange(tab.id, url)}
-                />
-              ))}
-          </ResourceViewSourceProvider>
+    <div
+      className={cn(
+        'flex min-h-0 min-w-0 flex-1 flex-col',
+        !isMinimal && ['pr-1.5 pb-1.5', isSettingsTabActive && 'pl-1.5']
+      )}>
+      <main
+        data-ui="app.content"
+        className={cn(
+          'relative min-h-0 flex-1 overflow-hidden',
+          isMinimal && minimalMode?.isHome ? 'bg-transparent' : 'bg-background',
+          !isMinimal && 'rounded-[12px] border-[0.5px] border-border'
+        )}>
+        {/* Route Tabs: Only render non-dormant tabs */}
+        <ResourceViewSourceProvider>
+          {tabs
+            .filter((t) => t.type === 'route' && !t.isDormant)
+            .map((tab) => (
+              <TabRouter
+                key={tab.id}
+                tab={tab}
+                isActive={tab.id === activeTabId}
+                preload={tab.id === minimalMode?.homeTabId}
+                onUrlChange={(url) => handleUrlChange(tab.id, url)}
+              />
+            ))}
+        </ResourceViewSourceProvider>
 
-          {/* MiniApp keep-alive WebView pool — global, shared across modes */}
-          <MiniAppTabsPool />
-        </main>
-      </div>
-    </>
+        {/* MiniApp keep-alive WebView pool — global, shared across modes */}
+        <MiniAppTabsPool />
+      </main>
+    </div>
   )
 
   useEffect(() => {
@@ -285,7 +328,7 @@ const AppShellContent = () => {
 
   const contentColumn = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {tabBar}
+      {isMinimal ? minimalToolbar?.(handleDetachTab, handleMinimalBack) : tabBar}
       {contentArea}
     </div>
   )
@@ -299,7 +342,7 @@ const AppShellContent = () => {
           'flex h-screen w-screen flex-row overflow-hidden text-foreground',
           isMacTransparentWindow ? 'bg-transparent' : 'bg-sidebar'
         )}>
-        {!isSettingsTabActive && <Sidebar isFullscreen={isFullscreen} />}
+        {!isMinimal && !isSettingsTabActive && <Sidebar isFullscreen={isFullscreen} />}
         {contentColumn}
       </div>
     )
@@ -319,7 +362,7 @@ const AppShellContent = () => {
           className="pointer-events-none absolute top-0 left-0 h-11 w-[env(titlebar-area-x)] [-webkit-app-region:drag]"
         />
       )}
-      {!isSettingsTabActive && (
+      {!isMinimal && !isSettingsTabActive && (
         <div className="flex h-full min-h-0 shrink-0 flex-col [&>#app-sidebar]:min-h-0 [&>#app-sidebar]:flex-1">
           {!isFullscreen && (
             <div

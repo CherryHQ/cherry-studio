@@ -62,6 +62,7 @@ import { useCherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuo
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useLatest } from '@renderer/hooks/useLatest'
 import { useMcpSkills } from '@renderer/hooks/useMcpSkills'
+import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { useAvailableSkills } from '@renderer/hooks/useSkills'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { ipcApi } from '@renderer/ipc'
@@ -664,6 +665,8 @@ const AgentComposerInner = ({
   deferQuickPanel = false,
   resolvedWorkspaceWarning
 }: InnerProps) => {
+  const minimal = useMinimalMode()
+  const minimalMode = !!(minimal?.enabled && minimal.isHome)
   const { updateAgent } = useUpdateAgent()
   const quotaExhaustion = useCherryCloudQuotaExhaustion(model, true)
   const quotaBlocksSend = !!quotaExhaustion && quotaExhaustion.reason !== 'unknown'
@@ -1583,11 +1586,12 @@ const AgentComposerInner = ({
   const steerKeyLabel = getComposerShortcutLabel(resolvedSteerShortcut)
 
   const placeholderText = useMemo(() => {
+    if (minimalMode) return t('minimal.input.placeholder')
     if (!isStreaming) return t('agent.input.placeholder')
     return steerWhileBusy
       ? t('agent.input.placeholder_steering')
       : t('agent.input.placeholder_streaming', { sendKey: sendKeyLabel, steerKey: steerKeyLabel })
-  }, [isStreaming, sendKeyLabel, steerKeyLabel, steerWhileBusy, t])
+  }, [isStreaming, minimalMode, sendKeyLabel, steerKeyLabel, steerWhileBusy, t])
 
   const buildQueuedPayload = useCallback(
     (draft: ComposerSerializedDraft): ComposerQueuedMessagePayload | null => {
@@ -2222,6 +2226,15 @@ const AgentComposerInner = ({
     workspaceChanging
   })
 
+  const hasDraftContent = text.trim().length > 0 || files.length > 0 || selectedSkills.length > 0
+  const renderMinimalPrimaryAction: ComposerSurfaceProps['renderPrimaryAction'] = (defaultAction, inputAdapter) => (
+    <div className="flex min-w-7.5 shrink-0 justify-end">
+      <ComposerDictationButton
+        inputAdapter={inputAdapter}
+        idleAction={hasDraftContent || isStreaming || launchOptions?.editing ? defaultAction : undefined}
+      />
+    </div>
+  )
   const sendAccessory: ComposerSurfaceProps['sendAccessory'] = (inputAdapter) => (
     <>
       {model ? (
@@ -2289,7 +2302,7 @@ const AgentComposerInner = ({
             modelPending ||
             !!missingModelMessage ||
             quotaBlocksSend ||
-            (text.trim().length === 0 && files.length === 0 && selectedSkills.length === 0)
+            !hasDraftContent
           }
           sendBlockedReason={
             sendDisabled || isDirectSending || hasPendingReference ? t('common.loading') : missingModelMessage
@@ -2391,7 +2404,8 @@ const AgentComposerInner = ({
           rootPanelLeadingItems={rootPanelNewSessionItems}
           onRootPanelOpen={handleRootPanelOpen}
           onToolLauncherSelect={(launcher, options) => dispatchLauncher(launcher, options)}
-          sendAccessory={sendAccessory}
+          sendAccessory={minimalMode ? undefined : sendAccessory}
+          renderPrimaryAction={minimalMode ? renderMinimalPrimaryAction : undefined}
           compactWhenSingleLine={compactWhenSingleLine}
           previewInputFile={previewInputFile}
           deferQuickPanel={deferQuickPanel}

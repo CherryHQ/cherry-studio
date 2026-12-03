@@ -1,9 +1,11 @@
+import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUiModule from '@cherrystudio/ui'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import { ipcApi } from '@renderer/ipc'
 
@@ -15,7 +17,7 @@ const { isMacTransparentWindowMock, navigateMock, locationMock } = vi.hoisted(()
   locationMock: { pathname: '/settings/provider' }
 }))
 
-vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn().mockResolvedValue(undefined) } }))
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn().mockResolvedValue(undefined) }, useIpcOn: vi.fn() }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof CherryUiModule>()),
@@ -86,6 +88,7 @@ vi.mock('react-i18next', () => ({
         'settings.menuGroups.quickAccess': '快捷入口',
         'settings.menuGroups.system': '系统',
         'settings.model': '默认模型',
+        'settings.provider.title': zhCN['settings.provider.title'],
         'settings.computerUse.title': '电脑操作',
         'settings.browser.title': '浏览器',
         'settings.tool.websearch.title': '网络搜索',
@@ -105,10 +108,78 @@ vi.mock('react-i18next', () => ({
 describe('SettingsPage', () => {
   beforeEach(() => {
     MockUsePreferenceUtils.resetMocks()
+    MockUseDataApiUtils.resetMocks()
+    MockUseDataApiUtils.mockQueryData('/providers', [])
+    const query = mockUseQuery.getMockImplementation()!
+    mockUseQuery.mockImplementation((path, options) => {
+      const result = query(path, options)
+      return path === '/models' ? { ...result, data: [] } : result
+    })
     isMacTransparentWindowMock.mockReturnValue(false)
     navigateMock.mockReset()
     locationMock.pathname = '/settings/provider'
     vi.mocked(ipcApi.request).mockClear()
+  })
+
+  it('guides a new user to model setup and keeps the complete menu available on demand', () => {
+    const page = (
+      <MinimalModeContext value={{ enabled: true }}>
+        <SettingsPage />
+      </MinimalModeContext>
+    )
+    locationMock.pathname = '/settings'
+    const { rerender } = render(page)
+    expect(screen.queryByRole('button', { name: '技能' })).not.toBeInTheDocument()
+
+    expect(screen.getByText('settings.minimal.connect_model_hint')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'settings.minimal.connect_model' }))
+    expect(navigateMock).toHaveBeenLastCalledWith({ to: '/settings/provider' })
+    locationMock.pathname = '/settings/provider'
+    rerender(
+      <MinimalModeContext value={{ enabled: true }}>
+        <SettingsPage />
+      </MinimalModeContext>
+    )
+    expect(screen.getByText('Internal settings')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '技能' })).not.toBeInTheDocument()
+
+    locationMock.pathname = '/settings'
+    rerender(page)
+    fireEvent.click(screen.getByRole('button', { name: 'settings.minimal.all_settings' }))
+    expect(navigateMock).toHaveBeenLastCalledWith({ to: '/settings/profile' })
+    locationMock.pathname = '/settings/profile'
+    rerender(
+      <MinimalModeContext value={{ enabled: true }}>
+        <SettingsPage />
+      </MinimalModeContext>
+    )
+    expect(screen.getByRole('button', { name: '技能' })).toBeInTheDocument()
+  })
+
+  it('leaves completion notifications in full settings', () => {
+    locationMock.pathname = '/settings'
+    MockUsePreferenceUtils.setPreferenceValue('app.notification.assistant.enabled', true)
+    render(
+      <MinimalModeContext value={{ enabled: true }}>
+        <SettingsPage />
+      </MinimalModeContext>
+    )
+
+    expect(screen.queryByRole('switch', { name: 'settings.notification.assistant' })).not.toBeInTheDocument()
+    expect(MockUsePreferenceUtils.getPreferenceValue('app.notification.assistant.enabled')).toBe(true)
+  })
+
+  it('keeps the full settings menu and existing detail in efficiency mode', () => {
+    render(
+      <MinimalModeContext value={{ enabled: false }}>
+        <SettingsPage />
+      </MinimalModeContext>
+    )
+
+    expect(screen.getByRole('button', { name: '技能' })).toBeVisible()
+    expect(screen.getByText('Internal settings')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'settings.minimal.connect_model' })).not.toBeInTheDocument()
+    expect(mockUseQuery).not.toHaveBeenCalledWith('/models', expect.anything())
   })
 
   it.each(['click', 'auxclick'])(

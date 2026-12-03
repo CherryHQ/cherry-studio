@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as Ui from '@cherrystudio/ui'
 import type * as Naming from '@renderer/utils/naming'
 
-import type { MessageListMeta } from '../../types'
+import type { MessageListMeta, MessageRenderConfig } from '../../types'
 import MessageHeader from '../MessageHeader'
 
 const providerState = vi.hoisted(() => ({
@@ -16,6 +16,7 @@ const providerState = vi.hoisted(() => ({
     toggleAuthorProfile?: () => void
   },
   selection: undefined as { isMultiSelectMode: boolean; selectedMessageIds: string[] } | undefined,
+  presentation: undefined as MessageRenderConfig['presentation'],
   meta: {} as Partial<MessageListMeta>
 }))
 
@@ -28,6 +29,7 @@ vi.mock('@cherrystudio/ui', async (original) => {
     EmojiIcon: actual.EmojiIcon,
     Badge: ({ asChild, children }: { asChild?: boolean; children?: ReactNode }) =>
       asChild ? <>{children}</> : <span>{children}</span>,
+    Button: actual.Button,
     Checkbox: ({
       className,
       ...props
@@ -75,7 +77,8 @@ vi.mock('../../MessageListProvider', () => ({
   useMessageListSelection: () => providerState.selection,
   useMessageRenderConfig: () => ({
     userName: 'User',
-    messageStyle: 'plain'
+    messageStyle: 'plain',
+    presentation: providerState.presentation
   })
 }))
 
@@ -102,6 +105,7 @@ describe('MessageHeader', () => {
   beforeEach(() => {
     providerState.actions = {}
     providerState.selection = undefined
+    providerState.presentation = undefined
     providerState.meta = {}
   })
 
@@ -111,17 +115,17 @@ describe('MessageHeader', () => {
     expect(screen.queryByText('User')).not.toBeInTheDocument()
   })
 
-  it('keeps the body DOM and focus when the Run identity slot becomes visible', () => {
+  it('keeps focus in the body when the standard Run identity becomes visible', () => {
     const message = createMessage('assistant', { messageSnapshot: { id: 'agent', name: 'Run author' } })
     const body = <button type="button">Tool approval</button>
-    const view = render(<MessageHeader message={message} showHeader={false} contentSlot={body} />)
-    const tool = screen.getByRole('button', { name: 'Tool approval' })
-    tool.focus()
+    const view = render(<MessageHeader message={message} showHeader={false} showModelIdentity contentSlot={body} />)
+    screen.getByRole('button', { name: 'Tool approval' }).focus()
     expect(screen.queryByText('Run author')).not.toBeInTheDocument()
-    view.rerender(<MessageHeader message={message} showHeader contentSlot={body} />)
+
+    view.rerender(<MessageHeader message={message} showHeader showModelIdentity contentSlot={body} />)
+
     expect(screen.getByText('Run author')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Tool approval' })).toBe(tool)
-    expect(tool).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Tool approval' })).toHaveFocus()
   })
 
   it('updates historical author avatars and restores the snapshot after deletion', () => {
@@ -230,6 +234,25 @@ describe('MessageHeader', () => {
     // A user message never opens the Assistant's profile from its own avatar.
     rerender(<MessageHeader message={createMessage('user', { id: 'message-3' })} />)
     expect(screen.queryByRole('button', { name: 'chat.profile_pane.open' })).toBeNull()
+  })
+
+  it('keeps the goal-round badge in simplified replies while hiding the author and model', () => {
+    providerState.meta = { assistantProfile: { id: 'writer', name: 'Writer', avatar: '✍️' } }
+    providerState.presentation = 'simplified'
+
+    render(
+      <MessageHeader
+        message={createMessage('assistant', {
+          model: { id: 'recorded-model', name: 'Recorded model', provider: 'provider' },
+          turnOrigin: { kind: 'goal-round', round: 2 }
+        })}
+        showModelIdentity
+      />
+    )
+
+    expect(screen.queryByText('Writer')).not.toBeInTheDocument()
+    expect(screen.queryByText('Recorded model')).not.toBeInTheDocument()
+    expect(screen.getByText('Goal round 2')).toBeVisible()
   })
 
   it('explains a runtime-started assistant turn with its origin', () => {

@@ -25,8 +25,10 @@ import type {
 } from '@renderer/components/composer/tools/types'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import { useQuickPanel } from '@renderer/components/QuickPanel'
+import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import type { Assistant } from '@renderer/types/assistant'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import { cn } from '@renderer/utils/style'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { Model } from '@shared/data/types/model'
 
@@ -432,12 +434,16 @@ export const ComposerActiveToolControls = ({ inputAdapter }: ComposerToolMenuPro
 
 export const ComposerToolMenu = ({ unifiedPanelControl }: ComposerToolMenuProps) => {
   const { t } = useTranslation()
+  const minimalHome = useMinimalMode()?.isHome
   if (!unifiedPanelControl?.available) return null
 
   return (
     <button
       type="button"
-      className="flex size-[30px] shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground dark:text-foreground"
+      className={cn(
+        'flex size-[30px] shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground dark:text-foreground',
+        minimalHome && 'bg-muted focus-visible:bg-accent'
+      )}
       aria-label={t('settings.quickPanel.title')}
       onClick={() => unifiedPanelControl.open()}>
       <Plus size={18} className="dark:text-current!" />

@@ -2563,6 +2563,31 @@ describe('GlobalSearchPanel', () => {
     ])
   })
 
+  it('keeps recent conversations visible in minimal mode even after visiting several settings pages', () => {
+    mocks.preferenceValues['ui.mode'] = 'minimal'
+    mocks.recentItems = [
+      {
+        kind: 'route',
+        url: '/app/settings',
+        title: 'Settings',
+        icon: 'settings',
+        lastAccessTime: 30
+      },
+      {
+        kind: 'session',
+        sessionId: 'session-1',
+        title: 'Budget notes',
+        lastAccessTime: 20
+      }
+    ]
+
+    render(<GlobalSearchPanel onClose={mocks.onClose} />)
+
+    expect(screen.getByRole('option', { name: /Budget notes/ })).toBeVisible()
+    expect(screen.queryByRole('option', { name: /Settings/ })).not.toBeInTheDocument()
+    expect(mocks.recentItems.some((entry) => entry.kind === 'route')).toBe(true)
+  })
+
   it('cleans legacy assistant library route recents on open', async () => {
     const user = userEvent.setup()
     const settingsRecent = {

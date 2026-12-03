@@ -198,6 +198,18 @@
     align-self: self-end;
   }
 
+  .dark .message-user-bubble-emphasized {
+    --chat-user: color-mix(in oklab, var(--card-foreground) 94%, var(--primary-foreground));
+    --foreground: var(--primary-foreground);
+    --muted-foreground: color-mix(in oklab, var(--foreground) 72%, var(--chat-user));
+    --foreground-tertiary: var(--muted-foreground);
+    --link: color-mix(in oklab, var(--info) 65%, var(--foreground));
+    --primary: var(--link);
+    --background-subtle: color-mix(in oklab, var(--foreground) 7%, transparent);
+    --border-subtle: color-mix(in oklab, var(--foreground) 14%, transparent);
+    --muted: var(--background-subtle);
+  }
+
   :is(.bubble.messages-container, .bubble .messages-container):not(.multi-select-mode) .message-user .MessageFooter {
     margin-top: 2px;
     align-self: self-end;
@@ -205,7 +217,7 @@
 
   :is(.bubble.messages-container, .bubble .messages-container):not(.multi-select-mode)
     .message-assistant
-    .message-content-container {
+    .message-content-container:not(.message-assistant-bubble) {
     padding-left: 0;
   }
 

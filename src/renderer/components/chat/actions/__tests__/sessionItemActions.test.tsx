@@ -305,3 +305,14 @@ describe('session item actions', () => {
     expect(withNoCopyCallbacks.find((action) => action.id === 'session.copy')).toBeUndefined()
   })
 })
+
+it('hides sidebar shortcuts when the sidebar is unavailable without hiding local pin actions', () => {
+  const context = createSessionActionFixture({ onToggleSidebar: undefined })
+  const actions = resolveSessionMenuActions(context)
+  expect(actions.some((action) => action.id === 'session.toggle-sidebar')).toBe(false)
+  const availableActions = resolveSessionMenuActions({ ...context, onToggleSidebar: vi.fn() })
+  expect(availableActions.some((action) => action.id === 'session.toggle-sidebar')).toBe(true)
+  expect(actions.map((action) => action.id)).toEqual(
+    availableActions.filter((action) => action.id !== 'session.toggle-sidebar').map((action) => action.id)
+  )
+})

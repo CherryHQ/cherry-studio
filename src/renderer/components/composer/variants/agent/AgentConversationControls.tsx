@@ -12,6 +12,7 @@ import { OpenTargetButton } from '@renderer/components/OpenTarget'
 import { type ResourceEditDialogTarget } from '@renderer/components/resourceCatalog/dialogs/edit'
 import { AgentSelector } from '@renderer/components/resourceCatalog/selectors'
 import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
+import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { useProviderDisplayName } from '@renderer/hooks/useProvider'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { getProviderDisplayNameById } from '@renderer/utils/naming'
@@ -57,6 +58,7 @@ export interface AgentConversationControlsProps {
   shouldAutoSelectCreatedAgent: boolean
   side: 'top' | 'bottom'
   iconOnly?: boolean
+  hideAgentControl?: boolean
   agentTriggerMode: 'selector' | 'edit'
   canChangeModel: boolean
   onAgentChange: (agentId: string | null) => void | Promise<void>
@@ -213,6 +215,7 @@ function ModelControl({
   AgentConversationControlsProps,
   'model' | 'selectModelLabel' | 'canChangeModel' | 'side' | 'iconOnly' | 'onModelSelect' | 'modelFilter'
 >) {
+  const minimalHome = useMinimalMode()?.isHome
   const baseTriggerClassName = side === 'bottom' ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS : COMPOSER_SELECTOR_BUTTON_CLASS
   const triggerClassName = cn(
     baseTriggerClassName,
@@ -236,7 +239,14 @@ function ModelControl({
           canChangeModel ? (model ? 'text-foreground' : 'text-muted-foreground') : undefined,
           labelClassName
         )}>
-        {modelLabel}
+        {minimalHome && side === 'bottom' && model ? (
+          <>
+            {model.name}
+            <span className="text-muted-foreground">{` | ${providerName}`}</span>
+          </>
+        ) : (
+          modelLabel
+        )}
       </span>
       <ChevronDown size={14} aria-hidden className={cn('text-muted-foreground', iconOnly && model && 'hidden')} />
     </Button>
@@ -410,7 +420,7 @@ function WorkspaceControl({
 export function AgentConversationControls(props: AgentConversationControlsProps) {
   return (
     <>
-      <AgentControl {...props} />
+      {!props.hideAgentControl && <AgentControl {...props} />}
       {props.agent?.type === 'local' ? (
         <LocalAgentModelControl
           key={props.agent.id}

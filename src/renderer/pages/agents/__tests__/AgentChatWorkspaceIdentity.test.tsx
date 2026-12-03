@@ -29,7 +29,6 @@ vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
 vi.mock('../components/AgentRightPane', () => ({
   AgentRightPane: {
     Scope: ({ children }: PropsWithChildren) => <>{children}</>,
-    DetailsLayout: ({ children }: PropsWithChildren) => <>{children}</>,
     Viewport: () => null,
     Shortcuts: () => null
   },
