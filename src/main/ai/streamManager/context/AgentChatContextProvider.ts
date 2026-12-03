@@ -82,6 +82,7 @@ export type ValidatedAgentDispatch = {
   userMessageId: string
   userMessageParts: CherryMessagePart[]
   deliveryMessage?: AgentSessionMessageEntity
+  recordMemorySubmission?: (id: string, parts: readonly unknown[]) => void
   resendUnsent?: Pick<AgentSessionMessageEntity, 'id' | 'updatedAt'>
   shouldAutoNameInitialTurn: boolean
 }
@@ -176,6 +177,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
       throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Unsupported agent runtime type: ${agent.type}`)
     }
     const parentMessageId = agentSessionMessageService.captureHead(sessionId)
+    const recordMemorySubmission =
+      !isHeadless && !req.agentDeliveryMessage
+        ? application.get('MemoryDreamingService').authorizeSubmission('agent', sessionId, agentId)
+        : undefined
     await driver.validateSession(session, { headless: isHeadless })
 
     const deliveryMessage = req.agentDeliveryMessage
@@ -255,6 +260,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       userMessageId: deliveryMessage?.id ?? uuidv7(),
       userMessageParts,
       ...(deliveryMessage ? { deliveryMessage } : {}),
+      recordMemorySubmission,
       ...(unsent && { resendUnsent: { id: unsent.id, updatedAt: unsent.updatedAt } }),
       shouldAutoNameInitialTurn
     }
@@ -294,6 +300,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
     )
     if (validated.resendUnsent)
       agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, validated.resendUnsent)
+    validated.recordMemorySubmission?.(savedMessages[0].id, savedMessages[0].data.parts ?? [])
     return {
       validated,
       assistantMessageId,
@@ -490,6 +497,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
         : agentSessionMessageService.saveMessage(params, { publishDataChange: true })
       if (resendUnsent) this.notifyReservedMessages({ validated, savedMessages: [savedUserMessage] })
 
+      validated.recordMemorySubmission?.(savedUserMessage.id, savedUserMessage.data.parts ?? [])
       application.get('AgentSessionRuntimeService').enqueueUserMessage(validated.sessionId, savedUserMessage, {
         headless: validated.headless,
         ...(validated.permissionModeOverride ? { permissionModeOverride: validated.permissionModeOverride } : {}),
