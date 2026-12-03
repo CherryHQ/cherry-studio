@@ -1,9 +1,11 @@
 import fs from 'fs/promises'
 import path from 'path'
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
+import { tryTestRipgrepPath } from '@main/services/file/tree/__tests__/ripgrepTestUtils'
+import * as binaryResolver from '@main/utils/binaryResolver'
 import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
@@ -79,6 +81,39 @@ describe('filesystem MCP preset root', () => {
     )
 
     expect(toolText(result)).toContain('configured note')
+  })
+})
+
+describe('filesystem MCP glob results', () => {
+  const rgPath = tryTestRipgrepPath()
+
+  it.skipIf(!rgPath)('returns the newest matching files before applying the result limit', async () => {
+    vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
+    const root = await createTempDir('glob-order-')
+    // Make the default traversal order deterministic across filesystems.
+    const config = path.join(root, 'ripgrep.conf')
+    await fs.writeFile(config, '--sort=path\n')
+    vi.stubEnv('RIPGREP_CONFIG_PATH', config)
+    onTestFinished(() => {
+      vi.unstubAllEnvs()
+    })
+    const reports = path.join(root, 'reports')
+    await fs.mkdir(reports)
+    const paths: string[] = []
+    for (let i = 0; i < 105; i++) {
+      const file = path.join(reports, `report-${String(i).padStart(3, '0')}.${i < 100 ? 'md' : 'txt'}`)
+      await fs.writeFile(file, '')
+      const time = new Date(Date.UTC(2025, 0, 1, 0, i))
+      await fs.utimes(file, time, time)
+      paths.push(file)
+    }
+
+    const exactLimit = await globTool({ pattern: '*.md', path: reports }, root)
+    expect(toolText(exactLimit).split('\n')).toEqual(paths.slice(0, 100).reverse())
+
+    const [matches, notice] = toolText(await globTool({ pattern: 'report-*' }, root)).split('\n\n')
+    expect(matches.split('\n')).toEqual(paths.slice(-100).reverse())
+    expect(notice).toContain('truncated to 100')
   })
 })
 

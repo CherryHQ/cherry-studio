@@ -4,7 +4,6 @@ import path from 'path'
 import type { CallToolResult } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
-import type { FileInfo } from '../types'
 import { logger, MAX_FILES_LIMIT, runRipgrep, validatePath } from '../types'
 
 // Schema definition
@@ -46,12 +45,13 @@ export async function handleGlobTool(args: z.infer<typeof GlobToolSchema>, baseD
     throw new Error('Pattern cannot be empty')
   }
 
-  const files: FileInfo[] = []
+  const files: string[] = []
   let truncated = false
 
   // Build ripgrep arguments for file listing using --glob=pattern format
   const rgArgs: string[] = [
     '--files',
+    '--sortr=modified',
     '--follow',
     '--hidden',
     `--glob=${pattern}`,
@@ -80,11 +80,6 @@ export async function handleGlobTool(args: z.infer<typeof GlobToolSchema>, baseD
     logger.debug('Parsed lines from ripgrep', { lineCount: lines.length, lines })
 
     for (const line of lines) {
-      if (files.length >= MAX_FILES_LIMIT) {
-        truncated = true
-        break
-      }
-
       const filePath = line.trim()
       if (!filePath) continue
 
@@ -93,32 +88,24 @@ export async function handleGlobTool(args: z.infer<typeof GlobToolSchema>, baseD
       try {
         // Re-validate each result to filter out symlink escapes (--follow traverses symlinks)
         await validatePath(absolutePath, baseDir)
-        const stats = await fs.stat(absolutePath)
-        files.push({
-          path: absolutePath,
-          type: 'file', // ripgrep --files only returns files
-          size: stats.size,
-          modified: stats.mtime
-        })
+        if (!(await fs.stat(absolutePath)).isFile()) continue
+        if (files.length === MAX_FILES_LIMIT) {
+          truncated = true
+          break
+        }
+        files.push(absolutePath)
       } catch (error) {
         logger.debug('Failed to stat or validate file from ripgrep output, skipping', { file: absolutePath, error })
       }
     }
   }
 
-  // Sort by modification time (newest first)
-  files.sort((a, b) => {
-    const aTime = a.modified ? a.modified.getTime() : 0
-    const bTime = b.modified ? b.modified.getTime() : 0
-    return bTime - aTime
-  })
-
   // Format output - always use absolute paths
   const output: string[] = []
   if (files.length === 0) {
     output.push(`No files found matching pattern "${args.pattern}" in ${validPath}`)
   } else {
-    output.push(...files.map((f) => f.path))
+    output.push(...files)
     if (truncated) {
       output.push('')
       output.push(`(Results truncated to ${MAX_FILES_LIMIT} files. Consider using a more specific pattern.)`)

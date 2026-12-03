@@ -16,13 +16,6 @@ export const MAX_FILES_LIMIT = 100
 export const MAX_GREP_MATCHES = 100
 
 // Common types
-export interface FileInfo {
-  path: string
-  type: 'file' | 'directory'
-  size?: number
-  modified?: Date
-}
-
 export interface GrepMatch {
   file: string
   line: number
