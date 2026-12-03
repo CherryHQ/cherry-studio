@@ -20,7 +20,17 @@ export const providerRules: readonly ScanRule[] = [
     attribution: 'user-fixable',
     devMessage: 'A provider rejected the request over billing (402): the account is out of balance, quota, or credits.',
     anchors: [
-      /(?:status(?:Code)?["\s:]{0,4}|\bHTTP[ /]?)402\b|payment required|insufficient (?:balance|quota|credits?)|余额不足/i
+      /(?:status(?:Code)?["\s:]{0,4}|\bHTTP[ /]?)402\b|payment required|insufficient (?:balance|quota|credits?)|requires more credits|fewer max_tokens|fewer max tokens|can only afford|余额不足/i
+    ]
+  },
+  {
+    id: 'provider-insufficient-credit-for-max-tokens',
+    domain: 'provider',
+    attribution: 'user-fixable',
+    devMessage:
+      'A metered gateway (e.g. OpenRouter) pre-authorised input + max_tokens and the remaining credit covers fewer output tokens than requested (402 "requires more credits, or fewer max_tokens ... can only afford N"). The balance is not necessarily zero: retry with the affordable max_tokens or lower Max Tokens, then top up if needed.',
+    anchors: [
+      /requires more credits[\s\S]{0,120}?fewer max.?tokens|you requested up to\s+\d+[\s\S]{0,120}?can only afford\s+\d+/i
     ]
   },
   {

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-03-openrouter-insufficient-credit-max-tokens.md
+2026-12-03-openrouter-insufficient-credit-max-tokens.md: 2fd1e442dfac0320dea181aa37110407f4c008a5
+2026-12-03-openrouter-insufficient-credit-max-tokens.zh.md: 43b3fa2f8be3f46743f1ff438ce9374be756562b
