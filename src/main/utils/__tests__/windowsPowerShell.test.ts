@@ -181,6 +181,20 @@ describe('resolvePowerShellDownloadUrls', () => {
         isInChina: false
       })
     ).toEqual([pkg.url])
+
+    expect(
+      resolvePowerShellDownloadUrls(pkg, {
+        githubMirror: 'https://user:pass@mirror.example/',
+        isInChina: false
+      })
+    ).toEqual([pkg.url])
+
+    expect(
+      resolvePowerShellDownloadUrls(pkg, {
+        githubMirror: 'https://token@mirror.example/',
+        isInChina: false
+      })
+    ).toEqual([pkg.url])
   })
 })
 

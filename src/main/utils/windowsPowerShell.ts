@@ -113,7 +113,7 @@ export function resolvePowerShellDownloadUrls(
   if (mirrorRaw) {
     try {
       const parsed = new URL(mirrorRaw)
-      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !parsed.username && !parsed.password) {
         urls.push(`${mirrorRaw.replace(/\/+$/u, '')}/${pkg.url}`)
       }
     } catch {

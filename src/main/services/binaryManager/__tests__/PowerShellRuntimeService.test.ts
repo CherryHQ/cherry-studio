@@ -1,21 +1,38 @@
+import type { ChildProcess, spawn as nodeSpawn } from 'node:child_process'
 import * as childProcess from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import fs from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 
+import { createPowerShellToolDefinition } from '@earendil-works/pi-coding-agent'
 import { net } from 'electron'
 import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { loggerService } from '@logger'
+import { createPiPowerShellOperations, mergePiShellExecutionEnv } from '@main/ai/runtime/pi/piShell'
 import { BaseService } from '@main/core/lifecycle'
+import type * as Platform from '@main/core/platform'
 import { regionService } from '@main/services/RegionService'
 import * as windowsPowerShell from '@main/utils/windowsPowerShell'
 import type { PowerShellRuntimePackage } from '@main/utils/windowsPowerShell'
 
 import { PowerShellRuntimeService } from '../PowerShellRuntimeService'
+
+const platformState = vi.hoisted(() => ({ isWin: process.platform === 'win32' }))
+
+vi.mock('@main/core/platform', async (importOriginal) => ({
+  ...(await importOriginal<typeof Platform>()),
+  get isWin() {
+    return platformState.isWin
+  }
+}))
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof childProcess>()
@@ -24,7 +41,7 @@ vi.mock('node:child_process', async (importOriginal) => {
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof FsPromises>()
-  return { ...actual, rm: vi.fn(actual.rm) }
+  return { ...actual, rename: vi.fn(actual.rename), rm: vi.fn(actual.rm) }
 })
 
 vi.mock('@main/services/RegionService', () => ({
@@ -69,6 +86,10 @@ describe('PowerShellRuntimeService', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
     BaseService.resetInstances()
+    platformState.isWin = process.platform === 'win32'
+    const actualFsPromises = await vi.importActual<typeof FsPromises>('node:fs/promises')
+    vi.mocked(rename).mockImplementation(actualFsPromises.rename)
+    vi.mocked(rm).mockImplementation(actualFsPromises.rm)
     root = await mkdtemp(path.join(os.tmpdir(), 'cherry-pwsh-svc-'))
     githubMirror = undefined
     archiveBuffer = await createZipFixture({ 'pwsh.exe': 'fake-pwsh-executable', 'Modules/stub.txt': 'ok' })
@@ -131,7 +152,7 @@ describe('PowerShellRuntimeService', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
-  it('tries configured githubMirror first, falls back to GitHub official URL, verifies archive and commits atomically', async () => {
+  it('tries configured githubMirror first, logs sanitized source on failure, skips region lookup without chinaMirrorUrl, and commits atomically', async () => {
     githubMirror = 'https://gh-mirror.example/'
     const requestedUrls: string[] = []
     vi.mocked(net.fetch).mockImplementation(async (url) => {
@@ -146,7 +167,16 @@ describe('PowerShellRuntimeService', () => {
     const status = await waitForSettled(service)
 
     expect(status).toEqual({ phase: 'ready', version: '7.5.13' })
+    expect(regionService.isInChina).not.toHaveBeenCalled()
     expect(requestedUrls).toEqual([`https://gh-mirror.example/${pkg.url}`, pkg.url])
+    expect(loggerService.warn).toHaveBeenCalledWith(
+      'PowerShell download source failed; trying fallback',
+      expect.objectContaining({ source: 'https://gh-mirror.example' })
+    )
+    const fallbackWarnCall = vi
+      .mocked(loggerService.warn)
+      .mock.calls.find(([msg]) => msg === 'PowerShell download source failed; trying fallback')
+    expect(fallbackWarnCall?.[1]).not.toHaveProperty('url')
 
     const installDir = path.join(root, '7.5.13', 'x64')
     expect(service.getInstalledExecutable()).toBe(path.join(installDir, 'pwsh.exe'))
@@ -156,6 +186,125 @@ describe('PowerShellRuntimeService', () => {
       sha256: pkg.sha256,
       executableSize: 'fake-pwsh-executable'.length
     })
+  })
+
+  it('rejects credential-bearing githubMirror URLs and queries regionService only when chinaMirrorUrl is defined', async () => {
+    githubMirror = 'https://user:secret@gh-mirror.example/'
+    pkg = {
+      ...pkg,
+      chinaMirrorUrl: 'https://mirror.example.cn/powershell/PowerShell-7.5.13-win-x64.zip'
+    }
+    vi.mocked(regionService.isInChina).mockResolvedValue(true)
+    const requestedUrls: string[] = []
+    vi.mocked(net.fetch).mockImplementation(async (url) => {
+      requestedUrls.push(String(url))
+      return new Response(webStreamOf(archiveBuffer), { status: 200 })
+    })
+
+    await service._doAllReady()
+    const status = await waitForSettled(service)
+
+    expect(status).toEqual({ phase: 'ready', version: '7.5.13' })
+    expect(regionService.isInChina).toHaveBeenCalledTimes(1)
+    expect(requestedUrls).toEqual([pkg.chinaMirrorUrl])
+  })
+
+  it('preserves and restores a preexisting install directory when repair commit rename fails', async () => {
+    const installDir = path.join(root, '7.5.13', 'x64')
+    await mkdir(installDir, { recursive: true })
+    await writeFile(path.join(installDir, 'existing.txt'), 'keep-me')
+    await writeFile(path.join(installDir, 'installed.json'), '{"version":"corrupt"}')
+
+    const actualRename = (await vi.importActual<typeof FsPromises>('node:fs/promises')).rename
+    vi.mocked(rename).mockImplementation(async (src, dest) => {
+      if (String(dest) === installDir && !String(src).includes('.backup-')) {
+        throw Object.assign(new Error('access denied during commit'), { code: 'EACCES' })
+      }
+      return actualRename(src, dest)
+    })
+    vi.mocked(net.fetch).mockResolvedValue(new Response(webStreamOf(archiveBuffer), { status: 200 }))
+
+    await service._doAllReady()
+    const status = await waitForSettled(service)
+
+    expect(status).toEqual({ phase: 'error', version: '7.5.13', error: 'storage' })
+    expect(await readFile(path.join(installDir, 'existing.txt'), 'utf8')).toBe('keep-me')
+    expect(await readdir(path.dirname(installDir))).toEqual(['x64'])
+  })
+
+  it('wires newly installed managed pwsh.exe into Pi powershell tool ahead of Store stubs without host PATH pwsh', async () => {
+    platformState.isWin = true
+    vi.mocked(net.fetch).mockResolvedValue(new Response(webStreamOf(archiveBuffer), { status: 200 }))
+
+    await service._doAllReady()
+    const status = await waitForSettled(service)
+    expect(status).toEqual({ phase: 'ready', version: '7.5.13' })
+
+    const installDir = path.join(root, '7.5.13', 'x64')
+    const managedDir = windowsPowerShell.getManagedPowerShellDir({ pkg, root })
+    expect(managedDir).toBe(installDir)
+    vi.spyOn(windowsPowerShell, 'getManagedPowerShellDirs').mockReturnValue([managedDir!])
+    const expectedExe = path.win32.join(installDir, 'pwsh.exe')
+    const storeAlias = 'C:\\Users\\Alice\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe'
+    const legacyPs = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    const spawnSpy = vi.fn((shell: string, args: readonly string[], opts: unknown) => {
+      void shell
+      void args
+      void opts
+      const child = new EventEmitter() as ChildProcess & {
+        stdout: PassThrough
+        stderr: PassThrough
+      }
+      child.stdout = new PassThrough()
+      child.stderr = new PassThrough()
+      queueMicrotask(() => {
+        child.stdout.end('7.5.13\n')
+        child.stderr.end()
+        child.emit('exit', 0)
+        child.emit('close', 0)
+      })
+      return child
+    })
+
+    const hasVirtualOrManagedFile = (candidate: string) => {
+      const lower = candidate.toLowerCase()
+      if (lower === storeAlias.toLowerCase() || lower === legacyPs.toLowerCase()) return true
+      const nativeCandidate = candidate.replaceAll('\\', '/')
+      return nativeCandidate.startsWith(root) && fs.existsSync(nativeCandidate)
+    }
+
+    const tool = createPowerShellToolDefinition(root, {
+      operations: createPiPowerShellOperations({
+        resolveExecutable: (childEnv) =>
+          windowsPowerShell.resolveWindowsPowerShellExecutable({
+            env: childEnv,
+            platform: 'win32',
+            existsSync: hasVirtualOrManagedFile,
+            isFile: hasVirtualOrManagedFile
+          }),
+        spawn: spawnSpy as unknown as typeof nodeSpawn,
+        access: async () => undefined
+      }),
+      spawnHook: (context) => ({
+        ...context,
+        env: mergePiShellExecutionEnv({
+          Path: 'C:\\Users\\Alice\\AppData\\Local\\Microsoft\\WindowsApps',
+          SystemRoot: 'C:\\Windows'
+        })
+      })
+    })
+
+    await tool.execute(
+      'call-managed',
+      { command: '$PSVersionTable.PSVersion.ToString()' },
+      undefined,
+      undefined,
+      undefined as never
+    )
+
+    expect(spawnSpy).toHaveBeenCalledTimes(1)
+    expect(spawnSpy.mock.calls[0][0]).toBe(expectedExe)
+    expect(spawnSpy.mock.calls[0][1].at(-1)).not.toContain('NativeCommandError*')
   })
 
   it('rejects corrupted archive hashes and leaves no installed directory behind', async () => {

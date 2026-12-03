@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createWriteStream, statSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -44,6 +44,15 @@ export interface PowerShellRuntimeStatus {
 
 class PowerShellIntegrityError extends Error {}
 class PowerShellStorageError extends Error {}
+
+function formatSafeDownloadSource(url: string): string {
+  try {
+    const parsed = new URL(url)
+    return `${parsed.protocol}//${parsed.host}`
+  } catch {
+    return 'unknown'
+  }
+}
 
 /**
  * Manages silent background acquisition of a portable PowerShell 7 runtime on
@@ -128,11 +137,13 @@ export class PowerShellRuntimeService extends BaseService {
 
     try {
       const githubMirror = application.get('PreferenceService').get(BINARY_INSTALL_PREFERENCE_KEY)?.githubMirror
-      const isInChina = await regionService.isInChina(signal).catch((error) => {
-        signal.throwIfAborted()
-        logger.debug('Region lookup unavailable for PowerShell runtime download', { error })
-        return false
-      })
+      const isInChina = pkg.chinaMirrorUrl
+        ? await regionService.isInChina(signal).catch((error) => {
+            signal.throwIfAborted()
+            logger.debug('Region lookup unavailable for PowerShell runtime download', { error })
+            return false
+          })
+        : false
       const urls = resolvePowerShellDownloadUrls(pkg, { githubMirror, isInChina })
       const archivePath = path.join(staging, pkg.assetName)
 
@@ -144,7 +155,10 @@ export class PowerShellRuntimeService extends BaseService {
         } catch (error) {
           signal.throwIfAborted()
           if (index === urls.length - 1) throw error
-          logger.warn('PowerShell download source failed; trying fallback', { url, error })
+          logger.warn('PowerShell download source failed; trying fallback', {
+            source: formatSafeDownloadSource(url),
+            error
+          })
         }
       }
 
@@ -167,15 +181,42 @@ export class PowerShellRuntimeService extends BaseService {
       )
 
       const installDir = getManagedPowerShellInstallDir(root, pkg)
-      await mkdir(path.dirname(installDir), { recursive: true })
-      await rm(installDir, { recursive: true, force: true }).catch(() => {})
-      await rename(unpacked, installDir)
+      await this.commitInstallDir(unpacked, installDir)
 
       this.status = { phase: 'ready', version: pkg.version }
       await this.cleanupOtherVersions(root, pkg.version, path.basename(staging))
     } finally {
       await rm(staging, { recursive: true, force: true }).catch((error) => {
         logger.warn('Could not remove PowerShell runtime staging directory', { error })
+      })
+    }
+  }
+
+  private async commitInstallDir(unpacked: string, installDir: string): Promise<void> {
+    await mkdir(path.dirname(installDir), { recursive: true })
+    const backupDir = `${installDir}.backup-${randomUUID()}`
+    let movedExisting = false
+    try {
+      await rename(installDir, backupDir)
+      movedExisting = true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+
+    try {
+      await rename(unpacked, installDir)
+    } catch (error) {
+      if (movedExisting) {
+        await rename(backupDir, installDir).catch((rollbackError) => {
+          logger.warn('Could not restore PowerShell runtime directory after commit failure', { error: rollbackError })
+        })
+      }
+      throw error
+    }
+
+    if (movedExisting) {
+      await rm(backupDir, { recursive: true, force: true }).catch((error) => {
+        logger.debug('Skipped locked PowerShell runtime backup cleanup', { error })
       })
     }
   }
@@ -283,6 +324,13 @@ export class PowerShellRuntimeService extends BaseService {
           // Windows keeps DLL handles open while a background pwsh process is running; retry on next startup.
           logger.debug('Skipped locked PowerShell runtime directory cleanup', { entry: entry.name, error })
         }
+      }
+      const activeVersionDir = path.join(root, activeVersion)
+      for (const entry of await readdir(activeVersionDir, { withFileTypes: true }).catch(() => [])) {
+        if (!entry.isDirectory() || !entry.name.includes('.backup-')) continue
+        await rm(path.join(activeVersionDir, entry.name), { recursive: true, force: true }).catch((error) => {
+          logger.debug('Skipped locked PowerShell runtime backup cleanup', { entry: entry.name, error })
+        })
       }
     } catch (error) {
       logger.debug('Could not scan PowerShell runtime root for cleanup', { error })
