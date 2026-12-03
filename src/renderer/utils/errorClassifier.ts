@@ -9,6 +9,7 @@ export interface ErrorClassification {
   category: ErrorCategory
   i18nKey: string
   navTarget: string | null
+  description?: string
 }
 
 /** Claude Code process exit surfaced by the main process; see `processExitDiagnostics`. */
@@ -178,6 +179,30 @@ export function getErrorHttpStatus(error: SerializedError): number | undefined {
   return terminalStatus !== undefined && terminalStatus >= 500 && terminalStatus < 600 ? terminalStatus : undefined
 }
 
+function getNativeModelConfigurationFailure(error: SerializedError): { route: string; modelId: string } | null {
+  if (
+    error.name === 'AI_APICallError' ||
+    isSerializedAiSdkRetryError(error) ||
+    getErrorHttpStatus(error) !== undefined
+  ) {
+    return null
+  }
+
+  const errorBag = error as Record<string, unknown>
+  const provider = typeof errorBag.provider === 'string' ? errorBag.provider.trim() : ''
+  const modelId = typeof errorBag.modelId === 'string' ? errorBag.modelId.trim() : ''
+  if (error.i18nKey === 'diagnosis.native_model.summary' && provider && modelId) {
+    return { route: provider, modelId }
+  }
+
+  const message = typeof error.message === 'string' ? error.message : ''
+  const match = /\bpi-ai provider "([^"\r\n]+)" has no configured model "([^"\r\n]+)"/i.exec(message)
+  if (match && match[1].trim() && match[2].trim()) {
+    return { route: match[1].trim(), modelId: match[2].trim() }
+  }
+  return null
+}
+
 export function getProviderAuthenticationFailure(error?: SerializedError): { providerId: string } | null {
   if (!error) return null
   if (error.i18nKey === 'chat.provider_sign_in_required' && typeof error.providerId === 'string') {
@@ -279,6 +304,15 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   if (localFailure) {
     const model = classify('model')
     return localFailure.providerId && !localFailure.modelId ? { ...model, navTarget: '/settings/provider' } : model
+  }
+  const nativeModelFailure = getNativeModelConfigurationFailure(error)
+  if (nativeModelFailure) {
+    return {
+      category: 'model',
+      i18nKey: 'error.diagnosis.native_model.summary',
+      navTarget: '/settings/provider',
+      description: `${nativeModelFailure.route} · ${nativeModelFailure.modelId}`
+    }
   }
   const numStatus = getErrorHttpStatus(error)
 

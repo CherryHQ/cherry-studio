@@ -56,6 +56,32 @@ function makeCopiedRetry(
 }
 
 describe('classifyError', () => {
+  const nativeModelRefusal =
+    'pi-ai provider "cherry-studio-codemate-gateway" has no configured model "radeon-cloud:DeepSeek-V4-Flash"'
+
+  it.each<[string, Partial<SerializedError>, string]>([
+    ['HTTP 401', { statusCode: 401 }, 'auth'],
+    ['HTTP 403', { statusCode: 403 }, 'permission'],
+    ['HTTP 429', { statusCode: 429 }, 'rate_limit'],
+    ['HTTP 503', { statusCode: 503 }, 'server'],
+    ['status-less API error', makeApiCallAttempt({ message: nativeModelRefusal }), 'stream'],
+    [
+      'retry wrapper',
+      makeCopiedRetry(nativeModelRefusal, [makeApiCallAttempt({ providerErrorCategory: 'quota' })]),
+      'quota'
+    ],
+    ['provider category', { providerErrorCategory: 'quota' }, 'quota'],
+    ['local error', { errorSource: 'local' }, 'unknown'],
+    [
+      'missing adapter',
+      { message: 'NO_ADAPTER: no adapter registered for provider "cherry-studio-codemate-gateway"' },
+      'stream'
+    ]
+  ])('keeps the existing diagnosis for a native-model lookalike (%s)', (_scenario, overrides, category) => {
+    const error = makeError({ message: nativeModelRefusal, streamStage: 'response-stream', ...overrides })
+    expect(classifyError(error).i18nKey).toBe(`error.diagnosis.${category}`)
+  })
+
   it.each([
     'Response: content-type json, empty body, 0 bytes, request-id absent, server nginx.',
     'Response: content-type json, body is JSON but not a Message, 107 bytes, request-id absent.'

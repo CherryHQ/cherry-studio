@@ -13,6 +13,67 @@ import { toast } from '../toast'
 
 afterEach(() => toast.closeAll())
 
+describe('DSH gateway model configuration toasts', () => {
+  const refusal = {
+    name: 'Error',
+    message: 'pi-ai provider "cherry-studio-codemate-gateway" has no configured model "radeon-cloud:DeepSeek-V4-Flash"',
+    stack: null,
+    streamStage: 'response-stream'
+  }
+
+  it('shows a warning with the gateway route and model ID without provider context', () => {
+    const key = toast.errorFromException(refusal)
+
+    expect(toast.getToastQueue().toasts.find((item) => item.key === key)).toMatchObject({
+      type: 'warning',
+      title: enUS['error.diagnosis.native_model.summary'],
+      description: 'cherry-studio-codemate-gateway · radeon-cloud:DeepSeek-V4-Flash',
+      details: refusal.message,
+      action: undefined
+    })
+  })
+
+  it.each([
+    {
+      scenario: 'ACP refusal with a bracketed model ID',
+      error: {
+        ...refusal,
+        message:
+          'Internal error\npi-ai provider "cherry-studio-codemate-gateway" has no configured model "anthropic:claude-opus-4-6[1m]"'
+      },
+      modelId: 'anthropic:claude-opus-4-6[1m]'
+    },
+    {
+      scenario: 'app-owned saved-selection failure',
+      error: {
+        ...refusal,
+        message: 'The selected DeepSeek Harness model is disabled',
+        i18nKey: 'diagnosis.native_model.summary',
+        provider: 'cherry-studio-codemate-gateway',
+        modelId: 'radeon-cloud:DeepSeek-V4-Flash'
+      },
+      modelId: 'radeon-cloud:DeepSeek-V4-Flash'
+    }
+  ])('shows the gateway route and model ID for a $scenario', ({ error, modelId }) => {
+    const key = toast.errorFromException(error)
+
+    expect(toast.getToastQueue().toasts.find((item) => item.key === key)).toMatchObject({
+      type: 'warning',
+      title: enUS['error.diagnosis.native_model.summary'],
+      description: `cherry-studio-codemate-gateway · ${modelId}`
+    })
+  })
+
+  it('keeps the caller-provided network diagnosis and description', () => {
+    const key = toast.errorFromException(refusal, { category: 'network' })
+
+    expect(toast.getToastQueue().toasts.find((item) => item.key === key)).toMatchObject({
+      title: enUS['error.diagnosis.network'],
+      description: undefined
+    })
+  })
+})
+
 describe('provider entitlement toasts', () => {
   it('shows permission without a billing action and preserves real quota recovery', () => {
     const provider = { id: 'groq', name: 'Groq' }

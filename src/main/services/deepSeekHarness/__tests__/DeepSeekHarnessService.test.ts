@@ -9,9 +9,11 @@ import { MockMainPreferenceServiceExport } from '@test-mocks/main/PreferenceServ
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
 import { parse } from 'yaml'
 
+import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import type * as ProcessRunner from '@main/utils/processRunner'
+import { DataApiError, DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -445,6 +447,93 @@ describe('DeepSeekHarnessService', () => {
     '        baseURL: https://example.org'
   ].join('\n')
   const route = 'cherry-studio-codemate-gateway'
+  const radeonProvider = {
+    ...provider,
+    id: 'radeon-cloud',
+    name: 'AMD GPU Cloud',
+    endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://developer.amd.com.cn/radeon/v1' } }
+  }
+  const radeonModel = {
+    ...model,
+    id: 'radeon-cloud::DeepSeek-V4-Flash' as const,
+    providerId: 'radeon-cloud',
+    apiModelId: 'DeepSeek-V4-Flash',
+    name: 'DeepSeek V4 Flash',
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+  }
+  const unavailableGatewayModel = {
+    name: 'Error',
+    i18nKey: 'diagnosis.native_model.summary',
+    provider: route,
+    modelId: 'radeon-cloud:DeepSeek-V4-Flash'
+  }
+
+  it.each([
+    [
+      'deleted model',
+      () =>
+        mocks.modelGet.mockImplementationOnce(() => {
+          throw DataApiErrorFactory.notFound('Model', 'radeon-cloud/DeepSeek-V4-Flash')
+        })
+    ],
+    [
+      'deleted provider',
+      () =>
+        mocks.providerGet.mockImplementationOnce(() => {
+          throw DataApiErrorFactory.notFound('Provider', 'radeon-cloud')
+        })
+    ],
+    ['disabled model', () => mocks.modelGet.mockReturnValueOnce({ ...radeonModel, isEnabled: false })],
+    ['disabled provider', () => mocks.providerGet.mockReturnValueOnce({ ...radeonProvider, isEnabled: false })]
+  ])('identifies the saved gateway model when Work starts with a %s', async (_scenario, makeUnavailable) => {
+    await withGatewayHome(async () => {
+      mocks.providerGet.mockReturnValue(radeonProvider)
+      mocks.modelGet.mockReturnValue(radeonModel)
+      const service = new DeepSeekHarnessService()
+      await service.selectGatewayModel(radeonModel.id)
+      makeUnavailable()
+
+      await expect(
+        service.prepareAgent('session-1').catch((error: unknown) => {
+          const serialized = serializeError(error)
+          expect(serialized).not.toHaveProperty('providerId')
+          return serialized
+        })
+      ).resolves.toMatchObject(unavailableGatewayModel)
+    })
+  })
+
+  it('identifies an unavailable pending Work gateway model and preserves unrelated lookup errors', async () => {
+    await withGatewayHome(async ({ preferences }) => {
+      const service = new DeepSeekHarnessService()
+      await service.selectGatewayModel(startInput.uniqueModelId)
+      const gateway = (await service.prepareAgent('session-1'))!.gateway!
+      try {
+        await preferences.set('feature.code_cli.configs', {
+          [CodeCli.DEEPSEEK_HARNESS]: {
+            current: CLI_API_GATEWAY_PROVIDER_ID,
+            providers: { [CLI_API_GATEWAY_PROVIDER_ID]: { modelId: radeonModel.id } }
+          }
+        })
+        mocks.providerGet.mockReturnValue(radeonProvider)
+        mocks.modelGet.mockReturnValueOnce({ ...radeonModel, isEnabled: false })
+        const pending = () => gateway.modelSwitch.pending()
+
+        await expect(Promise.resolve().then(pending).catch(serializeError)).resolves.toMatchObject(
+          unavailableGatewayModel
+        )
+
+        const databaseError = new DataApiError(ErrorCode.DATABASE_ERROR, 'db locked', 500)
+        mocks.modelGet.mockImplementationOnce(() => {
+          throw databaseError
+        })
+        await expect(Promise.resolve().then(pending)).rejects.toBe(databaseError)
+        expect(serializeError(databaseError)).not.toHaveProperty('i18nKey')
+      } finally {
+        await gateway.dispose()
+      }
+    })
+  })
 
   it('saves a gateway selection with only its agent preset, without the user-facing gateway', async () => {
     await withGatewayHome(async ({ home, preferences }) => {

@@ -22,6 +22,7 @@ import {
 import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { parseUniqueModelId, type Model, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import type { BinaryAvailability } from '@shared/types/binary'
 import {
   CLI_API_GATEWAY_PROVIDER_ID,
@@ -174,7 +175,7 @@ export class DeepSeekHarnessService extends BaseService {
       }
       // Only the shipped ACP profile has the `acp` entry the gateway patch selects the model through.
       if (!sessionId) throw new Error(t('deepseek_harness.gateway_requires_default_profile'))
-      const target = await this.applyGatewaySelection({ uniqueModelId, ...settings })
+      const target = await this.applyGatewaySelection({ uniqueModelId, ...settings }, true)
       const { patchPath, env, dispose, setModel } = await this.prepareGatewayLaunch(target, settings, 'acp', sessionId)
       let authorizedModel = uniqueModelId
       return {
@@ -189,7 +190,7 @@ export class DeepSeekHarnessService extends BaseService {
               const selection = preferences.get(CONFIGS_KEY)[CodeCli.DEEPSEEK_HARNESS]
               const modelId = selection?.providers[CLI_API_GATEWAY_PROVIDER_ID]?.modelId
               if (selection?.current !== CLI_API_GATEWAY_PROVIDER_ID || !modelId || modelId === authorizedModel) return
-              const next = this.resolveGatewayTarget(modelId)
+              const next = this.resolveGatewayTarget(modelId, true)
               return {
                 id: JSON.stringify([DEEPSEEK_HARNESS_GATEWAY_ROUTE, next.modelId]),
                 contextWindow: next.model.contextWindow,
@@ -207,8 +208,11 @@ export class DeepSeekHarnessService extends BaseService {
   }
 
   /** Validates a gateway selection and records only the user's chosen agent preset in the DSH home. */
-  private async applyGatewaySelection(input: Pick<DeepSeekHarnessStartInput, 'uniqueModelId' | 'agentPreset'>) {
-    const target = this.resolveGatewayTarget(input.uniqueModelId)
+  private async applyGatewaySelection(
+    input: Pick<DeepSeekHarnessStartInput, 'uniqueModelId' | 'agentPreset'>,
+    annotateUnavailable = false
+  ) {
+    const target = this.resolveGatewayTarget(input.uniqueModelId, annotateUnavailable)
     await writeDeepSeekHarnessAgentPreset(
       AbsoluteFilePathSchema.parse(application.getPath('external.deepseek_harness.config')),
       input.agentPreset
@@ -444,25 +448,53 @@ export class DeepSeekHarnessService extends BaseService {
     return { projection, receipt }
   }
 
-  private resolveModel(uniqueModelId: UniqueModelId) {
+  private resolveModel(
+    uniqueModelId: UniqueModelId,
+    onUnavailable?: (message: string, providerId: string, apiModelId: string) => never
+  ) {
     const { providerId, modelId } = parseUniqueModelId(UniqueModelIdSchema.parse(uniqueModelId))
-    const provider = providerService.getByProviderId(providerId)
+    let provider: Provider
+    try {
+      provider = providerService.getByProviderId(providerId)
+    } catch (error) {
+      if (onUnavailable && error instanceof DataApiError && error.code === ErrorCode.NOT_FOUND) {
+        onUnavailable(t('deepseek_harness.model_unavailable'), providerId, modelId)
+      }
+      throw error
+    }
     let model: Model
     try {
       model = modelService.getByKey(providerId, modelId)
     } catch (error) {
       if (error instanceof DataApiError && error.code === ErrorCode.NOT_FOUND) {
-        throw new Error(t('deepseek_harness.model_unavailable'))
+        const message = t('deepseek_harness.model_unavailable')
+        if (onUnavailable) onUnavailable(message, providerId, modelId)
+        throw new Error(message)
       }
       throw error
     }
-    if (!provider.isEnabled || !model.isEnabled) throw new Error('The selected DeepSeek Harness model is disabled')
+    if (!provider.isEnabled || !model.isEnabled) {
+      const message = 'The selected DeepSeek Harness model is disabled'
+      if (onUnavailable) onUnavailable(message, providerId, model.apiModelId ?? modelId)
+      throw new Error(message)
+    }
     if (isNonChatModel(model)) throw new Error('The selected DeepSeek Harness model must support chat')
     return { providerId, modelId, provider, model }
   }
 
-  private resolveGatewayTarget(uniqueModelId: UniqueModelId): GatewayTarget {
-    const { providerId, modelId, model } = this.resolveModel(uniqueModelId)
+  private resolveGatewayTarget(uniqueModelId: UniqueModelId, annotateUnavailable = false): GatewayTarget {
+    const { providerId, modelId, model } = this.resolveModel(
+      uniqueModelId,
+      annotateUnavailable
+        ? (message, targetProviderId, apiModelId) => {
+            throw Object.assign(new Error(message), {
+              i18nKey: 'diagnosis.native_model.summary',
+              provider: DEEPSEEK_HARNESS_GATEWAY_ROUTE,
+              modelId: formatGatewayModelId(targetProviderId, apiModelId)
+            })
+          }
+        : undefined
+    )
     return { model, modelId: formatGatewayModelId(providerId, model.apiModelId ?? modelId) }
   }
 

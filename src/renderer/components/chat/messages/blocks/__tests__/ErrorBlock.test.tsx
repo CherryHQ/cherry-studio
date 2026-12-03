@@ -145,6 +145,48 @@ describe('ErrorBlock', () => {
     vi.clearAllMocks()
   })
 
+  it.each([
+    {
+      scenario: 'native refusal',
+      failure: new Error(
+        'pi-ai provider "cherry-studio-codemate-gateway" has no configured model "radeon-cloud:DeepSeek-V4-Flash"'
+      ),
+      modelId: 'radeon-cloud:DeepSeek-V4-Flash'
+    },
+    {
+      scenario: 'ACP refusal with a bracketed model ID',
+      failure: new Error(
+        'Internal error\npi-ai provider "cherry-studio-codemate-gateway" has no configured model "anthropic:claude-opus-4-6[1m]"'
+      ),
+      modelId: 'anthropic:claude-opus-4-6[1m]'
+    },
+    {
+      scenario: 'app-owned saved-selection failure',
+      failure: Object.assign(new Error('The selected DeepSeek Harness model is disabled'), {
+        i18nKey: 'diagnosis.native_model.summary',
+        provider: 'cherry-studio-codemate-gateway',
+        modelId: 'radeon-cloud:DeepSeek-V4-Flash'
+      }),
+      modelId: 'radeon-cloud:DeepSeek-V4-Flash'
+    }
+  ])('shows gateway model configuration and a Settings action for a $scenario', async ({ failure, modelId }) => {
+    const user = userEvent.setup()
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget, diagnoseMessageError: vi.fn() }
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys.add('error.diagnosis.native_model.summary')
+    const error = { ...serializeError(failure), streamStage: 'response-stream' }
+
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, model: undefined }} />)
+
+    expect(screen.getByText(`cherry-studio-codemate-gateway · ${modelId}`)).toBeVisible()
+    expect(screen.getByText(enUS['error.diagnosis.native_model.summary'])).toBeVisible()
+    expect(screen.queryByText(enUS['error.diagnosis.stream'])).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: AI_DIAGNOSIS_LABEL })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider')
+  })
+
   it.each(['[SQLITE_BUSY] database is locked', 'operation timed out'])(
     'shows the serialized local initialization cause without network guidance (%s)',
     (cause) => {
