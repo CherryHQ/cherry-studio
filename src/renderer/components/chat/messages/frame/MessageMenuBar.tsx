@@ -1,7 +1,8 @@
 import type { FC } from 'react'
-import { memo, useCallback, useMemo } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { useCommandMenuPresentationMode } from '@renderer/hooks/command'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import type { MessageExportView } from '@renderer/types/messageExport'
 import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
@@ -60,6 +61,15 @@ const MessageMenuBar: FC<Props> = (props) => {
     onSelectContext,
     variant = 'footer'
   } = props
+  const nativeMenu = useCommandMenuPresentationMode() === 'native'
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+  const handleMenuOpenChange = useCallback(
+    (open: boolean) => {
+      setMoreMenuOpen(open)
+      onMenuOpenChange?.(open)
+    },
+    [onMenuOpenChange]
+  )
   const { t } = useTranslation()
   const actions = useMessageListActions()
   const selection = useMessageListSelection()
@@ -116,6 +126,7 @@ const MessageMenuBar: FC<Props> = (props) => {
       isGrouped,
       isLastMessage,
       isProcessing,
+      sourceLookupEnabled: nativeMenu || moreMenuOpen,
       isTranslating,
       hasTranslationBlocks,
       isUserMessage,
@@ -147,6 +158,8 @@ const MessageMenuBar: FC<Props> = (props) => {
     messageParts,
     messageUi.getTranslationLanguageLabel,
     messageUi.translationLanguagesStatus,
+    moreMenuOpen,
+    nativeMenu,
     onStartEditing,
     onSelectContext,
     priorCitationParts,
@@ -156,8 +169,19 @@ const MessageMenuBar: FC<Props> = (props) => {
     translateLanguages
   ])
 
-  const hasMenuActions = useMemo(() => hasMessageMenuBarMenuActions(actionContext), [actionContext])
-  const getMenuActions = useCallback(() => resolveMessageMenuBarMenuActions(actionContext), [actionContext])
+  const hasMenuActions = useMemo(
+    () =>
+      hasMessageMenuBarMenuActions(actionContext) ||
+      (!moreMenuOpen && hasMessageMenuBarMenuActions({ ...actionContext, sourceLookupEnabled: true })),
+    [actionContext, moreMenuOpen]
+  )
+  const getMenuActions = useCallback(() => {
+    const menuActions = resolveMessageMenuBarMenuActions(actionContext)
+    // Preserve the trigger when source copying is the only available menu action.
+    return menuActions.length === 0 && !moreMenuOpen
+      ? resolveMessageMenuBarMenuActions({ ...actionContext, sourceLookupEnabled: true })
+      : menuActions
+  }, [actionContext, moreMenuOpen])
   const toolbarActions = useMemo(() => resolveMessageMenuBarToolbarActions(actionContext), [actionContext])
   const hasTranslationItems = useMemo(() => hasMessageMenuBarTranslationItems(actionContext), [actionContext])
   const getTranslationItems = useCallback(() => resolveMessageMenuBarTranslationItems(actionContext), [actionContext])
@@ -186,7 +210,7 @@ const MessageMenuBar: FC<Props> = (props) => {
             executeAction={executeAction}
             hasMenuActions={hasMenuActions}
             getMenuActions={getMenuActions}
-            onMenuOpenChange={onMenuOpenChange}
+            onMenuOpenChange={action.id === 'more-menu' ? handleMenuOpenChange : onMenuOpenChange}
             softHoverBg={softHoverBg}
             hasTranslationItems={hasTranslationItems}
             getTranslationItems={getTranslationItems}
