@@ -683,7 +683,7 @@ export class AcpConnection extends LocalConnection {
       },
       readTextFile: async (params, { signal }) => {
         this.requireSession(params.sessionId)
-        const readPath = this.headless ? path.resolve(cwd, params.path) : params.path
+        const readPath = path.resolve(cwd, params.path)
         if (this.headless && !isPathWithinWorkspace(readPath, cwd)) {
           throw acpHostError.invalidRequest(this.denyUnattendedRequest().reason)
         }
@@ -706,13 +706,14 @@ export class AcpConnection extends LocalConnection {
         if (!this.active) throw acpHostError.invalidRequest('Inactive ACP session')
         const id = randomUUID()
         const signal = AbortSignal.any([this.turnAbort.signal, requestSignal])
+        const targetPath = path.resolve(cwd, params.path)
         const grant = this.approvedWrites.findIndex(
-          (write) => write.path === path.resolve(cwd, params.path) && write.content === params.content
+          (write) => write.path === targetPath && write.content === params.content
         )
         if (grant >= 0) this.approvedWrites.splice(grant, 1)
         const decision = evaluateAcpClientWrite({
           mode: this.hostPermissionMode,
-          targetPath: params.path,
+          targetPath,
           cwd,
           hasExactApprovedWrite: grant >= 0,
           grants: this.permissionGrants
@@ -724,7 +725,7 @@ export class AcpConnection extends LocalConnection {
               id,
               'ACP: Write',
               {
-                path: params.path,
+                path: targetPath,
                 content: params.content,
                 localPermissionOptions: HOST_SCOPED_PERMISSION_OPTIONS
               },
@@ -736,8 +737,8 @@ export class AcpConnection extends LocalConnection {
             }
           }
           if (signal.aborted) throw acpHostError.cancelled()
-          await fs.writeFile(params.path, params.content, { signal })
-          if (needsPrompt) this.result(id, { path: params.path })
+          await fs.writeFile(targetPath, params.content, { signal })
+          if (needsPrompt) this.result(id, { path: targetPath })
           return {}
         } catch (error) {
           if (needsPrompt) this.result(id, String(error), true)
