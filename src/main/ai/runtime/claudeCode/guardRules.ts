@@ -118,7 +118,7 @@ const pathOutsideAllowedRoots = async (ctx: ToolGuardContext): Promise<GuardHit 
   // Glob/Grep intentionally omit `path` to search from cwd. Let the SDK validate missing or
   // malformed required fields for the other tools rather than duplicating their schemas here.
   if (typeof requestedPath !== 'string' || !requestedPath.trim()) return null
-  if (await isPathWithinAllowedRoots(ctx.cwd, ctx.agentDataPath, requestedPath)) return null
+  if (await isPathWithinAllowedRoots(ctx.cwd, ctx.agentDataPath, requestedPath, ctx.skillRoots)) return null
   return { evidence: requestedPath }
 }
 
