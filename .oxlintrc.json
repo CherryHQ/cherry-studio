@@ -299,6 +299,8 @@
                   "**/src/renderer/**",
                   "**/src/shared/**",
                   "**/src/preload/**",
+                  "@cherrystudio/protocol",
+                  "@cherrystudio/protocol/**",
                   "@cherrystudio/plugin-*",
                   "!@cherrystudio/plugin-sdk",
                   "!@cherrystudio/plugin-sdk/**",
@@ -326,6 +328,22 @@
             "object": "window",
             "property": "electron",
             "message": "Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of window.electron."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/protocol/src/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**", "!./*", "!./**", "!../*", "!../**"],
+                "message": "packages/protocol must stay a zero-dependency leaf contract package (relative imports only)."
+              }
+            ]
           }
         ]
       }

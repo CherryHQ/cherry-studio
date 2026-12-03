@@ -12,14 +12,8 @@ import {
   type AgentSessionScope
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import type { RightPanelCapability, RightPanelComponentProps } from '@renderer/components/chat/panes/Shell'
-import type { RightPaneWidthPreset } from '@renderer/components/chat/shell/paneLayout'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
-
-function mapWidthPreset(preset?: 'inspector' | 'wide' | 'editor'): RightPaneWidthPreset | undefined {
-  if (!preset || preset === 'inspector') return undefined
-  return 'inspector'
-}
 
 function createPluginRightPanelCapability<TScope>(
   entry: RegisteredSlotEntry<AgentRightPanelSlotContribution>,
@@ -41,7 +35,7 @@ function createPluginRightPanelCapability<TScope>(
 
   return {
     component: PluginRightPanelSlotWrapper,
-    widthPreset: mapWidthPreset(entry.contribution.widthPreset),
+    widthPreset: entry.contribution.widthPreset,
     resolve: (scope) => {
       const sessionScope = toSessionScope(scope)
       if (!sessionScope) return null
