@@ -2515,6 +2515,7 @@
   "library.config.basic.task_confirm": "Conferma prima di eseguire gli strumenti",
   "library.config.basic.task_token_budget": "Budget token per attività",
   "library.config.basic.task_token_budget_unlimited": "Illimitato",
+  "library.config.basic.task_token_budget_inherit_global": "Budget globale ({{count}} token)",
   "library.config.basic.temperature": "Temperatura",
   "library.config.basic.top_p": "Top-P",
   "library.config.dialogs.create.agent_title": "Nuovo agente",

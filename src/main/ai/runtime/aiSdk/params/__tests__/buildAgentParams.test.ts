@@ -2015,6 +2015,79 @@ describe('buildAgentParams web-tool routing', () => {
     expect(result.plugins.some((plugin) => plugin.name === 'urlContext')).toBe(false)
   })
 
+  it('withholds provider-native search from a model without function-call support when task confirm is enabled', async () => {
+    const preferences = new Map<string, unknown>([
+      ['app.developer_mode.enabled', false],
+      ['chat.web_search.model_tools_preferred', true],
+      ['chat.web_search.default_search_keywords_provider', 'tavily'],
+      ['chat.web_search.default_fetch_urls_provider', 'jina'],
+      ['chat.web_search.provider_overrides', {}],
+      ['chat.web_search.max_results', 5],
+      ['chat.web_search.exclude_domains', []],
+      ['chat.task.confirm_enabled', true],
+      ['chat.task.auto_multi_step_enabled', true],
+      ['chat.task.token_budget', 0]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    // Same native-search model as the suite fixture, but without the
+    // function-call capability: no local tool signals resolve, so the native
+    // route is the only exposable capability (OpenRouter native-search case).
+    const noFunctionCallModel = makeModel({
+      id: 'anthropic::claude-sonnet-4-6',
+      providerId: 'anthropic',
+      apiModelId: 'claude-sonnet-4-6',
+      capabilities: []
+    })
+
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model: noFunctionCallModel,
+      assistant
+    })
+
+    // No local tools can attach, and the server route must not leak native
+    // search onto the first provider request before approval.
+    expect(result.tools).toBeUndefined()
+    expect(result.plugins.some((plugin) => plugin.name === 'webSearch')).toBe(false)
+    expect(result.plugins.some((plugin) => plugin.name === 'urlContext')).toBe(false)
+  })
+
+  it('keeps provider-native search for a model without function-call support when task confirm is disabled', async () => {
+    const preferences = new Map<string, unknown>([
+      ['app.developer_mode.enabled', false],
+      ['chat.web_search.model_tools_preferred', true],
+      ['chat.web_search.default_search_keywords_provider', null],
+      ['chat.web_search.default_fetch_urls_provider', null],
+      ['chat.web_search.provider_overrides', {}],
+      ['chat.web_search.max_results', 5],
+      ['chat.web_search.exclude_domains', []],
+      // Confirm off: no gating, the native route stays attached as before.
+      ['chat.task.confirm_enabled', false],
+      ['chat.task.auto_multi_step_enabled', true],
+      ['chat.task.token_budget', 0]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    const noFunctionCallModel = makeModel({
+      id: 'anthropic::claude-sonnet-4-6',
+      providerId: 'anthropic',
+      apiModelId: 'claude-sonnet-4-6',
+      capabilities: []
+    })
+
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model: noFunctionCallModel,
+      assistant
+    })
+
+    expect(result.tools).toBeUndefined()
+    expect(result.plugins.some((plugin) => plugin.name === 'webSearch')).toBe(true)
+  })
+
   it('skips forced task confirm on temporary topics that cannot resume approvals', async () => {
     tempTopics.add('temp-topic-1')
     const preferences = new Map<string, unknown>([
@@ -2077,6 +2150,36 @@ describe('buildAgentParams web-tool routing', () => {
     }
   })
 
+  it('forces approval on automation tools when task confirm requires it', async () => {
+    const automationEntry: ToolEntry = {
+      name: 'automation_repl',
+      namespace: 'automation',
+      description: 'test automation repl',
+      defer: 'auto',
+      tool: {} as Tool,
+      applies: () => true
+    }
+    registry.register(automationEntry)
+    try {
+      const result = await resolveTools(
+        { conversation: CONVERSATION },
+        makeAssistant(),
+        model,
+        false,
+        [],
+        { webSearch: 'none', webFetch: 'none' },
+        { mcpToolIds: new Set(), mcpResourceServerIds: new Set(), hasAnyKnowledgeBase: false },
+        false,
+        false,
+        true
+      )
+      expect(result.tools?.automation_repl).not.toBe(automationEntry.tool)
+      expect(result.tools?.automation_repl).toMatchObject({ needsApproval: true })
+    } finally {
+      registry.deregister(automationEntry.name)
+    }
+  })
+
   describe('gateServerWebRoutesForTaskConfirm', () => {
     it('prefers the approval-gated local tool when a client backend exists', () => {
       expect(
@@ -2092,6 +2195,19 @@ describe('buildAgentParams web-tool routing', () => {
         gateServerWebRoutesForTaskConfirm(
           { webSearch: 'server', webFetch: 'server' },
           { clientSearchAvailable: false, clientFetchAvailable: false }
+        )
+      ).toEqual({ webSearch: 'none', webFetch: 'none' })
+    })
+
+    it('withholds server routes entirely when the model cannot use client tools', () => {
+      // A model without function-call support can never invoke the local
+      // tools a 'client' route would promise, so the native capability is
+      // withheld instead of rerouted.
+      expect(
+        gateServerWebRoutesForTaskConfirm(
+          { webSearch: 'server', webFetch: 'server' },
+          { clientSearchAvailable: true, clientFetchAvailable: true },
+          { canUseClientTools: false }
         )
       ).toEqual({ webSearch: 'none', webFetch: 'none' })
     })
