@@ -13,6 +13,7 @@ import { MockMainDataApiServiceExport } from './DataApiService'
 import { MockMainDbServiceExport } from './DbService'
 import { mockFileIntakeService } from './FileIntakeService'
 import { MockMainFileManagerExport } from './FileManager'
+import { mockMemoryService } from './MemoryService'
 import { MockMainPreferenceServiceExport } from './PreferenceService'
 
 /**
@@ -133,6 +134,7 @@ export const defaultServiceInstances = {
   IpcApiService: mockIpcApiService,
   NotificationService: mockNotificationService,
   JobManager: mockJobManager,
+  MemoryService: mockMemoryService,
   CodeCliService: {
     openTerminal: vi.fn(async () => ({ success: true })),
     readConfigFiles: vi.fn(async (targets: readonly CliConfigTarget[]) =>
