@@ -1751,6 +1751,7 @@
   "error.diagnosis.provider_unavailable": "Dostawca {{provider}} nie jest już dostępny w tej aplikacji. Wybierz model innego dostawcy dla tej rozmowy.",
   "error.diagnosis.proxy": "Błąd serwera proxy lub certyfikatu SSL, sprawdź ustawienia proxy i sieci",
   "error.diagnosis.quota": "Limit konta został wyczerpany, doładuj konto lub zmień dostawcę",
+  "error.diagnosis.quota_insufficient_credit_max_tokens": "Pozostały kredyt pokrywa tylko {{affordable}} tokenów wyjściowych, a żądanie wymaga {{requested}}. Obniż Max Tokens i ponów próbę, a jeśli to nie pomoże, doładuj konto",
   "error.diagnosis.rate_limit": "Zbyt wiele żądań w krótkim czasie. Poczekaj chwilę i spróbuj ponownie lub przełącz się na model o wyższym limicie żądań",
   "error.diagnosis.region": "Usługa jest niedostępna w Twoim regionie. Skonfiguruj serwer proxy lub przełącz się na dostawcę dostępnego w Twojej lokalizacji",
   "error.diagnosis.server": "Błąd serwera, spróbuj ponownie później",

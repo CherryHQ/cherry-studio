@@ -1727,6 +1727,7 @@
   "error.diagnosis.provider_unavailable": "O fornecedor {{provider}} já não existe nesta aplicação. Escolha um modelo de outro fornecedor para esta conversa.",
   "error.diagnosis.proxy": "Erro de proxy ou certificado SSL, verifique as configurações de proxy e de rede",
   "error.diagnosis.quota": "A quota da conta esgotou-se. Adicione saldo ou mude de fornecedor.",
+  "error.diagnosis.quota_insufficient_credit_max_tokens": "O crédito restante cobre apenas {{affordable}} tokens de saída, mas o pedido exige {{requested}}. Reduza Max Tokens e tente novamente; recarregue se persistir",
   "error.diagnosis.rate_limit": "Demasiados pedidos num curto espaço de tempo. Aguarde um momento e tente novamente, ou mude para um modelo com um limite de taxa mais elevado",
   "error.diagnosis.region": "Serviço indisponível na sua região. Configure um proxy ou mude para um fornecedor disponível na sua área",
   "error.diagnosis.server": "Erro no servidor, tente novamente mais tarde",

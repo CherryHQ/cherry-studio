@@ -1727,6 +1727,7 @@
   "error.diagnosis.provider_unavailable": "Nhà cung cấp {{provider}} không còn trong ứng dụng này. Hãy chọn mô hình của nhà cung cấp khác cho cuộc trò chuyện này.",
   "error.diagnosis.proxy": "Lỗi proxy hoặc chứng chỉ SSL, hãy kiểm tra cài đặt proxy và mạng",
   "error.diagnosis.quota": "Hạn mức tài khoản đã cạn kiệt, vui lòng nạp tiền hoặc chuyển đổi nhà cung cấp",
+  "error.diagnosis.quota_insufficient_credit_max_tokens": "Số dư còn lại chỉ đủ cho {{affordable}} token đầu ra nhưng yêu cầu cần {{requested}}. Hãy giảm Max Tokens và thử lại, nếu vẫn lỗi hãy nạp thêm",
   "error.diagnosis.rate_limit": "Quá nhiều yêu cầu trong thời gian ngắn. Hãy đợi một chút rồi thử lại, hoặc chuyển sang mô hình có giới hạn tốc độ cao hơn",
   "error.diagnosis.region": "Dịch vụ không khả dụng tại khu vực của bạn. Hãy cấu hình proxy hoặc chuyển sang nhà cung cấp có sẵn trong khu vực của bạn",
   "error.diagnosis.server": "Lỗi máy chủ, vui lòng thử lại sau",

@@ -21,7 +21,9 @@ export const providerRules: readonly ScanRule[] = [
     devMessage: 'A provider rejected the request over billing (402): the account is out of balance, quota, or credits.',
     anchors: [
       /(?:status(?:Code)?["\s:]{0,4}|\bHTTP[ /]?)402\b|payment required|insufficient (?:balance|quota|credits?)|requires more credits|fewer max_tokens|fewer max tokens|can only afford|余额不足/i
-    ]
+    ],
+    // A numbered reservation carries its own rule below; keep it out so Doctor counts one occurrence.
+    exclude: [/you requested up to\s+\d+[\s\S]{0,120}?can only afford\s+\d+/i]
   },
   {
     id: 'provider-insufficient-credit-for-max-tokens',

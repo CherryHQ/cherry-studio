@@ -1729,6 +1729,7 @@
   "error.diagnosis.provider_unavailable": "Furnizorul {{provider}} nu mai există în această aplicație. Alege un model de la alt furnizor pentru această conversație.",
   "error.diagnosis.proxy": "Eroare de proxy sau certificat SSL; verifică setările de proxy și rețea",
   "error.diagnosis.quota": "Cota contului epuizată, reîncărcați sau schimbați furnizorul",
+  "error.diagnosis.quota_insufficient_credit_max_tokens": "Creditul rămas acoperă doar {{affordable}} tokeni de ieșire, dar cererea necesită {{requested}}. Reduceți Max Tokens și reîncercați, iar dacă problema persistă reîncărcați contul",
   "error.diagnosis.rate_limit": "Prea multe solicitări într-un timp scurt. Așteaptă puțin și încearcă din nou sau alege un model cu o limită de frecvență mai mare",
   "error.diagnosis.region": "Serviciu indisponibil în regiunea ta. Configurează un proxy sau treci la un furnizor disponibil în zona ta",
   "error.diagnosis.server": "Eroare de server; încearcă din nou mai târziu",

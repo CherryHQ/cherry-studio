@@ -1727,6 +1727,7 @@
   "error.diagnosis.provider_unavailable": "此應用程式中已找不到服務供應商 {{provider}}。請在目前的對話中選擇其他供應商的模型。",
   "error.diagnosis.proxy": "代理或 SSL 憑證錯誤，請檢查代理和網路設定",
   "error.diagnosis.quota": "帳戶額度已用完，請儲值或更換供應商",
+  "error.diagnosis.quota_insufficient_credit_max_tokens": "剩餘額度僅能覆蓋 {{affordable}} 個輸出 token，但本次請求需要 {{requested}} 個。請降低 Max Tokens 後重試，仍失敗時再充值",
   "error.diagnosis.rate_limit": "請求過於頻繁，請稍等片刻再試，或更換為更高速率的模型",
   "error.diagnosis.region": "服務在你所在的地區不可用，請設定代理或更換為可用的供應商",
   "error.diagnosis.server": "伺服器異常，建議稍後重試",

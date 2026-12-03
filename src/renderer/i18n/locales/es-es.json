@@ -1727,6 +1727,7 @@
   "error.diagnosis.provider_unavailable": "El proveedor {{provider}} ya no existe en esta aplicación. Elige un modelo de otro proveedor para esta conversación.",
   "error.diagnosis.proxy": "Error de proxy o de certificado SSL, verifique la configuración del proxy y de la red",
   "error.diagnosis.quota": "Cuota de la cuenta agotada, recarga o cambia de proveedor",
+  "error.diagnosis.quota_insufficient_credit_max_tokens": "El crédito restante solo cubre {{affordable}} tokens de salida, pero la solicitud pide {{requested}}. Reduzca Max Tokens y reintente; recargue si persiste",
   "error.diagnosis.rate_limit": "Demasiadas solicitudes en poco tiempo. Espere un momento y vuelva a intentarlo, o cambie a un modelo con un límite de velocidad mayor",
   "error.diagnosis.region": "Servicio no disponible en su región. Configure un proxy o cambie a un proveedor disponible en su zona",
   "error.diagnosis.server": "Error del servidor, intenta de nuevo más tarde",

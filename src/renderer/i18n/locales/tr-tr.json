@@ -1727,6 +1727,7 @@
   "error.diagnosis.provider_unavailable": "{{provider}} sağlayıcısı artık bu uygulamada bulunmuyor. Bu konuşma için başka bir sağlayıcının modelini seçin.",
   "error.diagnosis.proxy": "Proxy veya SSL sertifikası hatası; proxy ve ağ ayarlarını kontrol edin",
   "error.diagnosis.quota": "Hesap kotası tükendi; bakiye yükleyin veya sağlayıcıyı değiştirin",
+  "error.diagnosis.quota_insufficient_credit_max_tokens": "Kalan kredi yalnızca {{affordable}} çıkış tokenini karşılıyor, ancak istek {{requested}} istiyor. Max Tokens değerini düşürüp yeniden deneyin, sorun sürerse yükleme yapın",
   "error.diagnosis.rate_limit": "Kısa sürede çok fazla istek gönderildi. Bir süre bekleyip yeniden deneyin veya daha yüksek hız sınırına sahip bir modele geçin",
   "error.diagnosis.region": "Hizmet bu bölgede kullanılamıyor. Bir proxy yapılandırın veya bölgede kullanılabilen bir sağlayıcıya geçin",
   "error.diagnosis.server": "Sunucu hatası; daha sonra yeniden deneyin",
