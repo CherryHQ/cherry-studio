@@ -1701,6 +1701,7 @@
   "error.diagnosis.auth": "Chiave API non valida, verificala e configurala di nuovo",
   "error.diagnosis.bad_request": "Richiesta al fornitore non riuscita (HTTP 400)",
   "error.diagnosis.codex_model_unsupported": "Codex non può utilizzare questo modello con l’account o la versione CLI attuale. Cambia modello oppure aggiorna la CLI in Servizi degli agenti e riprova.",
+  "error.diagnosis.composite_key_endpoint_unsupported": "Questo endpoint non supporta le chiavi API composite. Usa una chiave compatibile nelle impostazioni del fornitore o scegli un altro modello.",
   "error.diagnosis.content": "Contenuto bloccato dal sistema di sicurezza, modificalo e riprova",
   "error.diagnosis.context_length": "Conversazione troppo lunga, cancella la cronologia o avvia una nuova chat",
   "error.diagnosis.default_model_unavailable": "La diagnosi IA non è riuscita con il modello predefinito. Controlla il modello nelle impostazioni e riprova.",

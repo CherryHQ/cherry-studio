@@ -1701,6 +1701,7 @@
   "error.diagnosis.auth": "API Key is invalid, please check and reconfigure",
   "error.diagnosis.bad_request": "Provider request failed (HTTP 400)",
   "error.diagnosis.codex_model_unsupported": "Codex cannot use this model with the current account or CLI version. Switch models, or upgrade the CLI in Agent Services and try again.",
+  "error.diagnosis.composite_key_endpoint_unsupported": "This endpoint does not support composite API keys. Use a compatible key in provider settings, or select a different model.",
   "error.diagnosis.content": "Content blocked by safety system, please modify and retry",
   "error.diagnosis.context_length": "Conversation too long, please clear history or start a new chat",
   "error.diagnosis.default_model_unavailable": "AI diagnosis couldn't run with your default model. Check the model in Settings and try again.",

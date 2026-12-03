@@ -1725,6 +1725,7 @@
   "error.diagnosis.auth": "Klucz API jest nieprawidłowy, sprawdź i skonfiguruj ponownie",
   "error.diagnosis.bad_request": "Żądanie do dostawcy nie powiodło się (HTTP 400)",
   "error.diagnosis.codex_model_unsupported": "Codex nie może użyć tego modelu z bieżącym kontem lub wersją CLI. Przełącz model lub zaktualizuj CLI w Usługach agentów i spróbuj ponownie.",
+  "error.diagnosis.composite_key_endpoint_unsupported": "Ten punkt końcowy nie obsługuje złożonych kluczy API. Użyj zgodnego klucza w ustawieniach dostawcy lub wybierz inny model.",
   "error.diagnosis.content": "Treść została zablokowana przez system bezpieczeństwa, zmodyfikuj ją i spróbuj ponownie",
   "error.diagnosis.context_length": "Rozmowa jest zbyt długa, wyczyść historię lub rozpocznij nowy czat",
   "error.diagnosis.default_model_unavailable": "Diagnoza AI nie mogła zostać uruchomiona z modelem domyślnym. Sprawdź model w ustawieniach i spróbuj ponownie.",

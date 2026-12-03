@@ -266,6 +266,14 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
   }
 
+  if (
+    /\bCOMPOSITE_KEY_ENDPOINT_UNSUPPORTED\b|\bcomposite api key is not supported for this endpoint\b/i.test(
+      [error.message, getSafeProviderErrorMessage(error)].join('\n')
+    )
+  ) {
+    return { ...classify('bad_request'), i18nKey: 'error.diagnosis.composite_key_endpoint_unsupported' }
+  }
+
   const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
   if (claudeCodeExitCategory) return classify(claudeCodeExitCategory)
 
