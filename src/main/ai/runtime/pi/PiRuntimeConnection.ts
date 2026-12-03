@@ -883,6 +883,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
             status: 'done',
             phase: 'agent-session',
             trigger: mapCompactionTrigger(event.reason),
+            ...(event.summary && { summary: event.summary }),
             completedAt: new Date().toISOString()
           }
         })

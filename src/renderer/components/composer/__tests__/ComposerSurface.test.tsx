@@ -1986,11 +1986,31 @@ describe('ComposerSurface', () => {
   })
 
   it.each([
-    { command: '/plan', description: 'Create an implementation plan for the current project' },
-    { command: '/goal', description: 'Draft the weekly goals summary' }
-  ])('completes $command with its catalog description and keeps the rest of the draft', async (command) => {
+    { command: '/plan', description: 'Create an implementation plan for the current project', label: '生成执行计划' },
+    { command: '/goal', description: 'Draft the weekly goals summary', label: 'goal' }
+  ])('completes $command with its display label and keeps the rest of the draft', async ({ label, ...command }) => {
     const onSend = vi.fn()
-    render(<ComposerSurface {...baseProps} onSendDraft={onSend} quickPanelEnabled agentSlashCommands={[command]} />)
+    render(
+      <ComposerSurface
+        {...baseProps}
+        onSendDraft={onSend}
+        quickPanelEnabled
+        agentSlashCommands={[command]}
+        getToolLaunchers={() =>
+          command.command === '/plan'
+            ? [
+                {
+                  id: 'slash-command:/plan',
+                  kind: 'command',
+                  label,
+                  icon: 'plan-icon',
+                  description: command.description
+                }
+              ]
+            : []
+        }
+      />
+    )
     const { createComposerEditorPreset } = await vi.importActual<typeof ComposerPreset>('../composerPreset')
     const editor = new Editor({ extensions: createComposerEditorPreset(mocks.editorPresetOptions) })
     try {
@@ -1999,12 +2019,42 @@ describe('ComposerSurface', () => {
         editor.commands.setTextSelection(4)
       })
       const panel = mocks.quickPanelOpen.mock.lastCall?.[0]
-      expect(panel?.list).toEqual([
-        expect.objectContaining({ label: command.command, description: command.description })
-      ])
+      expect(panel?.list).toEqual([expect.objectContaining({ label, description: command.description })])
       await act(async () => panel.list[0].action())
       expect(editor.getText()).toBe(`${command.command} existing objective`)
       expect(onSend).not.toHaveBeenCalled()
+    } finally {
+      editor.destroy()
+    }
+  })
+
+  it.each([
+    ['/ski', '/skill:review', undefined],
+    ['/skill:review', '/skill:review', undefined],
+    ['/rev', '/$review', ['review']],
+    ['/review', '/$review', ['review']]
+  ])('inserts a Skill token from %s and preserves the argument and wire spelling', async (prefix, command, aliases) => {
+    render(
+      <ComposerSurface
+        {...baseProps}
+        quickPanelEnabled
+        agentSlashCommands={[{ command, description: 'Review changes', skill: true, aliases }]}
+      />
+    )
+    const { createComposerEditorPreset } = await vi.importActual<typeof ComposerPreset>('../composerPreset')
+    const editor = new Editor({ extensions: createComposerEditorPreset(mocks.editorPresetOptions) })
+    try {
+      await act(async () => {
+        editor.commands.insertContent(`${prefix} existing argument`)
+        editor.commands.setTextSelection(prefix.length + 1)
+      })
+      const item = mocks.quickPanelOpen.mock.lastCall?.[0].list[0]
+      expect(item?.label).toBe('review')
+      await act(async () => item.action())
+      expect(serializeComposerDocument(editor)).toEqual({
+        text: `${command} existing argument`,
+        tokens: [expect.objectContaining({ kind: 'skill', label: 'review', promptText: command, textOffset: 0 })]
+      })
     } finally {
       editor.destroy()
     }
@@ -2104,7 +2154,9 @@ describe('ComposerSurface', () => {
       const { editor } = await openCompletion('/usa')
       expect(mocks.quickPanelIsVisible).toBe(true)
       const panel = mocks.quickPanelOpen.mock.lastCall?.[0]
-      expect(panel?.list).toEqual([expect.objectContaining({ label: '/usage', description: usage.description })])
+      expect(panel?.list).toEqual([
+        expect.objectContaining({ id: '/usage', label: 'usage', description: usage.description })
+      ])
       await act(async () => panel.list[0].action())
       expect(editor.getText()).toBe('/usage')
     })
@@ -2113,8 +2165,28 @@ describe('ComposerSurface', () => {
       await openCompletion('/clear', { agentSlashCommands: [customClear, builtinClear] })
       expect(mocks.quickPanelIsVisible).toBe(true)
       expect(mocks.quickPanelList).toEqual([
-        expect.objectContaining({ label: '/clear', description: customClear.description })
+        expect.objectContaining({ id: '/clear', label: 'clear', description: customClear.description })
       ])
+    })
+
+    it('selects an exact Skill with Enter and keeps it in the draft', async () => {
+      const onSendDraft = vi.fn()
+      const { editor } = await openCompletion('/skill:review', {
+        agentSlashCommands: [{ command: '/skill:review', skill: true }],
+        onSendDraft
+      })
+      const panel = mocks.quickPanelOpen.mock.lastCall?.[0]
+      mocks.quickPanelDispatchKeyDown.mockImplementation((event: KeyboardEvent) => {
+        if (event.key !== 'Enter') return false
+        panel.list[0].action()
+        return true
+      })
+
+      fireEvent.keyDown(editor.view.dom, { key: 'Enter' })
+      expect(onSendDraft).not.toHaveBeenCalled()
+      expect(serializeComposerDocument(editor)).toMatchObject({
+        tokens: [{ kind: 'skill', promptText: '/skill:review' }]
+      })
     })
 
     it.each(['', ' extra'])('keeps /security-review visible and preserves spacing before %j', async (suffix) => {
@@ -2126,7 +2198,11 @@ describe('ComposerSurface', () => {
       expect(mocks.quickPanelIsVisible).toBe(true)
       const panel = mocks.quickPanelOpen.mock.lastCall?.[0]
       expect(panel?.list).toEqual([
-        expect.objectContaining({ label: '/security-review', description: securityReview.description })
+        expect.objectContaining({
+          id: '/security-review',
+          label: 'security-review',
+          description: securityReview.description
+        })
       ])
       await act(async () => panel.list[0].action())
       expect(editor.getText()).toBe('/security-review ' + suffix.trimStart())
@@ -2146,7 +2222,7 @@ describe('ComposerSurface', () => {
       const { editor } = await openCompletion('/usage', { onSendDraft })
       expect(mocks.quickPanelIsVisible).toBe(true)
       expect(mocks.quickPanelList).toEqual([
-        expect.objectContaining({ label: '/usage', description: usage.description })
+        expect.objectContaining({ id: '/usage', label: 'usage', description: usage.description })
       ])
 
       if (shortcut === 'Ctrl+Enter') {

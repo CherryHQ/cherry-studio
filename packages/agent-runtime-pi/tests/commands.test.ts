@@ -19,6 +19,13 @@ it('lists Skills only from the sources the host selected', async () => {
   ])
 
   await expect(piCommandCatalog.listOffline({ cwd, agentDir, skillPaths: [enabled] })).resolves.toEqual([
-    { name: 'skill:review', description: 'Review changes.', argumentHint: '', builtin: false, skillPath: filePath }
+    {
+      name: 'skill:review',
+      description: 'Review changes.',
+      argumentHint: '',
+      builtin: false,
+      skill: true,
+      skillPath: filePath
+    }
   ])
 })

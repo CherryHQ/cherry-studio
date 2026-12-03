@@ -2129,7 +2129,7 @@ describe('edit dialogs', () => {
 
     fireEvent.click(screen.getByRole('combobox', { name: 'Permission mode' }))
     // Name matches loosely: each option renders its title and its description.
-    fireEvent.click(await screen.findByRole('option', { name: /Plan Only/ }))
+    fireEvent.click(await screen.findByRole('option', { name: /Plan Mode/ }))
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Environment variables' }), { target: { value: 'FOO=bar' } })
 

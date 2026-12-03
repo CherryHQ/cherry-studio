@@ -2189,7 +2189,7 @@ describe('local protocol processes', () => {
   )
 
   it.each(['completed', 'failed', 'cancel', 'crash', 'unfinished'])(
-    'settles compaction on %s without inventing a successful history anchor',
+    'settles compaction on %s and preserves verified completion only',
     async (outcome) => {
       const { connection, events, closeAndDrain } = create('acp', `compaction-${outcome}`)
       await connection.start(cwd)
@@ -2200,7 +2200,11 @@ describe('local protocol processes', () => {
       await closeAndDrain()
       expect(events.filter((event) => event.type.startsWith('compaction-'))).toEqual([
         { type: 'compaction-start' },
-        outcome === 'failed' ? { type: 'compaction-error', error: 'Summary failed' } : { type: 'compaction-complete' }
+        outcome === 'failed'
+          ? { type: 'compaction-error', error: 'Summary failed' }
+          : outcome === 'completed'
+            ? { type: 'compaction-complete', anchor: { status: 'done', phase: 'agent-session' } }
+            : { type: 'compaction-complete' }
       ])
     }
   )
@@ -2217,7 +2221,18 @@ describe('local protocol processes', () => {
     await drained
     expect(events.filter((event) => event.type.startsWith('compaction-'))).toEqual([
       { type: 'compaction-start' },
-      { type: 'compaction-complete' }
+      { type: 'compaction-complete', anchor: { status: 'done', phase: 'agent-session' } }
+    ])
+  })
+
+  it('reports a standard completion without progress and ignores replayed compaction IDs', async () => {
+    const { connection, events, closeAndDrain } = create('acp', 'compaction-completed-only')
+    await connection.start(cwd)
+    await connection.send(input)
+    await connection.send({ ...input, message: { ...input.message, id: 'follow-up' } })
+    await closeAndDrain()
+    expect(events.filter((event) => event.type.startsWith('compaction-'))).toEqual([
+      { type: 'compaction-complete', anchor: { status: 'done', phase: 'agent-session' } }
     ])
   })
 

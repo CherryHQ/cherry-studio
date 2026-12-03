@@ -19,6 +19,7 @@ import type {
   Observation,
   ObservationPayload,
   OperationResult,
+  RuntimeCommand,
   RuntimeCommandInvocation,
   SubmitResult,
   Subagent,
@@ -135,7 +136,7 @@ export interface ClaudeThreadHandle extends ThreadHandle {
     readonly sessionId: string
     /** Start the native connection without submitting input; a warm handoff transfers sole ownership. */
     start(warm?: { query: WarmQuery; exited: Promise<void> }): OperationResult<void>
-    supportedCommands(): Promise<OperationResult<Awaited<ReturnType<Query['supportedCommands']>>>>
+    supportedCommands(refresh?: boolean): Promise<OperationResult<RuntimeCommand[]>>
     executeCommand?(command: RuntimeCommandInvocation): Promise<SubmitResult>
     supportedModels(): Promise<OperationResult<Awaited<ReturnType<Query['supportedModels']>>>>
     setEffort(effort: NonNullable<Options['effort']> | null): Promise<OperationResult<void>>

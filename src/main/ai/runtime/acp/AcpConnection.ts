@@ -6,7 +6,12 @@ import path from 'node:path'
 
 import type { FinishReason } from 'ai'
 
-import { runtimeId, type OperationResult, type RuntimeCommandInvocation } from '@cherrystudio/agent-runtime'
+import {
+  runtimeId,
+  type OperationResult,
+  type RuntimeCommand,
+  type RuntimeCommandInvocation
+} from '@cherrystudio/agent-runtime'
 import {
   acpEffortOption,
   acpHostError,
@@ -35,10 +40,12 @@ import { t } from '@main/i18n'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
 import { crossPlatformSpawn } from '@main/utils/processRunner'
 import { AgentSessionCostSnapshotSchema } from '@shared/ai/agentSessionCost'
+import { isAgentSkillName, parseAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import {
   ACP_HOST_PERMISSION_MODE_ID,
   ACP_NATIVE_PLAN_VALUE,
   getAcpHostPermissionModeSelection,
+  getLocalAgentPreset,
   getAcpLaunchBypassArgs,
   getAcpLaunchPermission,
   getAcpNativePlanModes,
@@ -66,7 +73,7 @@ import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeServic
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection } from '../LocalConnection'
-import { stopLocalAgentProcess } from '../stdioProcess'
+import { spawnLocalAgentStdio, stopLocalAgentProcess } from '../stdioProcess'
 import type {
   AgentRuntimeInput,
   AgentRuntimeReconcileResult,
@@ -87,7 +94,7 @@ import {
   recordAcpAlwaysAllowGrant,
   selectAutoAllowPermissionOption
 } from './acpPermissionPolicy'
-import { acpPreset, bindAcpHarness, type AcpChatGateway } from './acpPresets'
+import { acpPreset, bindAcpHarness, type AcpChatGateway, type RequestDecision } from './acpPresets'
 import { AcpProcess } from './AcpProcess'
 import { acpProtocolInfo } from './acpSessionInfo'
 import { buildStdioHttpMcpShimConfig } from './stdioHttpMcpShim'
@@ -150,34 +157,32 @@ export class AcpConnection extends LocalConnection {
   private session?: AcpThreadHandle<true>
   private shutdownRuntime?: () => Promise<void>
   private readonly terminals = new Map<string, Terminal>()
-  private readonly harness = bindAcpHarness(
-    this.config.presetId,
-    async (target, tool, toolInput, requestSignal, settle) => {
-      const turn = this.turnAbort.signal
-      if (
-        !this.active ||
-        target.sessionId !== this.session?.thread.id ||
-        this.session.acp.awaitingNativeTurn ||
-        turn.aborted ||
-        this.abort.signal.aborted ||
-        requestSignal.aborted
-      )
-        return settle({ approved: false }).reply
-      if (this.headless) return settle(this.denyUnattendedRequest()).reply
-      this.detachToolTerminals(target.toolCallId, this.toolInputs.get(target.toolCallId)?.content)
-      this.toolInputs.delete(target.toolCallId)
-      const input = { ...toolInput, responseMode: 'native-request' }
-      const answer = await this.approve(target.toolCallId, tool, input, requestSignal)
-      if (turn.aborted || this.abort.signal.aborted) return settle({ approved: false }).reply
-      if (requestSignal.aborted) {
-        this.result(target.toolCallId, acpHostError.cancelled().message, true)
-        return settle({ approved: false }).reply
-      }
-      const { reply, output } = settle(answer)
-      this.result(target.toolCallId, output)
-      return reply
+  private harness?: ReturnType<typeof bindAcpHarness>
+  private readonly decideRequest: RequestDecision = async (target, tool, toolInput, requestSignal, settle) => {
+    const turn = this.turnAbort.signal
+    if (
+      !this.active ||
+      target.sessionId !== this.session?.thread.id ||
+      this.session.acp.awaitingNativeTurn ||
+      turn.aborted ||
+      this.abort.signal.aborted ||
+      requestSignal.aborted
+    )
+      return settle({ approved: false }).reply
+    if (this.headless) return settle(this.denyUnattendedRequest()).reply
+    this.detachToolTerminals(target.toolCallId, this.toolInputs.get(target.toolCallId)?.content)
+    this.toolInputs.delete(target.toolCallId)
+    const input = { ...toolInput, responseMode: 'native-request' }
+    const answer = await this.approve(target.toolCallId, tool, input, requestSignal)
+    if (turn.aborted || this.abort.signal.aborted) return settle({ approved: false }).reply
+    if (requestSignal.aborted) {
+      this.result(target.toolCallId, acpHostError.cancelled().message, true)
+      return settle({ approved: false }).reply
     }
-  )
+    const { reply, output } = settle(answer)
+    this.result(target.toolCallId, output)
+    return reply
+  }
   private configChange?: Promise<void>
   private hostPermissionOverride?: AcpHostPermissionMode
   private linkedNativePlan?: NonNullable<ReturnType<typeof getAcpNativePlanModes>> & { active: boolean }
@@ -194,6 +199,12 @@ export class AcpConnection extends LocalConnection {
   private gatewayContextWindow?: number
   private resumeTokenPublished = false
   private launchConfigSignature: string | undefined
+  private pendingCommandCatalog?: Promise<RuntimeCommand[]>
+
+  override async getSupportedCommands() {
+    while (this.pendingCommandCatalog && !this.abort.signal.aborted) await this.pendingCommandCatalog
+    return super.getSupportedCommands()
+  }
 
   get threadInput(): AgentRuntimeInput | undefined {
     const steer = this.session?.acp.steer
@@ -203,7 +214,7 @@ export class AcpConnection extends LocalConnection {
       steer: {
         whenIdle: steer.whenIdle,
         submit: async ({ inputId, ...input }) => {
-          const content = await acpContent(input, this.promptCapabilities)
+          const content = await this.userPrompt(input)
           if (!this.active || turn.aborted || this.turnAbort.signal !== turn || this.closed)
             return {
               status: 'rejected',
@@ -354,6 +365,63 @@ export class AcpConnection extends LocalConnection {
     this.launchConfigSignature = gateway?.modelSwitch ? liveModelSignature : signature
     this.gatewayContextWindow = gateway?.modelSwitch?.contextWindow ?? contextWindow
     this.launchMode = mode
+    this.harness = bindAcpHarness(this.config.presetId, this.decideRequest, launch)
+    const declaration = getLocalAgentPreset(this.config.presetId)?.skillCommands
+    const readSkills =
+      declaration?.source === 'cli' && !this.headless && !this.config.executableOverride
+        ? acpPreset(this.config.presetId)?.readSkills
+        : undefined
+    const loadSkills =
+      readSkills &&
+      (() =>
+        readSkills({ ...launch, cwd }, spawnLocalAgentStdio, this.abort.signal).catch((error: unknown) => {
+          if (!this.abort.signal.aborted) {
+            logger.debug('Native Skill catalog unavailable', {
+              presetId: this.config.presetId,
+              error: error instanceof Error ? error.name : undefined
+            })
+          }
+          return []
+        }))
+    let readingSkills = loadSkills?.()
+    let receivedCommands = false
+    const publishSkillCatalog =
+      loadSkills &&
+      ((commands: RuntimeCommand[]) => {
+        receivedCommands = true
+        readingSkills ??= loadSkills()
+        const pending = readingSkills.then((skills) => {
+          const names = new Set(commands.map(({ name }) => name))
+          if (declaration?.source === 'cli' && declaration.invocation === 'skill-tool') {
+            return [
+              ...commands,
+              ...skills.flatMap(({ name, description }) =>
+                names.has(`skill:${name}`)
+                  ? []
+                  : [{ name: `skill:${name}`, description, argumentHint: '', skill: true as const }]
+              )
+            ]
+          }
+          return commands.map((command) =>
+            !names.has(`skill:${command.name}`) &&
+            skills.some(
+              ({ name, description, descriptionPrefix }) =>
+                name === command.name &&
+                (descriptionPrefix ? command.description.startsWith(description) : description === command.description)
+            )
+              ? { ...command, skill: true as const }
+              : command
+          )
+        })
+        this.pendingCommandCatalog = pending
+        void pending.then((catalog) => {
+          if (this.pendingCommandCatalog !== pending) return
+          this.pendingCommandCatalog = undefined
+          readingSkills = undefined
+          if (!this.abort.signal.aborted) this.publishCommands(catalog)
+        })
+      })
+    const events = publishSkillCatalog ? { ...this.liveEvents, commands: publishSkillCatalog } : this.liveEvents
     const client = await this.process.open(
       this.config,
       launch,
@@ -372,7 +440,7 @@ export class AcpConnection extends LocalConnection {
               }
             : undefined,
           callbacks: this.hostCallbacks(cwd, launch.env),
-          events: this.liveEvents,
+          events,
           harness: this.harness
         }),
       (error) => {
@@ -443,6 +511,8 @@ export class AcpConnection extends LocalConnection {
         throw error
       })
     } else await agent.create({ cwd, mcpServers }, configure)
+    if (!receivedCommands && declaration?.source === 'cli' && declaration.invocation === 'skill-tool')
+      publishSkillCatalog?.([])
     if (this.launchBypass && selectedPermissionMode(this.localSessionInfo.mode) === 'plan') {
       const nativePlan = getAcpNativePlanModes(this.localSessionInfo.mode)
       if (!nativePlan) throw new Error('Could not exit Plan for the launch permission')
@@ -1157,7 +1227,16 @@ export class AcpConnection extends LocalConnection {
       }
       return true
     },
-    compaction: (event) => this.events.push(event),
+    compaction: (event) => {
+      if (event.type === 'compaction-complete' && event.compacted) {
+        // A silent slash command gets a history owner once it has a confirmed marker to publish.
+        this.openCommandReply()
+        this.events.push({
+          type: 'compaction-complete',
+          anchor: { phase: 'agent-session', status: 'done', ...(event.summary && { summary: event.summary }) }
+        })
+      } else this.events.push(event)
+    },
     notice: (notice) => this.events.push({ type: 'notice', notice }),
     title: (title) => {
       if (!isLocalAgentPlaceholderTitle(title, () => this.config.presetId))
@@ -1328,8 +1407,37 @@ export class AcpConnection extends LocalConnection {
     }
   }
 
+  private async userPrompt(input: AgentRuntimeUserInput) {
+    const declaration = getLocalAgentPreset(this.config.presetId)?.skillCommands
+    const { message } = input
+    const parts = message.data.parts
+    if (declaration?.source === 'cli' && declaration.invocation === 'skill-tool' && !message.delivery && parts) {
+      const first = parts.find((part) => part.type === 'text')
+      const invocation = first && parseAgentSlashCommand(first.text)
+      if (invocation && isAgentSkillName(invocation.name)) {
+        const commands = await this.getSupportedCommands()
+        if (commands?.some(({ name, skill }) => skill && name === invocation.name)) {
+          const id = invocation.name.slice('skill:'.length)
+          const instruction = `Load the skill named "${id}" using the skill tool and follow its instructions.`
+          const text = [instruction, invocation.args].filter(Boolean).join('\n\n')
+          return acpContent(
+            {
+              ...input,
+              message: {
+                ...message,
+                data: { ...message.data, parts: parts.map((part) => (part === first ? { ...first, text } : part)) }
+              }
+            },
+            this.promptCapabilities
+          )
+        }
+      }
+    }
+    return acpContent(input, this.promptCapabilities)
+  }
+
   async send(input: AgentRuntimeUserInput) {
-    const prompt = await acpContent(input, this.promptCapabilities)
+    const prompt = await this.userPrompt(input)
     await this.runPrompt({ inputId: runtimeId(input.message.id), content: prompt }, input)
   }
 
