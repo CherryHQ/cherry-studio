@@ -1,0 +1,89 @@
+# Agent Note: Agent Git worktree, local changes, and GitHub PR workflow
+
+Status: proposed
+
+English | [中文](2026-12-03-git-worktree-and-github.zh.md)
+
+## Problem
+
+Running coding Agent tasks inside a Git repository currently forces every session to share the same working directory on disk, lacks an in-app workflow for everyday users to review, undo, commit, and push changes, and leaves GitHub Pull Request checks and review comments disconnected from the Agent chat:
+
+- Concurrent or exploratory Agent sessions in one repository overwrite each other's files and leave mixed uncommitted changes in the main checkout.
+- Cherry Studio exposes no dedicated, beginner-friendly view to inspect per-file diffs, safely discard local edits, write commit messages, and push branches without switching to an external Git client or terminal.
+- Inspecting GitHub PR status, failed CI logs, and unresolved review comments requires manual context switching and copy-pasting back into the Agent composer.
+
+## Proposal
+
+Introduce a three-stack, beginner-friendly Git Worktree, local change review, and `gh`-backed GitHub PR workflow for Agent sessions while keeping non-Git workspaces completely unaffected.
+
+### Principles and scope boundaries
+
+- **Zero noise outside single-repo Git workspaces**: Ordinary chat sessions, non-Git folders, and multi-directory workspaces hide all Git, isolated-copy, and PR entry points; filesystem-only repository probing never spawns `git` or triggers OS developer-tool install prompts.
+- **Plain-language progressive disclosure**: Hide Git internals such as Stage/Unstage or multi-worktree fleet dashboards behind an "Isolated copy" toggle, default-checked file selection, and one primary action button (`Commit & Push`, then `Create PR` after push).
+- **Decoupled from active terminal and workspace PR stacks**: Never place worktrees under `feature.agents.system_workspaces` or modify `AgentWorkspaceStorageService` (`#24971`); mount the right-side `Git` panel as an independent `RightPanelCapability` in `AgentRightPane.tsx` without modifying `ArtifactPane` or `#24972` `AgentResourceTabs`; limit v1 isolated copies to single-directory Git workspaces (compatible with `#21520` multi-directory workspaces); and coordinate with `#21519` (CoW workspace copies) so the user-facing toggle can remain unified while Git repos use worktrees.
+
+### Worktree storage and data model (Stack 1)
+
+- **Controlled root outside `userData`**: Register `feature.agents.worktrees` in `src/main/core/paths/pathRegistry.ts` under `CHERRY_HOME` (`~/.cherrystudio/worktrees/<repoName>-<hash8>/<branchSlug>-<shortId>`), avoiding spaces in macOS `Application Support`, Windows 260-char path limits, and `userData` backup/guard scopes. The `<shortId>` suffix prevents collisions on `agent_workspace_path_unique_idx` when recreating a branch after an earlier copy was cleaned up and its workspace row retained. Pass `-c core.longpaths=true` on Windows.
+- **Workspace type and metadata table**: Add `'worktree'` to `AGENT_WORKSPACE_TYPES` and `agent_workspace` type checks, update `AgentWorkspaceService` filtering (`list()` and selectors still return `'user'` only; channels and scheduled tasks cannot select `'worktree'`), and handle `'worktree'` in `prepareAgentSessionWorkspaceDirectory` (matching `'user'`, never auto-creating). Add `agent_workspace_worktree` (`workspaceId` PK FK cascade, `parentWorkspaceId` FK set null, `repoCommonDir`, `branch`, `baseRef`, `branchCreatedByCherry`, `removedAt`).
+- **Cascade-safe cleanup**: `agent_session.workspaceId` uses `onDelete: 'cascade'`. Cleaning up a worktree removes the directory (and optional branch) and writes `removedAt`, never deleting the `agent_workspace` row while any session references it; deleted/missing directories render as "Copy unavailable" in the session list.
+- **Session creation and rollback**: Extend `AgentSessionWorkspaceSourceSchema` with `{ type: 'worktree', parentWorkspaceId, branch, baseRef }` via `POST /agent-sessions`. Run `git worktree add` outside the SQLite write transaction, insert workspace, worktree metadata, and session atomically inside `withWriteTx`, and roll back with `git worktree remove` plus deleting any newly created branch if the transaction fails.
+- **Creation UX, `.worktreeinclude`, and runtime context**: Default branch name `cherry/<slug>` (overridable, validated via `git check-ref-format --branch`, deduplicated on collision) based on the source repo's local `HEAD` or user-selected ref without implicit `git fetch`; background creation reports progress and supports cancellation before the first message sends. Copy ignored files listed in `.worktreeinclude` via streaming `git ls-files --others --ignored --exclude-from=.worktreeinclude -z` verified by `git check-ignore`, skipping symlinks outside the repo and enforcing file-count, timeout, and 200 MB caps. Inject runtime context telling the Agent it is in an isolated copy (plus base branch, possible missing `node_modules`, and `.gitmodules` submodule hint if present) and must not edit the source checkout.
+- **Safe cleanup and startup reconciliation**: Before removal, verify `realpath` containment under `feature.agents.worktrees` and registration in `agent_workspace_worktree`; check dirty files with `-c core.quotePath=false -c status.showUntrackedFiles=all --ignore-submodules=none`, check unpushed commits (`@{u}..HEAD` or `<baseRef>..HEAD`), and block while an active turn is running via `AgentLifecycleService` quiescence. Present any risk in plain language and require explicit confirmation before passing `--force`; remove via `git worktree remove` and `git worktree prune` (only pre-check "also delete branch" when pushed or merged). Moving a session to trash keeps the worktree; permanent deletion prompts to clean up (pre-checked only when clean and pushed; bulk empty-trash auto-cleans only clean and pushed copies). `GitWorktreeService` (lifecycle service) reconciles missing worktree directories and runs `git worktree prune` lazily after startup.
+
+### Local changes, diff, undo, and commit/push (Stack 2)
+
+- **`gitCli` runner and macOS guard**: Implement a stateless `gitCli` singleton using `commandResolver` with Windows `bundledGit` fallback, fixed `GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`, and `LC_ALL=C`. When resolved to `/usr/bin/git` on macOS, check `xcode-select -p` first and treat non-zero as unavailable without invoking `/usr/bin/git` so Apple's CLT popup never appears. Detect Git repos via filesystem `.git` traversal only.
+- **Thin right-pane `Git` capability**: Mount a `Git` `RightPanelCapability` in `AgentRightPane.tsx` with a navbar badge and two tabs (`Changes` and `PR`). Render status from `git status --porcelain=v2 --branch -z --untracked-files=all -c core.quotePath=false` and single-column Unified Diff (`git diff HEAD -- <path>`, unborn-HEAD / untracked full-addition fallback, summary-only for binary files or files exceeding 1 MB / 5000 lines).
+- **Checkbox commit, three-way undo, and push**: Commit checked files with `git add -A -- <paths>` and `git commit -F <msgfile> -- <paths>` (passing both `oldPath` and `newPath` for renames), warn before committing when a file in local-directory mode has mixed staged/unstaged hunks, and block partial commits during `MERGE_HEAD`. Undo requires confirmation and branches by state: `git restore --source=HEAD --staged --worktree -- <path>` for HEAD-tracked files, `git rm --cached` plus `shell.trashItem` for index-only new files (`A`) or unborn HEAD, and `shell.trashItem` for untracked files. One-shot AI commit message generation uses the active model off-history with a 20k-char diff cap. `git push -u <remote> HEAD` maps failures to plain-language guidance (auth → `gh auth setup-git`; 403 → fork push unsupported in v1; non-fast-forward → sync with remote via Agent).
+- **Event-driven refresh**: Do not add a new `chokidar` watcher. Refresh on session switch, window focus, Agent turn completion, Git write actions, and existing `DirectoryTreeManager` change events (500 ms debounce) while the Git panel is open; never run background `git fetch`.
+
+### GitHub PR integration via `gh` CLI (Stack 3)
+
+- **Direct `gh` CLI integration**: Implement `GitHubService` as a direct singleton invoking `gh` subprocesses directly (no token reading/caching in Cherry, no premature provider abstraction in v1). Discover `gh` from system `PATH` and `BinaryManager` (reusing the existing `gh` preset in `src/shared/data/presets/binaryTools.ts`), derive `GH_HOST` from the repo remote host, and set `GH_PROMPT_DISABLED=1`, `NO_COLOR=1`, and `GH_NO_UPDATE_NOTIFIER=1`.
+- **Three-state onboarding**: Distinguish `gh` missing (one-click install via `BinaryManager`), `gh` unauthenticated (copy `auth login` command — using the full executable path when `gh` was installed by `BinaryManager` — plus re-check), and ready. Missing or unauthenticated `gh` never blocks local Git or worktrees.
+- **PR creation, checks, and reviews**: Fetch PR state in one `gh pr view` JSON call, unresolved review threads in one `gh api graphql` query, and failed CI step logs (`gh run view <runId> --log-failed`, tail 200 lines / 20 KB) only when the user clicks "Fix with Agent", with per-workspace single-flight dedupe and global concurrency cap of 4. Non-interactive `gh pr create` supports Draft PRs, AI-generated summary (off-history), and base fallback to `gh repo view --json defaultBranchRef`. Poll checks only while `PR` tab is open or a check is running (20–30 s interval).
+- **Untrusted content guard**: Third-party review comments and CI logs fill the composer only on explicit user click, wrapped in quote blocks with source attribution (author, check name, file/line), and never auto-send.
+
+### Phased delivery across 3 Stacks (11 PRs)
+
+| Stack | Scope | PR sequence |
+|---|---|---|
+| **Stack 1** (`git-worktree`) | Spec + isolated copy sessions | `PR 1.1` Proposed Spec → `PR 1.2` `pathRegistry`, `gitCli`, repo probe → `PR 1.3` DB schema & migration → `PR 1.4` `GitWorktreeService`, session creation, cleanup IPC → `PR 1.5` worktree toggle, sidebar grouping, navbar capsule, cleanup UI |
+| **Stack 2** (`git-changes`) | Local changes, diff, undo, commit/push | `PR 2.1` status/diff/undo/commit/push IPC → `PR 2.2` right-pane `Git` shell, file list, Unified Diff, undo UI → `PR 2.3` commit, AI message, push UI |
+| **Stack 3** (`github-pr`) | `gh` PR workflow & Agent handoff | `PR 3.1` `GitHubService` & `github.*` IPC → `PR 3.2` `PR` tab onboarding & PR creation → `PR 3.3` PR checks, unresolved reviews, Agent handoff, and Spec transition to `implemented/` |
+
+## Alternatives considered
+
+- **Store worktrees under `userData` or `feature.agents.system_workspaces`**: Rejected. `userData` paths contain spaces on macOS and exceed Windows 260-char limits quickly, while `system_workspaces` collides with `AgentWorkspaceStorageService` (`.tar.gz` archival, orphan sweep, and `#24971`).
+- **Expose full Stage/Unstage areas and a Worktrees management page in v1**: Rejected. Adds unnecessary Git jargon and surface complexity for everyday Cherry Studio users.
+- **Cache `gh auth token` in memory and build an in-process GitHub HTTP client in v1**: Rejected for v1. Keeping credentials inside `gh` avoids touching tokens on disk or in memory, while single-flight dedupe and a concurrency cap of 4 keep subprocess overhead negligible at 20–30 s polling.
+- **Build a custom GitHub OAuth flow in v1**: Rejected for v1. Reusing local `gh` covers existing developer setups and GHES without maintaining an OAuth App.
+- **Add a dedicated `chokidar` watcher for Git status**: Rejected. Existing `chokidar.close` calls already risk blocking Main; event-driven triggers plus `DirectoryTreeManager` subscriptions avoid duplicate watchers.
+- **Auto-send CI failure logs or review comments to the Agent**: Rejected. Third-party repository content is untrusted and must require explicit user review in the composer before sending.
+
+## Acceptance criteria
+
+- AC1 — Non-Git folders and multi-directory workspaces hide all Git, isolated-copy, and PR UI, and probing a workspace uses filesystem checks without invoking `/usr/bin/git` when `xcode-select -p` fails on macOS (verification: main unit tests; owner: git infrastructure owner)
+- AC2 — Creating a worktree session provisions an isolated checkout under `feature.agents.worktrees` with a unique path suffix, copies matching `.worktreeinclude` files within size, count, and timeout bounds without escaping symlinks, and rolls back directory and branch creation if the database transaction fails (verification: main integration tests with real git fixtures; owner: worktree service owner)
+- AC3 — Cleaning up a worktree removes only the directory (and optional branch) and marks `removedAt` without deleting `agent_workspace` rows or cascading session deletion, while startup reconciliation marks missing directories unavailable and prunes stale Git worktree records (verification: main DB and worktree lifecycle tests; owner: worktree service owner)
+- AC4 — Worktree removal validates `realpath` containment and DB registration, refuses dirty, untracked, unpushed, or active-turn worktrees unless explicitly confirmed with `--force`, keeps worktrees on recycle-bin delete, and auto-cleans only clean pushed worktrees during bulk permanent purge (verification: main unit and lifecycle tests; owner: worktree service owner)
+- AC5 — New single-repo Git sessions offer the "Current directory / Isolated copy" toggle with optional base/branch editing and cancellable background creation, group isolated sessions under their parent workspace, and expose open-in-editor, cleanup, and unavailable states in the sidebar and navbar (verification: renderer component tests; owner: Agent UI owner)
+- AC6 — `agent_workspace` `'worktree'` entries stay hidden from user workspace selectors, channels, and scheduled tasks while Agent runtime cwd, file tree, and file guards resolve to the worktree path with isolated-copy context instructions (verification: main data and runtime tests; owner: workspace data owner)
+- AC7 — A thin `Git` `RightPanelCapability` mounts in `AgentRightPane.tsx` without altering `ArtifactPane`, listing changed files and rendering single-column Unified Diffs with summary-only fallbacks for binary, oversized, and unborn-HEAD files (verification: main and renderer tests; owner: git pane owner)
+- AC8 — Checkbox commits commit only checked paths (including paired rename paths), preserve unchecked staged changes, warn on mixed staged/unstaged hunks in local mode, and refuse partial commits during `MERGE_HEAD` (verification: main git service tests; owner: git infrastructure owner)
+- AC9 — Single-file undo requires confirmation and restores HEAD-tracked files via `git restore`, unstages and trashes index-only new files (`A`) or unborn-HEAD files, and moves untracked files to the system trash via `shell.trashItem` (verification: main and renderer tests; owner: git pane owner)
+- AC10 — One-shot AI commit message generation runs off-history with a 20k-char diff cap, and `git push` maps authentication, 403 fork, and non-fast-forward failures to plain-language guidance (verification: main and renderer tests; owner: git pane owner)
+- AC11 — Git status refreshes on session switch, window focus, Agent turn completion, Git write actions, and debounced `DirectoryTreeManager` events without adding a new `chokidar` watcher or background `git fetch` (verification: main and renderer tests; owner: git pane owner)
+- AC12 — `GitHubService` detects `gh` missing, unauthenticated, and ready states across system `PATH` and `BinaryManager` installs, passes the full executable path in copyable login instructions when managed by `BinaryManager`, routes `GH_HOST` from the repo remote, and never blocks local Git when `gh` is unavailable (verification: main `execFile` mock tests; owner: GitHub service owner)
+- AC13 — When `gh` is ready and commits are pushed without a PR, the primary progression button switches to PR creation, supporting non-interactive Draft PR creation, base-branch fallback, and off-history AI summary generation (verification: main and renderer tests; owner: GitHub UI owner)
+- AC14 — Existing PRs display status, collapse passing checks, expand failing checks and unresolved `reviewThreads`, fetch failed step logs on demand (capped at 200 lines / 20 KB), deduplicate concurrent workspace requests with a global cap of 4, and poll checks only while visible and running (verification: main and renderer tests; owner: GitHub service owner)
+- AC15 — Clicking "Fix with Agent" or "Address review" populates the composer with quoted, source-attributed content without auto-sending (verification: renderer component tests; owner: GitHub UI owner)
+
+## Risks
+
+- **Windows long paths and file locks**: `node_modules` or open terminals/editors on Windows can fail `git worktree remove` mid-delete; mitigation uses `-c core.longpaths=true`, lifecycle turn quiescence, and retaining recoverable error messages instead of forced recursive deletion.
+- **`.worktreeinclude` traversal cost**: Broad ignore patterns in large repositories could scan `node_modules` or build artifacts; mitigation streams paths with file-count, timeout, and 200 MB caps.
+- **Untrusted third-party prompt injection**: Public PR review comments and CI logs may contain adversarial text; mitigation restricts insertion to explicit clicks, wraps text as quoted data with attribution, caps log size, and forbids auto-send.
+- **CoW workspace overlap (`#21519`)**: Parallel work in `#21519` could introduce a second copy toggle; mitigation requires aligning with the `#21519` owner before `PR 1.5` ships.
+- **`gh` CLI version and GraphQL drift**: Older `gh` binaries may lack newer JSON fields or GraphQL fields; mitigation pins tested flags and degrades cleanly to a browser link when fields are unavailable.
