@@ -401,7 +401,8 @@ const toRestoredDraftSnapshot = (
     mentionedModelIds: ReadonlyArray<string>
     modelMultiSelectMode: boolean
   },
-  availableKnowledgeTokenIds?: ReadonlySet<string>
+  availableKnowledgeTokenIds?: ReadonlySet<string>,
+  ignoreChipSeparatorSpace = false
 ): string => {
   // The editor drops a knowledge chip whose base is no longer available, and it takes the chip's
   // prompt sentence out of the text with it. That removal is reconciliation, not a user edit, so
@@ -413,7 +414,9 @@ const toRestoredDraftSnapshot = (
       )
     : { text: draft.text, tokens: draft.tokens }
   return JSON.stringify({
-    text: reconciled.text,
+    // Dropping a chip leaves the separator space the editor put after it, while the exclusion above
+    // swallows it. Only the space at that seam differs, so compare with it normalized away.
+    text: ignoreChipSeparatorSpace ? reconciled.text.replace(/ {2,}/g, ' ').trim() : reconciled.text,
     tokens: reconciled.tokens.map((token) => {
       const { payload, ...rest } = { ...(token as unknown as Record<string, unknown>) }
       delete rest.textOffset
@@ -1082,9 +1085,12 @@ const ChatComposerInner = ({
         // the ordinary edit-write path, yet a first edit that lands before this run (for
         // example after a knowledge-base chip finishes hydrating) is not a baseline.
         const availableKnowledgeTokenIds = availableKnowledgeTokenIdsRef.current
+        const droppedUnavailableChip = restored.draft.tokens.some(
+          (token) => token.kind === 'knowledge' && !availableKnowledgeTokenIds.has(token.id)
+        )
         if (
-          toRestoredDraftSnapshot(payload, availableKnowledgeTokenIds) ===
-          toRestoredDraftSnapshot(restored.draft, availableKnowledgeTokenIds)
+          toRestoredDraftSnapshot(payload, availableKnowledgeTokenIds, droppedUnavailableChip) ===
+          toRestoredDraftSnapshot(restored.draft, availableKnowledgeTokenIds, droppedUnavailableChip)
         ) {
           restored.serialized = serialized
           return
