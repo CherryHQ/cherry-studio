@@ -1,8 +1,9 @@
+import { setupTestDatabase } from '@test-helpers/db'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import {
   type CallContext,
   defineCollectorHook,
@@ -12,7 +13,10 @@ import {
   oc,
   type ServerPluginContext
 } from '@cherrystudio/plugin-sdk/server'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService } from '@main/core/lifecycle'
+import { pluginHandlers } from '@main/ipc/handlers/plugin'
+import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
 import { PluginRegistryService } from '../PluginRegistryService'
 
@@ -419,6 +423,103 @@ describe('PluginRegistryService', () => {
     expect(await service.invokeRpc({ pluginId: 'fixture.deferred.reject', path: ['ping'], input: undefined })).toEqual({
       ok: true,
       data: 'alive-gen-3'
+    })
+  })
+
+  describe('ctx.storage, ctx.secrets, generation fence, and plugin.clear_data IPC', () => {
+    setupTestDatabase()
+
+    it('isolates storage/secrets per plugin, fences stale handles on disable, separates clear_cache from clear_data, and exposes no secret read IPC', async () => {
+      // IPC contract guard: clear_data exists and no secret read route is exposed to Renderer
+      expect(Object.keys(pluginRequestSchemas)).toContain('plugin.clear_data')
+      expect(Object.keys(pluginRequestSchemas).some((key) => key.includes('secret'))).toBe(false)
+
+      const contextsA: ServerPluginContext[] = []
+      let ctxB!: ServerPluginContext
+
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: 'fixture.persist.a',
+          setup(ctx) {
+            contextsA.push(ctx)
+          }
+        })
+      )
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: 'fixture.persist.b',
+          setup(ctx) {
+            ctxB = ctx
+          }
+        })
+      )
+
+      const firstCtxA = contextsA[0]
+      await firstCtxA.storage.kv.set('cursor', { page: 1 })
+      await firstCtxA.storage.entity.set('session', 'sess-1', 'binding', 'primary', { branch: 'feat/a' })
+      await firstCtxA.secrets.set('api_token', 'tok-a')
+      firstCtxA.persistCache.set('temp', 'cached-a')
+
+      await ctxB.storage.kv.set('cursor', { page: 99 })
+      await ctxB.secrets.set('api_token', 'tok-b')
+
+      // Strict per-plugin isolation
+      expect((await firstCtxA.storage.kv.get('cursor'))?.value).toEqual({ page: 1 })
+      expect((await ctxB.storage.kv.get('cursor'))?.value).toEqual({ page: 99 })
+      expect(await firstCtxA.secrets.get('api_token')).toBe('tok-a')
+      expect(await ctxB.secrets.get('api_token')).toBe('tok-b')
+
+      // clear_cache clears cache only, preserving SQLite storage & secrets
+      service.clearPluginCache('fixture.persist.a')
+      expect(firstCtxA.persistCache.get('temp')).toBeUndefined()
+      expect((await firstCtxA.storage.kv.get('cursor'))?.value).toEqual({ page: 1 })
+      expect(await firstCtxA.secrets.get('api_token')).toBe('tok-a')
+
+      // Disable preserves durable SQLite data & secrets while fencing stale handles immediately
+      await service.disablePlugin('fixture.persist.a')
+      await expect(firstCtxA.storage.kv.set('zombie', true)).rejects.toMatchObject({
+        code: PluginErrorCode.UNAVAILABLE
+      })
+      await expect(firstCtxA.secrets.set('zombie', 'nope')).rejects.toMatchObject({
+        code: PluginErrorCode.UNAVAILABLE
+      })
+      expect(pluginStorageService.getKv('fixture.persist.a', 'cursor')?.value).toEqual({ page: 1 })
+      expect(pluginStorageService.getKv('fixture.persist.a', 'zombie')).toBeUndefined()
+      expect(pluginStorageService.getSecret('fixture.persist.a', 'api_token')).toBe('tok-a')
+
+      // Re-enable restores access with a fresh generation
+      await service.enablePlugin('fixture.persist.a')
+      const secondCtxA = contextsA[1]
+      expect((await secondCtxA.storage.kv.get('cursor'))?.value).toEqual({ page: 1 })
+      await expect(firstCtxA.storage.kv.get('cursor')).rejects.toBeInstanceOf(PluginError)
+
+      // Wire plugin.clear_data IPC handler (default preserves secrets and restarts active plugin cleanly)
+      const dbService = application.get('DbService')
+      vi.spyOn(application, 'get').mockImplementation((name) => {
+        if (name === 'PluginRegistryService') return service
+        if (name === 'DbService') return dbService
+        throw new Error(`Unexpected application.get("${name}") in test`)
+      })
+
+      await pluginHandlers['plugin.clear_data']({ pluginId: 'fixture.persist.a' }, {} as never)
+
+      // Pre-clear handle is fenced; reactivated handle sees empty KV/entity state but preserved secret
+      await expect(secondCtxA.storage.kv.set('resurrect', true)).rejects.toMatchObject({
+        code: PluginErrorCode.UNAVAILABLE
+      })
+      const thirdCtxA = contextsA[2]
+      expect(await thirdCtxA.storage.kv.get('cursor')).toBeUndefined()
+      expect(await thirdCtxA.storage.entity.get('session', 'sess-1', 'binding', 'primary')).toBeUndefined()
+      expect(await thirdCtxA.secrets.get('api_token')).toBe('tok-a')
+      // Plugin B untouched
+      expect((await ctxB.storage.kv.get('cursor'))?.value).toEqual({ page: 99 })
+
+      // Explicit includeSecrets: true purges secrets too
+      await pluginHandlers['plugin.clear_data']({ pluginId: 'fixture.persist.a', includeSecrets: true }, {} as never)
+      const fourthCtxA = contextsA[3]
+      expect(await fourthCtxA.secrets.get('api_token')).toBeUndefined()
+      expect(await fourthCtxA.secrets.has('api_token')).toBe(false)
+      expect(await ctxB.secrets.get('api_token')).toBe('tok-b')
     })
   })
 })
