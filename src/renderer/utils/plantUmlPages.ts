@@ -2,15 +2,8 @@ const OPEN_DIRECTIVE = /^\s*@start\S*/
 const CLOSE_DIRECTIVE = /^\s*@end\S*/
 const NEW_PAGE = /^\s*newpage\b.*$/i
 
-/**
- * Split a PlantUML source into one source per page.
- *
- * PlantUML renders only the first page of a multi-page (`newpage`) diagram,
- * so the preview splits the source and renders each page separately. Sources
- * without an `@start...`/`@end...` wrapper or without `newpage` are returned
- * unchanged as a single page.
- */
-export function splitPlantUmlPages(source: string): string[] {
+/** The offline engine renders only the first page of a diagram containing `newpage`. */
+function splitDiagramPages(source: string): string[] {
   const lines = source.split(/\r?\n/)
 
   const openIndex = lines.findIndex((line) => OPEN_DIRECTIVE.test(line))
@@ -47,4 +40,21 @@ export function splitPlantUmlPages(source: string): string[] {
     .map((page) => page.trim())
     .filter((page) => page.length > 0)
     .map((page) => `${open}\n${page}\n${close}`)
+}
+
+/** The engine accepts one diagram per render. A source can contain several, each with its own pages. */
+export function splitPlantUmlPages(source: string): string[] {
+  const diagrams: string[] = []
+  let start = 0
+  let diagramEnded = false
+  for (const directive of source.matchAll(/^[ \t]*@(start|end)\w+/gm)) {
+    if (directive[1] === 'start' && diagramEnded) {
+      diagrams.push(source.slice(start, directive.index))
+      start = directive.index
+    }
+    diagramEnded = directive[1] === 'end'
+  }
+  if (diagrams.length === 0) return splitDiagramPages(source)
+  diagrams.push(source.slice(start))
+  return diagrams.flatMap((diagram) => splitDiagramPages(diagram.trim()))
 }

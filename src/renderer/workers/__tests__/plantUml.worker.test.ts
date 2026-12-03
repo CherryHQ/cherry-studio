@@ -42,6 +42,26 @@ ${body}
 @enduml`
 
 describe('plantUml.worker', () => {
+  it('renders every page of consecutive diagrams with different wrappers', async () => {
+    const result = await renderInWorker(`@startuml checkout
+Customer -> Shop: Place order
+newpage
+Shop -> Courier: Dispatch order
+@enduml
+
+@startmindmap
+* Delivery plan
+** Shipped
+@endmindmap`)
+    expect(result).toEqual({
+      svgs: [
+        expect.stringContaining('Place order'),
+        expect.stringContaining('Dispatch order'),
+        expect.stringContaining('Shipped')
+      ]
+    })
+  })
+
   it.each([
     ['', '#FFFFFF'],
     ['skinparam backgroundColor black', '#000000'],
