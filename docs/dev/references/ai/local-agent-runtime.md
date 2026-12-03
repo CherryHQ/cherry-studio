@@ -360,6 +360,9 @@ own executable names, arguments and package sources.
   Version checks include installations below the runtime's ACP minimum. A newer
   package release is shown even when the active package manager cannot upgrade
   the detected executable in place.
+  For applied legacy mise installations, Agent Services uses BinaryManager's
+  recipe query to show a passive update hint. The hint is hidden while offline,
+  when the lookup fails, and during an install or while its failure is shown.
   Existing mise installations can be reused and removed. See
   [BinaryManager discovery rules](../binary-manager/README.md).
 - CodeBuddy installs its published `@tencent-ai/codebuddy-code` package and uses

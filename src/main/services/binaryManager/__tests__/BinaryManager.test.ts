@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as LifecycleModule from '@main/core/lifecycle'
 import { LOCAL_CLI_AGENT_PRESETS } from '@shared/ai/localAgent'
 import { CODE_CLI_TOOL_PRESET_BY_EXECUTABLE } from '@shared/data/presets/codeCliTools'
+import type { BinaryToolSnapshot } from '@shared/types/binary'
 
 const mockCreateRequire = vi.hoisted(() => vi.fn())
 const { manifestRef, mockExecFileAsync, mockFs, mockFsp, mockPreferenceService, platformMock } = vi.hoisted(() => ({
@@ -1997,6 +1998,82 @@ describe('BinaryManager', () => {
       mockExecFileAsync.mockResolvedValue({ stdout: 'not json', stderr: '' })
 
       await expect(service.searchRegistry('fd')).rejects.toThrow()
+    })
+  })
+
+  describe('getLatestVersion (single applied tool)', () => {
+    let service: InstanceType<typeof BinaryManager>
+    const applied: BinaryToolSnapshot = {
+      name: 'dsh',
+      availability: { source: 'mise', path: '/mock/mise/shims/dsh', version: '0.2.2-rc.5' },
+      application: { status: 'applied' }
+    }
+
+    beforeEach(() => {
+      service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+    })
+
+    it.each([
+      ['dsh', 'npm:@deepseek-ai/dsh', '0.2.2-rc.6'],
+      ['qwen', 'github:QwenLM/qwen-code@1', '1.0.0-preview.2']
+    ])('queries fresh prereleases for %s without publishing batch versions', async (name, tool, version) => {
+      MockMainCacheServiceUtils.setSharedCacheValue('feature.binary.latest_versions', { [name]: '1.0.0' })
+      mockExecFileAsync.mockResolvedValue({ stdout: ` ${version} \r\nextra output\n`, stderr: '' })
+
+      await expect(service.getLatestVersion(name, { ...applied, name })).resolves.toBe(version)
+      expect(mockExecFileAsync.mock.calls[0]?.[1]).toEqual(['latest', '--minimum-release-age', '0s', tool])
+      expect(mockExecFileAsync.mock.calls[0]?.[2].env).toMatchObject({ MISE_PRERELEASES: '1' })
+      expect(MockMainCacheServiceUtils.getSharedCacheValue('feature.binary.latest_versions')).toEqual({
+        [name]: '1.0.0'
+      })
+    })
+
+    it.each<Partial<BinaryToolSnapshot>>([
+      { application: { status: 'broken' } },
+      { application: { status: 'absent' } },
+      { application: { status: 'conflict' } },
+      { application: { status: 'unknown', reason: 'query_failed' } },
+      { operation: { status: 'installing' } },
+      { operation: { status: 'failed', action: 'install', error: 'Install failed' } }
+    ])('skips the recipe lookup for %j', async (state) => {
+      await expect(service.getLatestVersion('dsh', { ...applied, ...state })).resolves.toBeUndefined()
+      expect(mockExecFileAsync).not.toHaveBeenCalled()
+    })
+
+    it('skips a warm batch entry while offline and tolerates a failed online lookup', async () => {
+      MockMainCacheServiceUtils.setSharedCacheValue('feature.binary.latest_versions', { dsh: '0.2.2-rc.6' })
+      MockMainCacheServiceUtils.setSharedCacheValue('network.online', false)
+      await expect(service.getLatestVersion('dsh', applied)).resolves.toBeUndefined()
+      expect(mockExecFileAsync).not.toHaveBeenCalled()
+
+      MockMainCacheServiceUtils.setSharedCacheValue('network.online', true)
+      mockExecFileAsync.mockRejectedValue(new Error('Registry unavailable'))
+      await expect(service.getLatestVersion('dsh', applied)).resolves.toBeUndefined()
+    })
+
+    it('discards a version when the recipe changes during the query', async () => {
+      mockExecFileAsync.mockImplementation(async () => {
+        ;(service as any).bumpMutationRevision()
+        return { stdout: '0.2.2-rc.6\n', stderr: '' }
+      })
+      await expect(service.getLatestVersion('dsh', applied)).resolves.toBeUndefined()
+    })
+
+    it('finds an applied custom recipe by its definition name without changing the batch cache', async () => {
+      manifestRef.value = [{ name: 'mytool', tool: 'npm:mytool' }]
+      MockMainCacheServiceUtils.setSharedCacheValue('feature.binary.latest_versions', { fd: '10.1.0' })
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls')
+          return { stdout: JSON.stringify({ 'npm:mytool': [{ version: '1.0.0', active: true }] }), stderr: '' }
+        if (args[0] === 'which') return { stdout: '/mock/mise/shims/mytool\n', stderr: '' }
+        if (args[0] === 'latest' && args[1] === 'npm:mytool') return { stdout: '1.2.0\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      await expect(service.getLatestVersion('mytool')).resolves.toBe('1.2.0')
+      expect(MockMainCacheServiceUtils.getSharedCacheValue('feature.binary.latest_versions')).toEqual({ fd: '10.1.0' })
     })
   })
 

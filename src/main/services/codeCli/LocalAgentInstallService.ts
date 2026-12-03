@@ -300,11 +300,14 @@ export class LocalAgentInstallService extends BaseService {
 
   async getVersion(presetId: string, latest: boolean) {
     const cli = presetId.startsWith('cli:') ? CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[presetId.slice(4)] : undefined
-    const target = cli
+    const target: InstallTarget | undefined = cli
       ? { id: cli.id, executable: cli.executable, cli }
       : LOCAL_CLI_AGENT_PRESETS.find((entry) => entry.id === presetId)
     if (!target) return { canUpgrade: false }
-    const detected = await this.detect(target, { includeIncompatible: true })
+    const names = [target.executable, ...(target.aliases ?? [])]
+    const binaryManager = application.get('BinaryManager')
+    const snapshots = await binaryManager.getToolSnapshots(names)
+    const detected = (await inspectAgentInstallation(target, snapshots)).installed
     if (detected.source === 'none') return { canUpgrade: false }
     let current = 'version' in detected ? detected.version : await readInstalledPackageVersion(detected.path)
     if (!current) {
@@ -321,6 +324,25 @@ export class LocalAgentInstallService extends BaseService {
       }
     }
     if (!latest || !current) return { current, canUpgrade: false }
+    if (detected.source === 'mise') {
+      const matchedName = names.find(
+        (name) =>
+          snapshots[name]?.availability.source === 'mise' && snapshots[name]?.availability.path === detected.path
+      )
+      const snapshot = matchedName ? snapshots[matchedName] : undefined
+      if (!matchedName || snapshot?.application?.status !== 'applied') return { current, canUpgrade: false }
+      const operation = snapshot.operation
+      if (operation?.status === 'installing' || (operation?.status === 'failed' && operation.action === 'install'))
+        return { current, canUpgrade: false }
+
+      try {
+        const available = valid(await binaryManager.getLatestVersion(matchedName, snapshot)) ?? undefined
+        return { current, ...(available ? { latest: available } : {}), canUpgrade: false }
+      } catch (error) {
+        logger.debug('Agent update lookup unavailable', { presetId, error })
+        return { current, canUpgrade: false }
+      }
+    }
     try {
       const recipe = await this.recipe(target)
       let available: string | undefined

@@ -2,6 +2,7 @@ import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 
+import { cacheService } from '@data/CacheService'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 
 import { useLocalAgentVersion } from '../useLocalAgentVersion'
@@ -11,6 +12,8 @@ vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() }, useIpcOn: vi.fn(
 
 const installed = { current: '1.0.0', canUpgrade: false }
 const available = { ...installed, latest: '2.0.0', canUpgrade: true }
+const miseInstalled = { current: '0.2.2-rc.5', canUpgrade: false }
+const miseAvailable = { ...miseInstalled, latest: '0.2.2-rc.6' }
 
 beforeEach(() => {
   MockCacheUtils.resetMocks()
@@ -59,6 +62,38 @@ it('clears an obsolete upgrade when installation changes, before the new latest-
   expect(result.current?.latest).toBeUndefined()
   await act(async () => finish({ current: '2.0.0', canUpgrade: false }))
   expect(result.current).toMatchObject({ current: '2.0.0', canUpgrade: false })
+})
+
+it('hides a cached passive DSH update offline and checks for it again when online', async () => {
+  const request = vi.mocked(ipcApi.request)
+  request.mockResolvedValueOnce(miseInstalled).mockResolvedValueOnce(miseAvailable)
+  const { result } = renderHook(() => useLocalAgentVersion('deepseek-harness', '/legacy/dsh'))
+  await waitFor(() => expect(result.current).toMatchObject(miseAvailable))
+
+  request.mockClear().mockResolvedValueOnce(miseInstalled)
+  await act(async () => cacheService.setShared('network.online', false))
+  expect(result.current).toMatchObject({ ...miseInstalled, path: '/legacy/dsh', latest: undefined })
+  expect(request).toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'deepseek-harness', latest: false })
+  expect(request).not.toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'deepseek-harness', latest: true })
+
+  request.mockResolvedValueOnce(miseInstalled).mockResolvedValueOnce(miseAvailable)
+  await act(async () => cacheService.setShared('network.online', true))
+  expect(request).toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'deepseek-harness', latest: true })
+  expect(result.current).toMatchObject(miseAvailable)
+})
+
+it.each(['current-only', 'rejected'])('clears a cached passive update after a %s online refresh', async (outcome) => {
+  const request = vi.mocked(ipcApi.request)
+  request.mockResolvedValueOnce(miseInstalled).mockResolvedValueOnce(miseAvailable)
+  const { result } = renderHook(() => useLocalAgentVersion('deepseek-harness', '/legacy/dsh'))
+  await waitFor(() => expect(result.current).toMatchObject(miseAvailable))
+
+  request.mockResolvedValueOnce(miseInstalled)
+  if (outcome === 'rejected') request.mockRejectedValueOnce(new Error('Registry unavailable'))
+  else request.mockResolvedValueOnce(miseInstalled)
+  act(() => vi.mocked(useIpcOn).mock.calls.at(-1)![1]({}))
+
+  await waitFor(() => expect(result.current).toEqual({ ...miseInstalled, path: '/legacy/dsh' }))
 })
 
 it('separates executable paths and ignores a late response from the previous installation', async () => {

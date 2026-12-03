@@ -449,6 +449,127 @@ describe('local agent settings navigation', () => {
     }
   )
 
+  describe('mise-managed DSH update availability', () => {
+    const installed = { current: '0.2.2-rc.5', canUpgrade: false }
+    const path = 'C:\\Toolchain\\mise\\shims\\dsh.exe'
+    let lookupLatest: () => Promise<unknown>
+    let install: () => Promise<unknown>
+    let detection: LocalAgentDetection
+
+    beforeEach(() => {
+      navigation.search = { id: 'deepseek-harness' }
+      detection = { presetId: 'deepseek-harness', source: 'mise', path, version: installed.current }
+      lookupLatest = async () => ({ ...installed, latest: '0.2.2-rc.6' })
+      install = async () => ({ ok: false, reason: 'not_detected' })
+      vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
+        if (route === 'ai.local_agents.detect') return [detection] as never
+        if (route === 'ai.local_agents.version')
+          return ((input as { latest: boolean }).latest ? await lookupLatest() : installed) as never
+        if (route === 'ai.local_agents.check')
+          return { ok: false, status: 'incompatible', error: 'Method not found' } as never
+        if (route === 'ai.local_agents.install') return (await install()) as never
+        return { models: [] } as never
+      })
+    })
+
+    function expectCurrentOnly() {
+      expect(screen.getByText('v0.2.2-rc.5')).toBeVisible()
+      const program = screen.getByRole('group', { name: '程序' })
+      expect(program).toHaveTextContent(path)
+      expect(screen.queryByRole('button', { name: /更新到/ })).not.toBeInTheDocument()
+      expect(within(screen.getByRole('main')).getByRole('status')).toBe(within(program).getByRole('status'))
+      expect(toast.error).not.toHaveBeenCalled()
+    }
+
+    it('shows a newer prerelease as a disabled update', async () => {
+      render(<LocalAgentDirectory />)
+      expect(await screen.findByText('v0.2.2-rc.5')).toBeVisible()
+      expect(await screen.findByRole('button', { name: '更新到 v0.2.2-rc.6' })).toBeDisabled()
+      expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.install', expect.anything())
+    })
+
+    it.each(['0.2.2-rc.5', '0.2.2-rc.4'])('keeps current-only UI when upstream reports %s', async (latest) => {
+      lookupLatest = async () => ({ ...installed, latest })
+      render(<LocalAgentDirectory />)
+      await waitFor(() =>
+        expect(MockUseCacheUtils.getCacheValue('local_agent.versions')?.['deepseek-harness']?.latest).toBe(latest)
+      )
+      expectCurrentOnly()
+    })
+
+    it('keeps the installed version and location on a cold offline visit', async () => {
+      MockUseCacheUtils.setSharedCacheValue('network.online', false)
+      render(<LocalAgentDirectory />)
+      await screen.findByText('v0.2.2-rc.5')
+      expectCurrentOnly()
+      expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.version', {
+        presetId: 'deepseek-harness',
+        latest: true
+      })
+    })
+
+    it.each(['offline', 'current-only', 'rejected'])('hides a warm passive update after %s', async (outcome) => {
+      render(<LocalAgentDirectory />)
+      expect(await screen.findByRole('button', { name: '更新到 v0.2.2-rc.6' })).toBeDisabled()
+
+      if (outcome === 'offline') {
+        act(() => MockUseCacheUtils.setSharedCacheValue('network.online', false))
+      } else {
+        lookupLatest = async () => {
+          if (outcome === 'rejected') throw new Error('Registry unavailable')
+          return installed
+        }
+        act(() => {
+          for (const [event, listener] of vi.mocked(useIpcOn).mock.calls) {
+            if (event === 'binary.availability_changed') listener({})
+          }
+        })
+      }
+      await waitFor(expectCurrentOnly)
+    })
+
+    it.each(['not_detected', 'rejected'])(
+      'gives a %s repair precedence over a surviving shim update',
+      async (outcome) => {
+        const user = userEvent.setup()
+        detection.path = '/legacy/dsh'
+        let finish!: () => void
+        const pending = new Promise<void>((resolve) => (finish = resolve))
+        install = async () => {
+          await pending
+          if (outcome === 'rejected') throw new Error('network error')
+          return { ok: false, reason: 'not_detected' }
+        }
+        render(<LocalAgentDirectory />)
+        await screen.findByRole('button', { name: '更新到 v0.2.2-rc.6' })
+        const check = within(screen.getByRole('group', { name: '程序' })).getByRole('button', { name: '检查连接' })
+        await user.click(check)
+        await vi.waitFor(() => expect(screen.getByRole('button', { name: /^安装$/ })).toBeEnabled())
+        const repair = screen.getByRole('button', { name: /^安装$/ })
+        expect(screen.getByRole('button', { name: '更新到 v0.2.2-rc.6' })).toBeVisible()
+        await user.click(repair)
+        try {
+          expect(ipcApi.request).toHaveBeenCalledWith(
+            'ai.local_agents.install',
+            expect.objectContaining({ presetId: 'deepseek-harness', systemOnly: true })
+          )
+          expect(screen.queryByRole('button', { name: /更新到/ })).not.toBeInTheDocument()
+        } finally {
+          finish()
+        }
+
+        await vi.waitFor(() =>
+          expect(
+            screen.getByText(outcome === 'rejected' ? /network error/ : /安装程序已完成，但未找到命令/)
+          ).toBeVisible()
+        )
+        expect(screen.queryByRole('button', { name: /更新到/ })).not.toBeInTheDocument()
+        expect(screen.getByText('v0.2.2-rc.5')).toBeVisible()
+        expect(screen.getByRole('group', { name: '程序' })).toHaveTextContent('/legacy/dsh')
+      }
+    )
+  })
+
   it('shows the incompatible Copilot installation and its available update without offering a second install', async () => {
     const path = '/usr/local/bin/copilot'
     const version = { current: '0.0.348', latest: '1.0.116', canUpgrade: false }
@@ -515,6 +636,38 @@ describe('local agent settings navigation', () => {
     } finally {
       finish()
     }
+  })
+
+  it('keeps the system upgrade action clickable after a rejected upgrade request while staying on details', async () => {
+    const user = userEvent.setup()
+    const path = '/usr/local/bin/claude'
+    const install = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('upgrade failed'))
+      .mockResolvedValueOnce({ ok: true, reused: false, path })
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect')
+        return [{ presetId: 'claude', source: 'system', path, version: '1.0.0' }] as never
+      if (route === 'ai.local_agents.version') return { current: '1.0.0', latest: '2.0.0', canUpgrade: true } as never
+      if (route === 'ai.local_agents.install') return install()
+      return { models: [] } as never
+    })
+
+    render(<LocalAgentDirectory />)
+    await user.click(await screen.findByRole('button', { name: '更新到 v2.0.0' }))
+    expect(await screen.findByText(/upgrade failed/)).toBeVisible()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Claude Code')
+    const upgradeButton = screen.getByRole('button', { name: '更新到 v2.0.0' })
+    expect(upgradeButton).toBeVisible()
+    expect(upgradeButton).toBeEnabled()
+
+    await user.click(upgradeButton)
+    const installRequests = vi
+      .mocked(ipcApi.request)
+      .mock.calls.filter(([route]) => route === 'ai.local_agents.install')
+    expect(installRequests).toHaveLength(2)
+    expect(installRequests[1]?.[1]).toEqual({ presetId: 'claude', targetVersion: '2.0.0' })
+    expect(await screen.findByText(/升级成功/)).toBeVisible()
   })
 
   it('keeps connection feedback visible while hovered and restores installation status on dismissal', async () => {
