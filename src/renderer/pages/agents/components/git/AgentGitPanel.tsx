@@ -10,12 +10,14 @@ import type { GitChangedFile, GitChangesStatus } from '@shared/ipc/schemas/gitCh
 
 import { GitBranchSelector } from './GitBranchSelector'
 import { getChangedFileKey, GitChangesFileList } from './GitChangesFileList'
+import { GitCommitComposer } from './GitCommitComposer'
 import { GitUndoConfirmDialog } from './GitUndoConfirmDialog'
 import { GitUnifiedDiffView } from './GitUnifiedDiffView'
 
 export interface AgentGitPanelProps {
   workspaceId: string
   workspaceType?: AgentWorkspaceType
+  modelId?: string
   status: GitChangesStatus | null
   loading: boolean
   error: string | null
@@ -28,6 +30,7 @@ export interface AgentGitPanelProps {
 export function AgentGitPanel({
   workspaceId,
   workspaceType,
+  modelId,
   status,
   loading,
   error,
@@ -71,6 +74,10 @@ export function AgentGitPanel({
   const selectedFile = useMemo(
     () => files.find((file) => getChangedFileKey(file) === selectedKey) ?? null,
     [files, selectedKey]
+  )
+  const checkedFiles = useMemo(
+    () => files.filter((file) => checkedKeys.has(getChangedFileKey(file))),
+    [checkedKeys, files]
   )
 
   const {
@@ -181,7 +188,17 @@ export function AgentGitPanel({
               </>
             )}
 
-            {footerSlot}
+            {footerSlot !== undefined ? (
+              footerSlot
+            ) : (
+              <GitCommitComposer
+                workspaceId={workspaceId}
+                status={status}
+                checkedFiles={checkedFiles}
+                modelId={modelId}
+                onMutationSuccess={onRefresh}
+              />
+            )}
           </TabsContent>
 
           <TabsContent value="pr" className="mt-0 flex min-h-0 flex-1 items-center justify-center p-6 text-center">

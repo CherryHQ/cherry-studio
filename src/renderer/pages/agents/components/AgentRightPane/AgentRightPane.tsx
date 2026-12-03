@@ -1928,6 +1928,7 @@ function AgentGitRightPanel({ active, scope }: RightPanelComponentProps<AgentRig
     <AgentGitPanel
       workspaceId={scope.meta.workspaceId}
       workspaceType={scope.meta.workspaceType}
+      modelId={scope.meta.model?.id}
       status={gitCtx.status}
       loading={gitCtx.loading}
       error={gitCtx.error}
