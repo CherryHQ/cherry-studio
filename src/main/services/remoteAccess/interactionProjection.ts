@@ -26,7 +26,7 @@ import {
   elicitationChoices,
   elicitationValidator
 } from '@shared/ai/elicitation'
-import { isLocalAllowDecision, LocalPermissionOptionsSchema } from '@shared/ai/localAgent'
+import { getLocalAcpToolDisplayName, isLocalAllowDecision, LocalPermissionOptionsSchema } from '@shared/ai/localAgent'
 import { InterviewActionSchema, type NativeQuestionReply } from '@shared/ai/nativeInteraction'
 import { getPermissionRiskEffects } from '@shared/ai/permissionRisk'
 
@@ -124,7 +124,9 @@ export function describeInteraction(
     ...identity,
     kind: interactionKind(toolName),
     ...(resolvedToolName !== undefined && { toolName: resolvedToolName }),
-    summary: (toolName ?? t('remote.interaction.tool')).slice(0, 2048).toWellFormed(),
+    summary: (toolName ? getLocalAcpToolDisplayName(toolName, input) : t('remote.interaction.tool'))
+      .slice(0, 2048)
+      .toWellFormed(),
     hasForm: Boolean(form),
     inputDigest: computeInteractionDigest(identity.interactionId, identity.status, input, preview)
   }
@@ -374,7 +376,7 @@ export function projectInteractionForm(
   return {
     version: 1,
     formType: configPreview?.ok ? 'config-change' : options.length ? 'local-permission' : 'tool-approval',
-    title: toolName,
+    title: getLocalAcpToolDisplayName(toolName, rawInput),
     blocks: configPreview?.ok ? configPreviewBlocks(configPreview) : approvalBlocks(input),
     ...(notices.length > 0 && { notices }),
     fields: [

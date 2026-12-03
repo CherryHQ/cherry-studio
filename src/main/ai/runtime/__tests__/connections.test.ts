@@ -580,6 +580,7 @@ describe('local protocol processes', () => {
     const tools = chunks.filter((chunk) => chunk.type === 'dynamic-tool' && chunk.state === 'input-available')
     expect(tools).toContainEqual(
       expect.objectContaining({
+        toolName: 'ACP: edit_file',
         input: expect.objectContaining({
           localAcpTool: expect.objectContaining({ name: 'edit_file', status: 'in_progress' })
         })
@@ -589,6 +590,7 @@ describe('local protocol processes', () => {
       chunks.findLast((chunk) => chunk.type === 'dynamic-tool' && chunk.state === 'output-available')
     ).toMatchObject({
       toolCallId: 'edit',
+      toolName: 'ACP: apply_edit',
       input: {
         localAcpTool: {
           title: 'Edit example',
@@ -1492,7 +1494,10 @@ describe('local protocol processes', () => {
       await connection.start(cwd)
       const sending = connection.send(input)
       const first = await waitForApproval(events)
-      expect(first.request.toolName).toBe('ACP: Write file')
+      expect(first.request).toMatchObject({
+        toolName: 'ACP: Tool',
+        input: { localAcpTool: { title: 'Write file' } }
+      })
       toolApprovalRegistry.dispatch(first.request.approvalId, { approved: true })
       if (scenario !== 'approved-write') {
         await vi.waitFor(() => expect(events.filter((event) => event.type === 'tool-approval-request')).toHaveLength(2))

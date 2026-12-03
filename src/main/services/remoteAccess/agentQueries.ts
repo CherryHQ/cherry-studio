@@ -26,6 +26,7 @@ import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
+import { getLocalAcpToolDisplayName } from '@shared/ai/localAgent'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -135,6 +136,16 @@ export function getSession(sessionId: string): AgentSessionEntity {
 
 export type ProjectedPart = { part: AgentPart; text: string }
 
+export function wireToolName(name: string): string {
+  // Native runtimes can use a full command title where the wire expects an opaque ID.
+  return (
+    name
+      .slice(0, 256)
+      .replace(/[\uD800-\uDBFF]$/, '')
+      .toWellFormed() || 'tool'
+  )
+}
+
 function dataPart(partId: string, revision: string, name: string, value: unknown): ProjectedPart {
   const text = JSON.stringify(value)
   return { part: { partId, revision, kind: 'data', name, content: contentOf(partId, revision, text) }, text }
@@ -176,13 +187,15 @@ export function projectMessagePart(
       text: part.text
     })
   } else if (isToolUIPart(part)) {
+    // Older clients display toolName as the card heading.
+    const toolName = wireToolName(getLocalAcpToolDisplayName(getToolName(part), part.input))
     const input = JSON.stringify(part.input ?? null)
     projected.push({
       part: {
         partId: `${partId}:in`,
         revision,
         kind: 'tool-input',
-        toolName: getToolName(part),
+        toolName,
         toolCallId: part.toolCallId,
         content: contentOf(`${partId}:in`, revision, input),
         state: 'completed'
@@ -196,7 +209,7 @@ export function projectMessagePart(
           partId: `${partId}:out`,
           revision,
           kind: 'tool-output',
-          toolName: getToolName(part),
+          toolName,
           toolCallId: part.toolCallId,
           content: contentOf(`${partId}:out`, revision, output),
           state: part.state === 'output-error' ? 'failed' : 'completed'
