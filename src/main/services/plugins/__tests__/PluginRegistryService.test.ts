@@ -43,7 +43,8 @@ describe('PluginRegistryService', () => {
     BaseService.resetInstances()
     persistStore = {}
     broadcastSpy = vi.fn()
-    vi.spyOn(application, 'getOptional').mockImplementation((name: string) => {
+    const container = application.getContainer()
+    vi.spyOn(application, 'get').mockImplementation((name: string) => {
       if (name === 'CacheService') {
         return {
           getPersist: (key: string) => (key === 'plugin.persist_cache' ? persistStore : undefined),
@@ -55,7 +56,7 @@ describe('PluginRegistryService', () => {
       if (name === 'IpcApiService') {
         return { broadcast: broadcastSpy } as any
       }
-      return undefined
+      return container.get(name)
     })
     service = new PluginRegistryService()
   })
@@ -271,12 +272,10 @@ describe('PluginRegistryService', () => {
       await expect(firstCtxA.storage.kv.get('cursor')).rejects.toBeInstanceOf(PluginError)
 
       // Wire plugin.clear_data IPC handler (default preserves secrets and restarts active plugin cleanly)
-      const dbService = application.get('DbService')
-      vi.spyOn(application, 'get').mockImplementation((name) => {
-        if (name === 'PluginRegistryService') return service
-        if (name === 'DbService') return dbService
-        throw new Error(`Unexpected application.get("${name}") in test`)
-      })
+      const baseGet = vi.mocked(application.get).getMockImplementation()!
+      vi.spyOn(application, 'get').mockImplementation((name) =>
+        name === 'PluginRegistryService' ? service : baseGet(name)
+      )
 
       await pluginHandlers['plugin.clear_data']({ pluginId: 'fixture.persist.a' }, {} as never)
 
