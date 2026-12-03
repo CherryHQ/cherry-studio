@@ -1,6 +1,6 @@
 import path from 'path'
 
-import { and, asc, count, desc, eq, exists, ne, notExists, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, exists, isNull, ne, notExists, or, sql } from 'drizzle-orm'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
@@ -39,11 +39,21 @@ function buildReferenceList(items: AgentWorkspaceReferenceItem[], total = items.
 }
 
 export function rowToAgentWorkspace(row: AgentWorkspaceRow): AgentWorkspaceEntity {
+  const type = AgentWorkspaceTypeSchema.parse(row.type)
   return {
     id: row.id,
     name: row.name,
     path: row.path,
-    type: AgentWorkspaceTypeSchema.parse(row.type),
+    type,
+    ...(type === AGENT_WORKSPACE_TYPE.DERIVED && row.origin !== null
+      ? {
+          derived: {
+            parentId: row.parentId,
+            origin: row.origin,
+            releasedAt: row.releasedAt === null ? null : timestampToISO(row.releasedAt)
+          }
+        }
+      : {}),
     orderKey: row.orderKey,
     createdAt: timestampToISO(row.createdAt),
     updatedAt: timestampToISO(row.updatedAt)
@@ -192,6 +202,14 @@ export class AgentWorkspaceService {
     return row
   }
 
+  /** Resolve a `{ type: 'user', workspaceId }` session source: a user workspace or an unreleased derived one. */
+  getSessionTargetTx(tx: DbOrTx, id: string, operation: string): AgentWorkspaceEntity {
+    const workspace = this.getByIdTx(tx, id, { includeSystem: true })
+    if (workspace.type === AGENT_WORKSPACE_TYPE.USER) return workspace
+    if (workspace.type === AGENT_WORKSPACE_TYPE.DERIVED && workspace.derived?.releasedAt === null) return workspace
+    throw DataApiErrorFactory.invalidOperation(operation, 'workspace source must reference an available user workspace')
+  }
+
   getReferences(id: string): AgentWorkspaceReferences {
     const db = application.get('DbService').getDb()
     this.getRowByIdTx(db, id)
@@ -307,6 +325,89 @@ export class AgentWorkspaceService {
       }
     )
     return rowToAgentWorkspace(row)
+  }
+
+  /** Insert a workspace a plugin provisioned from `parentId`; `origin` is `<pluginId>:<provisionerId>`. */
+  createDerivedWorkspaceTx(
+    tx: DbOrTx,
+    input: { parentId: string; origin: string; path: string; name: string }
+  ): AgentWorkspaceEntity {
+    const parent = this.getByIdTx(tx, input.parentId, { includeSystem: true })
+    if (parent.type !== AGENT_WORKSPACE_TYPE.USER) {
+      throw DataApiErrorFactory.invalidOperation('create derived workspace', 'parent must be a user workspace')
+    }
+    const workspacePath = this.normalizeWorkspacePath(input.path)
+    const row = withSqliteErrors(
+      () =>
+        insertWithOrderKey(
+          tx,
+          agentWorkspaceTable,
+          {
+            id: uuidv4(),
+            name: input.name.trim() || defaultWorkspaceName(workspacePath),
+            path: workspacePath,
+            type: AGENT_WORKSPACE_TYPE.DERIVED,
+            parentId: parent.id,
+            origin: input.origin
+          },
+          { pkColumn: agentWorkspaceTable.id, position: 'first' }
+        ) as AgentWorkspaceRow,
+      {
+        ...defaultHandlersFor('Workspace', workspacePath),
+        unique: () => DataApiErrorFactory.conflict(`Workspace path '${workspacePath}' already exists`, 'Workspace')
+      }
+    )
+    return rowToAgentWorkspace(row)
+  }
+
+  /** Sessions bound to a workspace, trashed ones included. */
+  listSessionUsage(id: string): Array<{ id: string; trashed: boolean }> {
+    return application
+      .get('DbService')
+      .getDb()
+      .select({ id: sessionsTable.id, deletedAt: sessionsTable.deletedAt })
+      .from(sessionsTable)
+      .where(eq(sessionsTable.workspaceId, id))
+      .all()
+      .map((row) => ({ id: row.id, trashed: row.deletedAt !== null }))
+  }
+
+  /** Unreleased derived workspaces that no session (trashed or not) is bound to. */
+  listUnreferencedDerived(): AgentWorkspaceEntity[] {
+    const db = application.get('DbService').getDb()
+    return db
+      .select()
+      .from(agentWorkspaceTable)
+      .where(
+        and(
+          eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.DERIVED),
+          isNull(agentWorkspaceTable.releasedAt),
+          notExists(
+            db
+              .select({ id: sessionsTable.id })
+              .from(sessionsTable)
+              .where(eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+          )
+        )
+      )
+      .all()
+      .map(rowToAgentWorkspace)
+  }
+
+  /** @returns Whether this call released the workspace (false when it was already released). */
+  markDerivedReleasedTx(tx: DbOrTx, id: string): boolean {
+    const result = tx
+      .update(agentWorkspaceTable)
+      .set({ releasedAt: Date.now() })
+      .where(
+        and(
+          eq(agentWorkspaceTable.id, id),
+          eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.DERIVED),
+          isNull(agentWorkspaceTable.releasedAt)
+        )
+      )
+      .run()
+    return result.changes === 1
   }
 
   update(id: string, dto: UpdateAgentWorkspaceDto): AgentWorkspaceEntity {

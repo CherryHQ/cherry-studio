@@ -28,6 +28,7 @@ import {
 } from './agentArchiveWorkspaceJobHandler'
 import { enqueueScopedAutoGc, reclaimPurgedRuntimeSessions, sweepAgentOrphans } from './agentOrphanSweep'
 import { agentWorkspaceStorageService } from './AgentWorkspaceStorageService'
+import { derivedWorkspaceService } from './DerivedWorkspaceService'
 import { reclaimHeartbeatWorkspacesTx } from './heartbeatSchedule'
 
 const logger = loggerService.withContext('AgentLifecycleService')
@@ -488,6 +489,7 @@ export class AgentLifecycleService extends BaseService {
           workspaces.filter(({ id }) => purgedIds.includes(id))
         )
         await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(purgedIds, tokensBySession))
+        if (purgedIds.length > 0) void derivedWorkspaceService.releaseUnreferenced()
         return { purgedIds, hasMore: sessionIds.length === limit, deferredWorkspacePaths }
       } finally {
         for (const release of releases.reverse()) release()
@@ -524,6 +526,9 @@ export class AgentLifecycleService extends BaseService {
         )
         if (permanent) {
           await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(result.deletedIds, tokensBySession))
+          // Direct permanent deletion asks the user about the derived workspace instead.
+          if (targetState === 'trashed' && result.deletedIds.length > 0)
+            void derivedWorkspaceService.releaseUnreferenced()
         }
         return { deletedIds: result.deletedIds }
       } finally {
@@ -611,6 +616,7 @@ export class AgentLifecycleService extends BaseService {
             resumeTokensForDeletedSessions(result.deletedSessionIds ?? [], tokensBySession)
           )
         }
+        if (permanent && deleteSessions) void derivedWorkspaceService.releaseUnreferenced()
         return {
           deleted: result.deleted,
           ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})

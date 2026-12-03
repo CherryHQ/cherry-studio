@@ -569,9 +569,9 @@ function resolveWorkspaceForNewSession(
   // Match a human opening the target Agent: continue that Agent's own last workspace.
   const latest = agentSessionService.getLatestActive({ agentId: targetAgentId })
   if (!latest) return ctx.workspaceSource
-  return latest.workspace.type === AGENT_WORKSPACE_TYPE.USER
-    ? { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: latest.workspaceId }
-    : { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+  return latest.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM
+    ? { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+    : { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: latest.workspaceId }
 }
 
 function delegateAgent(ctx: AutonomyToolsContext, args: z.output<typeof AgentDelegateInputSchema>): CallToolResult {

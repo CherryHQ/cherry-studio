@@ -12,6 +12,8 @@ sources:
   - src/main/ai/agents/agentWorkspaceStorage.ts
   - src/main/ai/agents/AgentWorkspaceStorageService.ts
   - src/main/data/services/AgentWorkspaceService.ts
+  - src/main/ai/agents/DerivedWorkspaceService.ts
+  - packages/plugin-sdk/src/server/agent/index.ts
   - src/main/utils/file/pathIdentity.ts
   - src/main/services/LegacyBackupManager.ts
 ---
@@ -233,6 +235,38 @@ shutdown before removal. Orphan sweep reclaims each workspace's artifacts as one
 group, preserves the group if any member is fresh or claimed by a user workspace,
 and removes the operation record last. Runtime transcripts and Durable stores remain owned by the
 driver orphan sweep, post-cutover scoped autoGC, and active context/runtime token claims.
+
+## Derived workspaces
+
+A derived workspace (`type = 'derived'`) is a directory a plugin provisioned from
+a user workspace, such as an isolated copy for one Session. The row records
+`parentId`, `origin` (`<pluginId>:<provisionerId>`), and `releasedAt`; the
+provisioner's own state is plugin entity state on the workspace (namespace
+`agent.workspace.provisioner`, validated with its `stateSchema`). Plugins
+contribute an `AgentWorkspaceProvisioner` through `agentWorkspaceProvisionerToken`
+(`@cherrystudio/plugin-sdk/server/agent`); the host never interprets the directory.
+
+`DerivedWorkspaceService` owns creation and release behind the
+`agent.workspace.derived.*` IPC routes:
+
+- **Create** validates the provisioner options, runs `provision` outside any
+  transaction (progress goes out as `agent.workspace.derived.progress`), then
+  inserts the workspace row and the Session and applies the provisioner state
+  plus its `entityWrites` through `applyEntityWriteIntentsTx` in one
+  `withWriteTx`. Cancellation or a failed commit calls `rollback`.
+- **Session binding** uses the ordinary `{ type: 'user', workspaceId }` source,
+  so an unreleased derived workspace behaves like a user workspace for forks,
+  reuse, and autonomy tools. A released one rejects new Sessions.
+- **Release** requires every bound Session to be trashed and settled, and sets
+  `releasedAt` while deleting the provisioner state in the same transaction.
+  With `keepFiles` the host only stops tracking the directory and leaves it to
+  the user, which also works while the provisioning plugin is inactive. Otherwise the provisioner's `release` removes it; without `force`
+  the host refuses while `inspectRelease` reports risks.
+- **Bulk purge** paths (`purgeSessions`, retention purge, permanent Agent
+  deletion with its Sessions) then sweep derived workspaces left without Sessions
+  and release those whose provisioner reports no risks. Risky ones stay
+  unreleased on disk. Permanently deleting an active Session skips the sweep:
+  its confirmation dialog asks the user to remove or keep the directory.
 
 ## Backup and shutdown
 

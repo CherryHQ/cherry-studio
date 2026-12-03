@@ -14,6 +14,7 @@ import {
   ensureAgentStorageDirectory
 } from '@main/ai/agents/agentDataDirectory'
 import { withAgentMemoryFileLock } from '@main/ai/agents/agentMemoryFileLock'
+import { derivedWorkspaceService } from '@main/ai/agents/DerivedWorkspaceService'
 import { previewAgentSystemPrompt, resolveAgentPromptInstructions } from '@main/ai/runtime/agentPromptPreview'
 import { logFailure } from '@main/core/logger/logFailure'
 import { agentAvatarService } from '@main/services/AgentAvatarService'
@@ -249,5 +250,14 @@ export const agentHandlers: IpcHandlersFor<typeof agentRequestSchemas> = {
     if (errorMessage) throw new Error(`Failed to open agent memory folder: ${errorMessage}`)
   },
   'agent.system_prompt.preview': (draft) => previewAgentSystemPrompt(draft),
-  'agent.system_prompt.resolve_instructions': (draft) => resolveAgentPromptInstructions(draft)
+  'agent.system_prompt.resolve_instructions': (draft) => resolveAgentPromptInstructions(draft),
+  'agent.workspace.derived.list_provisioners': ({ parentWorkspaceId }) =>
+    derivedWorkspaceService.listProvisioners(parentWorkspaceId),
+  'agent.workspace.derived.create_session': (input) => derivedWorkspaceService.createSession(input),
+  'agent.workspace.derived.cancel': async ({ operationId }) => ({
+    cancelled: derivedWorkspaceService.cancel(operationId)
+  }),
+  'agent.workspace.derived.inspect_release': ({ workspaceId, excludeSessionId }) =>
+    derivedWorkspaceService.inspectRelease(workspaceId, excludeSessionId),
+  'agent.workspace.derived.release': ({ workspaceId, ...input }) => derivedWorkspaceService.release(workspaceId, input)
 }

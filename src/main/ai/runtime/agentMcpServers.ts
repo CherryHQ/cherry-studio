@@ -188,6 +188,7 @@ export function buildAgentMcpServers(
 function toWorkspaceSource(session: AgentSessionEntity): AgentSessionWorkspaceSource {
   switch (session.workspace.type) {
     case AGENT_WORKSPACE_TYPE.USER:
+    case AGENT_WORKSPACE_TYPE.DERIVED:
       return { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: session.workspaceId }
     case AGENT_WORKSPACE_TYPE.SYSTEM:
       return { type: AGENT_WORKSPACE_TYPE.SYSTEM }

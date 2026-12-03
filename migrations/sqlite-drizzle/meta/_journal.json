@@ -343,6 +343,13 @@
       "when": 1796356922896,
       "tag": "0048_plugin_storage",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1796294647598,
+      "tag": "0047_agent_workspace_derived",
+      "breakpoints": true
     }
   ],
   "version": "7"

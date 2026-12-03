@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { type AnySQLiteColumn, check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 import { AGENT_WORKSPACE_TYPE, AgentWorkspaceTypeSchema } from '@shared/data/api/schemas/agentWorkspaces'
 
@@ -14,13 +14,23 @@ export const agentWorkspaceTable = sqliteTable(
     name: text().notNull(),
     path: text().notNull(),
     type: text().notNull().default(AGENT_WORKSPACE_TYPE.USER),
+    // Derived workspaces only: the workspace they were provisioned from, the
+    // `<pluginId>:<provisionerId>` that owns their directory, and when it was released.
+    parentId: text().references((): AnySQLiteColumn => agentWorkspaceTable.id, { onDelete: 'set null' }),
+    origin: text(),
+    releasedAt: integer(),
     ...orderKeyColumns,
     ...createUpdateTimestamps
   },
   (t) => [
     uniqueIndex('agent_workspace_path_unique_idx').on(t.path),
     orderKeyIndex('agent_workspace')(t),
-    check('agent_workspace_type_check', sql`${t.type} IN (${sql.raw(agentWorkspaceTypeCheckValues)})`)
+    index('agent_workspace_parent_id_idx').on(t.parentId),
+    check('agent_workspace_type_check', sql`${t.type} IN (${sql.raw(agentWorkspaceTypeCheckValues)})`),
+    check(
+      'agent_workspace_derived_origin_check',
+      sql`(${t.type} = ${sql.raw(`'${AGENT_WORKSPACE_TYPE.DERIVED}'`)}) = (${t.origin} IS NOT NULL)`
+    )
   ]
 )
 

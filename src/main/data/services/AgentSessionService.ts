@@ -403,14 +403,7 @@ export class AgentSessionService {
     let workspaceId: string
     switch (dto.workspace.type) {
       case AGENT_WORKSPACE_TYPE.USER: {
-        const workspace = agentWorkspaceService.getByIdTx(tx, dto.workspace.workspaceId, { includeSystem: true })
-        if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) {
-          throw DataApiErrorFactory.invalidOperation(
-            'create session',
-            'workspace source must reference a user workspace'
-          )
-        }
-        workspaceId = workspace.id
+        workspaceId = agentWorkspaceService.getSessionTargetTx(tx, dto.workspace.workspaceId, 'create session').id
         break
       }
       case AGENT_WORKSPACE_TYPE.SYSTEM: {
@@ -771,17 +764,12 @@ export class AgentSessionService {
               return eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM)
             }
 
-            const workspace = agentWorkspaceService.getByIdTx(tx, dto.workspace.workspaceId, { includeSystem: true })
-            if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) {
-              throw DataApiErrorFactory.invalidOperation(
-                'reuse or create session',
-                'workspace source must reference a user workspace'
-              )
-            }
-            return and(
-              eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.USER),
-              eq(sessionsTable.workspaceId, workspace.id)
+            const workspace = agentWorkspaceService.getSessionTargetTx(
+              tx,
+              dto.workspace.workspaceId,
+              'reuse or create session'
             )
+            return eq(sessionsTable.workspaceId, workspace.id)
           })()
 
           const reusableRows = tx

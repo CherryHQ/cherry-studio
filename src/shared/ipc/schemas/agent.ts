@@ -2,6 +2,7 @@ import * as z from 'zod'
 
 import { AGENT_MEMORY_MAX_WRITE_CHARS } from '@shared/ai/agentMemory'
 import { AgentTypeSchema } from '@shared/data/api/schemas/agents'
+import { AgentSessionEntitySchema, SessionNameEntitySchema } from '@shared/data/api/schemas/agentSessions'
 import { UniqueModelIdSchema } from '@shared/data/types/model'
 
 import { defineRoute } from '../define'
@@ -78,6 +79,26 @@ export const AgentSystemPromptPreviewSchema = z.object({
 })
 export type AgentSystemPromptPreview = z.infer<typeof AgentSystemPromptPreviewSchema>
 
+const IdSchema = z.string().min(1).max(200)
+
+const DerivedWorkspaceReleaseRiskSchema = z.object({
+  messageKey: z.string(),
+  params: z.record(z.string(), z.union([z.string(), z.number()])).optional()
+})
+
+const DerivedWorkspaceReleaseOptionSchema = z.object({
+  id: z.string(),
+  labelKey: z.string(),
+  defaultChecked: z.boolean()
+})
+
+export const DerivedWorkspaceProgressSchema = z.object({
+  stageKey: z.string(),
+  completed: z.number().optional(),
+  total: z.number().optional()
+})
+export type DerivedWorkspaceProgress = z.infer<typeof DerivedWorkspaceProgressSchema>
+
 export const agentRequestSchemas = {
   'agent.set_avatar': defineRoute({
     input: z.strictObject({
@@ -115,5 +136,56 @@ export const agentRequestSchemas = {
   'agent.system_prompt.resolve_instructions': defineRoute({
     input: AgentPromptInstructionsDraftSchema,
     output: z.string()
+  }),
+  /** Plugin provisioners that can derive a workspace from this user workspace. Labels resolve in the plugin's namespace. */
+  'agent.workspace.derived.list_provisioners': defineRoute({
+    input: z.strictObject({ parentWorkspaceId: IdSchema }),
+    output: z.array(z.object({ pluginId: z.string(), provisionerId: z.string(), labelKey: z.string() }))
+  }),
+  /** Provision a derived workspace and create a session in it; `operationId` keys progress events and `cancel`. */
+  'agent.workspace.derived.create_session': defineRoute({
+    input: z.strictObject({
+      operationId: IdSchema,
+      agentId: IdSchema,
+      name: SessionNameEntitySchema,
+      model: UniqueModelIdSchema.nullable().optional(),
+      parentWorkspaceId: IdSchema,
+      pluginId: IdSchema,
+      provisionerId: IdSchema,
+      options: z.json()
+    }),
+    output: AgentSessionEntitySchema
+  }),
+  'agent.workspace.derived.cancel': defineRoute({
+    input: z.strictObject({ operationId: IdSchema }),
+    output: z.object({ cancelled: z.boolean() })
+  }),
+  /** `excludeSessionId` names a session about to be deleted so it does not count as using the workspace. */
+  'agent.workspace.derived.inspect_release': defineRoute({
+    input: z.strictObject({ workspaceId: IdSchema, excludeSessionId: IdSchema.optional() }),
+    output: z.object({
+      available: z.boolean(),
+      inUse: z.boolean(),
+      pluginId: z.string(),
+      risks: z.array(DerivedWorkspaceReleaseRiskSchema),
+      options: z.array(DerivedWorkspaceReleaseOptionSchema)
+    })
+  }),
+  /**
+   * `keepFiles` stops tracking the workspace and leaves its directory. Otherwise the
+   * provisioner removes it; `force` confirms the risks shown by `inspect_release`.
+   */
+  'agent.workspace.derived.release': defineRoute({
+    input: z.strictObject({
+      workspaceId: IdSchema,
+      keepFiles: z.boolean(),
+      force: z.boolean(),
+      options: z.record(z.string(), z.boolean())
+    }),
+    output: z.void()
   })
+}
+
+export type AgentEventSchemas = {
+  'agent.workspace.derived.progress': { operationId: string; progress: DerivedWorkspaceProgress }
 }
