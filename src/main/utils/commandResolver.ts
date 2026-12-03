@@ -576,3 +576,41 @@ export function autoDiscoverGitBash(): string | null {
   }
   return discoveredPath
 }
+
+/**
+ * Locate a Windows POSIX shell (`bash.exe` first, then `sh.exe` from system or bundled MinGit).
+ * Bundled MinGit ships `usr/bin/sh.exe` without `bash.exe`, which Pi's tool runner can use on Win7.
+ */
+export function findWindowsPosixShell(): string | null {
+  if (!isWin) {
+    return null
+  }
+
+  const bashPath = autoDiscoverGitBash()
+  if (bashPath) {
+    return bashPath
+  }
+
+  const roots = new Set<string>(getCommonGitRoots())
+  const gitPath = findExecutable('git') ?? getBundledGitPath()
+  if (gitPath) {
+    const gitDir = path.dirname(gitPath)
+    roots.add(path.dirname(gitDir))
+    roots.add(path.dirname(path.dirname(gitDir)))
+  }
+
+  for (const root of roots) {
+    for (const candidate of [path.join(root, 'usr', 'bin', 'sh.exe'), path.join(root, 'bin', 'sh.exe')]) {
+      try {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          logger.debug('Auto-discovered Windows sh.exe fallback', { path: candidate })
+          return candidate
+        }
+      } catch {
+        // Ignore inaccessible candidate paths
+      }
+    }
+  }
+
+  return null
+}

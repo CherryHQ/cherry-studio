@@ -7,7 +7,7 @@ import {
   mergeBinaryExecutionEnv,
   mergePathSuffixes
 } from '@main/utils/binaryEnv'
-import { autoDiscoverGitBash, validateGitBashPath } from '@main/utils/commandResolver'
+import { findWindowsPosixShell, validateGitBashPath } from '@main/utils/commandResolver'
 
 function quoteShellWord(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`
@@ -35,7 +35,7 @@ function readPiShellPathSetting(): string | undefined {
 export function resolvePiShellPath(): string | undefined {
   if (process.platform !== 'win32') return undefined
   const configured = readPiShellPathSetting()
-  if (!configured) return autoDiscoverGitBash() ?? undefined
+  if (!configured) return findWindowsPosixShell() ?? undefined
 
   const shellPath = validateGitBashPath(configured)
   if (!shellPath) throw new Error(`Configured Pi shellPath is unavailable or is not bash.exe: ${configured}`)

@@ -17,7 +17,13 @@ const sourceFiles = [
   ].map((name) => path.join(__dirname, name))
 ]
 
-function buildExternalApp({ platform = process.platform, arch = process.arch, packaging = false } = {}) {
+function buildExternalApp({
+  platform = process.platform,
+  arch = process.arch,
+  packaging = false,
+  electronVersion,
+  headerURL
+} = {}) {
   if (platform !== process.platform) throw new Error('External app addon requires a matching build host')
   if (!['darwin', 'win32', 'linux'].includes(platform) || !['arm64', 'x64'].includes(arch)) {
     throw new Error(`Unsupported external app addon target: ${platform}-${arch}`)
@@ -71,7 +77,10 @@ function buildExternalApp({ platform = process.platform, arch = process.arch, pa
     } else {
       const args = [require.resolve('node-gyp/bin/node-gyp.js'), 'rebuild', '--directory', __dirname, `--arch=${arch}`]
       if (platform === 'win32')
-        args.push(`--target=${require('electron/package.json').version}`, '--dist-url=https://electronjs.org/headers')
+        args.push(
+          `--target=${electronVersion ?? require('electron/package.json').version}`,
+          `--dist-url=${headerURL ?? 'https://electronjs.org/headers'}`
+        )
       execFileSync(process.execPath, args, { stdio: 'inherit' })
       copyFileSync(path.join(__dirname, 'build/Release/external-app.node'), output)
     }

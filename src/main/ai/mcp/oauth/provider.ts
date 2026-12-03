@@ -9,7 +9,7 @@ import type {
   StoredOAuthTokens
 } from '@modelcontextprotocol/client'
 import { UnauthorizedError } from '@modelcontextprotocol/client'
-import open from 'open'
+import { shell } from 'electron'
 import { sanitizeUrl } from 'strict-url-sanitise'
 
 import { application } from '@application'
@@ -109,7 +109,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
     await prepareAuthorization()
     if (this.prepareAuthorization !== prepareAuthorization) throw new UnauthorizedError()
     try {
-      await open(sanitizeUrl(authorizationUrl.toString()))
+      await shell.openExternal(sanitizeUrl(authorizationUrl.toString()))
       logger.debug('Browser opened automatically.')
     } catch (error) {
       logger.error('Could not open browser automatically.')

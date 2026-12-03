@@ -1,3 +1,5 @@
+import os from 'node:os'
+
 import type { PathKey } from '@main/core/paths/pathRegistry'
 import type { LocalModelBundleId, LocalModelCapability } from '@shared/data/presets/localModel'
 
@@ -10,8 +12,26 @@ import type { LocalModelBundleId, LocalModelCapability } from '@shared/data/pres
 /** `${process.platform}-${process.arch}`, e.g. `darwin-arm64`. */
 export type PlatformKey = string
 
+export type PlatformVariant = 'win7' | 'mac12'
+export type PlatformVariantKey = `${PlatformKey}:${PlatformVariant}`
+
 export function currentPlatformKey(): PlatformKey {
   return `${process.platform}-${process.arch}`
+}
+
+function parseLeadingMajorVersion(version?: string): number | undefined {
+  if (!version) return undefined
+  const major = Number.parseInt(version.split('.')[0] ?? '', 10)
+  return Number.isInteger(major) ? major : undefined
+}
+
+export function currentPlatformVariantKey(systemVersion?: string): PlatformVariantKey | undefined {
+  const version = systemVersion ?? (process.getSystemVersion?.() || os.release())
+  const major = parseLeadingMajorVersion(version)
+  if (major === undefined) return undefined
+  if (process.platform === 'win32' && major < 10) return `${currentPlatformKey()}:win7`
+  if (process.platform === 'darwin' && major < 13) return `${currentPlatformKey()}:mac12`
+  return undefined
 }
 
 /**
@@ -24,11 +44,14 @@ export interface SharedArtifact {
   id: SharedArtifactId
   version: string
   minimumMacOS?: string
+  minimumWindows?: string
   installDirKey: PathKey
   /** Platforms this artifact ships binaries for. A missing entry means *unsupported*:
    * every bundle requiring it reads as `unsupported` there rather than offering a
    * download that could only fail (today darwin-x64, which onnxruntime-node skips). */
   platforms: Partial<Record<PlatformKey, ArtifactPlatformFiles>>
+  /** OS-variant overrides (e.g. `win32-x64:win7`, `darwin-arm64:mac12`) checked before `platforms`. */
+  platformVariants?: Partial<Record<PlatformVariantKey, ArtifactPlatformFiles>>
   provenance?: CatalogProvenance
 }
 

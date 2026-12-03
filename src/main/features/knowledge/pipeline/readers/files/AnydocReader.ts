@@ -2,6 +2,7 @@ import type { toMarkdownBytes } from '@firecrawl/anydoc'
 import { Document, FileReader, type Metadata } from '@vectorstores/core'
 
 import { loggerService } from '@logger'
+import { resolveOsCapabilities } from '@main/core/osCapabilities'
 
 const logger = loggerService.withContext('KnowledgeAnydocReader')
 type AnydocModule = { toMarkdownBytes: typeof toMarkdownBytes }
@@ -39,6 +40,14 @@ export class AnydocReader extends FileReader<Document<Metadata>> {
   }
 
   async loadDataAsContent(fileContent: Uint8Array, filename?: string): Promise<Document<Metadata>[]> {
+    const anydocSupport = resolveOsCapabilities().anydoc
+    if (!anydocSupport.supported) {
+      if (this.createFallback) {
+        return (await this.createFallback()).loadDataAsContent(fileContent, filename)
+      }
+      throw new Error(anydocSupport.reason ?? 'anydoc is not supported on this OS')
+    }
+
     let anydoc: AnydocModule
     try {
       anydoc = await loadAnydocModule()

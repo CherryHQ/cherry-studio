@@ -4,21 +4,37 @@
  * stopped materialising both CPU architectures for the host OS — the packaging bug that
  * shipped a macOS x64 build without `@img/sharp-darwin-x64`.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { Arch } from 'electron-builder'
-import { describe, expect, it, vi } from 'vitest'
+import { create as createTarball } from 'tar'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 
 // CJS build script — vitest interops the module.exports fine.
 import {
   assertPrebuiltPackages,
+  defaultInstallWin7Addon,
+  getNativeModuleFilters,
+  isMac12Packaging,
+  isWin7Packaging,
   keepPackages,
+  MAC12_PREBUILT_ADDONS,
+  prepareLegacyNativeAddons,
   prepareNativeModulesForElectron,
-  prepareSystemSpeechHelper
+  prepareSystemSpeechHelper,
+  prepareWin7NativeAddons,
+  resolveBuildTargetContext,
+  resolveElectronHeaderUrl,
+  WIN7_PREBUILT_ADDONS
 } from '../packaging/before-pack'
+import { restoreLegacyNativeAddons } from '../packaging/legacy-overrides'
+
+const require = createRequire(import.meta.url)
 
 const hostPlatform = process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux'
 const foreignPlatform = hostPlatform === 'darwin' ? 'win32' : 'darwin'
@@ -144,6 +160,261 @@ describe('prepareNativeModulesForElectron', () => {
       arch: archName
     })
     expect(rebuild).not.toHaveBeenCalled()
+  })
+
+  it('passes electron-legacy headerURL when packaging win7 and omits it for mac12', async () => {
+    const win7Config = require('../../electron-builder.win7.config.cjs')
+    const mac12Config = require('../../electron-builder.mac12.config.cjs')
+    const projectDir = mkdtempSync(path.join(tmpdir(), 'sqlite-legacy-rebuild-'))
+    const moduleDir = path.join(projectDir, 'node_modules/better-sqlite3')
+    mkdirSync(path.join(moduleDir, 'prebuilds'), { recursive: true })
+    writeFileSync(path.join(moduleDir, 'package.json'), '{"name":"better-sqlite3"}')
+
+    try {
+      const win7Rebuild = vi.fn(async () => {
+        mkdirSync(path.join(moduleDir, 'build/Release'), { recursive: true })
+        writeFileSync(path.join(moduleDir, 'build/Release/better_sqlite3.node'), 'win7-compiled')
+      })
+      await prepareNativeModulesForElectron(
+        {
+          arch: Arch.x64,
+          packager: { projectDir, platform: { name: 'windows' }, config: win7Config }
+        },
+        win7Rebuild
+      )
+      expect(win7Rebuild).toHaveBeenCalledWith(
+        expect.objectContaining({
+          electronVersion: win7Config.electronVersion,
+          platform: 'win32',
+          arch: 'x64',
+          headerURL: 'https://thorium.rocks/electron-legacy/headers'
+        })
+      )
+
+      const mac12Rebuild = vi.fn(async () => {
+        mkdirSync(path.join(moduleDir, 'build/Release'), { recursive: true })
+        writeFileSync(path.join(moduleDir, 'build/Release/better_sqlite3.node'), 'mac12-compiled')
+      })
+      await prepareNativeModulesForElectron(
+        {
+          arch: Arch.arm64,
+          packager: { projectDir, platform: { name: 'mac' }, config: mac12Config }
+        },
+        mac12Rebuild
+      )
+      expect(mac12Rebuild).toHaveBeenCalledWith(
+        expect.not.objectContaining({
+          headerURL: expect.anything()
+        })
+      )
+      expect(mac12Rebuild).toHaveBeenCalledWith(
+        expect.objectContaining({
+          electronVersion: mac12Config.electronVersion,
+          platform: 'darwin',
+          arch: 'arm64'
+        })
+      )
+    } finally {
+      rmSync(projectDir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('legacy electron-builder configs and header resolution', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('prefers CHERRY_ELECTRON_HEADER_URL over mirror auto-detection', () => {
+    const win7Config = require('../../electron-builder.win7.config.cjs')
+    const mac12Config = require('../../electron-builder.mac12.config.cjs')
+
+    expect(resolveElectronHeaderUrl({ packager: { platform: { name: 'windows' }, config: win7Config } })).toBe(
+      'https://thorium.rocks/electron-legacy/headers'
+    )
+    expect(resolveElectronHeaderUrl({ packager: { platform: { name: 'mac' }, config: mac12Config } })).toBeUndefined()
+
+    vi.stubEnv('CHERRY_ELECTRON_HEADER_URL', 'https://headers.example.test/electron')
+    expect(resolveElectronHeaderUrl({ packager: { platform: { name: 'mac' }, config: mac12Config } })).toBe(
+      'https://headers.example.test/electron'
+    )
+  })
+
+  it('exposes valid win7 and mac12 packaging configs', () => {
+    const win7Config = require('../../electron-builder.win7.config.cjs')
+    const mac12Config = require('../../electron-builder.mac12.config.cjs')
+
+    expect(win7Config).toMatchObject({
+      extends: './electron-builder.yml',
+      electronVersion: '44.11.6',
+      npmRebuild: false,
+      electronDownload: {
+        mirror: 'https://github.com/Alex313031/electron-legacy/releases/download/',
+        customDir: 'v44.11.6'
+      },
+      nsis: {
+        include: 'build/nsis-installer-win7.nsh'
+      }
+    })
+
+    expect(mac12Config).toMatchObject({
+      extends: './electron-builder.yml',
+      electronVersion: '43.8.13',
+      npmRebuild: false,
+      mac: {
+        minimumSystemVersion: '12.0.0'
+      }
+    })
+  })
+
+  it('substitutes Win7-compatible pre-Rust-1.78 native addons and CLI tools only during Win7 x64 packaging', async () => {
+    const win7Config = require('../../electron-builder.win7.config.cjs')
+    const mac12Config = require('../../electron-builder.mac12.config.cjs')
+    const { resolveToolsForTarget, TOOLS, WIN7_TOOL_OVERRIDES } = require('../download-binaries')
+
+    const win7Context = {
+      arch: Arch.x64,
+      packager: { projectDir: '/repo', platform: { name: 'windows' }, config: win7Config }
+    }
+    const mac12Context = {
+      arch: Arch.arm64,
+      packager: { projectDir: '/repo', platform: { name: 'mac' }, config: mac12Config }
+    }
+
+    expect(isWin7Packaging(win7Context)).toBe(true)
+    expect(isWin7Packaging(mac12Context)).toBe(false)
+
+    const installedAddons: string[] = []
+    await prepareWin7NativeAddons(win7Context, async (addon: { packageName: string; version: string }) => {
+      installedAddons.push(`${addon.packageName}@${addon.version}`)
+    })
+    expect(installedAddons).toEqual([
+      '@node-rs/xxhash-win32-x64-msvc@1.7.0',
+      'node-screenshots-win32-x64-msvc@0.2.0',
+      '@napi-rs/canvas-win32-x64-msvc@0.1.52',
+      '@img/sharp-win32-x64@0.33.0'
+    ])
+    expect(WIN7_PREBUILT_ADDONS).toHaveLength(4)
+
+    const macAddons: string[] = []
+    await prepareWin7NativeAddons(mac12Context, async (addon: { packageName: string }) => {
+      macAddons.push(addon.packageName)
+    })
+    expect(macAddons).toEqual([])
+
+    expect(isMac12Packaging(mac12Context)).toBe(true)
+    expect(resolveBuildTargetContext(mac12Context)).toMatchObject({
+      platform: 'darwin',
+      arch: 'arm64',
+      electronVersion: '43.8.13',
+      legacyTarget: 'mac12'
+    })
+
+    const mac12X64Context = {
+      arch: Arch.x64,
+      packager: { projectDir: '/repo', platform: { name: 'mac' }, config: mac12Config }
+    }
+    const mac12Installed: string[] = []
+    await prepareLegacyNativeAddons(
+      mac12X64Context,
+      async (addon: { packageName: string; targetPackageName?: string; version: string }) => {
+        mac12Installed.push(`${addon.packageName}@${addon.version}->${addon.targetPackageName}`)
+      }
+    )
+    expect(mac12Installed).toEqual(['sqlite-vec-darwin-x64@0.1.6->@aiany/sqlite-vec-darwin-x64'])
+    expect(MAC12_PREBUILT_ADDONS).toHaveLength(1)
+
+    const win7Filters = getNativeModuleFilters('win32', 'x64', { legacyTarget: 'win7' })
+    expect(win7Filters).toEqual(
+      expect.arrayContaining([
+        '!**/node_modules/@cursor/sdk-win32-x64/**',
+        '!**/node_modules/@firecrawl/anydoc-win32-x64-msvc/**',
+        '!**/node_modules/@napi-rs/system-ocr-win32-x64-msvc/**',
+        '!**/node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/**',
+        '!**/node_modules/@microsoft/mxc-sdk/**'
+      ])
+    )
+    const mac12ArmFilters = getNativeModuleFilters('darwin', 'arm64', { legacyTarget: 'mac12' })
+    expect(mac12ArmFilters).toEqual(
+      expect.arrayContaining([
+        '!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**',
+        '!**/node_modules/@microsoft/mxc-sdk/bin/x64/**'
+      ])
+    )
+    expect(mac12ArmFilters).not.toContain('!**/node_modules/@microsoft/mxc-sdk/**')
+
+    const mac12X64Filters = getNativeModuleFilters('darwin', 'x64', { legacyTarget: 'mac12' })
+    expect(mac12X64Filters).toEqual(
+      expect.arrayContaining([
+        '!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-x64/**',
+        '!**/node_modules/@microsoft/mxc-sdk/**'
+      ])
+    )
+
+    const defaultTools = resolveToolsForTarget({ win7: false })
+    expect(defaultTools).toBe(TOOLS)
+
+    const win7Tools = resolveToolsForTarget({ win7: true })
+    expect(win7Tools.map((t: { name: string }) => t.name)).toEqual(['rg', 'mingit'])
+    const win7Rg = win7Tools.find((t: { name: string }) => t.name === 'rg')
+    const win7Mingit = win7Tools.find((t: { name: string }) => t.name === 'mingit')
+    expect(win7Rg.version).toBe(WIN7_TOOL_OVERRIDES.rg.version)
+    expect(win7Rg.packages['win32-x64'].sha256).toBe(WIN7_TOOL_OVERRIDES.rg.packages['win32-x64'].sha256)
+    expect(win7Mingit.version).toBe(WIN7_TOOL_OVERRIDES.mingit.version)
+    expect(win7Mingit.packages['win32-x64'].sha256).toBe(WIN7_TOOL_OVERRIDES.mingit.packages['win32-x64'].sha256)
+  })
+
+  it('replaces the entire package directory when replacePackage is set so stale DLLs are removed', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'before-pack-replace-pkg-'))
+    try {
+      const targetPkgDir = path.join(root, 'node_modules/@img/sharp-win32-x64')
+      mkdirSync(path.join(targetPkgDir, 'lib'), { recursive: true })
+      writeFileSync(path.join(targetPkgDir, 'package.json'), '{"name":"@img/sharp-win32-x64","version":"0.35.5"}')
+      writeFileSync(path.join(targetPkgDir, 'index.cjs'), 'old-0.35.5-entry')
+      writeFileSync(path.join(targetPkgDir, 'lib/libvips-cpp-8.18.7.dll'), 'old-dll')
+      writeFileSync(path.join(targetPkgDir, 'lib/sharp-win32-x64-0.35.5.node'), 'old-node')
+
+      const fixtureSrc = path.join(root, 'fixture-tar')
+      mkdirSync(path.join(fixtureSrc, 'package/lib'), { recursive: true })
+      writeFileSync(path.join(fixtureSrc, 'package/package.json'), '{"name":"@img/sharp-win32-x64","version":"0.33.0"}')
+      writeFileSync(path.join(fixtureSrc, 'package/lib/libvips-42.dll'), 'win7-libvips-42')
+      writeFileSync(path.join(fixtureSrc, 'package/lib/libvips-cpp.dll'), 'win7-libvips-cpp')
+      writeFileSync(path.join(fixtureSrc, 'package/lib/sharp-win32-x64.node'), 'win7-sharp-node')
+
+      const tgzPath = path.join(root, 'sharp-0.33.0.tgz')
+      await createTarball({ gzip: true, file: tgzPath, cwd: fixtureSrc }, ['package'])
+      const sha256 = createHash('sha256').update(readFileSync(tgzPath)).digest('hex')
+
+      await defaultInstallWin7Addon(
+        {
+          packageName: '@img/sharp-win32-x64',
+          version: '0.33.0',
+          tarballUrl: 'https://example.invalid/sharp.tgz',
+          sha256,
+          binaryFile: 'lib/sharp-win32-x64.node',
+          replacePackage: true
+        },
+        root,
+        (_url: string, dest: string) => {
+          writeFileSync(dest, readFileSync(tgzPath))
+        }
+      )
+
+      expect(existsSync(path.join(targetPkgDir, 'index.cjs'))).toBe(false)
+      expect(existsSync(path.join(targetPkgDir, 'lib/libvips-cpp-8.18.7.dll'))).toBe(false)
+      expect(existsSync(path.join(targetPkgDir, 'lib/sharp-win32-x64-0.35.5.node'))).toBe(false)
+      expect(readFileSync(path.join(targetPkgDir, 'lib/libvips-42.dll'), 'utf8')).toBe('win7-libvips-42')
+      expect(readFileSync(path.join(targetPkgDir, 'lib/libvips-cpp.dll'), 'utf8')).toBe('win7-libvips-cpp')
+      expect(readFileSync(path.join(targetPkgDir, 'lib/sharp-win32-x64.node'), 'utf8')).toBe('win7-sharp-node')
+
+      expect(restoreLegacyNativeAddons(root)).toBe(true)
+      expect(readFileSync(path.join(targetPkgDir, 'index.cjs'), 'utf8')).toBe('old-0.35.5-entry')
+      expect(readFileSync(path.join(targetPkgDir, 'lib/libvips-cpp-8.18.7.dll'), 'utf8')).toBe('old-dll')
+      expect(readFileSync(path.join(targetPkgDir, 'lib/sharp-win32-x64-0.35.5.node'), 'utf8')).toBe('old-node')
+      expect(existsSync(path.join(targetPkgDir, 'lib/libvips-cpp.dll'))).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

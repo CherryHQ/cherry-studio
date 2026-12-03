@@ -1,13 +1,21 @@
 const { Arch } = require('electron-builder')
 const { rebuild } = require('@electron/rebuild')
-const { execSync } = require('child_process')
+const { execFileSync, execSync } = require('child_process')
+const crypto = require('crypto')
 const fs = require('fs')
+const os = require('os')
 const path = require('path')
 const { parse } = require('yaml')
 
 const { ensureLinuxNativeArtifact } = require('../linux-native/download')
 const { buildSelectionPanel } = require('../../native/selection-panel/build')
 const { buildExternalApp } = require('../../native/external-app/build.cjs')
+const {
+  backupAddonBeforeReplace,
+  clearPackageContents,
+  getLegacyOverrideSpec,
+  restoreLegacyNativeAddons
+} = require('./legacy-overrides')
 
 // if you want to add new prebuild binaries packages with different architectures, you can add them here
 // please add to allX64 and allArm64 from pnpm-lock.yaml
@@ -98,6 +106,133 @@ const platformToArch = {
   linuxmusl: 'linuxmusl'
 }
 
+function isWin7Packaging(context) {
+  if (process.env.CHERRY_WIN7_PACKAGING === 'true') return true
+  const platform = platformToArch[context?.packager?.platform?.name]
+  const electronDownload = context?.packager?.config?.electronDownload
+  const mirror = electronDownload?.mirror ?? electronDownload?.mirrorOptions?.mirror
+  return platform === 'win32' && typeof mirror === 'string' && mirror.includes('electron-legacy')
+}
+exports.isWin7Packaging = isWin7Packaging
+
+function isMac12Packaging(context) {
+  if (process.env.CHERRY_MAC12_PACKAGING === 'true') return true
+  const platform = platformToArch[context?.packager?.platform?.name]
+  const minimumSystemVersion = context?.packager?.config?.mac?.minimumSystemVersion
+  return platform === 'darwin' && typeof minimumSystemVersion === 'string' && minimumSystemVersion.startsWith('12.')
+}
+exports.isMac12Packaging = isMac12Packaging
+
+function resolveElectronHeaderUrl(context) {
+  const override = process.env.CHERRY_ELECTRON_HEADER_URL?.trim()
+  if (override) return override
+  if (isWin7Packaging(context)) {
+    return 'https://thorium.rocks/electron-legacy/headers'
+  }
+  return undefined
+}
+exports.resolveElectronHeaderUrl = resolveElectronHeaderUrl
+
+/** Resolve target platform, architecture, Electron headers, and legacy variant cleanly once. */
+function resolveBuildTargetContext(context) {
+  const arch = context?.arch === Arch.arm64 ? 'arm64' : 'x64'
+  const platform = platformToArch[context?.packager?.platform?.name]
+  const electronVersion = context?.packager?.config?.electronVersion
+  const headerURL = resolveElectronHeaderUrl(context)
+  const legacyTarget = isWin7Packaging(context) ? 'win7' : isMac12Packaging(context) ? 'mac12' : null
+  return { platform, arch, electronVersion, headerURL, legacyTarget }
+}
+exports.resolveBuildTargetContext = resolveBuildTargetContext
+
+/**
+ * Declarative per-target native package overrides loaded from `legacy-overrides.json`.
+ */
+const WIN7_PREBUILT_ADDONS = getLegacyOverrideSpec('win7', 'x64').replace
+exports.WIN7_PREBUILT_ADDONS = WIN7_PREBUILT_ADDONS
+
+const MAC12_PREBUILT_ADDONS = getLegacyOverrideSpec('mac12', 'x64').replace
+exports.MAC12_PREBUILT_ADDONS = MAC12_PREBUILT_ADDONS
+
+async function defaultInstallWin7Addon(
+  addon,
+  projectRoot,
+  downloadFn = (tarballUrl, tarballPath) =>
+    execFileSync('curl', ['-fSL', '--retry', '3', '--retry-all-errors', '-o', tarballPath, tarballUrl], {
+      stdio: 'inherit'
+    })
+) {
+  const pkgJsonPath = require.resolve(`${addon.targetPackageName ?? addon.packageName}/package.json`, {
+    paths: [projectRoot]
+  })
+  const moduleDir = path.dirname(pkgJsonPath)
+  const targetBinary = path.join(moduleDir, addon.binaryFile)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-win7-addon-'))
+  const tarballPath = path.join(tmpDir, 'addon.tgz')
+  try {
+    downloadFn(addon.tarballUrl, tarballPath)
+    const actualSha = crypto.createHash('sha256').update(fs.readFileSync(tarballPath)).digest('hex')
+    if (actualSha !== addon.sha256) {
+      throw new Error(
+        `SHA256 mismatch for ${addon.packageName}@${addon.version}: expected ${addon.sha256}, got ${actualSha}`
+      )
+    }
+    const { extract } = await import('tar')
+    if (addon.replacePackage) {
+      const extractedDir = path.join(tmpDir, 'extracted')
+      fs.mkdirSync(extractedDir, { recursive: true })
+      await extract({ file: tarballPath, cwd: extractedDir, strip: 1 })
+      if (!fs.existsSync(path.join(extractedDir, addon.binaryFile))) {
+        throw new Error(`Tarball ${addon.packageName}@${addon.version} did not contain package/${addon.binaryFile}`)
+      }
+      backupAddonBeforeReplace(projectRoot, addon, moduleDir)
+      clearPackageContents(moduleDir)
+      fs.cpSync(extractedDir, moduleDir, { recursive: true })
+      return
+    }
+    await extract({
+      file: tarballPath,
+      cwd: tmpDir,
+      strip: 1,
+      filter: (entryPath) => entryPath === `package/${addon.binaryFile}`
+    })
+    const extracted = path.join(tmpDir, addon.binaryFile)
+    if (!fs.existsSync(extracted)) {
+      throw new Error(`Tarball ${addon.packageName}@${addon.version} did not contain package/${addon.binaryFile}`)
+    }
+    backupAddonBeforeReplace(projectRoot, addon, moduleDir)
+    fs.copyFileSync(extracted, targetBinary)
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+}
+exports.defaultInstallWin7Addon = defaultInstallWin7Addon
+
+async function prepareLegacyNativeAddons(context, installAddonFn = defaultInstallWin7Addon) {
+  const { arch, legacyTarget } = resolveBuildTargetContext(context)
+  const projectRoot = context.packager.projectDir
+  // Heal any leftover legacy replacements from an aborted run before modern or legacy packing.
+  restoreLegacyNativeAddons(projectRoot)
+  const { replace } = getLegacyOverrideSpec(legacyTarget, arch)
+  try {
+    for (const addon of replace) {
+      await installAddonFn(addon, projectRoot)
+    }
+  } catch (error) {
+    restoreLegacyNativeAddons(projectRoot)
+    throw error
+  }
+}
+exports.prepareLegacyNativeAddons = prepareLegacyNativeAddons
+
+async function prepareWin7NativeAddons(context, installAddonFn = defaultInstallWin7Addon) {
+  if (!isWin7Packaging(context) || context.arch !== Arch.x64) return
+  const projectRoot = context.packager.projectDir
+  for (const addon of WIN7_PREBUILT_ADDONS) {
+    await installAddonFn(addon, projectRoot)
+  }
+}
+exports.prepareWin7NativeAddons = prepareWin7NativeAddons
+
 async function prepareNativeModulesForElectron(
   context,
   rebuildFn = rebuild,
@@ -131,15 +266,18 @@ async function prepareNativeModulesForElectron(
   const forceBuild = process.env.npm_package_config_node_gyp_force_build
   // better-sqlite3's binding.gyp skips compilation when a bundled N-API prebuild exists.
   process.env.npm_package_config_node_gyp_force_build = '1'
+  const headerURL = resolveElectronHeaderUrl(context)
+  const onlyModules = platform === 'darwin' ? ['better-sqlite3', 'node-mac-permissions'] : ['better-sqlite3']
   try {
     await rebuildFn({
       buildPath: projectRoot,
       electronVersion,
       platform,
       arch,
-      onlyModules: ['better-sqlite3'],
+      onlyModules,
       force: true,
-      buildFromSource: true
+      buildFromSource: true,
+      ...(headerURL ? { headerURL } : {})
     })
     // The v13 loader prefers this file over build/Release, even after a source rebuild.
     fs.copyFileSync(sourceBinding, path.join(moduleRoot, `prebuilds/${platform}-${arch}.node`))
@@ -205,34 +343,42 @@ function prepareSystemSpeechHelper(
 }
 exports.prepareSystemSpeechHelper = prepareSystemSpeechHelper
 
-const getNativeModuleFilters = (platform, arch) => {
+const getNativeModuleFilters = (platform, arch, options = {}) => {
   const keptPackages = keepPackages(platform, arch)
-  return [
+  const filters = [
     ...packages.filter((name) => !keptPackages.includes(name)).map((name) => `!**/node_modules/${name}/**`),
     `!**/node_modules/better-sqlite3/prebuilds/!(${platform}-${arch}.node)`,
-    `!**/node_modules/selection-hook/prebuilds/!(${platform}-${arch})/**`
+    `!**/node_modules/selection-hook/prebuilds/!(${platform}-${arch})/**`,
+    ...getLegacyOverrideSpec(options.legacyTarget, arch).strip
   ]
+  return filters
 }
 exports.getNativeModuleFilters = getNativeModuleFilters
 
 exports.default = async function (context) {
-  const arch = context.arch === Arch.arm64 ? 'arm64' : 'x64'
-  const platformName = context.packager.platform.name
-  const platform = platformToArch[platformName]
+  const { platform, arch, electronVersion, headerURL, legacyTarget } = resolveBuildTargetContext(context)
 
   prepareSystemSpeechHelper(context)
 
   await prepareNativeModulesForElectron(context)
+  await prepareLegacyNativeAddons(context)
   buildSelectionPanel({ platform, arch })
-  buildExternalApp({ platform, arch, packaging: true })
+  buildExternalApp({ platform, arch, packaging: true, electronVersion, headerURL })
   assertPrebuiltPackages(platform, arch)
 
-  console.log(`Downloading bundled binaries for ${platform}-${arch}...`)
-  execSync(`node "${path.join(__dirname, '../download-binaries.js')}" ${platform} ${arch} --packaging`, {
-    stdio: 'inherit'
-  })
+  const win7 = legacyTarget === 'win7'
+  console.log(`Downloading bundled binaries for ${platform}-${arch}${win7 ? ' (win7 compatible)' : ''}...`)
+  execSync(
+    `node "${path.join(__dirname, '../download-binaries.js')}" ${platform} ${arch} --packaging${win7 ? ' --win7' : ''}`,
+    {
+      stdio: 'inherit'
+    }
+  )
   // Fail the build rather than ship a half-empty resources/binaries/<platform>.
-  require('../download-binaries').verifyBundledBinaries(platform, arch)
+  const downloadBinaries = require('../download-binaries')
+  downloadBinaries.verifyBundledBinaries(platform, arch, {
+    tools: downloadBinaries.resolveToolsForTarget({ win7 })
+  })
 
   const excludePackages = async (packagesToExclude) => {
     // 从项目根目录的 electron-builder.yml 读取 files 配置，避免多次覆盖配置导致出错
@@ -255,5 +401,5 @@ exports.default = async function (context) {
     .filter((p) => p !== currentPlatformKey)
     .map((p) => '!resources/binaries/' + p + '/**')
 
-  await excludePackages([...getNativeModuleFilters(platform, arch), ...excludeBundledBinaryFilters])
+  await excludePackages([...getNativeModuleFilters(platform, arch, { legacyTarget }), ...excludeBundledBinaryFilters])
 }

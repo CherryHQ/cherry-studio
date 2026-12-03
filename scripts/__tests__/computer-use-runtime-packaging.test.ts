@@ -88,12 +88,22 @@ describe('packaged Computer Use runtime', () => {
     expect(existsSync(path.join(root, '.context'))).toBe(false)
   })
 
-  it('runs the installation in the production afterPack hook', async () => {
+  it('runs the installation in the production afterPack hook and skips it for legacy targets', async () => {
     const { resources, context } = fixture()
     await afterPack(context)
     expect(
       existsSync(path.join(resources, 'computer-use/Cherry Computer Use.app/Contents/MacOS/OpenComputerUse'))
     ).toBe(true)
+
+    const legacy = fixture('darwin', 'arm64')
+    await afterPack({
+      ...legacy.context,
+      packager: {
+        ...legacy.context.packager,
+        config: { mac: { minimumSystemVersion: '12.0.0' } }
+      }
+    })
+    expect(existsSync(path.join(legacy.resources, 'computer-use'))).toBe(false)
   })
 
   it('rejects a platform package from a different SDK version', () => {

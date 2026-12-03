@@ -12,7 +12,7 @@ import { valid as semverValid } from 'semver'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { isWin } from '@main/core/platform'
+import { isWin, isWindowsLegacy } from '@main/core/platform'
 import { regionService } from '@main/services/RegionService'
 import {
   dedupePathSegments,
@@ -21,7 +21,7 @@ import {
   mergeBinaryExecutionEnv,
   mergePathSuffixes
 } from '@main/utils/binaryEnv'
-import { getBinaryName, isManagedBinaryPath } from '@main/utils/binaryResolver'
+import { getBinaryName, isBundledBinarySupported, isManagedBinaryPath } from '@main/utils/binaryResolver'
 import { findCommandInShellEnv, findExecutable, findMiseExecutable } from '@main/utils/commandResolver'
 import { isOutsidePath, isSameOrInside } from '@main/utils/file'
 import { CHINA_PIP_INDEXES, OFFICIAL_PIP_INDEX, CHINA_NPM_REGISTRY } from '@main/utils/packageRegistry'
@@ -472,7 +472,7 @@ export class BinaryManager extends BaseService {
     const result: Record<string, string | null> = {}
     // Skip mise (internal infrastructure). Record every shipped executable so
     // aliases such as uvx resolve through the same bundled boundary as uv.
-    for (const tool of BUNDLED_TOOLS.filter((t) => !t.internal)) {
+    for (const tool of BUNDLED_TOOLS.filter((t) => !t.internal && isBundledBinarySupported(t.name))) {
       const version = this.readVersionMarker(path.join(binDir, tool.versionFile))
       for (const binary of tool.binaries) {
         if (fs.existsSync(path.join(binDir, getBinaryName(binary)))) result[binary] = version
@@ -906,7 +906,11 @@ export class BinaryManager extends BaseService {
   public async getToolInventory(signal?: AbortSignal): Promise<readonly ManagedCliInventoryEntry[]> {
     signal?.throwIfAborted()
     const customDefinitions = this.getCustomDefinitions().filter((definition) => !FIXED_CATALOG.has(definition.name))
-    const bundledNames = new Set(BUNDLED_TOOLS.filter((tool) => !tool.internal).flatMap((tool) => tool.binaries))
+    const bundledNames = new Set(
+      BUNDLED_TOOLS.filter((tool) => !tool.internal && isBundledBinarySupported(tool.name)).flatMap(
+        (tool) => tool.binaries
+      )
+    )
     const definitions = new Map<string, CustomToolDefinition | FixedToolDefinition>([
       ...FIXED_CATALOG,
       ...customDefinitions.map((definition) => [definition.name, definition] as const)
@@ -1035,6 +1039,7 @@ export class BinaryManager extends BaseService {
     await fsp.mkdir(binDir, { recursive: true })
 
     for (const tool of BUNDLED_TOOLS) {
+      if (!isBundledBinarySupported(tool.name)) continue
       try {
         const binaries = [...tool.binaries, ...(isWin ? (tool.windowsBinaries ?? []) : [])].map((bin) =>
           getBinaryName(bin)
@@ -1092,6 +1097,9 @@ export class BinaryManager extends BaseService {
   }
 
   private async findMiseBin(): Promise<string | null> {
+    if (isWindowsLegacy()) {
+      return null
+    }
     const binaryName = getBinaryName('mise')
 
     const cherryBin = path.join(application.getPath('cherry.bin'), binaryName)

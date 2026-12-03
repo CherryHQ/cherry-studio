@@ -11,7 +11,7 @@ import { CODE_CLI_TOOL_PRESET_BY_EXECUTABLE } from '@shared/data/presets/codeCli
 const mockCreateRequire = vi.hoisted(() => vi.fn())
 const { manifestRef, mockExecFileAsync, mockFs, mockFsp, mockPreferenceService, platformMock } = vi.hoisted(() => ({
   manifestRef: { value: [] as Array<{ name: string; tool: string; requestedVersion?: string }> },
-  platformMock: { isWin: false, isMac: false },
+  platformMock: { isWin: false, isMac: false, isWindowsLegacy: false },
   mockExecFileAsync: vi.fn(),
   mockFs: {
     existsSync: vi.fn(() => false),
@@ -62,7 +62,8 @@ vi.mock('@main/core/platform', () => ({
   },
   get isMac() {
     return platformMock.isMac
-  }
+  },
+  isWindowsLegacy: () => platformMock.isWindowsLegacy
 }))
 
 vi.mock('@main/core/lifecycle', async (importOriginal) => {
@@ -171,6 +172,7 @@ describe('BinaryManager', () => {
     mockCreateRequire.mockReset().mockReturnValue({ resolve: vi.fn(() => '/mock/resolved-package') })
     platformMock.isWin = false
     platformMock.isMac = false
+    platformMock.isWindowsLegacy = false
     mockFs.existsSync.mockReset().mockReturnValue(false)
     mockFs.readFileSync.mockReset()
     mockFsp.readdir.mockReset().mockResolvedValue([])
@@ -4609,6 +4611,44 @@ describe('BinaryManager', () => {
           expect.stringContaining(path.join('app.root.resources.binaries', 'win32-x64', 'mise-shim.exe')),
           expect.stringContaining(path.join('cherry.bin', 'mise-shim.exe.tmp-'))
         )
+      } finally {
+        Object.defineProperties(process, { platform: originalPlatform, arch: originalArch })
+      }
+    })
+
+    it('extracts rg while skipping mise, bun, and uv and returning null for findMiseBin on Windows 7', async () => {
+      platformMock.isWin = true
+      platformMock.isWindowsLegacy = true
+      const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
+      const originalArch = Object.getOwnPropertyDescriptor(process, 'arch')!
+      Object.defineProperties(process, {
+        platform: { value: 'win32' },
+        arch: { value: 'x64' }
+      })
+
+      try {
+        const service = new BinaryManager()
+
+        mockFs.readFileSync.mockImplementation((p: string) => {
+          if (typeof p === 'string' && p.includes('binaries') && p.endsWith('.rg-version')) return '14.1.0'
+          throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+        })
+        mockFs.existsSync.mockImplementation((...args: unknown[]) => {
+          const p = String(args[0])
+          if (p.includes(path.join('app.root.resources.binaries', 'win32-x64', 'rg.exe'))) return true
+          return p.endsWith(path.join('cherry.bin', 'bun.exe')) || p.endsWith(path.join('cherry.bin', 'rg.exe'))
+        })
+
+        await (service as any).extractBundledBinaries()
+
+        expect(mockFsp.copyFile).toHaveBeenCalledWith(
+          expect.stringContaining(path.join('app.root.resources.binaries', 'win32-x64', 'rg.exe')),
+          expect.stringContaining(path.join('cherry.bin', 'rg.exe.tmp-'))
+        )
+        expect(mockFsp.copyFile).not.toHaveBeenCalledWith(expect.stringContaining('mise'), expect.anything())
+        await expect((service as any).findMiseBin()).resolves.toBeNull()
+        expect(findMiseExecutable).not.toHaveBeenCalled()
+        expect((service as any).probeBundled()).toEqual({ rg: null })
       } finally {
         Object.defineProperties(process, { platform: originalPlatform, arch: originalArch })
       }
