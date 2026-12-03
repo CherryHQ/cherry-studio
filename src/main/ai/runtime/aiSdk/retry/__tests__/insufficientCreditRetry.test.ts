@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
 
+import type { RetryPolicy } from '../retryPolicy'
+
 const { createRetryableWrap } = await import('../createRetryableWrap')
 
 const MESSAGE =
@@ -27,8 +29,8 @@ function makeFakeModel(doGenerate: ReturnType<typeof vi.fn>): LanguageModelV3 {
   } as unknown as LanguageModelV3
 }
 
-function policy() {
-  return { enabled: false, maxAttempts: 2, backoffEnabled: false, fallbackModelIds: [] as string[] }
+function policy(): RetryPolicy {
+  return { enabled: false, maxAttempts: 2, backoffEnabled: false, fallbackModelIds: [] }
 }
 
 describe('insufficientCreditRetry (#25536)', () => {
