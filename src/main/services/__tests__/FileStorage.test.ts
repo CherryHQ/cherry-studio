@@ -3,6 +3,7 @@ import * as os from 'os'
 import * as path from 'path'
 
 import { BrowserWindow, dialog, shell } from 'electron'
+import iconv from 'iconv-lite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const documentParserMocks = vi.hoisted(() => ({
@@ -300,19 +301,25 @@ describe('FileStorage', () => {
   it('imports both native Markdown extensions without losing same-name files', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-import-'))
     try {
-      const names = ['manual.MD', 'manual.MarkDown', 'ignored.txt']
+      const names = ['manual.MD', 'manual.MarkDown', 'ignored.txt', 'truncated.md', 'minutes.md']
       const folder = path.join(root, 'source', 'manuals')
       fs.mkdirSync(folder, { recursive: true })
       const sources = names.map((name) => path.join(folder, name))
-      sources.forEach((source, index) => fs.writeFileSync(source, names[index]))
+      fs.writeFileSync(sources[0], Buffer.from('\uFEFF' + names[0], 'utf16le'))
+      fs.writeFileSync(sources[1], Buffer.from('\uFEFF' + names[1], 'utf16le').swap16())
+      fs.writeFileSync(sources[2], names[2])
+      fs.writeFileSync(sources[3], Buffer.from([0xff, 0xfe, 0x41]))
+      const minutes = '# Café\nRésumé du projet : coût prévu, 20 €.'
+      fs.writeFileSync(sources[4], iconv.encode(minutes, 'windows-1252'))
       const target = path.join(root, 'notes')
       const result = await fileStorage.batchUploadMarkdownFiles(event, sources, target)
-      expect(result).toMatchObject({ fileCount: 2, failedFiles: 0, skippedFiles: 1 })
+      expect(result).toMatchObject({ fileCount: 3, failedFiles: 1, skippedFiles: 1 })
       const output = fs.readdirSync(target, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
-      expect(output.map((entry) => entry.name).sort()).toEqual(['manual.md', 'manual1.md'])
-      expect(output.map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8')).sort()).toEqual(
-        names.slice(0, 2)
-      )
+      expect(output.map((entry) => entry.name).sort()).toEqual(['manual.md', 'manual1.md', 'minutes.md'])
+      expect(output.map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8')).sort()).toEqual([
+        minutes,
+        ...names.slice(0, 2)
+      ])
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
     }

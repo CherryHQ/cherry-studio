@@ -93,8 +93,10 @@ describe('uploadNotes', () => {
     const inputs = ['README.md', 'README.markdown', 'guide/CHANGELOG.MD', 'guide/FAQ.MarkDown', 'skip.txt'].map(
       (path) => {
         const name = path.slice(path.lastIndexOf('/') + 1)
-        return Object.assign(new File([path], name), {
-          text: async () => path,
+        const bytes = name === 'README.markdown' ? Buffer.from('\uFEFF' + path, 'utf16le') : Buffer.from(path)
+        const data = Uint8Array.from(bytes).buffer
+        return Object.assign(new File([data], name), {
+          arrayBuffer: async () => data,
           webkitRelativePath: path.includes('/') ? path : ''
         })
       }

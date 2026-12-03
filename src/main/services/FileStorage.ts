@@ -36,7 +36,7 @@ import type { FileMetadata } from '@shared/data/types/legacyFile'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 import { documentExts } from '@shared/utils/file'
-import { isMarkdownNote } from '@shared/utils/markdownNotes'
+import { decodeMarkdownNote, isMarkdownNote } from '@shared/utils/markdownNotes'
 
 const logger = loggerService.withContext('FileStorage')
 
@@ -631,7 +631,7 @@ class FileStorage {
         const results = await Promise.allSettled(
           batch.map(async (op) => {
             // Read from source and write to target in Main process
-            const content = await fs.promises.readFile(op.sourcePath, 'utf-8')
+            const content = await decodeMarkdownNote(await fs.promises.readFile(op.sourcePath))
             await this.noteImportWriteLock.runExclusive(async () => {
               const { safeName } = await this.fileNameGuard(_, op.targetDir, op.name, true)
               await fs.promises.writeFile(path.join(op.targetDir, safeName + '.md'), content, { flag: 'wx' })

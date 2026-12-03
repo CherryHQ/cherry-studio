@@ -6,7 +6,7 @@ import type { NotesSortType, NotesTreeNode } from '@renderer/types/note'
 import { getFileDirectory } from '@renderer/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import type { TreeDirRoot, TreeNode } from '@shared/utils/file'
-import { isMarkdownNote } from '@shared/utils/markdownNotes'
+import { decodeMarkdownNote, isMarkdownNote } from '@shared/utils/markdownNotes'
 
 const logger = loggerService.withContext('NotesService')
 
@@ -313,7 +313,7 @@ async function uploadNotesLegacy(files: File[], targetPath: string): Promise<Upl
     const results = await Promise.allSettled(
       batch.map(async (file) => {
         const { dir, name } = resolveFileTarget(file, basePath)
-        const content = await file.text()
+        const content = await decodeMarkdownNote(new Uint8Array(await file.arrayBuffer()))
         // Two accepted extensions can map to the same note. Let the next name check see this write.
         await importWriteLock.runExclusive(async () => {
           const { safeName } = await window.api.file.checkFileName(dir, name, true)
