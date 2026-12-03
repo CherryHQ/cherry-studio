@@ -6,7 +6,6 @@ import {
   Button,
   Checkbox,
   type ComboboxOption,
-  InfoTooltip,
   Input,
   Select,
   SelectContent,
@@ -22,8 +21,7 @@ import {
   SettingHelpLink,
   SettingHelpText,
   SettingRow,
-  SettingRowTitle,
-  SettingTitle
+  SettingRowTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useLanguages } from '@renderer/hooks/translate'
 import { toast } from '@renderer/services/toast'
@@ -92,10 +90,6 @@ export function ProcessorPanel({
     entry.feature === 'image_to_text'
       ? 'settings.tool.file_processing.features.image_to_text.title'
       : 'settings.tool.file_processing.features.document_to_markdown.title'
-  const featureTooltipKey =
-    entry.feature === 'image_to_text'
-      ? 'settings.tool.file_processing.features.image_to_text.tooltip'
-      : 'settings.tool.file_processing.features.document_to_markdown.tooltip'
   const featureTitle = t(featureTitleKey)
   const showApiSettings = supportsApiSettings(processor)
   const showLanguageOptions = shouldShowLanguageOptions(processor.id)
@@ -265,14 +259,7 @@ export function ProcessorPanel({
   return (
     <SettingGroup className="flex w-full flex-col gap-2">
       <div className={cn('flex min-h-8 flex-wrap items-center justify-between gap-3', hasProcessorDetails && 'mb-2')}>
-        <SettingTitle className="h-8 min-w-0 justify-start gap-1.5">
-          <span className="truncate">{featureTitle}</span>
-          <InfoTooltip
-            content={t(featureTooltipKey)}
-            placement="right"
-            iconProps={{ size: 13, color: 'currentColor', className: 'shrink-0 opacity-80' }}
-          />
-        </SettingTitle>
+        <SettingRowTitle>{t('settings.tool.file_processing.default_engine')}</SettingRowTitle>
         <Select value={processor.id} disabled={selectionDisabled} onValueChange={handleProcessorChange}>
           <SelectTrigger size="sm" className="h-8 w-56 text-sm" aria-label={featureTitle}>
             <SelectValue placeholder={t('common.select')} />
@@ -291,7 +278,7 @@ export function ProcessorPanel({
       </div>
 
       {showApiSettings ? (
-        <div className="flex flex-col gap-3 border-border-subtle border-t pt-4">
+        <div className="flex flex-col gap-3 border-t border-border-subtle pt-4">
           <div className="flex flex-col gap-2">
             <div className="flex min-w-0 items-baseline gap-2">
               <SettingRowTitle className="font-medium">
@@ -327,7 +314,7 @@ export function ProcessorPanel({
             </div>
           </div>
           {entry.capability.apiHost !== undefined ? (
-            <div className="flex flex-col gap-2 border-border-subtle border-t pt-3">
+            <div className="flex flex-col gap-2 border-t border-border-subtle pt-3">
               <SettingRowTitle className="font-medium">
                 {t('settings.tool.file_processing.fields.api_base_url')}
               </SettingRowTitle>
@@ -351,7 +338,7 @@ export function ProcessorPanel({
       ) : null}
 
       {doc2xCapability ? (
-        <div className="flex flex-col gap-3 border-border-subtle border-t pt-4">
+        <div className="flex flex-col gap-3 border-t border-border-subtle pt-4">
           <SettingRow className="items-center gap-4 py-0">
             <SettingRowTitle className="w-24 shrink-0">
               {t('settings.tool.file_processing.processors.doc2x.fields.model')}
@@ -412,11 +399,11 @@ export function ProcessorPanel({
       ) : null}
 
       {processor.id === 'system' ? (
-        <div className="flex flex-col gap-3 border-border-subtle border-t pt-4">
+        <div className="flex flex-col gap-3 border-t border-border-subtle pt-4">
           <SettingRow className="items-start justify-start gap-2 py-1">
             <SquareCheckBig size={13} className="mt-0.5 shrink-0 text-success" />
             <div>
-              <SettingRowTitle className="text-success text-xs">
+              <SettingRowTitle className="text-xs text-success">
                 {t('settings.tool.file_processing.processors.system.status.available')}
               </SettingRowTitle>
               <SettingHelpText className="mt-1 text-xs">

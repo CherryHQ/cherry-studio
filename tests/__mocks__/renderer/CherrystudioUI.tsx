@@ -155,6 +155,25 @@ export const MockCherrystudioUI = {
   HelpTooltip: ({ content }: { content?: ReactNode }) => (
     <span role="img" aria-label={typeof content === 'string' ? content : undefined} tabIndex={0} />
   ),
+  PageHeader: ({
+    title,
+    subtitle,
+    actions,
+    titleClassName,
+    ...props
+  }: {
+    title?: ReactNode
+    subtitle?: ReactNode
+    actions?: ReactNode
+    titleClassName?: string
+    className?: string
+  }) => (
+    <div {...props}>
+      <h1 className={titleClassName}>{title}</h1>
+      {subtitle && <p>{subtitle}</p>}
+      {actions}
+    </div>
+  ),
   RowFlex: ({ children, ...props }: { children?: ReactNode }) => <div {...props}>{children}</div>,
   ScrollArea: ({
     children,

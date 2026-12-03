@@ -285,15 +285,7 @@ const DeviceConnectionsSettings: FC = () => {
       className="@container min-w-0"
       contentProps={{ className: 'pb-18' }}
       innerClassName="flex min-h-full flex-col">
-      <SettingsPageHeader
-        title={
-          <>
-            <MonitorSmartphone size={16} />
-            {t('deviceConnections.title')}
-          </>
-        }
-        help={t('deviceConnections.description')}
-      />
+      <SettingsPageHeader title={t('deviceConnections.title')} description={t('deviceConnections.description')} />
       <Dialog open={endpointDialogOpen} onOpenChange={setEndpointDialogOpen}>
         <DialogContent closeLabel={t('common.close')}>
           <RemoteEndpointSettings
@@ -310,13 +302,13 @@ const DeviceConnectionsSettings: FC = () => {
       </Dialog>
       <div className="mt-6 grid min-w-0 flex-1 items-stretch gap-8 @3xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         {!onboardingComplete && step === 'download' && isLoadingDevices ? (
-          <div role="status" className="text-muted-foreground text-sm">
+          <div role="status" className="text-sm text-muted-foreground">
             {t('common.loading')}
           </div>
         ) : !onboardingComplete && step === 'download' ? (
           <div className="flex min-w-0 items-center justify-center py-8">
             <div className="w-full max-w-sm space-y-8 text-center">
-              <p className="text-muted-foreground text-sm leading-6">{t('deviceConnections.downloadMobileHint')}</p>
+              <p className="text-sm leading-6 text-muted-foreground">{t('deviceConnections.downloadMobileHint')}</p>
               <MobileAppDownload />
               <Button className="w-full" onClick={() => setStep('connect')}>
                 {t('deviceConnections.guide.continue')}
@@ -334,11 +326,11 @@ const DeviceConnectionsSettings: FC = () => {
                 <div className="flex min-w-0 flex-col gap-1">
                   <div className="flex items-center gap-2">
                     <IndicatorLight color={connectionReady ? 'var(--success)' : 'var(--muted-foreground)'} size={8} />
-                    <div className="font-medium text-sm">{t(statusKey)}</div>
+                    <div className="text-sm font-medium">{t(statusKey)}</div>
                   </div>
-                  <div className="text-muted-foreground text-xs leading-relaxed">{t(statusDescriptionKey)}</div>
+                  <div className="text-xs leading-relaxed text-muted-foreground">{t(statusDescriptionKey)}</div>
                   {connectionReady && discoveryStatus === 'unavailable' && (
-                    <div className="text-warning text-xs">{t('deviceConnections.discovery.unavailable')}</div>
+                    <div className="text-xs text-warning">{t('deviceConnections.discovery.unavailable')}</div>
                   )}
                 </div>
               </div>
@@ -350,7 +342,7 @@ const DeviceConnectionsSettings: FC = () => {
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <SettingRowTitle>{t('deviceConnections.pairing.title')}</SettingRowTitle>
-                      <div className="mt-1 text-foreground-tertiary text-xs leading-5">
+                      <div className="mt-1 text-xs leading-5 text-foreground-tertiary">
                         {t('deviceConnections.pairing.hint')}{' '}
                         {onboardingComplete && (
                           <Dialog>
@@ -376,14 +368,14 @@ const DeviceConnectionsSettings: FC = () => {
                   {(invitation || claims.length > 0) && (
                     <div
                       role="alert"
-                      className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-subtle px-3 py-2 text-warning-subtle-foreground text-xs leading-5">
+                      className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-subtle px-3 py-2 text-xs leading-5 text-warning-subtle-foreground">
                       <TriangleAlert className="mt-0.5 size-4 shrink-0" />
                       <span>{t('deviceConnections.toggle.risk')}</span>
                     </div>
                   )}
 
                   {!connectionReady ? (
-                    <div className="text-foreground-tertiary text-xs">
+                    <div className="text-xs text-foreground-tertiary">
                       {t(
                         gatewayAvailable
                           ? 'deviceConnections.pairing.requiresRunning'
@@ -400,11 +392,11 @@ const DeviceConnectionsSettings: FC = () => {
                           aria-label={t('deviceConnections.claims.title')}
                           className="flex flex-col gap-3 rounded-lg border border-border p-3">
                           <div className="min-w-0">
-                            <div className="truncate font-medium text-sm">{claim.deviceName}</div>
-                            <div className="text-muted-foreground text-xs">{claim.platform}</div>
+                            <div className="truncate text-sm font-medium">{claim.deviceName}</div>
+                            <div className="text-xs text-muted-foreground">{claim.platform}</div>
                           </div>
                           <div className="font-mono text-2xl tracking-[0.3em]">{claim.verificationCode}</div>
-                          <div className="text-foreground-tertiary text-xs leading-5">
+                          <div className="text-xs leading-5 text-foreground-tertiary">
                             {t('deviceConnections.claims.codeHint')}
                           </div>
                           <div className="flex flex-col gap-2">
@@ -467,14 +459,14 @@ const DeviceConnectionsSettings: FC = () => {
                           disabled={isCreatingInvitation}>
                           <SelectTrigger
                             id="pairing-address"
-                            className="h-auto min-h-9 w-full min-w-0 [&_[data-slot=select-value]]:line-clamp-none [&_[data-slot=select-value]]:whitespace-normal [&_[data-slot=select-value]]:break-all">
+                            className="h-auto min-h-9 w-full min-w-0 [&_[data-slot=select-value]]:line-clamp-none [&_[data-slot=select-value]]:break-all [&_[data-slot=select-value]]:whitespace-normal">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent className="max-h-80 max-w-[calc(100vw-2rem)]">
                             <SelectGroup>
                               <SelectItem value="auto">{t('deviceConnections.pairing.automatic')}</SelectItem>
                               {invitation.advertisedEndpoint && (
-                                <SelectItem value="configured" className="whitespace-normal break-all">
+                                <SelectItem value="configured" className="break-all whitespace-normal">
                                   {advertisedEndpoint?.inputUrl ?? directEndpointUrl(invitation.advertisedEndpoint)}
                                 </SelectItem>
                               )}
@@ -484,7 +476,7 @@ const DeviceConnectionsSettings: FC = () => {
                                 </SelectItem>
                               )}
                               {invitation.addressOptions.map(({ address, interfaceName }) => (
-                                <SelectItem key={address} value={address} className="whitespace-normal break-all">
+                                <SelectItem key={address} value={address} className="break-all whitespace-normal">
                                   {address} ({interfaceName})
                                 </SelectItem>
                               ))}
@@ -504,7 +496,7 @@ const DeviceConnectionsSettings: FC = () => {
                         </Button>
                       </div>
                       {!selectedAddressAvailable && (
-                        <p role="alert" className="text-destructive text-sm">
+                        <p role="alert" className="text-sm text-destructive">
                           {t('deviceConnections.pairing.addressUnavailable')}
                         </p>
                       )}
@@ -522,11 +514,11 @@ const DeviceConnectionsSettings: FC = () => {
                   ) : (
                     <div className="flex flex-col items-start gap-2">
                       {isCreatingInvitation ? (
-                        <span className="text-muted-foreground text-sm">{t('common.loading')}</span>
+                        <span className="text-sm text-muted-foreground">{t('common.loading')}</span>
                       ) : (
                         <>
                           {invitationExpired && (
-                            <p className="text-muted-foreground text-sm">{t('deviceConnections.pairing.expired')}</p>
+                            <p className="text-sm text-muted-foreground">{t('deviceConnections.pairing.expired')}</p>
                           )}
                           <Button disabled={isUpdatingLan} onClick={showPairingQr}>
                             <RefreshCw size={14} />
@@ -557,7 +549,7 @@ const DeviceConnectionsSettings: FC = () => {
                       }
                     />
                   ) : isLoadingDevices ? (
-                    <div role="status" className="text-foreground-tertiary text-xs">
+                    <div role="status" className="text-xs text-foreground-tertiary">
                       {t('common.loading')}
                     </div>
                   ) : devices.length > 0 ? (
@@ -565,8 +557,8 @@ const DeviceConnectionsSettings: FC = () => {
                       {devices.map((device) => (
                         <div key={device.id} className="flex items-center justify-between gap-3 py-2">
                           <div className="min-w-0">
-                            <div className="truncate font-medium text-sm">{device.name}</div>
-                            <div className="text-muted-foreground text-xs">
+                            <div className="truncate text-sm font-medium">{device.name}</div>
+                            <div className="text-xs text-muted-foreground">
                               {device.platform} · {new Date(device.createdAt).toLocaleDateString()}
                             </div>
                             {device.remoteAccess && (
@@ -593,7 +585,7 @@ const DeviceConnectionsSettings: FC = () => {
                       ))}
                     </div>
                   ) : (
-                    <div className="text-foreground-tertiary text-xs">{t('deviceConnections.devices.empty')}</div>
+                    <div className="text-xs text-foreground-tertiary">{t('deviceConnections.devices.empty')}</div>
                   )}
                 </SectionFields>
               </SettingGroup>

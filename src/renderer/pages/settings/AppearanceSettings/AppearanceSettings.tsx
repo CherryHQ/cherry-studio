@@ -8,8 +8,7 @@ import {
   Button,
   Combobox,
   type ComboboxOption,
-  Flex,
-  InfoTooltip,
+  HelpTooltip,
   InputNumber,
   SegmentedControl,
   Switch,
@@ -27,6 +26,7 @@ import {
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
+  SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -44,14 +44,14 @@ import { hasV1CustomCssMarker } from '@shared/utils/customCssMigration'
 
 import ThemeColorPicker from './components/ThemeColorPicker'
 
-const DEFAULT_COLOR_PRIMARY = '#00b96b'
+const DEFAULT_COLOR_PRIMARY = '#ba4b61'
 const DEFAULT_ZOOM_FACTOR = 1
 const THEME_COLOR_PRESETS = [
-  DEFAULT_COLOR_PRIMARY,
-  '#EF4444', // Red
-  '#F59E0B', // Amber
-  '#3B82F6', // Blue
-  '#8B5CF6' // Purple
+  DEFAULT_COLOR_PRIMARY, // Muted Cherry
+  '#247a61', // Pine
+  '#3b66b8', // Slate Blue
+  '#525cc4', // Slate Indigo
+  '#b57624' // Warm Amber
 ]
 
 type TFunction = (key: string) => string
@@ -308,7 +308,8 @@ const AppearanceSettings: FC = () => {
   )
 
   return (
-    <SettingsContentColumn theme={theme} innerClassName="[&>*+*]:mt-8">
+    <SettingsContentColumn theme={theme}>
+      <SettingsPageHeader title={t('settings.appearance.title')} description={t('settings.appearance.description')} />
       <SettingGroup theme={theme}>
         <SettingTitle>{t('settings.theme.title')}</SettingTitle>
         <SettingDivider />
@@ -491,10 +492,10 @@ const AppearanceSettings: FC = () => {
         <SettingTitle>{t('chat.settings.code_execution.title')}</SettingTitle>
         <SettingDivider />
         <SettingRow id="setting-appearance-code-execution-enabled" className="scroll-mt-6">
-          <Flex className="items-center gap-1">
-            <SettingRowTitle>{t('chat.settings.code_execution.title')}</SettingRowTitle>
-            <InfoTooltip content={t('chat.settings.code_execution.tip')} />
-          </Flex>
+          <SettingRowTitle>
+            <span>{t('chat.settings.code_execution.title')}</span>
+            <HelpTooltip content={t('chat.settings.code_execution.tip')} />
+          </SettingRowTitle>
           <Switch
             checked={codeExecution.enabled}
             onCheckedChange={(checked) => setCodeExecution({ enabled: checked })}
@@ -504,10 +505,10 @@ const AppearanceSettings: FC = () => {
           <>
             <SettingDivider />
             <SettingRow>
-              <Flex className="items-center gap-1">
-                <SettingRowTitle>{t('chat.settings.code_execution.timeout_minutes.label')}</SettingRowTitle>
-                <InfoTooltip content={t('chat.settings.code_execution.timeout_minutes.tip')} />
-              </Flex>
+              <SettingRowTitle>
+                <span>{t('chat.settings.code_execution.timeout_minutes.label')}</span>
+                <HelpTooltip content={t('chat.settings.code_execution.timeout_minutes.tip')} />
+              </SettingRowTitle>
               <InputNumber
                 size="small"
                 aria-label={t('chat.settings.code_execution.timeout_minutes.label')}
@@ -523,10 +524,10 @@ const AppearanceSettings: FC = () => {
         )}
         <SettingDivider />
         <SettingRow id="setting-appearance-code-image-tools" className="scroll-mt-6">
-          <Flex className="items-center gap-1">
-            <SettingRowTitle>{t('chat.settings.code_image_tools.label')}</SettingRowTitle>
-            <InfoTooltip content={t('chat.settings.code_image_tools.tip')} />
-          </Flex>
+          <SettingRowTitle>
+            <span>{t('chat.settings.code_image_tools.label')}</span>
+            <HelpTooltip content={t('chat.settings.code_image_tools.tip')} />
+          </SettingRowTitle>
           <Switch checked={codeImageTools} onCheckedChange={setCodeImageTools} />
         </SettingRow>
       </SettingGroup>

@@ -13,7 +13,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
-  InfoTooltip,
+  HelpTooltip,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -31,6 +31,7 @@ import {
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
+  SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useAssistants } from '@renderer/hooks/useAssistant'
@@ -108,17 +109,15 @@ const QuickAssistantSettings: FC = () => {
 
   return (
     <SettingsContentColumn theme={theme}>
+      <SettingsPageHeader
+        title={t('settings.quickAssistant.title')}
+        description={t('settings.quickAssistant.description')}
+      />
       <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.quickAssistant.title')}</SettingTitle>
-        <SettingDivider />
         <SettingRow id="setting-quick-assistant-enable-quick-assistant" className="scroll-mt-6">
-          <SettingRowTitle style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <SettingRowTitle>
             <span>{t('settings.quickAssistant.enable_quick_assistant')}</span>
-            <InfoTooltip
-              content={t('settings.quickAssistant.use_shortcut_to_show')}
-              placement="right"
-              iconProps={{ className: 'cursor-pointer' }}
-            />
+            <HelpTooltip content={t('settings.quickAssistant.use_shortcut_to_show')} placement="right" />
           </SettingRowTitle>
           <Switch checked={enableQuickAssistant} onCheckedChange={handleEnableQuickAssistant} />
         </SettingRow>
@@ -172,13 +171,7 @@ const QuickAssistantSettings: FC = () => {
                   ? 'settings.models.quick_assistant_selection'
                   : 'settings.models.default_assistant_model'
               )}
-              {isAssistantMode && (
-                <InfoTooltip
-                  content={t('selection.settings.user_modal.model.tooltip')}
-                  showArrow
-                  iconProps={{ className: 'cursor-pointer' }}
-                />
-              )}
+              {isAssistantMode && <HelpTooltip content={t('selection.settings.user_modal.model.tooltip')} />}
             </SettingRowTitle>
             {isAssistantMode ? (
               selectedAssistant ? (

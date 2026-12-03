@@ -121,6 +121,7 @@ vi.mock('@renderer/components/SettingsPrimitives', () => ({
   ),
   SettingRowTitle: ({ children }: { children: ReactNode }) => <span>{children}</span>,
   SettingsContentColumn: ({ children }: { children: ReactNode }) => <main>{children}</main>,
+  SettingsPageHeader: ({ title }: { title: ReactNode }) => <h1>{title}</h1>,
   SettingTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>
 }))
 
