@@ -13,6 +13,12 @@ describe('splitPlantUmlPages', () => {
     expect(splitPlantUmlPages(source)).toEqual([source])
   })
 
+  it('keeps separate diagrams in order even without newpage', () => {
+    const first = '@startuml checkout\r\nCustomer -> Shop: Place order\r\n@enduml'
+    const next = '@startuml delivery\r\nShop -> Courier: Dispatch order\r\n@enduml'
+    expect(splitPlantUmlPages(`${first}\r\n\r\n  ${next}`)).toEqual([first, next])
+  })
+
   it('splits a multi-page sequence diagram into one source per page', () => {
     const source = '@startuml\nAlice -> Bob: First page\nnewpage\nAlice -> Bob: Second page\n@enduml'
     expect(splitPlantUmlPages(source)).toEqual([
