@@ -258,7 +258,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
             messageContentClassName,
             simplified &&
               isAssistantMessage &&
-              'w-fit rounded-3xl bg-muted/60 px-4 py-3 empty:hidden [&_.markdown>p:last-child]:mb-0!'
+              'message-assistant-bubble w-fit rounded-3xl bg-muted/60 px-4 py-3 empty:hidden [&_.markdown>p:last-child]:mb-0!'
           )}
           style={{ ...messageContentStyle, overflowY: 'visible' }}>
           {messageBody}

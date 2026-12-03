@@ -217,7 +217,7 @@
 
   :is(.bubble.messages-container, .bubble .messages-container):not(.multi-select-mode)
     .message-assistant
-    .message-content-container {
+    .message-content-container:not(.message-assistant-bubble) {
     padding-left: 0;
   }
 
