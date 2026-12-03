@@ -45,6 +45,7 @@ import { meta as composioMeta } from './composio/meta'
 import { meta as cozeMeta } from './coze/meta'
 import { meta as dangbeiMeta } from './dangbei/meta'
 import { meta as dashscopeMeta } from './dashscope/meta'
+import { meta as deapiMeta } from './deapi/meta'
 import { meta as databricksMeta } from './databricks/meta'
 import { meta as deepcogitoMeta } from './deepcogito/meta'
 import { meta as deepseekMeta } from './deepseek/meta'
@@ -223,6 +224,7 @@ export const PROVIDER_ICON_META_CATALOG = {
   coze: cozeMeta,
   dangbei: dangbeiMeta,
   dashscope: dashscopeMeta,
+  deapi: deapiMeta,
   databricks: databricksMeta,
   deepcogito: deepcogitoMeta,
   deepseek: deepseekMeta,

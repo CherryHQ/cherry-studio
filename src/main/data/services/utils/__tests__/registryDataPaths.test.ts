@@ -56,6 +56,13 @@ function writeCompleteOverride() {
   writeFileSync(resolve(overrideRoot, 'provider-models.json'), JSON.stringify({ version: 'c', overrides: [] }))
 }
 
+function writeProviderModels(root: string, version: string, providerIds: string[]) {
+  writeFileSync(
+    resolve(root, 'provider-models.json'),
+    JSON.stringify({ version, overrides: providerIds.map((providerId) => ({ providerId })) })
+  )
+}
+
 beforeEach(() => {
   fixtureRoot = mkdtempSync(resolve(os.tmpdir(), 'registry-data-paths-'))
   overrideRoot = resolve(fixtureRoot, 'override')
@@ -109,6 +116,20 @@ describe('registryDataPaths.resolveRegistryPaths', () => {
     writeCompleteOverride()
     unlinkSync(resolve(overrideRoot, 'provider-models.json'))
     expect(resolveRegistryPaths()).toEqual(bundledPaths())
+  })
+
+  it('keeps bundled model data when the snapshot predates a bundled provider', () => {
+    writeCompleteOverride()
+    writeProviderModels(overrideRoot, 'c', ['openai'])
+    writeProviderModels(bundledRoot, 'b', ['openai', 'new-provider'])
+    expect(resolveRegistryPaths()).toEqual(bundledPaths())
+  })
+
+  it('adopts a snapshot that covers every bundled provider', () => {
+    writeCompleteOverride()
+    writeProviderModels(overrideRoot, 'c', ['openai', 'other'])
+    writeProviderModels(bundledRoot, 'b', ['openai'])
+    expect(resolveRegistryPaths()).toEqual(activePaths())
   })
 
   it('ignores model data whose content version does not match the manifest', () => {

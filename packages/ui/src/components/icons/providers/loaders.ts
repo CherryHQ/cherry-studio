@@ -48,6 +48,7 @@ export const PROVIDER_ICON_LOADERS = {
   coze: () => import('./coze').then(({ CozeIcon }) => CozeIcon),
   dangbei: () => import('./dangbei').then(({ DangbeiIcon }) => DangbeiIcon),
   dashscope: () => import('./dashscope').then(({ DashscopeIcon }) => DashscopeIcon),
+  deapi: () => import('./deapi/deapi').then(({ DeapiIcon }) => DeapiIcon),
   databricks: () => import('./databricks').then(({ DatabricksIcon }) => DatabricksIcon),
   deepcogito: () => import('./deepcogito').then(({ DeepcogitoIcon }) => DeepcogitoIcon),
   deepseek: () => import('./deepseek').then(({ DeepseekIcon }) => DeepseekIcon),
