@@ -149,6 +149,45 @@ describe('GitChangesService', () => {
     expect(statusAfter.files).toEqual([])
   })
 
+  it('treats pathspec-magic file names literally for undo and partial commit', async () => {
+    const repoDir = await createTempDir('cherry-changes-literal-')
+    await initRepo(repoDir)
+    const ws = seedWorkspace(repoDir)
+    const service = createGitChangesService({ gitCli, isSessionBusy: () => false })
+
+    // Commit sibling files whose names collide as git pathspecs (`[id].tsx` globs onto `i.tsx`).
+    await writeFile(path.join(repoDir, '[id].tsx'), 'original-id\n', 'utf8')
+    await writeFile(path.join(repoDir, 'i.tsx'), 'original-i\n', 'utf8')
+    await gitCli.exec(['add', '--', '[id].tsx', 'i.tsx'], { cwd: repoDir })
+    await gitCli.exec(['commit', '-m', 'add sibling files'], { cwd: repoDir })
+
+    // Edit both, then undo only `[id].tsx`: the `i.tsx` edit must survive.
+    await writeFile(path.join(repoDir, '[id].tsx'), 'edited-id\n', 'utf8')
+    await writeFile(path.join(repoDir, 'i.tsx'), 'edited-i\n', 'utf8')
+    const undoResult = await service.undoFile(ws.id, '[id].tsx')
+    expect(undoResult.strategy).toBe('restore_head')
+    expect(await readFile(path.join(repoDir, '[id].tsx'), 'utf8')).toBe('original-id\n')
+    expect(await readFile(path.join(repoDir, 'i.tsx'), 'utf8')).toBe('edited-i\n')
+
+    // Commit only `[x].ts` while `x.ts` is edited: the unchecked sibling must stay uncommitted.
+    await service.undoFile(ws.id, 'i.tsx')
+    await writeFile(path.join(repoDir, '[x].ts'), 'original-x\n', 'utf8')
+    await writeFile(path.join(repoDir, 'x.ts'), 'original-x2\n', 'utf8')
+    await gitCli.exec(['add', '--', '[x].ts', 'x.ts'], { cwd: repoDir })
+    await gitCli.exec(['commit', '-m', 'add x files'], { cwd: repoDir })
+
+    await writeFile(path.join(repoDir, '[x].ts'), 'edited-x\n', 'utf8')
+    await writeFile(path.join(repoDir, 'x.ts'), 'edited-x2\n', 'utf8')
+    const committed = await service.commit({
+      workspaceId: ws.id,
+      message: 'update [x].ts only',
+      paths: [{ path: '[x].ts' }]
+    })
+    expect(committed.committedPaths).toEqual(['[x].ts'])
+    const status = await service.getStatus(ws.id)
+    expect(status.files.map((file) => file.path)).toEqual(['x.ts'])
+  })
+
   it('commits only checked paths while preserving unchecked staged changes and handling renames and mixed warnings', async () => {
     const repoDir = await createTempDir('cherry-changes-commit-')
     await initRepo(repoDir)

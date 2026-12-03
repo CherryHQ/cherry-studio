@@ -50,6 +50,9 @@ const COMMIT_MESSAGE_SYSTEM_PROMPT = [
   'Use an imperative present-tense subject line (50-72 characters), optionally followed by a blank line and short bullet points when multiple distinct changes exist.'
 ].join('\n')
 
+// User file names can contain git pathspec magic (e.g. `[id].tsx`); force literal matching so they cannot glob onto siblings.
+const literalPathspec = (filePath: string): string => `:(literal)${filePath}`
+
 export class GitChangesError extends Error {
   readonly code: GitChangesErrorCode
   readonly details?: Record<string, unknown>
@@ -468,7 +471,7 @@ export class GitChangesService {
       }
     }
 
-    const pathspecs = oldPath && oldPath !== filePath ? [oldPath, filePath] : [filePath]
+    const pathspecs = (oldPath && oldPath !== filePath ? [oldPath, filePath] : [filePath]).map(literalPathspec)
     let patch = ''
     try {
       const diffResult = await this.git.exec(
@@ -587,7 +590,9 @@ export class GitChangesService {
       }
 
       if (entry.undoStrategy === 'unstage_and_trash') {
-        await this.git.exec(['rm', '--cached', '-f', '--ignore-unmatch', '--', entry.path], { cwd: ctx.repoRoot })
+        await this.git.exec(['rm', '--cached', '-f', '--ignore-unmatch', '--', literalPathspec(entry.path)], {
+          cwd: ctx.repoRoot
+        })
         if (await safeLstat(absPath)) {
           await this.trashItemFn(absPath)
           trashedPaths.push(entry.path)
@@ -596,7 +601,9 @@ export class GitChangesService {
       }
 
       if (entry.kind === 'copied') {
-        await this.git.exec(['rm', '--cached', '-f', '--ignore-unmatch', '--', entry.path], { cwd: ctx.repoRoot })
+        await this.git.exec(['rm', '--cached', '-f', '--ignore-unmatch', '--', literalPathspec(entry.path)], {
+          cwd: ctx.repoRoot
+        })
         if (await safeLstat(absPath)) {
           await this.trashItemFn(absPath)
           trashedPaths.push(entry.path)
@@ -608,10 +615,15 @@ export class GitChangesService {
         if (!absOldPath) {
           await resolveContainmentPath(ctx.repoRoot, entry.oldPath)
         }
-        await this.git.exec(['restore', '--source=HEAD', '--staged', '--worktree', '--', entry.oldPath], {
+        await this.git.exec(
+          ['restore', '--source=HEAD', '--staged', '--worktree', '--', literalPathspec(entry.oldPath)],
+          {
+            cwd: ctx.repoRoot
+          }
+        )
+        await this.git.exec(['rm', '--cached', '-f', '--ignore-unmatch', '--', literalPathspec(entry.path)], {
           cwd: ctx.repoRoot
         })
-        await this.git.exec(['rm', '--cached', '-f', '--ignore-unmatch', '--', entry.path], { cwd: ctx.repoRoot })
         if (await safeLstat(absPath)) {
           await this.trashItemFn(absPath)
           trashedPaths.push(entry.path)
@@ -619,7 +631,7 @@ export class GitChangesService {
         return { path: entry.path, strategy: 'restore_head', trashedPaths }
       }
 
-      await this.git.exec(['restore', '--source=HEAD', '--staged', '--worktree', '--', entry.path], {
+      await this.git.exec(['restore', '--source=HEAD', '--staged', '--worktree', '--', literalPathspec(entry.path)], {
         cwd: ctx.repoRoot
       })
       return { path: entry.path, strategy: 'restore_head', trashedPaths }
@@ -696,7 +708,9 @@ export class GitChangesService {
 
       // Only stage entries with worktree modifications; staging a moved-away oldPath would fail pathspec resolution.
       const pathsToStage = Array.from(
-        new Set(selectedEntries.filter((entry) => entry.worktreeStatus !== '.').map((entry) => entry.path))
+        new Set(
+          selectedEntries.filter((entry) => entry.worktreeStatus !== '.').map((entry) => literalPathspec(entry.path))
+        )
       )
       if (pathsToStage.length > 0) {
         await this.git.exec(['add', '-A', '--', ...pathsToStage], { cwd: ctx.repoRoot })
@@ -705,7 +719,9 @@ export class GitChangesService {
       const commitPathspecs = Array.from(
         new Set(
           selectedEntries.flatMap((entry) =>
-            entry.oldPath && entry.oldPath !== entry.path ? [entry.oldPath, entry.path] : [entry.path]
+            (entry.oldPath && entry.oldPath !== entry.path ? [entry.oldPath, entry.path] : [entry.path]).map(
+              literalPathspec
+            )
           )
         )
       )
