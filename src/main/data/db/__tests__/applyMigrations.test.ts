@@ -5,9 +5,12 @@ import { join } from 'node:path'
 import { resolveMigrationsPath } from '@test-helpers/db/internal/migrationsPath'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { readMigrationFiles } from 'drizzle-orm/migrator'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { applyMigrations } from '@data/db/applyMigrations'
+import { MigrationChainMismatchError } from '@data/db/migrationChain'
+import { readAppliedChain } from '@data/db/restore/appliedChain'
 import { MESSAGE_FTS_STATEMENTS } from '@data/db/schemas/message'
 import type { DbType } from '@data/db/types'
 
@@ -95,6 +98,39 @@ describe('applyMigrations', () => {
 
     expect(() => applyMigrations(db, resolveMigrationsPath())).not.toThrow()
     expect(String(sqlite.pragma('integrity_check', { simple: true }))).toBe('ok')
+  })
+
+  it('rewrites a ledger forked by an unreleased build when the real schema already matches', () => {
+    applyMigrations(db, resolveMigrationsPath())
+    const bundled = readMigrationFiles({ migrationsFolder: resolveMigrationsPath() }).map(({ folderMillis, hash }) => ({
+      folderMillis,
+      hash
+    }))
+    const forked = bundled[Math.floor(bundled.length / 2)]
+    sqlite
+      .prepare('UPDATE __drizzle_migrations SET hash = ? WHERE created_at = ?')
+      .run('unreleased-build', forked.folderMillis)
+
+    expect(() => applyMigrations(db, resolveMigrationsPath())).not.toThrow()
+
+    expect(readAppliedChain(sqlite)).toEqual(bundled)
+    expect(String(sqlite.pragma('integrity_check', { simple: true }))).toBe('ok')
+  })
+
+  it('refuses a forked ledger when this build expects schema the database lacks', () => {
+    applyMigrations(db, resolveMigrationsPath())
+    const bundled = readMigrationFiles({ migrationsFolder: resolveMigrationsPath() }).map(({ folderMillis, hash }) => ({
+      folderMillis,
+      hash
+    }))
+    const forked = bundled[Math.floor(bundled.length / 2)]
+    sqlite
+      .prepare('UPDATE __drizzle_migrations SET hash = ? WHERE created_at = ?')
+      .run('unreleased-build', forked.folderMillis)
+    sqlite.exec('DROP TABLE `diagnostic_report`')
+
+    expect(() => applyMigrations(db, resolveMigrationsPath())).toThrow(MigrationChainMismatchError)
+    expect(readAppliedChain(sqlite).some(({ hash }) => hash === 'unreleased-build')).toBe(true)
   })
 
   it('preserves child rows across a table-recreate migration on a populated database', () => {
