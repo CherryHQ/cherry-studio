@@ -1679,6 +1679,7 @@
   "error.diagnosis.default_model_unavailable": "AI 診断をデフォルトモデルで実行できませんでした。設定でモデルを確認し、もう一度お試しください。",
   "error.diagnosis.deprecated": "このモデルは廃止されました。別のモデルに切り替えてください。",
   "error.diagnosis.dsh": "エージェントランタイムを起動できませんでした。再試行するか、問題が解決しない場合はアプリを再起動してください",
+  "error.diagnosis.dsh_route_conflict": "DeepSeek Harness のルートがローカル設定と競合しています。DeepSeek Harness の設定を確認するか、プロバイダーのモデルを直接選択してください。",
   "error.diagnosis.free_model_unavailable": "AI診断は一時的に利用できません",
   "error.diagnosis.go_to_settings": "設定へ移動",
   "error.diagnosis.knowledge": "ナレッジベースのベクトル化に失敗しました",

@@ -1679,6 +1679,7 @@
   "error.diagnosis.default_model_unavailable": "Yapay zekâ tanılaması varsayılan modelinizle çalıştırılamadı. Ayarlardan modeli kontrol edip yeniden deneyin.",
   "error.diagnosis.deprecated": "Bu model kullanımdan kaldırıldı; başka bir modele geçin",
   "error.diagnosis.dsh": "Aracı çalışma zamanı başlatılamadı. Yeniden deneyin; sorun devam ederse uygulamayı yeniden başlatın",
+  "error.diagnosis.dsh_route_conflict": "Bir DeepSeek Harness rotası yerel yapılandırmayla çakışıyor. DeepSeek Harness ayarlarını kontrol edin veya doğrudan bir sağlayıcı modeli seçin.",
   "error.diagnosis.free_model_unavailable": "Yapay zekâ tanılaması geçici olarak kullanılamıyor",
   "error.diagnosis.go_to_settings": "Ayarlara Git",
   "error.diagnosis.knowledge": "Bilgi tabanı vektörleştirmesi başarısız oldu",

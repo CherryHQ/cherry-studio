@@ -1679,6 +1679,7 @@
   "error.diagnosis.default_model_unavailable": "Le diagnostic IA n'a pas pu être exécuté avec votre modèle par défaut. Vérifiez le modèle dans les paramètres et réessayez.",
   "error.diagnosis.deprecated": "Ce modèle a été retiré, veuillez passer à un autre modèle",
   "error.diagnosis.dsh": "Le runtime de l'agent n'a pas pu démarrer. Réessayez, ou redémarrez l'application si le problème persiste",
+  "error.diagnosis.dsh_route_conflict": "Une route de DeepSeek Harness entre en conflit avec sa configuration locale. Vérifiez les paramètres de DeepSeek Harness ou sélectionnez un modèle directement chez un fournisseur.",
   "error.diagnosis.free_model_unavailable": "Le diagnostic IA est temporairement indisponible",
   "error.diagnosis.go_to_settings": "Aller aux paramètres",
   "error.diagnosis.knowledge": "Échec de la vectorisation de la base de connaissances",
