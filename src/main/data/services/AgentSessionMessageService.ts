@@ -573,6 +573,19 @@ function archiveKey(toolCallId: string, partId: string): string {
   return `${toolCallId}\0${partId}`
 }
 
+/**
+ * Identify persisted-envelope sidecars without parsing the full body: trimmed
+ * outputs archived with provider metadata keep a `$persistedToolOutput`
+ * envelope at the top level of the sidecar JSON — either directly
+ * (`{"$persistedToolOutput":…}`) or wrapped with the archived output
+ * (`{"output":{"$persistedToolOutput":…}}`). A raw tool result that merely
+ * mentions the marker in ordinary text stays a bounded sidecar read, so match
+ * the envelope shape — not a substring.
+ */
+function isPersistedSidecarEnvelopePrefix(prefix: string): boolean {
+  return prefix.startsWith('{"$persistedToolOutput":{') || prefix.startsWith('{"output":{"$persistedToolOutput":{')
+}
+
 function extractMessageToolOutputs(
   sessionId: string,
   messageId: string,
@@ -2699,7 +2712,7 @@ export class AgentSessionMessageService {
         : Buffer.isBuffer(row.prefix)
           ? row.prefix.subarray(0, 200).toString('utf8')
           : null
-    if (prefixText && prefixText.includes('$persistedToolOutput')) return undefined
+    if (prefixText && isPersistedSidecarEnvelopePrefix(prefixText)) return undefined
     if (cursor > row.total || (row.bytes.length && (row.bytes[0] & 0xc0) === 0x80)) return null
     return { bytes: row.bytes, hasMore: cursor + row.bytes.length < row.total }
   }

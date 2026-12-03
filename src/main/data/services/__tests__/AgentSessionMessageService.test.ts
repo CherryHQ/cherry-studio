@@ -635,6 +635,78 @@ describe('AgentSessionMessageService', () => {
       ])
     })
 
+    it('ranges a raw sidecar body that mentions the persisted marker as ordinary text', () => {
+      pendingReply()
+      // The marker text sits inside the first 200 bytes but the body is a
+      // plain JSON string — not a top-level `$persistedToolOutput` envelope.
+      const output = `$persistedToolOutput is ordinary prose here\n${'y'.repeat(DEFER_TOOL_OUTPUT_BYTES)}`
+      agentSessionMessageService.saveCompletedMessageParts(SESSION_ID, ASSISTANT_MESSAGE_ID, {
+        order: [tool],
+        parts: new Map([
+          [
+            tool,
+            {
+              type: 'dynamic-tool' as const,
+              toolName: 'bash',
+              toolCallId: 'call-1',
+              state: 'output-available' as const,
+              input: {},
+              output
+            }
+          ]
+        ]),
+        positions: new Map([[tool, 1]])
+      })
+      const range = agentSessionMessageService.getSessionToolOutputRange(
+        SESSION_ID,
+        ASSISTANT_MESSAGE_ID,
+        'call-1',
+        0,
+        tool
+      )
+      expect(range).toBeDefined()
+      expect(range!.bytes.toString('utf8')).toContain('$persistedToolOutput')
+      expect(range!.hasMore).toBe(false)
+    })
+
+    it('skips the sidecar range for a trimmed envelope archived with provider metadata', () => {
+      pendingReply()
+      const envelope = {
+        $persistedToolOutput: {
+          shape: 'text' as const,
+          fileEntryId: FILE_ENTRY_ID,
+          vfsFilename: 'vfs_0123456789abcdef.txt',
+          head: 'head',
+          tail: 'tail',
+          totalChars: 200_000,
+          totalLines: 5_000
+        }
+      }
+      agentSessionMessageService.saveCompletedMessageParts(SESSION_ID, ASSISTANT_MESSAGE_ID, {
+        order: [tool],
+        parts: new Map([
+          [
+            tool,
+            {
+              type: 'dynamic-tool' as const,
+              toolName: 'Read',
+              toolCallId: 'call-1',
+              state: 'output-available' as const,
+              input: {},
+              output: envelope,
+              resultProviderMetadata: { native: { result: 'x'.repeat(65_536) } }
+            }
+          ]
+        ]),
+        positions: new Map([[tool, 1]])
+      })
+      // The sidecar holds `{"output":{"$persistedToolOutput":…},…}` — ranging
+      // over it would page the envelope instead of streaming the blob.
+      expect(
+        agentSessionMessageService.getSessionToolOutputRange(SESSION_ID, ASSISTANT_MESSAGE_ID, 'call-1', 0, tool)
+      ).toBeUndefined()
+    })
+
     it('keeps a failed tool result and its native detail readable under the archived part ID', () => {
       pendingReply()
       const errorText = '错'.repeat(22_000)
