@@ -76,7 +76,11 @@ import { imageExts } from '@shared/utils/file'
 import { isGPT5SeriesReasoningModel, isVisionModel } from '@shared/utils/model'
 
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
-import { createComposerUserMessageParts, trimComposerDraftBoundaryBlankLines } from '../composerDraft'
+import {
+  createComposerUserMessageParts,
+  excludeComposerDraftTokens,
+  trimComposerDraftBoundaryBlankLines
+} from '../composerDraft'
 import type { InputHistoryDirection } from '../inputHistoryNavigation'
 import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock'
@@ -392,36 +396,37 @@ interface ChatComposerInnerProps extends Omit<ChatComposerProps, 'scopeKey'>, Ch
 const toRestoredDraftSnapshot = (
   draft: {
     text: string
-    tokens: ReadonlyArray<{ id?: string; kind?: string; payload?: unknown }>
+    tokens: ComposerSerializedDraft['tokens']
     files: unknown
     mentionedModelIds: ReadonlyArray<string>
     modelMultiSelectMode: boolean
   },
   availableKnowledgeTokenIds?: ReadonlySet<string>
-): string =>
-  JSON.stringify({
-    text: draft.text,
-    // The editor drops a knowledge chip whose base is no longer available. That removal is
-    // reconciliation, not a user edit, so such chips are left out when availability is known.
-    tokens: draft.tokens
-      .filter(
-        (token) =>
-          !availableKnowledgeTokenIds ||
-          token.kind !== 'knowledge' ||
-          (token.id !== undefined && availableKnowledgeTokenIds.has(token.id))
+): string => {
+  // The editor drops a knowledge chip whose base is no longer available, and it takes the chip's
+  // prompt sentence out of the text with it. That removal is reconciliation, not a user edit, so
+  // when availability is known the same exclusion is applied here, text included.
+  const reconciled = availableKnowledgeTokenIds
+    ? excludeComposerDraftTokens(
+        { text: draft.text, tokens: draft.tokens },
+        (token) => token.kind === 'knowledge' && !availableKnowledgeTokenIds.has(token.id)
       )
-      .map((token) => {
-        const { payload, ...rest } = { ...(token as Record<string, unknown>) }
-        delete rest.textOffset
-        if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return { ...rest, payload }
-        const payloadRest = { ...(payload as Record<string, unknown>) }
-        delete payloadRest.restoredTextSuffix
-        return { ...rest, payload: payloadRest }
-      }),
+    : { text: draft.text, tokens: draft.tokens }
+  return JSON.stringify({
+    text: reconciled.text,
+    tokens: reconciled.tokens.map((token) => {
+      const { payload, ...rest } = { ...(token as Record<string, unknown>) }
+      delete rest.textOffset
+      if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return { ...rest, payload }
+      const payloadRest = { ...(payload as Record<string, unknown>) }
+      delete payloadRest.restoredTextSuffix
+      return { ...rest, payload: payloadRest }
+    }),
     files: draft.files,
     mentionedModelIds: [...draft.mentionedModelIds],
     modelMultiSelectMode: draft.modelMultiSelectMode
   })
+}
 
 const ChatComposerInner = ({
   scopeKey,
