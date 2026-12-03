@@ -10,6 +10,8 @@
   "worktree.progress.creating": "正在建立 worktree…",
   "worktree.ref.current": "目前",
   "worktree.ref.default": "預設",
+  "worktree.ref.local": "本地",
+  "worktree.ref.other": "其他",
   "worktree.ref.remote": "遠端",
   "worktree.ref.worktree": "工作樹",
   "worktree.release.delete_branch": "同時刪除該分支",

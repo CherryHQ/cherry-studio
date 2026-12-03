@@ -10,6 +10,8 @@
   "worktree.progress.creating": "Worktree oluşturuluyor…",
   "worktree.ref.current": "Geçerli",
   "worktree.ref.default": "Varsayılan",
+  "worktree.ref.local": "Yerel",
+  "worktree.ref.other": "Diğer",
   "worktree.ref.remote": "Uzak",
   "worktree.ref.worktree": "Çalışma ağacı",
   "worktree.release.delete_branch": "Dalı da sil",

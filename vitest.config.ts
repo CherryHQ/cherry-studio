@@ -237,7 +237,7 @@ export default defineConfig({
         test: {
           name: 'plugins',
           environment: 'node',
-          include: ['plugins/*/src/server/**/__tests__/**/*.test.ts']
+          include: ['plugins/*/src/server/**/__tests__/**/*.test.ts', 'plugins/*/src/ui/**/__tests__/**/*.test.ts']
         }
       },
       ...[

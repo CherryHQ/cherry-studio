@@ -10,6 +10,8 @@
   "worktree.progress.creating": "Se creează worktree…",
   "worktree.ref.current": "Curentă",
   "worktree.ref.default": "Implicită",
+  "worktree.ref.local": "Locale",
+  "worktree.ref.other": "Altele",
   "worktree.ref.remote": "La distanță",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Șterge și ramura",

@@ -10,6 +10,8 @@
   "worktree.progress.creating": "กำลังสร้าง worktree…",
   "worktree.ref.current": "ปัจจุบัน",
   "worktree.ref.default": "ค่าเริ่มต้น",
+  "worktree.ref.local": "ในเครื่อง",
+  "worktree.ref.other": "อื่นๆ",
   "worktree.ref.remote": "ระยะไกล",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "ลบสาขาด้วย",

@@ -10,6 +10,8 @@
   "worktree.progress.creating": "Δημιουργία worktree…",
   "worktree.ref.current": "Τρέχον",
   "worktree.ref.default": "Προεπιλογή",
+  "worktree.ref.local": "Τοπικά",
+  "worktree.ref.other": "Άλλα",
   "worktree.ref.remote": "Απομακρυσμένο",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Διαγραφή και του κλάδου",

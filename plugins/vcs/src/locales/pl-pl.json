@@ -10,6 +10,8 @@
   "worktree.progress.creating": "Tworzenie worktree…",
   "worktree.ref.current": "Bieżąca",
   "worktree.ref.default": "Domyślna",
+  "worktree.ref.local": "Lokalne",
+  "worktree.ref.other": "Inne",
   "worktree.ref.remote": "Zdalna",
   "worktree.ref.worktree": "Drzewo robocze",
   "worktree.release.delete_branch": "Usuń również gałąź",

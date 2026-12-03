@@ -10,6 +10,8 @@
   "worktree.progress.creating": "worktree 생성 중…",
   "worktree.ref.current": "현재",
   "worktree.ref.default": "기본",
+  "worktree.ref.local": "로컬",
+  "worktree.ref.other": "기타",
   "worktree.ref.remote": "원격",
   "worktree.ref.worktree": "워크트리",
   "worktree.release.delete_branch": "브랜치도 삭제",

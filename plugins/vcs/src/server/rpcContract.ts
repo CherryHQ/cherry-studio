@@ -19,7 +19,7 @@ export const vcsRpcContract = {
         z.object({
           parentPath: z.string().min(1),
           query: z.string().optional(),
-          limit: z.number().int().min(1).max(200).optional()
+          limit: z.number().int().min(1).max(5000).optional()
         })
       )
       .output(

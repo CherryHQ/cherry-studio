@@ -10,6 +10,8 @@
   "worktree.progress.creating": "worktree を作成中…",
   "worktree.ref.current": "現在",
   "worktree.ref.default": "デフォルト",
+  "worktree.ref.local": "ローカル",
+  "worktree.ref.other": "その他",
   "worktree.ref.remote": "リモート",
   "worktree.ref.worktree": "ワークツリー",
   "worktree.release.delete_branch": "ブランチも削除する",

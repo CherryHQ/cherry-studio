@@ -10,6 +10,8 @@
   "worktree.progress.creating": "Vytváření worktree…",
   "worktree.ref.current": "Aktuální",
   "worktree.ref.default": "Výchozí",
+  "worktree.ref.local": "Místní",
+  "worktree.ref.other": "Ostatní",
   "worktree.ref.remote": "Vzdálená",
   "worktree.ref.worktree": "Pracovní strom",
   "worktree.release.delete_branch": "Smazat také větev",

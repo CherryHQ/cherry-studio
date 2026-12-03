@@ -10,6 +10,8 @@
   "worktree.progress.creating": "A criar worktree…",
   "worktree.ref.current": "Atual",
   "worktree.ref.default": "Predefinida",
+  "worktree.ref.local": "Locais",
+  "worktree.ref.other": "Outros",
   "worktree.ref.remote": "Remota",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Eliminar também o ramo",

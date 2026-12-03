@@ -10,6 +10,8 @@
   "worktree.progress.creating": "Đang tạo worktree…",
   "worktree.ref.current": "Hiện tại",
   "worktree.ref.default": "Mặc định",
+  "worktree.ref.local": "Cục bộ",
+  "worktree.ref.other": "Khác",
   "worktree.ref.remote": "Từ xa",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Xóa cả nhánh",
