@@ -25,7 +25,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     open: async (...args: Parameters<typeof actual.open>) => {
       if (args[1] === 'r+') throw Object.assign(new Error('Read/write reopen unsupported'), { code: 'ENOTSUP' })
       const handle = await actual.open(...args)
-      if (args[1] !== 'w') return handle
+      if (args[1] !== 'wx') return handle
       return new Proxy(handle, {
         get(target, key) {
           if (key === 'sync' && faults.syncError) return async () => Promise.reject(faults.syncError)
