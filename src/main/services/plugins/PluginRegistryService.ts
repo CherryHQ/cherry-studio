@@ -540,6 +540,20 @@ export class PluginRegistryService extends BaseService {
     cacheService.setPersist('plugin.persist_cache', all)
   }
 
+  getPluginSettings(pluginId: string): Record<string, unknown> {
+    const prefix = 'settings.'
+    const entries = pluginStorageService.listKv(pluginId, prefix)
+    const result: Record<string, unknown> = {}
+    for (const entry of entries) {
+      result[entry.key.slice(prefix.length)] = entry.record.value
+    }
+    return result
+  }
+
+  setPluginSetting(pluginId: string, key: string, value: unknown): void {
+    pluginStorageService.setKv(pluginId, `settings.${key}`, value)
+  }
+
   private toSummary(record: PluginRecord): PluginDescriptorSummary {
     return {
       id: record.module.id,
