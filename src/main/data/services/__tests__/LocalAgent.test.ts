@@ -9,10 +9,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentProviderTable } from '@data/db/schemas/agentProvider'
-import { agentRuntimeBackendTable } from '@data/db/schemas/agentRuntimeBackend'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
@@ -142,20 +143,24 @@ describe('local agents on migrated SQLite', () => {
         .map((row) => row.configuration)
     ).toEqual([{}, {}])
 
-    const backend = database.db
-      .insert(agentRuntimeBackendTable)
-      .values({
-        locator: { kind: 'local', version: 1 },
-        localProviderId: originalProviderId,
-        state: 'bound'
-      })
-      .returning()
-      .get()
+    const session = agentSessionService.create({
+      name: 'Provider Switch',
+      agentId: original.id,
+      workspace: { type: 'system' }
+    })
+    const existingContext = agentSessionContextService.reserveBranchTx(database.db, {
+      sessionId: session.id,
+      runtimeKind: 'local',
+      localProviderId: originalProviderId,
+      nativeThreadId: 'thread-1',
+      status: 'active'
+    })
     agentService.updateAgent(original.id, { localRuntime: { executableOverride: '/another/codex' } })
     expect(agentProviderService.getBinding(original.id)?.providerId).not.toBe(originalProviderId)
-    expect(database.db.select().from(agentRuntimeBackendTable).get()).toMatchObject({
-      id: backend.id,
-      localProviderId: originalProviderId
+    expect(database.db.select().from(agentSessionContextTable).get()).toMatchObject({
+      id: existingContext.id,
+      localProviderId: originalProviderId,
+      status: 'active'
     })
     expect(agentProviderService.getProviderConfiguration(originalProviderId)?.executableOverride).toBeUndefined()
     expect(agentProviderService.getBinding(second.id)?.providerId).toBe(originalProviderId)
@@ -283,33 +288,24 @@ describe('local agents on migrated SQLite', () => {
     expect(message.stats?.timeCompletionMs).toBeUndefined()
     expect(message.modelId).toBeNull()
     expect(message.messageSnapshot).toEqual(snapshot)
-    expect(message.runtimeResumeToken).toBe('native-thread')
     expect(database.sqlite.pragma('foreign_key_check')).toEqual([])
   })
 
-  it('preserves history instead of silently starting a fresh native session after losing its restore token', async () => {
+  it('rejects silent native restoration when a resume token is passed without an active local context and no handoff', async () => {
     const agent = await createAgent(request())
     const session = agentSessionService.create({
       name: 'Interrupted',
       agentId: agent.id,
       workspace: { type: 'system' }
     })
-    const original = agentSessionMessageService.saveMessage({
-      sessionId: session.id,
-      message: { role: 'user', data: { parts: [{ type: 'text', text: 'previous turn' }] } }
-    })
-    agentSessionMessageService.setEditRuntimeTx(database.db, session.id, original.id, 'original-thread')
     await expect(
       new LocalRuntimeDriver().connect({
         sessionId: session.id,
         agentId: agent.id,
         modelId: `runtime:${agent.id}`,
-        nativeSessionId: agentSessionMessageService.getNativeSessionId(session.id, original.id)
+        nativeSessionId: 'orphan-thread'
       })
     ).rejects.toThrow('cannot be restored')
-    expect(agentSessionMessageService.getSessionMessage(session.id, original.id).data.parts).toEqual(
-      original.data.parts
-    )
   })
 
   it('keeps a used session directory immutable and rejects generic model resources', async () => {

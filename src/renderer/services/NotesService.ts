@@ -109,7 +109,11 @@ export async function addNote(
 ): Promise<{ path: string; name: string }> {
   const resolved = await resolveNotesPath(parentPath)
   const basePath = resolved.path
-  const { safeName } = await window.api.file.checkFileName(basePath, name, true)
+  let { safeName } = await window.api.file.checkFileName(basePath, name, true)
+  // Notes hides dotfiles. Check the visible name for collisions before writing it.
+  if (safeName.startsWith('.')) {
+    safeName = (await window.api.file.checkFileName(basePath, `_${safeName}`, true)).safeName
+  }
   const notePath = `${basePath}/${safeName}${MARKDOWN_EXT}`
   await window.api.file.write(notePath, content)
   return { path: notePath, name: safeName }
@@ -196,11 +200,16 @@ export async function delNode(node: NotesTreeNode): Promise<void> {
   }
 }
 
+export class HiddenNoteNameError extends Error {}
+
 export async function renameNode(node: NotesTreeNode, newName: string): Promise<{ path: string; name: string }> {
   const isFile = node.type === 'file'
   const parentDir = normalizePath(getFileDirectory(node.externalPath))
   const { safeName, exists } = await window.api.file.checkFileName(parentDir, newName, isFile)
 
+  if (safeName.startsWith('.')) {
+    throw new HiddenNoteNameError(`Notes hides names starting with a dot: ${safeName}`)
+  }
   if (exists) {
     throw new Error(`Target name already exists: ${safeName}`)
   }

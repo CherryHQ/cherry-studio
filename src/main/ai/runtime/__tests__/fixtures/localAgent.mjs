@@ -340,6 +340,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         ? {
             protocolVersion: 1,
             agentInfo: { name: 'fixture', version: '1.0' },
+            ...(scenario.startsWith('opencode-compaction') ? { _meta: { steering: { supported: true } } } : {}),
             agentCapabilities: {
               loadSession: scenario !== 'no-resume' && scenario !== 'resume-only',
               ...(scenario === 'acp-http-mcp' ? { mcpCapabilities: { http: true } } : {}),
@@ -442,6 +443,62 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           sessionId: 'unrelated',
           update: { sessionUpdate: 'usage_update', used: 99, size: 100 }
         }
+      })
+    }
+    if (scenario.startsWith('skill-catalog:')) {
+      const preset = scenario.split(':')[1]
+      const entries = {
+        'grok-build': { _meta: { bareName: 'review', qualifiedName: 'user:review', path: '/fixture/SKILL.md' } },
+        qwen: { _meta: { source: 'skill-dir-command', altNames: ['review-now', 'compact'] } },
+        'codebuddy-code': { _meta: { type: 'skill' } },
+        kiro: { _meta: { kiro: { type: 'skill', resource: { resourceType: 'skill' } } } },
+        kimi: { name: 'skill:review' },
+        'pi-acp': { name: 'skill:review' },
+        'command-code': { name: 'skill:review' },
+        omp: { name: 'skill:review' },
+        'mistral-vibe': { input: { hint: 'instructions for the skill' } },
+        minimax: { description: '[Skill] Review changes' },
+        zcode: { name: '$review' },
+        devin: { _meta: { 'cognition.ai/category': 'Skills' } },
+        'cortex-code': { _meta: { type: 'skill' } }
+      }
+      update({
+        sessionUpdate: 'available_commands_update',
+        availableCommands: [
+          { name: 'review', description: 'Review changes', ...entries[preset] },
+          { name: 'compact', description: 'Compact conversation history' },
+          { name: 'plan', description: 'Plan the task' }
+        ]
+      })
+    }
+    if (scenario.startsWith('antigravity-')) {
+      update({
+        sessionUpdate: 'available_commands_update',
+        availableCommands: [
+          { name: 'poteto-mode', description: 'Apply the workspace skill' },
+          ...[
+            'agy-customizations',
+            'antigravity-guide',
+            'boost',
+            'browser',
+            'btw',
+            'compact',
+            'goal',
+            'grill-me',
+            'learn',
+            'plan',
+            'run-workflow',
+            'schedule',
+            'swarm',
+            'teamwork'
+          ].map((name) => ({ name, description: 'Built-in Antigravity invocation' }))
+        ]
+      })
+    }
+    if (scenario === 'compaction-command') {
+      update({
+        sessionUpdate: 'available_commands_update',
+        availableCommands: [{ name: 'compact', description: 'Compact this conversation' }]
       })
     }
     if (scenario === 'initial-updates' || scenario === 'close-management-catalog' || scenario.startsWith('resume')) {
@@ -786,11 +843,63 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     emit({ method: 'turn/started', params: { threadId: 'native-session', turn: { id: 'turn' } } })
     text(`review: ${JSON.stringify(message.params.target)}`)
     finish()
+  } else if (method === '_x.ai/compact_conversation' && scenario === 'grok-compaction-summary') {
+    const compact = (update) =>
+      emit({ method: 'session/update', params: { sessionId: message.params.sessionId, update } })
+    compact({
+      sessionUpdate: 'compaction_summary_chunk',
+      compactionId: 'requested',
+      content: { type: 'text', text: 'Grok retained the latest state.' }
+    })
+    compact({
+      sessionUpdate: 'compaction_update',
+      compactionId: 'unrelated',
+      status: 'completed',
+      summary: [{ type: 'text', text: 'Unrelated state.' }]
+    })
+    compact({ sessionUpdate: 'compaction_update', compactionId: 'requested', status: 'completed' })
+    emit({ id, result: {} })
   } else if (method === 'session/prompt' || method === 'turn/start') {
     if (thoughtPending)
       return emit({ id, error: { code: -32603, message: 'Prompt arrived before configuration settled' } })
     promptId = id
     turn++
+    if (scenario.startsWith('opencode-compaction')) {
+      const compactionId = 'summary'
+      if (scenario === 'opencode-compaction-completed-only') {
+        update({
+          sessionUpdate: 'compaction_update',
+          compactionId,
+          status: 'completed',
+          summary: [{ type: 'text', text: 'OpenCode retained the run state.' }]
+        })
+        finish()
+        return
+      }
+      update({ sessionUpdate: 'compaction_update', compactionId, status: 'in_progress' })
+      setTimeout(() => {
+        update({ sessionUpdate: 'compaction_update', compactionId: 'unrelated', status: 'completed' })
+        update(
+          scenario.endsWith('failed')
+            ? { sessionUpdate: 'compaction_update', compactionId, status: 'failed', error: 'Summary rejected' }
+            : { sessionUpdate: 'compaction_update', compactionId, status: 'completed' }
+        )
+        finish()
+      }, 250)
+      return
+    }
+    if (scenario.startsWith('antigravity-')) {
+      if (message.params.prompt[0]?.text !== '/compact') {
+        text('Antigravity fixture finished')
+      } else if (scenario === 'antigravity-skill') {
+        update({ sessionUpdate: 'compaction_update', compactionId: 'summary', status: 'completed' })
+      } else if (scenario === 'antigravity-cancelled') {
+        reply(id, { stopReason: 'cancelled' })
+        return
+      }
+      finish()
+      return
+    }
     if (scenario === 'workspace') {
       if (protocol === 'codex') {
         reply(id, { turn: { id: 'turn' } })
@@ -996,6 +1105,22 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           ]
         })
         text(JSON.stringify(perm.result))
+        finish()
+      })().catch((error) => emit({ id: promptId, error: { code: -32603, message: String(error) } }))
+      return
+    }
+    if (scenario === 'acp-policy-relative-paths') {
+      void (async () => {
+        const write = await requestClient('fs/write_text_file', {
+          sessionId: 'native-session',
+          path: 'acp-relative-write.txt',
+          content: 'relative ok'
+        })
+        const read = await requestClient('fs/read_text_file', {
+          sessionId: 'native-session',
+          path: 'acp-relative-seed.txt'
+        })
+        text(JSON.stringify({ wrote: !write.error, read: read.result?.content ?? null }))
         finish()
       })().catch((error) => emit({ id: promptId, error: { code: -32603, message: String(error) } }))
       return
@@ -1369,6 +1494,20 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (scenario.startsWith('compaction')) {
       const compact = (compactionId, status, extra = {}) =>
         update({ sessionUpdate: 'compaction_update', compactionId, status, ...extra })
+      if (scenario === 'compaction-completed-only' || scenario === 'compaction-command') {
+        if (scenario === 'compaction-command') {
+          for (const text of ['ACP retained ', 'the workspace state.'])
+            update({
+              sessionUpdate: 'compaction_summary_chunk',
+              compactionId: 'first',
+              content: { type: 'text', text }
+            })
+        }
+        compact('first', 'completed')
+        compact('first', 'completed')
+        finish()
+        return
+      }
       compact('first', 'in_progress')
       compact('first', 'in_progress')
       if (scenario === 'compaction-overlap') {

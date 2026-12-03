@@ -96,6 +96,19 @@ function getChannelSummary(channel: ChannelData): string {
   return parts.join(' \u00b7 ')
 }
 
+const MAX_LOG_ENTRIES = 200
+
+function mergeLogs(history: LogEntry[], live: LogEntry[]): LogEntry[] {
+  const seen = new Set<string>()
+  const merged = [...history, ...live].filter((entry) => {
+    const key = `${entry.timestamp}:${entry.level}:${entry.message}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  return merged.slice(-MAX_LOG_ENTRIES)
+}
+
 function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString()
 }
@@ -127,19 +140,24 @@ const ChannelLogModal: FC<{
       return
     }
 
-    // Load existing logs
+    let disposed = false
     ipcApi
       .request('channel.get_logs', channelId)
-      .then(setLogs)
+      .then((history) => {
+        if (!disposed) setLogs((current) => mergeLogs(history, current))
+      })
       .catch((err) => {
         logger.warn('Failed to load channel logs', { channelId, err })
       })
+    return () => {
+      disposed = true
+    }
   }, [open, channelId])
 
   // Subscribe to real-time logs
   useIpcOn('channel.log', (entry) => {
     if (entry.channelId === channelId) {
-      setLogs((prev) => [...prev.slice(-199), entry])
+      setLogs((prev) => [...prev.slice(-(MAX_LOG_ENTRIES - 1)), entry])
     }
   })
 

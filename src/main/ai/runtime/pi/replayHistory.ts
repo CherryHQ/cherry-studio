@@ -1,4 +1,4 @@
-import type { Api, AssistantMessage, Model, TranscriptContext } from '@earendil-works/pi-ai'
+import type { Api, AssistantMessage, ImageContent, Model, TextContent, TranscriptContext } from '@earendil-works/pi-ai'
 
 import { decideContinuationRoute } from '../../replay/routePolicy'
 import type { ActiveToolStep, ReplayBinding } from '../../replay/types'
@@ -61,8 +61,36 @@ export function getForeignPiToolOrdinals(context: TranscriptContext, routeId: st
   return ordinals
 }
 
+function sanitizeNullBytes(text: string): string {
+  if (!text.includes('\0')) return text
+  const stripped = text.replaceAll('\0', '')
+  return stripped.length > 0 ? stripped : '\\u0000'
+}
+
+function sanitizePiTextBlocks<T extends TextContent | ImageContent>(content: T[]): T[] {
+  let changed = false
+  const next = content.map((block) => {
+    if (block.type !== 'text' || block.textSignature !== undefined || !block.text.includes('\0')) return block
+    changed = true
+    return { ...block, text: sanitizeNullBytes(block.text) }
+  })
+  return changed ? next : content
+}
+
 export function preparePiReplay(context: TranscriptContext, model: Model<Api>, routeId: string): TranscriptContext {
   const messages = context.messages.map((message) => {
+    if (message.role === 'user') {
+      if (typeof message.content === 'string') {
+        const content = sanitizeNullBytes(message.content)
+        return content !== message.content ? { ...message, content } : message
+      }
+      const content = sanitizePiTextBlocks(message.content)
+      return content !== message.content ? { ...message, content } : message
+    }
+    if (message.role === 'toolResult') {
+      const content = sanitizePiTextBlocks(message.content)
+      return content !== message.content ? { ...message, content } : message
+    }
     if (message.role !== 'assistant') return message
     const sourceRoute = (message as ReplayAssistantMessage).cherryReplayRouteId
     if (!sourceRoute) return message

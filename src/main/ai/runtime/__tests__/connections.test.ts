@@ -37,9 +37,14 @@ import { localLaunch } from './fixtures/localLaunch'
 import { observedParts } from './observedParts'
 
 vi.mock('../../agentSession/localContext', () => ({
-  localContext: () => ({ id: 'local-context', backendId: 'local-backend' }),
+  localContext: () => ({ id: 'local-context', runtimeKind: 'local', localProviderId: 'local-backend' }),
   localBindingMatches: () => true,
-  bindLocalContext: (id: string, nativeThreadId: string) => ({ id, backendId: 'local-backend', nativeThreadId })
+  bindLocalContext: (id: string, nativeThreadId: string) => ({
+    id,
+    runtimeKind: 'local',
+    localProviderId: 'local-backend',
+    nativeThreadId
+  })
 }))
 
 const gateway = vi.hoisted(() => ({ acquireGateway: vi.fn() }))
@@ -2189,7 +2194,7 @@ describe('local protocol processes', () => {
   )
 
   it.each(['completed', 'failed', 'cancel', 'crash', 'unfinished'])(
-    'settles compaction on %s without inventing a successful history anchor',
+    'settles compaction on %s and preserves verified completion only',
     async (outcome) => {
       const { connection, events, closeAndDrain } = create('acp', `compaction-${outcome}`)
       await connection.start(cwd)
@@ -2200,7 +2205,11 @@ describe('local protocol processes', () => {
       await closeAndDrain()
       expect(events.filter((event) => event.type.startsWith('compaction-'))).toEqual([
         { type: 'compaction-start' },
-        outcome === 'failed' ? { type: 'compaction-error', error: 'Summary failed' } : { type: 'compaction-complete' }
+        outcome === 'failed'
+          ? { type: 'compaction-error', error: 'Summary failed' }
+          : outcome === 'completed'
+            ? { type: 'compaction-complete', anchor: { status: 'done', phase: 'agent-session' } }
+            : { type: 'compaction-complete' }
       ])
     }
   )
@@ -2217,7 +2226,18 @@ describe('local protocol processes', () => {
     await drained
     expect(events.filter((event) => event.type.startsWith('compaction-'))).toEqual([
       { type: 'compaction-start' },
-      { type: 'compaction-complete' }
+      { type: 'compaction-complete', anchor: { status: 'done', phase: 'agent-session' } }
+    ])
+  })
+
+  it('reports a standard completion without progress and ignores replayed compaction IDs', async () => {
+    const { connection, events, closeAndDrain } = create('acp', 'compaction-completed-only')
+    await connection.start(cwd)
+    await connection.send(input)
+    await connection.send({ ...input, message: { ...input.message, id: 'follow-up' } })
+    await closeAndDrain()
+    expect(events.filter((event) => event.type.startsWith('compaction-'))).toEqual([
+      { type: 'compaction-complete', anchor: { status: 'done', phase: 'agent-session' } }
     ])
   })
 
@@ -2593,6 +2613,82 @@ describe('local protocol processes', () => {
     expect(dispose).toHaveBeenCalledTimes(1)
   })
 
+  it.each([true, false])(
+    'switches a gateway model only if the same ACP session can use its credential (authorized: %s)',
+    async (authorized) => {
+      const patchPath = path.join(cwd, 'gateway.patch.yml')
+      await writeFile(patchPath, '[]')
+      let pending = false
+      MockApplicationUtils.setService('DeepSeekHarnessService', {
+        prepareAgent: async () => ({
+          nativeModel: 'fixture-default',
+          gateway: {
+            patchPath,
+            env: {},
+            dispose: async () => {},
+            modelSwitch: {
+              pending: () =>
+                pending
+                  ? {
+                      id: 'fixture-model',
+                      authorize: () => {
+                        pending = false
+                        return authorized
+                      }
+                    }
+                  : undefined
+            }
+          }
+        })
+      })
+      const { config, target } = localLaunch({
+        ...fixtureConfig('acp', authorized ? 'permission' : 'normal'),
+        presetId: 'deepseek-harness'
+      })
+      const binding = vi.spyOn(agentProviderService, 'getBinding').mockReturnValue({ ...config, encryptedEnv: null })
+      try {
+        const connection = new AcpConnection('session', 'agent', config, target)
+        connections.push(connection)
+        const events: AgentRuntimeEvent[] = []
+        const drained = (async () => {
+          for await (const event of connection.events) events.push(event)
+        })()
+        await connection.start(cwd)
+        if (authorized) {
+          const first = connection.send(input)
+          const approval = await waitForApproval(events)
+          pending = true
+          await expect(connection.reconcile()).resolves.toBe('current')
+          expect(connection.localSessionInfo.activeModel?.id).toBe('fixture-default')
+          toolApprovalRegistry.dispatch(approval.request.approvalId, { approved: true })
+          await first
+
+          await expect(connection.reconcile()).resolves.toBe('current')
+          expect(connection.localSessionInfo.activeModel?.id).toBe('fixture-model')
+          const second = connection.send(input)
+          const nextApproval = await waitForApproval(events, 1)
+          toolApprovalRegistry.dispatch(nextApproval.request.approvalId, { approved: true })
+          await second
+        } else {
+          pending = true
+          await expect(connection.reconcile()).rejects.toThrow()
+          await expect(connection.send(input)).rejects.toThrow('connection is unavailable')
+        }
+        const wire = await readWire()
+        expect(wire.filter(({ method }) => method === 'initialize')).toHaveLength(1)
+        expect(wire.find(({ method }) => method === 'session/set_config_option')?.params).toMatchObject({
+          sessionId: 'native-session',
+          value: 'fixture-model'
+        })
+        expect(wire.filter(({ method }) => method === 'session/prompt')).toHaveLength(authorized ? 2 : 0)
+        await connection.close()
+        await drained
+      } finally {
+        binding.mockRestore()
+      }
+    }
+  )
+
   it.each([
     ['openai-compatible', true],
     ['anthropic', false]
@@ -2759,6 +2855,23 @@ describe('local protocol processes', () => {
     await connection.send(input)
     await vi.waitFor(() => expect(JSON.parse(text())).toEqual({ outcome: { outcome: 'selected', optionId: 'once' } }))
     expect(events.some((event) => event.type === 'tool-approval-request')).toBe(false)
+  })
+
+  it('resolves relative ACP host file paths against the session workspace', async () => {
+    const strayWrite = path.join(process.cwd(), 'acp-relative-write.txt')
+    try {
+      await writeFile(path.join(cwd, 'acp-relative-seed.txt'), 'seed ok')
+      const { connection, events, text } = create('acp', 'acp-policy-relative-paths')
+      await connection.start(cwd)
+      await connection.setMode(ACP_HOST_PERMISSION_MODE_ID, 'acceptEdits')
+      await connection.send(input)
+      await vi.waitFor(() => expect(JSON.parse(text())).toEqual({ wrote: true, read: 'seed ok' }))
+      expect(events.some((event) => event.type === 'tool-approval-request')).toBe(false)
+      await expect(readFile(path.join(cwd, 'acp-relative-write.txt'), 'utf8')).resolves.toBe('relative ok')
+      await expect(readFile(strayWrite)).rejects.toThrow()
+    } finally {
+      await rm(strayWrite, { force: true })
+    }
   })
 
   it('denies unattended ACP approvals, host writes and terminals without prompting', async () => {
