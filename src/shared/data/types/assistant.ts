@@ -83,6 +83,15 @@ export const AssistantSettingsSchema = z.object({
   enableBrowser: z.boolean().optional(),
   maxToolCalls: z.number().int().positive(),
   enableMaxToolCalls: z.boolean(),
+  /**
+   * Opt-in Code Mode for local / small-context models (issue #25379).
+   * When true, `tool_exec` is exposed alongside `tool_search` / `tool_inspect` /
+   * `tool_invoke` so the model can chain multiple tool calls inside one
+   * JavaScript cell and return only the filtered result. Approval-gated tools
+   * stay inline and are refused inside `tool_exec` / `tool_invoke`.
+   * Optional so rows saved before the setting parse without migration.
+   */
+  enableCodeMode: z.boolean().optional(),
 
   // -- Context sources --
   /** One switch for the web tool group (search + URL fetch), whichever side executes it. */
@@ -113,6 +122,7 @@ export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
   mcpMode: DEFAULT_MCP_MODE,
   maxToolCalls: 100,
   enableMaxToolCalls: true,
+  enableCodeMode: false,
   enableWebSearch: false,
   enableGenerateImage: false
 }
