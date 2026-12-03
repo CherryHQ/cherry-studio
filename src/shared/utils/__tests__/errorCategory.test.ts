@@ -497,6 +497,15 @@ describe('classifyErrorCategory embedded runtime connection codes (#22210)', () 
   })
 
   it.each([
+    {
+      text: "API Error: 400 Invalid schema for function mcp__fixture__schedule: Pointer '/$defs/Section' does not exist"
+    },
+    { status: 400, text: "Invalid schema for function 'mcp__fixture__get_quota': Pointer '/$defs/Sort' does not exist" }
+  ])('classifies a provider tool schema rejection as a bad request', (input) => {
+    expect(classifyErrorCategory(input)).toBe('bad_request')
+  })
+
+  it.each([
     ['MCP connection failed: ConnectionRefused', 'mcp'],
     ['MCP timeout', 'mcp'],
     ['Service unavailable', 'server'],

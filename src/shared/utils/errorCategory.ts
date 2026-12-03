@@ -79,6 +79,11 @@ export function isQuotaErrorMessage(message: string): boolean {
   return isQuotaExhaustionMessage(msg) || msg.includes('billing') || msg.includes('payment')
 }
 
+export function isMcpToolSchemaRejection(message: string, status?: number): boolean {
+  const httpStatus = status ?? extractHttpStatus(message)
+  return (httpStatus === undefined || httpStatus === 400) && /\binvalid schema for function ['"]?mcp__/i.test(message)
+}
+
 export function isMcpErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
 
@@ -158,6 +163,10 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
   // The SDK includes the tool input after this prefix, where arbitrary text can resemble other errors.
   if (status === undefined && /^invalid input for tool [^\r\n]+?: json parsing failed:/u.test(msg.trimStart())) {
     return 'parse'
+  }
+
+  if (isMcpToolSchemaRejection(msg, status)) {
+    return 'bad_request'
   }
 
   // Geo-block responses often use HTTP 403, so region signals must win over auth.
