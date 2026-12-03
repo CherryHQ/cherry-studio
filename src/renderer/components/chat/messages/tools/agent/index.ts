@@ -15,6 +15,7 @@ export {
   parseSessionSendResult,
   type SessionToolTarget
 } from './sessionToolResult'
+export { getSessionDeliveryStatus } from './sessionDeliveryStatus'
 export {
   getTaskActiveText,
   getTaskId,

@@ -50,7 +50,9 @@ export function SessionSendTool({
   const { data: live } = useSWR(
     originSessionId && requestId ? ['agent-delivery', originSessionId, requestId] : null,
     () => ipcApi.request('ai.agent.delivery.read', { originSessionId: originSessionId!, requestId: requestId! }),
-    { refreshInterval: (snapshot) => (snapshot?.terminal ? 0 : 1000) }
+    // Keep polling failed deliveries: a retry from the target window flips them back to
+    // accepted, and a stopped cache would leave this card stale until remount or focus.
+    { refreshInterval: (snapshot) => (snapshot?.delivery?.status === 'consumed' ? 0 : 1000) }
   )
   const liveDelivery = live?.delivery
   const liveStatus = liveDelivery?.status ?? result?.status

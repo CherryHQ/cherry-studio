@@ -89,4 +89,28 @@ describe('AgentSessionDeliveryFailureNotice', () => {
       })
     )
   })
+
+  it('reports a completion result failure without offering a retry from the sender', () => {
+    render(
+      <AgentSessionDeliveryFailureNotice
+        message={createMessage({
+          version: 1,
+          sender: { agentId: 'b', sessionId: 'session-b' },
+          receiver: { agentId: 'a', sessionId: 'session-a' },
+          replyPolicy: 'none',
+          sourceMessageId: null,
+          outcome: 'failed',
+          error: { code: 'TARGET_UNAVAILABLE', message: 'raw' },
+          statusAt: new Date().toISOString(),
+          status: 'accepted',
+          inReplyTo: 'request-1',
+          turnRef: null
+        })}
+      />
+    )
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
+    expect(ipcApi.request).not.toHaveBeenCalled()
+  })
 })

@@ -20,6 +20,8 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) =>
       ({
+        'agent.session_delivery.status.failed': 'Failed',
+        'message.tools.error': 'Error occurred',
         'message.tools.sessionCreate.created': 'Session created',
         'message.tools.sessionCreate.open': 'Open session',
         'message.tools.sessionCreate.untitled': 'Untitled session',
@@ -183,5 +185,43 @@ describe('SessionResultCards', () => {
       result.resolve({ status: 'unavailable' })
     })
     expect(screen.queryByRole('button', { name: /Open session/ })).not.toBeInTheDocument()
+  })
+
+  it('surfaces a live send failure on the persistent card', async () => {
+    vi.spyOn(ipcApi, 'request').mockResolvedValue({
+      requestId: 'request-failed-card',
+      originSessionId: 'session-1',
+      sessionId: 'session-build',
+      terminal: true,
+      delivery: {
+        version: 1,
+        sender: { agentId: 'agent-a', sessionId: 'session-1' },
+        receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
+        replyPolicy: 'none',
+        sourceMessageId: null,
+        outcome: 'failed',
+        error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no default model configured' },
+        statusAt: new Date().toISOString(),
+        status: 'failed',
+        inReplyTo: null,
+        turnRef: null
+      }
+    })
+    renderCards([
+      toolResponse('session_send', {
+        ok: true,
+        requestId: 'request-failed-card',
+        originSessionId: 'session-1',
+        delivery: {
+          sender: { agentId: 'agent-a', sessionId: 'session-1' },
+          receiver: { sessionId: 'session-build' },
+          receiverSnapshot: { agentName: 'Builder', sessionName: 'Build session' }
+        }
+      })
+    ])
+
+    await waitFor(() => expect(screen.getByText('Failed')).toBeInTheDocument())
+    expect(screen.queryByText('Sent to')).toBeNull()
+    expect(screen.getByText('Target agent has no default model configured')).toBeInTheDocument()
   })
 })
