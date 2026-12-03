@@ -5,6 +5,7 @@ export {
   isMemoryRevision,
   retiredMemoryFacts,
   memoryFactText,
+  memoryItems,
   matchesMemoryQuote,
   reviseMemory,
   memorySourceKey,
@@ -40,3 +41,6 @@ export {
 } from './types'
 export * from './store'
 export type { MemoryStorage, MemoryBackupStorage, MemoryClock } from './storage'
+export * from './extraction'
+export * from './extract-and-save'
+export * from './queue'
