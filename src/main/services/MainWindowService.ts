@@ -158,14 +158,18 @@ export class MainWindowService extends BaseService {
     this.registerDisposable(() => app.removeListener('web-contents-created', handler))
   }
 
+  private shouldLaunchToTray(): boolean {
+    const preferences = application.get('PreferenceService')
+    return preferences.get('app.tray.enabled') && preferences.get('app.tray.on_launch')
+  }
+
   protected async onReady() {
     // Mac: when launching into tray, suppress the Dock icon up-front by telling
     // WindowManager that Main-type windows do not contribute to Dock visibility.
     // WindowManager reads this override when the first Main window is created
     // (in createWindow's trailing updateDockVisibility), so the Dock is hidden
     // from the moment the app finishes launching.
-    const isLaunchToTray = application.get('PreferenceService').get('app.tray.on_launch')
-    if (isLaunchToTray) {
+    if (this.shouldLaunchToTray()) {
       application.get('WindowManager').behavior.setMacShowInDockByType(WindowType.Main, false)
       // Suppress only the process-launch window; runtime rebuilds must show.
       this.suppressInitialLaunchShow = true
@@ -372,7 +376,7 @@ export class MainWindowService extends BaseService {
   private setupMaximize(mainWindow: BrowserWindow, isMaximized: boolean) {
     if (isMaximized) {
       // 如果是从托盘启动，则需要延迟最大化，否则显示的就不是重启前的最大化窗口了
-      application.get('PreferenceService').get('app.tray.on_launch')
+      this.shouldLaunchToTray()
         ? mainWindow.once('show', () => {
             mainWindow.maximize()
           })
