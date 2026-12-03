@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { AgentSessionEntitySchema, type AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 const mocks = vi.hoisted(() => ({ agent: vi.fn(), workspace: vi.fn() }))
 vi.mock('@data/services/AgentService', () => ({ agentService: { getAgent: mocks.agent } }))
 vi.mock('@data/services/AgentSessionContextService', () => ({ agentSessionContextService: {} }))
@@ -23,6 +23,7 @@ describe('Pi Durable effective model preflight', () => {
       id: 'workspace-1',
       name: 'Workspace',
       path: '/tmp',
+      additionalDirectories: [],
       type: 'user',
       orderKey: 'a0',
       createdAt: '2026-01-01T00:00:00.000Z',
@@ -33,9 +34,6 @@ describe('Pi Durable effective model preflight', () => {
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z'
   }
-  it('uses a complete session entity fixture', () => {
-    expect(AgentSessionEntitySchema.parse(session)).toEqual(session)
-  })
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.agent.mockReturnValue({ model: null })

@@ -251,7 +251,8 @@ export async function buildClaudeCodeSessionSettings(
     disallowedTools,
     options?.effectiveLanguage,
     options?.promptModelName,
-    linkedChannelSnapshot !== null
+    linkedChannelSnapshot !== null,
+    session.workspace.additionalDirectories
   )
 
   // 6. MCP servers (session + built-in)
@@ -340,7 +341,7 @@ export async function buildClaudeCodeSessionSettings(
 
   const settings: ClaudeCodeSettings = {
     cwd,
-    additionalDirectories: [agentDataPath],
+    additionalDirectories: [...new Set([agentDataPath, ...session.workspace.additionalDirectories])],
     env,
     pathToClaudeCodeExecutable: resolveClaudeExecutablePath(),
     systemPrompt,
@@ -754,7 +755,8 @@ export async function buildSystemPrompt(
   effectiveLanguage?: string | null,
   /** Effective turn model display name for `{{model_name}}`; defaults to `agent.modelName`. */
   promptModelName?: string | null,
-  channelLinked = false
+  channelLinked = false,
+  additionalDirectories: readonly string[] = []
 ): Promise<ClaudeCodeSettings['systemPrompt']> {
   const prompt = await buildClaudeAgentPrompt({
     agent,
@@ -764,7 +766,8 @@ export async function buildSystemPrompt(
     disallowedTools,
     effectiveLanguage,
     promptModelName,
-    channelLinked
+    channelLinked,
+    additionalDirectories
   })
 
   // Rebuilding and resuming must apply changed Cherry instructions without waiting for compaction.
@@ -787,6 +790,7 @@ export function buildClaudeAgentPrompt({
   effectiveLanguage,
   promptModelName,
   channelLinked = false,
+  additionalDirectories,
   instructionsSlot
 }: {
   agent: Pick<
@@ -800,6 +804,7 @@ export function buildClaudeAgentPrompt({
   effectiveLanguage?: string | null
   promptModelName?: string | null
   channelLinked?: boolean
+  additionalDirectories?: readonly string[]
   instructionsSlot?: string
 }) {
   const { allowsTool } = resolveAgentMcpToolExposure(agent, { channelLinked })
@@ -810,6 +815,7 @@ export function buildClaudeAgentPrompt({
   ].join('\n')
   return buildAgentPrompt({
     workspacePath: cwd,
+    additionalDirectories,
     agentDataPath,
     agent,
     referenceTool(server, tool) {

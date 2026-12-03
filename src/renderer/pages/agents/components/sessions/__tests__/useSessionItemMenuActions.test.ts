@@ -48,6 +48,7 @@ const baseSession: AgentSessionEntity = {
     id: 'workspace-1',
     name: 'Workspace',
     path: '/Users/dev/project/',
+    additionalDirectories: [],
     type: 'user',
     orderKey: 'a',
     createdAt: '2026-01-01T00:00:00.000Z',

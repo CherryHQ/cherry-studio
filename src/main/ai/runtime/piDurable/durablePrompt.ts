@@ -20,6 +20,7 @@ type PiSdk = Awaited<ReturnType<typeof loadPiSdk>>
 interface DurablePromptOptions {
   agent: Pick<AgentEntity, 'name' | 'instructions' | 'configuration' | 'modelName' | 'type'>
   cwd: string
+  additionalDirectories?: readonly string[]
   agentDataPath: string
   effectiveLanguage: string | null
   /** Effective turn model display name for `{{model_name}}`; defaults to `agent.modelName`. */
@@ -40,6 +41,7 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
   const overrides = agent.configuration?.prompt_overrides
   const prompt = await buildPiAgentPrompt({
     workspacePath: cwd,
+    additionalDirectories: options.additionalDirectories,
     agentDataPath,
     agent,
     effectiveLanguage: options.effectiveLanguage,

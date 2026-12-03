@@ -189,6 +189,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
     const knowledgeBaseScope = resolveKnowledgeBaseScope(agent.knowledgeBaseIds, this.input.knowledgeBaseIds)
     const prompt = await buildPiAgentPrompt({
       workspacePath,
+      additionalDirectories: session.workspace.additionalDirectories,
       agentDataPath,
       agent,
       channelLinked: linkedChannel !== null,
@@ -206,6 +207,7 @@ export class PiRuntimeConnection implements AgentRuntimeConnection {
     const approvalContext = {
       sessionId: this.input.sessionId,
       workspacePath,
+      additionalDirectories: session.workspace.additionalDirectories,
       agentDataPath,
       emit: (event: AgentRuntimeEvent) => this.eventQueue.push(event),
       getInteractionState: () =>

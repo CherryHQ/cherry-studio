@@ -74,7 +74,10 @@ export function buildAgentMcpServers(
     sessionId: session.id,
     topicId: buildAgentSessionTopicId(session.id),
     model: modelId,
-    roots: [{ uri: pathToFileURL(session.workspace.path).toString(), name: session.workspace.name }]
+    roots: [session.workspace.path, ...session.workspace.additionalDirectories].map((directory) => ({
+      uri: pathToFileURL(directory).toString(),
+      name: directory === session.workspace.path ? session.workspace.name : directory
+    }))
   }
   const servers: Record<string, AgentMcpServer> = {}
   const channelLinked =
@@ -124,6 +127,7 @@ export function buildAgentMcpServers(
         sessionId: session.id,
         workspaceSource,
         workspacePath: session.workspace.path,
+        additionalDirectories: session.workspace.additionalDirectories,
         trustedNotifyChannels: notificationContext.channels,
         allowAnyOwnedNotifyChannel: notificationContext.allowAnyOwnedChannel,
         resourceCreateEnabled,

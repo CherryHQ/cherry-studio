@@ -45,6 +45,7 @@ export interface AgentRuntimePrompt {
 
 export interface BuildAgentPromptOptions {
   workspacePath: string
+  additionalDirectories?: readonly string[]
   agentDataPath: string
   agent: Pick<AgentEntity, 'instructions' | 'configuration' | 'modelName' | 'name'>
   /** Formats a model-facing call reference when the session can reach the tool. */
@@ -69,6 +70,7 @@ const promptBuilder = new PromptBuilder()
 /** Materialize Cherry-owned prompt policy once; runtime adapters only map base/append into their SDK. */
 export async function buildAgentPrompt({
   workspacePath,
+  additionalDirectories = [],
   agentDataPath,
   agent,
   referenceTool,
@@ -135,6 +137,13 @@ export async function buildAgentPrompt({
         hasAgentInstructions
           ? buildAgentInstructionsSection(instructionsSlot ?? resolvedInstructions)
           : instructionsSlot
+      ],
+      [
+        'workspace_directories',
+        'live',
+        additionalDirectories.length > 0
+          ? `## Workspace Directories\nMain directory: ${JSON.stringify(workspacePath)}\nAdditional directories: ${JSON.stringify(additionalDirectories)}\nUse the main directory as the default working directory.`
+          : undefined
       ],
       ['bootstrap', 'guidance', parts.bootstrap],
       ['memories', 'guidance', parts.memories],

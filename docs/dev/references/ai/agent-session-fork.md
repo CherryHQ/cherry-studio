@@ -266,8 +266,9 @@ interrupted operation can therefore leave files without a child row. Recovery
 checks whether the target session exists: published children are preserved, while
 unpublished operations clean up only resources whose ownership can be established.
 For an in-session edit, a retained native context binding also proves publication.
-An adopted workspace is retained; unreadable manifests or changed file identities
-remain available for later investigation rather than authorizing deletion.
+Recovery retains a copied workspace when another workspace has registered the
+copy or a directory inside it as a main or additional root. Unreadable manifests
+or changed file identities remain available for later investigation.
 
 Successful forks currently retain their staging resources and manifests, including
 Pi lineage snapshots. These are not discarded as temporary files on success.

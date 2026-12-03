@@ -67,6 +67,7 @@ afterAll(() => rmSync(testRoot, { recursive: true, force: true }))
 function buildGate(
   overrides: Partial<{
     workspacePath: string
+    additionalDirectories: readonly string[]
     agentDataPath: string
     additionalReadOnlyRoots: readonly string[]
     getPermissionMode: () => AgentPermissionMode | undefined
@@ -278,6 +279,20 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     expect(emitted[0].request).toMatchObject({ toolName: 'powershell', input: { command: 'Get-Location' } })
     toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true })
     await expect(pending).resolves.toBeUndefined()
+  })
+
+  it('allows edits in an additional workspace directory while still gating paths outside all roots', async () => {
+    const { handler } = buildGate({
+      additionalDirectories: [outside],
+      getPermissionMode: () => 'acceptEdits',
+      getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'unavailable' })
+    })
+    await expect(
+      handler(toolEvent('write', { path: join(outside, 'new.txt'), content: 'new' }), extCtx)
+    ).resolves.toBeUndefined()
+    await expect(
+      handler(toolEvent('write', { path: join(testRoot, 'unselected.txt'), content: 'new' }), extCtx)
+    ).resolves.toMatchObject({ block: true })
   })
 
   it('auto-allows code mode dispatch without treating its arguments as a file path', async () => {

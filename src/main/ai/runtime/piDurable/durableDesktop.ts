@@ -82,6 +82,7 @@ export async function prepareDurableDesktop(
   const prompt = await buildDurablePrompt(pi, {
     agent,
     cwd,
+    additionalDirectories: session.workspace.additionalDirectories,
     agentDataPath,
     effectiveLanguage: snapshot.effectiveLanguage,
     modelName: snapshot.model.name ?? snapshot.model.id,
@@ -158,6 +159,7 @@ export async function prepareDurableDesktop(
       approval: {
         sessionId: input.sessionId,
         workspacePath: cwd,
+        additionalDirectories: snapshot.session.workspace.additionalDirectories,
         agentDataPath,
         emit,
         getInteractionState: () =>

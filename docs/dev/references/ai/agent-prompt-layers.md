@@ -65,6 +65,9 @@ codemode only and leaves `tool_search` inactive. With no path left, the
 guidance that names those tools is omitted.
 
 Pi and Pi Durable send the current workspace path in a `<cwd>` section.
+In a session with more than one workspace directory, Claude Code, Pi, and Pi
+Durable also receive the list of registered roots. The main directory remains
+the default working directory.
 The Agent editor shows the workspace path as read-only. A preview opened from
 a conversation uses that session's workspace. The catalog uses the Agent's
 latest session or the system workspace.

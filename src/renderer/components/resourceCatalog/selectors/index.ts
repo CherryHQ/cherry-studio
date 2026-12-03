@@ -28,3 +28,4 @@ export {
   type ResourceSelectorShellLabels,
   type ResourceSelectorShellProps
 } from './ResourceSelectorShell'
+export { WorkspaceDirectorySelector } from './WorkspaceDirectorySelector'
