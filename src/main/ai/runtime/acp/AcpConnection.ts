@@ -24,6 +24,7 @@ import {
   type AcpPromptCapabilities,
   type AcpSessionConfiguration
 } from '@cherrystudio/agent-runtime-acp/v1'
+import { dshModelAddress } from '@cherrystudio/agent-runtime-deepseek-harness-acp/cli'
 import {
   hasPermissionModeChoices,
   selectedPermissionMode,
@@ -54,6 +55,7 @@ import {
 import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
 import type { ToolTerminalDelta } from '@shared/ai/messageProjection'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
+import { DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 
 import {
   acquireLocalAgentBrowserLease,
@@ -85,7 +87,7 @@ import {
   recordAcpAlwaysAllowGrant,
   selectAutoAllowPermissionOption
 } from './acpPermissionPolicy'
-import { acpPreset, bindAcpHarness } from './acpPresets'
+import { acpPreset, bindAcpHarness, type AcpChatGateway } from './acpPresets'
 import { AcpProcess } from './AcpProcess'
 import { acpProtocolInfo } from './acpSessionInfo'
 import { buildStdioHttpMcpShimConfig } from './stdioHttpMcpShim'
@@ -138,7 +140,8 @@ type Terminal = {
 }
 
 export class AcpConnection extends LocalConnection {
-  private gatewayLease?: { dispose: () => void | Promise<void> }
+  private gatewayLease?: AcpChatGateway
+  private authorizedGatewayModel?: string
   private browserLease?: LocalAgentBrowserLease
   private readonly process = new AcpProcess()
   private promptCapabilities: AcpPromptCapabilities = {}
@@ -280,8 +283,42 @@ export class AcpConnection extends LocalConnection {
   override async reconcile(target: { headless?: boolean } = {}): Promise<AgentRuntimeReconcileResult> {
     const base = await super.reconcile(target)
     if (base !== 'current') return base
-    const signature = acpPreset(this.config.presetId)?.chatConfigSignature?.(this.config)
-    return signature === this.launchConfigSignature ? 'current' : 'rebuild'
+    const preset = acpPreset(this.config.presetId)
+    const modelSwitch = this.gatewayLease?.modelSwitch
+    while (!this.closed) {
+      const signature = preset?.chatConfigSignature?.(this.config, !!modelSwitch)
+      if (signature !== this.launchConfigSignature) return 'rebuild'
+      if (!modelSwitch || this.active || this.session?.acp.awaitingNativeTurn) return 'current'
+      if (this.configChange) {
+        await this.configChange.catch(() => {})
+        continue
+      }
+      const next = modelSwitch.pending()
+      if (!next) return 'current'
+      const session = this.session
+      if (!session?.acp.model.models.some(({ id }) => id === next.id)) return 'rebuild'
+
+      this.configChange = session.acp
+        .selectModel(next.id)
+        .then((result) => {
+          requireAcpControl(result)
+          if (this.closed || !next.authorize()) throw new Error(t('code_cli.model.unsupported'))
+          this.authorizedGatewayModel = next.id
+          this.gatewayContextWindow = next.contextWindow
+        })
+        .catch((error: unknown) => {
+          void this.close().catch((closeError: unknown) =>
+            logger.warn('Failed to close ACP connection after model switch', { error: closeError })
+          )
+          throw error
+        })
+      try {
+        await this.configChange
+      } finally {
+        this.configChange = undefined
+      }
+    }
+    return 'rebuild'
   }
 
   async start(cwd: string, resume?: string, launchBypass = false, permissionMode?: AgentPermissionMode): Promise<this> {
@@ -298,7 +335,9 @@ export class AcpConnection extends LocalConnection {
     permissionMode?: AgentPermissionMode
   ): Promise<this> {
     this.launchBypass = !this.headless && launchBypass && !!getAcpLaunchBypassArgs(this.config)
-    this.launchConfigSignature = acpPreset(this.config.presetId)?.chatConfigSignature?.(this.config)
+    const preset = acpPreset(this.config.presetId)
+    const signature = preset?.chatConfigSignature?.(this.config)
+    const liveModelSignature = preset?.chatConfigSignature?.(this.config, true)
     const { launch, gateway, mode, contextWindow } = await prepareAcpChatLaunch(
       this.config,
       this.sessionId,
@@ -311,7 +350,9 @@ export class AcpConnection extends LocalConnection {
       this.abort.signal.throwIfAborted()
     }
     this.gatewayLease = gateway
-    this.gatewayContextWindow = contextWindow
+    this.authorizedGatewayModel = gateway?.modelSwitch && launch.nativeModel
+    this.launchConfigSignature = gateway?.modelSwitch ? liveModelSignature : signature
+    this.gatewayContextWindow = gateway?.modelSwitch?.contextWindow ?? contextWindow
     this.launchMode = mode
     const client = await this.process.open(
       this.config,
@@ -369,6 +410,13 @@ export class AcpConnection extends LocalConnection {
     const mcpServers = this.buildBrowserMcpServers(response.agentCapabilities?.mcpCapabilities?.http === true)
     const configure = async (session: AcpThreadHandle<true>) => {
       const selection = acpModelSelection(this.config, launch)
+      if (
+        this.authorizedGatewayModel &&
+        selection.model &&
+        dshModelAddress(selection.model, DEEPSEEK_HARNESS_GATEWAY_ROUTE)
+      ) {
+        selection.model = this.authorizedGatewayModel
+      }
       const boundGateway = !!this.config.sourceModelId || !!this.gatewayLease
       if (!selection.model || (resume && !boundGateway && session.acp.model.activeModel?.id)) return
       const model = boundGateway
@@ -790,6 +838,13 @@ export class AcpConnection extends LocalConnection {
   async selectModel(modelId: string) {
     if (this.headless || !this.session || this.closed || this.active || this.configChange)
       throw new Error('ACP session is unavailable or busy')
+    if (
+      this.authorizedGatewayModel &&
+      modelId !== this.authorizedGatewayModel &&
+      dshModelAddress(modelId, DEEPSEEK_HARNESS_GATEWAY_ROUTE)
+    ) {
+      throw new Error(t('code_cli.model.unsupported'))
+    }
     this.configChange = this.session.acp.selectModel(modelId).then(requireAcpControl)
     try {
       await this.configChange
@@ -1308,6 +1363,7 @@ export class AcpConnection extends LocalConnection {
 
   private async runPrompt(draft: AcpInputDraft | RuntimeCommandInvocation, input: string | AgentRuntimeUserInput) {
     await this.configChange?.catch(() => {})
+    while (this.configChange) await this.configChange.catch(() => {})
     this.begin(input)
     this.planPart = undefined
     this.planId = undefined

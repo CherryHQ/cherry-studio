@@ -81,7 +81,7 @@ export function useLocalAgentModelSelection(
       : []
   const gatewayModelId = isDeepSeekHarness
     ? dshSessionAddress
-      ? models.find(
+      ? gatewayModels.find(
           (model) =>
             formatGatewayModelId(model.providerId, model.apiModelId ?? parseUniqueModelId(model.id).modelId) ===
             dshSessionAddress

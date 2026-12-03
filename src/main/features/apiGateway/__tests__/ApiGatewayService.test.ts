@@ -366,6 +366,22 @@ describe('ApiGatewayService internal gateway', () => {
     expect(service.isInternalRequest(headers(second.apiKey))).toBe(true)
   })
 
+  it('changes only the model of a live credential and cannot update a revoked credential', async () => {
+    const service = new ApiGatewayService()
+    await startInternalGateway(service)
+    const scope = { ...CHAT_SCOPE, agentSessionId: 'session-1' }
+    const first = await service.createScopedCredential(scope)
+    const second = await service.createScopedCredential({ ...scope, agentSessionId: 'session-2' })
+    const headers = new Headers({ authorization: `Bearer ${first.apiKey}` })
+    const model = 'cherryai-subscription:qwen3.8-flash'
+    expect(first.setModel(model)).toBe(true)
+    expect(service.getCredentialScope(headers)).toEqual({ ...scope, model })
+    expect(service.getCredentialScope(new Headers({ 'x-api-key': second.apiKey }))?.model).toBe(scope.model)
+    first.dispose()
+    expect(first.setModel(scope.model)).toBe(false)
+    expect(service.getCredentialScope(headers)).toBeUndefined()
+  })
+
   // A delayed summary request must retain its initiator when the active turn changes.
   it('freezes auxiliary ownership and rejects released or cross-session captures', async () => {
     const service = new ApiGatewayService()

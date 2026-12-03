@@ -169,7 +169,7 @@ export async function resolveGatewayModelAddress(
   return { providerId, apiModelId: match.id, uniqueModelId: match.candidate.id, provider, model: match.candidate }
 }
 
-export async function getGatewayModelCatalog(): Promise<{ apiModel: ApiModel; name: string }[]> {
+export async function getGatewayModelCatalog(): Promise<{ apiModel: ApiModel; name: string; model: Model }[]> {
   try {
     const providers = getAvailableProviders()
     const entitledCloudModels = providers.some((provider) => isManagedCherryCloudModel(provider.id))
@@ -178,7 +178,7 @@ export async function getGatewayModelCatalog(): Promise<{ apiModel: ApiModel; na
     const models = await listAllAvailableModels(providers)
 
     // Deduplicate by the gateway-addressable id ("providerId:apiModelId").
-    const uniqueModels = new Map<string, { apiModel: ApiModel; name: string }>()
+    const uniqueModels = new Map<string, { apiModel: ApiModel; name: string; model: Model }>()
     for (const model of models) {
       const provider = providers.find((p) => p.id === model.providerId)
       // External-CLI providers carry no app-side credentials and cannot be proxied.
@@ -196,7 +196,7 @@ export async function getGatewayModelCatalog(): Promise<{ apiModel: ApiModel; na
 
       const apiModel = transformModelToOpenAi(model, provider)
       if (!uniqueModels.has(apiModel.id)) {
-        uniqueModels.set(apiModel.id, { apiModel, name: model.name })
+        uniqueModels.set(apiModel.id, { apiModel, name: model.name, model })
       }
     }
 
