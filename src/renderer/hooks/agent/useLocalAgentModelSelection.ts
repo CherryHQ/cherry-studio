@@ -19,6 +19,7 @@ import type { AgentEntity } from '@shared/data/types/agent'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
+import { isPublicGatewayRoutableModel } from '@shared/utils/model'
 
 export type LocalAgentModelOption = LocalAgentModelCatalog['models'][number] & {
   group?: string
@@ -81,10 +82,11 @@ export function useLocalAgentModelSelection(
       : []
   const gatewayModelId = isDeepSeekHarness
     ? dshSessionAddress
-      ? gatewayModels.find(
+      ? models.find(
           (model) =>
+            isPublicGatewayRoutableModel(model) &&
             formatGatewayModelId(model.providerId, model.apiModelId ?? parseUniqueModelId(model.id).modelId) ===
-            dshSessionAddress
+              dshSessionAddress
         )?.id
       : !config?.nativeModel && dshState?.current === CLI_API_GATEWAY_PROVIDER_ID
         ? dshModelId
